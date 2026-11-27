@@ -1,0 +1,87 @@
+<title>Ambaron Sources</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400&display=swap">
+<style>
+/* Layout: one column. Each part: what was asked, what the reference does, build 15 beside build 16, then a table where there is one. */
+:root {
+  --bg: #FAF9F6; --card: #FFFFFF; --mat: #EFEDE7; --ink: #141412; --ink-2: #3A3935; --ink-3: #68655E; --line: #E4E1DA; --accent: #1E5B3C;
+  --serif: "Newsreader", "Iowan Old Style", Georgia, serif;
+  --sans: "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #141412; --card: #1C1B19; --mat: #23211E; --ink: #F2F0EA; --ink-2: #CFCBC3; --ink-3: #A39F97; --line: #2F2D29; --accent: #8FD1A4; color-scheme: dark }
+}
+:root[data-theme="dark"] { --bg: #141412; --card: #1C1B19; --mat: #23211E; --ink: #F2F0EA; --ink-2: #CFCBC3; --ink-3: #A39F97; --line: #2F2D29; --accent: #8FD1A4; color-scheme: dark }
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 16px/1.55 var(--sans); letter-spacing: -.006em; -webkit-font-smoothing: antialiased }
+p, h1, h2, figure, ol { margin: 0 }
+a { color: inherit; text-decoration-color: var(--line); text-underline-offset: 3px }
+a:hover { text-decoration-color: currentColor }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 4px }
+.wrap {
+  max-width: 1180px; margin-inline: auto; padding-block: clamp(40px, 6vw, 80px);
+  padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px));
+  display: grid; gap: clamp(40px, 5vw, 64px);
+}
+.intro { display: grid; gap: 18px; max-width: 70ch }
+h1 { font: 400 clamp(34px, 4.4vw, 54px)/1.06 var(--serif); letter-spacing: -.018em; text-wrap: balance }
+.intro p { color: var(--ink-2); font-size: 17px; text-wrap: pretty }
+.intro ol { padding-left: 1.2em; color: var(--ink-2); display: grid; gap: 4px }
+.intro .date { font: 400 12.5px/1.5 var(--mono); color: var(--ink-3) }
+.parts { display: grid; gap: clamp(56px, 7vw, 96px) }
+.part { display: grid; gap: 20px; padding-top: clamp(28px, 3vw, 40px); border-top: 1px solid var(--line); scroll-margin-top: 24px }
+h2 { font: 400 clamp(26px, 3vw, 36px)/1.12 var(--serif); letter-spacing: -.015em; text-wrap: balance }
+.prose { display: grid; gap: 12px; max-width: 76ch; color: var(--ink-2) }
+.prose p { text-wrap: pretty }
+.scroller { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--card) }
+table { width: 100%; min-width: 680px; border-collapse: collapse; font-size: 14.5px }
+th, td { padding: 11px 16px; text-align: left; vertical-align: top; border-top: 1px solid var(--line) }
+thead th { border-top: 0; font: 500 12.5px/1.3 var(--mono); color: var(--ink-3) }
+tbody th { font-weight: 500; min-width: 130px }
+td { color: var(--ink-2); text-wrap: pretty }
+.pair, .refs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start }
+@media (min-width: 760px) { .pair, .refs { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+.pair--narrow, .refs--narrow { max-width: 620px }
+.pair--narrow { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.refs--narrow { grid-template-columns: minmax(0, 301px) }
+figure { display: grid; gap: 8px; min-width: 0; align-content: start }
+figure img { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); background: var(--mat) }
+figcaption { font: 400 12.5px/1.4 var(--mono); color: var(--ink-3) }
+.nowfig figcaption { color: var(--accent) }
+</style>
+
+<main class="wrap">
+  <header class="intro">
+    <h1>Build 16: what you asked for, what the reference does, and what changed</h1>
+    <p>Three things, in the order below. For each one: what you asked, what the reference does where there is one, and build 15 beside build 16.</p>
+    <ol><li><a href="#part-1">An email field, not a prompt box</a></li><li><a href="#part-2">Small text removed</a></li><li><a href="#part-3">Phones</a></li></ol>
+    <p class="date">Decagon's field measured and recorded 24 November 2026 at 1440px wide. Phone pictures are a 390px touch screen.</p>
+  </header>
+  <div class="parts">
+<article class="part" id="part-1">
+  <h2>An email field, not a prompt box</h2>
+  <div class="prose"><p>Your point: Ambaron works by text message, so a prompt box makes the page look like a web app that searches. The way in should be like Decagon&#x27;s: type your email to get started.</p><p>The prompt box is gone from the opening and the closing, with its toolbar and its typing animation. In its place is one email field built after Decagon&#x27;s, which I measured on its live page and recorded idle, with the pointer on the button, and with the field in focus. Nothing is searched from the page. A valid address swaps the field for one line: &quot;Thanks. We&#x27;ll email you the number to text.&quot; In this mock nothing is sent anywhere.</p><p>The closing now repeats the headline above the field, as Decagon&#x27;s closing repeats &quot;The AI concierge for every customer.&quot;</p></div>
+  <div class="wide"><figure><img src="img/a-form-compare.jpg" alt="Idle, pointer on the button, field in focus. Top: Decagon. Bottom: Ambaron build 16." width="1576" height="224" loading="lazy" decoding="async"><figcaption>Idle, pointer on the button, field in focus. Top: Decagon. Bottom: Ambaron build 16.</figcaption></figure></div>
+  <div class="pair"><figure class="was"><img src="img/before-hero.jpg" alt="Before, build 15" width="1200" height="750" loading="lazy" decoding="async"><figcaption>Before, build 15</figcaption></figure><figure class="nowfig"><img src="img/ours-hero.jpg" alt="Now, build 16" width="1200" height="750" loading="lazy" decoding="async"><figcaption>Now, build 16</figcaption></figure></div><div class="pair"><figure class="was"><img src="img/before-close.jpg" alt="Before, build 15" width="1200" height="750" loading="lazy" decoding="async"><figcaption>Before, build 15</figcaption></figure><figure class="nowfig"><img src="img/ours-close.jpg" alt="Now, build 16" width="1200" height="750" loading="lazy" decoding="async"><figcaption>Now, build 16</figcaption></figure></div>
+  <div class="refs"><figure><img src="img/r-decagon-hero.jpg" alt="Decagon: the opening" width="1200" height="750" loading="lazy" decoding="async"><figcaption>Decagon: the opening</figcaption></figure></div>
+  <div class="scroller" tabindex="0" role="region" aria-label="An email field, not a prompt box"><table><thead><tr><th scope="col"></th><th scope="col">Decagon (measured)</th><th scope="col">Ambaron, build 16</th></tr></thead><tbody><tr><th scope="row">Shape</th><td>pill, about 528 x 73</td><td>pill, 520 x 68</td></tr><tr><th scope="row">Ground</th><td>white at 35% over a 25px blur, 1px white edge</td><td>white at 50% over a 24px blur, 1px white edge</td></tr><tr><th scope="row">Placeholder</th><td>&quot;Work email&quot;, 18px</td><td>&quot;Email address&quot;, 18px (16px on phones)</td></tr><tr><th scope="row">Button</th><td>dark pill inside the field, 133 x 43, &quot;Get a demo&quot;</td><td>dark pill inside the field, about 130 x 46, &quot;Get started&quot;</td></tr><tr><th scope="row">Motion</th><td>button background eases over 0.3 s; no other animation</td><td>button background eases over 0.3 s; no other animation</td></tr></tbody></table></div>
+</article>
+<article class="part" id="part-2">
+  <h2>Small text removed</h2>
+  <div class="prose"><p>Three lines came off the page, as you asked: &quot;Free to start. No app to install.&quot; under the opening&#x27;s field, &quot;Free to start. $399 only when you buy a car.&quot; under the closing&#x27;s field, and the grey lines under the four figures. The third figure&#x27;s label now reads &quot;average saved&quot;.</p><p>Two things follow from this. The page no longer states the price anywhere, so the nav&#x27;s Pricing link has nothing to land on until there is a pricing page. And &quot;$1,153 average saved&quot; is the example deal on this page, not a measured average: it needs a real figure behind it before the site goes live.</p></div>
+  
+  <div class="pair"><figure class="was"><img src="img/before-figures.jpg" alt="Before, build 15" width="1114" height="239" loading="lazy" decoding="async"><figcaption>Before, build 15</figcaption></figure><figure class="nowfig"><img src="img/ours-figures.jpg" alt="Now, build 16" width="1114" height="184" loading="lazy" decoding="async"><figcaption>Now, build 16</figcaption></figure></div>
+  
+  
+</article>
+<article class="part" id="part-3">
+  <h2>Phones</h2>
+  <div class="prose"><p>Your point: make sure the mobile website works properly too. I had been checking phones from thumbnails. This time the page was tested as a phone: a touch screen at 320, 360, 390 and 430 wide and once in landscape, tapping every control and reading every screen at full size.</p><p>The nav&#x27;s four links were simply hidden on phones. They are now in a menu under the bar, with Log in. The steps no longer advance by themselves on phones, because each step&#x27;s panel is a different height there and the page moved under the reader. The audit found and fixed eight more defects, listed below. Desktop is unchanged.</p></div>
+  
+  <div class="pair pair--narrow"><figure class="was"><img src="img/before-phone.jpg" alt="Before, build 15" width="600" height="1298" loading="lazy" decoding="async"><figcaption>Before, build 15</figcaption></figure><figure class="nowfig"><img src="img/ours-phone.jpg" alt="Now, build 16" width="600" height="1298" loading="lazy" decoding="async"><figcaption>Now, build 16</figcaption></figure></div>
+  <div class="refs refs--narrow"><figure class="nowfig"><img src="img/ours-phone-menu.jpg" alt="Build 16: the menu open on a phone" width="600" height="1298" loading="lazy" decoding="async"><figcaption>Build 16: the menu open on a phone</figcaption></figure></div>
+  <div class="scroller" tabindex="0" role="region" aria-label="Phones"><table><thead><tr><th scope="col">Section</th><th scope="col">Width</th><th scope="col">What was wrong</th><th scope="col">Fix</th></tr></thead><tbody><tr><th scope="row">Three cards</th><td>320 to 639</td><td>The first card cut its third bubble through a line of text</td><td>The card&#x27;s picture area is taller on phones</td></tr><tr><th scope="row">Three cards</th><td>320 to 374</td><td>The log card hid its last row</td><td>Taller picture area on the narrowest phones</td></tr><tr><th scope="row">Steps: Negotiate</th><td>320 to 390</td><td>In the result card the labels broke one word per line and overlapped a figure</td><td>Figures drop under their label when a row cannot hold both</td></tr><tr><th scope="row">Steps: Watch</th><td>under 960</td><td>The notification sat on the last line of the radar&#x27;s foot</td><td>More room under the foot</td></tr><tr><th scope="row">Steps: Watch</th><td>320 to 360</td><td>Car names and mileages split mid-phrase (&quot;CR-V / EX&quot;)</td><td>Smaller thumbnail, and names kept together</td></tr><tr><th scope="row">Steps: Quote</th><td>under 960</td><td>Swiped to the end, the last quote sheet sat against the clipped edge</td><td>A margin after the last sheet</td></tr><tr><th scope="row">Deal sheet</th><td>320 to 390</td><td>The file path split the car&#x27;s name</td><td>The name is kept together</td></tr><tr><th scope="row">Delivery photograph</th><td>320 to 379</td><td>The caption was taller than the picture and shaded all of it</td><td>A taller picture on the narrowest phones</td></tr><tr><th scope="row">After you buy</th><td>320 to 479</td><td>A chip&#x27;s text overflowed its pill; code in the MCP panel wrapped badly; legends were under 12px</td><td>Chip wraps inside its pill; tighter panel; 12px minimum</td></tr><tr><th scope="row">Opening</th><td>all phones</td><td>The email field was wider than its column</td><td>The column can no longer grow past the screen</td></tr></tbody></table></div>
+</article>
+  </div>
+</main>

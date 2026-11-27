@@ -1,0 +1,11 @@
+img/a-form-compare.jpg
+img/before-close.jpg
+img/before-figures.jpg
+img/before-hero.jpg
+img/before-phone.jpg
+img/ours-close.jpg
+img/ours-figures.jpg
+img/ours-hero.jpg
+img/ours-phone.jpg
+img/ours-phone-menu.jpg
+img/r-decagon-hero.jpg

@@ -1,0 +1,500 @@
+<style>
+/* After you buy (Beat A): Sierra + Clay asymmetric pastel bento — the only pastel section on the page.
+   12-col grid (7/5 then 5/7 on desktop), 16px radius cards with 16px-radius dotted-grid micro-product frames. */
+.kt-after__bento { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 8px }
+@media (min-width: 768px) {
+  .kt-after__bento { grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 16px }
+  .kt-after__card { grid-column: span 6 }
+}
+@media (min-width: 960px) {
+  .kt-after__card--wide { grid-column: span 7 }
+  .kt-after__card--narrow { grid-column: span 5 }
+}
+
+.kt-after__card {
+  --tint: var(--tint-sand); --tone: var(--tone-sand);
+  --frame: color-mix(in srgb, var(--card) 50%, var(--tint));
+  position: relative; min-width: 0; display: flex; flex-direction: column; gap: 22px;
+  padding: 24px; border-radius: 16px; background: var(--tint); color: var(--ink);
+  transition: transform .5s var(--ease);
+}
+@media (min-width: 1024px) { .kt-after__card { padding: 32px } }
+@media (hover: hover) { .kt-after__card:hover { transform: translateY(-4px) } }
+.kt-after__card--sage { --tint: var(--tint-sage); --tone: var(--tone-sage) }
+.kt-after__card--sky  { --tint: var(--tint-sky);  --tone: var(--tone-sky) }
+.kt-after__card--clay { --tint: var(--tint-clay); --tone: var(--tone-clay) }
+
+.kt-after__top { display: grid; gap: 10px; min-width: 0 }
+@media (min-width: 768px) { .kt-after__top { padding-right: 28px } }
+.kt-after__card .label { color: var(--tone) }
+.kt-after__card .h3 { color: var(--ink); text-wrap: balance }
+/* Hyphenated words never break at the hyphen */
+.kt-after__nw { white-space: nowrap }
+.kt-after__body { max-width: 484px; font-size: 15.5px; line-height: 1.5; color: var(--ink-2); text-wrap: pretty }
+
+/* 16px-radius dotted-grid visual frame */
+.kt-after__viz {
+  position: relative; isolation: isolate; overflow: hidden; flex: 1 1 auto; min-width: 0; min-height: 224px;
+  display: flex; flex-direction: column; justify-content: center; gap: 10px;
+  padding: 22px 16px 16px; border-radius: 16px; background: var(--frame); color: var(--tone);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 16%, transparent);
+}
+@media (min-width: 480px) { .kt-after__viz { padding: 24px 20px 18px } }
+.kt-after__viz::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image: radial-gradient(circle at 1px 1px, var(--tone) 1px, transparent 0);
+  background-size: 16px 16px; opacity: .26;
+}
+.kt-after__mono { font: 500 11.5px/1.3 var(--mono); letter-spacing: .01em; color: var(--tone); font-variant-numeric: tabular-nums }
+.kt-after__chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 6px 10px; border-radius: 999px; background: var(--card);
+  font: 500 clamp(10.5px, 2.7vw, 12px)/1.15 var(--mono); letter-spacing: .005em; color: var(--tone);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 26%, transparent), 0 4px 12px -6px rgba(20, 20, 18, .18);
+}
+
+/* 1. Sand: smooth resale value curve */
+.kt-after__plot {
+  position: relative; flex: 1 1 auto; min-height: 136px; margin-top: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--tone) 36%, transparent);
+}
+.kt-after__line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; clip-path: inset(-8px 0 -8px 0) }
+.kt-after__guide {
+  position: absolute; left: 48%; top: 44%; bottom: 0;
+  border-left: 1.5px dashed color-mix(in srgb, var(--tone) 55%, transparent);
+}
+.kt-after__dot {
+  position: absolute; left: 48%; top: 44%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
+  background: var(--tone); box-shadow: 0 0 0 3px var(--frame), 0 0 0 4.5px var(--tone);
+}
+.kt-after__pt { position: absolute; left: 50%; top: calc(44% - 16px); transform: translate(-50%, -100%) }
+@media (min-width: 480px) { .kt-after__pt { left: 48% } }
+.kt-after__axis { display: flex; justify-content: space-between; height: 6px; margin-top: -10px }
+.kt-after__axis i { width: 1px; height: 6px; background: color-mix(in srgb, var(--tone) 45%, transparent) }
+.kt-after__legend { display: flex; justify-content: space-between; gap: 12px }
+
+/* 2. Sage: refinance rate bars */
+.kt-after__bars { display: grid; gap: 14px }
+.kt-after__row { display: grid; gap: 6px }
+.kt-after__barhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap }
+.kt-after__bar { display: block; height: 16px; border-radius: 5px; transform-origin: left center }
+.kt-after__bar--a { width: 100%; background: color-mix(in srgb, var(--tone) 10%, transparent); box-shadow: inset 0 0 0 1.5px var(--tone) }
+.kt-after__bar--b { width: 72%; background: var(--tone) }
+.kt-after__gap { display: grid; gap: 8px; margin-top: -6px }
+.kt-after__brace {
+  display: block; margin-left: 72%; height: 8px;
+  border: 1.5px solid var(--tone); border-top: 0; border-radius: 0 0 4px 4px;
+}
+.kt-after__gap .kt-after__chip { justify-self: end }
+
+/* 3. Sky: 12-month insurance renewal ticks */
+.kt-after__ticks { position: relative; display: grid; gap: 10px }
+.kt-after__trow {
+  position: relative; display: flex; justify-content: space-between; align-items: flex-end; height: 118px;
+  padding: 0 2px; border-bottom: 1px solid color-mix(in srgb, var(--tone) 36%, transparent);
+}
+.kt-after__trow i {
+  position: relative; display: block; width: 2px; height: 34px; border-radius: 2px 2px 0 0;
+  background: color-mix(in srgb, var(--tone) 65%, transparent); transform-origin: bottom center;
+}
+.kt-after__trow .kt-after__up { height: 52px; background: color-mix(in srgb, var(--tone) 82%, transparent) }
+.kt-after__trow .kt-after__hit { height: 82px; width: 2.5px; background: var(--tone) }
+.kt-after__trow .kt-after__hit::after {
+  content: ""; position: absolute; top: -4px; left: 50%; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%;
+  background: var(--tone); box-shadow: 0 0 0 2.5px var(--frame);
+}
+.kt-after__flag { position: absolute; top: 0; right: 0; z-index: 2 }
+
+/* 4. Clay: ownership milestone rail + next-car prompt bubble */
+.kt-after__next { display: grid; gap: 18px }
+.kt-after__bubble {
+  position: relative; justify-self: end; max-width: min(32ch, 100%); padding: 11px 15px;
+  border-radius: 16px 16px 4px 16px; background: var(--tone); color: var(--card);
+  font: 500 14.5px/1.35 var(--sans); text-wrap: balance;
+  box-shadow: 0 8px 20px -12px rgba(20, 20, 18, .35);
+}
+.kt-after__bubble::after {
+  content: ""; position: absolute; right: 0; bottom: -6px; width: 12px; height: 7px;
+  background: var(--tone); clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+.kt-after__tl { position: relative; height: 14px; margin-inline: 6px }
+.kt-after__rail {
+  position: absolute; left: 0; right: 0; top: 50%; height: 1.5px; margin-top: -.75px;
+  background: var(--tone); transform-origin: left center;
+}
+.kt-after__n {
+  position: absolute; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%;
+  background: var(--frame); box-shadow: inset 0 0 0 1.5px var(--tone);
+}
+.kt-after__n--start { left: 0; width: 10px; height: 10px; margin: -5px 0 0 -5px; background: var(--tone) }
+.kt-after__n--end {
+  left: 100%; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; background: var(--tone);
+  box-shadow: 0 0 0 3px var(--frame), 0 0 0 4.5px var(--tone);
+}
+.kt-after__milestones { display: flex; justify-content: space-between; gap: 6px; margin-top: -8px }
+
+/* Scroll-in draw animation: visuals are finished at rest without JS; prefers-reduced-motion disables it */
+.kt-after.js .is-wait .kt-after__line { clip-path: inset(-8px 100% -8px 0) }
+.kt-after.js .is-wait :is(.kt-after__dot, .kt-after__guide, .kt-after__pt, .kt-after__brace, .kt-after__gap .kt-after__chip, .kt-after__flag, .kt-after__n, .kt-after__bubble) { opacity: 0 }
+.kt-after.js .is-wait .kt-after__pt { transform: translate(-50%, calc(-100% + 6px)) }
+.kt-after.js .is-wait :is(.kt-after__bar, .kt-after__rail) { transform: scaleX(0) }
+.kt-after.js .is-wait .kt-after__trow i { transform: scaleY(0) }
+.kt-after.js .is-wait .kt-after__bubble { transform: translateY(6px) }
+
+.kt-after.js .is-draw .kt-after__line { transition: clip-path .75s var(--ease) .05s }
+.kt-after.js .is-draw :is(.kt-after__dot, .kt-after__guide) { transition: opacity .3s ease .32s }
+.kt-after.js .is-draw .kt-after__pt { transition: opacity .35s ease .38s, transform .5s var(--ease) .38s }
+.kt-after.js .is-draw .kt-after__bar { transition: transform .65s var(--ease) .05s }
+.kt-after.js .is-draw .kt-after__bar--b { transition-delay: .18s }
+.kt-after.js .is-draw :is(.kt-after__brace, .kt-after__gap .kt-after__chip) { transition: opacity .35s ease .38s }
+.kt-after.js .is-draw .kt-after__trow i { transition: transform .45s var(--ease) calc(.05s + var(--i, 0) * 28ms) }
+.kt-after.js .is-draw .kt-after__flag { transition: opacity .35s ease .38s }
+.kt-after.js .is-draw .kt-after__rail { transition: transform .65s var(--ease) .05s }
+.kt-after.js .is-draw .kt-after__n { transition: opacity .25s ease calc(.08s + var(--i, 0) * 70ms) }
+.kt-after.js .is-draw .kt-after__bubble { transition: opacity .35s ease .38s, transform .5s var(--ease) .38s }
+
+/* Beat B: Compact "Works from anywhere" strip */
+.kt-after__strip {
+  margin-top: clamp(48px, 6vw, 72px);
+  padding: clamp(24px, 3vw, 36px);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--line), 0 16px 40px -28px rgba(20, 20, 18, .14);
+}
+.kt-after__strip-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px 32px; align-items: center }
+@media (min-width: 960px) {
+  .kt-after__strip-grid { grid-template-columns: repeat(12, minmax(0, 1fr)) }
+  .kt-after__strip-left { grid-column: 1 / span 5 }
+  .kt-after__strip-right { grid-column: 6 / span 7 }
+}
+.kt-after__strip-left { display: grid; gap: 14px; align-content: start; min-width: 0 }
+.kt-after__strip-copy { font-size: 15.5px; line-height: 1.5; color: var(--ink-2); max-width: 44ch; text-wrap: pretty }
+
+.kt-after__tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px }
+.kt-after__tab {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; padding: 0 15px; border: 0; border-radius: 999px;
+  background: var(--bg-2); color: var(--ink-2);
+  font: 500 13.5px/1 var(--sans); letter-spacing: -.005em; cursor: pointer;
+  transition: background-color .2s ease, color .2s ease, box-shadow .2s ease;
+}
+.kt-after__tab:hover { background: var(--bg-3); color: var(--ink) }
+.kt-after__tab[aria-selected="true"] { background: var(--ink); color: #FFFFFF }
+
+.kt-after__strip-right { min-width: 0 }
+.kt-after__panel {
+  min-height: 184px; padding: 18px 20px; border-radius: 12px;
+  background: var(--bg); box-shadow: inset 0 0 0 1px var(--line);
+  display: flex; flex-direction: column; justify-content: center; gap: 12px;
+}
+.kt-after__panel--code {
+  background: var(--night); color: var(--on-night);
+  box-shadow: inset 0 0 0 1px var(--night-line);
+}
+
+/* Text thread preview */
+.kt-after__sms-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--line);
+  font: 500 11px/1 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3);
+}
+.kt-after__sms-live { display: inline-flex; align-items: center; gap: 6px; color: var(--accent) }
+.kt-after__sms-live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent) }
+.kt-after__sms-msgs { display: grid; gap: 10px }
+.kt-after__msg {
+  max-width: 88%; padding: 10px 13px; border-radius: 14px;
+  font-size: 14.5px; line-height: 1.42; text-wrap: pretty;
+}
+.kt-after__msg--user {
+  justify-self: end; border-bottom-right-radius: 4px;
+  background: var(--ink); color: #FFFFFF;
+}
+.kt-after__msg--agent {
+  justify-self: start; border-bottom-left-radius: 4px;
+  background: var(--card); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line);
+}
+.kt-after__msg-who {
+  display: block; margin-bottom: 3px;
+  font: 500 10.5px/1 var(--mono); letter-spacing: .04em; text-transform: uppercase; opacity: .72;
+}
+.kt-after__msg--agent .kt-after__msg-who { color: var(--accent); opacity: 1 }
+
+/* ChatGPT app preview */
+.kt-after__gpt-prompt {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px;
+  padding: 12px 14px; border-radius: 10px;
+  background: var(--card); box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 14.5px; line-height: 1.42; color: var(--ink);
+}
+.kt-after__gpt-mention {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px;
+  background: var(--accent-soft); color: var(--accent);
+  font: 500 12.5px/1.3 var(--mono);
+}
+.kt-after__gpt-status {
+  display: flex; align-items: center; gap: 10px;
+  padding: 11px 14px; border-radius: 10px;
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, var(--line));
+  font: 500 13.5px/1.4 var(--sans); color: var(--ink);
+}
+.kt-after__gpt-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent) }
+
+/* MCP server preview */
+.kt-after__code-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--night-line);
+  font: 500 11px/1 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--on-night-2);
+}
+.kt-after__code {
+  margin: 0; font: 400 13px/1.55 var(--mono); color: var(--on-night);
+  white-space: pre-wrap; word-break: break-word;
+}
+.kt-after__code-fn { color: var(--accent-on-night) }
+.kt-after__code-dim { color: var(--on-night-2) }
+
+/* review fixes: sentence-case headers in the three previews */
+.kt-after__sms-head, .kt-after__code-head { font: 500 12px/1 var(--mono); letter-spacing: 0; text-transform: none }
+.kt-after__msg-who { font: 500 11.5px/1 var(--mono); letter-spacing: 0; text-transform: none }
+
+/* Phones and landscape phones: mono labels and chips at least 12px. The value chip is wider than the plot below about
+   390px, so it may wrap there (it used to spill past its own pill at 320). */
+@media (max-width: 959px) {
+  .kt-after__mono, .kt-after__msg-who { font-size: 12px }
+  .kt-after__chip { font-size: 12px }
+  .kt-after__pt { width: max-content; max-width: 100%; white-space: normal; text-align: center; text-wrap: balance; border-radius: 12px; line-height: 1.3 }
+}
+/* Phones: give the code a little more measure and keep each header label whole */
+@media (max-width: 479px) {
+  .kt-after__strip { padding: 20px }
+  .kt-after__panel { padding: 16px 14px }
+  .kt-after__code { font-size: 12px }
+  .kt-after__sms-head, .kt-after__code-head { flex-wrap: wrap; row-gap: 4px }
+  .kt-after__sms-head > span, .kt-after__code-head > span { white-space: nowrap }
+}
+</style>
+
+<section class="sec kt-after" id="after" aria-labelledby="after-h">
+  <div class="wrap">
+    <div class="head rv">
+      <h2 class="h2" id="after-h">Still on your side after you buy.</h2>
+      <p class="lead">With Plus, at $20 a month, the same thread keeps watching the numbers that move once the car is yours, and tells you when it makes sense to act.</p>
+    </div>
+
+    <div class="kt-after__bento rv" style="--d:1">
+
+      <article class="kt-after__card kt-after__card--sand kt-after__card--wide">
+        <div class="kt-after__top">
+          <p class="label">Car value</p>
+          <h3 class="h3">Know when selling makes sense.</h3>
+        </div>
+        <div class="kt-after__viz" aria-hidden="true">
+          <div class="kt-after__plot">
+            <svg class="kt-after__line" viewBox="0 0 300 120" preserveAspectRatio="none" fill="none" focusable="false" aria-hidden="true">
+              <path d="M0 30 C56 32 104 42 144 53 C196 66 246 84 300 98 L300 120 L0 120 Z" fill="currentColor" fill-opacity=".09" stroke="none"/>
+              <path d="M0 30 C56 32 104 42 144 53 C196 66 246 84 300 98" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+            </svg>
+            <span class="kt-after__guide"></span>
+            <span class="kt-after__dot"></span>
+            <span class="kt-after__chip kt-after__pt">$23,800&nbsp;est.&nbsp;value&nbsp;· Peak&nbsp;window</span>
+          </div>
+          <div class="kt-after__axis"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="kt-after__legend kt-after__mono"><span>Yr 1</span><span>Yr 2</span><span>Yr 3</span></div>
+        </div>
+        <p class="kt-after__body">Tracks your car's resale value and tells you when selling or trading beats holding.</p>
+      </article>
+
+      <article class="kt-after__card kt-after__card--sage kt-after__card--narrow">
+        <div class="kt-after__top">
+          <p class="label">Loan rates</p>
+          <h3 class="h3">Catch refinance drops early.</h3>
+        </div>
+        <div class="kt-after__viz" aria-hidden="true">
+          <div class="kt-after__bars">
+            <div class="kt-after__row">
+              <div class="kt-after__barhead kt-after__mono"><span>Your loan · 6.8% APR</span></div>
+              <span class="kt-after__bar kt-after__bar--a"></span>
+            </div>
+            <div class="kt-after__row">
+              <div class="kt-after__barhead kt-after__mono"><span>Offered now · 5.3% APR</span></div>
+              <span class="kt-after__bar kt-after__bar--b"></span>
+            </div>
+            <div class="kt-after__gap">
+              <span class="kt-after__brace"></span>
+              <span class="kt-after__chip">Save ~$46/mo</span>
+            </div>
+          </div>
+        </div>
+        <p class="kt-after__body">Compares current lender rates with the loan you signed and tells you when refinancing makes sense.</p>
+      </article>
+
+      <article class="kt-after__card kt-after__card--sky kt-after__card--narrow">
+        <div class="kt-after__top">
+          <p class="label">Insurance</p>
+          <h3 class="h3">Spot renewal hikes before they bill.</h3>
+        </div>
+        <div class="kt-after__viz" aria-hidden="true">
+          <div class="kt-after__ticks">
+            <span class="kt-after__chip kt-after__flag">Renewal +$28/mo flagged</span>
+            <div class="kt-after__trow">
+              <i style="--i:0"></i><i style="--i:1"></i><i style="--i:2"></i><i style="--i:3"></i>
+              <i style="--i:4"></i><i style="--i:5"></i><i style="--i:6"></i>
+              <i class="kt-after__hit" style="--i:7"></i>
+              <i class="kt-after__up" style="--i:8"></i><i class="kt-after__up" style="--i:9"></i>
+              <i class="kt-after__up" style="--i:10"></i><i class="kt-after__up" style="--i:11"></i>
+            </div>
+            <div class="kt-after__legend kt-after__mono"><span>Mo 1</span><span>Mo 8</span><span>Mo 12</span></div>
+          </div>
+        </div>
+        <p class="kt-after__body">Watches your renewals and flags when <span class="kt-after__nw">re-shopping</span> the policy would save money.</p>
+      </article>
+
+      <article class="kt-after__card kt-after__card--clay kt-after__card--wide">
+        <div class="kt-after__top">
+          <p class="label">The next car</p>
+          <h3 class="h3">Start the next search in the same thread.</h3>
+        </div>
+        <div class="kt-after__viz" aria-hidden="true">
+          <div class="kt-after__next">
+            <span class="kt-after__bubble">Ready to look for a <span class="kt-after__nw">3-row</span> SUV under $38k?</span>
+            <div class="kt-after__tl">
+              <span class="kt-after__rail"></span>
+              <i class="kt-after__n kt-after__n--start" style="--i:0"></i>
+              <i class="kt-after__n" style="left:25%;--i:1"></i>
+              <i class="kt-after__n" style="left:50%;--i:2"></i>
+              <i class="kt-after__n" style="left:75%;--i:3"></i>
+              <i class="kt-after__n kt-after__n--end" style="--i:4"></i>
+            </div>
+            <div class="kt-after__milestones kt-after__mono">
+              <span>Bought</span><span>Yr 1</span><span>Yr 2</span><span>Yr 3</span><span>Next</span>
+            </div>
+          </div>
+        </div>
+        <p class="kt-after__body">Your preferences, history and past deals stay in one place, so the next search starts where this one ended.</p>
+      </article>
+
+    </div>
+
+    <div class="kt-after__strip rv" id="agents" aria-labelledby="agents-h">
+      <div class="kt-after__strip-grid">
+        <div class="kt-after__strip-left">
+          <h3 class="h3" id="agents-h">Works wherever you start.</h3>
+          <p class="kt-after__strip-copy">Text it directly, open it in ChatGPT, or let your personal assistant hand the purchase to Ambaron through its MCP server.</p>
+          <div class="kt-after__tabs" role="tablist" aria-label="Ways to start with Ambaron">
+            <button class="kt-after__tab" type="button" role="tab" id="kt-tab-sms" aria-selected="true" aria-controls="kt-panel-sms" tabindex="0">Text thread</button>
+            <button class="kt-after__tab" type="button" role="tab" id="kt-tab-gpt" aria-selected="false" aria-controls="kt-panel-gpt" tabindex="-1">ChatGPT app</button>
+            <button class="kt-after__tab" type="button" role="tab" id="kt-tab-mcp" aria-selected="false" aria-controls="kt-panel-mcp" tabindex="-1">MCP server</button>
+          </div>
+        </div>
+
+        <div class="kt-after__strip-right">
+          <div class="kt-after__panel" role="tabpanel" tabindex="0" id="kt-panel-sms" aria-labelledby="kt-tab-sms">
+            <div class="kt-after__sms-head">
+              <span>SMS thread</span>
+            </div>
+            <div class="kt-after__sms-msgs">
+              <p class="kt-after__msg kt-after__msg--user"><span class="kt-after__msg-who">You</span>2022+ compact SUV, under $28k OTD. No white.</p>
+              <p class="kt-after__msg kt-after__msg--agent"><span class="kt-after__msg-who">Ambaron</span>Watching 50 mi around you. I'll text matches and ask before any deposit.</p>
+            </div>
+          </div>
+
+          <div class="kt-after__panel" role="tabpanel" tabindex="0" id="kt-panel-gpt" aria-labelledby="kt-tab-gpt">
+            <div class="kt-after__sms-head">
+              <span>ChatGPT app</span>
+              <span>Handoff</span>
+            </div>
+            <p class="kt-after__gpt-prompt">
+              <span class="kt-after__gpt-mention">@Ambaron</span>
+              <span>Find a 2022 or newer compact SUV under $28,000 out the door</span>
+            </p>
+            <p class="kt-after__gpt-status">
+              <span class="kt-after__gpt-dot" aria-hidden="true"></span>
+              <span>Search started · Updates routed to your text thread</span>
+            </p>
+          </div>
+
+          <div class="kt-after__panel kt-after__panel--code" role="tabpanel" tabindex="0" id="kt-panel-mcp" aria-labelledby="kt-tab-mcp">
+            <div class="kt-after__code-head">
+              <span>MCP tool call</span>
+              <span>mcp.ambaron.app</span>
+            </div>
+            <pre class="kt-after__code"><span class="kt-after__code-dim">call</span> <span class="kt-after__code-fn">ambaron.start_search</span> {
+  "car": "Compact SUV 2022+",
+  "budget_otd": 28000,
+  "exclude_colors": ["white"]
+}
+<span class="kt-after__code-dim">-&gt;</span> { "status": <span class="kt-after__code-fn">"watching"</span>, "thread": "sms" }</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+(function () {
+  var root = document.getElementById('after');
+  if (!root) return;
+
+  /* Beat B: accessible tab switcher for Text thread / ChatGPT app / MCP server */
+  var tabs = root.querySelectorAll('.kt-after__tab');
+  function activateTab(tab, moveFocus) {
+    for (var i = 0; i < tabs.length; i++) {
+      var selected = tabs[i] === tab;
+      tabs[i].setAttribute('aria-selected', selected ? 'true' : 'false');
+      tabs[i].setAttribute('tabindex', selected ? '0' : '-1');
+      var panelId = tabs[i].getAttribute('aria-controls');
+      var panel = panelId ? document.getElementById(panelId) : null;
+      if (panel) panel.hidden = !selected;
+    }
+    if (moveFocus) tab.focus();
+  }
+  for (var t = 0; t < tabs.length; t++) {
+    (function (idx) {
+      tabs[idx].addEventListener('click', function () { activateTab(tabs[idx], false); });
+      tabs[idx].addEventListener('keydown', function (e) {
+        var next = -1;
+        if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = tabs.length - 1;
+        if (next !== -1) {
+          e.preventDefault();
+          activateTab(tabs[next], true);
+        }
+      });
+    })(t);
+  }
+
+  var current = root.querySelector('.kt-after__tab[aria-selected="true"]') || tabs[0];
+  if (current) activateTab(current, false);
+
+  /* Beat A: subtle one-shot draw on scroll-in (visuals stay finished at rest without JS) */
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!('IntersectionObserver' in window)) return;
+  root.classList.add('js');
+  var cards = root.querySelectorAll('.kt-after__card');
+  var AT = 0.25;
+  var io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      var c = e.target;
+      var seen = e.isIntersecting && e.intersectionRatio >= AT;
+      if (!c.getAttribute('data-kt-draw')) {
+        if (seen || document.hidden) { c.setAttribute('data-kt-draw', 'done'); io.unobserve(c); return; }
+        c.setAttribute('data-kt-draw', 'armed');
+        return;
+      }
+      if (!seen) return;
+      c.setAttribute('data-kt-draw', 'done');
+      io.unobserve(c);
+      if (document.hidden) return;
+      c.classList.add('is-wait');
+      void c.offsetWidth;
+      c.classList.remove('is-wait');
+      c.classList.add('is-draw');
+    });
+  }, { threshold: AT });
+  for (var j = 0; j < cards.length; j++) io.observe(cards[j]);
+})();
+</script>

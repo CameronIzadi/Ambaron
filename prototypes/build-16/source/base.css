@@ -1,0 +1,199 @@
+/* Ambaron design system (from build 5; Dawn tokens added in build 12).
+   Palette: warm paper (#FAF9F6), deep ink (#141412), racing green accent (#1E5B3C),
+   dark editorial ink (#0F0E0D) for contrast breaks, and 4 quiet pastels reserved ONLY for the #after bento.
+   Type: Newsreader (display serif 400/500), Inter (UI sans 400/500/600), Geist Mono (eyebrows/data 400/500). */
+:root {
+  --bg: #FAF9F6;
+  --bg-2: #F3F1EC;
+  --bg-3: #E9E6DF;
+  --card: #FFFFFF;
+  --ink: #141412;
+  --ink-2: #3A3935;
+  --ink-3: #68655E;
+  --line: #E4E1DA;
+  --line-2: #CFCBC3;
+  --accent: #1E5B3C;
+  --accent-deep: #16442D;
+  --accent-soft: #E3EDE5;
+  --night: #0F0E0D;
+  --night-2: #191816;
+  --night-3: #22201D;
+  --on-night: #FAFAF8;
+  --on-night-2: #A39F97;
+  --night-line: #2F2D29;
+  --accent-on-night: #8FD1A4;
+  --minus-on-night: #EA9890;
+  /* Pastel card tints — reserved exclusively for the After You Buy bento */
+  --tint-sand: #F1E9D7; --tone-sand: #5B4B20;
+  --tint-sage: #DFEAE0; --tone-sage: #1E5B3C;
+  --tint-sky:  #DFE8F0; --tone-sky:  #24476B;
+  --tint-clay: #F1E0D6; --tone-clay: #7A3A20;
+  /* Dawn: the hero's colour world, shared by the sections that echo it */
+  --dawn: #FCF8F1; --dawn-sky: #D3E0F7; --dawn-rose: #F8D2DA; --dawn-sun: #FF9256; --dawn-sun-2: #FFB27C; --dawn-sun-3: #FFD0A2;
+  --serif: "Newsreader", "Iowan Old Style", Georgia, serif;
+  --sans: "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --ease: cubic-bezier(.16, 1, .3, 1);
+  --gut: clamp(20px, 4.4vw, 64px);
+  interpolate-size: allow-keywords;
+}
+
+* { box-sizing: border-box }
+html { scroll-behavior: smooth; scroll-padding-top: calc(112px + env(safe-area-inset-top, 0px)) }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 400 16.5px/1.5 var(--sans); letter-spacing: -.008em;
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px);
+  z-index: 50; background: var(--bg);
+}
+a { color: inherit }
+p, h1, h2, h3, h4, ul, ol, figure, dl, dd, pre { margin: 0 }
+ul, ol { padding: 0; list-style: none }
+button, input, textarea { font: inherit; color: inherit; letter-spacing: inherit }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 4px }
+.night :focus-visible { outline-color: var(--on-night) }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+
+/* Layout */
+.wrap {
+  max-width: 1240px; margin-inline: auto;
+  padding-left: max(var(--gut), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--gut), env(safe-area-inset-right, 0px));
+}
+.sec { padding-block: clamp(72px, 7.5vw, 116px) }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px 24px }
+.grid > * { min-width: 0 }
+@media (min-width: 960px) { .grid { grid-template-columns: repeat(12, minmax(0, 1fr)) } }
+.night { background: var(--night); color: var(--on-night) }
+
+/* Typography */
+.h1 { font: 400 clamp(44px, 5vw, 72px)/1.04 var(--serif); letter-spacing: -.018em; text-wrap: balance }
+.h2 { font: 400 clamp(34px, 3.6vw, 52px)/1.08 var(--serif); letter-spacing: -.015em; text-wrap: balance }
+.h3 { font: 500 clamp(19px, 1.5vw, 22px)/1.25 var(--sans); letter-spacing: -.02em }
+.lead { font-size: clamp(17px, 1.3vw, 19.5px); line-height: 1.48; color: var(--ink-2); text-wrap: pretty }
+.night .lead { color: var(--on-night-2) }
+.label { font: 500 12px/1.3 var(--mono); letter-spacing: 0; color: var(--ink-3) }
+.night .label { color: var(--on-night-2) }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.head { display: grid; gap: 16px; align-content: start; margin-bottom: clamp(32px, 4vw, 56px) }
+.head .h2 { max-width: 18ch }
+.head .lead { max-width: 48ch }
+.cap { font: 400 12px/1.5 var(--mono); letter-spacing: .01em; color: var(--ink-3); text-wrap: pretty }
+.cap b { font-weight: 500; color: var(--ink) }
+.night .cap { color: var(--on-night-2) }
+.night .cap b { color: var(--on-night) }
+
+/* Buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 46px; padding: 0 22px; border: 0; border-radius: 999px;
+  background: var(--ink); color: #FFFFFF; font: 500 15px/1 var(--sans); letter-spacing: -.006em;
+  text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background-color .2s ease-in-out, color .2s ease-in-out, box-shadow .2s ease-in-out, transform .2s var(--ease);
+}
+.btn:hover { background: #3A3834 }
+.btn:active { transform: scale(.98) }
+.btn--accent { background: var(--accent) }
+.btn--accent:hover { background: var(--accent-deep) }
+.btn--line { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2) }
+.btn--line:hover { background: var(--bg-2); color: var(--ink) }
+.btn--light { background: var(--on-night); color: var(--night) }
+.btn--light:hover { background: #E6E3DC; color: var(--night) }
+.btn--sm { height: 40px; min-height: 44px; padding: 0 18px; font-size: 14.5px }
+
+/* Shared product surfaces & media placeholders */
+.win {
+  min-width: 0; background: var(--card); border-radius: 14px; overflow: hidden;
+  box-shadow: 0 0 0 1px var(--line), 0 16px 40px -24px rgba(20, 20, 18, .18);
+}
+.win__bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 18px; border-bottom: 1px solid var(--line) }
+.win__foot { padding: 13px 18px; border-top: 1px solid var(--line); font-size: 14px; color: var(--ink-2); background: var(--bg) }
+.scroller { overflow-x: auto }
+.scroller:focus-visible { outline-offset: -2px }
+.tagc { display: inline-flex; align-items: center; font-size: 12.5px; font-weight: 500; line-height: 1.3; padding: 3px 9px; border-radius: 999px; background: var(--bg-2); color: var(--ink-2); white-space: nowrap }
+.tagc--good { background: var(--accent-soft); color: var(--accent) }
+
+/* Editorial media placeholder slot (clean, architectural, easy to drop real assets into) */
+.slot {
+  position: relative; overflow: hidden; display: grid; place-items: center;
+  background-color: var(--bg-2);
+  background-image:
+    linear-gradient(135deg, rgba(20, 20, 18, .025) 25%, transparent 25%, transparent 50%, rgba(20, 20, 18, .025) 50%, rgba(20, 20, 18, .025) 75%, transparent 75%);
+  background-size: 24px 24px;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.night .slot {
+  background-color: var(--night-2);
+  background-image:
+    linear-gradient(135deg, rgba(250, 250, 248, .03) 25%, transparent 25%, transparent 50%, rgba(250, 250, 248, .03) 50%, rgba(250, 250, 248, .03) 75%, transparent 75%);
+  border-color: var(--night-line);
+  color: var(--on-night-2);
+}
+.slot__meta {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+  background: rgba(250, 249, 246, .9); border: 1px solid var(--line-2);
+  font: 500 11px/1.2 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2);
+}
+.night .slot__meta {
+  background: rgba(15, 14, 13, .82); border-color: var(--night-line); color: var(--on-night);
+}
+
+/* Get started: one email field, shared by the opening and the closing. After Decagon's, measured on its
+   live page (prototypes/tools/record_interaction.py, 2026-11-24): a pill of about 528 x 73, white at 35%
+   over a 25px blur with a faint white edge, an 18px placeholder, and a dark 133 x 43 button inside it whose
+   background eases over .3s. Ambaron works by text message, so nothing is searched from the page itself. */
+.kt-signup {
+  position: relative; display: flex; align-items: center; gap: 8px;
+  min-height: 68px; padding: 10px 10px 10px 28px; border-radius: 999px;
+  background: rgba(255, 255, 255, .5); border: 1px solid rgba(255, 255, 255, .6);
+  -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, .06), 0 24px 48px -28px rgba(132, 68, 24, .32);
+  text-align: left;
+  transition: background-color .25s ease, box-shadow .25s ease;
+}
+.kt-signup:focus-within {
+  background: rgba(255, 255, 255, .78);
+  box-shadow: 0 0 0 2px #141412, 0 24px 48px -28px rgba(132, 68, 24, .32);
+}
+.kt-signup input {
+  /* width 0 and grow: the field's own default width must not set how wide the pill wants to be */
+  flex: 1 1 0%; width: 0; min-width: 0; height: 46px; padding: 0; border: 0; border-radius: 0; background: transparent; outline: none;
+  font: inherit; font-size: 18px; color: var(--ink);
+}
+.kt-signup input::placeholder { color: #5C5850; opacity: 1 }
+/* forced colours drop the shadow ring, so the focused pill gets a real outline there */
+@media (forced-colors: active) { .kt-signup:focus-within { outline: 2px solid Highlight; outline-offset: 2px } }
+.kt-signup__btn {
+  flex: none; height: 46px; padding: 0 24px; border: 0; border-radius: 999px;
+  background: #141412; color: #FFFFFF; font: inherit; font-weight: 500; font-size: 16px; white-space: nowrap; cursor: pointer;
+  transition: background-color .3s ease, transform .15s var(--ease);
+}
+.kt-signup__btn:hover { background: #3A3834 }
+.kt-signup__btn:active { transform: scale(.98) }
+.kt-signup__btn:focus-visible { outline: 2px solid #141412; outline-offset: 3px }
+.kt-signup__done { display: none; flex: 1 1 auto; min-width: 0; margin: 0; font-size: 16.5px; line-height: 1.35; color: var(--ink); outline: none }
+.kt-signup.is-sent { padding-right: 28px }
+/* focus moves to the confirmation so it is read out; it is not a field, so no focus ring round the pill */
+.kt-signup.is-sent:focus-within { background: rgba(255, 255, 255, .5); box-shadow: 0 0 0 1px rgba(20, 20, 18, .06), 0 24px 48px -28px rgba(132, 68, 24, .32) }
+.kt-signup.is-sent input, .kt-signup.is-sent .kt-signup__btn { display: none }
+.kt-signup.is-sent .kt-signup__done { display: block }
+@media (max-width: 479px) {
+  .kt-signup { min-height: 62px; padding: 8px 8px 8px 20px }
+  .kt-signup input { font-size: 16px }
+  .kt-signup__btn { height: 46px; padding: 0 18px; font-size: 15px }
+  .kt-signup.is-sent { padding-right: 20px }
+  .kt-signup__done { font-size: 15.5px }
+}
+
+/* Scroll reveal: visible at rest, subtle rise on scroll */
+@keyframes rise { from { opacity: .25; transform: translateY(20px) } }
+.rv-in { animation: rise .75s var(--ease) both; animation-delay: calc(var(--d, 0) * 80ms) }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto }
+  *, *::before, *::after { animation: none !important; transition: none !important }
+}
+[hidden] { display: none !important }

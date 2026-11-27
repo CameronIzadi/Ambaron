@@ -1,0 +1,178 @@
+<style>
+/* Closing: Lovable's ending (the opening repeated over a glow rising from the bottom) inside the hero's own
+   Dawn scene card, so the page ends where it began. Footer on the light page ground. */
+.kt-close { padding-block: 0 }
+.kt-close__scene {
+  position: relative; isolation: isolate; overflow: hidden;
+  margin-inline: 10px; border-radius: 28px;
+  padding-block: clamp(88px, 11vw, 160px);
+  background: var(--dawn); color: var(--ink);
+}
+@media (max-width: 640px) {
+  .kt-close__scene { margin-inline: 6px; border-radius: 22px }
+}
+
+/* The hero's Dawn: two corner tints at the top, a dotted field, film grain */
+.kt-close__wash {
+  position: absolute; inset: 0; z-index: -4; pointer-events: none;
+  background:
+    radial-gradient(960px 540px at 8% -4%, var(--dawn-sky) 0%, color-mix(in srgb, var(--dawn-sky) 0%, transparent) 68%),
+    radial-gradient(920px 540px at 94% -4%, var(--dawn-rose) 0%, color-mix(in srgb, var(--dawn-rose) 0%, transparent) 68%);
+}
+.kt-close__scene::before {
+  content: ""; position: absolute; inset: 0; z-index: -3; pointer-events: none;
+  background-image: radial-gradient(circle, rgba(20, 20, 18, .085) 1px, transparent 1.4px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 38%, #000 18%, transparent 82%);
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 38%, #000 18%, transparent 82%);
+}
+.kt-close__scene::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  opacity: .11; mix-blend-mode: multiply;
+}
+
+/* The sunrise: a wide glow rising from the bottom centre, strongest at the bottom edge */
+.kt-close__sun {
+  position: absolute; inset: 0; z-index: -2; pointer-events: none;
+  transform-origin: 50% 100%;
+  --sun-w: 36%; --sun-h: 40%; --halo-w: 78%; --halo-h: 64%;
+  background:
+    radial-gradient(var(--sun-w) var(--sun-h) at 50% 100%,
+      color-mix(in srgb, var(--dawn-sun) 92%, transparent) 0%,
+      color-mix(in srgb, var(--dawn-sun) 46%, transparent) 46%,
+      color-mix(in srgb, var(--dawn-sun) 0%, transparent) 100%),
+    radial-gradient(var(--halo-w) var(--halo-h) at 50% 100%,
+      color-mix(in srgb, var(--dawn-sun) 90%, transparent) 0%,
+      color-mix(in srgb, var(--dawn-sun-2) 78%, transparent) 26%,
+      color-mix(in srgb, var(--dawn-sun-3) 62%, transparent) 52%,
+      color-mix(in srgb, var(--dawn-sun-3) 26%, transparent) 76%,
+      color-mix(in srgb, var(--dawn-sun-3) 0%, transparent) 100%);
+}
+@media (max-width: 640px) {
+  .kt-close__sun { --sun-w: 70%; --sun-h: 32%; --halo-w: 140%; --halo-h: 60% }
+}
+/* With the script: the glow rests low and soft below the fold, then rises when the card comes into view */
+.kt-close.js .kt-close__sun {
+  opacity: .5; transform: translateY(14%) scaleY(.82);
+  transition: opacity 1.8s cubic-bezier(.22, .61, .36, 1), transform 2.4s cubic-bezier(.22, .61, .36, 1);
+}
+.kt-close.js.is-up .kt-close__sun { opacity: 1; transform: none }
+
+/* Centred content: the headline, then the opening's prompt box */
+.kt-close__in { display: grid; justify-items: center; text-align: center }
+.kt-close__h {
+  font: 400 clamp(44px, 5.4vw, 80px)/1.04 var(--serif); letter-spacing: -.022em;
+  max-width: 16ch; text-wrap: balance; color: var(--ink);
+}
+.kt-close__ask { width: min(520px, 100%); margin-top: clamp(32px, 3.6vw, 48px) }
+/* Footer on the light page ground */
+.kt-foot { padding-block: 40px 56px; background: var(--bg) }
+.kt-foot__row { display: flex; align-items: center; justify-content: space-between; gap: 8px 40px; flex-wrap: wrap }
+.kt-foot__row > * { min-width: 0 }
+.kt-foot__brand {
+  display: inline-flex; align-items: center; min-height: 44px;
+  font: 500 26px/1 var(--serif); letter-spacing: -.02em; text-decoration: none; color: var(--ink);
+}
+.kt-foot nav { display: flex; flex-wrap: wrap; gap: 0 28px; font-size: 15px }
+.kt-foot nav a {
+  display: inline-flex; align-items: center; min-height: 44px;
+  text-decoration: none; color: var(--ink-2); transition: color .2s ease;
+}
+.kt-foot nav a:hover { color: var(--ink) }
+.kt-foot__base { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--line) }
+.kt-foot__legal {
+  max-width: 88ch; font-size: 13.5px; line-height: 1.55; color: var(--ink-3); text-wrap: pretty;
+}
+</style>
+
+<section class="kt-close" id="close" aria-labelledby="close-h">
+  <div class="kt-close__scene">
+    <span class="kt-close__wash" aria-hidden="true"></span>
+    <span class="kt-close__sun" aria-hidden="true"></span>
+    <div class="wrap">
+      <div class="kt-close__in">
+        <h2 class="kt-close__h rv" id="close-h">The AI advocate for car buyers.</h2>
+        <div class="kt-close__ask rv" style="--d:1">
+          <form class="kt-signup" id="ask-2" method="dialog">
+            <label class="sr" for="ask-2-email">Email address</label>
+            <input id="ask-2-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" required placeholder="Email address" enterkeyhint="go">
+            <button class="kt-signup__btn" type="submit">Get started</button>
+            <p class="kt-signup__done" tabindex="-1"></p>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="kt-foot">
+  <div class="wrap">
+    <div class="kt-foot__row">
+      <a class="kt-foot__brand" href="#top" aria-label="Ambaron home">Ambaron</a>
+      <nav aria-label="Footer">
+        <a href="#what">Product</a>
+        <a href="#reach">Channels</a>
+        <a href="#after">Ownership</a>
+        <a href="#close">Pricing</a>
+      </nav>
+    </div>
+    <div class="kt-foot__base">
+      <p class="kt-foot__legal">© 2026 Ambaron. In states requiring a buyer's-agent or auto-broker license, Ambaron operates under the applicable license. All vehicle listings, quotes, deal sheets, and ownership figures shown on this page are illustrative examples.</p>
+    </div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  /* closing: the sunrise rises into view */
+  const sec = document.getElementById('close');
+  if (!sec) return;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!reduce && 'IntersectionObserver' in window) {
+    sec.classList.add('js');
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        io.disconnect();
+        requestAnimationFrame(() => requestAnimationFrame(() => sec.classList.add('is-up')));
+      }
+    }, { threshold: 0.25 });
+    io.observe(sec);
+  }
+
+  /* The email field: nothing is sent anywhere in this mock. A valid address swaps the field for a
+     confirmation in the same pill, and focus moves to it so it is read out. */
+  const signup = document.getElementById('ask-2');
+  if (signup) {
+    const email = signup.querySelector('input[type="email"]');
+    const done = signup.querySelector('.kt-signup__done');
+    signup.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!email || !done || !email.checkValidity()) return;
+      done.textContent = "Thanks. We'll email you the number to text.";
+      signup.classList.add('is-sent');
+      done.focus({ preventScroll: true });
+    });
+  }
+})();
+</script>
+
+<script>
+(function () {
+  /* shared: content is visible at rest and plays its entrance as it scrolls into view */
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!('IntersectionObserver' in window)) return;
+  document.querySelectorAll('.rv').forEach(function (el) {
+    if (el.getBoundingClientRect().top <= window.innerHeight) return;
+    var io = new IntersectionObserver(function (entries) {
+      if (entries.some(function (e) { return e.isIntersecting; })) {
+        io.disconnect();
+        el.classList.add('rv-in');
+      }
+    }, { rootMargin: '0px 0px 40px 0px' });
+    io.observe(el);
+  });
+})();
+</script>

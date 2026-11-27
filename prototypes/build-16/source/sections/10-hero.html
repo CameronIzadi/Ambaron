@@ -1,0 +1,532 @@
+<style>
+/* Nav: Granola floating pill. Transparent over the hero scene, morphing smoothly into a frosted white pill on scroll. */
+.kt-nav {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 40;
+  padding-top: 0; transition: padding-top .3s var(--ease);
+}
+.kt-nav__in {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 20px;
+  height: 70px; margin-inline: auto; max-width: 1240px; border-radius: 999px;
+  padding-inline: 14px;
+  background: rgba(250, 249, 246, 0);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, 0), 0 8px 24px -12px rgba(20, 20, 18, 0);
+  transition: max-width .3s var(--ease), height .3s var(--ease), background-color .3s var(--ease), box-shadow .3s var(--ease), padding .3s var(--ease);
+}
+.kt-nav.is-stuck { padding-top: 10px }
+.kt-nav.is-stuck .kt-nav__in {
+  max-width: 880px; height: 58px; padding-inline: 22px 8px;
+  background: rgba(250, 249, 246, .9);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, .12), 0 10px 30px -14px rgba(20, 20, 18, .22);
+}
+.kt-nav__brand {
+  display: inline-flex; align-items: center; min-height: 44px; justify-self: start;
+  font: 500 24px/1 var(--serif); letter-spacing: -.02em; text-decoration: none;
+  color: var(--ink); transition: color .2s ease;
+}
+.kt-nav__links { display: none; gap: 26px; font-size: 14.5px }
+.kt-nav__links a {
+  display: inline-flex; align-items: center; min-height: 44px;
+  text-decoration: none; color: var(--ink-2); transition: color .2s ease;
+}
+.kt-nav__links a:hover { color: var(--ink) }
+.kt-nav__cta { display: inline-flex; align-items: center; gap: 2px; justify-self: end }
+.kt-nav__login {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 999px;
+  font-size: 14.5px; text-decoration: none; color: var(--ink-2); transition: color .2s ease;
+}
+.kt-nav__login:hover { color: var(--ink) }
+.kt-nav__login { white-space: nowrap }
+/* Phones and tablets: the four links and Log in move into a menu under the bar */
+.kt-nav > .wrap { position: relative }
+.kt-nav__menu {
+  display: none; place-items: center; width: 44px; height: 44px; margin-left: 4px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: var(--ink); cursor: pointer;
+  transition: background-color .2s ease;
+}
+.kt-nav__menu:hover, .kt-nav__menu[aria-expanded="true"] { background: rgba(20, 20, 18, .07) }
+.kt-nav__menu:focus-visible { outline: 2px solid #141412; outline-offset: 2px }
+.kt-nav__sheet {
+  position: absolute; top: calc(100% + 8px); z-index: 41;
+  left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; padding: 8px; border-radius: 22px;
+  max-height: calc(100svh - 96px); overflow-y: auto; overscroll-behavior: contain;
+  background: rgba(250, 249, 246, .97);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, .1), 0 24px 48px -20px rgba(20, 20, 18, .32);
+}
+.kt-nav__sheet a {
+  display: flex; align-items: center; min-height: 50px; padding: 0 16px; border-radius: 14px;
+  font-size: 17px; text-decoration: none; color: var(--ink);
+}
+.kt-nav__sheet a:hover, .kt-nav__sheet a:focus-visible { background: rgba(20, 20, 18, .05) }
+.kt-nav__sheet a.kt-nav__sheet-login { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 14px 14px; color: var(--ink-2) }
+@media (max-width: 959px) {
+  .kt-nav__menu:not([hidden]) { display: grid }
+  .kt-nav.has-menu .kt-nav__login { display: none }
+}
+@media (min-width: 960px) { .kt-nav__sheet { display: none } }
+@media (max-width: 359px) {
+  .kt-nav__in { gap: 8px; padding-inline: 10px }
+  .kt-nav.is-stuck .kt-nav__in { padding-inline: 16px 6px }
+  .kt-nav__menu { margin-left: 0 }
+}
+@media (min-width: 960px) {
+  .kt-nav__in { grid-template-columns: 1fr auto 1fr }
+  .kt-nav__links { display: flex }
+}
+
+/* Hero: build-9's clean luminous atmospheric worlds (Dawn, Blue hour, Racing green), tightened to 1 clean desktop viewport. */
+.kt-hero { margin-top: -70px; padding-block: 10px clamp(44px, 5vw, 72px) }
+.kt-hero__scene {
+  position: relative; isolation: isolate; overflow: hidden;
+  margin-inline: 10px; border-radius: 28px;
+  display: grid; align-items: center;
+  min-height: clamp(640px, calc(100svh - 24px), 856px);
+  padding-block: calc(70px + clamp(16px, 2.2vw, 32px)) clamp(28px, 3.6vw, 48px);
+  background: #FCF8F1; color: var(--s-ink);
+}
+@media (max-width: 640px) {
+  .kt-hero__scene { margin-inline: 6px; border-radius: 22px; min-height: auto }
+}
+
+/* The hero's colour world: Dawn */
+.kt-hero__scene[data-look="dawn"] {
+  --s-ink: #141412; --s-ink2: #4A463F; --s-accent: #141412; --s-dot: rgba(20, 20, 18, .085);
+  --s-glow: radial-gradient(closest-side, rgba(255, 146, 86, .9) 0%, rgba(255, 178, 124, .68) 28%, rgba(255, 208, 162, .46) 56%, rgba(255, 226, 192, 0) 100%);
+  --s-shadow: rgba(132, 68, 24, .28); --s-ring: rgba(20, 20, 18, .12); --s-focus: #141412;
+  --s-send: #141412; --s-send-ink: #FFFFFF; --s-send-hover: #3A3834;
+  --s-grain: .11; --s-blend: multiply;
+}
+
+/* Subtle dot field, film grain and a directional glow behind the iPhone */
+.kt-hero__scene::before {
+  content: ""; position: absolute; inset: 0; z-index: -3; pointer-events: none;
+  background-image: radial-gradient(circle, var(--s-dot) 1px, transparent 1.4px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 66% at 54% 48%, #000 18%, transparent 82%);
+  mask-image: radial-gradient(ellipse 80% 66% at 54% 48%, #000 18%, transparent 82%);
+}
+.kt-hero__scene::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  opacity: var(--s-grain); mix-blend-mode: var(--s-blend);
+}
+.kt-hero__glow {
+  position: absolute; z-index: -2; pointer-events: none;
+  left: 50%; top: 44%; width: min(1100px, 160%); height: 760px; translate: -50% 0;
+  background: var(--s-glow);
+}
+@media (min-width: 960px) {
+  .kt-hero__glow { left: 74%; top: 50%; width: 1020px; height: 820px; translate: -50% -50% }
+}
+
+/* Split opening layout */
+.kt-hero__grid {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 36px; align-items: center;
+}
+@media (min-width: 960px) {
+  .kt-hero__grid {
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr);
+    gap: clamp(32px, 5vw, 88px);
+  }
+}
+
+/* Left column: 2-line display headline + crisp subhead + pure white prompt card */
+/* one column that cannot grow past the column it sits in, whatever its items would like to be */
+.kt-hero__copy { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 20px; min-width: 0 }
+.kt-hero__h1 {
+  font: 400 clamp(42px, 4.9vw, 72px)/1.04 var(--serif); letter-spacing: -.022em;
+  color: var(--s-ink); max-width: 17ch; text-wrap: balance;
+}
+.kt-hero__h1 .w { display: inline-block; animation: kt-word .75s var(--ease) both; animation-delay: calc(var(--i) * 30ms + 30ms) }
+.kt-hero__h1 .kt-hero__accent { color: var(--s-accent) }
+@keyframes kt-word { from { opacity: .25; filter: blur(4px); transform: translateY(.28em) } }
+.kt-hero__lead {
+  font-size: clamp(17px, 1.3vw, 19.5px); line-height: 1.48;
+  /* The measure is in em, not ch: a ch is the width of the font's zero, so the box was narrower until
+     the web font arrived, the line wrapped differently, and the centred column moved by 14px. */
+  color: var(--s-ink2); max-width: 24.6em; text-wrap: pretty;
+}
+
+.kt-hero__ask { width: min(520px, 100%); margin-top: 10px }
+
+/* Right column: an iPhone in the current Messages layout, in a light frame (Cameron's reference, 2026-11-23).
+   Larger type and a shorter thread than before, so the conversation has room. */
+.kt-hero__visual { display: grid; justify-items: center; align-items: center; min-width: 0 }
+.kt-hero .ip {
+  --blue: #006FE6; --gray: #E9E9EB; --sys: #6C6C70; --glass: #F1F1F3;
+  position: relative; width: min(340px, 100%); padding: 10px; border-radius: 56px;
+  background: rgba(255, 255, 255, .7);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .9), 0 0 0 1px rgba(20, 20, 18, .06), 0 44px 80px -34px var(--s-shadow);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: -.012em;
+}
+/* the screen keeps its size when a new message arrives; older messages scroll up under the header */
+.kt-hero .ip__screen {
+  position: relative; display: flex; flex-direction: column; height: 716px;
+  border-radius: 46px; background: #FFFFFF; color: #000000; overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, .05);
+}
+.kt-hero .ip__status {
+  display: flex; align-items: center; justify-content: space-between; flex: none;
+  height: 46px; padding: 12px 26px 0 32px; font-size: 15px; font-weight: 600;
+}
+.kt-hero .ip__status span { display: inline-flex; align-items: center; gap: 5px }
+.kt-hero .ip__head {
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; flex: none;
+  padding: 6px 14px 2px;
+}
+.kt-hero .ip__btn {
+  width: 36px; height: 36px; margin-top: 5px; border-radius: 50%;
+  background: var(--glass); color: #1C1C1E; display: grid; place-items: center;
+}
+.kt-hero .ip__head > :last-child { justify-self: end }
+.kt-hero .ip__who { display: grid; justify-items: center; gap: 4px }
+.kt-hero .ip__avatar {
+  width: 46px; height: 46px; border-radius: 50%; background: #1E5B3C; color: #FFFFFF;
+  display: grid; place-items: center; font: 500 23px/1 var(--serif);
+}
+.kt-hero .ip__name {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px 3px 10px; border-radius: 999px;
+  background: var(--glass); font-size: 12.5px; font-weight: 600; line-height: 1.3; color: #000000;
+}
+.kt-hero .ip__name svg { color: #8E8E93 }
+.kt-hero .ip__thread {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-start;
+  padding: 0 14px 8px; overflow-y: auto; scrollbar-width: none; font-size: 14px; line-height: 1.3;
+}
+.kt-hero .ip__thread::-webkit-scrollbar { display: none }
+.kt-hero .ip__thread:focus-visible { outline-offset: -3px; border-radius: 14px }
+.kt-hero .im {
+  position: relative; flex: none; max-width: 80%; padding: 6.5px 12px; border-radius: 18px;
+  overflow-wrap: anywhere; margin-top: 6px; isolation: isolate;
+}
+.kt-hero .im--me { align-self: flex-end; background: var(--blue); color: #FFFFFF; text-wrap: balance }
+.kt-hero .im--ag { align-self: flex-start; background: var(--gray); color: #000000 }
+.kt-hero .im--me.im--tail::before, .kt-hero .im--ag.im--tail::before { content: ""; position: absolute; z-index: -1; bottom: 0; width: 18px; height: 16px }
+.kt-hero .im--me.im--tail::after, .kt-hero .im--ag.im--tail::after { content: ""; position: absolute; z-index: -1; bottom: 0; width: 10px; height: 16px; background: #FFFFFF }
+.kt-hero .im--me.im--tail::before { right: -5px; background: var(--blue); border-bottom-left-radius: 15px 13px }
+.kt-hero .im--me.im--tail::after { right: -10px; border-bottom-left-radius: 9px }
+.kt-hero .im--ag.im--tail::before { left: -5px; background: var(--gray); border-bottom-right-radius: 15px 13px }
+.kt-hero .im--ag.im--tail::after { left: -10px; border-bottom-right-radius: 9px }
+.kt-hero .im--time { align-self: center; max-width: none; margin-top: 10px; padding: 0 0 2px; font-size: 11px; color: var(--sys) }
+.kt-hero .im--time b, .kt-hero .im--meta b { font-weight: 600 }
+.kt-hero .im--meta { align-self: flex-end; max-width: none; margin-top: 3px; padding: 0 4px; font-size: 11px; color: var(--sys) }
+/* the match arrives as a photo with its details set over the lower edge */
+.kt-hero .im--card {
+  display: flex; flex-direction: column; justify-content: flex-end; gap: 1px;
+  width: 80%; aspect-ratio: 4 / 3; padding: 11px 13px 10px; border-radius: 18px;
+  background: #2A2A2C; color: #FFFFFF; overflow: hidden;
+}
+.kt-hero .im--card::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(rgba(0, 0, 0, 0) 36%, rgba(0, 0, 0, .6) 60%, rgba(0, 0, 0, .84) 100%) }
+.kt-hero img.im__photo { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: 50% 35% }
+.kt-hero .im--card strong { font-size: 14px; font-weight: 600; line-height: 1.25 }
+.kt-hero .im--card span:not(.sr) { font-size: 11.5px; line-height: 1.3 }
+.kt-hero .im--card em { font-style: normal; font-size: 11.5px; font-weight: 600; line-height: 1.3 }
+.kt-hero .im--typing {
+  align-self: flex-start; flex: none; display: none; gap: 4px; margin-top: 6px;
+  padding: 11px 13px; border-radius: 18px; background: var(--gray);
+}
+.kt-hero .im--typing.is-on { display: flex }
+.kt-hero .im--typing i { width: 7px; height: 7px; border-radius: 50%; background: #8E8E93; animation: kt-blink 1.2s ease-in-out infinite both }
+.kt-hero .im--typing i:nth-child(2) { animation-delay: .15s }
+.kt-hero .im--typing i:nth-child(3) { animation-delay: .3s }
+@keyframes kt-blink { 0%, 80%, 100% { opacity: .3 } 40% { opacity: 1 } }
+.kt-hero #im-extra { display: contents }
+.kt-hero .ip__bar { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 14px 4px }
+.kt-hero .ip__plus {
+  width: 36px; height: 36px; flex: none; border-radius: 50%; background: #FFFFFF; color: #1C1C1E;
+  box-shadow: 0 0 0 1px #E3E3E7, 0 1px 3px rgba(0, 0, 0, .06); display: grid; place-items: center;
+}
+.kt-hero .ip__field {
+  flex: 1; display: flex; align-items: center; justify-content: space-between;
+  height: 36px; padding: 0 12px 0 14px; border-radius: 18px;
+  box-shadow: 0 0 0 1px #E3E3E7, 0 1px 3px rgba(0, 0, 0, .05);
+  font-size: 15px; color: #A0A0A6;
+}
+.kt-hero .ip__field svg { color: #8E8E93 }
+.kt-hero .ip__home { flex: none; width: 124px; height: 5px; margin: 9px auto 8px; border-radius: 3px; background: #1C1C1E }
+/* keep the whole phone inside the first screen on shorter desktop windows */
+@media (min-width: 960px) and (max-height: 868px) { .kt-hero__visual .ip { zoom: .94 } }
+@media (min-width: 960px) and (max-height: 830px) { .kt-hero__visual .ip { zoom: .89 } }
+@media (min-width: 960px) and (max-height: 790px) { .kt-hero__visual .ip { zoom: .84 } }
+@media (min-width: 960px) and (max-height: 750px) { .kt-hero__visual .ip { zoom: .78 } }
+@media (min-width: 960px) and (max-height: 710px) { .kt-hero__visual .ip { zoom: .73 } }
+@media (min-width: 960px) and (max-height: 670px) { .kt-hero__visual .ip { zoom: .67 } }
+@media (min-width: 960px) and (max-height: 630px) { .kt-hero__visual .ip { zoom: .62 } }
+@media (min-width: 960px) and (max-height: 590px) { .kt-hero__visual .ip { zoom: .56 } }
+/* on phones the page scrolls the phone's lower edge into view after a search, clear of the sticky nav */
+.kt-hero .ip { scroll-margin-block: 84px 16px }
+
+/* Playing states: NEVER wipe the initial match card; only animate replay or final live reply */
+.kt-hero.is-playing [data-t]:not(.is-shown) { display: none }
+.kt-hero.is-playing #im-extra { display: none }
+.kt-hero .is-new { animation: kt-pop .38s var(--ease) both }
+@keyframes kt-pop { from { opacity: 0; transform: translateY(6px) scale(.97) } }
+
+/* Below the hero frame: the partner strip */
+.kt-hero__below { padding-top: clamp(32px, 4vw, 48px) }
+
+/* Partner logo strip */
+.kt-hero__logos { display: grid; gap: 10px }
+.kt-hero__cells {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--line); border-left: 1px solid var(--line);
+}
+@media (min-width: 640px) { .kt-hero__cells { grid-template-columns: repeat(3, minmax(0, 1fr)) } }
+@media (min-width: 960px) { .kt-hero__cells { grid-template-columns: repeat(6, minmax(0, 1fr)) } }
+.kt-hero__cells span {
+  display: grid; place-items: center; height: 68px;
+  border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  font: 400 11px/1 var(--mono); letter-spacing: .05em; text-transform: uppercase; color: var(--ink-3);
+}
+
+/* ---------- review fixes ---------- */
+@media (min-width: 960px) and (max-height: 730px) {
+  .kt-hero__h1 { font-size: clamp(40px, 4.7vw, 66px) }
+  .kt-hero__copy { gap: 16px }
+}
+/* sentence-case labels */
+.kt-hero__cells span { font: 400 12px/1 var(--mono); letter-spacing: 0; text-transform: none }
+
+/* ---------- review fixes, round 2 (Sol 6.2 review) ---------- */
+/* very short desktop windows: the scene follows its content, not a 640px minimum */
+@media (min-width: 960px) and (max-height: 664px) { .kt-hero__scene { min-height: 0 } }
+
+/* The hero's content has a definite width. As a grid item with auto side margins it was sized by its text,
+   so it jumped sideways when the web fonts arrived and each time the prompt box's example changed. */
+.kt-hero__scene > .wrap { width: 100% }
+
+/* The colour arrives after the page does: the paper is there at once, then the two corner tints
+   and the glow behind the phone fade up (Decagon's opening does the same with its gradient). */
+.kt-hero__wash {
+  position: absolute; inset: 0; z-index: -4; pointer-events: none;
+  background:
+    radial-gradient(1080px 620px at 8% -4%, var(--dawn-sky) 0%, rgba(211, 224, 247, 0) 72%),
+    radial-gradient(1040px 620px at 94% -4%, var(--dawn-rose) 0%, rgba(248, 210, 218, 0) 72%);
+  animation: kt-wash 3s cubic-bezier(.45, .05, .55, .95) .15s both;
+}
+.kt-hero__glow { animation: kt-glow 4.5s cubic-bezier(.45, .05, .55, .95) .4s both }
+@keyframes kt-wash { from { opacity: 0 } }
+@keyframes kt-glow { from { opacity: 0 } }
+</style>
+
+<header class="kt-nav" id="nav" data-look="dawn">
+  <div class="wrap">
+    <div class="kt-nav__in">
+      <a class="kt-nav__brand" href="#top" aria-label="Ambaron home">Ambaron</a>
+      <nav class="kt-nav__links" aria-label="Primary">
+        <a href="#what">Product</a>
+        <a href="#reach">Channels</a>
+        <a href="#after">Ownership</a>
+        <a href="#close">Pricing</a>
+      </nav>
+      <div class="kt-nav__cta">
+        <a class="kt-nav__login" href="#start">Log in</a>
+        <a class="btn btn--sm" href="#start">Get started</a>
+        <button class="kt-nav__menu" id="nav-menu-btn" type="button" aria-expanded="false" aria-controls="nav-sheet" hidden>
+          <span class="sr">Menu</span>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 7h13M3.5 13h13"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="kt-nav__sheet" id="nav-sheet" hidden>
+      <a href="#what">Product</a>
+      <a href="#reach">Channels</a>
+      <a href="#after">Ownership</a>
+      <a href="#close">Pricing</a>
+      <a class="kt-nav__sheet-login" href="#start">Log in</a>
+    </div>
+  </div>
+</header>
+
+<main>
+<section class="kt-hero" id="top" aria-labelledby="hero-h">
+  <div class="kt-hero__scene" id="scene" data-look="dawn">
+    <span class="kt-hero__wash" aria-hidden="true"></span>
+    <span class="kt-hero__glow" aria-hidden="true"></span>
+
+    <div class="wrap">
+      <div class="kt-hero__grid">
+        <div class="kt-hero__copy">
+          <h1 class="kt-hero__h1" id="hero-h">
+            <span class="w" style="--i:0">The</span> <span class="w" style="--i:1">AI</span> <span class="w" style="--i:2">advocate</span>
+            <span class="w" style="--i:3">for</span> <span class="w" style="--i:4">car</span> <span class="w" style="--i:5">buyers.</span>
+          </h1>
+          <p class="kt-hero__lead">The right car, a fair price in writing, and paperwork checked line by line. Without the haggling.</p>
+
+          <div class="kt-hero__ask" id="start">
+            <form class="kt-signup" id="ask" method="dialog">
+              <label class="sr" for="ask-email">Email address</label>
+              <input id="ask-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" required placeholder="Email address" enterkeyhint="go">
+              <button class="kt-signup__btn" type="submit">Get started</button>
+              <p class="kt-signup__done" tabindex="-1"></p>
+            </form>
+          </div>
+        </div>
+
+        <div class="kt-hero__visual">
+          <div class="ip" id="phone">
+            <div class="ip__screen">
+              <div class="ip__status" aria-hidden="true">
+                <span>9:41</span>
+                <span>
+                  <svg width="16" height="11" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#000000"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="#000000"/><rect x="10" y="3" width="3" height="9" rx="1" fill="#000000"/><rect x="15" y="0" width="3" height="12" rx="1" fill="#000000"/></svg>
+                  <svg width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round"><path d="M1.5 4.2a9.5 9.5 0 0 1 13 0" fill="none"/><path d="M4 7a6 6 0 0 1 8 0" fill="none"/><circle cx="8" cy="10" r="1.1" fill="#000000" stroke="none"/></svg>
+                  <svg width="24" height="12" viewBox="0 0 27 13"><rect x=".5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="#000000" stroke-opacity=".4"/><rect x="2" y="2" width="19" height="9" rx="2.2" fill="#000000"/><rect x="24" y="4.2" width="2" height="4.6" rx="1" fill="#000000" fill-opacity=".45"/></svg>
+                </span>
+              </div>
+              <div class="ip__head">
+                <span class="ip__btn" aria-hidden="true"><svg width="10" height="17" viewBox="0 0 13 22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2L2.5 11 11 20" fill="none"/></svg></span>
+                <div class="ip__who">
+                  <span class="ip__avatar" aria-hidden="true">A</span>
+                  <span class="ip__name">Ambaron <svg aria-hidden="true" width="6" height="10" viewBox="0 0 6 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1.2 1.2L4.8 5 1.2 8.8" fill="none"/></svg></span>
+                </div>
+                <span class="ip__btn" aria-hidden="true"><svg width="21" height="14" viewBox="0 0 27 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="1" y="2" width="17" height="14" rx="4" fill="none"/><path d="M18 7.5l7-4v11l-7-4z" fill="none"/></svg></span>
+              </div>
+              <div class="ip__thread" id="thread" role="group" tabindex="0" aria-label="Sample text thread with Ambaron">
+                <p class="im im--time is-shown" data-t="0" data-kind="sys"><b>Tuesday</b> 9:14 PM</p>
+                <p class="im im--me im--tail is-shown" data-t="1" data-kind="me"><span class="sr">You: </span>2022 or newer compact SUV, under $28,000 out the door, not white</p>
+                <p class="im im--ag im--tail is-shown" data-t="2" data-kind="ag"><span class="sr">Ambaron: </span>Got it. Watching every listing within 50 miles.</p>
+                <p class="im im--time is-shown" data-t="3" data-kind="sys"><b>Thursday</b> 6:42 AM</p>
+                <div class="im im--ag im--card is-shown" data-t="4" data-kind="ag">
+                  <span class="sr">Ambaron: </span>
+                  <img class="im__photo" src="@@p-01@@" alt="Grey 2022 Honda CR-V EX on a dealer lot" width="800" height="450" decoding="async">
+                  <strong>2022 Honda CR-V EX</strong>
+                  <span>31,204 mi · Meteorite Gray</span>
+                  <em>$25,480 · about $900 under market</em>
+                </div>
+                <p class="im im--ag im--tail is-shown" data-t="5" data-kind="ag"><span class="sr">Ambaron: </span>Listed 9 min ago. Want written quotes from three dealers?</p>
+                <p class="im im--me im--tail is-shown" data-t="6" data-kind="me" data-live="1"><span class="sr">You: </span>Yes</p>
+                <p class="im im--meta is-shown" data-t="7" data-kind="sys" data-live="1"><b>Read</b> 6:51 AM</p>
+                <p class="im im--ag im--tail is-shown" data-t="8" data-kind="ag" data-live="1"><span class="sr">Ambaron: </span>Three dealers asked. Quotes coming side by side.</p>
+                <div id="im-extra" aria-live="polite"></div>
+                <div class="im--typing" id="typing" aria-hidden="true"><i></i><i></i><i></i></div>
+              </div>
+              <div class="ip__bar" aria-hidden="true">
+                <span class="ip__plus"><svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11" fill="none"/></svg></span>
+                <span class="ip__field">iMessage <svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 7v2M4.2 5v6M7.4 2v12M10.6 4.5v7M13.8 6v4M17 7v2" fill="none"/></svg></span>
+              </div>
+              <span class="ip__home" aria-hidden="true"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap kt-hero__below">
+    <figure class="kt-hero__logos rv">
+      <div class="kt-hero__cells"><span>L-01 · Partner</span><span>L-02 · Partner</span><span>L-03 · Partner</span><span>L-04 · Partner</span><span>L-05 · Partner</span><span>L-06 · Partner</span></div>
+    </figure>
+  </div>
+</section>
+
+<script>
+(() => {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const nav = $('#nav');
+  const stuck = () => nav.classList.toggle('is-stuck', scrollY > 24);
+  addEventListener('scroll', stuck, { passive: true });
+  stuck();
+
+  /* Phone menu: the button is hidden until this script runs, so there is never a dead control */
+  const menuBtn = $('#nav-menu-btn');
+  const sheet = $('#nav-sheet');
+  if (menuBtn && sheet) {
+    menuBtn.hidden = false;
+    nav.classList.add('has-menu');
+    const setOpen = (open) => { sheet.hidden = !open; menuBtn.setAttribute('aria-expanded', String(open)); };
+    menuBtn.addEventListener('click', () => setOpen(sheet.hidden));
+    nav.addEventListener('click', (e) => { if (e.target.closest('a')) setOpen(false); });
+    nav.addEventListener('focusout', (e) => { if (!sheet.hidden && e.relatedTarget && !nav.contains(e.relatedTarget)) setOpen(false); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !sheet.hidden) { setOpen(false); menuBtn.focus(); }
+    });
+    document.addEventListener('pointerdown', (e) => { if (!sheet.hidden && !nav.contains(e.target)) setOpen(false); });
+    const wide = matchMedia('(min-width: 960px)');
+    if (wide.addEventListener) wide.addEventListener('change', (e) => { if (e.matches) setOpen(false); });
+  }
+
+  const hero = $('#top');
+  const phone = $('#phone');
+  const screen = $('.ip__screen', phone);
+  const typing = $('#typing');
+  const thread = $('#thread');
+  const toEnd = () => thread.scrollTo({ top: thread.scrollHeight, behavior: reduce ? 'auto' : 'smooth' });
+  const extra = $('#im-extra');
+  const scripted = $$('[data-t]', hero).sort((a, b) => Number(a.dataset.t) - Number(b.dataset.t));
+  const liveOnly = $$('[data-live="1"]', hero).sort((a, b) => Number(a.dataset.t) - Number(b.dataset.t));
+  const PAUSE = { me: 520, ag: 340, sys: 280 };
+  let run = 0, pending = false;
+
+  function settle() {
+    run += 1;
+    typing.classList.remove('is-on');
+    hero.classList.remove('is-playing');
+    scripted.forEach((el) => el.classList.add('is-shown'));
+    screen.style.height = '';
+    toEnd();
+  }
+
+  async function playSequence(list) {
+    if (pending) return;
+    settle();
+    if (reduce) return;
+    const id = run;
+    screen.style.height = screen.offsetHeight + 'px';
+    list.forEach((el) => el.classList.remove('is-shown', 'is-new'));
+    hero.classList.add('is-playing');
+    thread.scrollTo({ top: 0, behavior: 'instant' });
+    for (const el of list) {
+      const kind = el.dataset.kind;
+      await wait(PAUSE[kind] || 320);
+      if (id !== run) return;
+      if (kind === 'ag') {
+        typing.classList.add('is-on');
+        toEnd();
+        await wait(600);
+        if (id !== run) return;
+        typing.classList.remove('is-on');
+      }
+      el.classList.add('is-shown', 'is-new');
+      toEnd();
+    }
+    await wait(200);
+    if (id === run) settle();
+  }
+
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(opening); settle(); } });
+
+  /* The last exchange arrives live: it is held back from the first frame, then plays once. */
+  let opening = 0;
+  if (!reduce) {
+    liveOnly.forEach((el) => el.classList.remove('is-shown'));
+    hero.classList.add('is-playing');
+    opening = setTimeout(() => {
+      if (!document.hidden && !pending) playSequence(liveOnly); else settle();
+    }, 900);
+  }
+
+  /* The email field: nothing is sent anywhere in this mock. A valid address swaps the field for a
+     confirmation in the same pill, and focus moves to it so it is read out. */
+  const signup = document.getElementById('ask');
+  if (signup) {
+    const email = signup.querySelector('input[type="email"]');
+    const done = signup.querySelector('.kt-signup__done');
+    signup.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!email || !done || !email.checkValidity()) return;
+      done.textContent = "Thanks. We'll email you the number to text.";
+      signup.classList.add('is-sent');
+      done.focus({ preventScroll: true });
+    });
+  }
+})();
+</script>
+

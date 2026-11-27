@@ -1,0 +1,19 @@
+Generate three photographs with the image generation tool and save them in the current folder as c-01.png, c-02.png and c-03.png. Square, 1536x1536, or the nearest supported square size. Do not create any other files.
+
+Model: use GPT Image 2.6 for these if the tool lets you choose the image model. In your final message, state exactly which image model generated the files, or say plainly that the tool does not report it.
+
+These are for the home page of a design-led consumer app, in the manner of a contemporary brand campaign. Apply all of this to all three:
+- Photorealistic. One person per picture, in their late twenties or early thirties, attractive in a natural way and well groomed. They look calm and content: a small, relaxed, genuine smile, or a serene, pleased expression. Never tired, worried, stern or blank.
+- The face is clearly visible, in side or three-quarter profile. The person is absorbed in what they are doing and is not looking at the camera.
+- Bright, soft, airy light. High-key exposure. Soft diffused daylight wrapping the face, luminous warm skin tones, gentle open shadows. Nothing dark, muddy, grey or heavy anywhere in the frame.
+- Shot on an 85mm lens at f/1.8: shallow depth of field, crisp focus on the eyes, natural skin texture, a few flyaway hairs, very fine film grain. It should read as a real photograph taken by a good photographer, not as a render.
+- A clean, minimal, uncluttered setting, with a large area of empty, softly out-of-focus background in one pale colour, so there is generous negative space around the person. Palette: warm cream, soft peach, pale sky blue. No clutter, no mess, no busy detail.
+- Simple, well-fitting clothes in solid muted colours. The only prop is the phone or the laptop.
+- Framed from the chest or waist up. The person fills about half of the frame and sits slightly off-centre, with the empty space on the side they are facing.
+- No text, no logos, no watermarks, no brand marks. Screens are not visible or not legible.
+
+c-01.png, texting: A man of about thirty with short dark curly hair and light brown skin, wearing a cream crew-neck sweater, sits beside a tall window in a bright room with a plain warm cream wall. Side profile, facing right. He holds his phone in one hand at chest height and types a message with his thumb, looking down at it with a small pleased smile. Soft window light falls on his face.
+
+c-02.png, email: A woman of about thirty with dark hair tied back, wearing a light grey fine-knit long-sleeve top, sits on a pale cream sofa with a slim laptop on her lap, typing, looking down at the screen with a soft smile. Behind her, a plain wall in light warm wood or cream. Bright soft daylight from the side. Three-quarter view.
+
+c-03.png, chat: A woman in her late twenties with shoulder-length black hair, wearing a soft blue oversized shirt, stands outdoors on a bright clear morning, seen from a slightly low angle against a wide, pale blue sky that fills most of the frame. She holds a phone in one hand at chest height and looks down at it with a relaxed, happy expression. A breeze lifts her hair slightly. Nothing else is in the frame except, softly out of focus at the very edge, the curved roofline of a parked car with no badge or plate visible.

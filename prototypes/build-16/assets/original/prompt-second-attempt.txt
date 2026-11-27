@@ -1,0 +1,14 @@
+Generate three photographs with the image generation tool and save them in the current folder as c-01.png, c-02.png and c-03.png. Landscape, 1536x1024 each. Do not create any other files.
+
+These must look like real, unposed photographs, not like stock photos and not like AI images. Apply this to all three:
+- Candid documentary photography, taken handheld by someone standing in the room, on a 35mm lens at about f/2.8, by available light only. Slight film grain. Framing a little imperfect and off-centre in a natural way, but keep the main subject inside the centre third so the picture can be cropped to a square.
+- Ordinary overcast daylight. Neutral white balance and natural, slightly muted colour. No golden hour, no sunrise, no sunset, no sun in frame, no lens flare, no glowing light orbs, no orange-and-teal grading, no HDR, no glossy retouching, no dramatic rim light.
+- People look like ordinary people, not models: natural skin texture and pores, everyday clothes with a few wrinkles, relaxed unposed posture, nobody looking at the camera, nobody smiling for it.
+- Real rooms with ordinary clutter and wear, not a showroom-perfect set.
+- No text, no watermarks, no signage, no logos, no brand badges. Screens and papers not legible. Licence plate areas blank. Hands with five normal fingers.
+
+c-01.png: A woman in her thirties in a plain grey sweatshirt stands at her kitchen counter on a weekday morning, typing on her phone with her thumb, seen from the side at chest height. Behind her a lived-in kitchen: a dish rack, a kettle, a few envelopes on the counter, a paper towel roll, soft grey light from a window out of frame. The phone screen faces away from the camera.
+
+c-02.png: Inside the office area of an ordinary mid-size car dealership: a salesman in his forties in a polo shirt sits at a slightly cluttered desk reading his desktop monitor, seen from behind his shoulder at an angle. On the desk: a keyboard, paperwork, a stapler, a paper coffee cup, a few key tags. Flat fluorescent ceiling light mixed with daylight. Through an interior window behind the desk, a couple of parked cars out of focus.
+
+c-03.png: The reception counter of an ordinary car dealership showroom on a quiet weekday: an open laptop on the counter with a headset lying beside it and nobody sitting there, a pen pot and a desk phone nearby. In the background, out of focus, two parked cars under flat showroom lighting and one staff member walking past with their back to the camera.

@@ -1,0 +1,9 @@
+# Store every file byte for byte, with no line-ending conversion. assemble.py writes LF, and a build is
+# checked by rebuilding it and comparing the bytes; CRLF on a Windows checkout would break that comparison.
+* -text
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.pdf binary
