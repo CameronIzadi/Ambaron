@@ -702,9 +702,16 @@ describe("what the model is shown of searches and cars", () => {
     );
     expect(request?.system).not.toContain(search?.id ?? "missing");
     expect(request?.system).toContain("call save_search");
+    // The ban is on the figures of the cars code texts, not on every figure about cars: told
+    // "any other figure about a car", real models refused a model line's fuel economy.
     expect(request?.system).toContain(
-      "never type a price, a mileage or any other figure about a car",
+      "never type the price, the mileage or any other figure of a car in the buyer's lists",
     );
+    expect(request?.system).toContain("The buyer may ask general questions about cars at any time");
+    expect(request?.system).toContain(
+      "only as approximate and for a version and model years you name",
+    );
+    expect(request?.system).toContain("Never make up a price for a car, listed or not");
     expect(request?.system).toContain('Put in "wishes" only what the fields cannot hold');
   });
 });
