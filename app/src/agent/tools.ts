@@ -232,6 +232,7 @@ function recordText(
     approval?: { id: string; actionId: string; ttlMinutes: number };
     pictures?: MessagePayload["pictures"];
     shows?: MessagePayload["shows"];
+    cars?: MessagePayload["cars"];
   } = {},
 ) {
   return ctx.outbox.record(tx, {

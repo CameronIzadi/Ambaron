@@ -1,0 +1,187 @@
+// Every word of a car's card is written here, by code, from one stored row (docs/listings.md,
+// "The card"). None of it is model output, and every figure on it is worked out from stored
+// values (rule 6), so what the buyer reads and what is stored cannot differ.
+//
+// A card is laid out for an iMessage bubble: its photo goes before it as a part of its own,
+// and each line is at most 30 characters where the car's own names allow.
+
+/** What a card needs to know about one stored car. */
+export interface CardFacts {
+  year: number;
+  make: string;
+  model: string;
+  trim: string | null;
+  price: number | null;
+  priceWithFees: number | null;
+  miles: number | null;
+  similarMedian: number | null;
+  similarCount: number | null;
+  baseExteriorColor: string | null;
+  dealerName: string | null;
+  distanceMiles: number | null;
+  listedAt: Date | null;
+  photoUrl: string | null;
+  pageUrl: string | null;
+}
+
+export interface CardOptions {
+  /** The buyer's clock, for "listed today". */
+  now: Date;
+  timezone: string;
+  /** Whether the page address goes on a line of its own. */
+  withAddress: boolean;
+  /** The car's number in a list, when the card is one of a list. */
+  number?: number | undefined;
+}
+
+/** The comparison is shown only over at least this many similar cars (rule 7). */
+export const SIMILAR_MIN = 10;
+/** Inside this many dollars of the median, a price is in line with similar cars. */
+const IN_LINE_DOLLARS = 200;
+const DOT = " \u00b7 ";
+const FALLBACK_TIMEZONE = "America/New_York";
+
+/** The last line of a card whose car has no photo that is likely to be of it (rule 10). */
+export const NO_PHOTOS_LINE = "No photos from the dealer yet";
+
+/** Whole dollars the way the buyer reads them: "$25,480". */
+export function dollars(amount: number): string {
+  return `$${Math.round(amount).toLocaleString("en-US")}`;
+}
+
+function count(amount: number, one: string, many: string): string {
+  return `${amount.toLocaleString("en-US")} ${amount === 1 ? one : many}`;
+}
+
+/** "2022 Honda CR-V EX". */
+export function carName(row: Pick<CardFacts, "year" | "make" | "model" | "trim">): string {
+  return [String(row.year), row.make, row.model, row.trim].filter(Boolean).join(" ");
+}
+
+/** The calendar day an instant falls on, on a clock in this timezone, as a day number. */
+function localDay(at: Date, timezone: string): number {
+  const read = (zone: string) => {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+    }).formatToParts(at);
+    const part = (type: string) => Number(parts.find((entry) => entry.type === type)?.value);
+    return Date.UTC(part("year"), part("month") - 1, part("day")) / 86_400_000;
+  };
+  try {
+    return read(timezone);
+  } catch {
+    // A timezone that cannot be read. The default is used instead.
+    return read(FALLBACK_TIMEZONE);
+  }
+}
+
+/** "listed today", "listed yesterday", "listed 3 days ago", on the buyer's clock. */
+export function listedWords(listedAt: Date, now: Date, timezone: string): string {
+  const days = Math.max(0, localDay(now, timezone) - localDay(listedAt, timezone));
+  if (days === 0) {
+    return "listed today";
+  }
+  if (days === 1) {
+    return "listed yesterday";
+  }
+  return `listed ${days} days ago`;
+}
+
+/**
+ * The figure against similar cars, or null when there is none to show: fewer than ten
+ * similar cars, or a figure missing. A comparison with cars for sale, never a valuation.
+ */
+export function comparisonLine(
+  row: Pick<CardFacts, "price" | "similarMedian" | "similarCount">,
+): string | null {
+  if (
+    row.price === null ||
+    row.similarMedian === null ||
+    row.similarCount === null ||
+    row.similarCount < SIMILAR_MIN
+  ) {
+    return null;
+  }
+  const difference = row.price - row.similarMedian;
+  if (Math.abs(difference) < IN_LINE_DOLLARS) {
+    return "In line with similar cars";
+  }
+  const rounded = Math.round(Math.abs(difference) / 100) * 100;
+  return `About ${dollars(rounded)} ${difference < 0 ? "under" : "over"} similar cars`;
+}
+
+function distanceWords(miles: number): string {
+  const whole = Math.round(miles);
+  return whole < 1 ? "under a mile away" : `${count(whole, "mile", "miles")} away`;
+}
+
+/** One car's card, as the words that follow its photo. Lines with nothing to say are left out. */
+export function cardText(row: CardFacts, options: CardOptions): string {
+  const lines: string[] = [];
+  const name = carName(row);
+  lines.push(options.number === undefined ? name : `${options.number}. ${name}`);
+
+  const priceAndMiles = [
+    row.price === null ? null : dollars(row.price),
+    row.miles === null ? null : count(row.miles, "mile", "miles"),
+  ].filter((part): part is string => part !== null);
+  if (priceAndMiles.length > 0) {
+    lines.push(priceAndMiles.join(DOT));
+  }
+  if (row.price !== null && row.priceWithFees !== null && row.priceWithFees > row.price) {
+    lines.push(`${dollars(row.priceWithFees)} with dealer fees`);
+  }
+  const comparison = comparisonLine(row);
+  if (comparison) {
+    lines.push(comparison);
+  }
+  const colourAndDealer = [row.baseExteriorColor, row.dealerName].filter(
+    (part): part is string => typeof part === "string" && part !== "",
+  );
+  if (colourAndDealer.length > 0) {
+    lines.push(colourAndDealer.join(DOT));
+  }
+  const whereAndWhen = [
+    row.distanceMiles === null ? null : distanceWords(row.distanceMiles),
+    row.listedAt === null ? null : listedWords(row.listedAt, options.now, options.timezone),
+  ].filter((part): part is string => part !== null);
+  if (whereAndWhen.length > 0) {
+    const joined = whereAndWhen.join(DOT);
+    lines.push(joined.charAt(0).toUpperCase() + joined.slice(1));
+  }
+  if (options.withAddress && row.pageUrl !== null) {
+    lines.push(row.pageUrl);
+  }
+  if (row.photoUrl === null) {
+    lines.push(NO_PHOTOS_LINE);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * The cards of a list, numbered from `firstNumber` when it is given: the numbers carry on
+ * from the buyer's last list, which the caller works out (nextListNumber in store.ts).
+ */
+export function numberedCards(
+  rows: readonly CardFacts[],
+  options: Omit<CardOptions, "number"> & { firstNumber?: number | undefined },
+): string[] {
+  return rows.map((row, at) =>
+    cardText(row, {
+      ...options,
+      number: options.firstNumber === undefined ? undefined : options.firstNumber + at,
+    }),
+  );
+}
+
+/** The one-line card of a car that is no longer listed (docs/alerts.md, "What is sent"). */
+export function goneCardText(
+  row: Pick<CardFacts, "year" | "make" | "model" | "trim" | "dealerName">,
+): string {
+  return row.dealerName
+    ? `${carName(row)} at ${row.dealerName} is no longer listed.`
+    : `${carName(row)} is no longer listed.`;
+}

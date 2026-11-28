@@ -1,0 +1,342 @@
+// Visor's public listings API (https://api.visor.vin/v1), over plain HTTPS with a bearer key
+// and read-only GET requests, written from its documentation as read on 27 November 2026.
+//
+// What has met the live service. A hand-written probe on 27 November 2026, outside this code,
+// made a listing search, a search limited to the last 24 hours, a recheck by VIN and a
+// price-statistics call, and they answered as documented: `data` holding exactly the fields
+// asked for, with `pagination` and `meta`; `data.stats.price` with `count` and `median`; and
+// the cost in the `X-Usage-Class` and `X-Usage-Cost-Micros` headers (docs/listings.md, "What
+// the probe showed").
+//
+// THE ADAPTER IN src/listings/visor.ts HAS NOT BEEN RUN. Nothing in this file has sent a
+// request to Visor. Not known until it is: whether every list this file sends comma-separated
+// is taken that way (the documentation says so for `year` and `vin`), what `meta.warnings`
+// holds, what an error's body names when a parameter is refused, whether a recheck by VIN
+// with no postal code still gives a distance, and what a car that has sold looks like in a
+// recheck. Keep this notice true until someone has run it.
+
+import {
+  type ListingProvider,
+  type ListingQuery,
+  ListingSearchError,
+  type ProviderAnswer,
+} from "./types.js";
+
+export interface VisorOptions {
+  apiKey: string;
+  /** VISOR_BASE_URL. Defaults to https://api.visor.vin/v1 */
+  baseUrl?: string;
+  timeoutMs?: number;
+  /** What requests are sent with. Tests pass their own, so nothing reaches the network. */
+  fetch?: typeof fetch;
+}
+
+/** The fields asked for, and so the only ones an answer holds (docs/listings.md, "Fields taken"). */
+export const VISOR_FIELDS: readonly string[] = [
+  "id",
+  "vin",
+  "year",
+  "make",
+  "model",
+  "trim",
+  "body_type",
+  "drivetrain",
+  "fuel_type",
+  "exterior_color",
+  "base_exterior_color",
+  "miles",
+  "price",
+  "price_with_fees",
+  "days_on_market",
+  "listed_at",
+  "inventory_type",
+  "title_status",
+  "previous_use",
+  "inventory_status",
+  "vdp_url",
+  "dealer_id",
+  "dealer_name",
+  "city",
+  "state",
+  "distance_miles",
+  "photo_urls",
+];
+
+const SORTS: Record<ListingQuery["sort"], string> = {
+  newest: "-listed_at",
+  price: "price",
+  distance: "distance",
+};
+
+/**
+ * The query parameters this adapter can send. A refusal that names a parameter is reported
+ * by one of these names, from this list, and never by the provider's own words.
+ */
+const PARAMETERS: readonly string[] = [
+  "make",
+  "model",
+  "trim",
+  "year",
+  "inventory_type",
+  "body_type",
+  "drivetrain",
+  "fuel_type",
+  "transmission",
+  "max_price",
+  "max_mileage",
+  "base_exterior_color",
+  "exclude_base_exterior_color",
+  "features",
+  "exclude_previous_use",
+  "postal_code",
+  "radius",
+  "listed_after",
+  "vin",
+  "sort",
+  "limit",
+  "fields",
+  "facets",
+];
+
+/** The documented cost of each call, used only when an answer's header cannot be read. */
+const DOCUMENTED_COST = { listing_search: 2_000, facet_counts: 3_000 } as const;
+/** The most of an answer that is read. A full page of 100 cars is far under this. */
+const ANSWER_MAX = 2_000_000;
+const COST_HEADER = /^\d{1,10}$/;
+const CLASS_HEADER = /^[a-z0-9_]{1,40}$/;
+
+/**
+ * Visor, behind the listings seam. One request a call, 10 seconds, no retry: a 429 or a 503
+ * is an error the caller may try again at the next check. Never run against Visor: see the
+ * top of this file.
+ */
+export class VisorListings implements ListingProvider {
+  readonly name = "visor";
+  private readonly baseUrl: string;
+  private readonly timeoutMs: number;
+
+  constructor(private readonly options: VisorOptions) {
+    this.baseUrl = (options.baseUrl ?? "https://api.visor.vin/v1").replace(/\/+$/, "");
+    this.timeoutMs = options.timeoutMs ?? 10_000;
+  }
+
+  async search(
+    query: ListingQuery,
+  ): Promise<ProviderAnswer<{ listings: unknown[]; total: number; warnings: string[] }>> {
+    const params = listingParams(query);
+    const { body, usageClass, costMicros } = await this.get("listings", params, "listing_search");
+    const rows = body.data;
+    if (!Array.isArray(rows)) {
+      throw new ListingSearchError("the listings provider's answer could not be read");
+    }
+    const pagination = isRecord(body.pagination) ? body.pagination : {};
+    const meta = isRecord(body.meta) ? body.meta : {};
+    const warnings = Array.isArray(meta.warnings)
+      ? meta.warnings.filter((warning): warning is string => typeof warning === "string")
+      : [];
+    return {
+      data: {
+        // Returned as they came: the desk reads the named fields and cleans them.
+        listings: rows,
+        total: typeof pagination.total === "number" ? pagination.total : rows.length,
+        warnings,
+      },
+      usageClass,
+      costMicros,
+    };
+  }
+
+  async priceStats(
+    query: ListingQuery,
+  ): Promise<ProviderAnswer<{ count: number; median: number | null }>> {
+    const params = filterParams(query);
+    params.set("facets", "price");
+    const { body, usageClass, costMicros } = await this.get("facets", params, "facet_counts");
+    const data = isRecord(body.data) ? body.data : undefined;
+    const stats = data && isRecord(data.stats) ? data.stats : undefined;
+    const price = stats && isRecord(stats.price) ? stats.price : undefined;
+    if (!data) {
+      throw new ListingSearchError("the listings provider's answer could not be read");
+    }
+    return {
+      data: {
+        count: typeof price?.count === "number" ? price.count : 0,
+        median: typeof price?.median === "number" ? price.median : null,
+      },
+      usageClass,
+      costMicros,
+    };
+  }
+
+  /**
+   * One GET, with a time limit and no retry. No error from here carries words that Visor or
+   * the runtime wrote: only fixed wording and the HTTP status.
+   */
+  private async get(
+    path: string,
+    params: URLSearchParams,
+    expected: keyof typeof DOCUMENTED_COST,
+  ): Promise<{ body: Record<string, unknown>; usageClass: string; costMicros: number }> {
+    // Looked up at call time, so a test that replaces the global one is honoured.
+    const send = this.options.fetch ?? globalThis.fetch;
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    let response: Response;
+    let text: string;
+    try {
+      response = await send(`${this.baseUrl}/${path}?${params.toString()}`, {
+        method: "GET",
+        headers: {
+          authorization: `Bearer ${this.options.apiKey}`,
+          accept: "application/json",
+        },
+        signal,
+      });
+      text = await response.text();
+    } catch {
+      // The runtime's own error can repeat the key, from a header it would not accept.
+      throw new ListingSearchError(
+        signal.aborted
+          ? "the listings provider did not answer in time"
+          : "the listings provider could not be reached",
+      );
+    }
+    const status = response.status;
+    if (!response.ok) {
+      throw refusal(status, text);
+    }
+    if (text.length > ANSWER_MAX) {
+      throw new ListingSearchError("the listings provider's answer was too long to read", {
+        status,
+      });
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      throw new ListingSearchError("the listings provider's answer could not be read", { status });
+    }
+    if (!isRecord(body)) {
+      throw new ListingSearchError("the listings provider's answer could not be read", { status });
+    }
+    const usageClass = response.headers.get("x-usage-class") ?? "";
+    const cost = response.headers.get("x-usage-cost-micros") ?? "";
+    return {
+      body,
+      usageClass: CLASS_HEADER.test(usageClass) ? usageClass : expected,
+      // A cost that cannot be read still counts against the day's cap, at the documented one.
+      costMicros: COST_HEADER.test(cost) ? Number(cost) : DOCUMENTED_COST[expected],
+    };
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The error for an answer that is not a success, in words written here. */
+function refusal(status: number, text: string): ListingSearchError {
+  if (status === 429) {
+    return new ListingSearchError("the listings provider is busy; try again at the next check", {
+      status,
+    });
+  }
+  if (status === 503) {
+    return new ListingSearchError(
+      "the listings provider is unavailable; try again at the next check",
+      { status },
+    );
+  }
+  if (status === 401 || status === 403) {
+    return new ListingSearchError("the listings provider refused the key", { status });
+  }
+  if (status === 400) {
+    const error = readError(text);
+    if (error.code === "invalid_query_parameter" || error.code === "unknown_query_parameter") {
+      const named = parameterNamed(error);
+      return new ListingSearchError(
+        named ? `the search was not understood: ${named}` : "the search was not understood",
+        { status },
+      );
+    }
+  }
+  return new ListingSearchError("the listings search failed", { status });
+}
+
+/** The parts of Visor's error body that are read: `error.code`, and where a name may be. */
+function readError(text: string): { code?: string; message?: string; param?: string } {
+  try {
+    const body: unknown = JSON.parse(text.slice(0, 20_000));
+    const error = isRecord(body) && isRecord(body.error) ? body.error : {};
+    return {
+      ...(typeof error.code === "string" ? { code: error.code } : {}),
+      ...(typeof error.message === "string" ? { message: error.message } : {}),
+      ...(typeof error.param === "string" ? { param: error.param } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The parameter a refusal is about, as one of this adapter's own names, or undefined. Visor's
+ * words are only searched for our names: whatever is reported comes from PARAMETERS.
+ */
+function parameterNamed(error: { message?: string; param?: string }): string | undefined {
+  if (error.param !== undefined && PARAMETERS.includes(error.param)) {
+    return error.param;
+  }
+  const words = new Set((error.message ?? "").toLowerCase().split(/[^a-z_]+/));
+  const found = PARAMETERS.filter((parameter) => words.has(parameter));
+  return found.length === 1 ? found[0] : undefined;
+}
+
+function setList(params: URLSearchParams, name: string, values: readonly (string | number)[]) {
+  if (values.length > 0) {
+    params.set(name, values.join(","));
+  }
+}
+
+/** The filters of a query. A recheck by VIN sends the VINs and no other filter. */
+function filterParams(query: ListingQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  if (query.vins.length > 0) {
+    setList(params, "vin", query.vins);
+    return params;
+  }
+  setList(params, "make", query.makes);
+  setList(params, "model", query.models);
+  setList(params, "trim", query.trims);
+  setList(params, "year", query.years);
+  setList(params, "inventory_type", query.inventory);
+  setList(params, "body_type", query.bodyTypes);
+  setList(params, "drivetrain", query.drivetrains);
+  setList(params, "fuel_type", query.fuelTypes);
+  setList(params, "transmission", query.transmissions);
+  if (query.priceMax !== null) {
+    params.set("max_price", String(query.priceMax));
+  }
+  if (query.milesMax !== null) {
+    params.set("max_mileage", String(query.milesMax));
+  }
+  setList(params, "base_exterior_color", query.colors);
+  setList(params, "exclude_base_exterior_color", query.excludeColors);
+  setList(params, "features", query.features);
+  setList(params, "exclude_previous_use", query.excludePreviousUse);
+  if (query.postalCode !== "") {
+    params.set("postal_code", query.postalCode);
+    params.set("radius", String(query.radiusMiles));
+  }
+  if (query.listedAfter !== null) {
+    params.set("listed_after", query.listedAfter.toISOString());
+  }
+  return params;
+}
+
+/** A listing search: the filters, the order, how many, and exactly the fields taken. */
+export function listingParams(query: ListingQuery): URLSearchParams {
+  const params = filterParams(query);
+  params.set("sort", SORTS[query.sort]);
+  params.set("limit", String(query.limit));
+  params.set("fields", VISOR_FIELDS.join(","));
+  return params;
+}

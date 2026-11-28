@@ -1,0 +1,465 @@
+// The one caller of a listings provider (docs/listings.md, rule 2). Everything a provider
+// returns is outside content: a dealer typed it, and a provider passed it on. The desk reads
+// only the fields the contract names, cleans each, chooses the photo by rule 10, holds the
+// addresses to rule 5, and caps what the provider may cost in a day (rule 8). Nothing else in
+// the code calls a provider.
+
+import { cleanLabel, cleanRef } from "../core/clean.js";
+import type { Clock } from "../core/clock.js";
+import type { ListingCallKind, ListingCallLedger } from "./calls.js";
+import {
+  type CleanListing,
+  type ListingProvider,
+  type ListingQuery,
+  ListingSearchError,
+  type ProviderAnswer,
+} from "./types.js";
+
+const NAME_MAX = 60;
+const DEALER_NAME_MAX = 80;
+const WARNING_MAX = 120;
+const MOST_WARNINGS = 10;
+/** The most cars one call asks for, and so the most read from one answer. Visor's own limit. */
+export const MOST_LISTINGS = 100;
+/** The most VINs one recheck names. Visor's own limit. */
+export const MOST_VINS = 100;
+const WHOLE_MAX = 2_000_000;
+const DAYS_MAX = 100_000;
+const DISTANCE_MAX = 20_000;
+const ADDRESS_MAX = 500;
+/** How many of a car's photo addresses are looked at, however many it has. */
+const PHOTOS_READ = 5;
+/** A call whose cost cannot be read is counted at the dearest cost Visor documents. */
+const COST_IF_UNREADABLE = 3_000;
+const COST_MAX = 1_000_000_000;
+const MICROS_PER_CENT = 10_000;
+const DAY_MS = 86_400_000;
+const VIN = /^[A-HJ-NPR-Z0-9]{17}$/;
+// Visor's form, "2026-11-26 21:00:01.925000", in UTC with no offset, and ISO 8601 with one.
+const LISTED_AT =
+  /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:?\d{2})?$/;
+
+// White space of any kind, control characters and invisible format characters. None has a
+// place in an address, and each is a way to make one read differently from how it is used.
+const NOT_IN_AN_ADDRESS = /[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}]/u;
+
+/**
+ * What in a photo's path, lower-cased, marks a stock picture or a "coming soon" placeholder
+ * (docs/listings.md, "The card"). Such a picture can show another car, or the wrong colour.
+ */
+export const STOCK_MARKERS: readonly string[] = [
+  "stock",
+  "coming_soon",
+  "comingsoon",
+  "placeholder",
+  "no_image",
+  "noimage",
+  "jellies",
+  "autodata",
+  "/chrome/",
+  "evox",
+];
+
+const NOT_CONNECTED = "no listings provider is connected";
+const OVER_BUDGET =
+  "the day's spending on car listings has reached its cap, so no search runs until tomorrow (UTC)";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * A photo or page address from a listing, or null when it may not be used (rule 5). Dealer
+ * hosts cannot be listed in advance, so instead of a list of hosts it must be a string of
+ * at most 500 characters with no white space, control character or brace; parse; be https
+ * with no user name, password or port; and be written exactly as the parser writes it, so
+ * that whoever fetches it next reads the same address.
+ *
+ * The brace is refused because a text's words may hold "{{secret:name}}" placeholders that
+ * code fills at send time: an address must not be able to look like one.
+ */
+export function cleanListingAddress(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > ADDRESS_MAX) {
+    return null;
+  }
+  if (NOT_IN_AN_ADDRESS.test(value) || value.includes("{") || value.includes("}")) {
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.port !== "") {
+    return null;
+  }
+  if (url.hostname === "" || url.href !== value) {
+    return null;
+  }
+  return value;
+}
+
+/** Whether a photo address looks like a stock picture or a placeholder. */
+export function isStockPhoto(address: string): boolean {
+  let path: string;
+  try {
+    path = new URL(address).pathname.toLowerCase();
+  } catch {
+    return true;
+  }
+  return STOCK_MARKERS.some((marker) => path.includes(marker));
+}
+
+/**
+ * The photo that goes out with a car's card, or null (rule 10). Code decides from the
+ * listing, never a model: the car must have at least `minForReal` photos, and the photo is
+ * the first of its first five whose address passes rule 5 and holds no stock marker.
+ */
+export function choosePhoto(
+  photos: readonly unknown[],
+  photoCount: number,
+  minForReal: number,
+): string | null {
+  if (photoCount < minForReal) {
+    return null;
+  }
+  for (const raw of photos.slice(0, PHOTOS_READ)) {
+    const address = cleanListingAddress(raw);
+    if (address !== null && !isStockPhoto(address)) {
+      return address;
+    }
+  }
+  return null;
+}
+
+/** A listing's time, or null. With no offset it is UTC, as Visor writes it. */
+export function readListedAt(value: unknown): Date | null {
+  if (typeof value !== "string" || value.length > 40) {
+    return null;
+  }
+  const match = LISTED_AT.exec(value);
+  if (!match) {
+    return null;
+  }
+  const [, y, mo, d, h, mi, s, fraction = "0", offset = "Z"] = match;
+  const parts = [y, mo, d, h, mi, s].map(Number) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  const [year, month, day, hour, minute, second] = parts;
+  const millis = Math.floor(Number(`0.${fraction}`) * 1000);
+  const utc = Date.UTC(year, month - 1, day, hour, minute, second, millis);
+  const check = new Date(utc);
+  // Date.UTC carries a 31 November into December. Such a time is not taken.
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day ||
+    check.getUTCHours() !== hour ||
+    check.getUTCMinutes() !== minute ||
+    check.getUTCSeconds() !== second
+  ) {
+    return null;
+  }
+  let shift = 0;
+  if (offset !== "Z") {
+    const sign = offset.startsWith("-") ? -1 : 1;
+    const digits = offset.slice(1).replace(":", "");
+    const hours = Number(digits.slice(0, 2));
+    const minutes = Number(digits.slice(2, 4));
+    if (hours > 14 || minutes > 59) {
+      return null;
+    }
+    shift = sign * (hours * 60 + minutes) * 60_000;
+  }
+  return new Date(utc - shift);
+}
+
+function name(value: unknown, max = NAME_MAX): string | null {
+  const cleaned = cleanLabel(value, max);
+  return cleaned === "" ? null : cleaned;
+}
+
+function whole(value: unknown, max: number): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max
+    ? value
+    : null;
+}
+
+function distance(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= DISTANCE_MAX
+    ? value
+    : null;
+}
+
+/**
+ * One listing as the desk keeps it, or undefined when it is dropped: no id, no VIN of the
+ * right form, no year in range, no make or no model. Only the named fields are read.
+ */
+export function cleanListing(
+  raw: unknown,
+  context: { provider: string; now: Date; photosMinForReal: number },
+): CleanListing | undefined {
+  if (!isRecord(raw)) {
+    return undefined;
+  }
+  const ref = cleanRef(raw.id, 100);
+  const vin = typeof raw.vin === "string" && VIN.test(raw.vin) ? raw.vin : undefined;
+  const nextYear = context.now.getUTCFullYear() + 1;
+  const year =
+    typeof raw.year === "number" &&
+    Number.isInteger(raw.year) &&
+    raw.year >= 1981 &&
+    raw.year <= nextYear
+      ? raw.year
+      : undefined;
+  const make = name(raw.make);
+  const model = name(raw.model);
+  if (ref === undefined || vin === undefined || year === undefined || !make || !model) {
+    return undefined;
+  }
+  const photos = Array.isArray(raw.photo_urls) ? raw.photo_urls : [];
+  return {
+    provider: context.provider,
+    ref,
+    vin,
+    year,
+    make,
+    model,
+    trim: name(raw.trim),
+    bodyType: name(raw.body_type),
+    drivetrain: name(raw.drivetrain),
+    fuelType: name(raw.fuel_type),
+    exteriorColor: name(raw.exterior_color),
+    baseExteriorColor: name(raw.base_exterior_color),
+    miles: whole(raw.miles, WHOLE_MAX),
+    price: whole(raw.price, WHOLE_MAX),
+    priceWithFees: whole(raw.price_with_fees, WHOLE_MAX),
+    daysOnMarket: whole(raw.days_on_market, DAYS_MAX),
+    listedAt: readListedAt(raw.listed_at),
+    inventoryType: name(raw.inventory_type),
+    titleStatus: name(raw.title_status),
+    previousUse: name(raw.previous_use),
+    inventoryStatus: name(raw.inventory_status),
+    pageUrl: cleanListingAddress(raw.vdp_url),
+    photoUrl: choosePhoto(photos, photos.length, context.photosMinForReal),
+    photoCount: photos.length,
+    dealerRef: cleanRef(raw.dealer_id, 100) ?? null,
+    dealerName: name(raw.dealer_name, DEALER_NAME_MAX),
+    dealerCity: name(raw.city),
+    dealerState: name(raw.state),
+    distanceMiles: distance(raw.distance_miles),
+  };
+}
+
+/** Who a call is for, so that its cost is written against them. */
+export interface ListingCaller {
+  customerId?: string | null | undefined;
+  /** A stored search of that buyer's. Leave it out for a search that is not stored yet. */
+  searchId?: string | null | undefined;
+}
+
+export interface ListingDeskDeps {
+  /** The provider wired in, or undefined when listings are off. */
+  provider: ListingProvider | undefined;
+  ledger: ListingCallLedger;
+  clock: Clock;
+  /** LISTINGS_DAILY_BUDGET_CENTS. */
+  dailyBudgetCents: number;
+  /** PHOTOS_MIN_FOR_REAL. */
+  photosMinForReal: number;
+  readTimeoutMs?: number;
+  /** Where the desk's one line about the cap goes. The console unless a test says otherwise. */
+  log?: (line: string) => void;
+}
+
+export interface FoundListings {
+  listings: CleanListing[];
+  /** How many cars the provider says matched, which can be more than were returned. */
+  total: number;
+  /** The provider's notes that a make, model or trim matched nothing, cleaned. */
+  warnings: string[];
+}
+
+export class ListingDesk {
+  private readonly readTimeoutMs: number;
+  private readonly log: (line: string) => void;
+  /** The UTC day the cap's refusal was last logged, so that it is logged once a day. */
+  private refusalLoggedFor: string | undefined;
+
+  constructor(private readonly deps: ListingDeskDeps) {
+    this.readTimeoutMs = deps.readTimeoutMs ?? 10_000;
+    this.log = deps.log ?? ((line) => console.warn(line));
+  }
+
+  /** Whether a provider is wired in. */
+  get connected(): boolean {
+    return this.deps.provider !== undefined;
+  }
+
+  async search(query: ListingQuery, caller: ListingCaller = {}): Promise<FoundListings> {
+    checkQuery(query);
+    const { provider, providerName } = this.provider();
+    const answer = await this.call("search", caller, () => provider.search(query));
+    const data: unknown = answer.data;
+    const now = this.deps.clock.now();
+    const context = { provider: providerName, now, photosMinForReal: this.deps.photosMinForReal };
+    const rows = isRecord(data) && Array.isArray(data.listings) ? data.listings : [];
+    const listings: CleanListing[] = [];
+    for (const raw of rows.slice(0, Math.min(MOST_LISTINGS, query.limit))) {
+      const listing = cleanListing(raw, context);
+      // A search stores one row a car, so a VIN that comes back twice is kept once.
+      if (listing && !listings.some((kept) => kept.vin === listing.vin)) {
+        listings.push(listing);
+      }
+    }
+    const total = isRecord(data) ? whole(data.total, Number.MAX_SAFE_INTEGER) : null;
+    const warnings: string[] = [];
+    const rawWarnings = isRecord(data) && Array.isArray(data.warnings) ? data.warnings : [];
+    for (const raw of rawWarnings.slice(0, MOST_WARNINGS)) {
+      const warning = cleanLabel(raw, WARNING_MAX);
+      if (warning !== "" && !warnings.includes(warning)) {
+        warnings.push(warning);
+      }
+    }
+    return { listings, total: total ?? listings.length, warnings };
+  }
+
+  /**
+   * The median price of the cars this query matches, and how many it was taken over. The
+   * caller decides whether there are enough of them to show a comparison (rule 7).
+   */
+  async priceStats(
+    query: ListingQuery,
+    caller: ListingCaller = {},
+  ): Promise<{ count: number; median: number | null }> {
+    checkQuery(query);
+    const { provider } = this.provider();
+    const answer = await this.call("price_stats", caller, () => provider.priceStats(query));
+    const data: unknown = answer.data;
+    const count = isRecord(data) ? whole(data.count, Number.MAX_SAFE_INTEGER) : null;
+    const median =
+      isRecord(data) &&
+      typeof data.median === "number" &&
+      Number.isFinite(data.median) &&
+      data.median >= 0 &&
+      data.median <= WHOLE_MAX
+        ? Math.round(data.median)
+        : null;
+    return { count: count ?? 0, median };
+  }
+
+  private provider(): { provider: ListingProvider; providerName: string } {
+    const provider = this.deps.provider;
+    // The provider's name is stored with every listing, so it is held to the rule for an id.
+    const providerName = cleanRef(provider?.name, 40);
+    if (!provider || providerName === undefined) {
+      throw new ListingSearchError(NOT_CONNECTED);
+    }
+    return { provider, providerName };
+  }
+
+  /**
+   * One call: refused when the day's spending has reached the cap, timed, with any error
+   * made safe to keep, and with its cost written down before its answer is used.
+   */
+  private async call<T>(
+    kind: ListingCallKind,
+    caller: ListingCaller,
+    work: () => Promise<ProviderAnswer<T>>,
+  ): Promise<ProviderAnswer<T>> {
+    await this.mustBeUnderCap();
+    const answer = await this.read(work);
+    const costMicros =
+      typeof answer?.costMicros === "number" &&
+      Number.isInteger(answer.costMicros) &&
+      answer.costMicros >= 0 &&
+      answer.costMicros <= COST_MAX
+        ? answer.costMicros
+        : COST_IF_UNREADABLE;
+    const usageClass = cleanRef(answer?.usageClass, 40) ?? null;
+    try {
+      await this.deps.ledger.record({
+        customerId: caller.customerId ?? null,
+        searchId: caller.searchId ?? null,
+        kind,
+        usageClass,
+        costMicros,
+        at: this.deps.clock.now(),
+      });
+    } catch {
+      // A call whose cost is not written down would not count against the cap, so its
+      // answer is not used.
+      throw new ListingSearchError("the cost of a listings call could not be recorded");
+    }
+    return answer;
+  }
+
+  private async mustBeUnderCap(): Promise<void> {
+    const now = this.deps.clock.now();
+    const dayStart = new Date(Math.floor(now.getTime() / DAY_MS) * DAY_MS);
+    const budgetMicros = this.deps.dailyBudgetCents * MICROS_PER_CENT;
+    let spent: number;
+    try {
+      spent = await this.deps.ledger.spentSince(dayStart);
+    } catch {
+      throw new ListingSearchError("the day's spending on car listings could not be read");
+    }
+    if (spent < budgetMicros) {
+      return;
+    }
+    const day = dayStart.toISOString().slice(0, 10);
+    if (this.refusalLoggedFor !== day) {
+      this.refusalLoggedFor = day;
+      this.log(
+        `listings: the daily cap of ${this.deps.dailyBudgetCents} cents is reached for ${day}; calls are refused until midnight UTC`,
+      );
+    }
+    throw new ListingSearchError(OVER_BUDGET);
+  }
+
+  /** One call with a time limit. Only an adapter's own fixed wording is kept from an error. */
+  private async read<T>(work: () => Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const gaveUp = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new ListingSearchError("the listings provider did not answer in time")),
+          this.readTimeoutMs,
+        );
+        timer.unref?.();
+      });
+      return await Promise.race([work(), gaveUp]);
+    } catch (error) {
+      // A provider's error can echo what it was sent, a key included, or quote a listing,
+      // and errors are stored. An adapter's own error is kept with its fixed words only.
+      if (error instanceof ListingSearchError) {
+        throw new ListingSearchError(error.message, {
+          status: error.details.status,
+          code: error.details.code,
+        });
+      }
+      throw new ListingSearchError("the listings search failed");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+/** A query no provider would take is refused before any call is made, in fixed words. */
+function checkQuery(query: ListingQuery): void {
+  if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > MOST_LISTINGS) {
+    throw new ListingSearchError("a listings search asks for 1 to 100 cars");
+  }
+  if (!Array.isArray(query.vins) || query.vins.length > MOST_VINS) {
+    throw new ListingSearchError("a recheck names at most 100 VINs");
+  }
+  if (!Array.isArray(query.years) || !query.years.every((year) => Number.isInteger(year))) {
+    throw new ListingSearchError("a listings search lists whole years");
+  }
+}

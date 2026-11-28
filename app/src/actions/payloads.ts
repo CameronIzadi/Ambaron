@@ -32,6 +32,30 @@ export const MessagePayload = z.object({
    * shown to the buyer only once this text is recorded as sent.
    */
   shows: z.array(z.uuid()).max(10).optional(),
+  /**
+   * The cars this text carries, each named by its stored row in the buyer's search
+   * (docs/listings.md, rule 3). Never an address, a price or a mileage. Code resolves each row
+   * when the text is sent: for each car in this order its photo, when rule 10 gave it one,
+   * then its card, and after the cars the text's own words. A car marked `gone` gets the
+   * one-line card of a car no longer listed and no photo. A text whose cars cannot all be
+   * resolved is not sent. The cars count as shown, at the prices on their cards, only once
+   * this text is recorded as sent.
+   */
+  cars: z
+    .object({
+      items: z
+        .array(z.object({ listing: z.uuid(), gone: z.boolean().optional() }))
+        .min(1)
+        .max(10)
+        .refine((items) => new Set(items.map((item) => item.listing)).size === items.length, {
+          message: "a car is named once in a text",
+        }),
+      /** Numbered cards, carrying on from the buyer's last list of the last two days. */
+      numbered: z.boolean().optional(),
+      /** Each card's page address on a line of its own. */
+      addresses: z.boolean().optional(),
+    })
+    .optional(),
 });
 export type MessagePayload = z.infer<typeof MessagePayload>;
 

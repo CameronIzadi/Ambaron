@@ -16,11 +16,17 @@ import type { BillingEvents } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
 import { LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
-import { type Config, SettingsError } from "./config.js";
+import { type Config, listingsFrom, SettingsError } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import { Router } from "./events/router.js";
 import { createHttpApp } from "./http/app.js";
+import { ListingCalls } from "./listings/calls.js";
+import { ListingDesk } from "./listings/desk.js";
+import { FakeListings } from "./listings/fake.js";
+import { ListingSweep } from "./listings/sweep.js";
+import type { ListingProvider } from "./listings/types.js";
+import { VisorListings } from "./listings/visor.js";
 import { ProductDesk } from "./products/desk.js";
 import { FakeCatalogue } from "./products/fake.js";
 import type { ProductProvider } from "./products/types.js";
@@ -38,6 +44,10 @@ export interface Overrides {
   adapters?: Adapters;
   /** The product catalogues that are wired in, in place of the one stand-in. */
   productProviders?: readonly ProductProvider[];
+  /** The listings provider, in place of the one LISTINGS names. `fakeListings` is then undefined. */
+  listingProvider?: ListingProvider;
+  /** Where the listings desk's line about the spending cap goes. For tests. */
+  listingsLog?: (line: string) => void;
   clock?: Clock;
   vault?: Vault;
   /** "manual" holds events until the test calls queue.drain(). */
@@ -73,6 +83,15 @@ export interface Ambaron {
   billing: BillingEvents;
   /** The stand-in product catalogue, when no real one is wired in. Never in production. */
   fakeCatalogue: FakeCatalogue | undefined;
+  /**
+   * The one caller of the listings provider (docs/listings.md). Not connected when LISTINGS
+   * works out as off. The searches slice hands it to the tools and the check.
+   */
+  listings: ListingDesk;
+  /** The stand-in listings provider, when it is the one in use. Never in production. */
+  fakeListings: FakeListings | undefined;
+  /** The listings pass of housekeeping, by itself. For tests. */
+  listingSweep: ListingSweep;
   /** The in-process queue, when one is in use. */
   inlineQueue: InlineQueue | undefined;
   /** The stand-in providers, when no real ones are connected. */
@@ -163,6 +182,44 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     providers: overrides.productProviders ?? (fakeCatalogue ? [fakeCatalogue] : []),
   });
 
+  // Car listings: Visor when it is configured, the stand-in's made-up cars outside production,
+  // and nothing at all in production unless Visor is. loadConfig refuses LISTINGS=stand-in in
+  // production; this refuses it again here, since the stand-in's cars must never reach a
+  // real buyer.
+  const listingsSource = listingsFrom(config);
+  if (
+    !overrides.listingProvider &&
+    listingsSource === "stand-in" &&
+    config.AMBARON_ENV === "production"
+  ) {
+    throw new SettingsError("production needs LISTINGS to be visor or unset");
+  }
+  if (!overrides.listingProvider && listingsSource === "visor" && !config.VISOR_API_KEY) {
+    throw new SettingsError("LISTINGS=visor needs VISOR_API_KEY");
+  }
+  const fakeListings =
+    !overrides.listingProvider && listingsSource === "stand-in"
+      ? new FakeListings({ clock })
+      : undefined;
+  const listingProvider: ListingProvider | undefined =
+    overrides.listingProvider ??
+    (listingsSource === "visor" && config.VISOR_API_KEY
+      ? new VisorListings({
+          apiKey: config.VISOR_API_KEY,
+          baseUrl: config.VISOR_BASE_URL,
+          ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+        })
+      : fakeListings);
+  const listings = new ListingDesk({
+    provider: listingProvider,
+    ledger: new ListingCalls(db),
+    clock,
+    dailyBudgetCents: config.LISTINGS_DAILY_BUDGET_CENTS,
+    photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
+    ...(overrides.listingsLog ? { log: overrides.listingsLog } : {}),
+  });
+  const listingSweep = new ListingSweep({ db, clock });
+
   const outbox = new Outbox({
     db,
     adapters,
@@ -242,6 +299,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     await account.sweep();
     // So is what was kept about numbers that were turned away a month ago.
     await router?.sweepTurnedAway();
+    // And the stored cars whose time is up (docs/listings.md, rule 4).
+    await listingSweep.run();
     return done;
   };
 
@@ -316,6 +375,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     alerts,
     billing,
     fakeCatalogue,
+    listings,
+    fakeListings,
+    listingSweep,
     inlineQueue,
     fakes,
     housekeeping,
