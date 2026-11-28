@@ -161,6 +161,8 @@ export const UPGRADE_WORDS = ["plus", "upgrade"] as const;
 export const MANAGE_PLAN_WORDS = [
   "manage plan",
   "cancel plus",
+  "cancel my plus",
+  "cancel my plus subscription",
   "cancel my plan",
   "cancel my subscription",
   "billing",

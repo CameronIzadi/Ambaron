@@ -311,6 +311,8 @@ describe("the allowance, its grace and past it", () => {
     expect(h.ambaron.commands.words()).toEqual([
       "billing",
       "cancel my plan",
+      "cancel my plus",
+      "cancel my plus subscription",
       "cancel my subscription",
       "cancel plus",
       "end my search",
@@ -533,11 +535,18 @@ describe("the way to the page that cancels Plus", () => {
     await texts(h, phone, ["text 3", "text 4", "text 5"]);
     expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PLUS);
     expect(PAST_GRACE_PLUS).toContain('To change or cancel Plus, text "manage plan".');
-    for (const words of ["MANAGE PLAN", "cancel plus", "cancel my plan", "billing"]) {
+    for (const words of [
+      "MANAGE PLAN",
+      "cancel plus",
+      "Cancel my Plus",
+      "cancel my plus subscription ",
+      "cancel my plan",
+      "billing",
+    ]) {
       await texts(h, phone, [words]);
       expect(h.messaging.bodies(phone).at(-1), words).toBe(withPortal(h));
     }
-    expect(fake(h).portals).toHaveLength(5);
+    expect(fake(h).portals).toHaveLength(7);
   });
 
   it("is any other text for a free buyer, and for a Plus buyer with no provider customer on record", async () => {
