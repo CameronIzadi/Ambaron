@@ -192,6 +192,8 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 - **A text Linq took and later reported as not delivered stays recorded as sent,** with the report beside it (`actions.undelivered_at`). Nothing is sent when the report arrives: a run within a day is shown it, and no sign-in link goes out while it is the buyer's last ordinary text.
 - **After STOP, Linq may refuse every send to that number,** and the opt-out's own confirmation may not arrive. The refusal is recorded as a failed send.
 - **If the development server is put behind a tunnel,** `/dev/outside-report` and `/dev/outbox` are reachable through it as well. Tunnel only `/webhooks/linq`.
+- **A crash after Linq shared the contact card and before the database recorded it** leaves the share as unknown and the line after it unrecorded, so the buyer has the card with no line. An unknown share is never tried again. An older limit, noticed in review on 2026-11-28 and not caused by the welcome.
+- **A welcome still being sent when its event is tried again** fails that try, and counts towards the event's three. If housekeeping has not settled the send by the third try, the event is given up on with the fixed apology, after the welcome may have reached the buyer.
 
 **The website**
 

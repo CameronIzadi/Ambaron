@@ -19,7 +19,7 @@ import { messages } from "../db/schema.js";
 import { SIGNUP_CODE_REMOVED } from "../events/router.js";
 import { signUpText } from "./signups.js";
 
-/** The first text of every thread. Fixed wording, written by code. */
+/** The first text Ambaron sends a buyer, in answer to their first. Fixed wording, written by code. */
 export const WELCOME_TEXT =
   "Hi! I'm Ambaron, the AI advocate for car buyers. Tell me the car you want, your budget and your ZIP code, and I'll watch the listings and text you the matches.";
 
