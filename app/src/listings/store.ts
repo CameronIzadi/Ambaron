@@ -221,23 +221,28 @@ export async function nextListNumber(tx: Tx, now: Date): Promise<number> {
  * Called in the step that records a text as sent: only now has the buyer seen these cars,
  * at these prices and with these numbers. A car shown again takes the newer price and number,
  * because that is what the buyer last read; one shown again with no number (an alert's card)
- * keeps the number it had, so "the second one" still names it. A car the buyer has since been
- * told is gone stays
- * gone: another text, sent while this one was with the provider, said so last. Run role or
- * owner.
+ * keeps the number it had while that number still carries on (LIST_NUMBERS_CARRY_MS from when
+ * it was last shown), so "the second one" still names it. Past that its number is cleared:
+ * the next list starts again at 1, and two cars would both be "1". A car the buyer has since
+ * been told is gone stays gone: another text, sent while this one was with the provider, said
+ * so last. Run role or owner.
  */
 export async function markListingsShown(
   tx: Tx,
   shown: readonly { id: string; price: number | null; seq: number | null }[],
   now: Date,
 ): Promise<void> {
+  const carriedSince = new Date(now.getTime() - LIST_NUMBERS_CARRY_MS);
   for (const car of shown) {
     await tx
       .update(listings)
       .set({
         status: "shown",
         shownAt: now,
-        shownSeq: car.seq ?? sql`${listings.shownSeq}`,
+        // The shown_at read here is the one before this update.
+        shownSeq:
+          car.seq ??
+          sql`case when ${listings.shownAt} > ${carriedSince.toISOString()}::timestamptz then ${listings.shownSeq} else null end`,
         shownPrice: car.price,
       })
       .where(and(eq(listings.id, car.id), ne(listings.status, "gone")));

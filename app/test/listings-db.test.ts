@@ -12,6 +12,7 @@ import { ListingCalls } from "../src/listings/calls.js";
 import { cleanListing, ListingDesk } from "../src/listings/desk.js";
 import {
   CONSIDERED_LIFE_MS,
+  LIST_NUMBERS_CARRY_MS,
   loadListings,
   markListingsGone,
   markListingsPassed,
@@ -217,6 +218,33 @@ describe("stored cars", () => {
       shownSeq: 2,
       shownPrice: 24500,
     });
+  });
+
+  it("clears a car's list number when a text shows it again with none after its number stopped carrying on", async () => {
+    // Shown as 1, then three days later a new list starts again at 1 with another car. An
+    // alert's card for the first car must not leave two cars numbered 1.
+    const { a, searchA } = await twoBuyers();
+    const [first, second] = await a.run((tx) =>
+      storeListings(tx, a.customerId, searchA, [clean(), clean()], NOW),
+    );
+    await a.run((tx) =>
+      markListingsShown(tx, [{ id: first?.id ?? "", price: 25250, seq: 1 }], NOW),
+    );
+    const later = new Date(NOW.getTime() + LIST_NUMBERS_CARRY_MS + 60_000);
+    expect(await a.run((tx) => nextListNumber(tx, later))).toBe(1);
+    await a.run((tx) =>
+      markListingsShown(tx, [{ id: second?.id ?? "", price: 25250, seq: 1 }], later),
+    );
+    await a.run((tx) =>
+      markListingsShown(tx, [{ id: first?.id ?? "", price: 24500, seq: null }], later),
+    );
+    expect(await reread(a, first?.id ?? "")).toMatchObject({
+      status: "shown",
+      shownAt: later,
+      shownSeq: null,
+      shownPrice: 24500,
+    });
+    expect((await reread(a, second?.id ?? ""))?.shownSeq).toBe(1);
   });
 
   it("leaves a car told as gone as it is when a text that also showed it is recorded as sent", async () => {
