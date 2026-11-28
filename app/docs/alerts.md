@@ -94,5 +94,5 @@ The message guard (`alertMessage`) catches figures, amounts, addresses and overl
 - An alert held overnight is not sent in the morning as it was written: the morning's check offers its cars again, and a new run decides.
 - A car whose alert send could not be confirmed is offered again by the next check, so the buyer may hear about it twice.
 - `cancel` and `end` as whole messages turn alerts off, so a Plus buyer who texts only "cancel" is not taken to `manage_plan`; the confirmation tells them to text "cancel plus".
-- An alert held when it was to be sent is marked `failed`, as an approved text too old to send is, so the buyer's next conversation run sees it among the texts that did not go through.
+- An alert held when it was to be sent is marked `failed`, as an approved text too old to send is, but it is not listed to the buyer's next conversation run among the texts that did not go through: no text the buyer did not ask for is.
 - A price drop the model left out moves `shown_price` to the passed price, so `car_details` shows that as the price when shown.
