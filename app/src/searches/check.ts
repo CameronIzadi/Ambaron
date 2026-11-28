@@ -60,6 +60,10 @@ export const STATS_CALLS_MAX = 3;
 const OVERLAP_MS = HOUR_MS;
 /** A shown car missing from the recheck is reported gone when it was shown this recently. */
 const GONE_REPORTED_WITHIN_MS = 14 * DAY_MS;
+/** A car missing from the recheck has left only once it has not been seen for this long. */
+export const GONE_AFTER_UNSEEN_MS = 36 * HOUR_MS;
+/** A recheck of at least this many VINs that returns none says nothing about absence. */
+const EMPTY_RECHECK_MIN = 3;
 /** At most this many provider requests in any REQUEST_WINDOW_MS, across all searches. */
 export const REQUESTS_PER_WINDOW = 8;
 export const REQUEST_WINDOW_MS = 10_000;
@@ -184,7 +188,9 @@ function isForSale(car: Pick<CleanListing, "inventoryStatus">): boolean {
 /**
  * What this check's answers say about a VIN: the recheck's word if it returned the car, else
  * the newest pages' word, else "missing" when the recheck named it and did not return it,
- * else "unknown".
+ * else "unknown". A recheck that named EMPTY_RECHECK_MIN or more VINs and returned none is
+ * taken for no answer about absence: a short or empty answer from the provider is likelier
+ * than every one of those cars selling at once.
  */
 function verdictOf(asked: Asked, vin: string): Verdict {
   const car =
@@ -193,7 +199,25 @@ function verdictOf(asked: Asked, vin: string): Verdict {
   if (car) {
     return isForSale(car) ? "for_sale" : "not_for_sale";
   }
-  return asked.recheck?.vins.includes(vin) ? "missing" : "unknown";
+  const recheck = asked.recheck;
+  if (!recheck || (recheck.found.length === 0 && recheck.vins.length >= EMPTY_RECHECK_MIN)) {
+    return "unknown";
+  }
+  return recheck.vins.includes(vin) ? "missing" : "unknown";
+}
+
+/**
+ * Whether this check's answers say a stored car has left the market (rule 8): it came back
+ * with a status that is not for sale, or it is missing from the recheck and its row was last
+ * seen more than GONE_AFTER_UNSEEN_MS ago, so it was missing from more than one check. One
+ * missing answer alone is not enough.
+ */
+function hasLeft(asked: Asked, row: Pick<ListingRow, "vin" | "lastSeenAt">, now: Date): boolean {
+  const verdict = verdictOf(asked, row.vin);
+  return (
+    verdict === "not_for_sale" ||
+    (verdict === "missing" && now.getTime() - row.lastSeenAt.getTime() > GONE_AFTER_UNSEEN_MS)
+  );
 }
 
 /** What the ranking of new cars reads from a stored row or a car just returned. */
@@ -541,9 +565,10 @@ export class SearchCheck {
       recheck = { vins, found: found.listings };
     }
 
-    // New: no row for that VIN in this search (rule 8).
+    // New: no row for that VIN in this search (rule 8), and for sale. A car the provider lists
+    // as sold or pending is not stored: it could only ever be news that it is gone.
     const known = new Set(stored.map((row) => row.vin));
-    const fresh = newest.filter((car) => !known.has(car.vin));
+    const fresh = newest.filter((car) => isForSale(car) && !known.has(car.vin));
     const asked: Asked = { at, newest, recheck, fresh, similar: new Map() };
 
     // The statistics are asked for the cars likely to be offered that have no figure yet: the
@@ -711,10 +736,12 @@ export class SearchCheck {
   }
 
   /**
-   * Shown cars that this check's answers say are no longer for sale, or that the recheck no
-   * longer finds (rule 8). One shown in the last 14 days is reported and stays shown: it
-   * becomes gone when the alert that tells the buyer is settled, so until then each check
-   * reports it again. One shown longer ago is marked gone here and not reported.
+   * Shown cars that have left the market by this check's answers (hasLeft, rule 8). The rows
+   * the provider answered for were refreshed before this is read, so a missing car's
+   * last_seen_at is still the last check that saw it. One shown in the last 14 days is
+   * reported and stays shown: it becomes gone when the alert that tells the buyer is settled,
+   * so until then each check reports it again. One shown longer ago is marked gone here and
+   * not reported.
    */
   private async goneShown(
     tx: Tx,
@@ -727,10 +754,7 @@ export class SearchCheck {
       .from(listings)
       .where(and(eq(listings.searchId, search.id), eq(listings.status, "shown")))
       .orderBy(desc(listings.shownAt), asc(listings.id));
-    const missing = shown.filter((row) => {
-      const verdict = verdictOf(asked, row.vin);
-      return verdict === "not_for_sale" || verdict === "missing";
-    });
+    const missing = shown.filter((row) => hasLeft(asked, row, now));
     const recent = missing.filter(
       (row) => row.shownAt && now.getTime() - row.shownAt.getTime() <= GONE_REPORTED_WITHIN_MS,
     );
@@ -796,6 +820,9 @@ export class SearchCheck {
         }
       }
     }
+    // A considered car is passed on one missing answer: the buyer was never told of it, so a
+    // wrong answer costs at most one car not offered, where a shown car wrongly told gone would
+    // tell the buyer something untrue (hasLeft).
     const lost = rows.filter((row) => {
       const verdict = verdictOf(asked, row.vin);
       return verdict === "not_for_sale" || verdict === "missing";

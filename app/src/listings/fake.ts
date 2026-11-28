@@ -228,7 +228,15 @@ export class FakeListings implements ListingProvider {
     car.price = price;
   }
 
-  /** Takes a car off sale, as a dealer that sold it would. A recheck no longer finds it. */
+  /**
+   * Marks a car sold. A search no longer finds it, and a recheck by VIN returns it with the
+   * status "sold", as a provider that keeps sold cars on file would.
+   */
+  sell(vin: string): void {
+    this.find(vin).inventory_status = "sold";
+  }
+
+  /** Takes a car off the stand-in altogether. A recheck no longer finds it. */
   remove(vin: string): void {
     this.cars.splice(this.cars.indexOf(this.find(vin)), 1);
   }

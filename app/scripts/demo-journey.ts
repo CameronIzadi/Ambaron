@@ -349,8 +349,8 @@ async function journey(
   await check();
   showSent();
   await toNextCheck();
-  listings.remove(rav4.vin);
-  note("the RAV4 is sold: the stand-in no longer lists it");
+  listings.sell(rav4.vin);
+  note("the RAV4 is sold: the stand-in now lists it as sold");
   await check();
   showSent();
 

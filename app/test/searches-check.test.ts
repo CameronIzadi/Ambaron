@@ -472,12 +472,20 @@ describe("a check", () => {
     expect(await alertsHandled(h)).toHaveLength(2);
   });
 
-  it("reports a shown car missing from the recheck as gone, and leaves it shown until an alert settles it", async () => {
+  it("reports a shown car missing from the recheck as gone once it has been unseen for 36 hours, and leaves it shown until an alert settles it", async () => {
     const { h, scope } = await setup();
     const id = await runningSearch(h, scope);
     const car = await shownCar(h, scope, id);
     const check = checkFor(h);
     fakeListings(h).remove(car.vin);
+    // Missing from one recheck, 27 hours after it was last seen: not yet gone. (The times are
+    // in the afternoon on the buyer's clock, outside quiet hours.)
+    h.clock.advanceMinutes(27 * 60);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    expect((await carsOf(h, id))[0]?.status).toBe("shown");
+    // Missing again, and unseen for more than 36 hours: gone.
+    h.clock.advanceMinutes(22 * 60);
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ found: 1 });
     expect((await alertsHandled(h)).at(-1)?.items).toEqual([{ listingId: car.id, kind: "gone" }]);
@@ -498,6 +506,52 @@ describe("a check", () => {
     expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
     expect(await alertsHandled(h)).toHaveLength(2);
     expect((await carsOf(h, id))[0]?.status).toBe("gone");
+  });
+
+  it("takes an empty answer to a recheck of three or more cars for no answer about them", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    const cars = [
+      await shownCar(h, scope, id),
+      await shownCar(h, scope, id),
+      await shownCar(h, scope, id),
+    ];
+    const fake = fakeListings(h);
+    const search = fake.search.bind(fake);
+    // The provider answers every recheck with nothing, as a short or broken answer would.
+    fake.search = async (query) => {
+      const answer = await search(query);
+      return query.vins.length > 0 ? { ...answer, data: { ...answer.data, listings: [] } } : answer;
+    };
+    for (let i = 0; i < 3; i += 1) {
+      h.clock.advanceMinutes(24 * 60);
+      await makeDue(h, id);
+      expect(await checkFor(h).run()).toMatchObject({ checked: 1, found: 0 });
+    }
+    expect((await carsOf(h, id)).map((row) => row.status)).toEqual(["shown", "shown", "shown"]);
+    // Two of them sold: the recheck answers for the third, so the two missing ones, unseen for
+    // days, are gone.
+    fake.search = search;
+    fake.remove(cars[0]?.vin ?? "");
+    fake.remove(cars[1]?.vin ?? "");
+    h.clock.advanceMinutes(60);
+    await makeDue(h, id);
+    expect(await checkFor(h).run()).toMatchObject({ found: 1 });
+    expect(
+      ((await alertsHandled(h)).at(-1)?.items ?? []).map((item) => item.listingId).sort(),
+    ).toEqual([cars[0]?.id, cars[1]?.id].sort());
+  });
+
+  it("does not store a fresh car the provider lists as not for sale", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    await makeDue(h, id);
+    const fake = fakeListings(h);
+    const sold = fake.add({ make: "Honda", model: "CR-V" });
+    fake.remove(sold.vin);
+    fake.addRaw({ ...sold, inventory_status: "sold" });
+    expect(await checkFor(h).run()).toMatchObject({ checked: 1, found: 0 });
+    expect(await carsOf(h, id)).toEqual([]);
   });
 
   it("reports a car the recheck finds no longer for sale as gone", async () => {
