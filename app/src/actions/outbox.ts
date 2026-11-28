@@ -1,6 +1,6 @@
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { allowContactCard, allowMessageToCustomer, type Grant } from "../agent/policy.js";
-import { type Adapters, DefiniteFailure } from "../channels/types.js";
+import { type Adapters, DefiniteFailure, type OutboundPart } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
@@ -10,11 +10,19 @@ import {
   actions,
   approvals,
   conversations,
+  customers,
   messages,
   products,
   type Trust,
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
+import {
+  type ListingRow,
+  loadListings,
+  markListingsShown,
+  nextListNumber,
+} from "../listings/store.js";
+import { cardText, goneCardText } from "../listings/wording.js";
 import { markProductsShown, threadHasOurText } from "../products/store.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
@@ -70,6 +78,49 @@ interface Sent {
 
 /** One picture of an outgoing text, after its stored row has been found. */
 type CarriedPicture = { kind: "product"; id: string; url: string };
+
+/** The cars of an outgoing text, after their stored rows have been found. */
+interface ResolvedCars {
+  /** In the text's order: each car's photo, or null, and its card. */
+  cards: { photo: string | null; text: string }[];
+  /** The cars to mark shown once the text is recorded as sent, with what their cards said. */
+  shown: { id: string; price: number | null; seq: number | null }[];
+}
+
+/** Linq takes at most this many parts in one message. */
+const MOST_PARTS = 100;
+
+/**
+ * The parts of a text that carries cars: for each car its photo, when it has one, and its
+ * card, and then the text's own words. Linq refuses two text parts in a row, so words that
+ * would follow a text part go into it, after a blank line: the card of a car with no photo
+ * that follows another card, and the closing words after the last card.
+ */
+export function carParts(
+  cards: readonly { photo: string | null; text: string }[],
+  closing: string,
+): OutboundPart[] {
+  const parts: OutboundPart[] = [];
+  const addText = (value: string) => {
+    const last = parts.at(-1);
+    if (last?.type === "text") {
+      last.value = `${last.value}\n\n${value}`;
+    } else {
+      parts.push({ type: "text", value });
+    }
+  };
+  for (const card of cards) {
+    if (card.photo !== null) {
+      parts.push({ type: "media", url: card.photo });
+    }
+    addText(card.text);
+  }
+  addText(closing);
+  if (parts.length > MOST_PARTS) {
+    throw new DefiniteFailure("a text with cars has more parts than the provider takes");
+  }
+  return parts;
+}
 
 /**
  * Wraps the work done before a provider is reached. Whatever goes wrong there, nothing has
@@ -619,17 +670,28 @@ export class Outbox {
           .limit(1);
         // Every picture is resolved here, from the buyer's own stored rows, before the provider is
         // reached. One that cannot be resolved stops the whole text.
+        if (payload.pictures && payload.cars) {
+          throw new DefiniteFailure("a text carries products or cars, not both");
+        }
         const carried = payload.pictures
           ? await this.resolvePictures(tx, payload.conversationId, payload.pictures)
           : [];
-        return { to: await customerPhone(tx), channel: conversation?.channel, carried };
+        const cars = payload.cars
+          ? await this.resolveCars(tx, payload.conversationId, payload.cars)
+          : undefined;
+        return { to: await customerPhone(tx), channel: conversation?.channel, carried, cars };
       });
       if (!target.to || !target.channel) {
         throw new DefiniteFailure("the customer has no verified phone number or thread");
       }
       const media = target.carried.map((entry) => ({ url: entry.url }));
       // Secrets go in here, at send time. The stored body keeps its placeholders.
-      const body = insertSecrets(payload.body, payload.sealed, this.deps.vault);
+      const words = insertSecrets(payload.body, payload.sealed, this.deps.vault);
+      const cars = target.cars;
+      // A text with cars is its parts, in order. Its body is then what it says for the
+      // record: the cards and then the words.
+      const parts = cars ? carParts(cars.cards, words) : undefined;
+      const body = cars ? [...cars.cards.map((card) => card.text), words].join("\n\n") : words;
       const secrets = Object.values(payload.sealed ?? {}).flatMap((sealed) => {
         const value = this.deps.vault.open(sealed);
         // The last part of a link is its token. A provider's error may repeat the token
@@ -643,6 +705,7 @@ export class Outbox {
           channel: target.channel,
           body,
           ...(media.length > 0 ? { media } : {}),
+          ...(parts ? { parts } : {}),
         },
         secrets,
         // The products the text lists, and the ones named by a picture: a text recorded
@@ -650,6 +713,11 @@ export class Outbox {
         shownProducts: [
           ...new Set([...(payload.shows ?? []), ...target.carried.map((entry) => entry.id)]),
         ],
+        shownCars: cars?.shown ?? [],
+        // What the thread keeps: the cards and the words with their placeholders.
+        stored: cars
+          ? [...cars.cards.map((card) => card.text), payload.body].join("\n\n")
+          : payload.body,
       };
     });
     const { providerRef } = await atProvider(outgoing.secrets, () =>
@@ -669,12 +737,13 @@ export class Outbox {
           conversationId: payload.conversationId,
           direction: "out",
           senderKind: "ambaron",
-          body: payload.body,
+          body: outgoing.stored,
           externalId: `${this.deps.adapters.messaging.name}:${providerRef}`,
           createdAt: now,
         });
-        // Only now has the buyer been shown these products.
+        // Only now has the buyer been shown these products, and these cars at these prices.
         await markProductsShown(tx, outgoing.shownProducts, now);
+        await markListingsShown(tx, outgoing.shownCars, now);
         return undefined;
       },
     };
@@ -713,6 +782,53 @@ export class Outbox {
       carried.push({ kind: "product", id: entry.product, url: row.pictureUrl });
     }
     return carried;
+  }
+
+  /**
+   * Finds the stored row behind each car a text names, in the buyer's scope, and writes its
+   * card from that row (docs/listings.md, rule 3). A car must be the buyer's and not run out,
+   * and one to be shown must not be gone. Anything else stops the text: nothing is sent with a
+   * car left out. The errors name no id and no address.
+   */
+  private async resolveCars(
+    tx: Tx,
+    conversationId: string,
+    named: NonNullable<MessagePayload["cars"]>,
+  ): Promise<ResolvedCars> {
+    // Rule 9: a photo or a web address is never in the first text of a thread, and a card
+    // may hold either, so no text with cars is.
+    if (!(await threadHasOurText(tx, conversationId))) {
+      throw new DefiniteFailure("a text with cars cannot be the first text of the buyer's thread");
+    }
+    const now = this.deps.clock.now();
+    const ids = named.items.map((item) => item.listing);
+    const rows = await loadListings(tx, ids, now);
+    if (rows.length !== ids.length) {
+      throw new DefiniteFailure("a car this text shows is not the buyer's or has run out");
+    }
+    const [customer] = await tx.select({ timezone: customers.timezone }).from(customers).limit(1);
+    const timezone = customer?.timezone ?? "America/New_York";
+    let number = named.numbered ? await nextListNumber(tx, now) : undefined;
+    const cards: ResolvedCars["cards"] = [];
+    const shown: ResolvedCars["shown"] = [];
+    named.items.forEach((item, at) => {
+      const row = rows[at] as ListingRow;
+      if (item.gone) {
+        cards.push({ photo: null, text: goneCardText(row) });
+        return;
+      }
+      if (row.status === "gone") {
+        throw new DefiniteFailure("a car this text shows is no longer listed");
+      }
+      const seq = number ?? null;
+      cards.push({
+        photo: row.photoUrl,
+        text: cardText(row, { now, timezone, withAddress: named.addresses === true, number }),
+      });
+      shown.push({ id: row.id, price: row.price, seq });
+      number = number === undefined ? undefined : number + 1;
+    });
+    return { cards, shown };
   }
 
   /**

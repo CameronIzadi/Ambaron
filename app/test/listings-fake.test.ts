@@ -1,0 +1,218 @@
+// The stand-in listings provider, and how src/app.ts wires a provider and the desk from the
+// settings (docs/listings.md, "The stand-in" and "Settings").
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createAmbaron } from "../src/app.js";
+import { loadConfig, SettingsError } from "../src/config.js";
+import { ManualClock } from "../src/core/clock.js";
+import type { Database } from "../src/db/client.js";
+import { ListingDesk } from "../src/listings/desk.js";
+import { FAKE_COSTS, FAKE_POSTAL_CODE, FakeListings } from "../src/listings/fake.js";
+import { VisorListings } from "../src/listings/visor.js";
+import { freshDatabase } from "./helpers.js";
+import { listingQuery, MemoryLedger } from "./listing-fixtures.js";
+
+type Fetch = typeof globalThis.fetch;
+
+const NOW = "2026-11-27T15:00:00.000Z";
+
+function standIn() {
+  const clock = new ManualClock(NOW);
+  const fake = new FakeListings({ clock });
+  const desk = new ListingDesk({
+    provider: fake,
+    ledger: new MemoryLedger(),
+    clock,
+    dailyBudgetCents: 200,
+    photosMinForReal: 4,
+  });
+  return { clock, fake, desk };
+}
+
+describe("the stand-in listings provider", () => {
+  it("holds a few dozen made-up cars around one ZIP code, every one of which the desk keeps", async () => {
+    const { fake, desk } = standIn();
+    expect(fake.all().length).toBeGreaterThanOrEqual(24);
+    const found = await desk.search(listingQuery({ postalCode: FAKE_POSTAL_CODE, limit: 100 }));
+    expect(found.listings).toHaveLength(fake.all().length);
+    expect(found.total).toBe(fake.all().length);
+    // Some have real photos, some none, some only a stock picture: the spread rule 10 is for.
+    expect(found.listings.some((car) => car.photoUrl !== null)).toBe(true);
+    expect(found.listings.some((car) => car.photoCount === 0)).toBe(true);
+    expect(found.listings.some((car) => car.photoCount > 0 && car.photoUrl === null)).toBe(true);
+  });
+
+  it("filters as a search asks", async () => {
+    const { fake } = standIn();
+    const answer = await fake.search(
+      listingQuery({
+        makes: ["honda"],
+        models: ["CR-V"],
+        years: [2022, 2023, 2024],
+        inventory: ["used", "certified"],
+        priceMax: 40_000,
+        excludeColors: ["White"],
+        radiusMiles: 40,
+        limit: 100,
+      }),
+    );
+    const rows = answer.data.listings as Record<string, unknown>[];
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThan(fake.all().length);
+    for (const row of rows) {
+      expect(row).toMatchObject({ make: "Honda", model: "CR-V" });
+      expect([2022, 2023, 2024]).toContain(row.year);
+      expect(["used", "certified"]).toContain(row.inventory_type);
+      expect(row.base_exterior_color).not.toBe("White");
+      expect(row.distance_miles as number).toBeLessThanOrEqual(40);
+    }
+    // A row holds the fields Visor would return, and the stand-in's own filters are not among them.
+    expect(rows[0]).not.toHaveProperty("transmission");
+    expect(rows[0]).not.toHaveProperty("features");
+  });
+
+  it("orders by price, by distance and newest first, and holds to the limit", async () => {
+    const { fake } = standIn();
+    const prices = (
+      (await fake.search(listingQuery({ sort: "price", limit: 100 }))).data.listings as {
+        price: number;
+      }[]
+    ).map((row) => row.price);
+    expect(prices).toEqual([...prices].sort((a, b) => a - b));
+    const listed = (
+      (await fake.search(listingQuery({ sort: "newest", limit: 5 }))).data.listings as {
+        listed_at: string;
+      }[]
+    ).map((row) => row.listed_at);
+    expect(listed).toHaveLength(5);
+    expect(listed).toEqual([...listed].sort().reverse());
+  });
+
+  it("warns of a make or model that matches no car", async () => {
+    const { desk } = standIn();
+    const found = await desk.search(listingQuery({ models: ["CX-55"] }));
+    expect(found.listings).toEqual([]);
+    expect(found.warnings).toEqual(["No listings match model CX-55"]);
+  });
+
+  it("lets a test add a car, change a price and remove a car, on a clock it controls", async () => {
+    const { fake, desk, clock } = standIn();
+    const since = clock.now();
+    clock.advanceMinutes(30);
+    const added = fake.add({ make: "Honda", model: "CR-V", price: 19_999 });
+    const fresh = await desk.search(listingQuery({ listedAfter: since }));
+    expect(fresh.listings.map((car) => car.vin)).toEqual([added.vin]);
+    expect(fresh.listings[0]?.listedAt).toEqual(clock.now());
+
+    fake.setPrice(added.vin, 18_500);
+    const recheck = await desk.search(listingQuery({ vins: [added.vin] }));
+    expect(recheck.listings[0]?.price).toBe(18_500);
+
+    fake.remove(added.vin);
+    expect((await desk.search(listingQuery({ vins: [added.vin] }))).listings).toEqual([]);
+  });
+
+  it("works out the median price of what a query matches", async () => {
+    const clock = new ManualClock(NOW);
+    const fake = new FakeListings({ clock, cars: [] });
+    for (const price of [20_000, 22_000, 30_000]) {
+      fake.add({ make: "Honda", model: "CR-V", price });
+    }
+    fake.add({ make: "Toyota", model: "RAV4", price: 99_000 });
+    const answer = await fake.priceStats(listingQuery({ makes: ["Honda"] }));
+    expect(answer.data).toEqual({ count: 3, median: 22_000 });
+    fake.add({ make: "Honda", model: "CR-V", price: 24_000 });
+    expect((await fake.priceStats(listingQuery({ makes: ["Honda"] }))).data.median).toBe(23_000);
+  });
+
+  it("reports Visor's costs, so that the cap can be tested", async () => {
+    const { fake } = standIn();
+    const search = await fake.search(listingQuery());
+    const stats = await fake.priceStats(listingQuery());
+    expect([search.usageClass, search.costMicros]).toEqual(["listing_search", FAKE_COSTS.search]);
+    expect([stats.usageClass, stats.costMicros]).toEqual(["facet_counts", FAKE_COSTS.priceStats]);
+    expect(FAKE_COSTS).toEqual({ search: 2_000, priceStats: 3_000 });
+  });
+
+  it("can be told to fail, or to be busy", async () => {
+    const { fake, desk } = standIn();
+    fake.mode = "fail";
+    await expect(desk.search(listingQuery())).rejects.toThrow("told to fail");
+    fake.mode = "busy";
+    await expect(desk.search(listingQuery())).rejects.toThrow("busy");
+  });
+});
+
+describe("wiring listings from the settings", () => {
+  let database: Database;
+  beforeAll(async () => {
+    database = await freshDatabase();
+  });
+  afterAll(async () => {
+    await database.close();
+  });
+
+  const settings = (extra: Record<string, string>) =>
+    loadConfig({
+      AMBARON_ENV: "test",
+      PUBLIC_BASE_URL: "https://ambaron.test",
+      ...extra,
+    } as NodeJS.ProcessEnv);
+
+  it("uses the stand-in outside production when LISTINGS is unset", () => {
+    const ambaron = createAmbaron(settings({}), { database });
+    expect(ambaron.fakeListings).toBeInstanceOf(FakeListings);
+    expect(ambaron.listings.connected).toBe(true);
+  });
+
+  it("uses Visor when it is configured, with the stand-in nowhere", async () => {
+    const seen: string[] = [];
+    const fetch = (async (input: string | URL | Request) => {
+      seen.push(String(input));
+      return new Response(JSON.stringify({ data: [], pagination: { total: 0 }, meta: {} }), {
+        status: 200,
+        headers: { "X-Usage-Class": "listing_search", "X-Usage-Cost-Micros": "2000" },
+      });
+    }) as Fetch;
+    const ambaron = createAmbaron(
+      settings({
+        LISTINGS: "visor",
+        VISOR_API_KEY: "vk_test_0123456789abcdef",
+        VISOR_BASE_URL: "https://visor.example.test/v1",
+      }),
+      { database, fetch },
+    );
+    expect(ambaron.fakeListings).toBeUndefined();
+    const desk = ambaron.listings as unknown as { deps: { provider: unknown } };
+    expect(desk.deps.provider).toBeInstanceOf(VisorListings);
+    await ambaron.listings.search(listingQuery());
+    expect(seen[0]).toMatch(/^https:\/\/visor\.example\.test\/v1\/listings\?/);
+  });
+
+  it("has no listings in production unless Visor is configured, and never the stand-in", () => {
+    const production = {
+      AMBARON_ENV: "production",
+      PUBLIC_BASE_URL: "https://ambaron.test",
+      DATABASE_URL: "postgres://ambaron:x@db.ambaron.test/ambaron",
+      AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
+    };
+    expect(() => loadConfig({ ...production, LISTINGS: "stand-in" } as NodeJS.ProcessEnv)).toThrow(
+      new SettingsError("production needs LISTINGS to be visor or unset"),
+    );
+    // Settings that got past loadConfig are refused again where the provider is wired.
+    const forced = {
+      ...settings({}),
+      AMBARON_ENV: "production" as const,
+      LISTINGS: "stand-in" as const,
+    };
+    expect(() => createAmbaron(forced, { database, adapters: { messaging: {} as never } })).toThrow(
+      "production needs LISTINGS to be visor or unset",
+    );
+    const off = createAmbaron(
+      { ...settings({}), AMBARON_ENV: "production" as const },
+      { database, adapters: { messaging: {} as never } },
+    );
+    expect(off.fakeListings).toBeUndefined();
+    expect(off.listings.connected).toBe(false);
+  });
+});

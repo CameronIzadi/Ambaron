@@ -1,0 +1,244 @@
+// What is read and written in the database for the cars of a buyer's search (docs/listings.md,
+// "Stored rows"). Every function takes the transaction it runs in, and says which role it
+// needs. Inside the buyer's scope row security shows one customer's rows only, and the run
+// role may insert rows and change only status, shown_at, shown_seq and shown_price. What the
+// scheduled check writes besides (a car's refreshed facts, when it was last seen, when it ends
+// and the figure against similar cars) needs the owner role, which the check runs as.
+
+import { and, desc, eq, gt, inArray, isNotNull, max } from "drizzle-orm";
+import type { Tx } from "../db/client.js";
+import { type ListingStatus, listings } from "../db/schema.js";
+import type { CleanListing } from "./types.js";
+
+export type ListingRow = typeof listings.$inferSelect;
+
+const DAY_MS = 86_400_000;
+/** A car that was considered and not shown is deleted this long after it was last seen (rule 4). */
+export const CONSIDERED_LIFE_MS = 7 * DAY_MS;
+/** A car that was shown is deleted this long after it was last seen. */
+export const SHOWN_LIFE_MS = 45 * DAY_MS;
+/** And every car of a search is deleted this long after the search was ended. */
+export const ENDED_SEARCH_LIFE_MS = 14 * DAY_MS;
+/** How long the numbers of a list carry on into the next one. */
+export const LIST_NUMBERS_CARRY_MS = 2 * DAY_MS;
+
+/** When a row ends, from when it was last seen and whether it was ever shown. */
+export function listingExpiry(lastSeenAt: Date, shown: boolean): Date {
+  return new Date(lastSeenAt.getTime() + (shown ? SHOWN_LIFE_MS : CONSIDERED_LIFE_MS));
+}
+
+/** The cleaned facts of a car, as columns. The same for a new row and a refreshed one. */
+function facts(listing: CleanListing) {
+  return {
+    provider: listing.provider,
+    providerRef: listing.ref,
+    year: listing.year,
+    make: listing.make,
+    model: listing.model,
+    trim: listing.trim,
+    bodyType: listing.bodyType,
+    drivetrain: listing.drivetrain,
+    fuelType: listing.fuelType,
+    exteriorColor: listing.exteriorColor,
+    baseExteriorColor: listing.baseExteriorColor,
+    miles: listing.miles,
+    price: listing.price,
+    priceWithFees: listing.priceWithFees,
+    daysOnMarket: listing.daysOnMarket,
+    listedAt: listing.listedAt,
+    inventoryType: listing.inventoryType,
+    titleStatus: listing.titleStatus,
+    previousUse: listing.previousUse,
+    inventoryStatus: listing.inventoryStatus,
+    pageUrl: listing.pageUrl,
+    photoUrl: listing.photoUrl,
+    photoCount: listing.photoCount,
+    dealerRef: listing.dealerRef,
+    dealerName: listing.dealerName,
+    dealerCity: listing.dealerCity,
+    dealerState: listing.dealerState,
+    distanceMiles: listing.distanceMiles,
+  };
+}
+
+/**
+ * Stores cars the desk returned for one search as `considered`, in the order given. A car
+ * whose VIN this search already holds is left as it is and not returned: what a stored row
+ * says is changed only by refreshListings. Either role; a run does this in the buyer's scope.
+ */
+export async function storeListings(
+  tx: Tx,
+  customerId: string,
+  searchId: string,
+  found: readonly CleanListing[],
+  now: Date,
+): Promise<ListingRow[]> {
+  if (found.length === 0) {
+    return [];
+  }
+  const inserted = await tx
+    .insert(listings)
+    .values(
+      found.map((listing) => ({
+        customerId,
+        searchId,
+        vin: listing.vin,
+        ...facts(listing),
+        status: "considered" as const,
+        firstSeenAt: now,
+        lastSeenAt: now,
+        expiresAt: listingExpiry(now, false),
+      })),
+    )
+    .onConflictDoNothing({ target: [listings.searchId, listings.vin] })
+    .returning();
+  // RETURNING gives rows in no promised order, so they are put back in the desk's.
+  return found.flatMap((listing) => inserted.filter((row) => row.vin === listing.vin));
+}
+
+/**
+ * Brings the stored rows of one search up to date with what a provider just returned for
+ * them: the facts, when they were last seen and when they end. Rows are matched by VIN; a
+ * car this search does not hold is skipped. The status is left to the caller. Owner role
+ * only: the run role may not change these columns.
+ */
+export async function refreshListings(
+  tx: Tx,
+  searchId: string,
+  found: readonly CleanListing[],
+  now: Date,
+): Promise<ListingRow[]> {
+  const refreshed: ListingRow[] = [];
+  for (const listing of found) {
+    const [stored] = await tx
+      .select({ id: listings.id, shownAt: listings.shownAt })
+      .from(listings)
+      .where(and(eq(listings.searchId, searchId), eq(listings.vin, listing.vin)))
+      .limit(1)
+      .for("update");
+    if (!stored) {
+      continue;
+    }
+    const [row] = await tx
+      .update(listings)
+      .set({
+        ...facts(listing),
+        lastSeenAt: now,
+        expiresAt: listingExpiry(now, stored.shownAt !== null),
+      })
+      .where(eq(listings.id, stored.id))
+      .returning();
+    if (row) {
+      refreshed.push(row);
+    }
+  }
+  return refreshed;
+}
+
+/**
+ * Records the provider's median for similar cars (rule 7) on these rows. Owner role only.
+ */
+export async function recordSimilar(
+  tx: Tx,
+  ids: readonly string[],
+  stats: { median: number | null; count: number },
+): Promise<void> {
+  if (ids.length === 0) {
+    return;
+  }
+  await tx
+    .update(listings)
+    .set({ similarMedian: stats.median, similarCount: stats.count })
+    .where(inArray(listings.id, [...ids]));
+}
+
+/**
+ * The buyer's stored cars with these ids that have not run out, in the order the ids were
+ * given. An id that is another customer's, unknown or run out is simply not in the answer,
+ * so the caller compares the lengths. In the buyer's scope.
+ */
+export async function loadListings(
+  tx: Tx,
+  ids: readonly string[],
+  now: Date,
+): Promise<ListingRow[]> {
+  if (ids.length === 0) {
+    return [];
+  }
+  const rows = await tx
+    .select()
+    .from(listings)
+    .where(and(inArray(listings.id, [...ids]), gt(listings.expiresAt, now)));
+  return ids.flatMap((id) => rows.filter((row) => row.id === id));
+}
+
+/** One search's stored cars that have not run out, newest first, optionally of some statuses. */
+export async function searchListings(
+  tx: Tx,
+  searchId: string,
+  now: Date,
+  statuses?: readonly ListingStatus[],
+): Promise<ListingRow[]> {
+  return tx
+    .select()
+    .from(listings)
+    .where(
+      and(
+        eq(listings.searchId, searchId),
+        gt(listings.expiresAt, now),
+        ...(statuses ? [inArray(listings.status, [...statuses])] : []),
+      ),
+    )
+    .orderBy(desc(listings.listedAt), desc(listings.firstSeenAt), desc(listings.id));
+}
+
+/**
+ * The number the next list of cars starts at: one more than the highest number a car was
+ * shown with in the last two days, or 1. In the buyer's scope, so that it counts their lists
+ * only.
+ */
+export async function nextListNumber(tx: Tx, now: Date): Promise<number> {
+  const [row] = await tx
+    .select({ highest: max(listings.shownSeq) })
+    .from(listings)
+    .where(
+      and(
+        isNotNull(listings.shownSeq),
+        gt(listings.shownAt, new Date(now.getTime() - LIST_NUMBERS_CARRY_MS)),
+      ),
+    );
+  const highest = row?.highest;
+  return typeof highest === "number" && Number.isInteger(highest) && highest > 0 ? highest + 1 : 1;
+}
+
+/**
+ * Called in the step that records a text as sent: only now has the buyer seen these cars,
+ * at these prices and with these numbers. A car shown again takes the newer price and number,
+ * because that is what the buyer last read. Run role or owner.
+ */
+export async function markListingsShown(
+  tx: Tx,
+  shown: readonly { id: string; price: number | null; seq: number | null }[],
+  now: Date,
+): Promise<void> {
+  for (const car of shown) {
+    await tx
+      .update(listings)
+      .set({ status: "shown", shownAt: now, shownSeq: car.seq, shownPrice: car.price })
+      .where(eq(listings.id, car.id));
+  }
+}
+
+/**
+ * Marks cars that were considered and left out as `passed`, so they are not offered again
+ * (docs/alerts.md, rule 7). A car already shown stays shown. Run role or owner.
+ */
+export async function markListingsPassed(tx: Tx, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) {
+    return;
+  }
+  await tx
+    .update(listings)
+    .set({ status: "passed" })
+    .where(and(inArray(listings.id, [...ids]), eq(listings.status, "considered")));
+}

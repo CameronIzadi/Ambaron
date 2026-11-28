@@ -1,6 +1,6 @@
-// The seam to a car listings provider (docs/listings.md). The provider is Visor's public API;
-// its adapter, the desk that cleans what it returns, the stand-in and the cards are not built
-// yet.
+// The seam to a car listings provider (docs/listings.md). The provider is Visor's public API
+// (visor.ts); the stand-in is fake.ts, the desk that cleans what either returns is desk.ts,
+// and the cards are written in wording.ts.
 //
 // Everything a provider returns is outside content. Only ListingDesk calls a provider, and
 // it reads only the fields the contract names, cleaning each before the rest of the code
@@ -46,6 +46,47 @@ export interface ProviderAnswer<T> {
   usageClass: string;
   /** What the call cost, in millionths of a dollar (Visor's X-Usage-Cost-Micros). */
   costMicros: number;
+}
+
+/**
+ * One car after the desk has cleaned it: the fields docs/listings.md names under "Fields
+ * taken", each checked, and nothing else. Safe to store, show the buyer and give the model.
+ */
+export interface CleanListing {
+  provider: string;
+  /** The provider's own id for the listing. */
+  ref: string;
+  vin: string;
+  year: number;
+  make: string;
+  model: string;
+  trim: string | null;
+  bodyType: string | null;
+  drivetrain: string | null;
+  fuelType: string | null;
+  exteriorColor: string | null;
+  baseExteriorColor: string | null;
+  /** Whole numbers, from 0 to 2,000,000, or null. Price is in whole dollars. */
+  miles: number | null;
+  price: number | null;
+  priceWithFees: number | null;
+  daysOnMarket: number | null;
+  listedAt: Date | null;
+  inventoryType: string | null;
+  titleStatus: string | null;
+  previousUse: string | null;
+  inventoryStatus: string | null;
+  /** The listing's page, held to rule 5, or null. */
+  pageUrl: string | null;
+  /** The photo rule 10 chose from the first five, or null when none is likely to be of the car. */
+  photoUrl: string | null;
+  /** How many photos the provider listed for the car, whatever their addresses. */
+  photoCount: number;
+  dealerRef: string | null;
+  dealerName: string | null;
+  dealerCity: string | null;
+  dealerState: string | null;
+  distanceMiles: number | null;
 }
 
 /**

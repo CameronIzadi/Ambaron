@@ -127,6 +127,8 @@ describe("boundaries in the code", () => {
       "src/db/scope.ts", // where it is defined
       "src/events/router.ts", // matching an event to a customer
       "src/http/dev-viewer.ts", // reading conversations on the developer's machine: development only, never registered in production
+      "src/listings/calls.ts", // what listings calls cost, which has no grant for the run role and caps spending across customers
+      "src/listings/sweep.ts", // deleting stored cars whose time is up, across customers
       "src/timers/sweep.ts", // finding timers that are due, across customers
     ]);
   });
