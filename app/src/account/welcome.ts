@@ -1,16 +1,15 @@
-// The welcome (docs/account.md, "Signing up, and the buyer's first text"). Code answers the
-// buyer's first text with one fixed welcome before any model is asked, so every thread opens
-// with Ambaron's own text, and a car or a link may follow at once. When the first text is
-// only the sign-up text the website prepared, code answers it alone: the welcome, then the
-// contact card with its line, and no model run. Any other first text goes on to the model
-// after the welcome.
+// The welcome (docs/account.md, rule 19). Code answers the buyer's first text to Ambaron
+// with one fixed welcome before any model is asked, so their thread opens with Ambaron's own
+// text, and a car or a link may follow at once. When the first text is only the sign-up text
+// the website prepared, code answers it alone: the welcome, then the contact card with its
+// line, and no model run. Any other first text goes on to the model after the welcome.
 //
-// Whether a text is the first is read from the stored messages: exactly one from the buyer.
-// The gate's own action adds an outgoing text, never one of the buyer's, so a retry of the
-// event gets the same answer, and the welcome is keyed from the event's id, so a retry finds
-// it and only sends it.
+// A text is the first when this event already has its welcome on record, or else when its
+// stored message is the buyer's earliest incoming one. Neither is changed by the gate's own
+// action, which adds an outgoing text, so a retry of the event gets the same answer; and the
+// welcome is keyed from the event's id, so a retry finds it and only sends it.
 
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import type { GateAnswer, GateDeps, MessageGate } from "../agent/gates.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { wholeMessage } from "../billing/allowance.js";
@@ -39,18 +38,24 @@ export function welcomeGate(deps: GateDeps): MessageGate {
     async check(input): Promise<GateAnswer> {
       const key = idempotencyKey("welcome", input.eventId);
       const welcome = await input.scope.run(async (tx) => {
-        const fromBuyer = await tx
-          .select({ id: messages.id })
-          .from(messages)
-          .where(eq(messages.direction, "in"))
-          .limit(2);
-        if (fromBuyer.length !== 1) {
-          return undefined;
-        }
+        // Locked before anything is read, so two texts that arrive together cannot both be
+        // taken for the first.
         await lockCustomer(tx, input.scope.customerId);
+        // This event's own welcome makes it the first text, whatever has been stored since.
         const earlier = await deps.outbox.findByKey(tx, key);
         if (earlier) {
           return earlier;
+        }
+        // The first text is the buyer's earliest, on any channel: a buyer who moves from SMS
+        // to iMessage is not welcomed twice.
+        const [earliest] = await tx
+          .select({ id: messages.id })
+          .from(messages)
+          .where(eq(messages.direction, "in"))
+          .orderBy(asc(messages.seq))
+          .limit(1);
+        if (earliest?.id !== input.message.id) {
+          return undefined;
         }
         const { action } = await deps.outbox.record(tx, {
           customerId: input.scope.customerId,

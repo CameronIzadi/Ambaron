@@ -233,6 +233,48 @@ describe("the welcome to the buyer's first text", () => {
     }
   });
 
+  it("takes the event that has its welcome on record for the first text, whatever is stored after it", async () => {
+    const plain = harness(database, { script: replyOnce("Hi!") });
+    const gate = welcomeGate({
+      outbox: plain.ambaron.outbox,
+      clock: plain.clock,
+      config: plain.ambaron.config,
+    });
+    const phone = newPhone();
+    await plain.text(phone, signUpText(SIGNUP_CODE_REMOVED));
+    const scope = await plain.scopeFor(phone);
+    const incoming = () =>
+      scope.run((tx) =>
+        tx.select().from(messages).where(eq(messages.direction, "in")).orderBy(messages.seq),
+      );
+    const [first] = await incoming();
+    if (!first) {
+      throw new Error("the first text was not stored");
+    }
+    const firstEvent = randomUUID();
+    const asFirst = {
+      scope,
+      eventId: firstEvent,
+      message: { ...first, channel: "imessage" as const },
+    };
+    expect(await gate.check(asFirst)).toBe("handled");
+    // A second text arrives and is stored before the first event's retry.
+    await plain.text(phone, "and a CR-V");
+    const [, second] = await incoming();
+    if (!second) {
+      throw new Error("the second text was not stored");
+    }
+    expect(await gate.check(asFirst)).toBe("handled");
+    expect(
+      await gate.check({
+        scope,
+        eventId: randomUUID(),
+        message: { ...second, channel: "imessage" },
+      }),
+    ).toBe("go_on");
+    expect(await welcomes(plain, phone)).toHaveLength(1);
+  });
+
   it("leaves an opt-out word as a first text to the opt-out gate, with no welcome", async () => {
     // While sign-up is required a first text holds a code, so it is never the bare word: this
     // buyer is made by their first text with the rule off.
