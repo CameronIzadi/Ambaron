@@ -283,7 +283,16 @@ export async function buildContext(
       due: task.dueAt?.toISOString() ?? null,
     })),
     // The buyer's searches, as stored, so that one can be named by id. Fields, not instructions.
-    buyer_searches: state.searchRows.map(searchForModel),
+    // A run a report from outside started gets them without "wishes": those are the buyer's
+    // own words, and that run has no use for them.
+    buyer_searches: state.searchRows.map((row) => {
+      const search = searchForModel(row);
+      if (input.trust !== "third_party") {
+        return search;
+      }
+      const { wishes: _wishes, ...fields } = search;
+      return fields;
+    }),
     // Cars a text has shown the buyer in the last two weeks. A listings provider's facts,
     // cleaned by code before they were stored.
     cars_shown_recently: state.cars.map(carForModel),

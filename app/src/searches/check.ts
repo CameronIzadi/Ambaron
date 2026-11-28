@@ -8,7 +8,7 @@
 // provider outside any transaction, write the outcome in one transaction under the buyer's
 // lock, and hand the router at most one search.found event.
 
-import { and, asc, desc, eq, gt, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import { type Entitlements, entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import type { Config } from "../config.js";
 import type { Clock } from "../core/clock.js";
@@ -60,10 +60,11 @@ export const STATS_CALLS_MAX = 3;
 const OVERLAP_MS = HOUR_MS;
 /** A shown car missing from the recheck is reported gone when it was shown this recently. */
 const GONE_REPORTED_WITHIN_MS = 14 * DAY_MS;
-/** A car missing from the recheck has left only once it has not been seen for this long. */
-export const GONE_AFTER_UNSEEN_MS = 36 * HOUR_MS;
-/** A recheck of at least this many VINs that returns none says nothing about absence. */
-const EMPTY_RECHECK_MIN = 3;
+/**
+ * A car the recheck asked for and did not get back has left only once it has stayed missing
+ * this long: from the first recheck that missed it to one that still misses it.
+ */
+export const GONE_AFTER_MISSING_MS = 36 * HOUR_MS;
 /** At most this many provider requests in any REQUEST_WINDOW_MS, across all searches. */
 export const REQUESTS_PER_WINDOW = 8;
 export const REQUEST_WINDOW_MS = 10_000;
@@ -188,9 +189,7 @@ function isForSale(car: Pick<CleanListing, "inventoryStatus">): boolean {
 /**
  * What this check's answers say about a VIN: the recheck's word if it returned the car, else
  * the newest pages' word, else "missing" when the recheck named it and did not return it,
- * else "unknown". A recheck that named EMPTY_RECHECK_MIN or more VINs and returned none is
- * taken for no answer about absence: a short or empty answer from the provider is likelier
- * than every one of those cars selling at once.
+ * else "unknown".
  */
 function verdictOf(asked: Asked, vin: string): Verdict {
   const car =
@@ -199,24 +198,23 @@ function verdictOf(asked: Asked, vin: string): Verdict {
   if (car) {
     return isForSale(car) ? "for_sale" : "not_for_sale";
   }
-  const recheck = asked.recheck;
-  if (!recheck || (recheck.found.length === 0 && recheck.vins.length >= EMPTY_RECHECK_MIN)) {
-    return "unknown";
-  }
-  return recheck.vins.includes(vin) ? "missing" : "unknown";
+  return asked.recheck?.vins.includes(vin) ? "missing" : "unknown";
 }
 
 /**
  * Whether this check's answers say a stored car has left the market (rule 8): it came back
- * with a status that is not for sale, or it is missing from the recheck and its row was last
- * seen more than GONE_AFTER_UNSEEN_MS ago, so it was missing from more than one check. One
- * missing answer alone is not enough.
+ * with a status that is not for sale, or this recheck still misses it and its clock
+ * (missing_since, started by the first recheck that missed it) is GONE_AFTER_MISSING_MS old.
+ * One missing answer only starts the clock, so a short or empty answer, or one after a long
+ * pause, tells the buyer nothing untrue; two that miss a car that far apart are believed.
  */
-function hasLeft(asked: Asked, row: Pick<ListingRow, "vin" | "lastSeenAt">, now: Date): boolean {
+function hasLeft(asked: Asked, row: Pick<ListingRow, "vin" | "missingSince">, now: Date): boolean {
   const verdict = verdictOf(asked, row.vin);
   return (
     verdict === "not_for_sale" ||
-    (verdict === "missing" && now.getTime() - row.lastSeenAt.getTime() > GONE_AFTER_UNSEEN_MS)
+    (verdict === "missing" &&
+      row.missingSince !== null &&
+      now.getTime() - row.missingSince.getTime() >= GONE_AFTER_MISSING_MS)
   );
 }
 
@@ -574,7 +572,10 @@ export class SearchCheck {
     // The statistics are asked for the cars likely to be offered that have no figure yet: the
     // best of the fresh cars and of the backlog this check found for sale, by what is known now.
     // One call for each make, model, year and class among them, three at most; a car beyond
-    // those goes without a comparison.
+    // those goes without a comparison. The comparison is an extra: a statistics call that fails
+    // counts as one of the three and fails nothing else, so a provider whose statistics are
+    // down still has every check's new cars told. Only a failed search fails the check.
+    const tried = new Set<string>();
     const likely = [
       ...fresh.map((car) => ({ car, rank: rankableCar(car, at) })),
       ...backlog
@@ -585,18 +586,19 @@ export class SearchCheck {
       .slice(0, MOST_FOUND_ITEMS);
     for (const { car, rank } of likely) {
       const group = groupOf(car);
-      if (
-        rank.similar !== undefined ||
-        asked.similar.has(group) ||
-        asked.similar.size >= STATS_CALLS_MAX
-      ) {
+      if (rank.similar !== undefined || tried.has(group) || tried.size >= STATS_CALLS_MAX) {
         continue;
       }
+      tried.add(group);
       await this.pace.take();
-      asked.similar.set(
-        group,
-        await this.deps.listings.priceStats(statsQuery(car, fields), caller),
-      );
+      try {
+        asked.similar.set(
+          group,
+          await this.deps.listings.priceStats(statsQuery(car, fields), caller),
+        );
+      } catch {
+        // No figure for this group this time: its cars are offered without a comparison.
+      }
     }
     return asked;
   }
@@ -708,6 +710,7 @@ export class SearchCheck {
         byVin.set(car.vin, car);
       }
       const refreshed = await refreshListings(tx, search.id, [...byVin.values()], now);
+      await this.startMissingClocks(tx, search, asked, now);
 
       const gone = await this.goneShown(tx, search, asked, now);
       const goneIds = new Set(gone.map((row) => row.id));
@@ -736,12 +739,39 @@ export class SearchCheck {
   }
 
   /**
+   * Starts the clock on every row of the search the recheck asked for and did not get back,
+   * when it has none: the first miss is only noted. A row the answers returned had its clock
+   * cleared by refreshListings, and a row the recheck did not ask about is left as it is.
+   */
+  private async startMissingClocks(
+    tx: Tx,
+    search: SearchRow,
+    asked: Asked,
+    now: Date,
+  ): Promise<void> {
+    const vins = (asked.recheck?.vins ?? []).filter((vin) => verdictOf(asked, vin) === "missing");
+    if (vins.length === 0) {
+      return;
+    }
+    await tx
+      .update(listings)
+      .set({ missingSince: now })
+      .where(
+        and(
+          eq(listings.searchId, search.id),
+          inArray(listings.vin, vins),
+          isNull(listings.missingSince),
+        ),
+      );
+  }
+
+  /**
    * Shown cars that have left the market by this check's answers (hasLeft, rule 8). The rows
-   * the provider answered for were refreshed before this is read, so a missing car's
-   * last_seen_at is still the last check that saw it. One shown in the last 14 days is
-   * reported and stays shown: it becomes gone when the alert that tells the buyer is settled,
-   * so until then each check reports it again. One shown longer ago is marked gone here and
-   * not reported.
+   * were brought up to date and their clocks started before this is read, so a car missed for
+   * the first time now has a clock of no age and is not taken for gone. One shown in the last
+   * 14 days is reported and stays shown: it becomes gone when the alert that tells the buyer
+   * is settled, so until then each check reports it again. One shown longer ago is marked gone
+   * here and not reported.
    */
   private async goneShown(
     tx: Tx,
@@ -787,9 +817,10 @@ export class SearchCheck {
   /**
    * The search's backlog, after this check's fresh cars were stored: the cars of origin
    * "check" that no alert has settled. Each gets the figure this check asked for its group
-   * when it has none. One this check's answers say is no longer for sale, or that the recheck
-   * no longer finds, is passed. The rest that the answers confirm are for sale are returned,
-   * best first, to be offered; one the answers said nothing about stays as it is.
+   * when it has none. One that has left the market by the same rule as a shown car (hasLeft)
+   * is passed. The rest that the answers confirm are for sale are returned, best first, to be
+   * offered. One missed for the first time, or still missing and not for long enough, is
+   * neither offered nor passed, and one the answers said nothing about stays as it is.
    */
   private async backlogOffered(
     tx: Tx,
@@ -820,19 +851,15 @@ export class SearchCheck {
         }
       }
     }
-    // A considered car is passed on one missing answer: the buyer was never told of it, so a
-    // wrong answer costs at most one car not offered, where a shown car wrongly told gone would
-    // tell the buyer something untrue (hasLeft).
-    const lost = rows.filter((row) => {
-      const verdict = verdictOf(asked, row.vin);
-      return verdict === "not_for_sale" || verdict === "missing";
-    });
+    // A car one answer left out is not passed at once: an empty answer, or one after the
+    // search was paused, would otherwise drop the whole backlog for good.
+    const lost = rows.filter((row) => hasLeft(asked, row, now));
     await markListingsPassed(
       tx,
       lost.map((row) => row.id),
     );
     return rows
-      .filter((row) => verdictOf(asked, row.vin) === "for_sale")
+      .filter((row) => row.missingSince === null && verdictOf(asked, row.vin) === "for_sale")
       .sort((a, b) => byBest(rankableRow(a), rankableRow(b)));
   }
 }

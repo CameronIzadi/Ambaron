@@ -16,9 +16,12 @@ import {
   markListingsShown,
   storeListings,
 } from "../src/listings/store.js";
+import { ListingSearchError } from "../src/listings/types.js";
 import {
   FAILING_LINE,
   NEW_CARS_MOST,
+  RequestPace,
+  SearchCheck,
   STATS_CALLS_MAX,
   TOO_MANY_NEW_LINE,
 } from "../src/searches/check.js";
@@ -93,6 +96,36 @@ async function shownCar(h: Harness, scope: Scope, searchId: string, price = 25_0
     markListingsShown(tx, [{ id: row?.id ?? "", price, seq: 1 }], h.clock.now()),
   );
   return { vin: car.vin, id: row?.id ?? "" };
+}
+
+/**
+ * A check with no quiet hours, so that checks 36 hours apart can run: with quiet hours of 21
+ * to 8 one of any two such times falls inside them.
+ */
+function checkAllDay(h: Harness) {
+  return new SearchCheck({
+    db: h.ambaron.db,
+    clock: h.clock,
+    listings: h.ambaron.listings,
+    settings: { ...h.ambaron.config, QUIET_HOURS_START: 0, QUIET_HOURS_END: 0 },
+    ingest: (event) => h.ambaron.router.ingest(event),
+    pace: new RequestPace(new FakePace()),
+  });
+}
+
+/** VINs the stand-in leaves out of every answer while they are in the set, as a short answer would. */
+function hideFrom(h: Harness): Set<string> {
+  const hidden = new Set<string>();
+  const fake = fakeListings(h);
+  const search = fake.search.bind(fake);
+  fake.search = async (query) => {
+    const answer = await search(query);
+    const listings = answer.data.listings.filter(
+      (car) => !hidden.has(String((car as { vin?: unknown }).vin)),
+    );
+    return { ...answer, data: { ...answer.data, listings } };
+  };
+  return hidden;
 }
 
 describe("a search just made active", () => {
@@ -277,6 +310,31 @@ describe("a check", () => {
       "price_stats",
       "search",
     ]);
+  });
+
+  it("offers new cars without a comparison when the statistics call fails, and keeps the check", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    await makeDue(h, id);
+    h.clock.advanceMinutes(1);
+    const car = fakeListings(h).add({ make: "Honda", model: "CR-V", inventory_type: "used" });
+    const fake = fakeListings(h);
+    fake.priceStats = async (query) => {
+      fake.queries.push({ kind: "priceStats", query });
+      throw new ListingSearchError("the stand-in's statistics are down");
+    };
+    const logged: string[] = [];
+    expect(await checkFor(h, new FakePace(), (line) => logged.push(line)).run()).toMatchObject({
+      checked: 1,
+      found: 1,
+      failed: 0,
+    });
+    expect(fake.queries.filter((entry) => entry.kind === "priceStats")).toHaveLength(1);
+    const [row] = await carsOf(h, id);
+    expect(row).toMatchObject({ vin: car.vin, status: "considered", similarCount: null });
+    expect((await alertsHandled(h)).at(-1)?.items).toEqual([{ listingId: row?.id, kind: "new" }]);
+    expect(await searchRow(h, id)).toMatchObject({ failedChecks: 0, lastCheckedAt: h.clock.now() });
+    expect(logged).toEqual([]);
   });
 
   it("never skips a car it found: the ninth of nine is offered once the eight before it are settled, and none twice", async () => {
@@ -472,20 +530,25 @@ describe("a check", () => {
     expect(await alertsHandled(h)).toHaveLength(2);
   });
 
-  it("reports a shown car missing from the recheck as gone once it has been unseen for 36 hours, and leaves it shown until an alert settles it", async () => {
+  it("reports a shown car missing from the recheck as gone once it has stayed missing for 36 hours, and leaves it shown until an alert settles it", async () => {
     const { h, scope } = await setup();
     const id = await runningSearch(h, scope);
     const car = await shownCar(h, scope, id);
-    const check = checkFor(h);
+    const check = checkAllDay(h);
     fakeListings(h).remove(car.vin);
-    // Missing from one recheck, 27 hours after it was last seen: not yet gone. (The times are
-    // in the afternoon on the buyer's clock, outside quiet hours.)
+    // Missing from one recheck, 27 hours after it was last seen: only the clock starts.
     h.clock.advanceMinutes(27 * 60);
+    const missedAt = h.clock.now();
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
-    expect((await carsOf(h, id))[0]?.status).toBe("shown");
-    // Missing again, and unseen for more than 36 hours: gone.
-    h.clock.advanceMinutes(22 * 60);
+    expect((await carsOf(h, id))[0]).toMatchObject({ status: "shown", missingSince: missedAt });
+    // Missing again a minute short of 36 hours on: not yet gone, and the clock is not moved.
+    h.clock.advanceMinutes(36 * 60 - 1);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    expect((await carsOf(h, id))[0]?.missingSince).toEqual(missedAt);
+    // At 36 hours: gone.
+    h.clock.advanceMinutes(1);
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ found: 1 });
     expect((await alertsHandled(h)).at(-1)?.items).toEqual([{ listingId: car.id, kind: "gone" }]);
@@ -508,7 +571,48 @@ describe("a check", () => {
     expect((await carsOf(h, id))[0]?.status).toBe("gone");
   });
 
-  it("takes an empty answer to a recheck of three or more cars for no answer about them", async () => {
+  it("only starts the clock when a search paused for three days first misses a car, clears it when the car is back, and reports it gone once it has stayed missing", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    const car = await shownCar(h, scope, id);
+    const hidden = hideFrom(h);
+    const check = checkAllDay(h);
+    const setStatus = (status: "active" | "paused") =>
+      systemRun(h.ambaron.db, (tx) =>
+        tx.update(searches).set({ status }).where(eq(searches.id, id)),
+      );
+    await setStatus("paused");
+    h.clock.advanceMinutes(3 * 24 * 60);
+    await setStatus("active");
+    // Every row was last seen three days ago; one answer that leaves the car out says nothing.
+    hidden.add(car.vin);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    expect((await carsOf(h, id))[0]).toMatchObject({
+      status: "shown",
+      missingSince: h.clock.now(),
+    });
+
+    // Back in the next answer: the clock is cleared.
+    hidden.delete(car.vin);
+    h.clock.advanceMinutes(60);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    expect((await carsOf(h, id))[0]?.missingSince).toBeNull();
+
+    // Missing again: a new clock, and gone only 36 hours after it started.
+    hidden.add(car.vin);
+    h.clock.advanceMinutes(60);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    h.clock.advanceMinutes(36 * 60);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ found: 1 });
+    expect(await alertsHandled(h)).toHaveLength(1);
+    expect((await alertsHandled(h)).at(-1)?.items).toEqual([{ listingId: car.id, kind: "gone" }]);
+  });
+
+  it("reports every shown car of a search when two rechecks 36 hours apart both return nothing", async () => {
     const { h, scope } = await setup();
     const id = await runningSearch(h, scope);
     const cars = [
@@ -516,30 +620,61 @@ describe("a check", () => {
       await shownCar(h, scope, id),
       await shownCar(h, scope, id),
     ];
-    const fake = fakeListings(h);
-    const search = fake.search.bind(fake);
-    // The provider answers every recheck with nothing, as a short or broken answer would.
-    fake.search = async (query) => {
-      const answer = await search(query);
-      return query.vins.length > 0 ? { ...answer, data: { ...answer.data, listings: [] } } : answer;
-    };
-    for (let i = 0; i < 3; i += 1) {
-      h.clock.advanceMinutes(24 * 60);
-      await makeDue(h, id);
-      expect(await checkFor(h).run()).toMatchObject({ checked: 1, found: 0 });
+    // All three went: the recheck returns nothing, and the newest pages do not have them.
+    const hidden = hideFrom(h);
+    for (const car of cars) {
+      hidden.add(car.vin);
     }
-    expect((await carsOf(h, id)).map((row) => row.status)).toEqual(["shown", "shown", "shown"]);
-    // Two of them sold: the recheck answers for the third, so the two missing ones, unseen for
-    // days, are gone.
-    fake.search = search;
-    fake.remove(cars[0]?.vin ?? "");
-    fake.remove(cars[1]?.vin ?? "");
+    const check = checkAllDay(h);
+    h.clock.advanceMinutes(24 * 60);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    expect((await carsOf(h, id)).every((row) => row.missingSince !== null)).toBe(true);
+    h.clock.advanceMinutes(36 * 60);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ found: 1 });
+    const items = (await alertsHandled(h)).at(-1)?.items ?? [];
+    expect(items.every((item) => item.kind === "gone")).toBe(true);
+    expect(items.map((item) => item.listingId).sort()).toEqual(cars.map((car) => car.id).sort());
+  });
+
+  it("neither offers nor passes a backlog car one recheck missed, and offers it again when it is back", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    await makeDue(h, id);
+    const car = fakeListings(h).add({ make: "Honda", model: "CR-V" });
+    const check = checkAllDay(h);
+    // Found and offered; the alert run settles nothing, so it waits as the backlog.
+    expect(await check.run()).toMatchObject({ found: 1 });
+    const [row] = await carsOf(h, id);
+    expect(row).toMatchObject({ vin: car.vin, status: "considered", origin: "check" });
+
+    const hidden = hideFrom(h);
+    hidden.add(car.vin);
     h.clock.advanceMinutes(60);
     await makeDue(h, id);
-    expect(await checkFor(h).run()).toMatchObject({ found: 1 });
-    expect(
-      ((await alertsHandled(h)).at(-1)?.items ?? []).map((item) => item.listingId).sort(),
-    ).toEqual([cars[0]?.id, cars[1]?.id].sort());
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    expect((await carsOf(h, id))[0]).toMatchObject({
+      status: "considered",
+      missingSince: h.clock.now(),
+    });
+
+    hidden.delete(car.vin);
+    h.clock.advanceMinutes(60);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ found: 1 });
+    expect((await alertsHandled(h)).at(-1)?.items).toEqual([{ listingId: row?.id, kind: "new" }]);
+    expect((await carsOf(h, id))[0]).toMatchObject({ status: "considered", missingSince: null });
+
+    // Missing from two rechecks 36 hours apart, it is passed.
+    hidden.add(car.vin);
+    h.clock.advanceMinutes(60);
+    await makeDue(h, id);
+    await check.run();
+    h.clock.advanceMinutes(36 * 60);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    expect((await carsOf(h, id))[0]?.status).toBe("passed");
   });
 
   it("does not store a fresh car the provider lists as not for sale", async () => {

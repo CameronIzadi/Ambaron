@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { UNASKED_HELD } from "../src/actions/outbox.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
@@ -378,6 +379,41 @@ describe("the action record", () => {
     const result = await h.ambaron.outbox.dispatch(old.scope, old.action.id);
     expect(result).toMatchObject({ status: "failed", error: TOO_OLD });
     expect(await old.status()).toBe("failed");
+  });
+
+  it("holds an unasked text whose send began before quiet hours and was claimed after they began", async () => {
+    const h = harness(database);
+    const phone = newPhone();
+    await h.text(phone, "hi");
+    const scope = await h.scopeFor(phone);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    // 8:59:59 PM in New York, the buyer's clock.
+    h.clock.advanceMinutes(
+      (new Date("2026-11-14T01:59:59.000Z").getTime() - h.clock.now().getTime()) / 60_000,
+    );
+    const { action } = await scope.run((tx) =>
+      h.ambaron.outbox.record(tx, {
+        customerId: scope.customerId,
+        kind: "message.send",
+        idempotencyKey: `test-unasked-${phone}`,
+        payload: { conversationId, body: "A car you may like.", unasked: true },
+        status: "approved",
+        grant: allowMessageToCustomer(),
+      }),
+    );
+    // The dispatch reads the time as it begins, and the claim then waits two seconds, as it
+    // would behind the buyer's lock: by the time it claims, quiet hours have begun.
+    const read = h.clock.now.bind(h.clock);
+    vi.spyOn(h.clock, "now").mockImplementationOnce(() => {
+      const at = read();
+      h.clock.advanceMinutes(2 / 60);
+      return at;
+    });
+    const result = await h.ambaron.outbox.dispatch(scope, action.id);
+    expect(result).toMatchObject({ status: "failed", error: UNASKED_HELD.quiet });
+    expect(h.messaging.bodies(phone)).toEqual([]);
   });
 
   it("will not send an action approved hours ago, whoever asks for it to be sent", async () => {

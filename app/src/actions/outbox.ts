@@ -274,7 +274,7 @@ export class Outbox {
     const claim = await scope.run(async (tx) => {
       // Here, in the one step that claims an action, so that no path can send around it: a
       // direct send, the sweep of approved actions and a retry all come through.
-      const held = await this.holdUnasked(tx, scope.customerId, actionId, now);
+      const held = await this.holdUnasked(tx, scope.customerId, actionId);
       if (held) {
         return { held };
       }
@@ -515,13 +515,14 @@ export class Outbox {
    * Ends an approved text tagged `unasked` unsent when it may not go now, and says why. Read
    * under the buyer's lock, so that a STOP that has been recorded is seen, and on the clock at
    * this moment: the ten minutes' margin before quiet hours is for recording a text, not for
-   * sending one. Any other action, and a text that may go, is left as it is.
+   * sending one. The clock is read here, after the lock is taken, and not when the dispatch
+   * began: a send that began at 8:59:59 and waited for the lock may be claiming after 9. Any
+   * other action, and a text that may go, is left as it is.
    */
   private async holdUnasked(
     tx: Tx,
     customerId: string,
     actionId: string,
-    now: Date,
   ): Promise<string | undefined> {
     const [row] = await tx
       .select({ kind: actions.kind, payload: actions.payload })
@@ -537,6 +538,7 @@ export class Outbox {
       .from(customers)
       .where(eq(customers.id, customerId))
       .limit(1);
+    const now = this.deps.clock.now();
     const reason =
       !buyer || buyer.unaskedOffAt
         ? UNASKED_HELD.off
