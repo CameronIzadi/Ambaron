@@ -8,7 +8,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { signUpText } from "../src/account/signups.js";
 import { isSignUpTextOnly, WELCOME_TEXT, welcomeGate } from "../src/account/welcome.js";
 import { CONTACT_CARD_LINE } from "../src/actions/outbox.js";
+import { FIRST_MESSAGE_NOTE, WELCOMED_FIRST_MESSAGE_NOTE } from "../src/agent/context.js";
 import type { StoredMessage } from "../src/agent/gates.js";
+import { stateNoteOf } from "../src/agent/model.js";
 import { call, type Script } from "../src/agent/models/scripted.js";
 import { ALERTS_OFF_TEXT } from "../src/alerts/wording.js";
 import { textsRunSince } from "../src/billing/meter.js";
@@ -115,6 +117,33 @@ describe("the welcome to the buyer's first text", () => {
     expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT, "Hi!", CONTACT_CARD_LINE]);
     expect(h.model.requests).toHaveLength(1);
     expect(await runsOf(h, phone)).toHaveLength(1);
+  });
+
+  it("tells the model the welcome has gone, in the note and not the rules, and only when it went", async () => {
+    const h = welcoming();
+    const phone = newPhone();
+    await h.text(phone, `${signUpText(await signUp(h))} I want a CR-V`, { chatId: CHAT });
+    const note = stateNoteOf(h.model.requests[0] ?? { messages: [] });
+    expect(note).toContain(WELCOMED_FIRST_MESSAGE_NOTE);
+    expect(note).not.toContain(FIRST_MESSAGE_NOTE);
+    expect(h.model.requests[0]?.system).not.toContain("Code has already sent them the welcome");
+
+    // A welcome that did not go out leaves the thread without a text of ours, and the model
+    // gets the note that asks it to say who it is.
+    const failed = welcoming();
+    const other = newPhone();
+    failed.messaging.mode = "refuse";
+    await failed.text(other, `${signUpText(await signUp(failed))} I want a CR-V`, {
+      chatId: CHAT,
+    });
+    const unwelcomed = stateNoteOf(failed.model.requests[0] ?? { messages: [] });
+    expect(unwelcomed).toContain(FIRST_MESSAGE_NOTE);
+    expect(unwelcomed).not.toContain(WELCOMED_FIRST_MESSAGE_NOTE);
+
+    // A later text gets neither.
+    await h.text(phone, "and a RAV4", { chatId: CHAT });
+    const later = stateNoteOf(h.model.requests.at(-1) ?? { messages: [] });
+    expect(later).not.toContain("This is the buyer's first message to you.");
   });
 
   it("gives a second text no welcome", async () => {
