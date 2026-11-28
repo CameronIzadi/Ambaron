@@ -4,6 +4,7 @@
 // column, grants and CHECK constraints are added in a hand-written migration
 // (drizzle/*_row_security.sql), not here.
 
+import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   bigint,
@@ -544,6 +545,13 @@ export const searches = pgTable(
 export type ListingStatus = "considered" | "shown" | "passed" | "gone";
 
 /**
+ * Where a stored car came from. "saved" is a first result, stored when a search was saved or
+ * changed: the buyer's to ask for, never news. "check" is a car a scheduled check found: news
+ * until an alert settles it.
+ */
+export type ListingOrigin = "saved" | "check";
+
+/**
  * One car in one buyer's search, as cleaned by the listing desk (docs/listings.md). Only cars
  * shown to a buyer, or considered for one, are kept, and each row has an end. A text names
  * cars by these rows' ids, and code builds every fact on a card from the row.
@@ -593,6 +601,7 @@ export const listings = pgTable(
     dealerState: text("dealer_state"),
     distanceMiles: doublePrecision("distance_miles"),
     status: text("status").$type<ListingStatus>().notNull().default("considered"),
+    origin: text("origin").$type<ListingOrigin>().notNull().default("saved"),
     firstSeenAt: ts("first_seen_at").notNull().defaultNow(),
     lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
     /** Set by code when the text that shows it is recorded as sent. */
@@ -638,15 +647,28 @@ export const listingCalls = pgTable(
  * The payment provider's ids for one buyer (docs/billing.md). Card details never touch
  * Ambaron: these are references only. No grant for the run role.
  */
-export const billingAccounts = pgTable("billing_accounts", {
-  customerId: uuid("customer_id")
-    .primaryKey()
-    .references(() => customers.id),
-  /** Such as "stripe". */
-  provider: text("provider").notNull(),
-  providerCustomerId: text("provider_customer_id"),
-  providerSubscriptionId: text("provider_subscription_id"),
-  /** The provider's word for the subscription's state, as its delivery gave it. */
-  status: text("status").notNull(),
-  updatedAt: ts("updated_at").notNull().defaultNow(),
-});
+export const billingAccounts = pgTable(
+  "billing_accounts",
+  {
+    customerId: uuid("customer_id")
+      .primaryKey()
+      .references(() => customers.id),
+    /** Such as "stripe". */
+    provider: text("provider").notNull(),
+    providerCustomerId: text("provider_customer_id"),
+    providerSubscriptionId: text("provider_subscription_id"),
+    /** The provider's word for the subscription's state, as its delivery gave it. */
+    status: text("status").notNull(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  // One buyer for each of the provider's customers and subscriptions. The billing code holds
+  // this under a lock; these are the database's backstop for it.
+  (t) => [
+    uniqueIndex("billing_accounts_provider_customer")
+      .on(t.provider, t.providerCustomerId)
+      .where(sql`${t.providerCustomerId} IS NOT NULL`),
+    uniqueIndex("billing_accounts_provider_subscription")
+      .on(t.provider, t.providerSubscriptionId)
+      .where(sql`${t.providerSubscriptionId} IS NOT NULL`),
+  ],
+);

@@ -1,0 +1,3 @@
+ALTER TABLE "listings" ADD COLUMN "origin" text DEFAULT 'saved' NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "billing_accounts_provider_customer" ON "billing_accounts" USING btree ("provider","provider_customer_id") WHERE "billing_accounts"."provider_customer_id" IS NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "billing_accounts_provider_subscription" ON "billing_accounts" USING btree ("provider","provider_subscription_id") WHERE "billing_accounts"."provider_subscription_id" IS NOT NULL;
