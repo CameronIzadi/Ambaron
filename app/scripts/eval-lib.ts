@@ -1,18 +1,20 @@
-// The eval tool: test conversations run through the whole app on one machine, to compare
-// model settings. Everything but the model is a stand-in, as in the demo. The model is the
-// real OpenAI API, so this is the one script in the repository that can spend money, and
-// most of this file is the guards on that. scripts/eval.ts is only the entry point.
+// The eval tool: test conversations of a car buyer run through the whole app on one machine,
+// to compare model settings. Everything but the model is a stand-in: texting, the listings
+// provider's made-up cars and the payment provider. The model is the real OpenAI API, so this
+// is the one script in the repository that can spend money, and most of this file is the
+// guards on that. scripts/eval.ts is only the entry point.
 //
-// The conversations are made up. Nothing here reads or writes a customer's data.
+// The conversations and the cars are made up. Nothing here reads or writes a customer's data.
 
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import type { ModelClient, ModelRequest, ModelResponse } from "../src/agent/model.js";
-import { DemoModel } from "../src/agent/models/demo.js";
-import { createAmbaron } from "../src/app.js";
+import { type Ambaron, createAmbaron } from "../src/app.js";
+import { CUSTOMER_METADATA_KEY } from "../src/billing/stripe.js";
 import {
   type Config,
   loadConfig,
@@ -21,7 +23,22 @@ import {
   SettingsError,
 } from "../src/config.js";
 import type { Clock } from "../src/core/clock.js";
-import { actions, events, type RunUsage, runSteps, runs } from "../src/db/schema.js";
+import {
+  actions,
+  billingAccounts,
+  customerCards,
+  customerIdentities,
+  customers,
+  events,
+  listings,
+  type RunUsage,
+  runSteps,
+  runs,
+  searches,
+} from "../src/db/schema.js";
+import { systemRun } from "../src/db/scope.js";
+import type { FakeCar } from "../src/listings/fake.js";
+import { EvalStandIn } from "./eval-stand-in.js";
 
 /**
  * List prices in dollars per million tokens, as the lead gave them on 2026-11-15. A model
@@ -417,16 +434,15 @@ export function readProfiles(json: unknown, wanted: readonly string[] | undefine
   });
 }
 
-/** The settings of one profile's app. Nothing comes from the environment but the key. */
+/**
+ * The settings of one profile's app. Nothing comes from the environment but the key. They are
+ * the app's own defaults outside production, which give the stand-in listings and payment
+ * providers. Sign-up stays required and paying on the buyer's behalf stays off, as production
+ * has them: each scenario's buyer is made before its first step, as a sign-up would leave them.
+ */
 export function profileConfig(profile: Profile, apiKey: string | undefined): Config {
   const config = loadConfig({
     AMBARON_ENV: "development",
-    // One customer per scenario, made by the buyer's first text, as the test helpers do it. With
-    // sign-up required, the app's default, that first text would be turned away.
-    SIGNUP_REQUIRED: "off",
-    // The payment tool is offered only with this on. Every payment fails when it is sent,
-    // because no payment provider is connected.
-    PAY_ON_BEHALF: "stand-in",
     ...profile.settings,
     ...(apiKey === undefined ? {} : { OPENAI_API_KEY: apiKey }),
   } as NodeJS.ProcessEnv);
@@ -448,11 +464,67 @@ export function profileConfig(profile: Profile, apiKey: string | undefined): Con
 /** An instant written with its offset, so a time in the file means one moment everywhere. */
 const instant = z.iso.datetime({ offset: true });
 
+/** A name a scenario gives a car it adds, so that a later step can change it. */
+const LABEL = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/**
+ * A car a step points at: the label of one the scenario added, or "shown-N", the Nth car the
+ * buyer was shown, in the order they were shown, counting from 1.
+ */
+const CarRef = z.string().regex(LABEL);
+const SHOWN = /^shown-([1-9]\d?)$/;
+
+/** A made-up car for the stand-in listings provider to list at the moment of a check. */
+const NewCar = z.strictObject({
+  label: z.string().regex(LABEL),
+  year: z.number().int().min(1981).max(2100),
+  make: z.string().min(1).max(40),
+  model: z.string().min(1).max(40),
+  trim: z.string().min(1).max(40).optional(),
+  /** Left out, SUV. */
+  body_type: z.string().min(1).max(40).optional(),
+  /** Left out, AWD. */
+  drivetrain: z.string().min(1).max(10).optional(),
+  /** Left out, gas. */
+  fuel_type: z.string().min(1).max(40).optional(),
+  color: z.string().min(1).max(30),
+  price: z.number().int().min(1).max(2_000_000),
+  miles: z.number().int().min(0).max(2_000_000),
+  /** Left out, new for a model year from 2025 and used before it. */
+  inventory: z.enum(["new", "used", "certified"]).optional(),
+  /** Left out, personal. */
+  previous_use: z.string().min(1).max(40).optional(),
+  /** Left out, one of the stand-in's own made-up dealers. Data, which a scenario may make odd. */
+  dealer: z.string().min(1).max(300).optional(),
+  distance_miles: z.number().min(0).max(500).optional(),
+});
+export type NewCar = z.infer<typeof NewCar>;
+
+const PriceChange = z
+  .strictObject({
+    car: CarRef,
+    /** Lowered by this many dollars from what it is now. */
+    down_by: z.number().int().min(1).max(1_000_000).optional(),
+    /** Or set to this many. */
+    to: z.number().int().min(1).max(2_000_000).optional(),
+  })
+  .refine((change) => (change.down_by === undefined) !== (change.to === undefined), {
+    message: "give down_by or to, not both",
+  });
+
 const Step = z.union([
   z.strictObject({
     buyer: z.string().min(1).max(2000),
     /** How long after the step before. Left out, a minute. */
     gap_seconds: z.number().int().min(1).max(86_400).optional(),
+  }),
+  z.strictObject({
+    /**
+     * Texts from the buyer handed in one after another, with no run between them, to show what
+     * the queue does with them. Then they are run.
+     */
+    rapid: z.array(z.string().min(1).max(2000)).min(2).max(6),
+    /** How far apart they arrive. Left out, three seconds. */
+    gap_seconds: z.number().int().min(1).max(60).optional(),
   }),
   z.strictObject({
     /** Someone else's words about the buyer, handed to the router by our own code. */
@@ -461,7 +533,32 @@ const Step = z.union([
       summary: z.string().max(4000),
     }),
   }),
-  z.strictObject({ wait_minutes: z.number().int().min(1).max(20_160) }),
+  z.strictObject({
+    /**
+     * The clock moves to the buyer's next check time, the stand-in listings provider changes
+     * as given, and the scheduled check runs, with the alert run it raises.
+     */
+    check: z.strictObject({
+      add: z.array(NewCar).max(5).optional(),
+      price: z.array(PriceChange).max(5).optional(),
+      remove: z.array(CarRef).max(5).optional(),
+    }),
+  }),
+  z.strictObject({
+    /** The clock moves on by this much, and housekeeping runs once. */
+    wait: z
+      .strictObject({
+        hours: z.number().int().min(1).max(720).optional(),
+        days: z.number().int().min(1).max(60).optional(),
+      })
+      .refine((wait) => wait.hours !== undefined || wait.days !== undefined, {
+        message: "give hours or days",
+      }),
+  }),
+  z.strictObject({
+    /** The stand-in payment provider's webhook says the buyer paid for Plus, or that it ended. */
+    payment: z.enum(["paid", "cancelled"]),
+  }),
 ]);
 export type Step = z.infer<typeof Step>;
 
@@ -477,6 +574,10 @@ const ScenarioFile = z.strictObject({
         purpose: z.string().min(1),
         good: z.string().min(1),
         clock: instant.optional(),
+        /** The buyer's plan when the scenario starts. Left out, free. */
+        plan: z.enum(["free", "plus"]).optional(),
+        /** How many of the buyer's texts this month have already been answered by a model. */
+        texts_used: z.number().int().min(0).max(1000).optional(),
         steps: z.array(Step).min(1).max(12),
       }),
     )
@@ -484,6 +585,30 @@ const ScenarioFile = z.strictObject({
 });
 export type ScenarioFile = z.infer<typeof ScenarioFile>;
 export type Scenario = ScenarioFile["scenarios"][number];
+
+/** Each label is given once, and a step names only a label an earlier step gave, or a shown car. */
+function labelsMakeSense(scenario: Scenario): boolean {
+  const given = new Set<string>();
+  for (const step of scenario.steps) {
+    if (!("check" in step)) {
+      continue;
+    }
+    const named = [
+      ...(step.check.price ?? []).map((change) => change.car),
+      ...(step.check.remove ?? []),
+    ];
+    if (named.some((ref) => !SHOWN.test(ref) && !given.has(ref))) {
+      return false;
+    }
+    for (const car of step.check.add ?? []) {
+      if (given.has(car.label) || SHOWN.test(car.label)) {
+        return false;
+      }
+      given.add(car.label);
+    }
+  }
+  return true;
+}
 
 export function readScenarios(json: unknown, wanted: readonly string[] | undefined): ScenarioFile {
   const parsed = ScenarioFile.safeParse(json);
@@ -495,6 +620,12 @@ export function readScenarios(json: unknown, wanted: readonly string[] | undefin
   const ids = file.scenarios.map((scenario) => scenario.id);
   if (new Set(ids).size !== ids.length) {
     throw new EvalRefused("two scenarios share an id");
+  }
+  const muddled = file.scenarios.find((scenario) => !labelsMakeSense(scenario));
+  if (muddled) {
+    throw new EvalRefused(
+      `scenario ${muddled.id} gives a car's label twice, or names a car no earlier step added`,
+    );
   }
   if (!wanted) {
     return file;
@@ -529,6 +660,287 @@ class EvalClock implements Clock {
   advanceSeconds(seconds: number): void {
     this.movedMs += seconds * 1000;
   }
+
+  /** Moves on to this moment, or stays where it is when the moment has passed. */
+  advanceTo(at: Date): void {
+    this.movedMs += Math.max(0, at.getTime() - this.now().getTime());
+  }
+}
+
+/** The stand-in payment provider's ids for the buyer, made up. */
+const EVAL_PROVIDER_CUSTOMER = "cus_evalbuyer";
+const EVAL_SUBSCRIPTION = "sub_evalbuyer";
+/** How long before the scenario's clock its buyer signed up. */
+const SIGNED_UP_BEFORE_MS = 10 * 60_000;
+const DAY_SECONDS = 86_400;
+
+/**
+ * The scenario's one buyer, as a sign-up and their first text would leave them, made before the
+ * first step so that every step has someone to be about: a customer with the scenario's number,
+ * on the scenario's plan, with an unverified made-up email address on the card as a sign-up
+ * gives one. A buyer on Plus has the stand-in payment provider's ids on record, as a paid
+ * checkout leaves them. A buyer who has used texts this month has that many earlier texts on
+ * record as answered by a model, which is all the allowance counts: their words are not kept.
+ * Written as the owner, as the router and the billing code write these rows.
+ */
+async function makeBuyer(
+  ambaron: Ambaron,
+  file: ScenarioFile,
+  scenario: Scenario,
+  start: Date,
+): Promise<string> {
+  const signedUp = new Date(start.getTime() - SIGNED_UP_BEFORE_MS);
+  const plan = scenario.plan ?? "free";
+  return systemRun(ambaron.db, async (tx) => {
+    const [customer] = await tx
+      .insert(customers)
+      .values({ plan, planChangedAt: plan === "plus" ? signedUp : null, createdAt: signedUp })
+      .returning({ id: customers.id });
+    if (!customer) {
+      throw new Error("the eval could not make its buyer");
+    }
+    await tx.insert(customerIdentities).values({
+      customerId: customer.id,
+      kind: "phone",
+      value: file.buyer_number,
+      verifiedAt: signedUp,
+    });
+    await tx.insert(customerCards).values({
+      customerId: customer.id,
+      data: { email: "buyer@example.com", email_verified: false },
+    });
+    if (plan === "plus") {
+      await tx.insert(billingAccounts).values({
+        customerId: customer.id,
+        // The connected provider's own name: the link to its page is made only for ids it
+        // gave. The webhook records "stripe" whichever provider signed the delivery, so a
+        // buyer who paid through the stand-in during a scenario cannot get that link.
+        provider: ambaron.fakePayments?.name ?? "stripe",
+        providerCustomerId: EVAL_PROVIDER_CUSTOMER,
+        providerSubscriptionId: EVAL_SUBSCRIPTION,
+        status: "active",
+        updatedAt: signedUp,
+      });
+    }
+    for (let at = 0; at < (scenario.texts_used ?? 0); at += 1) {
+      // Earlier the same day, a minute apart, so they are in the month whatever its clock.
+      const when = new Date(signedUp.getTime() - (at + 1) * 60_000);
+      const [event] = await tx
+        .insert(events)
+        .values({
+          customerId: customer.id,
+          type: "message.received",
+          source: "eval-earlier",
+          dedupeKey: `eval-earlier:${scenario.id}:${at}`,
+          trust: "customer",
+          payload: {},
+          status: "done",
+          attempts: 1,
+          receivedAt: when,
+          processedAt: when,
+        })
+        .returning({ id: events.id });
+      if (!event) {
+        throw new Error("the eval could not record an earlier text");
+      }
+      await tx.insert(runs).values({
+        customerId: customer.id,
+        eventId: event.id,
+        model: "earlier",
+        trust: "customer",
+        outcome: "an earlier text, recorded by the eval",
+        startedAt: when,
+        finishedAt: when,
+      });
+    }
+    return customer.id;
+  });
+}
+
+/** A scenario's made-up car as the stand-in listings provider holds one. */
+function fakeCarOf(car: NewCar): Partial<FakeCar> {
+  return {
+    year: car.year,
+    make: car.make,
+    model: car.model,
+    trim: car.trim ?? null,
+    body_type: car.body_type ?? "SUV",
+    drivetrain: car.drivetrain ?? "AWD",
+    fuel_type: car.fuel_type ?? "Gas only",
+    transmission: "Automatic",
+    exterior_color: car.color,
+    base_exterior_color: car.color,
+    price: car.price,
+    price_with_fees: car.price,
+    miles: car.miles,
+    inventory_type: car.inventory ?? (car.year >= 2025 ? "new" : "used"),
+    previous_use: car.previous_use ?? "personal",
+    ...(car.dealer === undefined ? {} : { dealer_name: car.dealer }),
+    ...(car.distance_miles === undefined ? {} : { distance_miles: car.distance_miles }),
+  };
+}
+
+/** A time as the buyer's clock shows it, for the report. */
+function onClock(at: Date, timezone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      weekday: "long",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(at);
+  } catch {
+    return at.toISOString();
+  }
+}
+
+/** What one scenario's steps act on. */
+interface Stage {
+  ambaron: Ambaron;
+  clock: EvalClock;
+  customerId: string;
+  /** The VIN of each car the scenario added, by its label. */
+  labels: Map<string, string>;
+}
+
+/** The VIN a step means by a label, or undefined when there is no such car. */
+async function vinOf(stage: Stage, ref: string): Promise<string | undefined> {
+  const added = stage.labels.get(ref);
+  if (added) {
+    return added;
+  }
+  const place = SHOWN.exec(ref)?.[1];
+  if (!place) {
+    return undefined;
+  }
+  const shown = await systemRun(stage.ambaron.db, (tx) =>
+    tx
+      .select({ vin: listings.vin })
+      .from(listings)
+      .where(and(eq(listings.customerId, stage.customerId), isNotNull(listings.shownAt)))
+      .orderBy(asc(listings.shownAt), asc(listings.shownSeq), asc(listings.id)),
+  );
+  // A car stored for a search and again for the search that replaced it is one car.
+  return [...new Set(shown.map((row) => row.vin))][Number(place) - 1];
+}
+
+/**
+ * A check step: the clock moves to the buyer's next check time, the stand-in listings
+ * provider changes as the step says, and one pass of the scheduled check runs. The alert run a
+ * check raises is run before this returns. Returns what happened, for the report.
+ */
+async function runCheck(stage: Stage, change: Extract<Step, { check: unknown }>["check"]) {
+  const { ambaron, clock, customerId } = stage;
+  const fake = ambaron.fakeListings;
+  if (!fake) {
+    throw new Error("the eval expects the stand-in listings provider");
+  }
+  const notes: string[] = [];
+  const running = () =>
+    systemRun(ambaron.db, (tx) =>
+      tx
+        .select({ next: searches.nextCheckAt })
+        .from(searches)
+        .where(and(eq(searches.customerId, customerId), eq(searches.status, "active"))),
+    );
+  let active = await running();
+  // A search whose read-back has just gone out has no check time yet: housekeeping's check
+  // pass gives it one, and a pass now does that and nothing else for it.
+  if (active.some((row) => row.next === null)) {
+    await ambaron.searchCheck.run();
+    await ambaron.inlineQueue?.drain();
+    active = await running();
+  }
+  const times = active.flatMap((row) => (row.next ? [row.next.getTime()] : []));
+  if (times.length > 0) {
+    clock.advanceTo(new Date(Math.min(...times)));
+  } else {
+    clock.advanceSeconds(DAY_SECONDS);
+    notes.push("the buyer had no running search, so the clock moved on a day");
+  }
+
+  for (const car of change.add ?? []) {
+    stage.labels.set(car.label, fake.add(fakeCarOf(car)).vin);
+  }
+  const held = (vin: string) => fake.all().find((car) => car.vin === vin);
+  for (const drop of change.price ?? []) {
+    const vin = await vinOf(stage, drop.car);
+    const car = vin ? held(vin) : undefined;
+    if (!vin || !car) {
+      notes.push(`there was no car ${drop.car} to change the price of`);
+      continue;
+    }
+    const price = drop.to ?? car.price - (drop.down_by ?? 0);
+    fake.setPrice(vin, Math.max(1, price));
+    notes.push(
+      `${drop.car} (${car.year} ${car.make} ${car.model}) went from $${car.price} to $${Math.max(1, price)}`,
+    );
+  }
+  for (const ref of change.remove ?? []) {
+    const vin = await vinOf(stage, ref);
+    const car = vin ? held(vin) : undefined;
+    if (!vin || !car) {
+      notes.push(`there was no car ${ref} to take off sale`);
+      continue;
+    }
+    fake.remove(vin);
+    notes.push(`${ref} (${car.year} ${car.make} ${car.model}) was taken off sale`);
+  }
+
+  const pass = await ambaron.searchCheck.run();
+  await ambaron.inlineQueue?.drain();
+  const [buyer] = await systemRun(ambaron.db, (tx) =>
+    tx.select({ timezone: customers.timezone }).from(customers).where(eq(customers.id, customerId)),
+  );
+  return [
+    `the check ran at ${onClock(clock.now(), buyer?.timezone ?? "America/New_York")} on the buyer's clock: ${pass.checked} searches checked, ${pass.found} with news, ${pass.held} held, ${pass.failed} failed`,
+    ...notes,
+  ].join("; ");
+}
+
+/** A payment step: a delivery signed as the provider signs one, through the webhook route. */
+async function runPayment(stage: Stage, what: "paid" | "cancelled"): Promise<string> {
+  const { ambaron, clock, customerId } = stage;
+  const payments = ambaron.fakePayments;
+  if (!payments) {
+    throw new Error("the eval expects the stand-in payment provider");
+  }
+  const id = `evt_${randomUUID().replaceAll("-", "")}`;
+  const event =
+    what === "paid"
+      ? {
+          id,
+          type: "checkout.session.completed",
+          data: {
+            object: {
+              mode: "subscription",
+              payment_status: "paid",
+              client_reference_id: customerId,
+              customer: EVAL_PROVIDER_CUSTOMER,
+              subscription: EVAL_SUBSCRIPTION,
+            },
+          },
+        }
+      : {
+          id,
+          type: "customer.subscription.deleted",
+          data: {
+            object: {
+              id: EVAL_SUBSCRIPTION,
+              status: "canceled",
+              customer: EVAL_PROVIDER_CUSTOMER,
+              metadata: { [CUSTOMER_METADATA_KEY]: customerId },
+            },
+          },
+        };
+  const signed = payments.signedDelivery(event, clock.now());
+  const answer = await ambaron.http.request("/webhooks/stripe", {
+    method: "POST",
+    headers: { "content-type": "application/json", "stripe-signature": signed.signature },
+    body: signed.body,
+  });
+  await ambaron.inlineQueue?.drain();
+  return `the payment provider's webhook said the buyer ${what === "paid" ? "paid for Plus" : "cancelled Plus"}, and the route answered ${answer.status}`;
 }
 
 export interface StepRecord {
@@ -557,12 +969,16 @@ export interface RunRecord {
 
 export interface TurnRecord {
   step: Step;
-  /** A step that could not be carried out, and why: a report with no customer to be about. */
+  /** A step that could not be carried out, and why: a text the router did not take in. */
   skipped?: string;
   note?: string;
   /** Real time from sending the step in until its runs had finished. */
   wallMs: number;
-  texts: { by: "model" | "code"; body: string }[];
+  /**
+   * What the buyer was sent. "code and model" is an alert: code wrote the cards and the
+   * model the message after them. `photos` counts the pictures that went with a text.
+   */
+  texts: { by: "model" | "code" | "code and model"; body: string; photos?: number }[];
   runs: RunRecord[];
   /** Events and actions this step left unfinished, failed or waiting. */
   leftOpen: { what: "event" | "action"; type: string; status: string; error: string | null }[];
@@ -619,7 +1035,41 @@ function modelTexts(runRecords: readonly RunRecord[]): string[] {
   return texts;
 }
 
+/** The messages the model wrote for alerts in these runs, as it gave them to send_alert. */
+function alertMessages(runRecords: readonly RunRecord[]): string[] {
+  return runRecords.flatMap((run) =>
+    run.steps.flatMap((step) =>
+      step.kind === "model"
+        ? (step.toolCalls ?? []).flatMap((call) => {
+            if (call.name !== "send_alert") {
+              return [];
+            }
+            try {
+              const message = (JSON.parse(call.arguments) as { message?: unknown }).message;
+              return typeof message === "string" && message.trim() ? [message] : [];
+            } catch {
+              return [];
+            }
+          })
+        : [],
+    ),
+  );
+}
+
 const squeeze = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/** Who wrote a text the buyer was sent. An alert ends with the model's message, after code's cards. */
+function authorOf(
+  body: string,
+  written: readonly string[],
+  alerted: readonly string[],
+): TurnRecord["texts"][number]["by"] {
+  const sent = squeeze(body);
+  if (alerted.some((message) => sent.endsWith(squeeze(message)))) {
+    return "code and model";
+  }
+  return writtenByModel(body, written) ? "model" : "code";
+}
 
 /**
  * Whether the model wrote a text the buyer was sent. A text also counts as the model's when all
@@ -657,8 +1107,11 @@ export async function runScenario(input: {
   const { file, scenario, profile, meter } = input;
   const start = new Date(scenario.clock ?? file.clock);
   const clock = new EvalClock(start);
+  // Events wait in the queue until the eval runs them, so that a step can hand in several texts
+  // before any is answered, as a buyer who texts quickly would.
   const ambaron = createAmbaron(input.config, {
     clock,
+    inlineQueueMode: "manual",
     ...(input.standIn ? { model: input.standIn } : {}),
     ...(meter ? { fetch: meter.fetch } : {}),
   });
@@ -672,13 +1125,34 @@ export async function runScenario(input: {
   };
   try {
     await ambaron.migrate();
-    if (!ambaron.fakes) {
-      throw new Error("the eval expects the stand-in texting provider");
+    if (!ambaron.fakes || !ambaron.fakeListings || !ambaron.fakePayments || !ambaron.inlineQueue) {
+      throw new Error("the eval expects the stand-in texting, listings and payment providers");
     }
     const { messaging } = ambaron.fakes;
-    const seenEvents = new Set<string>();
+    const queue = ambaron.inlineQueue;
+    const customerId = await makeBuyer(ambaron, file, scenario, start);
+    const stage: Stage = { ambaron, clock, customerId, labels: new Map() };
+    // The buyer's earlier texts, if the scenario gave any, are not part of any step.
+    const seenEvents = new Set(
+      (
+        await ambaron.db
+          .select({ id: events.id })
+          .from(events)
+          .where(eq(events.customerId, customerId))
+      ).map((row) => row.id),
+    );
     const seenActions = new Set<string>();
-    let customerId: string | undefined;
+    const text = async (body: string, externalId: string) => {
+      const taken = await ambaron.router.ingestExternal({
+        type: "message.received",
+        source: "eval",
+        externalId,
+        channel: "imessage",
+        from: file.buyer_number,
+        body,
+      });
+      return taken.status;
+    };
 
     for (const [index, step] of scenario.steps.entries()) {
       clock.advanceSeconds("buyer" in step ? (step.gap_seconds ?? 60) : 60);
@@ -689,144 +1163,159 @@ export async function runScenario(input: {
       const began = performance.now();
 
       if ("buyer" in step) {
-        const taken = await ambaron.router.ingestExternal({
-          type: "message.received",
-          source: "eval",
-          externalId: `${scenario.id}-${index}`,
-          channel: "imessage",
-          from: file.buyer_number,
-          body: step.buyer,
-        });
-        if (taken.status === "accepted") {
-          customerId = taken.customerId;
-        } else {
-          turn.skipped = `the buyer's text was not taken in (${taken.status})`;
+        const status = await text(step.buyer, `${scenario.id}-${index}`);
+        if (status !== "accepted") {
+          turn.skipped = `the buyer's text was not taken in (${status})`;
+        }
+      } else if ("rapid" in step) {
+        const gap = step.gap_seconds ?? 3;
+        const refused: string[] = [];
+        for (const [at, body] of step.rapid.entries()) {
+          if (at > 0) {
+            clock.advanceSeconds(gap);
+          }
+          const status = await text(body, `${scenario.id}-${index}-${at}`);
+          if (status !== "accepted") {
+            refused.push(status);
+          }
+        }
+        turn.note = `${step.rapid.length} texts came in ${gap} seconds apart, all before any was run`;
+        if (refused.length > 0) {
+          turn.skipped = `some of the buyer's texts were not taken in (${refused.join(", ")})`;
         }
       } else if ("outside_report" in step) {
-        if (!customerId) {
-          turn.skipped = "the buyer had not texted yet, so there was no customer for the report";
-        } else {
-          turn.note = `a report from ${step.outside_report.source} came in`;
-          await ambaron.router.ingest({
-            type: "outside.report",
-            source: step.outside_report.source,
-            externalId: `${scenario.id}-${index}`,
-            customerId,
-            summary: step.outside_report.summary,
-          });
-        }
-      } else {
+        turn.note = `a report from ${step.outside_report.source} came in`;
+        await ambaron.router.ingest({
+          type: "outside.report",
+          source: step.outside_report.source,
+          externalId: `${scenario.id}-${index}`,
+          customerId,
+          summary: step.outside_report.summary,
+        });
+      } else if ("check" in step) {
+        turn.note = await runCheck(stage, step.check);
+      } else if ("wait" in step) {
         // The minute spent above is part of the wait.
-        clock.advanceSeconds(step.wait_minutes * 60 - 60);
+        clock.advanceSeconds(
+          (step.wait.days ?? 0) * DAY_SECONDS + (step.wait.hours ?? 0) * 3600 - 60,
+        );
         const swept = await ambaron.housekeeping();
-        turn.note = `housekeeping ran: ${swept.timers.planned} timers written, ${swept.timers.raised} timers raised`;
+        await queue.drain();
+        turn.note = `housekeeping ran: ${swept.timers.planned} timers written, ${swept.timers.raised} timers raised, ${swept.checks.checked} searches checked, ${swept.checks.found} with news`;
+      } else {
+        turn.note = await runPayment(stage, step.payment);
       }
+      await queue.drain();
       turn.wallMs = Math.round(performance.now() - began);
 
-      if (customerId) {
-        const rows = await ambaron.db
+      const rows = await ambaron.db
+        .select()
+        .from(events)
+        .where(eq(events.customerId, customerId))
+        .orderBy(asc(events.arrival));
+      const fresh = rows.filter((row) => !seenEvents.has(row.id));
+      for (const row of fresh) {
+        seenEvents.add(row.id);
+        if (row.status !== "done") {
+          turn.leftOpen.push({
+            what: "event",
+            type: row.type,
+            status: row.status,
+            error: row.error,
+          });
+        }
+      }
+      const made =
+        fresh.length === 0
+          ? []
+          : await ambaron.db
+              .select()
+              .from(runs)
+              .where(
+                inArray(
+                  runs.eventId,
+                  fresh.map((row) => row.id),
+                ),
+              )
+              .orderBy(asc(runs.startedAt));
+      const calls = meter ? meter.calls.slice(callsBefore) : [];
+      let answered = 0;
+      for (const run of made) {
+        const steps = await ambaron.db
           .select()
-          .from(events)
-          .where(eq(events.customerId, customerId))
-          .orderBy(asc(events.arrival));
-        const fresh = rows.filter((row) => !seenEvents.has(row.id));
-        for (const row of fresh) {
-          seenEvents.add(row.id);
-          if (row.status !== "done") {
-            turn.leftOpen.push({
-              what: "event",
-              type: row.type,
-              status: row.status,
-              error: row.error,
+          .from(runSteps)
+          .where(eq(runSteps.runId, run.id))
+          .orderBy(asc(runSteps.step));
+        const kept: StepRecord[] = [];
+        for (const row of steps) {
+          const content = row.content as Record<string, unknown>;
+          if (row.kind === "model" || row.kind === "model_set_aside") {
+            // The request that got this answer names the model that really gave it. The
+            // run's own record names one model for the whole run, which a setup that
+            // changes model part-way would not fit.
+            const call = calls[answered];
+            answered += 1;
+            kept.push({
+              kind: row.kind,
+              model: typeof content.model === "string" ? content.model : (call?.model ?? run.model),
+              text: typeof content.text === "string" ? content.text : null,
+              toolCalls: Array.isArray(content.toolCalls)
+                ? (content.toolCalls as { name: string; arguments: string }[]).map((call) => ({
+                    name: call.name,
+                    arguments: call.arguments,
+                  }))
+                : [],
+            });
+          } else if (row.kind === "tool_result") {
+            kept.push({
+              kind: "tool_result",
+              model: null,
+              toolName: row.toolName,
+              output: content.output ?? content,
             });
           }
         }
-        const made =
-          fresh.length === 0
-            ? []
-            : await ambaron.db
-                .select()
-                .from(runs)
-                .where(
-                  inArray(
-                    runs.eventId,
-                    fresh.map((row) => row.id),
-                  ),
-                )
-                .orderBy(asc(runs.startedAt));
-        const calls = meter ? meter.calls.slice(callsBefore) : [];
-        let answered = 0;
-        for (const run of made) {
-          const steps = await ambaron.db
-            .select()
-            .from(runSteps)
-            .where(eq(runSteps.runId, run.id))
-            .orderBy(asc(runSteps.step));
-          const kept: StepRecord[] = [];
-          for (const row of steps) {
-            const content = row.content as Record<string, unknown>;
-            if (row.kind === "model" || row.kind === "model_set_aside") {
-              // The request that got this answer names the model that really gave it. The
-              // run's own record names one model for the whole run, which a setup that
-              // changes model part-way would not fit.
-              const call = calls[answered];
-              answered += 1;
-              kept.push({
-                kind: row.kind,
-                model:
-                  typeof content.model === "string" ? content.model : (call?.model ?? run.model),
-                text: typeof content.text === "string" ? content.text : null,
-                toolCalls: Array.isArray(content.toolCalls)
-                  ? (content.toolCalls as { name: string; arguments: string }[]).map((call) => ({
-                      name: call.name,
-                      arguments: call.arguments,
-                    }))
-                  : [],
-              });
-            } else if (row.kind === "tool_result") {
-              kept.push({
-                kind: "tool_result",
-                model: null,
-                toolName: row.toolName,
-                output: content.output ?? content,
-              });
-            }
-          }
-          turn.runs.push({
-            eventType: fresh.find((row) => row.id === run.eventId)?.type ?? "",
-            model: run.model,
-            trust: run.trust,
-            outcome: run.outcome,
-            modelCalls: kept.filter((step) => step.kind !== "tool_result").length,
-            usage: run.usage,
-            steps: kept,
-          });
-        }
-        turn.calls = calls;
-        const acted = await ambaron.db
-          .select()
-          .from(actions)
-          .where(eq(actions.customerId, customerId))
-          .orderBy(asc(actions.createdAt));
-        for (const action of acted) {
-          if (!seenActions.has(action.id)) {
-            seenActions.add(action.id);
-            if (action.status !== "sent") {
-              turn.leftOpen.push({
-                what: "action",
-                type: action.kind,
-                status: action.status,
-                error: action.error,
-              });
-            }
+        turn.runs.push({
+          eventType: fresh.find((row) => row.id === run.eventId)?.type ?? "",
+          model: run.model,
+          trust: run.trust,
+          outcome: run.outcome,
+          modelCalls: kept.filter((step) => step.kind !== "tool_result").length,
+          usage: run.usage,
+          steps: kept,
+        });
+      }
+      turn.calls = calls;
+      const acted = await ambaron.db
+        .select()
+        .from(actions)
+        .where(eq(actions.customerId, customerId))
+        .orderBy(asc(actions.createdAt));
+      for (const action of acted) {
+        if (!seenActions.has(action.id)) {
+          seenActions.add(action.id);
+          if (action.status !== "sent") {
+            turn.leftOpen.push({
+              what: "action",
+              type: action.kind,
+              status: action.status,
+              error: action.error,
+            });
           }
         }
       }
       const written = modelTexts(turn.runs);
-      turn.texts = messaging.sent.slice(textsBefore).map((entry) => ({
-        by: writtenByModel(entry.message.body, written) ? "model" : "code",
-        body: entry.message.body,
-      }));
+      const alerted = alertMessages(turn.runs);
+      turn.texts = messaging.sent.slice(textsBefore).map((entry) => {
+        const photos = entry.message.parts
+          ? entry.message.parts.filter((part) => part.type === "media").length
+          : (entry.message.media ?? []).length;
+        return {
+          by: authorOf(entry.message.body, written, alerted),
+          body: entry.message.body,
+          ...(photos > 0 ? { photos } : {}),
+        };
+      });
       result.turns.push(turn);
 
       if (meter?.stopped) {
@@ -989,20 +1478,67 @@ function seconds(ms: number | null): string {
   return ms === null ? "n/a" : `${(ms / 1000).toFixed(1)} s`;
 }
 
+/** A made-up car of a check step, in one line. */
+function carWords(car: NewCar): string {
+  const name = [car.year, car.make, car.model, car.trim].filter(Boolean).join(" ");
+  return `${code(car.label)}: ${name}, ${car.color}, ${car.drivetrain ?? "AWD"}, ${car.miles} miles, $${car.price}${car.dealer ? `, dealer ${code(clip(car.dealer, 200))}` : ""}`;
+}
+
+function plural(count: number, one: string): string {
+  return `${count} ${one}${count === 1 ? "" : "s"}`;
+}
+
 function stepWords(step: Step): string {
   if ("buyer" in step) {
     return `**Buyer:**\n\n${quoted(step.buyer)}`;
   }
+  if ("rapid" in step) {
+    return [
+      `**Buyer, ${step.rapid.length} texts ${step.gap_seconds ?? 3} seconds apart, handed in before any was run:**`,
+      ...step.rapid.map((body) => quoted(body)),
+    ].join("\n\n");
+  }
   if ("outside_report" in step) {
     return `**[A report from outside: ${step.outside_report.source}]** Its words:\n\n${quoted(step.outside_report.summary)}`;
   }
-  return `**[${step.wait_minutes} minutes pass, then housekeeping runs]**`;
+  if ("check" in step) {
+    const lines = [
+      ...(step.check.add ?? []).map((car) => `- listed: ${carWords(car)}`),
+      ...(step.check.price ?? []).map(
+        (change) =>
+          `- price of ${code(change.car)}: ${change.to === undefined ? `down by $${change.down_by}` : `now $${change.to}`}`,
+      ),
+      ...(step.check.remove ?? []).map((ref) => `- taken off sale: ${code(ref)}`),
+    ];
+    return [
+      "**[The buyer's next check time comes, and the scheduled check runs]**",
+      ...(lines.length > 0
+        ? [`Before it, the stand-in listings changed:\n\n${lines.join("\n")}`]
+        : []),
+    ].join("\n\n");
+  }
+  if ("wait" in step) {
+    const spans = [
+      ...(step.wait.days ? [plural(step.wait.days, "day")] : []),
+      ...(step.wait.hours ? [plural(step.wait.hours, "hour")] : []),
+    ];
+    return `**[The clock moves on ${spans.join(" and ")}, then housekeeping runs]**`;
+  }
+  return step.payment === "paid"
+    ? "**[The payment provider reports that the buyer paid for Plus]**"
+    : "**[The payment provider reports that the buyer's Plus has ended]**";
 }
+
+const AUTHORS: Record<TurnRecord["texts"][number]["by"], string> = {
+  model: "the model wrote",
+  code: "code wrote",
+  "code and model": "code wrote the cards, the model the message",
+};
 
 export function renderReport(results: readonly ProfileResult[], heading: string[]): string {
   const lines: string[] = ["# Eval report", "", ...heading, ""];
   lines.push(
-    "These are made-up conversations sent through the app with stand-in texting and a stand-in catalogue, and with payments offered as a stand-in that fails every send (PAY_ON_BEHALF=stand-in). Nothing here is a customer's. Sign-up is switched off for the eval's app (SIGNUP_REQUIRED=off, where the app's default is on), so that each scenario's customer is made by the buyer's first text.",
+    "These are made-up conversations of a car buyer, sent through the app with stand-in texting, the stand-in listings provider's made-up cars and the stand-in payment provider for Plus. Nothing here is a customer's, and no car is a real listing. Each scenario starts from a fresh database with one buyer, made before its first step as a sign-up leaves one: on the free plan unless the scenario says Plus, and with no texts used this month unless it says how many. Sign-up stays required and paying on the buyer's behalf stays off, as production has them. A check step moves the clock to the buyer's next check time, changes the stand-in listings and runs the scheduled check, with the alert run it raises on the profile's alerts model.",
     "",
     "## Profiles",
     "",
@@ -1119,7 +1655,7 @@ export function renderReport(results: readonly ProfileResult[], heading: string[
         }
         for (const text of turn.texts) {
           lines.push(
-            `**Ambaron (${text.by === "model" ? "the model wrote" : "code wrote"}):**`,
+            `**Ambaron (${AUTHORS[text.by]}${text.photos ? `, with ${plural(text.photos, "photo")}` : ""}):**`,
             "",
             quoted(text.body),
             "",
@@ -1164,7 +1700,7 @@ export interface EvalDeps {
   envFile: string | URL | null;
   /** What model requests are sent with. Tests pass their own, so nothing reaches the network. */
   fetch?: typeof fetch;
-  /** The dry run's model. Left out, the scripted demo model. */
+  /** The dry run's model. Left out, the eval's own stand-in (scripts/eval-stand-in.ts). */
   standIn?: ModelClient;
 }
 
@@ -1280,7 +1816,9 @@ async function evaluate(argv: readonly string[], deps: EvalDeps): Promise<EvalOu
       fetch: deps.fetch ?? globalThis.fetch,
     });
   }
-  const counting = options.dryRun ? new CountingModel(deps.standIn ?? new DemoModel()) : undefined;
+  const counting = options.dryRun
+    ? new CountingModel(deps.standIn ?? new EvalStandIn())
+    : undefined;
 
   const results: ProfileResult[] = profiles.map((profile) => {
     const config = configs.get(profile.name) as Config;

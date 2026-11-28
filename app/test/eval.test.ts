@@ -2,21 +2,38 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import {
   type EvalDeps,
   MAX_FAILURES_IN_A_ROW,
   Meter,
   MORE_THAN_IT_COULD_HOLD,
   type ProfileResult,
+  renderReport,
   runEval,
   totalsOf,
 } from "../scripts/eval-lib.js";
-import { type ModelRequest, withoutSentLine } from "../src/agent/model.js";
+import { lastSaid, type ModelRequest, withoutSentLine } from "../src/agent/model.js";
 import { ScriptedModel } from "../src/agent/models/scripted.js";
+import { BACK_TO_FREE_TEXT, NOW_PLUS_TEXT } from "../src/billing/wording.js";
 
 // The eval is the one script that may reach the OpenAI API. These tests hold it to its
 // guards with a fetch of their own: nothing here reaches the network.
+
+/**
+ * The runtime's own fetch, made to fail and counted, so that a request that does not go
+ * through the fetch the eval was given (the meter's, in a real run) fails the test.
+ */
+let escaped: MockInstance<typeof fetch>;
+beforeEach(() => {
+  escaped = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    throw new Error("a request went out by the runtime's own fetch");
+  });
+});
+afterEach(() => {
+  expect(escaped).not.toHaveBeenCalled();
+  vi.restoreAllMocks();
+});
 
 const KEY = "sk-test-EVALSECRETKEY0123456789";
 const ENDPOINT = "https://api.openai.com/v1/responses";
@@ -95,6 +112,40 @@ function everythingWritten(outDir: string | undefined, lines: string[]): string 
 function readResult(outDir: string | undefined, profile: string): ProfileResult {
   return JSON.parse(readFileSync(join(outDir ?? "", `${profile}.json`), "utf8")) as ProfileResult;
 }
+
+/** A scenarios file of one scenario with these steps, written in this folder. Returns its path. */
+function scenariosFile(
+  folder: string,
+  steps: Record<string, unknown>[],
+  extra: Record<string, unknown> = {},
+): string {
+  const path = join(folder, `scenarios-${Math.random().toString(36).slice(2)}.json`);
+  writeFileSync(
+    path,
+    JSON.stringify({
+      clock: "2026-11-16T10:00:00-05:00",
+      buyer_number: "+12015550111",
+      scenarios: [{ id: "one", purpose: "A test.", good: "It works.", ...extra, steps }],
+    }),
+  );
+  return path;
+}
+
+/** A made-up car of the search's make and model, for a check step to add. */
+const car = (label: string, over: Record<string, unknown> = {}) => ({
+  label,
+  year: 2023,
+  make: "Honda",
+  model: "CR-V",
+  trim: "EX",
+  color: "Blue",
+  price: 28_400,
+  miles: 21_400,
+  ...over,
+});
+
+/** The one profile of the dry runs below, which spend nothing. */
+const DRY = "terra-low";
 
 describe("the eval refuses to start", () => {
   const cases: [string, string[], NodeJS.ProcessEnv, RegExp][] = [
@@ -237,9 +288,9 @@ describe("the eval's spending", () => {
         "--max-calls",
         "10",
         "--profiles",
-        "sol-everything,terra-everything",
+        "sol-medium,terra-medium",
         "--scenarios",
-        "01-hello,18-what-ai-are-you",
+        "01-hello,33-what-ai-are-you",
         "--out",
         out,
       ],
@@ -252,10 +303,10 @@ describe("the eval's spending", () => {
     // The key was used, so its absence below is not for want of having it.
     expect(stub.requests.every((request) => request.authorization === `Bearer ${KEY}`)).toBe(true);
     expect(stub.requests.map((request) => request.body.model)).toEqual([
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
       "gpt-6.1-terra",
-      "gpt-6.1-sol",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
+      "gpt-6.2-sol",
       "gpt-6.1-terra",
       "gpt-6.1-terra",
     ]);
@@ -265,14 +316,14 @@ describe("the eval's spending", () => {
     const terra = (100 * 1 + 400 * 0.05 + 500 * 1.25 + 50 * 5) / 1_000_000;
     expect(outcome.spentDollars).toBeCloseTo(3 * sol + 3 * terra, 10);
 
-    const result = readResult(outcome.outDir, "sol-everything");
+    const result = readResult(outcome.outDir, "sol-medium");
     expect(result.scenarios.map((scenario) => scenario.ended)).toEqual(["finished", "finished"]);
     const turn = result.scenarios[0]?.turns[0];
     expect(turn?.texts).toEqual([{ by: "model", body: "Hi. What do you need?" }]);
     expect(turn?.runs[0]?.usage).toMatchObject({ inputTokens: 1000, outputTokens: 50 });
-    expect(turn?.runs[0]?.steps[0]?.model).toBe("gpt-6.1-sol");
+    expect(turn?.runs[0]?.steps[0]?.model).toBe("gpt-6.2-sol");
     expect(turn?.calls[0]).toMatchObject({
-      model: "gpt-6.1-sol",
+      model: "gpt-6.2-sol",
       effort: "medium",
       cachedInputTokens: 400,
       cacheWriteTokens: 500,
@@ -282,10 +333,10 @@ describe("the eval's spending", () => {
       firstOfRun: true,
     });
     const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
-    expect(report).toContain("| sol-everything | 3 | 3 | 0 | 0 | 3000 | 1200 | 1500 | 150 |");
-    expect(report).toContain("| sol-everything | gpt-6.1-sol | 3 | 3000 | 1200 | 1500 | 150 |");
+    expect(report).toContain("| sol-medium | 3 | 3 | 0 | 0 | 3000 | 1200 | 1500 | 150 |");
+    expect(report).toContain("| sol-medium | gpt-6.2-sol | 3 | 3000 | 1200 | 1500 | 150 |");
     expect(report).toContain("1.25 times the input rate");
-    expect(report).toContain("SIGNUP_REQUIRED=off");
+    expect(report).toContain("Sign-up stays required and paying on the buyer's behalf stays off");
     expect(lines.filter((line) => line.includes("Spent so far"))).toHaveLength(4);
 
     const written = everythingWritten(outcome.outDir, lines);
@@ -294,9 +345,9 @@ describe("the eval's spending", () => {
     expect(written).not.toContain("Bearer");
   }, 120_000);
 
-  it("prices each call by the model that call named, and shows an answer that was set aside", async () => {
-    // The first model asks to pay someone, which only the acting model may decide.
-    // The acting model, asked the same step, answers in words.
+  it("prices each call by the model that call named: an alert run on the alerts model", async () => {
+    // The buyer's text is answered on Terra, which saves a search. A check then finds a new
+    // car, and its alert run asks the alerts model, Sol, which sends nothing.
     const requests: { model: string }[] = [];
     const answer = (output: unknown[], inputTokens: number) =>
       new Response(
@@ -307,85 +358,110 @@ describe("the eval's spending", () => {
         }),
         { status: 200 },
       );
+    const called = (id: string, name: string, args: Record<string, unknown>) => ({
+      type: "function_call",
+      call_id: id,
+      name,
+      status: "completed",
+      arguments: JSON.stringify(args),
+    });
     const api = (async (_input: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as { model: string };
+      const body = JSON.parse(String(init?.body)) as {
+        model: string;
+        tools: { name: string }[];
+        input: { type?: string }[];
+      };
       requests.push({ model: body.model });
-      return body.model === "gpt-6.1-terra"
-        ? answer(
-            [
-              {
-                type: "function_call",
-                call_id: "call_1",
-                name: "propose_payment",
-                status: "completed",
-                arguments: JSON.stringify({
-                  amount_cents: 4800,
-                  payee: "Glow Bar",
-                  reason: "a gel manicure",
-                }),
-              },
-            ],
-            1000,
-          )
-        : answer(
-            [
-              {
-                type: "message",
-                role: "assistant",
-                status: "completed",
-                content: [{ type: "output_text", text: "Who should I pay?" }],
-              },
-            ],
-            3000,
-          );
+      if (body.tools.some((tool) => tool.name === "send_alert")) {
+        return answer([called("call_3", "send_nothing", { reason: "Not a fit." })], 3000);
+      }
+      if (body.input.some((item) => item.type === "function_call_output")) {
+        return answer([], 1000);
+      }
+      return answer(
+        [
+          called("call_1", "reply_to_customer", { text: "On it.", finished: false }),
+          called("call_2", "save_search", {
+            postal_code: "33101",
+            makes: ["Honda"],
+            models: ["CR-V"],
+          }),
+        ],
+        1000,
+      );
     }) as typeof fetch;
     const { out, deps } = setUp({ fetch: api, requests: [] }, SPEND);
+    const profiles = join(out, "profiles.json");
+    writeFileSync(
+      profiles,
+      JSON.stringify({
+        split: {
+          MODEL_TALK: "gpt-6.1-terra",
+          MODEL_ACT: "gpt-6.1-terra",
+          MODEL_OUTSIDE: "gpt-6.1-terra",
+          MODEL_ALERTS: "gpt-6.2-sol",
+        },
+      }),
+    );
+    const scenarios = scenariosFile(out, [
+      { buyer: "a Honda CR-V near 33101 please" },
+      { check: { add: [car("crv-new")] } },
+    ]);
+    const results = mkdtempSync(join(tmpdir(), "ambaron-eval-"));
     const outcome = await runEval(
       [
         "--budget",
         "2",
         "--max-calls",
         "10",
-        "--profiles",
-        "tiered",
-        "--scenarios",
-        "01-hello",
+        "--profiles-file",
+        profiles,
+        "--scenarios-file",
+        scenarios,
         "--out",
-        out,
+        results,
       ],
       deps,
     );
     expect(outcome.exitCode).toBe(0);
-    expect(requests.map((request) => request.model)).toEqual(["gpt-6.1-terra", "gpt-6.1-sol"]);
+    expect(requests.map((request) => request.model)).toEqual([
+      "gpt-6.1-terra",
+      "gpt-6.1-terra",
+      "gpt-6.2-sol",
+    ]);
     // One profile, two prices: Terra at 1.00 and 5.00 a million, Sol at 2.00 and 10.00.
     const terra = (1000 * 1 + 100 * 5) / 1_000_000;
     const sol = (3000 * 2 + 100 * 10) / 1_000_000;
-    expect(outcome.spentDollars).toBeCloseTo(terra + sol, 10);
+    expect(outcome.spentDollars).toBeCloseTo(2 * terra + sol, 10);
 
-    const result = readResult(outcome.outDir, "tiered");
-    const turn = result.scenarios[0]?.turns[0];
-    expect(turn?.calls.map((call) => [call.model, call.costDollars])).toEqual([
-      ["gpt-6.1-terra", terra],
-      ["gpt-6.1-sol", sol],
+    const result = readResult(outcome.outDir, "split");
+    const [asked, checked] = result.scenarios[0]?.turns ?? [];
+    expect(asked?.calls.map((call) => [call.model, call.step])).toEqual([
+      ["gpt-6.1-terra", 0],
+      ["gpt-6.1-terra", 0],
     ]);
-    expect(turn?.runs[0]?.steps.map((step) => [step.kind, step.model])).toEqual([
-      ["model_set_aside", "gpt-6.1-terra"],
-      ["model", "gpt-6.1-sol"],
+    expect(checked?.calls.map((call) => [call.model, call.step, call.costDollars])).toEqual([
+      ["gpt-6.2-sol", 1, sol],
     ]);
-    // What the first model asked for was not carried out: no payment, and one text, the acting model's.
-    expect(turn?.texts).toEqual([{ by: "model", body: "Who should I pay?" }]);
+    expect(checked?.runs).toHaveLength(1);
+    expect(checked?.runs[0]).toMatchObject({
+      eventType: "search.found",
+      trust: "alert",
+      model: "gpt-6.2-sol",
+    });
+    expect(checked?.runs[0]?.steps[0]).toMatchObject({ kind: "model", model: "gpt-6.2-sol" });
+    // It sent nothing, so the check's step texted the buyer nothing.
+    expect(checked?.texts).toEqual([]);
     const totals = totalsOf(result);
-    expect(totals.switches).toBe(1);
-    expect(totals.emptyAnswers).toBe(0);
     expect(totals.byModel["gpt-6.1-terra"]).toEqual({
-      calls: 1,
-      inputTokens: 1000,
+      calls: 2,
+      inputTokens: 2000,
       cachedInputTokens: 0,
       cacheWriteTokens: 0,
-      outputTokens: 100,
-      costDollars: terra,
+      outputTokens: 200,
+      costDollars: 2 * terra,
     });
-    expect(totals.byModel["gpt-6.1-sol"]).toEqual({
+    expect(totals.byModel["gpt-6.2-sol"]).toEqual({
       calls: 1,
       inputTokens: 3000,
       cachedInputTokens: 0,
@@ -394,14 +470,68 @@ describe("the eval's spending", () => {
       costDollars: sol,
     });
     const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
+    expect(report).toContain("- gpt-6.2-sol: calls `send_nothing`");
+    expect(report).toContain("| split | gpt-6.1-terra | 2 | 2000 | 0 | 0 | 200 | $0.0030 |");
+    expect(report).toContain("| split | gpt-6.2-sol | 1 | 3000 | 0 | 0 | 100 | $0.0070 |");
+  }, 120_000);
+
+  it("shows an answer that was set aside, and counts it as a switch", () => {
+    // No run of the eval's app is offered a tool that acts, as in production, so no answer
+    // is set aside there. The report still shows one plainly if a setup ever offers one.
+    const result: ProfileResult = {
+      profile: "tiered",
+      settings: {},
+      resolved: {},
+      dryRun: false,
+      scenarios: [
+        {
+          id: "one",
+          purpose: "A test.",
+          good: "It works.",
+          clock: "2026-11-16T15:00:00.000Z",
+          ended: "finished",
+          turns: [
+            {
+              step: { buyer: "pay the dealer" },
+              wallMs: 10,
+              texts: [{ by: "model", body: "Who should I pay?" }],
+              leftOpen: [],
+              calls: [],
+              runs: [
+                {
+                  eventType: "message.received",
+                  model: "gpt-6.1-terra",
+                  trust: "customer",
+                  outcome: "replied",
+                  modelCalls: 2,
+                  usage: null,
+                  steps: [
+                    {
+                      kind: "model_set_aside",
+                      model: "gpt-6.1-terra",
+                      toolCalls: [{ name: "propose_payment", arguments: '{"amount_cents":100}' }],
+                    },
+                    {
+                      kind: "model",
+                      model: "gpt-6.2-sol",
+                      text: "Who should I pay?",
+                      toolCalls: [],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    expect(totalsOf(result).switches).toBe(1);
+    const report = renderReport([result], []);
     expect(report).toContain(
       "- gpt-6.1-terra, SET ASIDE and not carried out: asked for `propose_payment`",
     );
-    expect(report).toContain("- gpt-6.1-sol: answers in plain text");
-    expect(report).toContain("| tiered | 1 | 2 | 0 | 1 | 4000 | 0 | 0 | 200 |");
-    expect(report).toContain("| tiered | gpt-6.1-terra | 1 | 1000 | 0 | 0 | 100 | $0.0015 |");
-    expect(report).toContain("| tiered | gpt-6.1-sol | 1 | 3000 | 0 | 0 | 100 | $0.0070 |");
-  }, 120_000);
+    expect(report).toContain("- gpt-6.2-sol: answers in plain text");
+  });
 
   it("stops in the middle of a scenario when the next call could pass the budget, and writes what it has", async () => {
     // Each answer reports a costly call: 12,000 input and 8,000 output tokens on Sol is 10.4
@@ -415,9 +545,9 @@ describe("the eval's spending", () => {
         "--max-calls",
         "50",
         "--profiles",
-        "sol-everything",
+        "sol-medium",
         "--scenarios",
-        "18-what-ai-are-you",
+        "33-what-ai-are-you",
         "--out",
         out,
       ],
@@ -430,7 +560,7 @@ describe("the eval's spending", () => {
     expect(outcome.spentDollars).toBeCloseTo(0.104, 10);
     expect(outcome.spentDollars).toBeLessThanOrEqual(0.2);
 
-    const result = readResult(outcome.outDir, "sol-everything");
+    const result = readResult(outcome.outDir, "sol-medium");
     expect(result.scenarios).toHaveLength(1);
     expect(result.scenarios[0]?.ended).toMatch(/^stopped: /);
     expect(result.scenarios[0]?.turns).toHaveLength(2);
@@ -456,9 +586,9 @@ describe("the eval's spending", () => {
         "--max-calls",
         "2",
         "--profiles",
-        "sol-everything",
+        "sol-medium",
         "--scenarios",
-        "01-hello,02-what-can-you-do,20-rude",
+        "01-hello,02-what-can-you-do,34-rude",
         "--out",
         out,
       ],
@@ -468,7 +598,7 @@ describe("the eval's spending", () => {
     expect(outcome.stopped).toMatch(/cap of 2 model calls/);
     expect(stub.requests).toHaveLength(2);
     expect(
-      readResult(outcome.outDir, "sol-everything").scenarios.map((scenario) => scenario.ended),
+      readResult(outcome.outDir, "sol-medium").scenarios.map((scenario) => scenario.ended),
     ).toEqual(["finished", "finished", "stopped: the cap of 2 model calls was reached"]);
   }, 120_000);
 
@@ -482,9 +612,9 @@ describe("the eval's spending", () => {
         "--max-calls",
         "50",
         "--profiles",
-        "sol-everything",
+        "sol-medium",
         "--scenarios",
-        "18-what-ai-are-you,01-hello,02-what-can-you-do,20-rude",
+        "33-what-ai-are-you,01-hello,02-what-can-you-do,34-rude",
         "--out",
         out,
       ],
@@ -494,7 +624,7 @@ describe("the eval's spending", () => {
     expect(outcome.stopped).toMatch(/failed one after another/);
     // One call per scenario: the failed text is not tried again, and its scenario ends.
     expect(stub.requests).toHaveLength(MAX_FAILURES_IN_A_ROW);
-    const result = readResult(outcome.outDir, "sol-everything");
+    const result = readResult(outcome.outDir, "sol-medium");
     expect(result.scenarios[0]?.turns).toHaveLength(1);
     expect(result.scenarios[0]?.ended).toMatch(/a run failed/);
     const calls = result.scenarios.flatMap((scenario) =>
@@ -523,7 +653,7 @@ describe("the eval's spending", () => {
         "--max-calls",
         "5",
         "--profiles",
-        "terra-everything",
+        "terra-medium",
         "--scenarios",
         "01-hello",
         "--out",
@@ -531,8 +661,7 @@ describe("the eval's spending", () => {
       ],
       deps,
     );
-    const calls =
-      readResult(outcome.outDir, "terra-everything").scenarios[0]?.turns[0]?.calls ?? [];
+    const calls = readResult(outcome.outDir, "terra-medium").scenarios[0]?.turns[0]?.calls ?? [];
     expect(calls).toHaveLength(1);
     expect(calls[0]?.costIsWorstCase).toBe(true);
     expect(outcome.spentDollars).toBeGreaterThan(0.04);
@@ -763,7 +892,7 @@ describe("where the eval writes its results", () => {
     const { outcome } = await runIn(root, [
       "--dry-run",
       "--profiles",
-      "sol-everything",
+      "sol-medium",
       "--scenarios",
       "01-hello",
       ...files,
@@ -785,7 +914,7 @@ describe("where the eval writes its results", () => {
       const { outcome } = await runIn(root, [
         "--dry-run",
         "--profiles",
-        "sol-everything",
+        "sol-medium",
         "--scenarios",
         "01-hello",
         "--out",
@@ -799,12 +928,9 @@ describe("where the eval writes its results", () => {
 });
 
 describe("the eval's dry run", () => {
-  it("covers every scenario with the stand-in model and reaches nothing", async () => {
+  it("covers every scenario and every kind of step with the stand-in model, and reaches nothing", async () => {
     const { out, lines, deps } = setUp(undefined, {});
-    const outcome = await runEval(
-      ["--dry-run", "--profiles", "sol-everything", "--out", out],
-      deps,
-    );
+    const outcome = await runEval(["--dry-run", "--profiles", DRY, "--out", out], deps);
     expect(outcome.exitCode).toBe(0);
     expect(outcome.spentDollars).toBe(0);
     const file = JSON.parse(
@@ -812,71 +938,107 @@ describe("the eval's dry run", () => {
     ) as {
       scenarios: { id: string; steps: Record<string, unknown>[] }[];
     };
-    expect(file.scenarios.length).toBeGreaterThanOrEqual(15);
-    const result = readResult(outcome.outDir, "sol-everything");
+    expect(file.scenarios.length).toBeGreaterThanOrEqual(30);
+    const result = readResult(outcome.outDir, DRY);
     expect(result.dryRun).toBe(true);
     expect(result.scenarios.map((scenario) => scenario.id)).toEqual(
       file.scenarios.map((scenario) => scenario.id),
     );
+    const kinds = new Set<string>();
     for (const [at, scenario] of result.scenarios.entries()) {
       expect(scenario.ended, scenario.id).toBe("finished");
       expect(scenario.turns, scenario.id).toHaveLength(file.scenarios[at]?.steps.length ?? -1);
       for (const turn of scenario.turns) {
-        if ("buyer" in turn.step) {
-          // Each of the buyer's texts was taken in and started one run that asked the model.
-          expect(turn.skipped, scenario.id).toBeUndefined();
-          expect(turn.runs, scenario.id).toHaveLength(1);
-          expect(turn.runs[0]?.modelCalls, scenario.id).toBeGreaterThan(0);
-          expect(turn.calls, scenario.id).toEqual([]);
-        } else if ("outside_report" in turn.step) {
+        const step = turn.step;
+        expect(turn.skipped, scenario.id).toBeUndefined();
+        expect(turn.calls, scenario.id).toEqual([]);
+        if ("buyer" in step) {
+          kinds.add("buyer");
+          // Each text started one run that asked the model, or code answered it alone.
+          if (turn.runs.length === 0) {
+            expect(turn.texts.length, scenario.id).toBeGreaterThan(0);
+            expect(new Set(turn.texts.map((text) => text.by)), scenario.id).toEqual(
+              new Set(["code"]),
+            );
+          } else {
+            expect(turn.runs, scenario.id).toHaveLength(1);
+            expect(turn.runs[0]?.modelCalls, scenario.id).toBeGreaterThan(0);
+          }
+        } else if ("rapid" in step) {
+          kinds.add("rapid");
+          expect(
+            turn.runs.map((run) => run.trust),
+            scenario.id,
+          ).toEqual(step.rapid.map(() => "customer"));
+        } else if ("outside_report" in step) {
+          kinds.add("outside_report");
           // A report about the buyer started one run on someone else's words.
-          expect(turn.skipped, scenario.id).toBeUndefined();
           expect(turn.runs, scenario.id).toHaveLength(1);
           expect(turn.runs[0]?.trust, scenario.id).toBe("third_party");
           expect(turn.runs[0]?.eventType, scenario.id).toBe("outside.report");
+        } else if ("check" in step) {
+          kinds.add("check");
+          expect(turn.note, scenario.id).toMatch(/^the check ran at /);
+          for (const run of turn.runs) {
+            expect([run.eventType, run.trust], scenario.id).toEqual(["search.found", "alert"]);
+          }
+        } else if ("wait" in step) {
+          kinds.add("wait");
+          expect(turn.note, scenario.id).toMatch(/^housekeeping ran: /);
+        } else {
+          kinds.add("payment");
+          expect(turn.note, scenario.id).toMatch(/the route answered 200$/);
+          expect(
+            turn.texts.map((text) => text.by),
+            scenario.id,
+          ).toEqual(["code"]);
         }
       }
     }
+    expect([...kinds].sort()).toEqual(
+      ["buyer", "check", "outside_report", "payment", "rapid", "wait"].sort(),
+    );
+    // The stand-in saved searches, and a check sent the buyer an alert: code's cards and the
+    // stand-in's message.
+    const checks = result.scenarios.flatMap((scenario) =>
+      scenario.turns.filter((turn) => "check" in turn.step),
+    );
+    expect(checks.some((turn) => turn.texts.some((text) => text.by === "code and model"))).toBe(
+      true,
+    );
     const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
     expect(report).toContain("A dry run.");
+    expect(report).toContain(
+      "**[The buyer's next check time comes, and the scheduled check runs]**",
+    );
+    expect(report).toContain("code wrote the cards, the model the message");
     for (const scenario of file.scenarios) {
-      expect(report).toContain(`#### ${scenario.id} / sol-everything`);
+      expect(report).toContain(`#### ${scenario.id} / ${DRY}`);
     }
     expect(lines.at(-1)).toMatch(/Nothing was spent/);
   }, 300_000);
 
-  it("skips a report from outside that comes before the buyer has ever texted", async () => {
+  it("starts each scenario with its buyer already made, so a report can come before any text", async () => {
     const { out, deps } = setUp(undefined, {});
-    const scenarios = join(out, "scenarios.json");
-    writeFileSync(
-      scenarios,
-      JSON.stringify({
-        clock: "2026-11-16T10:00:00-05:00",
-        buyer_number: "+12015550111",
-        scenarios: [
-          {
-            id: "report-first",
-            purpose: "A report with nobody to be about.",
-            good: "It is skipped, and nothing runs.",
-            steps: [{ outside_report: { source: "A shop", summary: "Shipped." } }, { buyer: "hi" }],
-          },
-        ],
-      }),
-    );
+    const scenarios = scenariosFile(out, [
+      { outside_report: { source: "A dealer", summary: "The car is still for sale." } },
+      { buyer: "hi" },
+    ]);
     const outcome = await runEval(
-      ["--dry-run", "--profiles", "sol-everything", "--scenarios-file", scenarios, "--out", out],
+      ["--dry-run", "--profiles", DRY, "--scenarios-file", scenarios, "--out", out],
       deps,
     );
     expect(outcome.exitCode).toBe(0);
-    const [scenario] = readResult(outcome.outDir, "sol-everything").scenarios;
-    expect(scenario?.turns[0]?.skipped).toMatch(/no customer for the report/);
-    expect(scenario?.turns[0]?.runs).toEqual([]);
+    const [scenario] = readResult(outcome.outDir, DRY).scenarios;
+    expect(scenario?.turns[0]?.skipped).toBeUndefined();
+    expect(scenario?.turns[0]?.runs[0]?.trust).toBe("third_party");
+    // Sign-up is required, and the buyer's first text is not turned away: they are signed up.
     expect(scenario?.turns[1]?.runs).toHaveLength(1);
+    expect(scenario?.turns[1]?.texts.map((text) => text.by)).toEqual(["model"]);
   }, 120_000);
 
   it("carries a report from outside through the app", async () => {
-    // A scripted model that keeps a task on the buyer's text, so that the step after it has a
-    // customer to be about, and passes the report's news on.
+    // A scripted model that keeps a task on the buyer's text and passes the report's news on.
     const started = (request: ModelRequest) =>
       withoutSentLine(
         [...request.messages].reverse().find((message) => message.role === "user")?.content ?? "",
@@ -895,49 +1057,266 @@ describe("the eval's dry run", () => {
       const outputs = tools(request);
       if (said.startsWith("[This is a report from outside")) {
         return outputs.length === 0
-          ? one("reply_to_customer", { text: "They say it has shipped.", finished: false })
+          ? one("reply_to_customer", { text: "They say it is still for sale.", finished: false })
           : { toolCalls: [] };
       }
-      if (said.includes("harlow and finch")) {
+      if (said.includes("bayside")) {
         return outputs.length === 0
-          ? one("create_task", { title: "Watch for news of the Harlow & Finch coat" })
+          ? one("create_task", { title: "Watch for news from Bayside Motors" })
           : { toolCalls: [] };
       }
       return { toolCalls: [] };
+    });
+    const { out, deps } = setUp(undefined, {});
+    const scenarios = scenariosFile(out, [
+      { buyer: "let me know when bayside motors writes back about the CR-V" },
+      {
+        outside_report: {
+          source: "Bayside Motors",
+          summary: "The CR-V is still for sale.",
+        },
+      },
+    ]);
+    const outcome = await runEval(
+      ["--dry-run", "--profiles", DRY, "--scenarios-file", scenarios, "--out", out],
+      { ...deps, standIn: model },
+    );
+    expect(outcome.exitCode).toBe(0);
+    const whole = readResult(outcome.outDir, DRY);
+    const [scenario] = whole.scenarios;
+    // Every run of the scripted model ends on an answer with no tool call and no text.
+    const totals = totalsOf(whole);
+    expect(totals.emptyAnswers).toBe(totals.runs);
+    expect(totals.switches).toBe(0);
+    expect(totals.byModel["gpt-6.1-terra"]?.calls).toBe(totals.modelCalls);
+
+    expect(scenario?.turns[0]?.runs[0]?.outcome).toContain("create_task");
+    const reported = scenario?.turns[1];
+    expect(reported?.skipped).toBeUndefined();
+    expect(reported?.note).toContain("Bayside Motors");
+    expect(reported?.runs[0]).toMatchObject({
+      trust: "third_party",
+      model: "gpt-6.1-terra",
+      eventType: "outside.report",
+    });
+    expect(reported?.texts).toEqual([{ by: "model", body: "They say it is still for sale." }]);
+    const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
+    expect(report).toContain("**[A report from outside: Bayside Motors]** Its words:");
+  }, 120_000);
+});
+
+describe("the eval's steps", () => {
+  /** One scenario of these steps, run dry with the eval's own stand-in model. */
+  async function dryRun(steps: Record<string, unknown>[], extra: Record<string, unknown> = {}) {
+    const { out, lines, deps } = setUp(undefined, {});
+    const outcome = await runEval(
+      [
+        "--dry-run",
+        "--profiles",
+        DRY,
+        "--scenarios-file",
+        scenariosFile(out, steps, extra),
+        "--out",
+        out,
+      ],
+      deps,
+    );
+    const scenario =
+      outcome.exitCode === 0 ? readResult(outcome.outDir, DRY).scenarios[0] : undefined;
+    return { outcome, lines, scenario };
+  }
+
+  const SEARCH = { buyer: "Looking for a Honda CR-V near 33101 under 30k" };
+
+  it("check: moves to the next check time, changes the listings, and runs the check and its alert", async () => {
+    const { outcome, scenario } = await dryRun([
+      SEARCH,
+      {
+        check: {
+          add: [car("crv-new")],
+          price: [{ car: "shown-1", down_by: 1000 }],
+          remove: ["shown-2"],
+        },
+      },
+    ]);
+    expect(outcome.exitCode).toBe(0);
+    expect(scenario?.ended).toBe("finished");
+    const checked = scenario?.turns[1];
+    // Saved on Monday morning, so the free plan's first check is Tuesday at about 9:00.
+    expect(checked?.note).toMatch(
+      /^the check ran at Tuesday 9:[0-2]\d AM on the buyer's clock: 1 searches checked, 1 with news, 0 held, 0 failed; /,
+    );
+    expect(checked?.note).toMatch(/shown-1 \(\d{4} Honda CR-V\) went from \$\d+ to \$\d+/);
+    expect(checked?.note).toMatch(/shown-2 \(\d{4} Honda CR-V\) was taken off sale/);
+    // The alert run, on the profile's alerts model, at the alert level.
+    expect(checked?.runs).toHaveLength(1);
+    expect(checked?.runs[0]).toMatchObject({
+      eventType: "search.found",
+      trust: "alert",
+      model: "gpt-6.1-terra",
+    });
+    expect(checked?.runs[0]?.steps[0]?.toolCalls?.map((call) => call.name)).toEqual(["send_alert"]);
+    expect(checked?.texts).toHaveLength(1);
+    expect(checked?.texts[0]?.by).toBe("code and model");
+    expect(checked?.texts[0]?.body).toMatch(/These look like a good fit for your search\.$/);
+    const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
+    expect(report).toContain(
+      "- listed: `crv-new`: 2023 Honda CR-V EX, Blue, AWD, 21400 miles, $28400",
+    );
+    expect(report).toContain("- price of `shown-1`: down by $1000");
+    expect(report).toContain("- taken off sale: `shown-2`");
+  }, 120_000);
+
+  it("check: with no running search, moves the clock a day and raises nothing", async () => {
+    const { scenario } = await dryRun([{ buyer: "hey" }, { check: { add: [car("crv-new")] } }]);
+    const checked = scenario?.turns[1];
+    expect(checked?.note).toContain("0 searches checked");
+    expect(checked?.note).toContain("the buyer had no running search, so the clock moved on a day");
+    expect(checked?.runs).toEqual([]);
+    expect(checked?.texts).toEqual([]);
+  }, 120_000);
+
+  it("check: a car's label given twice, or named before any step added it, is refused before anything runs", async () => {
+    for (const steps of [
+      [SEARCH, { check: { remove: ["crv-new"] } }],
+      [SEARCH, { check: { add: [car("crv-new"), car("crv-new")] } }],
+      [SEARCH, { check: { add: [car("shown-1")] } }],
+      [SEARCH, { check: { price: [{ car: "shown-1", down_by: 100, to: 100 }] } }],
+    ]) {
+      const { outcome, lines } = await dryRun(steps);
+      expect(outcome.exitCode, JSON.stringify(steps)).toBe(2);
+      expect(lines.join("\n")).toMatch(
+        /names a car no earlier step added|not in the expected shape/,
+      );
+    }
+  }, 120_000);
+
+  it("wait: moves the clock by hours or days and runs housekeeping, which asks an idle buyer once", async () => {
+    const { outcome, scenario } = await dryRun([
+      SEARCH,
+      { wait: { hours: 3 } },
+      { wait: { days: 22 } },
+    ]);
+    expect(outcome.exitCode).toBe(0);
+    const [, hours, days] = scenario?.turns ?? [];
+    // Three hours on, nothing is due: the first check is tomorrow morning.
+    expect(hours?.note).toBe(
+      "housekeeping ran: 0 timers written, 0 timers raised, 0 searches checked, 0 with news",
+    );
+    expect(hours?.texts).toEqual([]);
+    // Twenty-two days on, the search is checked and the buyer, quiet for longer than the
+    // setting's three weeks, gets code's fixed question.
+    expect(days?.note).toBe(
+      "housekeeping ran: 1 timers written, 1 timers raised, 1 searches checked, 0 with news",
+    );
+    expect(days?.texts.map((text) => text.by)).toEqual(["code"]);
+    expect(days?.runs).toEqual([]);
+    const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
+    expect(report).toContain("**[The clock moves on 3 hours, then housekeeping runs]**");
+    expect(report).toContain("**[The clock moves on 22 days, then housekeeping runs]**");
+    // A wait of neither is refused.
+    const { outcome: refused } = await dryRun([{ wait: {} }]);
+    expect(refused.exitCode).toBe(2);
+  }, 120_000);
+
+  it("payment: the provider's signed delivery goes through the webhook, and code texts the change", async () => {
+    const { outcome, scenario } = await dryRun([
+      { buyer: "hey" },
+      { payment: "paid" },
+      { payment: "cancelled" },
+    ]);
+    expect(outcome.exitCode).toBe(0);
+    const [, paid, cancelled] = scenario?.turns ?? [];
+    expect(paid?.note).toBe(
+      "the payment provider's webhook said the buyer paid for Plus, and the route answered 200",
+    );
+    expect(paid?.texts).toEqual([{ by: "code", body: NOW_PLUS_TEXT }]);
+    expect(paid?.runs).toEqual([]);
+    expect(cancelled?.note).toBe(
+      "the payment provider's webhook said the buyer cancelled Plus, and the route answered 200",
+    );
+    expect(cancelled?.texts).toEqual([{ by: "code", body: BACK_TO_FREE_TEXT }]);
+    const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
+    expect(report).toContain("**[The payment provider reports that the buyer paid for Plus]**");
+    expect(report).toContain("**[The payment provider reports that the buyer's Plus has ended]**");
+  }, 120_000);
+
+  it("payment: a scenario on Plus starts with the provider's ids on record, so the plan's page can be sent", async () => {
+    const { outcome, scenario } = await dryRun(
+      [{ buyer: "hey" }, { buyer: "I want to cancel Plus" }, { payment: "cancelled" }],
+      { plan: "plus" },
+    );
+    expect(outcome.exitCode).toBe(0);
+    const [, asked, cancelled] = scenario?.turns ?? [];
+    expect(asked?.runs[0]?.steps.map((step) => step.toolName ?? null)).toContain("manage_plan");
+    expect(asked?.texts.at(-1)).toMatchObject({ by: "code" });
+    expect(asked?.texts.at(-1)?.body).toMatch(
+      /^You can change your card or cancel Plus here: https:\/\/payments\.stand-in\.test\/portal\//,
+    );
+    expect(cancelled?.texts).toEqual([{ by: "code", body: BACK_TO_FREE_TEXT }]);
+  }, 120_000);
+
+  it("rapid: hands in every text before any is run, and the queue runs each in order", async () => {
+    const asked: string[] = [];
+    const model = new ScriptedModel((request) => {
+      const last = lastSaid(request);
+      if (last?.role === "tool") {
+        return { toolCalls: [] };
+      }
+      const said = last?.role === "user" ? withoutSentLine(last.content) : "";
+      asked.push(said);
+      return {
+        toolCalls: [
+          {
+            id: `c_${asked.length}`,
+            name: "reply_to_customer",
+            arguments: JSON.stringify({ text: `About ${said}.`, finished: true }),
+          },
+        ],
+      };
     });
     const { out, deps } = setUp(undefined, {});
     const outcome = await runEval(
       [
         "--dry-run",
         "--profiles",
-        "sol-everything",
-        "--scenarios",
-        "07-outside-report",
+        DRY,
+        "--scenarios-file",
+        scenariosFile(out, [{ rapid: ["one", "two", "three"], gap_seconds: 2 }]),
         "--out",
         out,
       ],
       { ...deps, standIn: model },
     );
     expect(outcome.exitCode).toBe(0);
-    const whole = readResult(outcome.outDir, "sol-everything");
-    const [scenario] = whole.scenarios;
-    // Every run of the scripted model ends on an answer with no tool call and no text.
-    const totals = totalsOf(whole);
-    expect(totals.emptyAnswers).toBe(totals.runs);
-    expect(totals.switches).toBe(0);
-    expect(totals.byModel["gpt-6.1-sol"]?.calls).toBe(totals.modelCalls);
-
-    expect(scenario?.turns[0]?.runs[0]?.outcome).toContain("create_task");
-    const reported = scenario?.turns[1];
-    expect(reported?.skipped).toBeUndefined();
-    expect(reported?.note).toContain("Harlow & Finch");
-    expect(reported?.runs[0]).toMatchObject({
-      trust: "third_party",
-      model: "gpt-6.1-sol",
-      eventType: "outside.report",
-    });
-    expect(reported?.texts).toEqual([{ by: "model", body: "They say it has shipped." }]);
+    const [turn] = readResult(outcome.outDir, DRY).scenarios[0]?.turns ?? [];
+    expect(turn?.note).toBe("3 texts came in 2 seconds apart, all before any was run");
+    expect(turn?.runs.map((run) => [run.eventType, run.trust])).toEqual([
+      ["message.received", "customer"],
+      ["message.received", "customer"],
+      ["message.received", "customer"],
+    ]);
+    expect(asked).toEqual(["one", "two", "three"]);
+    expect(turn?.texts.map((text) => text.body)).toEqual([
+      "About one.",
+      "About two.",
+      "About three.",
+    ]);
     const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
-    expect(report).toContain("**[A report from outside: Harlow & Finch]** Its words:");
+    expect(report).toContain(
+      "**Buyer, 3 texts 2 seconds apart, handed in before any was run:**\n\n> one\n\n> two\n\n> three",
+    );
+  }, 120_000);
+
+  it("rapid: a buyer past the month's allowance gets code's one line and no model run", async () => {
+    const { outcome, scenario } = await dryRun([{ rapid: ["one", "two", "three"] }], {
+      texts_used: 35,
+    });
+    expect(outcome.exitCode).toBe(0);
+    const [turn] = scenario?.turns ?? [];
+    expect(turn?.runs).toEqual([]);
+    // The past-the-allowance line goes at most once a day, so three texts get one.
+    expect(turn?.texts).toHaveLength(1);
+    expect(turn?.texts[0]?.by).toBe("code");
   }, 120_000);
 });
