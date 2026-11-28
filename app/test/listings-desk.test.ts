@@ -203,7 +203,20 @@ describe("addresses (rule 5)", () => {
   it.each([
     ["credentials", "https://user:pass@content.example-cdn.test/a.jpg"],
     ["a user name", "https://user@content.example-cdn.test/a.jpg"],
+    ["an empty user name", "https://@content.example-cdn.test/a.jpg"],
+    ["a host written as a user name", "https://content.example-cdn.test@evil.test/a.jpg"],
     ["a port", "https://content.example-cdn.test:8443/a.jpg"],
+    ["the default port written out", "https://content.example-cdn.test:443/a.jpg"],
+    ["one slash after the scheme", "https:/content.example-cdn.test/a.jpg"],
+    ["a javascript address", "javascript:alert(1)//content.example-cdn.test/a.jpg"],
+    ["a file address", "file:///etc/passwd.jpg"],
+    ["a line break", "https://content.example-cdn.test/a.jpg\nhttps://evil.test/x.jpg"],
+    ["a tab", "https://content.example-cdn.test/\ta.jpg"],
+    ["a non-breaking space", "https://content.example-cdn.test/a b.jpg"],
+    ["a zero-width space", "https://content.example-cdn.test/a​b.jpg"],
+    ["a direction override", "https://content.example-cdn.test/‮gpj.a"],
+    ["a null character", "https://content.example-cdn.test/a\u0000.jpg"],
+    ["an empty string", ""],
     ["http", "http://content.example-cdn.test/a.jpg"],
     ["600 characters", `https://content.example-cdn.test/${"a".repeat(560)}.jpg`],
     ["an upper-case host", "https://Content.Example-CDN.test/a.jpg"],
@@ -223,6 +236,13 @@ describe("addresses (rule 5)", () => {
     expect(car?.pageUrl).toBeNull();
     expect(car?.photoUrl).toBe(realPhotos(4)[0]);
   });
+
+  it.each([[null], [undefined], [42], [{ href: "https://content.example-cdn.test/a.jpg" }]])(
+    "drops an address that is not a string: %j",
+    (value) => {
+      expect(cleanListingAddress(value)).toBeNull();
+    },
+  );
 
   it("keeps an https address with a path and a query, on any host", () => {
     const address = "https://www.example-dealer.test/inventory/used-2025?vin=JM3KF&x=1";

@@ -297,14 +297,14 @@ describe("boundaries in the code", () => {
     expect(declared.filter((tool) => actWithoutProposing.includes(tool.name))).toEqual(
       actWithoutProposing.map((name) => ({ name, proposes: false, marked: true })),
     );
-    // Searching a catalogue and showing the buyer's stored products reach nobody but them.
-    expect(marks.find((mark) => mark.name === "find_products")?.acts).toBe(false);
-    expect(marks.find((mark) => mark.name === "show_products")?.acts).toBe(false);
+    // Saving a search and texting the buyer its cars reach nobody but them.
+    expect(marks.find((mark) => mark.name === "save_search")?.acts).toBe(false);
+    expect(marks.find((mark) => mark.name === "show_matches")?.acts).toBe(false);
     // Guards against the check passing because it found nothing.
     expect(declared.filter((tool) => tool.proposes).map((tool) => tool.name)).toEqual([
       "propose_payment",
     ]);
-    expect(declared.find((tool) => tool.name === "find_products")?.proposes).toBe(false);
+    expect(declared.find((tool) => tool.name === "show_matches")?.proposes).toBe(false);
   });
 
   it("refuses an unmarked tool whose handler reaches propose through a helper", async () => {

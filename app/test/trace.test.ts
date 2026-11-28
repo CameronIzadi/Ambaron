@@ -440,8 +440,8 @@ describe("what a run was for", () => {
     expect(runLabel([])).toBe("talk only");
     expect(runLabel(["reply_to_customer"])).toBe("talk only");
     expect(runLabel(["propose_payment"])).toBe("shopping");
-    expect(runLabel(["find_products"])).toBe("shopping");
-    expect(runLabel(["show_products", "reply_to_customer"])).toBe("shopping");
+    expect(runLabel(["propose_payment", "reply_to_customer"])).toBe("shopping");
+    expect(runLabel(["show_matches", "reply_to_customer"])).toBe("searching");
     expect(runLabel(["upgrade_to_plus", "reply_to_customer"])).toBe("plan");
     expect(runLabel(["manage_plan"])).toBe("plan");
     expect(runLabel(["create_task", "manage_plan"])).toBe("plan");
@@ -452,12 +452,12 @@ describe("what a run was for", () => {
     expect(runLabel(["a_tool_from_next_year"])).toBe("talk only");
     // Noting a task on the way to a payment is still shopping: the first kind wins.
     expect(runLabel(["create_task", "propose_payment"])).toBe("shopping");
-    expect(runLabel(["update_card", "find_products"])).toBe("shopping");
+    expect(runLabel(["update_card", "propose_payment"])).toBe("shopping");
   });
 
   it("has a label for every tool a run can be offered, so a new one is not left as talk", () => {
     const names = toolsFor("customer", { payOnBehalf: true }).map((tool) => tool.name);
-    expect(names).toHaveLength(16);
+    expect(names).toHaveLength(14);
     expect(names).toContain("propose_payment");
     expect(names).toContain("upgrade_to_plus");
     for (const name of names) {

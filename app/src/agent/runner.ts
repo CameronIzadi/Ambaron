@@ -30,7 +30,6 @@ import {
   TimerFired,
 } from "../events/types.js";
 import type { ListingDesk } from "../listings/desk.js";
-import type { ProductDesk } from "../products/desk.js";
 import { safeErrorText } from "../secrets/redact.js";
 import type { TimerHandlers } from "../timers/handlers.js";
 import { buildContext } from "./context.js";
@@ -85,8 +84,6 @@ export interface RunnerDeps {
    * text started. Left out, it is offered to none.
    */
   payOnBehalf?: boolean;
-  /** Searches for products. Tools reach a product catalogue only through it. */
-  products?: ProductDesk;
   /** The one caller of the listings provider. Tools reach car listings only through it. */
   listings?: ListingDesk;
   /** The settings each plan's limits are made from, for the search tools. */
@@ -580,7 +577,6 @@ export class Runner {
       clock,
       outbox: this.deps.outbox,
       approvals: this.deps.approvals,
-      products: this.deps.products,
       plans: this.deps.plans,
       listings: this.deps.listings,
       planSettings: this.deps.planSettings,

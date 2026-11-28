@@ -1,4 +1,4 @@
-// What a provider says is outside content. A product, shop or option name comes from
+// What a provider says is outside content. A car's name, a dealer or a colour comes from
 // someone else's system and may hold anything: a link, an instruction, a placeholder
 // for a secret. These two functions are the only way such a value gets into storage, into
 // a text the buyer receives or in front of the model.

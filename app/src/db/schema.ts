@@ -482,39 +482,6 @@ export const turnedAway = pgTable(
   (t) => [index("turned_away_last_answered").on(t.lastAnsweredAt)],
 );
 
-/**
- * A product a search found for the buyer, as cleaned by the product desk. Stored before anything
- * is shown: a text can show the buyer a product only by naming its row here, and the picture
- * that goes with it is the address stored on that row (docs/pictures.md).
- */
-export const products = pgTable(
-  "products",
-  {
-    id: id(),
-    customerId: uuid("customer_id")
-      .notNull()
-      .references(() => customers.id),
-    /** Which provider found it, such as "fake". */
-    provider: text("provider").notNull(),
-    /** The provider's own id for the product. */
-    providerRef: text("provider_ref").notNull(),
-    name: text("name").notNull(),
-    shop: text("shop").notNull(),
-    priceCents: integer("price_cents").notNull(),
-    /** Sizes or shades, each a short cleaned label. */
-    options: jsonb("options").$type<string[]>().notNull().default([]),
-    /** The product's page: https, on a host the provider's adapter names. Null when it had none that passed. */
-    pageUrl: text("page_url"),
-    /** The product's picture, under the same rule. Null when it had none that passed. */
-    pictureUrl: text("picture_url"),
-    expiresAt: ts("expires_at").notNull(),
-    /** Set by code, once, when a text that shows it is recorded as sent. */
-    shownAt: ts("shown_at"),
-    createdAt: createdAt(),
-  },
-  (t) => [index("products_customer_created").on(t.customerId, t.createdAt)],
-);
-
 export type SearchStatus = "pending" | "active" | "paused" | "ended" | "replaced";
 
 /**

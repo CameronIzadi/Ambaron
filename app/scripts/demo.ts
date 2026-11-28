@@ -21,7 +21,7 @@ const config = loadConfig({
 } as NodeJS.ProcessEnv);
 const ambaron = createAmbaron(config);
 await ambaron.migrate();
-if (!ambaron.fakes || !ambaron.fakeCatalogue) {
+if (!ambaron.fakes) {
   throw new Error("the demo expects the stand-in providers");
 }
 const { messaging } = ambaron.fakes;
@@ -75,17 +75,6 @@ await buyerTexts("By the way, my shoe size is 8");
 
 console.log("\n3. The buyer asks to be reminded of something. It is kept as a task.\n");
 await buyerTexts("Remind me to renew my parking permit");
-
-console.log("\nPART TWO. Things to buy, with their pictures.");
-
-console.log("\n1. The buyer asks. Code searches the stand-in catalogue and stores what it found.");
-console.log("   The model names products by id. Code writes the text and attaches each");
-console.log("   product's stored picture address.\n");
-await buyerTexts("Can you find me a black coat under $200?");
-const shownProducts = messaging.sent.at(-1)?.message.media ?? [];
-if (shownProducts.length === 0 || !shownProducts.every((picture) => "url" in picture)) {
-  throw new Error("the demo expected a text of products with their picture addresses");
-}
 
 console.log("\nPART THREE. A payment that needs the buyer's tap.");
 

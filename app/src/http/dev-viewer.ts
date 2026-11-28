@@ -43,7 +43,7 @@ const LABEL_TOOLS: [RunLabel, readonly string[]][] = [
       "car_details",
     ],
   ],
-  ["shopping", ["propose_payment", "find_products", "show_products"]],
+  ["shopping", ["propose_payment"]],
   ["plan", ["upgrade_to_plus", "manage_plan"]],
   ["tracking", ["create_task"]],
   ["remembering", ["update_card", "remember_observation"]],

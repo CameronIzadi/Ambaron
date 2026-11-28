@@ -46,6 +46,20 @@ export async function customerPhone(tx: Tx): Promise<string | undefined> {
 }
 
 /**
+ * Whether the buyer's thread holds a text of Ambaron's that is stored as sent. A text with photos
+ * or a web address is never the first one: Linq's guidance is that a first message holds
+ * neither, and its API refuses a link in the first message of a new chat.
+ */
+export async function threadHasOurText(tx: Tx, conversationId: string): Promise<boolean> {
+  const [earlier] = await tx
+    .select({ seq: messages.seq })
+    .from(messages)
+    .where(and(eq(messages.conversationId, conversationId), eq(messages.direction, "out")))
+    .limit(1);
+  return earlier !== undefined;
+}
+
+/**
  * The thread between Ambaron and the customer on one channel. Created on first use.
  * With no channel given, the thread the buyer used most recently, or iMessage for a new customer.
  */

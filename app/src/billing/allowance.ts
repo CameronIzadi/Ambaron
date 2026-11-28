@@ -14,9 +14,8 @@ import type { GateAnswer, GateDeps, GateInput, MessageGate } from "../agent/gate
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
-import { lockCustomer } from "../db/queries.js";
+import { lockCustomer, threadHasOurText } from "../db/queries.js";
 import { actions, customers, type Plan } from "../db/schema.js";
-import { threadHasOurText } from "../products/store.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import { entitlementsFor } from "./entitlements.js";
 import { monthStartOnClock, textsRunSince } from "./meter.js";

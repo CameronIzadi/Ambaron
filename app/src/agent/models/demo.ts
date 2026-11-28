@@ -48,19 +48,6 @@ export class DemoModel implements ModelClient {
       if (paid && result.status === "waiting_for_buyer_approval") {
         return reply("Nothing is paid until you approve it on that page.");
       }
-      // Products were found and stored: show the buyer the first few. Code writes the text.
-      const searched = previous.find((call) => call.name === "find_products");
-      if (searched && offered.has("show_products") && Array.isArray(result.products)) {
-        const ids = result.products.flatMap((entry: unknown) => {
-          const id = (entry as { product_id?: unknown } | null)?.product_id;
-          return typeof id === "string" ? [id] : [];
-        });
-        if (ids.length > 0) {
-          return { toolCalls: [toolCall("show_products", { product_ids: ids.slice(0, 3) })] };
-        }
-        return reply("I could not find one. Sorry.");
-      }
-      // After show_products there is nothing to add: code texts the buyer the list itself.
       return { toolCalls: [] };
     }
 
@@ -112,22 +99,9 @@ export class DemoModel implements ModelClient {
       };
     }
 
-    // "... find me a black coat under $200?": search the catalogue, then show (next turn).
-    const product = /\bfind me an? ([a-z ]+?)(?: under \$?(\d+))?[?.!]*$/i.exec(text);
-    if (offered.has("find_products") && product?.[1]) {
-      return {
-        toolCalls: [
-          toolCall("find_products", {
-            what: product[1].trim(),
-            ...(product[2] ? { max_price_dollars: Number(product[2]) } : {}),
-          }),
-        ],
-      };
-    }
-
     if (offered.has("reply_to_customer")) {
       return reply(
-        "I can look for things to buy, remember what you tell me and keep a list of things to do. What would you like?",
+        "I can watch car listings for you, remember what you tell me and keep a list of things to do. What would you like?",
       );
     }
     return { toolCalls: [] };

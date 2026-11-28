@@ -29,9 +29,6 @@ import { FakeListings } from "./listings/fake.js";
 import { ListingSweep } from "./listings/sweep.js";
 import type { ListingProvider } from "./listings/types.js";
 import { VisorListings } from "./listings/visor.js";
-import { ProductDesk } from "./products/desk.js";
-import { FakeCatalogue } from "./products/fake.js";
-import type { ProductProvider } from "./products/types.js";
 import { type CheckPass, SearchCheck } from "./searches/check.js";
 import { registerSearchCommands } from "./searches/commands.js";
 import { Vault } from "./secrets/vault.js";
@@ -46,8 +43,6 @@ export interface Overrides {
   database?: Database;
   model?: ModelClient;
   adapters?: Adapters;
-  /** The product catalogues that are wired in, in place of the one stand-in. */
-  productProviders?: readonly ProductProvider[];
   /** The listings provider, in place of the one LISTINGS names. `fakeListings` is then undefined. */
   listingProvider?: ListingProvider;
   /** Where the listings desk's line about the spending cap goes. For tests. */
@@ -92,8 +87,6 @@ export interface Ambaron {
   commands: WholeMessageCommands;
   /** The stand-in payment provider, when PAYMENTS is the stand-in. Never in production. */
   fakePayments: FakePayments | undefined;
-  /** The stand-in product catalogue, when no real one is wired in. Never in production. */
-  fakeCatalogue: FakeCatalogue | undefined;
   /**
    * The one caller of the listings provider (docs/listings.md). Not connected when LISTINGS
    * works out as off. The searches slice hands it to the tools and the check.
@@ -185,17 +178,6 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
         })
       : new DemoModel());
-
-  // No product catalogue is connected. Outside production a stand-in answers with made-up
-  // products, so the flow can be seen working. Production gets no stand-in: with nothing
-  // wired in, a search says that product search is not connected.
-  const fakeCatalogue =
-    overrides.productProviders || config.AMBARON_ENV === "production"
-      ? undefined
-      : new FakeCatalogue();
-  const products = new ProductDesk({
-    providers: overrides.productProviders ?? (fakeCatalogue ? [fakeCatalogue] : []),
-  });
 
   // Car listings: Visor when it is configured, the stand-in's made-up cars outside production,
   // and nothing at all in production unless Visor is. loadConfig refuses LISTINGS=stand-in in
@@ -313,7 +295,6 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     outbox,
     approvals,
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
-    products,
     listings,
     planSettings: config,
     timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
@@ -440,7 +421,6 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     billing,
     commands,
     fakePayments,
-    fakeCatalogue,
     listings,
     fakeListings,
     listingSweep,
