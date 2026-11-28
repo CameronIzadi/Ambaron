@@ -372,6 +372,9 @@ describe("the desk and the provider (rule 2)", () => {
     ["more than 100 cars", { limit: 101 }],
     ["101 VINs", { vins: Array.from({ length: 101 }, (_, i) => `V${i}`) }],
     ["a year that is not whole", { years: [2022.5] }],
+    ["a page before the first", { offset: -1 }],
+    ["a page that is not whole", { offset: 2.5 }],
+    ["a page past 1,000 cars", { offset: 1_001 }],
   ])("refuses a query for %s before any call", async (_what, over) => {
     const { desk, provider } = stubDesk();
     await expect(desk.search(listingQuery(over))).rejects.toBeInstanceOf(ListingSearchError);

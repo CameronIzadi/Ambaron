@@ -23,6 +23,8 @@ const MOST_WARNINGS = 10;
 export const MOST_LISTINGS = 100;
 /** The most VINs one recheck names. Visor's own limit. */
 export const MOST_VINS = 100;
+/** The furthest into the matches a page may start. Far past the check's own bound. */
+const MOST_OFFSET = 1_000;
 const WHOLE_MAX = 2_000_000;
 const DAYS_MAX = 100_000;
 const DISTANCE_MAX = 20_000;
@@ -455,6 +457,12 @@ export class ListingDesk {
 function checkQuery(query: ListingQuery): void {
   if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > MOST_LISTINGS) {
     throw new ListingSearchError("a listings search asks for 1 to 100 cars");
+  }
+  if (
+    query.offset !== undefined &&
+    (!Number.isInteger(query.offset) || query.offset < 0 || query.offset > MOST_OFFSET)
+  ) {
+    throw new ListingSearchError("a listings search skips 0 to 1,000 cars");
   }
   if (!Array.isArray(query.vins) || query.vins.length > MOST_VINS) {
     throw new ListingSearchError("a recheck names at most 100 VINs");

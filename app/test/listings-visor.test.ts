@@ -136,9 +136,14 @@ describe("the query the Visor adapter builds", () => {
     ["the cheapest first", { sort: "price" as const }, "sort", "price"],
     ["the nearest first", { sort: "distance" as const }, "sort", "distance"],
     ["a limit", { limit: 100 }, "limit", "100"],
+    ["a later page", { offset: 45 }, "offset", "45"],
   ])("sends %s as Visor documents it", async (_what, over, name, value) => {
     const request = await searchOnce(over);
     expect(request.url.searchParams.getAll(name)).toEqual([value]);
+  });
+
+  it("sends no offset for the first page", async () => {
+    expect((await searchOnce({ offset: 0 })).url.searchParams.has("offset")).toBe(false);
   });
 
   it("leaves out a top price and a top mileage that are not set", async () => {

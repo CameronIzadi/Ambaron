@@ -264,7 +264,10 @@ export class FakeListings implements ListingProvider {
     }));
     return {
       data: {
-        listings: [...this.extra, ...rows].slice(0, Math.max(0, query.limit)),
+        listings: [...this.extra, ...rows].slice(
+          query.offset ?? 0,
+          (query.offset ?? 0) + Math.max(0, query.limit),
+        ),
         total: matched.length,
         warnings: this.warnings(query),
       },

@@ -8,7 +8,7 @@
 // provider outside any transaction, write the outcome in one transaction under the buyer's
 // lock, and hand the router at most one search.found event.
 
-import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, lte, sql } from "drizzle-orm";
 import { type Entitlements, entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import type { Config } from "../config.js";
 import type { Clock } from "../core/clock.js";
@@ -40,8 +40,20 @@ const DAY_MS = 86_400_000;
 export const CHECKS_PER_PASS = 12;
 /** The most just-activated searches one pass gives a first check time. */
 const FIRST_TIMES_PER_PASS = 500;
-/** How many of the newest cars a check asks for. */
+/** How many of the newest cars one page of a check asks for. */
 export const NEW_CARS_ASKED = 50;
+/** The most pages of new cars one check reads. */
+const NEW_CARS_PAGES = 3;
+/** How many cars each page after the first reads again from the end of the one before. */
+const PAGE_OVERLAP = 5;
+/**
+ * The most new cars one check reads: 140. Past it the oldest are not read, and a line is
+ * logged. A search gained about six new cars a day in the probe (docs/listings.md).
+ */
+export const NEW_CARS_MOST =
+  NEW_CARS_ASKED + (NEW_CARS_PAGES - 1) * (NEW_CARS_ASKED - PAGE_OVERLAP);
+/** Of the recheck's VINs, at least this many go to the unsettled cars of earlier checks. */
+export const RECHECK_BACKLOG_PLACES = 20;
 /** The most statistics calls one check makes (docs/listings.md, rule 7). */
 export const STATS_CALLS_MAX = 3;
 /** A check asks for cars first seen since the last check, less this, so none falls between two. */
@@ -57,6 +69,9 @@ const FAILURES_LOGGED_AT = 3;
 /** The words logged when a search's checks keep failing. Fixed: no id, no provider's words. */
 export const FAILING_LINE =
   "searches: a search has failed three checks in a row; the listings provider may be down or refusing";
+
+/** The words logged when more new cars matched than a check reads. Fixed: no id, no figure of the provider's. */
+export const TOO_MANY_NEW_LINE = `searches: more new cars matched a search than one check reads (${NEW_CARS_MOST}); the oldest of them were not read`;
 
 /** The settings a check reads. */
 export type CheckSettings = PlanSettings &
@@ -145,17 +160,70 @@ interface DueSearch {
 
 /** What the provider said for one check, before anything is written. */
 interface Asked {
+  /** When the provider was first asked. The search's last_checked_at, if the result is kept. */
+  at: Date;
+  /** The newest cars, over every page read, newest first. */
   newest: CleanListing[];
-  /** The recheck of the shown and carried-over cars, or undefined when there were none. */
-  recheck: CleanListing[] | undefined;
-  /** The VINs of the shown cars that were rechecked. */
-  rechecked: string[];
-  /** The VINs of the considered cars of earlier checks that were rechecked, to offer again. */
-  carried: string[];
+  /** The VINs the recheck named, and what it returned; undefined when there was none. */
+  recheck: { vins: string[]; found: CleanListing[] } | undefined;
+  /** The cars of the newest pages whose VIN this search holds no row for, newest first. */
+  fresh: CleanListing[];
   /** The figure against similar cars for each group of make, model, year and class asked about. */
   similar: Map<string, { count: number; median: number | null }>;
-  /** The new cars about to be offered, best first. */
-  offered: CleanListing[];
+}
+
+/** What one check's answers say about one VIN. */
+type Verdict = "for_sale" | "not_for_sale" | "missing" | "unknown";
+
+/** Whether a car the provider returned is for sale: no status, or an active one. */
+function isForSale(car: Pick<CleanListing, "inventoryStatus">): boolean {
+  const status = car.inventoryStatus?.toLowerCase();
+  return status === undefined || status === "active";
+}
+
+/**
+ * What this check's answers say about a VIN: the recheck's word if it returned the car, else
+ * the newest pages' word, else "missing" when the recheck named it and did not return it,
+ * else "unknown".
+ */
+function verdictOf(asked: Asked, vin: string): Verdict {
+  const car =
+    asked.recheck?.found.find((entry) => entry.vin === vin) ??
+    asked.newest.find((entry) => entry.vin === vin);
+  if (car) {
+    return isForSale(car) ? "for_sale" : "not_for_sale";
+  }
+  return asked.recheck?.vins.includes(vin) ? "missing" : "unknown";
+}
+
+/** What the ranking of new cars reads from a stored row or a car just returned. */
+interface Rankable {
+  price: number | null;
+  listedAt: Date | null;
+  firstSeenAt: Date;
+  vin: string;
+  similar: { count: number; median: number | null } | undefined;
+}
+
+/**
+ * The order new cars are offered in: the best by price against similar cars where there is a
+ * figure, then the newest listed, then the newest stored. The VIN settles the rest, so one
+ * backlog gives one order.
+ */
+function byBest(a: Rankable, b: Rankable): number {
+  return (
+    against(a, a.similar) - against(b, b.similar) ||
+    (b.listedAt?.getTime() ?? 0) - (a.listedAt?.getTime() ?? 0) ||
+    b.firstSeenAt.getTime() - a.firstSeenAt.getTime() ||
+    (a.vin < b.vin ? -1 : a.vin > b.vin ? 1 : 0)
+  );
+}
+
+/** A stored row's figure against similar cars, or undefined when none was ever asked for. */
+function storedFigure(row: Pick<ListingRow, "similarCount" | "similarMedian">) {
+  return row.similarCount === null
+    ? undefined
+    : { count: row.similarCount, median: row.similarMedian };
 }
 
 /** The inventory classes a car is compared within (docs/listings.md, rule 7). */
@@ -181,7 +249,10 @@ function groupOf(car: Pick<CleanListing, "make" | "model" | "year" | "inventoryT
 }
 
 /** The statistics query for one group: similar cars inside the search's radius, nothing else. */
-function statsQuery(car: CleanListing, fields: SearchFields): ListingQuery {
+function statsQuery(
+  car: Pick<CleanListing, "make" | "model" | "year" | "inventoryType">,
+  fields: SearchFields,
+): ListingQuery {
   return {
     makes: [car.make],
     models: [car.model],
@@ -432,82 +503,117 @@ export class SearchCheck {
 
   /** Step 2: every provider request of one check, outside any transaction. */
   private async ask(search: SearchRow): Promise<Asked> {
-    const now = this.deps.clock.now();
+    const at = this.deps.clock.now();
     const fields = fieldsOf(search);
     const caller = { customerId: search.customerId, searchId: search.id };
+    // Every row of the search, run out or not, so that a car whose row is still to be swept is
+    // not taken for a new one.
     const stored = await systemRun(this.deps.db, (tx) =>
-      tx
-        .select({
-          vin: listings.vin,
-          status: listings.status,
-          origin: listings.origin,
-          shownAt: listings.shownAt,
-          firstSeenAt: listings.firstSeenAt,
-        })
-        .from(listings)
-        .where(and(eq(listings.searchId, search.id), gt(listings.expiresAt, now))),
+      tx.select().from(listings).where(eq(listings.searchId, search.id)),
     );
-    const since = search.lastCheckedAt ?? search.createdAt;
-    await this.pace.take();
-    const newest = (
-      await this.deps.listings.search(
-        queryOf(fields, now, {
-          listedAfter: new Date(since.getTime() - OVERLAP_MS),
-          limit: NEW_CARS_ASKED,
-        }),
-        caller,
-      )
-    ).listings;
+    const live = stored.filter((row) => row.expiresAt.getTime() > at.getTime());
 
-    // One recheck: the cars the buyer was shown, the most recently shown first, and then the
-    // cars an earlier check found that no alert has settled yet (held, failed or never
-    // judged), oldest first. Those are told from a search's first results by their origin: a
-    // first result is the buyer's to ask for (show_matches), not news.
-    const shown = stored
+    const newest = await this.askNewest(search, fields, caller, at);
+
+    // The backlog: cars an earlier check found that no alert has settled yet (held, failed or
+    // never judged), best first. A search's first results are of origin "saved": they are the
+    // buyer's to ask for (show_matches), not news.
+    const backlog = live
+      .filter((row) => row.status === "considered" && row.origin === "check")
+      .sort((a, b) => byBest(rankableRow(a), rankableRow(b)));
+    // One recheck by VIN: the shown cars, the most recently shown first, then the backlog,
+    // best first. At least RECHECK_BACKLOG_PLACES of its places go to the backlog, so a buyer
+    // shown many cars does not crowd out the cars still to be told of.
+    const shown = live
       .filter((row) => row.status === "shown")
       .sort((a, b) => (b.shownAt?.getTime() ?? 0) - (a.shownAt?.getTime() ?? 0))
       .map((row) => row.vin);
-    const unsettled = stored
-      .filter((row) => row.status === "considered" && row.origin === "check")
-      .sort((a, b) => a.firstSeenAt.getTime() - b.firstSeenAt.getTime() || (a.vin < b.vin ? -1 : 1))
-      .map((row) => row.vin);
-    const vins = [...shown, ...unsettled].slice(0, MOST_VINS);
-    let recheck: CleanListing[] | undefined;
+    const waiting = backlog.map((row) => row.vin);
+    const shownAsked = shown.slice(0, MOST_VINS - Math.min(RECHECK_BACKLOG_PLACES, waiting.length));
+    const vins = [...shownAsked, ...waiting.slice(0, MOST_VINS - shownAsked.length)];
+    let recheck: Asked["recheck"];
     if (vins.length > 0) {
       await this.pace.take();
-      recheck = (
-        await this.deps.listings.search(
-          { ...queryOf(fields, now, { limit: vins.length }), vins },
-          caller,
-        )
-      ).listings;
+      const found = await this.deps.listings.search(
+        { ...queryOf(fields, at, { limit: vins.length }), vins },
+        caller,
+      );
+      recheck = { vins, found: found.listings };
     }
-    const asked = new Set(vins);
-    const rechecked = shown.filter((vin) => asked.has(vin));
-    const carried = unsettled.filter((vin) => asked.has(vin));
 
-    // New: no row for that VIN in this search (rule 8). The statistics are asked for the cars
-    // about to be offered, one call for each make, model, year and class among them, three at
-    // most; a car beyond those goes without a comparison.
+    // New: no row for that VIN in this search (rule 8).
     const known = new Set(stored.map((row) => row.vin));
-    const candidates = newest.filter((car) => !known.has(car.vin));
-    const offered = candidates.slice(0, MOST_FOUND_ITEMS);
-    const similar = new Map<string, { count: number; median: number | null }>();
-    for (const car of offered) {
+    const fresh = newest.filter((car) => !known.has(car.vin));
+    const asked: Asked = { at, newest, recheck, fresh, similar: new Map() };
+
+    // The statistics are asked for the cars likely to be offered that have no figure yet: the
+    // best of the fresh cars and of the backlog this check found for sale, by what is known now.
+    // One call for each make, model, year and class among them, three at most; a car beyond
+    // those goes without a comparison.
+    const likely = [
+      ...fresh.map((car) => ({ car, rank: rankableCar(car, at) })),
+      ...backlog
+        .filter((row) => verdictOf(asked, row.vin) === "for_sale")
+        .map((row) => ({ car: row, rank: rankableRow(row) })),
+    ]
+      .sort((a, b) => byBest(a.rank, b.rank))
+      .slice(0, MOST_FOUND_ITEMS);
+    for (const { car, rank } of likely) {
       const group = groupOf(car);
-      if (similar.has(group) || similar.size >= STATS_CALLS_MAX) {
+      if (
+        rank.similar !== undefined ||
+        asked.similar.has(group) ||
+        asked.similar.size >= STATS_CALLS_MAX
+      ) {
         continue;
       }
       await this.pace.take();
-      similar.set(group, await this.deps.listings.priceStats(statsQuery(car, fields), caller));
+      asked.similar.set(
+        group,
+        await this.deps.listings.priceStats(statsQuery(car, fields), caller),
+      );
     }
-    // The best by price against similar cars, then the newest: the provider answered newest
-    // first, and the sort keeps that order between equals.
-    const ranked = candidates
-      .map((car, at) => ({ car, at, by: against(car, similar.get(groupOf(car))) }))
-      .sort((a, b) => a.by - b.by || a.at - b.at)
-      .map((entry) => entry.car);
-    return { newest, recheck, rechecked, carried, similar, offered: ranked };
+    return asked;
+  }
+
+  /**
+   * The cars first seen since the last check, less an hour, newest first, a page at a time: one
+   * more page while the provider says more matched, up to NEW_CARS_MOST cars. Visor pages with
+   * `limit` and `offset`. Newest first, a car listed while the pages are read pushes the rest
+   * down and is read twice, and each page starts PAGE_OVERLAP cars before the last one ended,
+   * so a few cars taken off sale between two pages do not pull one past the gap. A car read
+   * twice is kept once. Past the bound the oldest are not read, and one fixed line says so.
+   */
+  private async askNewest(
+    search: SearchRow,
+    fields: SearchFields,
+    caller: { customerId: string; searchId: string },
+    at: Date,
+  ): Promise<CleanListing[]> {
+    const since = search.lastCheckedAt ?? search.createdAt;
+    const query = queryOf(fields, at, {
+      listedAfter: new Date(since.getTime() - OVERLAP_MS),
+      limit: NEW_CARS_ASKED,
+    });
+    const newest: CleanListing[] = [];
+    for (let page = 0; page < NEW_CARS_PAGES; page += 1) {
+      const offset = page * (NEW_CARS_ASKED - PAGE_OVERLAP);
+      await this.pace.take();
+      const found = await this.deps.listings.search(
+        offset > 0 ? { ...query, offset } : query,
+        caller,
+      );
+      for (const car of found.listings) {
+        if (!newest.some((kept) => kept.vin === car.vin)) {
+          newest.push(car);
+        }
+      }
+      if (found.total <= offset + NEW_CARS_ASKED) {
+        return newest;
+      }
+    }
+    this.log(TOO_MANY_NEW_LINE);
+    return newest;
   }
 
   /**
@@ -529,15 +635,17 @@ export class SearchCheck {
   }
 
   /**
-   * Step 3, in one transaction under the buyer's lock: the rechecked cars brought up to date,
-   * the new ones stored as considered, and the items of one event worked out. Returns those
-   * items; none means nothing to report.
+   * Step 3, in one transaction under the buyer's lock: the cars the provider answered for
+   * brought up to date, every fresh car stored as considered, and the items of one event
+   * worked out. Returns those items; none means nothing to report. last_checked_at moves to
+   * when the provider was first asked only here, when the result is kept.
    *
    * The check reports and the alert settles (docs/alerts.md, rule 7). A row's state does not
    * move here because it was reported: a car stays considered, a drop stays below its shown
    * price and a gone car stays shown until the alert that told the buyer is recorded as sent,
    * or until the alert run left it out. So news an alert could not send (held, failed, or a
-   * run that ended with no answer) is reported again by the next check.
+   * run that ended with no answer) is reported again by the next check, and a new car no event
+   * had room for is offered by a later one.
    */
   private async write(search: SearchRow, asked: Asked): Promise<SearchFound["items"]> {
     const now = this.deps.clock.now();
@@ -561,29 +669,28 @@ export class SearchCheck {
         .from(customers)
         .where(eq(customers.id, search.customerId))
         .limit(1);
-      const done = () =>
-        tx
-          .update(searches)
-          .set({ lastCheckedAt: now, failedChecks: 0 })
-          .where(and(eq(searches.id, search.id), eq(searches.checkCount, search.checkCount)));
       if (current.status !== "active" || buyer?.unaskedOffAt) {
-        // Ended, paused or switched off while the provider was asked: nothing is kept or told.
-        await done();
+        // Ended, paused or switched off while the provider was asked: nothing is kept or told,
+        // and last_checked_at stays where it was, so the first check after a resume asks from
+        // there and finds these cars again.
         return [];
       }
 
       // What the provider said about cars already stored brings their rows up to date. A car
       // in both answers is taken from the recheck.
       const byVin = new Map<string, CleanListing>();
-      for (const car of [...asked.newest, ...(asked.recheck ?? [])]) {
+      for (const car of [...asked.newest, ...(asked.recheck?.found ?? [])]) {
         byVin.set(car.vin, car);
       }
       const refreshed = await refreshListings(tx, search.id, [...byVin.values()], now);
 
-      const gone = asked.recheck ? await this.goneShown(tx, search, asked, now) : [];
+      const gone = await this.goneShown(tx, search, asked, now);
       const goneIds = new Set(gone.map((row) => row.id));
       const drops = this.priceDrops(refreshed.filter((row) => !goneIds.has(row.id)));
-      const carried = await this.carriedOver(tx, search, asked);
+      // Every fresh car is stored, whether or not this event names it: those it leaves out are
+      // the search's backlog, offered by a later check until they run out.
+      await storeListings(tx, search.customerId, search.id, asked.fresh, now, "check");
+      const backlog = await this.backlogOffered(tx, search, asked, now);
       const items: SearchFound["items"] = [];
       const add = (rows: readonly { id: string }[], kind: ItemKind) => {
         for (const row of rows) {
@@ -594,38 +701,20 @@ export class SearchCheck {
       };
       add(gone, "gone");
       add(drops, "price_drop");
-      add(carried, "new");
-      // Fresh cars are stored only for the room left, so none is kept that no event names.
-      const room = MOST_FOUND_ITEMS - items.length;
-      const stored =
-        room > 0
-          ? await storeListings(
-              tx,
-              search.customerId,
-              search.id,
-              asked.offered.slice(0, room),
-              now,
-              "check",
-            )
-          : [];
-      for (const [group, stats] of asked.similar) {
-        await recordSimilar(
-          tx,
-          stored.filter((row) => groupOf(row) === group).map((row) => row.id),
-          stats,
-        );
-      }
-      add(stored, "new");
-      await done();
+      add(backlog, "new");
+      await tx
+        .update(searches)
+        .set({ lastCheckedAt: asked.at, failedChecks: 0 })
+        .where(and(eq(searches.id, search.id), eq(searches.checkCount, search.checkCount)));
       return items;
     });
   }
 
   /**
-   * Shown cars the recheck no longer finds, or finds no longer for sale (rule 8). One shown in
-   * the last 14 days is reported and stays shown: it becomes gone when the alert that tells the
-   * buyer is settled, so until then each check reports it again. One shown longer ago is
-   * marked gone here and not reported.
+   * Shown cars that this check's answers say are no longer for sale, or that the recheck no
+   * longer finds (rule 8). One shown in the last 14 days is reported and stays shown: it
+   * becomes gone when the alert that tells the buyer is settled, so until then each check
+   * reports it again. One shown longer ago is marked gone here and not reported.
    */
   private async goneShown(
     tx: Tx,
@@ -636,15 +725,12 @@ export class SearchCheck {
     const shown = await tx
       .select()
       .from(listings)
-      .where(
-        and(
-          eq(listings.searchId, search.id),
-          eq(listings.status, "shown"),
-          inArray(listings.vin, asked.rechecked.length > 0 ? asked.rechecked : [""]),
-        ),
-      )
+      .where(and(eq(listings.searchId, search.id), eq(listings.status, "shown")))
       .orderBy(desc(listings.shownAt), asc(listings.id));
-    const missing = shown.filter((row) => !forSale(asked, row.vin));
+    const missing = shown.filter((row) => {
+      const verdict = verdictOf(asked, row.vin);
+      return verdict === "not_for_sale" || verdict === "missing";
+    });
     const recent = missing.filter(
       (row) => row.shownAt && now.getTime() - row.shownAt.getTime() <= GONE_REPORTED_WITHIN_MS,
     );
@@ -675,15 +761,18 @@ export class SearchCheck {
   }
 
   /**
-   * The considered cars of earlier checks that the recheck still finds for sale, offered again
-   * as new: an alert that was held, failed or ended with no answer settled none of them. One
-   * the recheck no longer finds, or finds no longer for sale, is passed and not offered. The
-   * best against similar cars first, then the oldest.
+   * The search's backlog, after this check's fresh cars were stored: the cars of origin
+   * "check" that no alert has settled. Each gets the figure this check asked for its group
+   * when it has none. One this check's answers say is no longer for sale, or that the recheck
+   * no longer finds, is passed. The rest that the answers confirm are for sale are returned,
+   * best first, to be offered; one the answers said nothing about stays as it is.
    */
-  private async carriedOver(tx: Tx, search: SearchRow, asked: Asked): Promise<ListingRow[]> {
-    if (asked.carried.length === 0) {
-      return [];
-    }
+  private async backlogOffered(
+    tx: Tx,
+    search: SearchRow,
+    asked: Asked,
+    now: Date,
+  ): Promise<ListingRow[]> {
     const rows = await tx
       .select()
       .from(listings)
@@ -691,30 +780,54 @@ export class SearchCheck {
         and(
           eq(listings.searchId, search.id),
           eq(listings.status, "considered"),
-          inArray(listings.vin, asked.carried),
+          eq(listings.origin, "check"),
+          gt(listings.expiresAt, now),
         ),
       );
-    const lost = rows.filter((row) => !forSale(asked, row.vin));
+    for (const [group, stats] of asked.similar) {
+      const ids = rows
+        .filter((row) => row.similarCount === null && groupOf(row) === group)
+        .map((row) => row.id);
+      await recordSimilar(tx, ids, stats);
+      for (const row of rows) {
+        if (ids.includes(row.id)) {
+          row.similarCount = stats.count;
+          row.similarMedian = stats.median;
+        }
+      }
+    }
+    const lost = rows.filter((row) => {
+      const verdict = verdictOf(asked, row.vin);
+      return verdict === "not_for_sale" || verdict === "missing";
+    });
     await markListingsPassed(
       tx,
       lost.map((row) => row.id),
     );
-    const figure = (row: ListingRow) =>
-      against(row, { count: row.similarCount ?? 0, median: row.similarMedian });
     return rows
-      .filter((row) => forSale(asked, row.vin))
-      .sort(
-        (a, b) =>
-          figure(a) - figure(b) ||
-          a.firstSeenAt.getTime() - b.firstSeenAt.getTime() ||
-          (a.id < b.id ? -1 : 1),
-      );
+      .filter((row) => verdictOf(asked, row.vin) === "for_sale")
+      .sort((a, b) => byBest(rankableRow(a), rankableRow(b)));
   }
 }
 
-/** Whether the recheck found this VIN and did not say it is no longer for sale. */
-function forSale(asked: Asked, vin: string): boolean {
-  const car = (asked.recheck ?? []).find((entry) => entry.vin === vin);
-  const status = car?.inventoryStatus?.toLowerCase();
-  return car !== undefined && (status === undefined || status === "active");
+/** A stored row, as the ranking of new cars reads it. */
+function rankableRow(row: ListingRow): Rankable {
+  return {
+    price: row.price,
+    listedAt: row.listedAt,
+    firstSeenAt: row.firstSeenAt,
+    vin: row.vin,
+    similar: storedFigure(row),
+  };
+}
+
+/** A car just returned, as the ranking reads it: stored, if it is, at the moment of the check. */
+function rankableCar(car: CleanListing, at: Date): Rankable {
+  return {
+    price: car.price,
+    listedAt: car.listedAt,
+    firstSeenAt: at,
+    vin: car.vin,
+    similar: undefined,
+  };
 }

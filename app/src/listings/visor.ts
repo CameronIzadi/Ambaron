@@ -94,6 +94,7 @@ const PARAMETERS: readonly string[] = [
   "vin",
   "sort",
   "limit",
+  "offset",
   "fields",
   "facets",
 ];
@@ -332,11 +333,17 @@ function filterParams(query: ListingQuery): URLSearchParams {
   return params;
 }
 
-/** A listing search: the filters, the order, how many, and exactly the fields taken. */
+/**
+ * A listing search: the filters, the order, how many, from where, and exactly the fields
+ * taken. Visor pages with `limit` and `offset` (its quickstart, "Pagination").
+ */
 export function listingParams(query: ListingQuery): URLSearchParams {
   const params = filterParams(query);
   params.set("sort", SORTS[query.sort]);
   params.set("limit", String(query.limit));
+  if (query.offset !== undefined && query.offset > 0) {
+    params.set("offset", String(query.offset));
+  }
   params.set("fields", VISOR_FIELDS.join(","));
   return params;
 }
