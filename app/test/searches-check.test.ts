@@ -171,10 +171,30 @@ describe("a check", () => {
       externalId: `${id}:2`,
       items: [{ listingId: freshRow?.id, kind: "new" }],
     });
-    expect(freshRow?.status).toBe("considered");
+    expect(freshRow).toMatchObject({ status: "considered", origin: "check" });
+    expect(cars.find((car) => car.vin === stored.vin)?.origin).toBe("saved");
     // A second hand-over of the same check is dropped by its id.
     const again = await h.ambaron.router.ingest(event as never);
     expect(again).toEqual({ status: "duplicate" });
+  });
+
+  it("never offers a search's first results as news, however late they were stored", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    // A first result stored after the moment the search was made, as a slow save would.
+    h.clock.advanceMinutes(3);
+    const first = fakeListings(h).add({ make: "Honda", model: "CR-V" });
+    const found = await h.ambaron.listings.search(listingQuery({ vins: [first.vin], limit: 1 }));
+    await scope.run((tx) =>
+      storeListings(tx, scope.customerId, id, found.listings, h.clock.now(), "saved"),
+    );
+    for (let i = 0; i < 2; i += 1) {
+      h.clock.advanceMinutes(60);
+      await makeDue(h, id);
+      expect(await checkFor(h).run()).toMatchObject({ checked: 1, found: 0 });
+    }
+    expect(await alertsHandled(h)).toEqual([]);
+    expect((await carsOf(h, id))[0]).toMatchObject({ status: "considered", origin: "saved" });
   });
 
   it("keeps at most eight new cars, the best against similar cars first and then the newest, with three statistics calls at most", async () => {

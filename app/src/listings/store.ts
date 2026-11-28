@@ -7,7 +7,7 @@
 
 import { and, desc, eq, gt, inArray, isNotNull, lt, max, ne, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { type ListingStatus, listings } from "../db/schema.js";
+import { type ListingOrigin, type ListingStatus, listings } from "../db/schema.js";
 import type { CleanListing } from "./types.js";
 
 export type ListingRow = typeof listings.$inferSelect;
@@ -64,7 +64,9 @@ function facts(listing: CleanListing) {
 /**
  * Stores cars the desk returned for one search as `considered`, in the order given. A car
  * whose VIN this search already holds is left as it is and not returned: what a stored row
- * says is changed only by refreshListings. Either role; a run does this in the buyer's scope.
+ * says is changed only by refreshListings. `origin` says where they came from: "saved" for a
+ * search's first results, stored by the tool that saved it in the buyer's scope (the only
+ * origin a run may store), and "check" for what a scheduled check found, as the owner role.
  */
 export async function storeListings(
   tx: Tx,
@@ -72,6 +74,7 @@ export async function storeListings(
   searchId: string,
   found: readonly CleanListing[],
   now: Date,
+  origin: ListingOrigin = "saved",
 ): Promise<ListingRow[]> {
   if (found.length === 0) {
     return [];
@@ -85,6 +88,7 @@ export async function storeListings(
         vin: listing.vin,
         ...facts(listing),
         status: "considered" as const,
+        origin,
         firstSeenAt: now,
         lastSeenAt: now,
         expiresAt: listingExpiry(now, false),

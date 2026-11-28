@@ -423,6 +423,7 @@ export class SearchCheck {
         .select({
           vin: listings.vin,
           status: listings.status,
+          origin: listings.origin,
           shownAt: listings.shownAt,
           firstSeenAt: listings.firstSeenAt,
         })
@@ -443,18 +444,14 @@ export class SearchCheck {
 
     // One recheck: the cars the buyer was shown, the most recently shown first, and then the
     // cars an earlier check found that no alert has settled yet (held, failed or never
-    // judged), oldest first. Those are told from a search's first results by when they were
-    // stored: the tool that saved the search stored its first results at the moment the
-    // search was made, and those are the buyer's to ask for (show_matches), not news.
+    // judged), oldest first. Those are told from a search's first results by their origin: a
+    // first result is the buyer's to ask for (show_matches), not news.
     const shown = stored
       .filter((row) => row.status === "shown")
       .sort((a, b) => (b.shownAt?.getTime() ?? 0) - (a.shownAt?.getTime() ?? 0))
       .map((row) => row.vin);
     const unsettled = stored
-      .filter(
-        (row) =>
-          row.status === "considered" && row.firstSeenAt.getTime() > search.createdAt.getTime(),
-      )
+      .filter((row) => row.status === "considered" && row.origin === "check")
       .sort((a, b) => a.firstSeenAt.getTime() - b.firstSeenAt.getTime() || (a.vin < b.vin ? -1 : 1))
       .map((row) => row.vin);
     const vins = [...shown, ...unsettled].slice(0, MOST_VINS);
@@ -569,7 +566,14 @@ export class SearchCheck {
       const room = MOST_FOUND_ITEMS - items.length;
       const stored =
         room > 0
-          ? await storeListings(tx, search.customerId, search.id, asked.offered.slice(0, room), now)
+          ? await storeListings(
+              tx,
+              search.customerId,
+              search.id,
+              asked.offered.slice(0, room),
+              now,
+              "check",
+            )
           : [];
       for (const [group, stats] of asked.similar) {
         await recordSimilar(
