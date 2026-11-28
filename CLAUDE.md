@@ -37,6 +37,7 @@ Cameron's decisions of 2026-11-27, which the code and any copy about the agent f
 Working rules for `app/`:
 
 - Nothing in `app/` is pushed, and `main` is committed only when Cameron asks. Parallel slices run in git worktrees and may commit on local working branches, as Cameron and with no co-author line.
+- Commit regularly on the working branch, in small logical commits (Cameron, 2026-11-27, after each of the first five slices had landed as a single commit of up to 7,686 lines: "Please also commit regularly too. Making this one big commit is not how professional coding work is done"). One commit does one thing a reviewer can read on its own: a fix with its test, one tool, a schema change with its migration, one document. Typecheck and lint pass at each commit where that is practical, and `npm run check` passes at the last. Every worker brief says so, and a worker lists its commits in its report. Merging a working branch keeps its commits: no squash. (My reading: this is about how often and how small, on working branches. Pushing, and committing to `main`, still wait for him to ask.)
 - Never open or print an `.env` file, in `app/` or in Tirwen. Cameron copies keys across by hand.
 - Tirwen's lessons hold: prepare the shared files before parallel work starts, give each slice its migration numbers up front, prefer a small fix with a test to a rewrite, reach for a maintained library before writing a parser, and say plainly what has not met a live service.
 
