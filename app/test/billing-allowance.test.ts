@@ -2,10 +2,11 @@
 
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MessageGate } from "../src/agent/gates.js";
-import { Alerts } from "../src/alerts/runner.js";
-import type { AlertLimits } from "../src/alerts/types.js";
+import type { ModelRequest, ModelResponse } from "../src/agent/model.js";
+import { call } from "../src/agent/models/scripted.js";
+import { ALERT_NOTE_HEAD } from "../src/alerts/runner.js";
 import {
   allowanceGate,
   registerPlanCommands,
@@ -24,8 +25,7 @@ import {
   upgradeText,
 } from "../src/billing/wording.js";
 import type { Database } from "../src/db/client.js";
-import { ensureCustomerConversation } from "../src/db/queries.js";
-import { customers, events, messages, runSteps, runs } from "../src/db/schema.js";
+import { customers, events, messages, runSteps, runs, searches } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import {
   NO_SEARCH_TO_END,
@@ -40,16 +40,38 @@ import {
   harness,
   newPhone,
   replyOnce,
+  toolOutputs,
 } from "./helpers.js";
+import { carsOf, checkFor, fakeListings, runningSearch } from "./search-helpers.js";
 
-/** The limits an alert is held to, as the default settings give them. */
-const ALERT_LIMITS: AlertLimits = {
-  quietStartHour: 21,
-  quietEndHour: 8,
-  unaskedPerDay: 3,
-  PRICE_DROP_MIN_DOLLARS: 250,
-  PRICE_DROP_MIN_PERCENT: 1,
-};
+/** Whether a request is an alert run's: it is offered the alert tools. */
+const isAlertRun = (request: ModelRequest) =>
+  request.tools.some((tool) => tool.name === "send_alert");
+
+/** The alerts model: sends the first car of code's note with fixed words, once. */
+function alertOnce(request: ModelRequest): ModelResponse {
+  if (toolOutputs(request).length > 0) {
+    return { toolCalls: [] };
+  }
+  const note = request.messages.find(
+    (message) => message.role === "user" && message.content.startsWith(ALERT_NOTE_HEAD),
+  );
+  if (note?.role !== "user") {
+    throw new Error("the alert run was given no note");
+  }
+  const marker = "within each kind of news:\n";
+  const cars = JSON.parse(note.content.slice(note.content.indexOf(marker) + marker.length)) as {
+    listing_id: string;
+  }[];
+  return {
+    toolCalls: [
+      call("send_alert", {
+        listing_ids: cars.slice(0, 1).map((car) => car.listing_id),
+        message: "This one fits what you asked for.",
+      }),
+    ],
+  };
+}
 
 let database: Database;
 beforeAll(async () => {
@@ -206,40 +228,48 @@ describe("the allowance, its grace and past it", () => {
     expect(everythingTheModelSaw(h.model)).not.toContain("cs_test_");
   });
 
-  it("counts a text the gate answered alone, an alert and a fixed text as nothing, and alerts still go out past the limit", async () => {
-    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
-    const phone = newPhone();
-    await texts(h, phone, numbered(1, 7));
-    const scope = await h.scopeFor(phone);
-    const since = monthStartOnClock(h.clock.now(), "America/New_York");
-    expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(5);
-
-    // An alert run reaches a model and is still not one of the buyer's texts.
-    vi.spyOn(h.ambaron.alerts, "handle").mockImplementation(async (input) => {
-      const conversationId = await input.scope.run((tx) =>
-        ensureCustomerConversation(tx, input.scope.customerId),
-      );
-      return input.runModel({
-        conversationId,
-        eventNote: "[Cars a check found.]",
-        alert: { searchId: input.event.searchId, items: [], limits: ALERT_LIMITS },
+  it("counts a text the gate answered alone, an alert and a fixed text as nothing, and a real alert still reaches a buyer past the grace", async () => {
+    // The check looks across customers, so this test has a database of its own.
+    const own = await freshDatabase();
+    try {
+      const talk = replyOnce("ok") as (request: ModelRequest, turn: number) => ModelResponse;
+      const h = harness(own, {
+        settings: SMALL,
+        script: (request, turn) => (isAlertRun(request) ? alertOnce(request) : talk(request, turn)),
       });
-    });
-    const found = await h.ambaron.router.ingest({
-      type: "search.found",
-      source: "check",
-      externalId: `check-${randomUUID()}`,
-      customerId: scope.customerId,
-      searchId: randomUUID(),
-      checkCount: 1,
-      items: [{ listingId: randomUUID(), kind: "new" }],
-    });
-    expect(found.status).toBe("accepted");
-    expect(vi.mocked(h.ambaron.alerts.handle)).toHaveBeenCalledTimes(1);
-    const kinds = await scope.run((tx) => tx.select({ trust: runs.trust }).from(runs));
-    expect(kinds.filter((row) => row.trust === "alert")).toHaveLength(1);
-    expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(5);
-    expect(h.ambaron.alerts).toBeInstanceOf(Alerts);
+      const phone = newPhone();
+      await texts(h, phone, numbered(1, 7));
+      const scope = await h.scopeFor(phone);
+      const since = monthStartOnClock(h.clock.now(), "America/New_York");
+      expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(5);
+      // Past the grace: the buyer's last text got nothing at all.
+      const sent = h.messaging.bodies(phone).length;
+      expect(h.messaging.bodies(phone).at(-1)).toBe(withLink(h, PAST_GRACE_FREE));
+
+      // The stand-in lists its made-up cars when it is made; two hours on, none is new to a
+      // search made now, so the car added next is the one the check finds.
+      h.clock.advanceMinutes(120);
+      const searchId = await runningSearch(h, scope);
+      const car = fakeListings(h).add({ make: "Honda", model: "CR-V" });
+      h.clock.advanceMinutes(1);
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.update(searches).set({ nextCheckAt: h.clock.now() }).where(eq(searches.id, searchId)),
+      );
+      expect(await checkFor(h).run()).toMatchObject({ found: 1 });
+
+      // The real alert runner ran a model at the alert level and its text went out.
+      expect(h.model.requests.filter(isAlertRun)).toHaveLength(1);
+      expect(h.messaging.bodies(phone)).toHaveLength(sent + 1);
+      expect(h.messaging.bodies(phone).at(-1)).toMatch(/\n\nThis one fits what you asked for\.$/);
+      const [row] = await carsOf(h, searchId);
+      expect(row).toMatchObject({ vin: car.vin, status: "shown" });
+      const kinds = await scope.run((tx) => tx.select({ trust: runs.trust }).from(runs));
+      expect(kinds.filter((entry) => entry.trust === "alert")).toHaveLength(1);
+      // And the meter did not count it.
+      expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(5);
+    } finally {
+      await own.close();
+    }
   });
 
   it("acts by itself on plus or upgrade as the whole message past the grace, and not on a longer message", async () => {
