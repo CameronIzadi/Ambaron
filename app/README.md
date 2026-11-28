@@ -97,7 +97,7 @@ The model is chosen by code from the kind of event and the declarations of the t
 
 ## Checks
 
-`src/searches/check.ts`, in housekeeping. At the plan's times on the buyer's clock (`CHECK_TIMES_FREE` 09:00, `CHECK_TIMES_PLUS` 09:00 and 18:00), code claims each due search, asks the provider for cars listed since the last check and rechecks the cars already shown, and works out what is new, what dropped in price by at least $250 or 1%, and what is gone (the provider says it is not for sale, or it has been missing for more than 36 hours). Every new car that is for sale is stored; eight items at most become one `search.found` event, and the rest wait as a backlog for later checks. A check that finds nothing starts nothing. A check for a buyer in quiet hours, at the day's cap or with alerts off asks the provider nothing and runs at its next time from where the last one stopped.
+`src/searches/check.ts`, in housekeeping. At the plan's times on the buyer's clock (`CHECK_TIMES_FREE` 09:00, `CHECK_TIMES_PLUS` 09:00 and 18:00), code claims each due search, asks the provider for cars listed since the last check and rechecks the cars already shown, and works out what is new, what dropped in price by at least $250 or 1%, and what is gone (the provider says it is not for sale, or the recheck has missed it at two checks at least 20 hours apart). Every new car that is for sale is stored; eight items at most become one `search.found` event, and the rest wait as a backlog for later checks. A check that finds nothing starts nothing. A check for a buyer in quiet hours, at the day's cap or with alerts off asks the provider nothing and runs at its next time from where the last one stopped.
 
 ## Alerts
 
@@ -152,7 +152,7 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 - **A timer or alert event that fails three times is dropped with no text to the buyer.**
 - **A check offers at most eight items.** Cars it found and did not offer wait as a backlog for the next check, until they expire.
 - **A check reads at most 140 new cars,** in three pages. Past that the oldest are not read and one fixed line is logged.
-- **A shown car that vanishes from the provider with no status is told gone only after 36 hours unseen:** on the free plan, at the second check that misses it.
+- **A shown car that vanishes from the provider with no status is told gone a day late:** at the check 24 hours after the first that missed it, on either plan.
 - **An approved alert left unsent by a crash is sent by recovery** after only the opt-out and quiet hours are checked again, not whether its search is still active or its cars still stand.
 - **The monthly allowance is counted when the gate is asked,** so an event first answered past the grace just before the month turns, and retried just after, reaches the model.
 - **An alert's message is the model's own words.** Code replaces one that holds a figure, an amount in words or an address, and cannot tell whether a plain sentence states something the card does not. The alert run's rules forbid it, and the eval is where it is measured.

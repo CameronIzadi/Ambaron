@@ -15,7 +15,7 @@ This is a deliberate change from Tirwen, where an unasked text was fixed wording
 7. **The check reports, the alert settles.** A row's state moves only when its alert is settled, never because a check reported it:
    - A new car (`considered`) becomes `shown` when the text that carries it is recorded as sent, and `passed` when the run left it out or sent nothing.
    - A price drop (a `shown` row below its `shown_price` by enough) is settled by moving `shown_price` to the price: on a confirmed send by the step that records it, and when left out or sent nothing by `markDropsPassed`. The next drop is measured from there.
-   - A gone car (a `shown` row the provider returned as not for sale, or that has stayed missing from the recheck for 36 hours: `docs/searches.md`, rule 8) becomes `gone` on a confirmed send, in the step that records the text as sent, and when left out or sent nothing.
+   - A gone car (a `shown` row the provider returned as not for sale, or that has stayed missing from the recheck for 20 hours: `docs/searches.md`, rule 8) becomes `gone` on a confirmed send, in the step that records the text as sent, and when left out or sent nothing.
    - Held, whether when the tool was called or when the text was to be sent, a failed send, a send that could not be confirmed and a run with no answer settle nothing. The next check reports the same news again.
 8. **The cars a text carries are settled only in the step that records it as sent** (`src/actions/outbox.ts`). The cars the model left out are settled in the transaction that records the alert.
 9. **Alerts do not count against the buyer's monthly texts** (`docs/billing.md`). The meter counts runs of trust `customer` only. The buyer's reply to an alert does count.
