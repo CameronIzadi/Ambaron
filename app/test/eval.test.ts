@@ -1103,3 +1103,90 @@ describe("the eval's dry run", () => {
     expect(report).toContain("**[A report from outside: Bayside Motors]** Its words:");
   }, 120_000);
 });
+
+describe("the eval's steps", () => {
+  /** One scenario of these steps, run dry with the eval's own stand-in model. */
+  async function dryRun(steps: Record<string, unknown>[], extra: Record<string, unknown> = {}) {
+    const { out, lines, deps } = setUp(undefined, {});
+    const outcome = await runEval(
+      [
+        "--dry-run",
+        "--profiles",
+        DRY,
+        "--scenarios-file",
+        scenariosFile(out, steps, extra),
+        "--out",
+        out,
+      ],
+      deps,
+    );
+    const scenario =
+      outcome.exitCode === 0 ? readResult(outcome.outDir, DRY).scenarios[0] : undefined;
+    return { outcome, lines, scenario };
+  }
+
+  const SEARCH = { buyer: "Looking for a Honda CR-V near 33101 under 30k" };
+
+  it("check: moves to the next check time, changes the listings, and runs the check and its alert", async () => {
+    const { outcome, scenario } = await dryRun([
+      SEARCH,
+      {
+        check: {
+          add: [car("crv-new")],
+          price: [{ car: "shown-1", down_by: 1000 }],
+          remove: ["shown-2"],
+        },
+      },
+    ]);
+    expect(outcome.exitCode).toBe(0);
+    expect(scenario?.ended).toBe("finished");
+    const checked = scenario?.turns[1];
+    // Saved on Monday morning, so the free plan's first check is Tuesday at about 9:00.
+    expect(checked?.note).toMatch(
+      /^the check ran at Tuesday 9:[0-2]\d AM on the buyer's clock: 1 searches checked, 1 with news, 0 held, 0 failed; /,
+    );
+    expect(checked?.note).toMatch(/shown-1 \(\d{4} Honda CR-V\) went from \$\d+ to \$\d+/);
+    expect(checked?.note).toMatch(/shown-2 \(\d{4} Honda CR-V\) was taken off sale/);
+    // The alert run, on the profile's alerts model, at the alert level.
+    expect(checked?.runs).toHaveLength(1);
+    expect(checked?.runs[0]).toMatchObject({
+      eventType: "search.found",
+      trust: "alert",
+      model: "gpt-6.1-terra",
+    });
+    expect(checked?.runs[0]?.steps[0]?.toolCalls?.map((call) => call.name)).toEqual(["send_alert"]);
+    expect(checked?.texts).toHaveLength(1);
+    expect(checked?.texts[0]?.by).toBe("code and model");
+    expect(checked?.texts[0]?.body).toMatch(/These look like a good fit for your search\.$/);
+    const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
+    expect(report).toContain(
+      "- listed: `crv-new`: 2023 Honda CR-V EX, Blue, AWD, 21400 miles, $28400",
+    );
+    expect(report).toContain("- price of `shown-1`: down by $1000");
+    expect(report).toContain("- taken off sale: `shown-2`");
+  }, 120_000);
+
+  it("check: with no running search, moves the clock a day and raises nothing", async () => {
+    const { scenario } = await dryRun([{ buyer: "hey" }, { check: { add: [car("crv-new")] } }]);
+    const checked = scenario?.turns[1];
+    expect(checked?.note).toContain("0 searches checked");
+    expect(checked?.note).toContain("the buyer had no running search, so the clock moved on a day");
+    expect(checked?.runs).toEqual([]);
+    expect(checked?.texts).toEqual([]);
+  }, 120_000);
+
+  it("check: a car's label given twice, or named before any step added it, is refused before anything runs", async () => {
+    for (const steps of [
+      [SEARCH, { check: { remove: ["crv-new"] } }],
+      [SEARCH, { check: { add: [car("crv-new"), car("crv-new")] } }],
+      [SEARCH, { check: { add: [car("shown-1")] } }],
+      [SEARCH, { check: { price: [{ car: "shown-1", down_by: 100, to: 100 }] } }],
+    ]) {
+      const { outcome, lines } = await dryRun(steps);
+      expect(outcome.exitCode, JSON.stringify(steps)).toBe(2);
+      expect(lines.join("\n")).toMatch(
+        /names a car no earlier step added|not in the expected shape/,
+      );
+    }
+  }, 120_000);
+});
