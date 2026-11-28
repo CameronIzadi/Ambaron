@@ -135,6 +135,9 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
             conversationId: ctx.conversationId,
             body: message.body,
             notice: true,
+            // The buyer did not ask for it: the outbox checks the limits again when it sends,
+            // and the day's cap counts it.
+            unasked: true,
             // The cars by their stored rows, in the model's order. Code writes their cards
             // when the text is sent, and settles them in the step that records it as sent.
             cars: {
@@ -173,7 +176,7 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
         note: [
           ...(decided.replaced
             ? [
-                "Your message held a number, a currency sign or a web address, so code sent a fixed line in its place.",
+                "Your message held a number, an amount, a currency sign, a web address or an overlong word, so code sent a fixed line in its place.",
               ]
             : []),
           ...(status === "failed"
@@ -204,7 +207,20 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
       const settled = await ctx.scope.run(async (tx) => {
         await lockCustomer(tx, ctx.scope.customerId);
         if (await ctx.outbox.findByKey(tx, alertTextKey(ctx.eventId))) {
-          return false;
+          return { kind: "already" as const };
+        }
+        // What send_alert checks under the lock as well: news the buyer has turned off, or of
+        // a search that has stopped, is not the model's to settle. The rows wait as they are.
+        const [buyer] = await tx
+          .select({ unaskedOffAt: customers.unaskedOffAt })
+          .from(customers)
+          .limit(1);
+        if (!buyer || buyer.unaskedOffAt) {
+          return { kind: "held" as const, why: "the buyer has turned alerts off" };
+        }
+        const search = await loadSearch(tx, facts.searchId);
+        if (search?.status !== "active") {
+          return { kind: "held" as const, why: "the search is no longer running" };
         }
         const rows = await loadListings(
           tx,
@@ -212,10 +228,13 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
           now,
         );
         await settleLeftOut(tx, standingItems(facts.items, rows, facts.searchId, facts.limits));
-        return true;
+        return { kind: "settled" as const };
       });
-      if (!settled) {
+      if (settled.kind === "already") {
         return ALREADY;
+      }
+      if (settled.kind === "held") {
+        return heldOutput(settled.why);
       }
       return { ok: true, status: "nothing_sent", reason: args.reason };
     },

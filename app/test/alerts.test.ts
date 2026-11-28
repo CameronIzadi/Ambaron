@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UNASKED_HELD } from "../src/actions/outbox.js";
 import type { ModelRequest, ModelResponse } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowAlert } from "../src/agent/policy.js";
@@ -22,6 +23,7 @@ import {
   ALERTS_OFF_TEXT,
   ALERTS_ON_TEXT,
   alertMessage,
+  CANCEL_PLUS_LINE,
   OPT_IN_WORDS,
   OPT_OUT_WORDS,
   REPLACEMENT_LINES,
@@ -272,6 +274,42 @@ describe("an alert run", () => {
     ]);
     expect(alertRequests(h)).toHaveLength(2);
     expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+  });
+
+  it("replaces a message with an amount in words, an overlong word, or an address written with other full stops", () => {
+    for (const written of [
+      "Only twenty thousand dollars",
+      "Thousands below what others ask.",
+      "About a GRAND under the rest.",
+      "Five bucks less than last week.",
+      "Ten percent off now.",
+      "Solo veinte mil dólares.",
+      "Bajo diez por ciento.",
+      "Un millón de razones.",
+      "Cien pesos menos.",
+      "See example。com today",
+      "See example．com today",
+      "See example｡com today",
+      "See example․com today",
+      "See example﹒com today",
+      "See ｅｘａｍｐｌｅ.com today",
+      "a".repeat(31),
+      `Look at ${"b".repeat(40)} now`,
+    ]) {
+      expect(alertMessage(written, ["new"]), written).toEqual({
+        body: REPLACEMENT_LINES.new,
+        replaced: true,
+      });
+    }
+    // The small number words are ordinary speech, and a word that holds an amount word is not one.
+    for (const written of [
+      "This one looks like a fit, and so do the other two.",
+      "A grandson could drive this one.",
+      "Centered on what you asked for.",
+      "a".repeat(30),
+    ]) {
+      expect(alertMessage(written, ["new"]), written).toEqual({ body: written, replaced: false });
+    }
   });
 
   it("replaces a message with a figure, a dollar sign or a web address with the fixed line, and the cards still go out", async () => {
@@ -715,7 +753,7 @@ describe("the limits on an alert", () => {
           customerId: scope.customerId,
           kind: "message.send",
           idempotencyKey: timerTextKey(timer?.id ?? ""),
-          payload: { conversationId, body: "A timer's text." },
+          payload: { conversationId, body: "A timer's text.", unasked: true },
           status: "sent",
           policyReason: "a timer's text a test records as sent",
           createdAt: h.clock.now(),
@@ -754,6 +792,198 @@ describe("the limits on an alert", () => {
     expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(before);
     await h.text(phone, "hi");
     expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(before + 1);
+  });
+});
+
+/** The alert text recorded for the latest search.found event, as the owner reads it. */
+async function latestAlert(h: Harness) {
+  const found = await systemRun(h.ambaron.db, (tx) =>
+    tx.select().from(events).where(eq(events.type, "search.found")).orderBy(events.arrival),
+  );
+  const event = found.at(-1);
+  const [row] = await systemRun(h.ambaron.db, (tx) =>
+    tx
+      .select()
+      .from(actions)
+      .where(eq(actions.idempotencyKey, alertTextKey(event?.id ?? ""))),
+  );
+  return { event, alert: row };
+}
+
+const actionRow = async (h: Harness, id: string) =>
+  (await systemRun(h.ambaron.db, (tx) => tx.select().from(actions).where(eq(actions.id, id))))[0];
+
+/**
+ * Runs a check whose alert is recorded and, as after a crash between the record and the send,
+ * not sent: it is left approved, for the sweep of approved actions.
+ */
+async function recordedNotSent(h: Harness, searchId: string) {
+  vi.spyOn(h.ambaron.outbox, "dispatch").mockImplementationOnce(async () => ({
+    status: "skipped",
+  }));
+  expect(await checkNow(h, searchId)).toMatchObject({ found: 1 });
+  const { event, alert } = await latestAlert(h);
+  expect(alert).toMatchObject({ status: "approved", payload: { unasked: true } });
+  expect(event?.status).toBe("done");
+  return alert as NonNullable<typeof alert>;
+}
+
+describe("how an alert run ends", () => {
+  for (const change of ["alerts off", "search paused"] as const) {
+    it(`settles nothing on send_nothing once it is ${change}`, async () => {
+      const { h, scope, answer } = await setup();
+      const id = await runningSearch(h, scope);
+      newCar(h);
+      // While the model decides, the buyer texts STOP, or the search is paused.
+      answer.now = async (_request, outputs) => {
+        if (outputs.length > 0) {
+          return { toolCalls: [] };
+        }
+        await systemRun(h.ambaron.db, (tx) =>
+          change === "alerts off"
+            ? tx
+                .update(customers)
+                .set({ unaskedOffAt: h.clock.now() })
+                .where(eq(customers.id, scope.customerId))
+            : tx.update(searches).set({ status: "paused" }).where(eq(searches.id, id)),
+        );
+        return { toolCalls: [call("send_nothing", { reason: "None fits." })] };
+      };
+      await checkNow(h, id);
+      expect((await carsOf(h, id))[0]?.status, change).toBe("considered");
+      expect(alertRequests(h), change).toHaveLength(1);
+      const steps = await scope.run((tx) =>
+        tx.select().from(runSteps).where(eq(runSteps.kind, "tool_result")),
+      );
+      expect(JSON.stringify(steps.map((step) => step.content)), change).toContain(
+        '"status":"held"',
+      );
+    });
+  }
+
+  it("asks the model at most twice: once more after a refused call, and no more", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    const texts = h.messaging.bodies(phone).length;
+    // Every answer names a car that is not of this check.
+    answer.now = () => ({
+      toolCalls: [call("send_alert", { listing_ids: [randomUUID()], message: "Look." })],
+    });
+    await checkNow(h, id);
+    expect(alertRequests(h)).toHaveLength(2);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
+  });
+
+  it("never hands a plain-text answer to reply_to_customer", async () => {
+    const { h, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = () => ({ toolCalls: [], text: "Here is a great CR-V for you!" });
+    await checkNow(h, id);
+    const [run] = await scope.run((tx) => tx.select().from(runs).where(eq(runs.trust, "alert")));
+    expect(run?.outcome).toBe("no action");
+    const tried = await scope.run((tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(eq(actions.runId, run?.id ?? "")),
+    );
+    expect(tried).toEqual([]);
+  });
+});
+
+describe("an alert checked again when it is sent", () => {
+  it("is not sent by the sweep after the buyer texts STOP, leaves its cars unsettled, and they are offered after START", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    const alert = await recordedNotSent(h, id);
+    await h.text(phone, "stop");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_OFF_TEXT);
+    const texts = h.messaging.bodies(phone).length;
+    const recorded = (await systemRun(h.ambaron.db, (tx) => tx.select().from(actions))).length;
+
+    h.clock.advanceMinutes(3);
+    await h.ambaron.outbox.sweepApproved();
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect(await actionRow(h, alert.id)).toMatchObject({
+      status: "failed",
+      error: UNASKED_HELD.off,
+    });
+    // No notice was written about it.
+    expect(await systemRun(h.ambaron.db, (tx) => tx.select().from(actions))).toHaveLength(recorded);
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
+
+    await h.text(phone, "start");
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect((await carsOf(h, id))[0]?.status).toBe("shown");
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 2);
+  });
+
+  it("is not sent by the sweep once the buyer's quiet hours have begun, and the morning's check offers its cars", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    // 8:00 PM in New York: the alert is recorded and not sent.
+    advanceTo(h, "2026-11-14T01:00:00.000Z");
+    const alert = await recordedNotSent(h, id);
+    const texts = h.messaging.bodies(phone).length;
+    // 9:05 PM: the sweep finds it approved.
+    advanceTo(h, "2026-11-14T02:05:00.000Z");
+    await h.ambaron.outbox.sweepApproved();
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect(await actionRow(h, alert.id)).toMatchObject({
+      status: "failed",
+      error: UNASKED_HELD.quiet,
+    });
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
+
+    advanceTo(h, "2026-11-14T14:00:00.000Z");
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect((await carsOf(h, id))[0]?.status).toBe("shown");
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+  });
+
+  it("is not sent by the alert runner's retry of its event once the buyer has turned alerts off", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    // The first try records the alert and dies before it is sent.
+    vi.spyOn(h.ambaron.outbox, "dispatch").mockRejectedValueOnce(new Error("the process died"));
+    const texts = h.messaging.bodies(phone).length;
+    await checkNow(h, id);
+    const { event, alert } = await latestAlert(h);
+    expect(alert?.status).toBe("approved");
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(customers)
+        .set({ unaskedOffAt: h.clock.now() })
+        .where(eq(customers.id, scope.customerId)),
+    );
+    const asked = alertRequests(h).length;
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(events)
+        .set({ status: "failed", claimedAt: new Date(0) })
+        .where(eq(events.id, event?.id ?? "")),
+    );
+    expect(await h.ambaron.runner.processEvent(event?.id ?? "")).toMatchObject({
+      status: "done",
+      replied: false,
+    });
+    expect(alertRequests(h)).toHaveLength(asked);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect(await actionRow(h, alert?.id ?? "")).toMatchObject({
+      status: "failed",
+      error: UNASKED_HELD.off,
+    });
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
   });
 });
 
@@ -1020,6 +1250,19 @@ describe("the opt-out words", () => {
     expect(JSON.stringify(h.model.requests.at(-1)?.messages.at(-1))).not.toContain(
       "Alerts are off",
     );
+  });
+
+  it("tell a Plus buyer how to cancel the plan, and a free buyer nothing more", async () => {
+    expect(CANCEL_PLUS_LINE).toBe('To cancel Plus, text "cancel plus".');
+    const { h, phone, scope } = await setup();
+    await h.text(phone, "cancel");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_OFF_TEXT);
+    await setPlan(h, scope, "plus");
+    await h.text(phone, "cancel");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(`${ALERTS_OFF_TEXT} ${CANCEL_PLUS_LINE}`);
+    // Turning them back on says nothing about the plan.
+    await h.text(phone, "start");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_ON_TEXT);
   });
 
   it("reads cancel and end as opt-out words before any other reader, and an ordinary message as one", async () => {

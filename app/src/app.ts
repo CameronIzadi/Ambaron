@@ -224,12 +224,15 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   const listingSweep = new ListingSweep({ db, clock });
 
+  const timerSettings = timerSettingsFrom(config);
   const outbox = new Outbox({
     db,
     adapters,
     vault,
     clock,
     contactCard: config.CONTACT_CARD === "on",
+    // An unasked text is checked against quiet hours again when it is sent.
+    quietHours: timerSettings,
   });
   const approvals = new Approvals({
     db,
@@ -239,7 +242,6 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     ttlMinutes: config.APPROVAL_TTL_MINUTES,
   });
   const account = new Account({ db, clock, vault, outbox, baseUrl: config.PUBLIC_BASE_URL });
-  const timerSettings = timerSettingsFrom(config);
   // What a search.found event does: code checks the event and the limits, and the alerts
   // model may send one alert or nothing.
   const alerts: AlertRunner = new Alerts({

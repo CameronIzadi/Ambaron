@@ -9,6 +9,13 @@ export const MessagePayload = z.object({
   /** True for "I could not confirm that went through" notices, which never raise another notice. */
   notice: z.boolean().optional(),
   /**
+   * True for a text the buyer did not ask for: a timer's or an alert's. Its limits are checked
+   * when it is recorded and again at the moment it is claimed for sending, whoever sends it,
+   * and the day's cap counts the texts that carry this mark (docs/alerts.md, rule 6;
+   * docs/timers.md). A text that answers something the buyer did never carries it.
+   */
+  unasked: z.boolean().optional(),
+  /**
    * Set when this text carries an approval link. The link's clock starts when the text is
    * really sent, and the text is not sent at all once its request has stopped waiting. If
    * the text clearly fails to send, its link is ended, and the request stops waiting

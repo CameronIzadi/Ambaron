@@ -9,7 +9,7 @@ export interface TimerSettings {
   quietStartHour: number;
   /** The hour, on the buyer's clock, from which timers are raised again. */
   quietEndHour: number;
-  /** The most timers raised for one customer in any 24 hours. */
+  /** The most unasked texts, timers' and alerts' together, on the buyer's calendar day. */
   unaskedPerDay: number;
 }
 
@@ -72,7 +72,11 @@ export function localHour(at: Date, timezone: string): number {
  * end hour. The stretch usually runs over midnight (21 to 8). A start equal to the end
  * means there are no quiet hours.
  */
-export function isQuiet(at: Date, timezone: string, settings: TimerSettings): boolean {
+export function isQuiet(
+  at: Date,
+  timezone: string,
+  settings: Pick<TimerSettings, "quietStartHour" | "quietEndHour">,
+): boolean {
   const { quietStartHour: start, quietEndHour: end } = settings;
   if (start === end) {
     return false;

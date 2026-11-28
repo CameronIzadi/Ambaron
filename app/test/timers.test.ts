@@ -6,7 +6,9 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UNASKED_HELD } from "../src/actions/outbox.js";
 import { ScriptedModel } from "../src/agent/models/scripted.js";
+import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { createAmbaron } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
@@ -16,7 +18,7 @@ import { actions, customerIdentities, customers, events, timers } from "../src/d
 import { customerScope, systemRun } from "../src/db/scope.js";
 import { sendTimerText, TimerHandlers } from "../src/timers/handlers.js";
 import { DEFAULT_TIMER_SETTINGS, isQuiet, mustWait } from "../src/timers/settings.js";
-import { alertTextKey } from "../src/timers/unasked.js";
+import { alertTextKey, timerTextKey, unaskedTextsToday } from "../src/timers/unasked.js";
 import { EVENT_RECEIVED } from "../src/workflows/inngest.js";
 import { freshDatabase, harness, newPhone, refusal } from "./helpers.js";
 import {
@@ -344,6 +346,103 @@ describe("the daily cap", () => {
     advanceTo(h, "2026-11-14T16:00:00.000Z");
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(1);
     expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING, STILL_LOOKING]);
+  });
+});
+
+describe("what the day's count reads", () => {
+  /** Writes a text of the buyer's as the owner role, with the moments given. */
+  const writeText = async (
+    h: ReturnType<typeof harness>,
+    customerId: string,
+    input: {
+      unasked?: boolean;
+      status: "approved" | "sent" | "failed" | "unknown";
+      createdAt: string;
+      sentAt?: string;
+    },
+  ) => {
+    const scope = customerScope(h.ambaron.db, customerId);
+    const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.insert(actions).values({
+        customerId,
+        kind: "message.send",
+        idempotencyKey: `test-${randomUUID()}`,
+        payload: { conversationId, body: "A text.", ...(input.unasked ? { unasked: true } : {}) },
+        status: input.status,
+        policyReason: "a text a test writes",
+        createdAt: new Date(input.createdAt),
+        ...(input.sentAt ? { sentAt: new Date(input.sentAt) } : {}),
+      }),
+    );
+  };
+  const countAt = (h: ReturnType<typeof harness>, customerId: string, now: string) =>
+    systemRun(h.ambaron.db, (tx) =>
+      unaskedTextsToday(tx, { customerId, timezone: "America/New_York", now: new Date(now) }),
+    );
+
+  it("counts the texts tagged unasked, on the day each was sent, or recorded while it has not been", async () => {
+    const h = harness(database);
+    const { scope } = await newCustomer(h);
+    const id = scope.customerId;
+    // 11:58 PM on Friday in New York, sent at 12:01 AM on Saturday.
+    await writeText(h, id, {
+      unasked: true,
+      status: "sent",
+      createdAt: "2026-11-14T04:58:00.000Z",
+      sentAt: "2026-11-14T05:01:00.000Z",
+    });
+    // Recorded at 11:59 PM on Friday and not yet sent.
+    await writeText(h, id, {
+      unasked: true,
+      status: "approved",
+      createdAt: "2026-11-14T04:59:00.000Z",
+    });
+    // Saturday morning: what was sent on Saturday counts, what waits since Friday does not.
+    expect(await countAt(h, id, "2026-11-14T14:00:00.000Z")).toBe(1);
+
+    // Neither an untagged text nor a tagged one that failed counts, whatever its day.
+    await writeText(h, id, { status: "sent", createdAt: "2026-11-14T14:00:00.000Z" });
+    await writeText(h, id, {
+      unasked: true,
+      status: "failed",
+      createdAt: "2026-11-14T14:00:00.000Z",
+    });
+    // A tagged one that could not be confirmed does.
+    await writeText(h, id, {
+      unasked: true,
+      status: "unknown",
+      createdAt: "2026-11-14T14:00:00.000Z",
+    });
+    expect(await countAt(h, id, "2026-11-14T15:00:00.000Z")).toBe(2);
+  });
+
+  it("counts a raised timer whose text is written down once, by its text", async () => {
+    const h = harness(database, { queueMode: "manual", settings: { UNASKED_TEXTS_PER_DAY: "2" } });
+    const { scope } = await newCustomer(h);
+    const first = await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
+    expect(await h.ambaron.timerSweep.raise()).toBe(1);
+    // Its run has written its text down and not yet ended.
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.insert(actions).values({
+        customerId: scope.customerId,
+        kind: "message.send",
+        idempotencyKey: timerTextKey(first),
+        payload: { conversationId, body: STILL_LOOKING, unasked: true },
+        status: "approved",
+        policyReason: "a timer's text a test writes",
+        createdAt: h.clock.now(),
+      }),
+    );
+    // One text so far: a second timer still finds room under a cap of two.
+    await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
+    expect(await h.ambaron.timerSweep.raise()).toBe(1);
+    // And now the day is full.
+    await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
+    expect(await h.ambaron.timerSweep.raise()).toBe(0);
   });
 });
 
@@ -750,6 +849,80 @@ describe("checked again when it is handled", () => {
     expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING]);
   });
 
+  it("does not send a timer's recorded text once quiet hours begin, and its timer ends as held back", async () => {
+    const h = harness(database);
+    const { phone, scope } = await newCustomer(h);
+    // 8:45 PM on the buyer's clock: the run writes the text down and dies before it is sent.
+    advanceTo(h, "2026-11-14T01:45:00.000Z");
+    const timerId = await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
+    vi.spyOn(h.ambaron.outbox, "dispatch").mockRejectedValueOnce(new Error("the process died"));
+    expect(await h.ambaron.timerSweep.raise()).toBe(1);
+    const [text] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(actions).where(eq(actions.customerId, scope.customerId)),
+    );
+    expect(text).toMatchObject({ status: "approved", payload: { unasked: true } });
+
+    // 9:05 PM: the sweep of approved actions finds it, and it may not go now.
+    advanceTo(h, "2026-11-14T02:05:00.000Z");
+    expect(await h.ambaron.outbox.sweepApproved()).toBe(1);
+    expect(h.messaging.bodies(phone)).toEqual([]);
+    const [after] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(eq(actions.id, text?.id ?? "")),
+    );
+    expect(after).toMatchObject({ status: "failed", error: UNASKED_HELD.quiet });
+
+    // The event's retry finds the text ended, and the timer ends as a held-back one does.
+    const event = await eventOfTimer(h, timerId);
+    await h.ambaron.runner.processEvent(event?.id ?? "");
+    expect((await allTimers(h))[0]).toMatchObject({ outcome: "skipped: quiet hours" });
+    expect(h.messaging.bodies(phone)).toEqual([]);
+  });
+
+  it("still sends an ordinary reply that was recorded before quiet hours", async () => {
+    const h = harness(database);
+    const { phone, scope } = await newCustomer(h);
+    advanceTo(h, "2026-11-14T01:45:00.000Z");
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    const { action } = await scope.run((tx) =>
+      h.ambaron.outbox.record(tx, {
+        customerId: scope.customerId,
+        kind: "message.send",
+        idempotencyKey: `reply-${randomUUID()}`,
+        payload: { conversationId, body: "Here is what you asked for." },
+        status: "approved",
+        grant: allowMessageToCustomer(),
+      }),
+    );
+    advanceTo(h, "2026-11-14T02:05:00.000Z");
+    expect(await h.ambaron.outbox.dispatch(scope, action.id)).toMatchObject({ status: "sent" });
+    expect(h.messaging.bodies(phone)).toEqual(["Here is what you asked for."]);
+  });
+
+  it("does not send a timer's recorded text once the buyer has turned unasked texts off", async () => {
+    const h = harness(database);
+    const { phone, scope } = await newCustomer(h);
+    const timerId = await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
+    vi.spyOn(h.ambaron.outbox, "dispatch").mockRejectedValueOnce(new Error("the process died"));
+    expect(await h.ambaron.timerSweep.raise()).toBe(1);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(customers)
+        .set({ unaskedOffAt: h.clock.now() })
+        .where(eq(customers.id, scope.customerId)),
+    );
+    h.clock.advanceMinutes(3);
+    expect(await h.ambaron.outbox.sweepApproved()).toBe(1);
+    const event = await eventOfTimer(h, timerId);
+    await h.ambaron.runner.processEvent(event?.id ?? "");
+    expect(h.messaging.bodies(phone)).toEqual([]);
+    expect((await allTimers(h))[0]).toMatchObject({ outcome: "skipped: unasked texts are off" });
+  });
+
   it("holds a raised timer to the daily cap when it is handled, counting an alert sent in between", async () => {
     const h = harness(database, { queueMode: "manual", settings: { UNASKED_TEXTS_PER_DAY: "1" } });
     const { phone, scope } = await newCustomer(h);
@@ -781,7 +954,7 @@ describe("checked again when it is handled", () => {
         customerId: scope.customerId,
         kind: "message.send",
         idempotencyKey: alertTextKey(found.eventId),
-        payload: { conversationId, body: "An alert." },
+        payload: { conversationId, body: "An alert.", unasked: true },
         status: "sent",
         policyReason: "an alert a test records as sent",
         createdAt: h.clock.now(),

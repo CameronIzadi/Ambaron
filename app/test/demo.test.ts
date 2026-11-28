@@ -9,7 +9,7 @@ import {
   DEMO_NOTHING_REASON,
   DEMO_WELCOME,
 } from "../src/agent/models/demo.js";
-import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT } from "../src/alerts/wording.js";
+import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "../src/alerts/wording.js";
 import { allowanceNoticeFree, nowPlusText, upgradeText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import { MATCHES_TEXT } from "../src/searches/wording.js";
@@ -111,7 +111,11 @@ describe("the demo's journey", () => {
   });
 
   it("8: turns alerts off and on with no model run, and the check in between sends nothing", () => {
-    expect(fromAmbaron(part(8))).toEqual([ALERTS_OFF_TEXT, ALERTS_ON_TEXT]);
+    // The buyer is on Plus by now, so the confirmation says how to cancel the plan.
+    expect(fromAmbaron(part(8))).toEqual([
+      `${ALERTS_OFF_TEXT} ${CANCEL_PLUS_LINE}`,
+      ALERTS_ON_TEXT,
+    ]);
     expect(part(8)?.notes).toContain("the check skipped the buyer: nothing was sent");
     expect(part(8)?.notes).toContain("no model was asked for STOP, the check or START");
   });

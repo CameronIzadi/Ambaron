@@ -500,6 +500,7 @@ export class Runner {
               eventNote: input.eventNote,
               buyerWords: [],
               alert: input.alert,
+              maxSteps: input.maxSteps,
             }),
         });
       }
@@ -535,6 +536,8 @@ export class Runner {
       buyerText?: boolean | undefined;
       /** In an alert run, its event's checked items, for the alert tools (src/alerts/types.ts). */
       alert?: AlertFacts | undefined;
+      /** The most model turns this run may take, when it is not the runner's own limit. */
+      maxSteps?: number | undefined;
     },
   ): Promise<RunSummary> {
     const { clock } = this.deps;
@@ -651,7 +654,7 @@ export class Runner {
       usage.byModel[answering.model] = counts;
       return response;
     };
-    const maxSteps = this.deps.maxSteps ?? 6;
+    const maxSteps = input.maxSteps ?? this.deps.maxSteps ?? 6;
     const maxToolCalls = this.deps.maxToolCalls ?? 12;
     let steps = 0;
     let finalText: string | undefined;
@@ -749,8 +752,9 @@ export class Runner {
 
     // If the model answered in plain text and never used the reply tool, send that text.
     // This send is the runner's own, outside the limit on the model's tool calls. The
-    // limits on texts still apply to it.
-    if (finalText?.trim() && !toolContext.replied) {
+    // limits on texts still apply to it. Never in an alert run: it speaks only through its
+    // two tools, and its plain text is not a reply to anything the buyer said.
+    if (input.trust !== "alert" && finalText?.trim() && !toolContext.replied) {
       toolsUsed.push("reply_to_customer");
       await executeTool(
         toolContext,

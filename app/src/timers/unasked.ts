@@ -6,10 +6,10 @@
 // fixed times of the buyer's day, so a rolling window would hold a search back because of its
 // own alert of the day before, sent a minute later on the clock than today's check.
 
-import { and, eq, gte, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
-import { actions, events, timers } from "../db/schema.js";
+import { actions } from "../db/schema.js";
 import { dayStartOnClock } from "../searches/schedule.js";
 
 /** The states of a text that count: on its way, gone, or that may have gone. */
@@ -26,58 +26,31 @@ export function alertTextKey(eventId: string): string {
 }
 
 /**
- * The buyer's unasked texts on the current calendar day of their own clock: texts recorded for
- * a timer or for an alert that went out, may have, or are on their way. A text that failed or
- * was cancelled, a timer that said nothing and an alert run that sent nothing are not counted.
- * Each query names the customer, so it gives the same answer as the owner role and in the
- * buyer's scope. Read it under the buyer's lock, so two texts decided together cannot both
- * find room for one more.
+ * The buyer's unasked texts on the current calendar day of their own clock: their texts tagged
+ * `unasked` (a timer's or an alert's) that went out, may have, or are on their way. A text is
+ * placed on the day it was sent, or, while it has not been, on the day it was recorded, so a
+ * text recorded before midnight and sent after it counts on the day it reached the buyer. A
+ * text that failed or was ended unsent, a timer that said nothing and an alert run that sent
+ * nothing are not counted. The query names the customer, so it gives the same answer as the
+ * owner role and in the buyer's scope. Read it under the buyer's lock, so two texts decided
+ * together cannot both find room for one more.
  */
 export async function unaskedTextsToday(
   tx: Tx,
   input: { customerId: string; timezone: string; now: Date },
 ): Promise<number> {
   const since = dayStartOnClock(input.now, input.timezone);
-  // The timers and events whose text could have been written today. One that was settled
-  // before the day began wrote nothing today.
-  const raised = await tx
-    .select({ id: timers.id })
-    .from(timers)
-    .where(
-      and(
-        eq(timers.customerId, input.customerId),
-        isNotNull(timers.raisedAt),
-        or(isNull(timers.handledAt), gte(timers.handledAt, since)),
-      ),
-    );
-  const found = await tx
-    .select({ id: events.id })
-    .from(events)
-    .where(
-      and(
-        eq(events.customerId, input.customerId),
-        eq(events.type, "search.found"),
-        or(isNull(events.processedAt), gte(events.processedAt, since)),
-      ),
-    );
-  const keys = [
-    ...raised.map((row) => timerTextKey(row.id)),
-    ...found.map((row) => alertTextKey(row.id)),
-  ];
-  if (keys.length === 0) {
-    return 0;
-  }
-  const texts = await tx
-    .select({ id: actions.id })
+  const [row] = await tx
+    .select({ count: sql<number>`count(*)::int` })
     .from(actions)
     .where(
       and(
         eq(actions.customerId, input.customerId),
         eq(actions.kind, "message.send"),
-        inArray(actions.idempotencyKey, keys),
-        gte(actions.createdAt, since),
         inArray(actions.status, [...COUNTED]),
+        sql`(${actions.payload}->>'unasked') = 'true'`,
+        gte(sql`coalesce(${actions.sentAt}, ${actions.createdAt})`, since),
       ),
     );
-  return texts.length;
+  return row?.count ?? 0;
 }

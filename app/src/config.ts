@@ -208,7 +208,10 @@ const Env = z.object({
    */
   QUIET_HOURS_START: z.coerce.number().int().min(0).max(23).default(21),
   QUIET_HOURS_END: z.coerce.number().int().min(0).max(23).default(8),
-  /** The most texts a timer may start for one customer in any 24 hours. */
+  /**
+   * The most unasked texts, timers' and alerts' together, for one customer on their calendar
+   * day, midnight to midnight on their own clock. See docs/timers.md.
+   */
   UNASKED_TEXTS_PER_DAY: z.coerce.number().int().min(1).max(20).default(3),
   /** Set to "inngest" to hand events to Inngest. Otherwise they run in this process. */
   QUEUE: z.enum(["inline", "inngest"]).default("inline"),
