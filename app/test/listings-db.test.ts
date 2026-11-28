@@ -13,6 +13,7 @@ import { cleanListing, ListingDesk } from "../src/listings/desk.js";
 import {
   CONSIDERED_LIFE_MS,
   loadListings,
+  markListingsGone,
   markListingsPassed,
   markListingsShown,
   nextListNumber,
@@ -200,6 +201,35 @@ describe("stored cars", () => {
       shownPrice: 25250,
     });
     expect((await reread(a, two?.id ?? ""))?.status).toBe("passed");
+  });
+
+  it("leaves a car told as gone as it is when a text that also showed it is recorded as sent", async () => {
+    // A text can name a car that another text, sent while this one was with the provider,
+    // told the buyer is gone. Recording this one as sent must not fail on it, nor bring the
+    // car back as shown (drizzle/0005_listing_rules.sql).
+    const { a, searchA } = await twoBuyers();
+    const [gone, other] = await a.run((tx) =>
+      storeListings(tx, a.customerId, searchA, [clean(), clean()], NOW),
+    );
+    await a.run((tx) => markListingsShown(tx, [{ id: gone?.id ?? "", price: 25250, seq: 1 }], NOW));
+    await a.run((tx) => markListingsGone(tx, [gone?.id ?? ""]));
+    await a.run((tx) =>
+      markListingsShown(
+        tx,
+        [
+          { id: gone?.id ?? "", price: 24000, seq: 5 },
+          { id: other?.id ?? "", price: 25000, seq: 6 },
+        ],
+        at(1),
+      ),
+    );
+    expect(await reread(a, gone?.id ?? "")).toMatchObject({
+      status: "gone",
+      shownSeq: 1,
+      shownPrice: 25250,
+      shownAt: NOW,
+    });
+    expect(await reread(a, other?.id ?? "")).toMatchObject({ status: "shown", shownSeq: 6 });
   });
 
   it("carries list numbers on for two days, for this buyer only", async () => {

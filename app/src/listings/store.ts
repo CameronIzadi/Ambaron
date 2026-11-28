@@ -5,7 +5,7 @@
 // scheduled check writes besides (a car's refreshed facts, when it was last seen, when it ends
 // and the figure against similar cars) needs the owner role, which the check runs as.
 
-import { and, desc, eq, gt, inArray, isNotNull, lt, max, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, lt, max, ne, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { type ListingStatus, listings } from "../db/schema.js";
 import type { CleanListing } from "./types.js";
@@ -214,7 +214,9 @@ export async function nextListNumber(tx: Tx, now: Date): Promise<number> {
 /**
  * Called in the step that records a text as sent: only now has the buyer seen these cars,
  * at these prices and with these numbers. A car shown again takes the newer price and number,
- * because that is what the buyer last read. Run role or owner.
+ * because that is what the buyer last read. A car the buyer has since been told is gone stays
+ * gone: another text, sent while this one was with the provider, said so last. Run role or
+ * owner.
  */
 export async function markListingsShown(
   tx: Tx,
@@ -225,7 +227,7 @@ export async function markListingsShown(
     await tx
       .update(listings)
       .set({ status: "shown", shownAt: now, shownSeq: car.seq, shownPrice: car.price })
-      .where(eq(listings.id, car.id));
+      .where(and(eq(listings.id, car.id), ne(listings.status, "gone")));
   }
 }
 
