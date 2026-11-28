@@ -15,12 +15,13 @@ import { Alerts } from "../src/alerts/runner.js";
 import { ALERTS_OFF_TEXT } from "../src/alerts/wording.js";
 import { allowanceGate, WholeMessageCommands } from "../src/billing/allowance.js";
 import { Billing } from "../src/billing/service.js";
-import { nowPlusText } from "../src/billing/wording.js";
+import { allowanceNoticeFree, nowPlusText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { customers, events, messages, runs } from "../src/db/schema.js";
+import { customerIdentities, customers, events, messages, runs } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { secretPlaceholder } from "../src/secrets/vault.js";
 import {
   freshDatabase,
   type Harness,
@@ -499,5 +500,60 @@ describe("the gates before a buyer's text starts a model run", () => {
     const stopped = newPhone();
     await welcomed.text(stopped, "stop");
     expect(welcomed.messaging.bodies(stopped)).toEqual([ALERTS_OFF_TEXT]);
+  });
+
+  it("asks the welcome gate before the allowance gate: a first text at the allowance gets the welcome, then the notice with its link", async () => {
+    const h = harness(database, { script: replyOnce("hi"), welcome: true });
+    const phone = newPhone();
+    const allowed = h.ambaron.config.TEXTS_PER_MONTH_FREE;
+    // A buyer with one text short of the month's allowance on record, and no message stored:
+    // their first text is the one that reaches it. Written as the owner, as the eval does.
+    await systemRun(h.ambaron.db, async (tx) => {
+      const [customer] = await tx.insert(customers).values({}).returning({ id: customers.id });
+      if (!customer) {
+        throw new Error("no customer was made");
+      }
+      await tx
+        .insert(customerIdentities)
+        .values({ customerId: customer.id, kind: "phone", value: phone, verifiedAt: new Date() });
+      for (let at = 0; at < allowed - 1; at += 1) {
+        const when = new Date(h.clock.now().getTime() - (at + 1) * 60_000);
+        const [earlier] = await tx
+          .insert(events)
+          .values({
+            customerId: customer.id,
+            type: "message.received",
+            source: "seams-earlier",
+            dedupeKey: `seams-earlier:${phone}:${at}`,
+            trust: "customer",
+            payload: {},
+            status: "done",
+            attempts: 1,
+            receivedAt: when,
+            processedAt: when,
+          })
+          .returning({ id: events.id });
+        await tx.insert(runs).values({
+          customerId: customer.id,
+          eventId: earlier?.id ?? "",
+          model: "earlier",
+          trust: "customer",
+          outcome: "an earlier text",
+          startedAt: when,
+          finishedAt: when,
+        });
+      }
+    });
+    await h.text(phone, "hello");
+    const [welcome, notice, reply] = h.messaging.bodies(phone);
+    expect(welcome).toBe(WELCOME_TEXT);
+    // Asked after the welcome, the allowance finds a text of ours in the thread, so its notice
+    // can carry the Plus link. Asked before it, it would find none and send no notice.
+    const [opening = ""] = allowanceNoticeFree(h.ambaron.config).split(
+      secretPlaceholder("plan_link"),
+    );
+    expect(notice?.startsWith(opening)).toBe(true);
+    expect(notice).toContain(h.ambaron.fakePayments?.host ?? "no stand-in payments");
+    expect(reply).toBe("hi");
   });
 });
