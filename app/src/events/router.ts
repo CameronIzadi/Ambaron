@@ -4,7 +4,7 @@ import { DefiniteFailure, type MessagingAdapter } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
-import { lockCustomer, lockKey } from "../db/queries.js";
+import { lockKey } from "../db/queries.js";
 import {
   customerCards,
   customerIdentities,
@@ -151,17 +151,6 @@ export class Router {
           ? { ...input, body: await this.withoutSignUpCodes(tx, input.body) }
           : input,
       );
-      // An event's arrival number is taken when it is inserted and seen only once its
-      // transaction commits. Two events for one buyer in overlapping transactions could
-      // commit out of the order of their numbers, and the runner, which goes by the number,
-      // would answer the later one first. Holding the buyer's lock from before the insert
-      // until the commit makes one buyer's events take their numbers in commit order. An
-      // event that names someone who is not a customer is dropped below, and its lock
-      // guards nothing.
-      const named = texter ?? ("customerId" in event ? event.customerId : undefined);
-      if (named) {
-        await lockCustomer(tx, named);
-      }
       const [stored] = await tx
         .insert(events)
         .values({

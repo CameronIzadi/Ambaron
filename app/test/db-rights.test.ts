@@ -17,6 +17,8 @@ import {
   tasks,
 } from "../src/db/schema.js";
 import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
+import { storeListings } from "../src/listings/store.js";
+import type { CleanListing } from "../src/listings/types.js";
 import { freshDatabase, refusal } from "./helpers.js";
 
 let database: Database;
@@ -278,19 +280,30 @@ describe("the migrations, where the run role is already there with too many righ
   // Row security is all that keeps one buyer's rows from another's. A role that skips it,
   // or can make roles, databases or replication connections, is refused by name and in
   // fixed words, not trusted because it is called ambaron_app.
+  const TOO_MANY =
+    "the role ambaron_app already exists with rights a run must not have: it must not be a superuser or have LOGIN, BYPASSRLS, CREATEROLE, CREATEDB or REPLICATION";
   for (const right of ["bypassrls", "superuser", "createrole", "createdb", "replication"]) {
     it(`stops when the role has ${right.toUpperCase()}`, async () => {
       const local = createDatabase();
       try {
         await local.db.execute(sql.raw(`create role ambaron_app nologin ${right}`));
-        expect(await refusal(local.migrate())).toContain(
-          "the role ambaron_app already exists with rights a run must not have: it must not be a superuser or have BYPASSRLS, CREATEROLE, CREATEDB or REPLICATION",
-        );
+        expect(await refusal(local.migrate())).toContain(TOO_MANY);
       } finally {
         await local.close();
       }
     });
   }
+
+  // A run role that can log in could be reached with no customer chosen by our code.
+  it("stops when the role can LOGIN", async () => {
+    const local = createDatabase();
+    try {
+      await local.db.execute(sql.raw("create role ambaron_app login"));
+      expect(await refusal(local.migrate())).toContain(TOO_MANY);
+    } finally {
+      await local.close();
+    }
+  });
 });
 
 describe("the tables that were taken out", () => {
@@ -529,6 +542,77 @@ describe("the run role's rights on what listings, searches and plans need", () =
     expect(kept).toMatchObject({ status: "shown", price: 25_480, shownSeq: 1 });
   });
 
+  it("lets a run store a car only as one not yet shown and with no figure against similar cars", async () => {
+    const scope = await newScope();
+    const searchId = await addSearch(scope);
+    const car = (values: Partial<typeof listings.$inferInsert>) => ({
+      customerId: scope.customerId,
+      searchId,
+      provider: "stand-in",
+      providerRef: unique("ref"),
+      vin: unique("VIN"),
+      year: 2022,
+      make: "Honda",
+      model: "CR-V",
+      price: 25_480,
+      expiresAt: new Date(Date.now() + 86_400_000),
+      ...values,
+    });
+    for (const planted of [
+      { shownPrice: 19_999 },
+      { similarMedian: 40_000 },
+      { similarCount: 12 },
+      { shownAt: new Date() },
+      { shownSeq: 1 },
+    ]) {
+      expect(
+        await refusal(scope.run((tx) => tx.insert(listings).values(car(planted)))),
+        Object.keys(planted)[0],
+      ).toContain("a run stores a car before it is shown, and with no figure against similar cars");
+    }
+    // The insert the search's first results are stored with still works.
+    const found: CleanListing = {
+      provider: "stand-in",
+      ref: unique("ref"),
+      vin: unique("VIN"),
+      year: 2021,
+      make: "Toyota",
+      model: "RAV4",
+      trim: "XLE",
+      bodyType: "SUV",
+      drivetrain: "AWD",
+      fuelType: "Gasoline",
+      exteriorColor: "Blue",
+      baseExteriorColor: "Blue",
+      miles: 31_000,
+      price: 27_100,
+      priceWithFees: 28_000,
+      daysOnMarket: 12,
+      listedAt: new Date(),
+      inventoryType: "used",
+      titleStatus: "clean",
+      previousUse: "personal",
+      inventoryStatus: "available",
+      pageUrl: "https://dealer.example/rav4",
+      photoUrl: "https://dealer.example/rav4.jpg",
+      photoCount: 8,
+      dealerRef: "d1",
+      dealerName: "A dealer",
+      dealerCity: "Miami",
+      dealerState: "FL",
+      distanceMiles: 4.5,
+    };
+    const stored = await scope.run((tx) =>
+      storeListings(tx, scope.customerId, searchId, [found], new Date()),
+    );
+    expect(stored.map((row) => row.vin)).toEqual([found.vin]);
+    expect(stored[0]).toMatchObject({ status: "considered", shownAt: null, similarMedian: null });
+    // The owner role, which the scheduled check runs as, is not held to this.
+    await systemRun(database.db, (tx) =>
+      tx.insert(listings).values(car({ shownPrice: 25_480, similarMedian: 26_000 })),
+    );
+  });
+
   it("gives a run no way at all to read or write the call log or the billing ids", async () => {
     const scope = await newScope();
     await systemRun(database.db, async (tx) => {
@@ -610,6 +694,21 @@ describe("the run role's rights on what listings, searches and plans need", () =
   });
 });
 
+describe("a provider call logged against a search", () => {
+  it("names the search's buyer, and a call no buyer caused names no search", async () => {
+    const scope = await newScope();
+    const searchId = await addSearch(scope);
+    const log = (values: Partial<typeof listingCalls.$inferInsert>) =>
+      systemRun(database.db, (tx) => tx.insert(listingCalls).values({ kind: "search", ...values }));
+    expect(await refusal(log({ customerId: null, searchId }))).toContain(
+      "listing_calls_search_has_customer_check",
+    );
+    await log({ customerId: scope.customerId, searchId });
+    await log({ customerId: scope.customerId, searchId: null });
+    await log({ customerId: null, searchId: null });
+  });
+});
+
 describe("the trust level of an alert run", () => {
   it("is one an event may carry, and is not a source of a task or an observation", async () => {
     const scope = await newScope();
@@ -627,9 +726,12 @@ describe("the trust level of an alert run", () => {
         .returning({ trust: events.trust }),
     );
     expect(event?.trust).toBe("alert");
+    // The types say what the CHECKs say, so the compiler refuses "alert" as a source too: each
+    // directive below fails the typecheck if the type ever takes it again.
     expect(
       await refusal(
         scope.run((tx) =>
+          // @ts-expect-error "alert" is not a source of a task.
           tx.insert(tasks).values({ customerId: scope.customerId, title: "x", source: "alert" }),
         ),
       ),
@@ -639,6 +741,7 @@ describe("the trust level of an alert run", () => {
         scope.run((tx) =>
           tx
             .insert(observations)
+            // @ts-expect-error "alert" is not a source of an observation.
             .values({ customerId: scope.customerId, content: "x", source: "alert" }),
         ),
       ),

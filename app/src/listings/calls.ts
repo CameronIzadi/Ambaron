@@ -2,9 +2,9 @@
 // rule 8). The desk writes a row here after every call and reads the day's total before the
 // next one, so that spending is capped in code.
 //
-// This is the one file in src/listings/ that uses the owner role. listing_calls has no grant
-// for the run role at all: a model has no use for what calls cost, and the cap must hold
-// whichever buyer's run, or the scheduled check, made the call.
+// This and the housekeeping sweep (sweep.ts) are the files in src/listings/ that use the owner
+// role. listing_calls has no grant for the run role at all: a model has no use for what calls
+// cost, and the cap must hold whichever buyer's run, or the scheduled check, made the call.
 
 import { gte, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";

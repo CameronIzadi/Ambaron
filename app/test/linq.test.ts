@@ -496,8 +496,8 @@ describe("the Linq adapter", () => {
       { type: "media" as const, url: "https://dealer-a.test/cr-v.jpg" },
       { type: "text" as const, value: "2022 Honda CR-V EX\n$25,480 \u00b7 31,204 miles" },
       { type: "media" as const, url: "https://dealer-b.test/rav4.jpg" },
-      { type: "text" as const, value: "2023 Toyota RAV4 XLE" },
-      { type: "text" as const, value: "Two that fit what you asked for." },
+      // One text part: Linq refuses two in a row.
+      { type: "text" as const, value: "2023 Toyota RAV4 XLE\n\nTwo that fit what you asked for." },
     ];
     const sent = await adapter(fn).send(
       {
@@ -592,6 +592,61 @@ describe("the Linq adapter", () => {
       "k",
     );
     expect(calls).toHaveLength(1);
+  });
+
+  it("refuses, in fixed words and before any request, parts Linq would refuse", async () => {
+    const { fn, calls } = fakeFetch(() => acceptedResponse());
+    const linq = adapter(fn);
+    const photo = (url: string) => ({ type: "media" as const, url });
+    const words = (value: string) => ({ type: "text" as const, value });
+    const car = photo("https://dealer.test/a.jpg");
+    const cases: [OutboundPart[], string][] = [
+      [[words("A car"), words("and another")], "not sent to Linq: two text parts in a row"],
+      [
+        [car, words("A car"), words("and another"), car],
+        "not sent to Linq: two text parts in a row",
+      ],
+      [
+        Array.from({ length: 101 }, (_, i) => words(`${i}`)),
+        "not sent to Linq: more than 100 parts",
+      ],
+      [[car, words(" \n\t ")], "not sent to Linq: a text part is empty or only white space"],
+      [[car, words("\u00a0")], "not sent to Linq: a text part is empty or only white space"],
+      [
+        [car, words("A car"), car, words("")],
+        "not sent to Linq: a text part is empty or only white space",
+      ],
+      [
+        [photo("https://"), words("A car")],
+        "not sent to Linq: an attachment's address is not an https address with a host",
+      ],
+      [
+        [photo("https://:443/a.jpg"), words("A car")],
+        "not sent to Linq: an attachment's address is not an https address with a host",
+      ],
+      [
+        [photo("https://exa mple.test/a.jpg"), words("A car")],
+        "not sent to Linq: an attachment's address is not an https address with a host",
+      ],
+      [
+        [photo("https://[::1/a.jpg"), words("A car")],
+        "not sent to Linq: an attachment's address is not an https address with a host",
+      ],
+    ];
+    for (const [parts, said] of cases) {
+      const result = await outcome(linq.send({ ...hello, parts }, "k"));
+      expect(result.definite, said).toBe(true);
+      expect(result.message, JSON.stringify(parts).slice(0, 80)).toContain(said);
+    }
+    expect(calls).toHaveLength(0);
+
+    // Text and pictures in turn, starting with either, still go.
+    await linq.send({ ...hello, parts: [car, words("A car"), car, words("Another")] }, "k1");
+    await linq.send(
+      { ...hello, parts: [words("Two cars"), car, car, words("That is all.")] },
+      "k2",
+    );
+    expect(calls).toHaveLength(2);
   });
 
   it("is recorded part by part by the texting stand-in", async () => {

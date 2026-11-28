@@ -1153,3 +1153,50 @@ describe("the public address and the website's settings", () => {
     );
   });
 });
+
+describe("production is said, never assumed", () => {
+  const production = {
+    AMBARON_ENV: "production",
+    DATABASE_URL: "postgres://unused",
+    AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
+    OPENAI_API_KEY: "unused",
+    PUBLIC_BASE_URL: "https://ambaron.example",
+  };
+
+  it("refuses NODE_ENV=production unless AMBARON_ENV is production too, in fixed words", () => {
+    // Unset would mean development, and development registers the pages that read across customers.
+    for (const ambaronEnv of [undefined, "development", "test"]) {
+      const settings: Record<string, string> = { NODE_ENV: "production" };
+      if (ambaronEnv) {
+        settings.AMBARON_ENV = ambaronEnv;
+      }
+      expect(() => loadConfig(env(settings)), String(ambaronEnv)).toThrow(
+        new SettingsError("NODE_ENV is production, so AMBARON_ENV must be set to production"),
+      );
+    }
+    expect(loadConfig(env({ ...production, NODE_ENV: "production" })).AMBARON_ENV).toBe(
+      "production",
+    );
+  });
+
+  it("still takes an unset AMBARON_ENV as development when NODE_ENV is not production", () => {
+    for (const nodeEnv of [undefined, "development", "test"]) {
+      const settings: Record<string, string> = nodeEnv ? { NODE_ENV: nodeEnv } : {};
+      expect(loadConfig(env(settings)).AMBARON_ENV, String(nodeEnv)).toBe("development");
+    }
+  });
+
+  it("refuses a plain http model endpoint in production, and takes one outside it", () => {
+    for (const address of ["http://api.openai.com/v1", "HTTP://localhost:8080/v1"]) {
+      expect(() => loadConfig(env({ ...production, OPENAI_BASE_URL: address })), address).toThrow(
+        new SettingsError("production needs OPENAI_BASE_URL to be an https address"),
+      );
+      expect(loadConfig(env({ OPENAI_BASE_URL: address })).OPENAI_BASE_URL).toBe(address);
+    }
+    expect(loadConfig(env(production)).OPENAI_BASE_URL).toBe("https://api.openai.com/v1");
+    expect(
+      loadConfig(env({ ...production, OPENAI_BASE_URL: "https://openai.example/v1" }))
+        .OPENAI_BASE_URL,
+    ).toBe("https://openai.example/v1");
+  });
+});

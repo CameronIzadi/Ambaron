@@ -25,19 +25,20 @@
 -- A role that is there already is not trusted by its name. Row security is all that keeps
 -- one buyer's rows from another's, and a superuser or a role with BYPASSRLS skips it, so
 -- such a role, or one that can make roles, databases or replication connections, stops the
--- migration. And the membership is proved by entering the role, because a membership that
+-- migration. So does one that can log in: it is entered only with SET ROLE, and a login
+-- would let a connection hold its rights with no customer chosen by our code. And the membership is proved by entering the role, because a membership that
 -- cannot SET the role would pass the check below and then fail every run.
 DO $$
 DECLARE
   existing record;
 BEGIN
-  SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication
+  SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication, rolcanlogin
     INTO existing FROM pg_roles WHERE rolname = 'ambaron_app';
   IF NOT FOUND THEN
     CREATE ROLE ambaron_app NOLOGIN;
   ELSIF existing.rolsuper OR existing.rolbypassrls OR existing.rolcreaterole
-     OR existing.rolcreatedb OR existing.rolreplication THEN
-    RAISE EXCEPTION 'the role ambaron_app already exists with rights a run must not have: it must not be a superuser or have BYPASSRLS, CREATEROLE, CREATEDB or REPLICATION';
+     OR existing.rolcreatedb OR existing.rolreplication OR existing.rolcanlogin THEN
+    RAISE EXCEPTION 'the role ambaron_app already exists with rights a run must not have: it must not be a superuser or have LOGIN, BYPASSRLS, CREATEROLE, CREATEDB or REPLICATION';
   END IF;
   -- The owner enters the run role with SET ROLE, so it must be a member. Asked of
   -- pg_auth_members and not pg_has_role, which says yes to a superuser that is not one.
@@ -170,6 +171,33 @@ ALTER TABLE listings ADD CONSTRAINT listings_page_url_check
 --> statement-breakpoint
 ALTER TABLE listings ADD CONSTRAINT listings_photo_url_check
   CHECK (photo_url IS NULL OR (photo_url ~ '^https://[^[:space:]]+$' AND char_length(photo_url) <= 500));
+--> statement-breakpoint
+-- A run stores a car as the provider described it, never as one the buyer was already shown
+-- or with a figure against similar cars: those are written later, by the step that records
+-- the text as sent and by the check. A grant on a column list cannot say this, because
+-- Drizzle names every column in an INSERT, with DEFAULT for those not given, and a column
+-- named with DEFAULT needs the grant too. So this trigger does, for the run role only.
+CREATE FUNCTION listings_stored_unshown() RETURNS trigger
+  LANGUAGE plpgsql
+  AS $$
+BEGIN
+  IF current_user = 'ambaron_app' AND (NEW.shown_at IS NOT NULL OR NEW.shown_seq IS NOT NULL
+     OR NEW.shown_price IS NOT NULL OR NEW.similar_median IS NOT NULL
+     OR NEW.similar_count IS NOT NULL) THEN
+    RAISE EXCEPTION 'a run stores a car before it is shown, and with no figure against similar cars';
+  END IF;
+  RETURN NEW;
+END
+$$;
+--> statement-breakpoint
+CREATE TRIGGER listings_stored_unshown BEFORE INSERT ON listings
+  FOR EACH ROW EXECUTE FUNCTION listings_stored_unshown();
+--> statement-breakpoint
+-- A call made for a search was made for that search's buyer. Without the buyer, the pairing
+-- of the search with its customer below would not be checked at all, since a foreign key
+-- with a null in it holds.
+ALTER TABLE listing_calls ADD CONSTRAINT listing_calls_search_has_customer_check
+  CHECK (search_id IS NULL OR customer_id IS NOT NULL);
 --> statement-breakpoint
 -- Linked rows must belong to the same customer. The plain foreign keys in 0000_tables.sql
 -- would accept another customer's row id, because a foreign-key check does not go through

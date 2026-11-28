@@ -36,6 +36,16 @@ export interface GateInput {
  */
 export type GateAnswer = "go_on" | "handled";
 
+/**
+ * A gate is asked again when an event is retried, after a crash or a failed try, and its
+ * first answer may already have changed rows. So it must give the same answer for the same
+ * event: it works that answer out from the message and from stored rows that its own action
+ * does not flip. A gate that reads a row it then changes would answer "handled" the first
+ * time and "go_on" on the retry, and the model would be asked about a text already settled.
+ *
+ * "handled" with no text recorded is allowed, and means deliberate silence: the buyer is
+ * owed nothing, and the never-silent line is not sent either.
+ */
 export interface MessageGate {
   /** A short name, for the run's record and for tests. */
   readonly name: string;

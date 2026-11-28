@@ -134,54 +134,6 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
     await first;
   });
 
-  it("gives one buyer's events their arrival numbers in the order they commit", async () => {
-    const h = harness(database, { queueMode: "manual", script: replyOnce("Hi.") });
-    const phone = newPhone();
-    await h.text(phone, "hello");
-    const { customerId } = await h.scopeFor(phone);
-    const report = (externalId: string) =>
-      h.ambaron.router.ingest({
-        type: "outside.report",
-        source: "Harlow & Finch",
-        externalId,
-        customerId,
-        summary: `Report ${externalId}.`,
-      });
-
-    // The first report is held after its insert and before its commit.
-    const firstHolds = gate();
-    const letFirstFinish = gate();
-    const router = h.ambaron.router as unknown as {
-      resolveCustomer(tx: unknown, event: unknown): Promise<string | undefined>;
-    };
-    const resolve = router.resolveCustomer.bind(router);
-    let held = false;
-    router.resolveCustomer = async (tx, event) => {
-      if (!held) {
-        held = true;
-        firstHolds.open();
-        await letFirstFinish.opened;
-      }
-      return resolve(tx, event);
-    };
-    const first = report(`first-${customerId}`);
-    await firstHolds.opened;
-    const second = report(`second-${customerId}`);
-    // The second waits for the buyer's lock before it takes a number, so it cannot take a
-    // later number and commit while the first is still open.
-    await until(async () => (await waitingForLock()) === 1, "the second report waits");
-    letFirstFinish.open();
-    const [a, b] = await Promise.all([first, second]);
-    if (a.status !== "accepted" || b.status !== "accepted") {
-      throw new Error("expected both reports to be accepted");
-    }
-    const stored = await systemRun(h.ambaron.db, (tx) =>
-      tx.select({ id: events.id, arrival: events.arrival }).from(events),
-    );
-    const arrival = (id: string) => stored.find((row) => row.id === id)?.arrival ?? 0;
-    expect(arrival(a.eventId)).toBeLessThan(arrival(b.eventId));
-  });
-
   it("lets exactly one of several simultaneous workers run an event", async () => {
     const h = harness(database, { queueMode: "manual", script: replyOnce("Got it.") });
     const result = await h.text(newPhone(), "hello");

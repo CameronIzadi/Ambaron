@@ -56,7 +56,19 @@ const MAX_KEY_LENGTH = 255;
 const MAX_BODY_LENGTH = 10_000;
 /** Linq's limit on attachments by address in a message we send. Nothing limits what comes in. */
 const MAX_MEDIA = 40;
+/** Linq's limit on the parts of one message we send. */
+const MAX_PARTS = 100;
 const MAX_SIGNATURES = 10;
+
+/** Whether an address is one Linq could fetch: https, as the parser reads it, with a host. */
+function isHttpsWithHost(url: string): boolean {
+  // URL.canParse and not URL.parse, which Node 20 does not have.
+  if (!URL.canParse(url)) {
+    return false;
+  }
+  const parsed = new URL(url);
+  return parsed.protocol === "https:" && parsed.hostname.length > 0;
+}
 /** Linq documents its message ids as UUIDs. Nothing else is stored as one. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -165,6 +177,25 @@ export class LinqMessaging implements MessagingAdapter {
     }
     if (parts.some((part) => part.type !== "text" && part.type !== "media")) {
       throw new DefiniteFailure("not sent to Linq: a part is neither words nor a picture");
+    }
+    // Linq refuses these with 1004 or 1005, which are taken as definite only when Linq says
+    // so. Found here, nothing goes out and the refusal is in our words. Only for given parts:
+    // a text without them is one text part and its pictures, as it always was.
+    if (message.parts) {
+      if (parts.length > MAX_PARTS) {
+        throw new DefiniteFailure("not sent to Linq: more than 100 parts");
+      }
+      if (parts.some((part, at) => part.type === "text" && parts[at - 1]?.type === "text")) {
+        throw new DefiniteFailure("not sent to Linq: two text parts in a row");
+      }
+      if (texts.some((value) => value.trim().length === 0)) {
+        throw new DefiniteFailure("not sent to Linq: a text part is empty or only white space");
+      }
+      if (media.some((url) => !isHttpsWithHost(url))) {
+        throw new DefiniteFailure(
+          "not sent to Linq: an attachment's address is not an https address with a host",
+        );
+      }
     }
     if (texts.length === 0 || texts.some((value) => value.length === 0)) {
       throw new DefiniteFailure("not sent to Linq: the message has no text");

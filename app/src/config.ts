@@ -430,6 +430,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       throw new SettingsError(`${retired}: this setting was renamed. Use ${replacement}`);
     }
   }
+  // Hosts set NODE_ENV=production as a matter of course, and an unset AMBARON_ENV means
+  // development, which registers the pages that read across customers. So a production
+  // host must say production in our own setting too, or nothing starts.
+  if (env.NODE_ENV === "production" && env.AMBARON_ENV !== "production") {
+    throw new SettingsError("NODE_ENV is production, so AMBARON_ENV must be set to production");
+  }
   const parsed = Env.safeParse(env);
   if (!parsed.success) {
     // Only the names. The parser's own error can repeat what it was given, and a setting's
@@ -521,6 +527,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (!/^https:\/\//i.test(config.PUBLIC_BASE_URL)) {
       // A sign-in link and a session cookie must not travel in the clear.
       throw new SettingsError("production needs PUBLIC_BASE_URL to be an https address");
+    }
+    if (!/^https:\/\//i.test(config.OPENAI_BASE_URL)) {
+      // The key and every buyer's conversation travel to this address.
+      throw new SettingsError("production needs OPENAI_BASE_URL to be an https address");
     }
     if (config.QUEUE === "inngest") {
       // Without the event key no event can be sent, and without the signing key the SDK

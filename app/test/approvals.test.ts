@@ -5,6 +5,7 @@ import { call } from "../src/agent/models/scripted.js";
 import { keyMaker } from "../src/agent/tools.js";
 import { sha256Hex } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
+import { lockCustomer } from "../src/db/queries.js";
 import { actions, approvals, events } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import {
@@ -287,22 +288,28 @@ describe("approval links", () => {
   it("does not approve when a tap that began before expiry waits past it for the buyer's lock", async () => {
     const { h, token, payment } = await askToPay();
     h.clock.advanceMinutes(29);
-    // The tap finds its link, and then another transaction holds the database until the
-    // link has expired. The tap must judge expiry by the clock once it holds the lock.
+    // The tap finds its link, and then another transaction holds the buyer's lock, the one
+    // the tap takes, until the link has expired. The tap must judge expiry by the clock once
+    // it holds the lock. The blocker takes that lock and not merely the database, so that
+    // the test means the same on a real Postgres server, where a plain query would block
+    // nothing, as on PGlite, where every transaction waits for the one before.
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     let blocker: Promise<unknown> | undefined;
     const approvalsWithFind = h.ambaron.approvals as unknown as {
-      find(token: string): Promise<unknown>;
+      find(token: string): Promise<{ customerId: string } | undefined>;
     };
     const find = approvalsWithFind.find.bind(approvalsWithFind);
     approvalsWithFind.find = async (asked: string) => {
       const found = await find(asked);
+      if (!found) {
+        throw new Error("the tap did not find its link");
+      }
       await new Promise<void>((held) => {
         blocker = systemRun(h.ambaron.db, async (tx) => {
-          await tx.select({ id: approvals.id }).from(approvals).limit(1);
+          await lockCustomer(tx, found.customerId);
           held();
           await gate;
         });

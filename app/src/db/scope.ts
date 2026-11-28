@@ -70,8 +70,11 @@ export function customerScope(db: Db, customerId: string, claim?: Claim): Scope 
  * Access across customers, as the table owner. Row security does not apply here.
  *
  * Use it only where the customer is not known yet or the job spans customers: the event
- * router, the approval-link lookup, the sweeps for unfinished work, and the runner's claim
- * of an event. Never pass it to a tool. test/architecture.test.ts holds the list of files
+ * router, the approval-link lookup, the outbox's sweeps for unfinished work, the runner's
+ * claim of an event, the housekeeping sweeps of timers (src/timers/sweep.ts) and of stored
+ * cars (src/listings/sweep.ts), the ledger of what listings calls cost
+ * (src/listings/calls.ts), the website's account service, and the development pages for
+ * reading conversations. Never pass it to a tool. test/architecture.test.ts holds the list of files
  * that may use it, and fails when another file does.
  */
 export function systemRun<T>(db: Db, fn: (tx: Tx) => Promise<T>): Promise<T> {

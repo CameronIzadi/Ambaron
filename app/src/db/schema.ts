@@ -29,6 +29,8 @@ const ts = (name: string) => timestamp(name, { withTimezone: true });
  * those two tables leave it out.
  */
 export type Trust = "customer" | "third_party" | "system" | "alert";
+/** The kinds of run that may write a task or an observation: every trust but "alert", as the CHECKs say. */
+export type Source = Exclude<Trust, "alert">;
 export type Plan = "free" | "plus";
 export type Channel = "imessage" | "sms";
 export type ActionKind = "message.send" | "payment.make" | "signin.link" | "contact.share";
@@ -260,7 +262,7 @@ export const observations = pgTable(
       .notNull()
       .references(() => customers.id),
     /** Which kind of run wrote it. Anything but "customer" is someone else's claim. */
-    source: text("source").$type<Trust>().notNull(),
+    source: text("source").$type<Source>().notNull(),
     content: text("content").notNull(),
     confirmedAt: ts("confirmed_at"),
     createdAt: createdAt(),
@@ -279,7 +281,7 @@ export const tasks = pgTable(
     title: text("title").notNull(),
     status: text("status").$type<"open" | "done" | "cancelled">().notNull().default("open"),
     /** Which kind of run wrote it. Anything but "customer" is not the buyer's request. */
-    source: text("source").$type<Trust>().notNull(),
+    source: text("source").$type<Source>().notNull(),
     dueAt: ts("due_at"),
     basis: jsonb("basis").$type<BasisRef[]>().notNull().default([]),
     createdAt: createdAt(),

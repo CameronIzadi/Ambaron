@@ -17,6 +17,7 @@ import {
   messages,
   observations,
   runs,
+  type Source,
   type Trust,
   tasks,
 } from "../db/schema.js";
@@ -123,6 +124,18 @@ function tool<Args>(def: ToolDef<Args>): ToolDef<Args> {
 // (docs/alerts.md, rule 2), so no tool of a buyer's run, a report or a timer reaches it.
 const ANY_RUN: readonly Trust[] = ["customer", "third_party", "system"];
 const BUYER_WORDS_ONLY: readonly Trust[] = ["customer"];
+
+/**
+ * The source a task or an observation is stored with. An alert run is never offered the tools
+ * that write one (ANY_RUN leaves it out), and the database's CHECKs refuse it, so reaching
+ * here from one is a fault in code and is stopped before the write.
+ */
+function sourceOf(trust: Trust): Source {
+  if (trust === "alert") {
+    throw new Error("an alert run writes no task and no observation");
+  }
+  return trust;
+}
 
 const shortText = (max: number) => z.string().trim().min(1).max(max);
 
@@ -840,7 +853,7 @@ const rememberObservation = tool({
       tx.insert(observations).values({
         customerId: ctx.scope.customerId,
         // The source is the kind of run, set by code. A note from outside stays marked as such.
-        source: ctx.trust,
+        source: sourceOf(ctx.trust),
         content: args.content,
       }),
     );
@@ -863,7 +876,7 @@ const createTask = tool({
         .values({
           customerId: ctx.scope.customerId,
           title: args.title,
-          source: ctx.trust,
+          source: sourceOf(ctx.trust),
           dueAt: args.due_at ? new Date(args.due_at) : null,
           // Every task records what it rests on, so a change underneath can cancel it.
           basis: [{ type: "event", id: ctx.eventId }],
