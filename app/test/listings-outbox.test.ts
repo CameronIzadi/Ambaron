@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { carParts } from "../src/actions/outbox.js";
 import { MessagePayload } from "../src/actions/payloads.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
+import { toolsFor } from "../src/agent/tools.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { actions, listings, messages, searches } from "../src/db/schema.js";
@@ -157,6 +158,32 @@ describe("the parts of a text that carries cars", () => {
     ]) {
       expect(MessagePayload.safeParse({ ...base, cars }).success).toBe(false);
     }
+  });
+});
+
+describe("a photo reaches the buyer only from a stored car", () => {
+  it("is offered to no run as an argument: no tool takes an address, a photo or a picture", () => {
+    for (const trust of ["customer", "third_party", "system", "alert"] as const) {
+      for (const spec of toolsFor(trust, { payOnBehalf: true })) {
+        const keys = Object.keys((spec.parameters.properties ?? {}) as object);
+        for (const key of keys) {
+          expect(key, `${spec.name}.${key}`).not.toMatch(
+            /url|photo|picture|image|media|address|link|href/i,
+          );
+        }
+      }
+    }
+  });
+
+  it("sends a reply that holds a photo's address as words only, with no picture", async () => {
+    const words = "Here it is: https://content.example-cdn.test/photos/crv-1.jpg";
+    const h = harness(database, { script: replyOnce(words) });
+    const phone = newPhone();
+    await h.text(phone, "show me the car");
+    const sent = h.messaging.sent.at(-1);
+    expect(sent?.message.body).toBe(words);
+    expect(sent?.message.media).toBeUndefined();
+    expect(sent?.message.parts).toBeUndefined();
   });
 });
 

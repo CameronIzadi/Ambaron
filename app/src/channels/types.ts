@@ -5,7 +5,7 @@
 /**
  * One picture on an outgoing text. Code builds every one of these from a stored row at
  * send time: the model never supplies an address. `url` is a public picture, such as a
- * product's: the provider fetches it.
+ * car's photo: the provider fetches it.
  */
 export type OutboundMedia = { url: string };
 

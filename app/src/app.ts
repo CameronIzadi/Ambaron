@@ -29,10 +29,7 @@ import { FakeListings } from "./listings/fake.js";
 import { ListingSweep } from "./listings/sweep.js";
 import type { ListingProvider } from "./listings/types.js";
 import { VisorListings } from "./listings/visor.js";
-import { ProductDesk } from "./products/desk.js";
-import { FakeCatalogue } from "./products/fake.js";
-import type { ProductProvider } from "./products/types.js";
-import { type CheckPass, SearchCheck } from "./searches/check.js";
+import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./searches/check.js";
 import { registerSearchCommands } from "./searches/commands.js";
 import { Vault } from "./secrets/vault.js";
 import { TimerHandlers } from "./timers/handlers.js";
@@ -46,13 +43,17 @@ export interface Overrides {
   database?: Database;
   model?: ModelClient;
   adapters?: Adapters;
-  /** The product catalogues that are wired in, in place of the one stand-in. */
-  productProviders?: readonly ProductProvider[];
   /** The listings provider, in place of the one LISTINGS names. `fakeListings` is then undefined. */
   listingProvider?: ListingProvider;
   /** Where the listings desk's line about the spending cap goes. For tests. */
   listingsLog?: (line: string) => void;
   clock?: Clock;
+  /**
+   * The time the scheduled check paces its provider requests by, in place of the real one.
+   * For the demo, whose clock the script moves: the real pace waits on a timer that does not
+   * keep a short script's process alive, so the script would end mid-check.
+   */
+  checkPace?: PaceClock;
   vault?: Vault;
   /** "manual" holds events until the test calls queue.drain(). */
   inlineQueueMode?: "immediate" | "manual";
@@ -92,8 +93,6 @@ export interface Ambaron {
   commands: WholeMessageCommands;
   /** The stand-in payment provider, when PAYMENTS is the stand-in. Never in production. */
   fakePayments: FakePayments | undefined;
-  /** The stand-in product catalogue, when no real one is wired in. Never in production. */
-  fakeCatalogue: FakeCatalogue | undefined;
   /**
    * The one caller of the listings provider (docs/listings.md). Not connected when LISTINGS
    * works out as off. The searches slice hands it to the tools and the check.
@@ -185,17 +184,6 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
         })
       : new DemoModel());
-
-  // No product catalogue is connected. Outside production a stand-in answers with made-up
-  // products, so the flow can be seen working. Production gets no stand-in: with nothing
-  // wired in, a search says that product search is not connected.
-  const fakeCatalogue =
-    overrides.productProviders || config.AMBARON_ENV === "production"
-      ? undefined
-      : new FakeCatalogue();
-  const products = new ProductDesk({
-    providers: overrides.productProviders ?? (fakeCatalogue ? [fakeCatalogue] : []),
-  });
 
   // Car listings: Visor when it is configured, the stand-in's made-up cars outside production,
   // and nothing at all in production unless Visor is. loadConfig refuses LISTINGS=stand-in in
@@ -313,7 +301,6 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     outbox,
     approvals,
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
-    products,
     listings,
     planSettings: config,
     timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
@@ -340,7 +327,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     ingest,
     idle: { askDays: config.IDLE_ASK_DAYS, pauseDays: config.IDLE_PAUSE_DAYS },
   });
-  const searchCheck = new SearchCheck({ db, clock, listings, settings: config, ingest });
+  const searchCheck = new SearchCheck({
+    db,
+    clock,
+    listings,
+    settings: config,
+    ingest,
+    ...(overrides.checkPace ? { pace: new RequestPace(overrides.checkPace) } : {}),
+  });
   const housekeeping = async () => {
     const done = {
       // First, so that a text a timer wrote down in this pass is seen by the sweeps below.
@@ -440,7 +434,6 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     billing,
     commands,
     fakePayments,
-    fakeCatalogue,
     listings,
     fakeListings,
     listingSweep,

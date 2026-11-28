@@ -18,23 +18,9 @@ export const MessagePayload = z.object({
     .object({ id: z.uuid(), actionId: z.uuid(), ttlMinutes: z.number().int().positive() })
     .optional(),
   /**
-   * The pictures this text carries, each named by a stored row: a product a search found.
-   * Never an address and never bytes. Code resolves each row at send time to the product's
-   * stored picture address. A text whose pictures cannot all be resolved is not sent.
-   */
-  pictures: z
-    .array(z.object({ product: z.uuid() }))
-    .min(1)
-    .max(10)
-    .optional(),
-  /**
-   * The products whose lines this text holds, with or without a picture. They count as
-   * shown to the buyer only once this text is recorded as sent.
-   */
-  shows: z.array(z.uuid()).max(10).optional(),
-  /**
    * The cars this text carries, each named by its stored row in the buyer's search
-   * (docs/listings.md, rule 3). Never an address, a price or a mileage. Code resolves each row
+   * (docs/listings.md, rule 3). The only way a picture goes on a text: never an address, a
+   * price or a mileage. Code resolves each row
    * when the text is sent: for each car in this order its photo, when rule 10 gave it one,
    * then its card, and after the cars the text's own words. A car marked `gone` gets the
    * one-line card of a car no longer listed and no photo, and it is marked gone once this text

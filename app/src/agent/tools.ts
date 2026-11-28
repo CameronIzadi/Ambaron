@@ -26,8 +26,6 @@ import {
 } from "../db/schema.js";
 import { ClaimLost, type Scope } from "../db/scope.js";
 import type { ListingDesk } from "../listings/desk.js";
-import type { ProductDesk } from "../products/desk.js";
-import { productTools } from "../products/tools.js";
 import { searchTools } from "../searches/tools.js";
 import { holdsCardNumber, safeErrorText } from "../secrets/redact.js";
 import { secretPlaceholder } from "../secrets/vault.js";
@@ -67,10 +65,6 @@ export interface ToolContext {
   textUnconfirmed: boolean;
   /** How many approval links this run has sent the buyer. Capped too. */
   approvalsAsked: number;
-  /** Searches for products. The only way a tool reaches a product catalogue. Left out, none is connected. */
-  products?: ProductDesk | undefined;
-  /** How many times this run has searched for products. Capped: each search costs money. */
-  productSearchesTried?: number;
   /**
    * Makes the buyer's plan links, sealed (docs/billing.md). The only way a tool reaches the
    * payment provider. Left out, none is connected.
@@ -272,8 +266,6 @@ function recordText(
   extra: {
     sealed?: Record<string, string>;
     approval?: { id: string; actionId: string; ttlMinutes: number };
-    pictures?: MessagePayload["pictures"];
-    shows?: MessagePayload["shows"];
     cars?: MessagePayload["cars"];
     readBack?: MessagePayload["readBack"];
   } = {},
@@ -936,8 +928,6 @@ const ALL_TOOLS: ToolDef<any>[] = [
   proposePayment,
   rememberObservation,
   createTask,
-  // Showing the buyer things to buy lives in src/products/. Its tools reach nobody but the buyer.
-  ...productTools(KIT),
   // A buyer's saved searches (docs/searches.md), their plan (docs/billing.md) and the two
   // tools of an alert run (docs/alerts.md). Each folder owns its own list.
   ...searchTools(KIT),

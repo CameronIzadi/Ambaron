@@ -70,7 +70,6 @@ describe("how an optional argument is declared to the model", () => {
       "change_search",
       "create_task",
       "end_search",
-      "find_products",
       "manage_plan",
       "pause_search",
       "propose_payment",
@@ -81,7 +80,6 @@ describe("how an optional argument is declared to the model", () => {
       "send_alert",
       "send_nothing",
       "show_matches",
-      "show_products",
       "update_card",
       "upgrade_to_plus",
     ]);
@@ -162,12 +160,12 @@ describe("how an optional argument is declared to the model", () => {
     expect(parameters.properties.due_at?.type).toEqual(["string", "null"]);
     // Each optional argument says when it is null, so the model is not left to guess.
     expect(parameters.properties.due_at?.description).toMatch(/null/i);
-    const search = body?.tools.find((tool) => tool.name === "find_products")?.parameters as {
+    const show = body?.tools.find((tool) => tool.name === "show_matches")?.parameters as {
       required: string[];
       properties: Record<string, { type: unknown }>;
     };
-    expect(search.required).toEqual(["what", "max_price_dollars"]);
-    expect(search.properties.max_price_dollars?.type).toEqual(["number", "null"]);
+    expect(show.required).toEqual(["search_id", "count"]);
+    expect(show.properties.count?.type).toEqual(["integer", "null"]);
   });
 });
 
@@ -310,7 +308,6 @@ describe("every tool's arguments go through that one step", () => {
       "change_search.year_max",
       "change_search.year_min",
       "create_task.due_at",
-      "find_products.max_price_dollars",
       "save_search.body_types",
       "save_search.colors",
       "save_search.drivetrains",
@@ -355,7 +352,7 @@ describe("every tool's arguments go through that one step", () => {
         checked.push(`${spec.name}.${key}`);
       }
     }
-    // The search tools each take a required id. The ids of show_products are a list,
+    // The search tools each take a required id. The ids of send_alert are a list,
     // checked under "ids inside a list" below.
     expect(checked.sort()).toEqual([
       "car_details.listing_id",
@@ -444,18 +441,6 @@ describe("the argument objects the real model sent, each now doing what was mean
     const scope = await h.scopeFor(phone);
     const [task] = await scope.run((tx) => tx.select().from(tasks));
     expect(task).toMatchObject({ title: "Buy shampoo", dueAt: null });
-  });
-
-  it("refuses show_products with an all-zeros id and texts nothing", async () => {
-    const h = harness(database, {
-      script: byBuyerText({
-        "show me the first one": inTurn(() => call("show_products", { product_ids: [ZERO] })),
-      }),
-    });
-    const phone = newPhone();
-    await h.text(phone, "show me the first one");
-    expect(String(lastOutputs(h)[0]?.error)).toContain("product_ids was the all-zeros placeholder");
-    expect(h.messaging.bodies(phone)).toEqual([]);
   });
 });
 
@@ -875,11 +860,10 @@ describe("what the model is told it cannot do yet", () => {
     const h = harness(database, { script: replyOnce("Hi.") });
     await h.text(newPhone(), "hey");
     const rules = h.model.requests[0]?.system ?? "";
-    // Saved searches watch car listings, and a product search exists on a stand-in
-    // catalogue. Contacting dealers, payments and buying do not.
-    expect(rules).toContain(
-      "You can save a search for cars and watch listings for the buyer, and you can look for things to buy and show them with pictures.",
-    );
+    // Saved searches watch car listings. Contacting dealers, payments and buying do not
+    // exist yet, and the search for things to buy that came with the fork is gone.
+    expect(rules).toContain("You can save a search for cars and watch listings for the buyer.");
+    expect(rules).not.toMatch(/things to buy|find_products|show_products|products_found/);
     expect(rules).toContain(
       "Contacting dealers and payments are not built yet: you cannot contact a dealer, pay for anything or buy anything. Say so plainly when the buyer asks.",
     );
@@ -901,36 +885,21 @@ describe("ids inside a list", () => {
     ok: false,
     error: `${key} was the all-zeros placeholder, which is never a real id. Give an id from what you know or from a tool's answer, or do not use this tool.`,
   });
-  it("reads the one tool that takes a list, so the shared step covers it", () => {
+  it("reads the tools that take a list, so the shared step covers them", () => {
     const names = ALL.filter((spec) =>
       Object.values(flatShape(spec.parameters)?.properties ?? {}).some(
         (property) => property.type === "array",
       ),
     ).map((spec) => spec.name);
-    expect(names.sort()).toEqual(["change_search", "save_search", "send_alert", "show_products"]);
-    // And the two tools of products are among the tools every check above walks.
-    for (const name of ["find_products", "show_products"]) {
-      expect(ALL.map((spec) => spec.name)).toContain(name);
-    }
-  });
-
-  it("refuses the all-zeros id among the product ids of show_products, before the tool runs", async () => {
-    // The context has no scope: a lookup of any id would throw, and the answer would be
-    // "the tool failed" instead of these words.
-    const ctx = contextFor("show_products");
-    for (const ids of [[ZERO], [REAL, ZERO], [ZERO, ZERO], [REAL, ` ${ZERO} `]]) {
-      expect(
-        await executeTool(ctx, "show_products", JSON.stringify({ product_ids: ids })),
-        JSON.stringify(ids),
-      ).toEqual(refused("product_ids"));
-    }
+    expect(names.sort()).toEqual(["change_search", "save_search", "send_alert"]);
   });
 
   it("refuses the all-zeros id among the listing ids of send_alert, before the tool runs", async () => {
-    // As above: no scope, so a lookup would answer "the tool failed" instead.
+    // The context has no scope: a lookup of any id would throw, and the answer would be
+    // "the tool failed" instead of these words.
     const ctx = contextFor("send_alert");
     expect(ctx.trust).toBe("alert");
-    for (const ids of [[ZERO], [REAL, ZERO]]) {
+    for (const ids of [[ZERO], [REAL, ZERO], [ZERO, ZERO], [REAL, ` ${ZERO} `]]) {
       expect(
         await executeTool(
           ctx,
@@ -960,15 +929,18 @@ describe("ids inside a list", () => {
     };
     const given = { rows: [{ uses: [REAL, OTHER] }, { uses: [OTHER] }] };
     expect(readArguments(rows, given)).toEqual({ ok: true, value: given });
-    const products = ALL.find((tool) => tool.name === "show_products");
-    expect(readArguments(products?.parameters ?? {}, { product_ids: [REAL, OTHER] })).toEqual({
-      ok: true,
-      value: { product_ids: [REAL, OTHER] },
-    });
+    const alert = ALL.find((tool) => tool.name === "send_alert");
+    const message = "Worth a look.";
+    expect(readArguments(alert?.parameters ?? {}, { listing_ids: [REAL, OTHER], message })).toEqual(
+      {
+        ok: true,
+        value: { listing_ids: [REAL, OTHER], message },
+      },
+    );
     // Something that is not a list is left for the tool's schema to refuse.
-    expect(readArguments(products?.parameters ?? {}, { product_ids: ZERO })).toEqual({
+    expect(readArguments(alert?.parameters ?? {}, { listing_ids: ZERO, message })).toEqual({
       ok: true,
-      value: { product_ids: ZERO },
+      value: { listing_ids: ZERO, message },
     });
   });
 

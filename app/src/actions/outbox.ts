@@ -4,7 +4,12 @@ import { type Adapters, DefiniteFailure, type OutboundPart } from "../channels/t
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
-import { customerPhone, ensureCustomerConversation, lockCustomer } from "../db/queries.js";
+import {
+  customerPhone,
+  ensureCustomerConversation,
+  lockCustomer,
+  threadHasOurText,
+} from "../db/queries.js";
 import {
   type ActionKind,
   actions,
@@ -12,7 +17,6 @@ import {
   conversations,
   customers,
   messages,
-  products,
   type Trust,
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
@@ -24,7 +28,6 @@ import {
   nextListNumber,
 } from "../listings/store.js";
 import { cardText, goneCardText } from "../listings/wording.js";
-import { markProductsShown, threadHasOurText } from "../products/store.js";
 import { activateReadBack } from "../searches/store.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
@@ -77,9 +80,6 @@ interface Sent {
   providerRef: string;
   finalize?: (tx: Tx) => Promise<ActionRow | undefined>;
 }
-
-/** One picture of an outgoing text, after its stored row has been found. */
-type CarriedPicture = { kind: "product"; id: string; url: string };
 
 /** The cars of an outgoing text, after their stored rows have been found. */
 interface ResolvedCars {
@@ -673,23 +673,16 @@ export class Outbox {
           .from(conversations)
           .where(eq(conversations.id, payload.conversationId))
           .limit(1);
-        // Every picture is resolved here, from the buyer's own stored rows, before the provider is
-        // reached. One that cannot be resolved stops the whole text.
-        if (payload.pictures && payload.cars) {
-          throw new DefiniteFailure("a text carries products or cars, not both");
-        }
-        const carried = payload.pictures
-          ? await this.resolvePictures(tx, payload.conversationId, payload.pictures)
-          : [];
+        // Every car, and so every photo, is resolved here, from the buyer's own stored rows,
+        // before the provider is reached. One that cannot be resolved stops the whole text.
         const cars = payload.cars
           ? await this.resolveCars(tx, payload.conversationId, payload.cars)
           : undefined;
-        return { to: await customerPhone(tx), channel: conversation?.channel, carried, cars };
+        return { to: await customerPhone(tx), channel: conversation?.channel, cars };
       });
       if (!target.to || !target.channel) {
         throw new DefiniteFailure("the customer has no verified phone number or thread");
       }
-      const media = target.carried.map((entry) => ({ url: entry.url }));
       // Secrets go in here, at send time. The stored body keeps its placeholders.
       const words = insertSecrets(payload.body, payload.sealed, this.deps.vault);
       const cars = target.cars;
@@ -709,15 +702,9 @@ export class Outbox {
           to: target.to,
           channel: target.channel,
           body,
-          ...(media.length > 0 ? { media } : {}),
           ...(parts ? { parts } : {}),
         },
         secrets,
-        // The products the text lists, and the ones named by a picture: a text recorded
-        // before "shows" existed names them only there.
-        shownProducts: [
-          ...new Set([...(payload.shows ?? []), ...target.carried.map((entry) => entry.id)]),
-        ],
         shownCars: cars?.shown ?? [],
         goneCars: cars?.gone ?? [],
         // What the thread keeps: the cards and the words with their placeholders.
@@ -747,8 +734,7 @@ export class Outbox {
           externalId: `${this.deps.adapters.messaging.name}:${providerRef}`,
           createdAt: now,
         });
-        // Only now has the buyer been shown these products, and these cars at these prices.
-        await markProductsShown(tx, outgoing.shownProducts, now);
+        // Only now has the buyer been shown these cars, at these prices.
         await markListingsShown(tx, outgoing.shownCars, now);
         // And only now has the buyer been told these cars are no longer listed.
         await markListingsGone(tx, outgoing.goneCars);
@@ -759,41 +745,6 @@ export class Outbox {
         return undefined;
       },
     };
-  }
-
-  /**
-   * Finds the stored row behind each picture a text names, in the buyer's scope. A product must
-   * be the buyer's, not run out and hold a picture address. Anything else stops the text: nothing
-   * is sent with a picture left out. The errors name no id and no address.
-   */
-  private async resolvePictures(
-    tx: Tx,
-    conversationId: string,
-    named: NonNullable<MessagePayload["pictures"]>,
-  ): Promise<CarriedPicture[]> {
-    // Linq's guidance is that a first message holds no media. So a text with pictures
-    // waits until the buyer's thread holds a text of ours.
-    if (!(await threadHasOurText(tx, conversationId))) {
-      throw new DefiniteFailure(
-        "a text with pictures cannot be the first text of the buyer's thread",
-      );
-    }
-    const now = this.deps.clock.now();
-    const carried: CarriedPicture[] = [];
-    for (const entry of named) {
-      const [row] = await tx
-        .select({ pictureUrl: products.pictureUrl, expiresAt: products.expiresAt })
-        .from(products)
-        .where(eq(products.id, entry.product))
-        .limit(1);
-      if (!row || row.pictureUrl === null || !(row.expiresAt.getTime() > now.getTime())) {
-        throw new DefiniteFailure(
-          "a product this text shows is not the buyer's, has run out or has no picture",
-        );
-      }
-      carried.push({ kind: "product", id: entry.product, url: row.pictureUrl });
-    }
-    return carried;
   }
 
   /**

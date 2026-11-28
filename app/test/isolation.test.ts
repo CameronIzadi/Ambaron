@@ -12,7 +12,6 @@ import {
   listingCalls,
   listings,
   messages,
-  products,
   runs,
   searches,
   tasks,
@@ -197,33 +196,41 @@ describe("per-customer isolation, enforced by the database", () => {
     expect(kept.map((row) => row.body)).toEqual(["Task Of A"]);
   });
 
-  it("will not show the buyer another customer's product", async () => {
+  it("will not hand the buyer's run another customer's car", async () => {
     const { phoneA, a, b } = await twoCustomers();
+    const [search] = await b.run((tx) =>
+      tx
+        .insert(searches)
+        .values({ customerId: b.customerId, models: ["Outback"], postalCode: "33101" })
+        .returning({ id: searches.id }),
+    );
     const [theirs] = await b.run((tx) =>
       tx
-        .insert(products)
+        .insert(listings)
         .values({
           customerId: b.customerId,
-          provider: "fake",
-          providerRef: "their-coat",
-          name: "Their Coat",
-          shop: "Their Shop",
-          priceCents: 10_000,
-          expiresAt: new Date(Date.now() + 86_400_000 * 365),
+          searchId: search?.id ?? "",
+          provider: "stand-in",
+          providerRef: "their-car",
+          vin: "4S4BTGND0R3000001",
+          year: 2024,
+          make: "Subaru",
+          model: "Outback",
+          trim: "Their Trim",
+          price: 31_000,
+          expiresAt: new Date(Date.now() + 7 * 86_400_000),
         })
-        .returning({ id: products.id }),
+        .returning({ id: listings.id }),
     );
     const attacker = harness(database, {
       script: (request) =>
         toolOutputs(request).length > 0
           ? { toolCalls: [] }
-          : { toolCalls: [call("show_products", { product_ids: [theirs?.id] })] },
+          : { toolCalls: [call("car_details", { listing_id: theirs?.id })] },
     });
-    await attacker.text(phoneA, "show me that coat");
-    expect(everythingTheModelSaw(attacker.model)).toContain(
-      "one of those products is not the buyer's",
-    );
-    expect(everythingTheModelSaw(attacker.model)).not.toContain("Their Coat");
+    await attacker.text(phoneA, "tell me about that car");
+    expect(everythingTheModelSaw(attacker.model)).toContain("that is not one of the buyer's cars");
+    expect(everythingTheModelSaw(attacker.model)).not.toContain("Their Trim");
     expect(attacker.messaging.bodies(phoneA)).toEqual([]);
     expect(
       await a.run((tx) => tx.select().from(actions).where(eq(actions.kind, "message.send"))),

@@ -18,7 +18,7 @@ const BUYER_NUMBER = "+15550101234";
 const BASE = "https://api.linqapp.com/api/partner";
 const CHATS_URL = `${BASE}/v3/chats`;
 const MESSAGE_ID = "11111111-2222-4333-8444-555555555555";
-const KEY = "event:abc:products:1";
+const KEY = "event:abc:show_matches:1";
 const LINQ_WORDS = "Attachment quota exceeded for partner acme, see the dashboard";
 
 const realFetch = vi.fn(() => {

@@ -14,13 +14,12 @@ import { MessagePayload } from "../actions/payloads.js";
 import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
 import { type Entitlements, entitlementsFor } from "../billing/entitlements.js";
 import type { Tx } from "../db/client.js";
-import { lockCustomer } from "../db/queries.js";
+import { lockCustomer, threadHasOurText } from "../db/queries.js";
 import { actions, customers, type SearchStatus, searches } from "../db/schema.js";
 import type { FoundListings } from "../listings/desk.js";
 import { type ListingRow, loadListings, searchListings, storeListings } from "../listings/store.js";
 import { ListingSearchError } from "../listings/types.js";
 import { SIMILAR_MIN } from "../listings/wording.js";
-import { threadHasOurText } from "../products/store.js";
 import { safeErrorText } from "../secrets/redact.js";
 import {
   argsOf,

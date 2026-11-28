@@ -19,7 +19,6 @@ import { createDatabase, type Database } from "../src/db/client.js";
 import { customerCards, customerIdentities, events } from "../src/db/schema.js";
 import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import type { IngestResult } from "../src/events/router.js";
-import type { ProductProvider } from "../src/products/types.js";
 import { Vault } from "../src/secrets/vault.js";
 
 /**
@@ -176,8 +175,6 @@ export function harness(
   options: {
     script?: Script;
     queueMode?: "immediate" | "manual";
-    /** Product catalogues to wire in, in place of the one stand-in. `ambaron.fakeCatalogue` is then undefined. */
-    productProviders?: readonly ProductProvider[];
     /** Settings on top of the harness's own. The same as `settings`, and applied after it. */
     env?: Record<string, string>;
     /** "manual" holds the making of pictures until the test calls ambaron.pictureWork.drain(). */
@@ -224,7 +221,6 @@ export function harness(
     vault: Vault.ephemeral(),
     inlineQueueMode: options.queueMode ?? "immediate",
     nothingSaidLine: options.nothingSaidLine === true,
-    ...(options.productProviders ? { productProviders: options.productProviders } : {}),
     ...(options.gates ? { gates: options.gates } : {}),
   });
   if (!ambaron.fakes) {

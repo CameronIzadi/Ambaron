@@ -11,7 +11,7 @@ export const MAX_STEP_CHARS = 20_000;
 
 /**
  * The same limit for the one step that holds what the model was given. It is the step a
- * reader needs most, and thirty messages with the buyer's card, their products and their open
+ * reader needs most, and thirty messages with the buyer's card, their searches and their open
  * times run well past the limit for an ordinary step, so it has a larger one of its own.
  */
 export const MAX_CONTEXT_CHARS = 200_000;

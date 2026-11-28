@@ -10,8 +10,8 @@
 import { z } from "zod";
 import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
 import type { Tx } from "../db/client.js";
+import { threadHasOurText } from "../db/queries.js";
 import { customers, type Plan } from "../db/schema.js";
-import { threadHasOurText } from "../products/store.js";
 import { MANAGE_PLAN_TEXT, PLAN_LINK, UPGRADE_TEXT } from "./wording.js";
 
 async function planOf(tx: Tx): Promise<Plan> {
