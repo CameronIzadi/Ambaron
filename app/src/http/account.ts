@@ -25,7 +25,7 @@ import {
   type Session,
   SIGNIN_LINK_PATH,
 } from "../account/service.js";
-import { cleanSignUpName, signUpText } from "../account/signups.js";
+import { signUpText } from "../account/signups.js";
 
 export interface AccountHttpDeps {
   account: Account;
@@ -146,11 +146,12 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   app.get("/signup", (c) => c.html(signUpForm()));
 
   app.post("/signup", async (c) => {
-    const typed = await formField(c, "name");
+    // The typed address is handed on and never logged or written into the answer.
+    const typed = await formField(c, "email");
     const result = await deps.account.signUp(typed, clientAddress(c, deps.clientAddressHeader));
     if (!result.ok) {
-      return result.reason === "name"
-        ? c.html(signUpForm("name"), 400)
+      return result.reason === "email"
+        ? c.html(signUpForm("email"), 400)
         : c.html(signUpLimitPage(), 429);
     }
     const text = signUpText(result.code);
@@ -171,7 +172,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
           scan: signUpQrContent(deps.lineNumber, text),
         }
       : undefined;
-    return c.html(signUpDonePage({ name: cleanSignUpName(typed), text, line, onPhone }));
+    return c.html(signUpDonePage({ text, line, onPhone }));
   });
 
   app.get("/signin", (c) => c.html(signInForm()));

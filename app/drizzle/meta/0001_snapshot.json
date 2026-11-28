@@ -1,6 +1,6 @@
 {
-  "id": "519b214e-1840-42b7-85e3-8645ed1e0f2b",
-  "prevId": "eae1db7d-8f06-43c9-8245-4136578c0bee",
+  "id": "c2d3fa6f-8c4f-422d-839f-ba85f7b92932",
+  "prevId": "14159401-0b44-442b-b090-4f85e74480d6",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2273,8 +2273,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "name": {
-          "name": "name",
+        "email": {
+          "name": "email",
           "type": "text",
           "primaryKey": false,
           "notNull": true

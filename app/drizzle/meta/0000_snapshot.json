@@ -1,5 +1,5 @@
 {
-  "id": "eae1db7d-8f06-43c9-8245-4136578c0bee",
+  "id": "14159401-0b44-442b-b090-4f85e74480d6",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -2273,8 +2273,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "name": {
-          "name": "name",
+        "email": {
+          "name": "email",
           "type": "text",
           "primaryKey": false,
           "notNull": true
