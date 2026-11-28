@@ -276,6 +276,16 @@ export class Billing implements BillingEvents, PlanLinks {
     return this.deps.payments?.name;
   }
 
+  async hasProviderCustomer(customerId: string): Promise<boolean> {
+    const payments = this.deps.payments;
+    if (!payments) {
+      return false;
+    }
+    // Ids from another provider mean nothing to this one: no page can be made from them.
+    const account = await providerCustomerOf(this.deps.db, customerId);
+    return account?.provider === payments.name;
+  }
+
   async sealedPortal(customerId: string): Promise<string | undefined> {
     const payments = this.needPayments();
     const account = await providerCustomerOf(this.deps.db, customerId);

@@ -49,6 +49,13 @@ export interface PlanLinks {
    */
   sealedCheckout(customerId: string, key: string): Promise<string>;
   /**
+   * Whether a provider customer of the connected provider is on record for this buyer, so the
+   * provider's own page for their plan can be made. Asked in place of the stored plan, which
+   * could be wrong while the provider still charges (docs/billing.md, rule 11). Reaches no
+   * provider. False when payments are off.
+   */
+  hasProviderCustomer(customerId: string): Promise<boolean>;
+  /**
    * A sealed address of the provider's own page for this buyer's plan, or undefined when no
    * provider customer is on record for them. Throws when the provider fails, and when
    * payments are off.
