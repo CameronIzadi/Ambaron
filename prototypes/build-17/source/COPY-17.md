@@ -16,7 +16,13 @@ The visible text of the reference sites' live pricing and sign-in pages was read
 - **Each plan says who it is for in one line, before the price.** Granola: "Great for a free taste of
   Granola", "Great for individuals or small teams". Lovable: "Discover what Lovable can do for you".
 - **The next plan's list opens with "Everything in Free, plus".** Granola, Lovable and Clay all do.
-- **Limits are plain numbers with their unit** ("100 monthly credits", "6K actions/yr"), never "generous".
+- **How much you get is said in two ways, and it follows what is sold.** The sites that sell metered credits
+  print the number: Lovable "100 monthly credits", Clay "6,000 actions/year", ElevenLabs "10k credits per
+  month", Modal "$30 / month free credits". The products you talk to print no message count: Claude "Limited
+  usage every 5 hours and every week" and "5x Pro usage", Cursor "Limited agent requests" and "4x Plus",
+  Mistral "Limited messages and web searches" and "More messages", Perplexity "More usage limits". Ambaron
+  is one you talk to, so its texts are "limited" and "5x" (Cameron, 2026-11-28), with the counts in the
+  questions only. Searches and checks a day are plan features and stay as numbers.
 - **The questions are the buyer's own, in the first person** ("Do you train any models on my data?", "What
   happens to my credits if my subscription ends?").
 
@@ -24,7 +30,8 @@ The visible text of the reference sites' live pricing and sign-in pages was read
 
 A two or three word heading ("Welcome back", "Log in", "Sign in to Harvey"), one field with a plain label, a
 button that says what happens next ("Continue with email"), and one line for the person who has no account
-("Don't have an account? Sign up").
+("Don't have an account? Sign up"). Seven of the eleven captured offer "Continue with Google" above the
+field, with "or" between (Claude, Lovable, Clay, ElevenLabs, Modal, Baseten, Perplexity).
 
 ## Rules for ours, on top of `COPY.md`
 
@@ -53,7 +60,7 @@ button that says what happens next ("Continue with email"), and one line for the
   - **Listings checked once a day**
   - **Photo cards with prices for similar cars**
   - **An out-the-door estimate: list price, local tax and typical dealer fees**
-  - **30 texts a month, and alerts that keep coming after that**
+  - **Limited texts each month, and alerts that keep coming after the limit**
 
 **Plus**
 - who it is for: **For comparing several cars**
@@ -62,7 +69,7 @@ button that says what happens next ("Continue with email"), and one line for the
 - list, under the line **Everything in Free, plus**:
   - **Up to five saved searches**
   - **Listings checked twice a day**
-  - **About 150 texts a month**
+  - **5x the texts of Free**
   - **Side-by-side car comparisons**
   - **Checks for listing red flags and dealer fees**
 
@@ -96,7 +103,7 @@ button that says what happens next ("Continue with email"), and one line for the
   - Listing checks: **Once a day** and **Twice a day**
   - Alerts for new cars, price drops and cars that are gone: included in both
 - group **Texts**
-  - Texts a month: **30** and **About 150**
+  - Texts a month: **Limited** and **5x Free**
   - Alerts after the limit: **Keep coming** in both
 - group **On each car**
   - Photo cards with prices for similar cars: included in both
@@ -119,16 +126,18 @@ button that says what happens next ("Continue with email"), and one line for the
 - **What is the out-the-door estimate?** The list price plus your local tax and a typical range of local
   dealer fees, worked out without contacting a dealer. Asking dealers for a written out-the-door quote is
   part of the Buying Pass.
-- **What happens after 30 texts on Free?** Ambaron tells you when you reach the limit and offers Plus. Alerts
-  about your search keep coming either way.
+- **How many texts do I get?** Free includes 30 texts a month, and Plus about 150. On Free, Ambaron tells you
+  when you reach the limit and offers Plus. Alerts about your search are not counted, and they keep coming
+  either way.
 - **How do I change or cancel Plus?** Text "manage plan" or "cancel plus" to Ambaron, and it sends you the
   page for it. Plus is billed monthly through Stripe.
 
-## Sign-in pages (`pages/signin/`): five states of one mock page
+## Sign-in pages (`pages/signin/`): six states of one mock page
 
 **The form** (the server's `GET /signin`)
 - h1: **Welcome back.**
-- lead: **Enter the number you text Ambaron from. Ambaron texts you a link that signs you in.**
+- lead: **Sign in with Google, or with a link texted to the number you text Ambaron from.**
+- first in the panel: the button **Continue with Google**, then **or**
 - label: **Phone number**, placeholder **(305) 555-0142**
 - button: **Text me a link**
 - under it: **No password to remember. New to Ambaron?** then the link **Get started**
@@ -151,7 +160,17 @@ button that says what happens next ("Continue with email"), and one line for the
 - lead: **A sign-in link works once and lasts 10 minutes.**
 - button: **Ask for a new one**
 
-**One step left** (`POST /signup`: the page after the email field)
+**Get started** (the server's `GET /signup`, with Google added: Cameron, 2026-11-28)
+- h1: **Get started.**
+- lead: **Continue with Google or your email. Then send Ambaron your first text.**
+- first in the panel: the button **Continue with Google**, then **or**
+- label: **Email address**, placeholder **name@example.com**
+- button: **Continue**
+- under it: **You do not type your phone number. Ambaron learns it from your first text. Already texting
+  Ambaron?** then the link **Sign in**
+- in the drawn iPhone: the buyer's first message and Ambaron's answer, from the home page's thread
+
+**One step left** (`POST /signup`: the page after the email field, and after Google on Get started)
 - h1: **One step left.**
 - lead: **Send Ambaron your first text. The code in it connects the number you text from to the sign-up you
   just made.**
@@ -206,7 +225,9 @@ button that says what happens next ("Continue with email"), and one line for the
 
 **Account**
 - **Phone**: **\*\*\*-\*\*\*-0142**
-- **Email**: **name@example.com** with the tag **Not verified**
+- **Email**: **name@example.com** with the tag **Not verified** when it was typed, and **Verified by Google**
+  when the buyer started with Google (the Plus state shows that one)
+- **Sign-in**: **A link texted to your phone**, or **Google, or a link texted to your phone**
 - button: **Sign out**
 
 **Delete**
