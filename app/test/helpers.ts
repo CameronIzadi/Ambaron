@@ -177,8 +177,6 @@ export function harness(
     queueMode?: "immediate" | "manual";
     /** Settings on top of the harness's own. The same as `settings`, and applied after it. */
     env?: Record<string, string>;
-    /** "manual" holds the making of pictures until the test calls ambaron.pictureWork.drain(). */
-    pictureWorkMode?: "immediate" | "manual";
     /** Settings on top of the harness's own, such as different models for talking and acting. */
     settings?: Record<string, string>;
     /** Turns on the rule that a number must have signed up. Off unless a test asks. */
@@ -214,7 +212,6 @@ export function harness(
     ...options.env,
   } as NodeJS.ProcessEnv);
   const ambaron = createAmbaron(config, {
-    ...(options.pictureWorkMode ? { pictureWorkMode: options.pictureWorkMode } : {}),
     database,
     model,
     clock,
