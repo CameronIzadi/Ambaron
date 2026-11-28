@@ -376,7 +376,7 @@ describe("the buyer's plan in the note", () => {
       plan: "free",
       searches_allowed: 1,
       checks_a_day: 1,
-      checked_at: ["09:00"],
+      check_times: ["09:00"],
       texts_a_month: 30,
     });
     const keys = Object.keys(free);
@@ -387,7 +387,7 @@ describe("the buyer's plan in the note", () => {
       plan: "plus",
       searches_allowed: 5,
       checks_a_day: 2,
-      checked_at: ["09:00", "18:00"],
+      check_times: ["09:00", "18:00"],
       texts_a_month: 150,
     });
 
@@ -429,6 +429,17 @@ describe("the buyer's plan in the note", () => {
     expect(forFree?.system).toBeTruthy();
     expect(forPlus?.system).toBe(forFree?.system);
     expect(forFree?.system).toContain('"buyer_plan" in the note');
+    // The rules claim no more than code does: a check runs some minutes after its time, and a
+    // text of code's is true of the moment it was sent, not of now.
+    expect(forFree?.system).toContain(
+      'A check runs within about twenty minutes after each of those times, so say "around".',
+    );
+    expect(forFree?.system).toContain("A search beyond the plan's limit is not checked.");
+    expect(forFree?.system).toContain("Each says what code did at the time it was sent.");
+    expect(forFree?.system).toContain(
+      "For what is true now, such as the plan or a search, go by the note.",
+    );
+    expect(forFree?.system).not.toContain("and they are true");
     expect(forFree?.system).not.toContain('"plan": "free"');
     expect(forPlus?.system).not.toContain('"plan": "plus"');
     expect(knownOf(stateNoteOf(forFree ?? { messages: [] })).buyer_plan).toMatchObject({
