@@ -28,10 +28,11 @@ Housekeeping runs every minute. Its timer pass (`TimerSweep.run` in `src/timers/
 
 1. **Plan.** It looks at up to 200 buyers with an active search who have either been asked or have been quiet for `IDLE_ASK_DAYS`, and takes each one's lock in turn.
    - If they have been asked and have texted since, in any words, `idle_asked_at` is cleared and the searches keep running.
+   - If they have been asked and the question they count as asked from was later reported by the provider as not delivered, `idle_asked_at` is cleared: they were not asked after all.
    - If they have been asked, `IDLE_PAUSE_DAYS` have passed and unasked texts are on, one `pause` timer is written.
-   - If they have not been asked and a question of this quiet stretch is recorded as sent, the searches it named get `idle_asked_at` set to the moment it was sent. Only then do they count as asked.
+   - If they have not been asked and a question of this quiet stretch is recorded as sent, and not reported as undelivered, the searches it named get `idle_asked_at` set to the moment it was sent. Only then do they count as asked, so the pause clock never starts from a question that did not reach them.
    - Otherwise, if unasked texts are on, one `ask` timer is written.
-   - A step gets a new timer only when it has none yet, or when its last was held back by quiet hours or the daily cap; the next try is then due a day after the last one, up to 14 tries. Each timer is due at the first moment outside the buyer's quiet hours and the ten minutes before them.
+   - A step gets a new timer only when it has none yet, or when its last did not reach the buyer: held back by quiet hours, the daily cap or unasked texts turned off (when it was handled, or when its text was to be sent), a text that definitely failed, or one the provider took and later reported as not delivered. The next try is then due a day after the last one, up to 14 tries. A text that could not be confirmed is not tried again: it may have arrived. Each timer is due at the first moment outside the buyer's quiet hours and the ten minutes before them.
 2. **Raise.** Each timer that is due and not yet raised is handed to the router as one `timer.fired` event whose id is the timer's own id, and is then marked as raised. Who may be texted now is decided for each customer first, and only then are timers read, so the timers of a buyer who is asleep or at their cap do not keep anyone else's waiting. A pass looks at up to 5,000 customers with a timer waiting, longest waiting first, and raises at most 50 timers, earliest due first. A hand-over that throws leaves that timer unmarked for the next pass, and the others still go.
 
 ## One timer, one event, one text
@@ -39,7 +40,7 @@ Housekeeping runs every minute. Its timer pass (`TimerSweep.run` in `src/timers/
 - **Raised twice is raised once.** The event's key is the timer's id. The router stores an event once, so a second hand-over, from a second worker or after a crash, is dropped as a duplicate.
 - **A crash between the hand-over and the mark** leaves the timer due. The next pass hands it over again, the router drops the duplicate, and the timer is marked.
 - **A crash after the event was stored and before it was queued** is the router's own case: `requeueStale` queues it again.
-- **A run that dies** is retried like any event, three times in all. The text has one key, made from the timer's id (`timerTextKey`), so a second try finds the first record and sends nothing twice. A text that was written down and not sent is sent by housekeeping, as every text is.
+- **A run that dies** is retried like any event, three times in all. The text has one key, made from the timer's id (`timerTextKey`), so a second try finds the first record and sends nothing twice. A text that was written down and not sent is sent by housekeeping, as every text is, unless the opt-out or quiet hours hold it by then ("Checked again when it is sent", below).
 - **A text an earlier try wrote down is sent by the next try before any check is made again,** whatever the stored rows say by then, so that the timer's outcome says what really happened to it.
 - **A timer event that is given up on is dropped without a text to the buyer.** The event's row says why.
 - **An unknown outcome is not retried,** as for every text.
@@ -59,9 +60,9 @@ The `pause` step pauses the searches and writes its text in that same transactio
 These are settings, checked in code when a timer is planned or raised and again when its run would send. They are shared with alerts (`docs/alerts.md`, rule 6).
 
 - **Quiet hours.** Nothing is raised or sent between `QUIET_HOURS_START` (21, 9 p.m.) and `QUIET_HOURS_END` (8, 8 a.m.) on the buyer's own clock, nor in the ten minutes before quiet hours start (`mustWait` in `src/timers/settings.ts`). Equal hours mean no quiet hours. The buyer's clock is `customers.timezone`: `America/New_York` for a buyer who has none yet, and set from the ZIP code of a search they save (`timezoneOfZip`); a ZIP the lookup does not know leaves it as it was. A timezone that cannot be read is treated as the default.
-- **The daily cap.** At most `UNASKED_TEXTS_PER_DAY` (3) unasked texts on the buyer's calendar day, from midnight to midnight on their own clock, not the last 24 hours. The count is of the buyer's texts tagged as unasked (a timer's or an alert's) recorded on that day that went out, may have, or are on their way. A text that failed, a timer whose run sent nothing and an alert run that sent nothing are not counted. The timer pass adds the timers it raised in the last day whose run has not ended, so that a slow queue cannot let one pass raise more than the cap.
+- **The daily cap.** At most `UNASKED_TEXTS_PER_DAY` (3) unasked texts on the buyer's calendar day, from midnight to midnight on their own clock, not the last 24 hours. The count (`unaskedTextsToday` in `src/timers/unasked.ts`) is of the buyer's `message.send` actions whose payload is tagged `unasked: true` (a timer's or an alert's) that went out, may have, or are on their way (approved, sending, sent, unknown). Each is placed on the day it was sent, or, while it has not been, on the day it was recorded, so a text recorded before midnight and sent after it counts on the day it reached the buyer. A text that failed or was ended unsent, a timer whose run sent nothing and an alert run that sent nothing are not counted. The timer pass adds the timers it raised in the last day whose run has not ended and has not yet written its text down, so that a slow queue cannot let one pass raise more than the cap, and a timer whose text is written is counted once, by its text.
 - **Checked again when it is handled.** The run reads the clock under the buyer's lock, at that moment. A timer handled inside quiet hours ends `skipped: quiet hours`, and one past the cap ends `skipped: daily cap`. Both checks are in the transaction that would write the text, so two timers handled together cannot both find room. A timer held back this way is finished, and the next try at its step is planned a day later.
-- **Checked again when it is sent.** The opt-out, quiet hours and the cap are checked once more when the outbox sends an unasked text, so a text written down just before quiet hours and sent by housekeeping after they start does not go.
+- **Checked again when it is sent.** A timer's text is recorded with `unasked: true`. In the one step that claims an action for sending (`Outbox.dispatch`), whatever path sends it (the run itself, a retry of its event, the sweep of approved actions after a crash), such a text is not sent when the buyer has turned unasked texts off or it is their quiet hours at that moment (`isQuiet`: the ten-minute margin is for raising and recording, not for sending). It is marked `failed` with a fixed reason (`UNASKED_HELD` in `src/actions/outbox.ts`), and no notice is raised. Its timer then ends `skipped: quiet hours` or `skipped: unasked texts are off`, as one held back when it was handled, and its step is planned again. The cap is not checked again at this step: the text was counted when it was recorded. A text the buyer's own message asked for (a reply, a plan text, the opt-out confirmation) is never tagged and is sent whatever the hour.
 
 ## The queue
 
@@ -72,12 +73,13 @@ The in-process queue and Inngest are served by the same code. Housekeeping is on
 - **A timer starts no model run.** Every timer's text is fixed wording. (An alert does ask a model: `docs/alerts.md`.)
 - **The question after 21 days with no text, and the pause 7 days after it was sent.**
 - **Any text from the buyer after the question keeps the searches running,** in any words.
-- **A held-back step is tried again a day later, up to 14 times.**
+- **A step whose text did not reach the buyer (held back, definitely failed, or reported undelivered) is tried again a day later, up to 14 times.** One that could not be confirmed is not.
 - **Quiet hours are 9 p.m. to 8 a.m.** on the buyer's clock, and their clock is New York's until a saved search's ZIP code sets it.
 - **Three unasked texts on the buyer's calendar day,** timers and alerts together.
 - **A timer event that fails three times is dropped in silence.**
 - **A text an earlier try wrote down is sent as written,** even if the searches have changed since.
 - **The daily cap counts unasked texts that went out, may have, or are on their way,** and not the timers or alert runs that sent nothing. A text that could not be confirmed is counted; one that failed is not.
+- **An unasked text held when it was to be sent is marked `failed`,** as an approved text too old to send is, so the buyer's next conversation run sees it among the texts that did not go through.
 - **A pass looks at up to 200 quiet buyers and 5,000 customers with a timer waiting, and raises at most 50 timers.**
 
 ## Not built
