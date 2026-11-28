@@ -712,8 +712,7 @@ async function makeBuyer(
       await tx.insert(billingAccounts).values({
         customerId: customer.id,
         // The connected provider's own name: the link to its page is made only for ids it
-        // gave. The webhook records "stripe" whichever provider signed the delivery, so a
-        // buyer who paid through the stand-in during a scenario cannot get that link.
+        // gave.
         provider: ambaron.fakePayments?.name ?? "stripe",
         providerCustomerId: EVAL_PROVIDER_CUSTOMER,
         providerSubscriptionId: EVAL_SUBSCRIPTION,
