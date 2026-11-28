@@ -130,7 +130,9 @@ async function journey(
   const begin = (heading: string) => {
     part = { heading, notes: [], texts: [] };
     parts.push(part);
-    print(`\n${parts.length}. ${heading}\n`);
+    print("");
+    print(`${parts.length}. ${heading}`);
+    print("");
   };
   const note = (line: string) => {
     part?.notes.push(line);
