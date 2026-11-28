@@ -29,7 +29,7 @@ import { FakeListings } from "./listings/fake.js";
 import { ListingSweep } from "./listings/sweep.js";
 import type { ListingProvider } from "./listings/types.js";
 import { VisorListings } from "./listings/visor.js";
-import { type CheckPass, SearchCheck } from "./searches/check.js";
+import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./searches/check.js";
 import { registerSearchCommands } from "./searches/commands.js";
 import { Vault } from "./secrets/vault.js";
 import { TimerHandlers } from "./timers/handlers.js";
@@ -48,6 +48,12 @@ export interface Overrides {
   /** Where the listings desk's line about the spending cap goes. For tests. */
   listingsLog?: (line: string) => void;
   clock?: Clock;
+  /**
+   * The time the scheduled check paces its provider requests by, in place of the real one.
+   * For the demo, whose clock the script moves: the real pace waits on a timer that does not
+   * keep a short script's process alive, so the script would end mid-check.
+   */
+  checkPace?: PaceClock;
   vault?: Vault;
   /** "manual" holds events until the test calls queue.drain(). */
   inlineQueueMode?: "immediate" | "manual";
@@ -321,7 +327,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     ingest,
     idle: { askDays: config.IDLE_ASK_DAYS, pauseDays: config.IDLE_PAUSE_DAYS },
   });
-  const searchCheck = new SearchCheck({ db, clock, listings, settings: config, ingest });
+  const searchCheck = new SearchCheck({
+    db,
+    clock,
+    listings,
+    settings: config,
+    ingest,
+    ...(overrides.checkPace ? { pace: new RequestPace(overrides.checkPace) } : {}),
+  });
   const housekeeping = async () => {
     const done = {
       // First, so that a text a timer wrote down in this pass is seen by the sweeps below.
