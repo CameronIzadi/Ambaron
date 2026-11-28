@@ -227,6 +227,10 @@ export async function buildContext(
       .where(
         and(
           eq(actions.kind, "message.send"),
+          // Not a text the buyer did not ask for (an alert, a timer's question). One of
+          // those is tried again by a later check or timer, or dropped on purpose, and
+          // its words without its cards would tell the buyer nothing.
+          sql`${actions.payload} ->> 'unasked' is distinct from 'true'`,
           or(
             and(
               inArray(actions.status, ["unknown", "failed"]),

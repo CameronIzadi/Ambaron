@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UNASKED_HELD } from "../src/actions/outbox.js";
-import type { ModelRequest, ModelResponse } from "../src/agent/model.js";
+import { type ModelRequest, type ModelResponse, stateNoteOf } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowAlert } from "../src/agent/policy.js";
 import {
@@ -922,6 +922,23 @@ describe("an alert checked again when it is sent", () => {
     expect(await checkNow(h, id)).toMatchObject({ found: 1 });
     expect((await carsOf(h, id))[0]?.status).toBe("shown");
     expect(h.messaging.bodies(phone)).toHaveLength(texts + 2);
+  });
+
+  it("does not tell the buyer's next run of a held alert as a text that did not go through", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    const alert = await recordedNotSent(h, id);
+    await h.text(phone, "stop");
+    h.clock.advanceMinutes(3);
+    await h.ambaron.outbox.sweepApproved();
+    expect(await actionRow(h, alert.id)).toMatchObject({ status: "failed" });
+
+    await h.text(phone, "any news?");
+    const shown = stateNoteOf(h.model.requests.at(-1) ?? { messages: [] });
+    expect(shown).toContain("texts_to_buyer_that_did_not_go_through");
+    expect(shown).not.toContain(String(alert.payload.body));
   });
 
   it("is not sent by the sweep once the buyer's quiet hours have begun, and the morning's check offers its cars", async () => {
