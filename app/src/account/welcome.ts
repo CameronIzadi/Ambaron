@@ -71,21 +71,40 @@ export function welcomeGate(deps: GateDeps): MessageGate {
       }
       // Sent before anything else, so the reply or the card that follows is never the first text.
       await deps.outbox.dispatch(input.scope, welcome.id);
-      if (!isSignUpTextOnly(input.message.body)) {
-        return "go_on";
-      }
-      // The card only after a welcome that went out: the provider shares a card only into a
-      // chat the line has written in, and its line would otherwise open the thread. Read from
-      // the stored action, so a retry that finds the welcome sent by an earlier try still
-      // shares the card the crash kept back.
+      // The answer is read from the stored action and not from what this dispatch returned,
+      // so a retry that finds the welcome settled by an earlier try answers the same.
       const after = await input.scope.run((tx) => deps.outbox.findByKey(tx, key));
-      if (after?.status === "sent") {
-        await deps.outbox.shareContactCard(input.scope, {
-          trust: "customer",
-          conversationId: input.message.conversationId,
-        });
+      const signUpOnly = isSignUpTextOnly(input.message.body);
+      switch (after?.status) {
+        case "sent":
+          if (!signUpOnly) {
+            return "go_on";
+          }
+          // The provider shares a card only into a chat the line has written in.
+          await deps.outbox.shareContactCard(input.scope, {
+            trust: "customer",
+            conversationId: input.message.conversationId,
+          });
+          return "handled";
+        case "unknown":
+          // The buyer may have it. An unknown outcome is never tried again (rule 3), and no
+          // card follows a welcome that may not have opened the chat.
+          return signUpOnly ? "handled" : "go_on";
+        case "approved":
+        case "sending":
+          // Another worker (housekeeping's sweep, or an earlier try still running) owns the
+          // send. Answering now would skip the card or let the model speak before the welcome,
+          // so this try fails and the event is asked again once the send has settled.
+          throw new Error(WELCOME_IN_FLIGHT);
+        default:
+          // Refused, or ended unsent: the buyer has nothing. The model answers the first text
+          // itself, as before the welcome existed, and its reply is a new text that can go
+          // out if the provider has recovered.
+          return "go_on";
       }
-      return "handled";
     },
   };
 }
+
+/** The fixed words of the error a try of the event fails with while the welcome is in flight. */
+export const WELCOME_IN_FLIGHT = "the welcome is still being sent by another worker";

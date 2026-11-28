@@ -6,16 +6,24 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { signUpText } from "../src/account/signups.js";
-import { isSignUpTextOnly, WELCOME_TEXT, welcomeGate } from "../src/account/welcome.js";
+import {
+  isSignUpTextOnly,
+  WELCOME_IN_FLIGHT,
+  WELCOME_TEXT,
+  welcomeGate,
+} from "../src/account/welcome.js";
 import { CONTACT_CARD_LINE } from "../src/actions/outbox.js";
 import { FIRST_MESSAGE_NOTE, WELCOMED_FIRST_MESSAGE_NOTE } from "../src/agent/context.js";
 import type { StoredMessage } from "../src/agent/gates.js";
 import { stateNoteOf } from "../src/agent/model.js";
 import { call, type Script } from "../src/agent/models/scripted.js";
+import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { NOTHING_SAID_TEXT } from "../src/agent/runner.js";
 import { ALERTS_OFF_TEXT } from "../src/alerts/wording.js";
 import { textsRunSince } from "../src/billing/meter.js";
+import { idempotencyKey } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
 import { actions, customerIdentities, events, messages, runs } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { SIGNUP_CODE_REMOVED, TURNED_AWAY_TEXT } from "../src/events/router.js";
@@ -236,19 +244,93 @@ describe("the welcome to the buyer's first text", () => {
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it("shares no card when the welcome does not go out, and still ends the event", async () => {
-    for (const mode of ["refuse", "unknown"] as const) {
-      const h = welcoming();
-      const phone = newPhone();
-      h.messaging.mode = mode;
-      const taken = await h.text(phone, signUpText(await signUp(h)), { chatId: CHAT });
-      expect(h.messaging.cardAttempts).toBe(0);
-      expect(h.model.requests).toHaveLength(0);
-      const eventId = "eventId" in taken ? taken.eventId : "";
-      expect(await h.eventStatus(eventId)).toBe("done");
-      const [welcome] = await welcomes(h, phone);
-      expect(welcome?.status).toBe(mode === "refuse" ? "failed" : "unknown");
+  it("hands a refused welcome's sign-up text to the model, whose reply can go out, and shares no card from the gate", async () => {
+    const h = welcoming();
+    const phone = newPhone();
+    // The provider refuses the welcome and has recovered by the time the model's reply goes.
+    h.messaging.whileSending = async (message) => {
+      h.messaging.mode = message.body === WELCOME_TEXT ? "refuse" : "ok";
+    };
+    const taken = await h.text(phone, signUpText(await signUp(h)), { chatId: CHAT });
+    const [welcome] = await welcomes(h, phone);
+    expect(welcome?.status).toBe("failed");
+    expect(h.model.requests).toHaveLength(1);
+    expect(stateNoteOf(h.model.requests[0] ?? { messages: [] })).toContain(FIRST_MESSAGE_NOTE);
+    // The buyer is answered, and only then is the card shared, by the runner after the run.
+    expect(h.messaging.bodies(phone)).toEqual(["Hi!", CONTACT_CARD_LINE]);
+    expect(await h.eventStatus("eventId" in taken ? taken.eventId : "")).toBe("done");
+  });
+
+  it("settles the sign-up text after a welcome whose outcome is unknown, with no card and nothing sent again", async () => {
+    const h = welcoming();
+    const phone = newPhone();
+    h.messaging.mode = "unknown";
+    const taken = await h.text(phone, signUpText(await signUp(h)), { chatId: CHAT });
+    const eventId = "eventId" in taken ? taken.eventId : "";
+    expect(await h.eventStatus(eventId)).toBe("done");
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.messaging.cardAttempts).toBe(0);
+    const [welcome] = await welcomes(h, phone);
+    expect(welcome?.status).toBe("unknown");
+    h.messaging.mode = "ok";
+    h.clock.advanceMinutes(30);
+    await h.ambaron.housekeeping();
+    expect(h.messaging.attempts).toBe(1);
+
+    // A first text that says more goes on to the model after an unknown welcome.
+    const other = newPhone();
+    h.messaging.whileSending = async (message) => {
+      h.messaging.mode = message.body === WELCOME_TEXT ? "unknown" : "ok";
+    };
+    await h.text(other, `${signUpText(await signUp(h))} and a CR-V please`, { chatId: CHAT });
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.messaging.bodies(other)).toEqual(["Hi!", CONTACT_CARD_LINE]);
+  });
+
+  it("fails the try, and answers nothing, while another worker is still sending the welcome", async () => {
+    const h = harness(database, {
+      script: replyOnce("Hi!"),
+      signUpRequired: true,
+      contactCard: true,
+      welcome: true,
+      queueMode: "manual",
+    });
+    const phone = newPhone();
+    const taken = await h.text(phone, signUpText(await signUp(h)), { chatId: CHAT });
+    if (taken.status !== "accepted") {
+      throw new Error("the sign-up text was not taken in");
     }
+    // As a crash leaves it: the welcome recorded, and housekeeping's sweep at the provider.
+    const welcomeId = await systemRun(h.ambaron.db, async (tx) => {
+      const conversationId = await ensureCustomerConversation(tx, taken.customerId, "imessage");
+      const { action } = await h.ambaron.outbox.record(tx, {
+        customerId: taken.customerId,
+        kind: "message.send",
+        idempotencyKey: idempotencyKey("welcome", taken.eventId),
+        payload: { conversationId, body: WELCOME_TEXT, notice: true },
+        status: "approved",
+        grant: allowMessageToCustomer("a test's welcome"),
+      });
+      await tx.update(actions).set({ status: "sending" }).where(eq(actions.id, action.id));
+      return action.id;
+    });
+    await h.ambaron.inlineQueue?.drain().catch(() => undefined);
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.id, taken.eventId)),
+    );
+    expect(event?.status).toBe("failed");
+    expect(event?.error).toContain(WELCOME_IN_FLIGHT);
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.messaging.cardAttempts).toBe(0);
+
+    // The sweep's send settles, and the next try answers as for any sent welcome.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(actions).set({ status: "sent" }).where(eq(actions.id, welcomeId)),
+    );
+    h.clock.advanceMinutes(1);
+    await h.ambaron.runner.processEvent(taken.eventId);
+    expect(await h.eventStatus(taken.eventId)).toBe("done");
+    expect(h.model.requests).toHaveLength(0);
   });
 
   it("opens the thread, so the next text's search and Plus link are not refused", async () => {
