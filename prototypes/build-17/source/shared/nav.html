@@ -1,0 +1,146 @@
+<style>
+/* Nav: Granola floating pill. Transparent over the hero scene, morphing smoothly into a frosted white pill on scroll. */
+.kt-nav {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 40;
+  padding-top: 0; transition: padding-top .3s var(--ease);
+}
+.kt-nav__in {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 20px;
+  height: 70px; margin-inline: auto; max-width: 1240px; border-radius: 999px;
+  padding-inline: 14px;
+  background: rgba(250, 249, 246, 0);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, 0), 0 8px 24px -12px rgba(20, 20, 18, 0);
+  transition: max-width .3s var(--ease), height .3s var(--ease), background-color .3s var(--ease), box-shadow .3s var(--ease), padding .3s var(--ease);
+}
+.kt-nav.is-stuck { padding-top: 10px }
+.kt-nav.is-stuck .kt-nav__in {
+  max-width: 880px; height: 58px; padding-inline: 22px 8px;
+  background: rgba(250, 249, 246, .9);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, .12), 0 10px 30px -14px rgba(20, 20, 18, .22);
+}
+.kt-nav__brand {
+  display: inline-flex; align-items: center; min-height: 44px; justify-self: start;
+  font: 500 24px/1 var(--serif); letter-spacing: -.02em; text-decoration: none;
+  color: var(--ink); transition: color .2s ease;
+}
+.kt-nav__links { display: none; gap: 26px; font-size: 14.5px }
+.kt-nav__links a {
+  display: inline-flex; align-items: center; min-height: 44px;
+  text-decoration: none; color: var(--ink-2); transition: color .2s ease;
+}
+.kt-nav__links a:hover, .kt-nav__links a[aria-current="page"], .kt-nav__login[aria-current="page"] { color: var(--ink) }
+.kt-nav__cta { display: inline-flex; align-items: center; gap: 2px; justify-self: end }
+.kt-nav__login {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 999px;
+  font-size: 14.5px; text-decoration: none; color: var(--ink-2); transition: color .2s ease;
+}
+.kt-nav__login:hover { color: var(--ink) }
+.kt-nav__login { white-space: nowrap }
+/* Phones and tablets: the four links and Log in move into a menu under the bar */
+.kt-nav > .wrap { position: relative }
+.kt-nav__menu {
+  display: none; place-items: center; width: 44px; height: 44px; margin-left: 4px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: var(--ink); cursor: pointer;
+  transition: background-color .2s ease;
+}
+.kt-nav__menu:hover, .kt-nav__menu[aria-expanded="true"] { background: rgba(20, 20, 18, .07) }
+.kt-nav__menu:focus-visible { outline: 2px solid #141412; outline-offset: 2px }
+.kt-nav__sheet {
+  position: absolute; top: calc(100% + 8px); z-index: 41;
+  left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; padding: 8px; border-radius: 22px;
+  max-height: calc(100svh - 96px); overflow-y: auto; overscroll-behavior: contain;
+  background: rgba(250, 249, 246, .97);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, .1), 0 24px 48px -20px rgba(20, 20, 18, .32);
+}
+.kt-nav__sheet a {
+  display: flex; align-items: center; min-height: 50px; padding: 0 16px; border-radius: 14px;
+  font-size: 17px; text-decoration: none; color: var(--ink);
+}
+.kt-nav__sheet a:hover, .kt-nav__sheet a:focus-visible { background: rgba(20, 20, 18, .05) }
+.kt-nav__sheet a.kt-nav__sheet-login { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 14px 14px; color: var(--ink-2) }
+@media (max-width: 959px) {
+  .kt-nav__menu:not([hidden]) { display: grid }
+  .kt-nav.has-menu .kt-nav__login { display: none }
+}
+@media (min-width: 960px) { .kt-nav__sheet { display: none } }
+@media (max-width: 359px) {
+  .kt-nav__in { gap: 8px; padding-inline: 10px }
+  .kt-nav.is-stuck .kt-nav__in { padding-inline: 16px 6px }
+  .kt-nav__menu { margin-left: 0 }
+}
+@media (min-width: 960px) {
+  .kt-nav__in { grid-template-columns: 1fr auto 1fr }
+  .kt-nav__links { display: flex }
+}
+</style>
+
+<header class="kt-nav" id="nav" data-look="dawn">
+  <div class="wrap">
+    <div class="kt-nav__in">
+      <a class="kt-nav__brand" href="@@href:home@@" aria-label="Ambaron home">Ambaron</a>
+      <nav class="kt-nav__links" aria-label="Primary">
+        <a href="@@href:home#what@@">Product</a>
+        <a href="@@href:home#reach@@">Channels</a>
+        <a href="@@href:home#after@@">Ownership</a>
+        <a href="@@href:pricing@@"<!--@if pricing--> aria-current="page"<!--@end-->>Pricing</a>
+      </nav>
+      <div class="kt-nav__cta">
+<!--@if !signed-in-->
+        <a class="kt-nav__login" href="@@href:signin@@"<!--@if signin--> aria-current="page"<!--@end-->>Log in</a>
+        <a class="btn btn--sm" href="@@href:start@@">Get started</a>
+<!--@end-->
+<!--@if signed-in-->
+        <a class="kt-nav__login" href="@@href:account@@" aria-current="page">Account</a>
+<!--@end-->
+        <button class="kt-nav__menu" id="nav-menu-btn" type="button" aria-expanded="false" aria-controls="nav-sheet" hidden>
+          <span class="sr">Menu</span>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 7h13M3.5 13h13"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="kt-nav__sheet" id="nav-sheet" hidden>
+      <a href="@@href:home#what@@">Product</a>
+      <a href="@@href:home#reach@@">Channels</a>
+      <a href="@@href:home#after@@">Ownership</a>
+      <a href="@@href:pricing@@"<!--@if pricing--> aria-current="page"<!--@end-->>Pricing</a>
+<!--@if !signed-in-->
+      <a class="kt-nav__sheet-login" href="@@href:signin@@"<!--@if signin--> aria-current="page"<!--@end-->>Log in</a>
+<!--@end-->
+<!--@if signed-in-->
+      <a class="kt-nav__sheet-login" href="@@href:account@@" aria-current="page">Account</a>
+<!--@end-->
+    </div>
+  </div>
+</header>
+
+<script>
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+
+  const nav = $('#nav');
+  const stuck = () => nav.classList.toggle('is-stuck', scrollY > 24);
+  addEventListener('scroll', stuck, { passive: true });
+  stuck();
+
+  /* Phone menu: the button is hidden until this script runs, so there is never a dead control */
+  const menuBtn = $('#nav-menu-btn');
+  const sheet = $('#nav-sheet');
+  if (menuBtn && sheet) {
+    menuBtn.hidden = false;
+    nav.classList.add('has-menu');
+    const setOpen = (open) => { sheet.hidden = !open; menuBtn.setAttribute('aria-expanded', String(open)); };
+    menuBtn.addEventListener('click', () => setOpen(sheet.hidden));
+    nav.addEventListener('click', (e) => { if (e.target.closest('a')) setOpen(false); });
+    nav.addEventListener('focusout', (e) => { if (!sheet.hidden && e.relatedTarget && !nav.contains(e.relatedTarget)) setOpen(false); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !sheet.hidden) { setOpen(false); menuBtn.focus(); }
+    });
+    document.addEventListener('pointerdown', (e) => { if (!sheet.hidden && !nav.contains(e.target)) setOpen(false); });
+    const wide = matchMedia('(min-width: 960px)');
+    if (wide.addEventListener) wide.addEventListener('change', (e) => { if (e.matches) setOpen(false); });
+  }
+})();
+</script>
