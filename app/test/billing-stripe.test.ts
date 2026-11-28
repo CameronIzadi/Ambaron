@@ -1,0 +1,318 @@
+// Stripe's adapter, its signature check and what its events mean (docs/billing.md). No test
+// here reaches the network: every request goes to a fetch of the test's own, and every delivery
+// is signed here.
+
+import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { FakePayments, PaymentsError } from "../src/billing/payments.js";
+import {
+  CUSTOMER_METADATA_KEY,
+  readStripeEvent,
+  StripePayments,
+  verifyStripeSignature,
+} from "../src/billing/stripe.js";
+
+const SECRET = "whsec_test_secret_for_signatures";
+const NOW = new Date("2026-11-27T12:00:00.000Z");
+const CUSTOMER = "6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5";
+
+function sign(body: string, at: Date, secret = SECRET): string {
+  const timestamp = Math.floor(at.getTime() / 1000);
+  const v1 = createHmac("sha256", secret).update(`${timestamp}.${body}`, "utf8").digest("hex");
+  return `t=${timestamp},v1=${v1}`;
+}
+
+const bytes = (text: string) => new TextEncoder().encode(text);
+
+describe("the Stripe signature check", () => {
+  const body = JSON.stringify({ id: "evt_1", type: "checkout.session.completed" });
+
+  it("passes a delivery signed with the secret over the raw body", () => {
+    expect(
+      verifyStripeSignature({
+        secret: SECRET,
+        header: sign(body, NOW),
+        body: bytes(body),
+        now: NOW,
+      }),
+    ).toEqual({ ok: true });
+  });
+
+  it("passes when any one of several v1 signatures matches, as while a secret is rolled", () => {
+    const good = sign(body, NOW).split(",v1=")[1];
+    const header = `t=${Math.floor(NOW.getTime() / 1000)},v1=${"0".repeat(64)},v0=abc,v1=${good}`;
+    expect(verifyStripeSignature({ secret: SECRET, header, body: bytes(body), now: NOW })).toEqual({
+      ok: true,
+    });
+  });
+
+  it("refuses a wrong secret, a changed body, a missing header and a header with no v1", () => {
+    const refused = (header: string | undefined, sent = body) =>
+      verifyStripeSignature({ secret: SECRET, header, body: bytes(sent), now: NOW }).ok;
+    expect(refused(sign(body, NOW, "whsec_another"))).toBe(false);
+    expect(refused(sign(body, NOW), `${body} `)).toBe(false);
+    expect(refused(undefined)).toBe(false);
+    expect(refused("")).toBe(false);
+    expect(refused(`t=${Math.floor(NOW.getTime() / 1000)}`)).toBe(false);
+    expect(refused(sign(body, NOW).replace("v1=", "v0="))).toBe(false);
+    // A signature that is not 64 hex characters is not even compared.
+    expect(refused(`t=${Math.floor(NOW.getTime() / 1000)},v1=zz`)).toBe(false);
+    expect(refused(sign(body, NOW).replace("t=", "t=x"))).toBe(false);
+  });
+
+  it("refuses a timestamp more than five minutes from now, either way", () => {
+    const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000);
+    const check = (signedAt: Date) =>
+      verifyStripeSignature({
+        secret: SECRET,
+        header: sign(body, signedAt),
+        body: bytes(body),
+        now: NOW,
+      });
+    expect(check(at(-5)).ok).toBe(true);
+    expect(check(at(5)).ok).toBe(true);
+    expect(check(at(-5.1))).toEqual({ ok: false, reason: "the timestamp is too far from now" });
+    expect(check(at(6)).ok).toBe(false);
+    expect(check(at(-60 * 24)).ok).toBe(false);
+  });
+
+  it("checks exactly the bytes that arrived, not a decoded copy", () => {
+    // Invalid UTF-8: decoded and encoded again it would become U+FFFD and fail to match.
+    const raw = new Uint8Array([123, 34, 120, 34, 58, 34, 0xff, 34, 125]);
+    const timestamp = Math.floor(NOW.getTime() / 1000);
+    const v1 = createHmac("sha256", SECRET)
+      .update(Buffer.from(`${timestamp}.`))
+      .update(raw)
+      .digest("hex");
+    expect(
+      verifyStripeSignature({
+        secret: SECRET,
+        header: `t=${timestamp},v1=${v1}`,
+        body: raw,
+        now: NOW,
+      }),
+    ).toEqual({ ok: true });
+  });
+
+  it("is what the stand-in signs with, so a test delivery is checked as Stripe's would be", () => {
+    const fake = new FakePayments({ webhookSecret: SECRET });
+    const delivery = fake.signedDelivery({ id: "evt_2" }, NOW);
+    expect(
+      verifyStripeSignature({
+        secret: SECRET,
+        header: delivery.signature,
+        body: bytes(delivery.body),
+        now: NOW,
+      }),
+    ).toEqual({ ok: true });
+  });
+});
+
+describe("what a Stripe event means for a plan", () => {
+  const event = (type: string, object: Record<string, unknown>) => ({
+    id: "evt_1Abc",
+    type,
+    data: { object },
+  });
+  const paidCheckout = {
+    mode: "subscription",
+    payment_status: "paid",
+    client_reference_id: CUSTOMER,
+    customer: "cus_1",
+    subscription: "sub_1",
+  };
+  const subscription = (status: string) => ({
+    id: "sub_1",
+    status,
+    customer: "cus_1",
+    metadata: { [CUSTOMER_METADATA_KEY]: CUSTOMER },
+  });
+
+  it("turns a paid subscription checkout into Plus, with the provider's ids and the event's id", () => {
+    expect(readStripeEvent(event("checkout.session.completed", paidCheckout))).toEqual({
+      kind: "change",
+      event: {
+        type: "billing.changed",
+        source: "billing",
+        externalId: "evt_1Abc",
+        customerId: CUSTOMER,
+        plan: "plus",
+        provider: "stripe",
+        providerCustomerId: "cus_1",
+        providerSubscriptionId: "sub_1",
+        status: "active",
+      },
+    });
+  });
+
+  it("reads an expanded customer or subscription by its id", () => {
+    const read = readStripeEvent(
+      event("checkout.session.completed", {
+        ...paidCheckout,
+        customer: { id: "cus_9", email: "x" },
+        subscription: { id: "sub_9" },
+      }),
+    );
+    expect(read.kind === "change" && read.event.providerCustomerId).toBe("cus_9");
+    expect(read.kind === "change" && read.event.providerSubscriptionId).toBe("sub_9");
+  });
+
+  it("ignores a checkout that is not a paid subscription, or names no customer of ours", () => {
+    for (const object of [
+      { ...paidCheckout, payment_status: "unpaid" },
+      { ...paidCheckout, mode: "payment" },
+      { ...paidCheckout, client_reference_id: null },
+      { ...paidCheckout, client_reference_id: "+15551234567" },
+      { ...paidCheckout, client_reference_id: `${CUSTOMER}x` },
+    ]) {
+      expect(readStripeEvent(event("checkout.session.completed", object)).kind).toBe("ignored");
+    }
+  });
+
+  it("turns an active or trialing subscription into Plus and every other state into free", () => {
+    const plan = (type: string, status: string) => {
+      const read = readStripeEvent(event(type, subscription(status)));
+      return read.kind === "change" ? read.event.plan : read.kind;
+    };
+    expect(plan("customer.subscription.updated", "active")).toBe("plus");
+    expect(plan("customer.subscription.updated", "trialing")).toBe("plus");
+    for (const status of ["past_due", "unpaid", "canceled", "incomplete", "paused"]) {
+      expect(plan("customer.subscription.updated", status), status).toBe("free");
+    }
+    expect(plan("customer.subscription.deleted", "canceled")).toBe("free");
+    // A deletion is the end whatever state it reports.
+    expect(plan("customer.subscription.deleted", "active")).toBe("free");
+  });
+
+  it("ignores a subscription with no id of ours on it, and every other kind of event", () => {
+    expect(
+      readStripeEvent(
+        event("customer.subscription.updated", { ...subscription("active"), metadata: {} }),
+      ).kind,
+    ).toBe("ignored");
+    for (const type of ["invoice.paid", "customer.created", "charge.refunded"]) {
+      expect(readStripeEvent(event(type, {})).kind, type).toBe("ignored");
+    }
+  });
+
+  it("calls a delivery it cannot read unreadable, so Stripe sends it again", () => {
+    expect(readStripeEvent({ hello: "there" }).kind).toBe("unreadable");
+    expect(readStripeEvent(event("checkout.session.completed", { mode: 3 })).kind).toBe(
+      "unreadable",
+    );
+    expect(readStripeEvent(event("customer.subscription.updated", { id: "sub 1" })).kind).toBe(
+      "unreadable",
+    );
+    expect(readStripeEvent({ ...event("invoice.paid", {}), id: "evt 1; drop" }).kind).toBe(
+      "unreadable",
+    );
+  });
+});
+
+describe("the Stripe adapter", () => {
+  type Sent = { url: string; init: RequestInit };
+  const answering = (status: number, body: unknown, sent: Sent[]) =>
+    (async (url: unknown, init?: RequestInit) => {
+      sent.push({ url: String(url), init: init ?? {} });
+      return new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+    }) as typeof fetch;
+  const adapter = (send: typeof globalThis.fetch) =>
+    new StripePayments({
+      secretKey: "sk_test_123",
+      pricePlus: "price_Plus1",
+      returnUrl: "https://ambaron.test",
+      fetch: send,
+    });
+
+  it("makes a subscription checkout carrying our id, with the price and an idempotency key", async () => {
+    const sent: Sent[] = [];
+    const stripe = adapter(
+      answering(
+        200,
+        { id: "cs_test_abc", url: "https://checkout.stripe.com/c/pay/cs_test_abc" },
+        sent,
+      ),
+    );
+    expect(await stripe.createCheckout({ customerRef: CUSTOMER, idempotencyKey: "key-1" })).toEqual(
+      { url: "https://checkout.stripe.com/c/pay/cs_test_abc", sessionId: "cs_test_abc" },
+    );
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.url).toBe("https://api.stripe.com/v1/checkout/sessions");
+    expect(sent[0]?.init.method).toBe("POST");
+    const headers = sent[0]?.init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe("Bearer sk_test_123");
+    expect(headers["Content-Type"]).toBe("application/x-www-form-urlencoded");
+    expect(headers["Idempotency-Key"]).toBe("key-1");
+    const form = new URLSearchParams(String(sent[0]?.init.body));
+    expect(form.get("mode")).toBe("subscription");
+    expect(form.get("line_items[0][price]")).toBe("price_Plus1");
+    expect(form.get("line_items[0][quantity]")).toBe("1");
+    expect(form.get("client_reference_id")).toBe(CUSTOMER);
+    expect(form.get(`subscription_data[metadata][${CUSTOMER_METADATA_KEY}]`)).toBe(CUSTOMER);
+    expect(form.get("success_url")).toBe("https://ambaron.test");
+    expect(sent[0]?.init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("makes a portal page for the provider's customer", async () => {
+    const sent: Sent[] = [];
+    const stripe = adapter(
+      answering(200, { url: "https://billing.stripe.com/p/session/test_abc" }, sent),
+    );
+    expect(await stripe.createPortal({ providerCustomerId: "cus_1" })).toEqual({
+      url: "https://billing.stripe.com/p/session/test_abc",
+    });
+    expect(sent[0]?.url).toBe("https://api.stripe.com/v1/billing_portal/sessions");
+    const form = new URLSearchParams(String(sent[0]?.init.body));
+    expect(form.get("customer")).toBe("cus_1");
+    expect(form.get("return_url")).toBe("https://ambaron.test");
+    await expect(stripe.createPortal({ providerCustomerId: "cus_1&x=y" })).rejects.toThrow(
+      "the Stripe customer id is not in Stripe's shape",
+    );
+    expect(sent).toHaveLength(1);
+  });
+
+  it("fails in fixed words with a status and a numeric code, never Stripe's own words", async () => {
+    const said = "No such price: 'price_Plus1'; the key sk_test_123 was used";
+    const stripe = adapter(
+      answering(400, { error: { type: "invalid_request_error", message: said } }, []),
+    );
+    const error = await stripe
+      .createCheckout({ customerRef: CUSTOMER, idempotencyKey: "k" })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(PaymentsError);
+    expect((error as PaymentsError).message).toBe("Stripe refused the request");
+    expect((error as PaymentsError).details).toEqual({ status: 400, code: 4 });
+    expect(JSON.stringify(error)).not.toContain("sk_test");
+    expect(String(error)).not.toContain("No such price");
+  });
+
+  it("fails in fixed words when Stripe cannot be reached, answers no JSON or an address that is not https", async () => {
+    const down = adapter((async () => {
+      throw new Error("getaddrinfo ENOTFOUND api.stripe.com sk_test_123");
+    }) as typeof fetch);
+    await expect(
+      down.createCheckout({ customerRef: CUSTOMER, idempotencyKey: "k" }),
+    ).rejects.toThrow(/^Stripe could not be reached or did not answer in time$/);
+    const html = adapter(answering(502, "<html>bad gateway</html>", []));
+    const notJson = (await html
+      .createCheckout({ customerRef: CUSTOMER, idempotencyKey: "k" })
+      .catch((caught: unknown) => caught)) as PaymentsError;
+    expect(notJson.message).toBe("Stripe's answer was not JSON");
+    expect(notJson.details).toEqual({ status: 502 });
+    const plain = adapter(
+      answering(200, { id: "cs_test_abc", url: "http://checkout.example" }, []),
+    );
+    await expect(
+      plain.createCheckout({ customerRef: CUSTOMER, idempotencyKey: "k" }),
+    ).rejects.toThrow("Stripe's checkout answer could not be read");
+  });
+
+  it("says at its top that it has never met the live service", () => {
+    const top = readFileSync(new URL("../src/billing/stripe.ts", import.meta.url), "utf8").slice(
+      0,
+      600,
+    );
+    expect(top).toContain("NEVER RUN AGAINST THE LIVE SERVICE");
+  });
+});

@@ -124,6 +124,7 @@ describe("boundaries in the code", () => {
       "src/actions/outbox.ts", // the sweeps, which look across customers for stuck work
       "src/agent/runner.ts", // claiming an event, before its customer's scope is opened
       "src/approvals/service.ts", // finding an approval by its token
+      "src/billing/store.ts", // changing a buyer's plan and reading their provider ids: the run role can write neither the plan nor billing_accounts
       "src/db/scope.ts", // where it is defined
       "src/events/router.ts", // matching an event to a customer
       "src/http/dev-viewer.ts", // reading conversations on the developer's machine: development only, never registered in production

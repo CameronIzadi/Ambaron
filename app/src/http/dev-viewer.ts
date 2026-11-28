@@ -20,10 +20,11 @@ const MAX_MESSAGES = 500;
 const MAX_RUNS = 500;
 const MAX_STEPS = 5000;
 
-export type RunLabel = "shopping" | "tracking" | "remembering" | "talk only";
+export type RunLabel = "shopping" | "plan" | "tracking" | "remembering" | "talk only";
 
 const LABEL_TOOLS: [RunLabel, readonly string[]][] = [
   ["shopping", ["propose_payment", "find_products", "show_products"]],
+  ["plan", ["upgrade_to_plus", "manage_plan"]],
   ["tracking", ["create_task"]],
   ["remembering", ["update_card", "remember_observation"]],
 ];

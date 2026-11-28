@@ -5,6 +5,11 @@ import { routePath } from "hono/route";
 import { z } from "zod";
 import { renderApprovalPage, renderResultPage } from "../approvals/page.js";
 import type { Approvals } from "../approvals/service.js";
+import {
+  readStripeEvent,
+  STRIPE_MAX_BODY_BYTES,
+  verifyStripeSignature,
+} from "../billing/stripe.js";
 import type { FakeMessaging } from "../channels/fake.js";
 import { readLinqEvent, verifyLinqSignature } from "../channels/linq.js";
 import type { Db } from "../db/client.js";
@@ -30,6 +35,11 @@ export interface HttpDeps {
   devViewer?: { db: Db } | undefined;
   /** Present only when Linq is connected: what its webhook route checks deliveries against. */
   linq?: { webhookSecret: string; ourNumber: string } | undefined;
+  /**
+   * Present when payments are on: the secret the payment provider's webhook route checks
+   * deliveries against. Stripe's, or the stand-in's own.
+   */
+  stripe?: { webhookSecret: string } | undefined;
   /**
    * Told when the texting provider reports, in a delivery that passed its signature check,
    * that a text it had taken did not reach the buyer. Given the provider's id for that text.
@@ -188,6 +198,67 @@ export function createHttpApp(deps: HttpDeps): Hono {
             ? { status: result.status, reason: result.reason }
             : { status: result.status },
         );
+      },
+    );
+  }
+
+  // The payment provider's deliveries (docs/billing.md, rule 6), in the order of Linq's route.
+  // Every delivery that fails a check gets the same 400 and reaches nothing.
+  if (deps.stripe) {
+    const stripe = deps.stripe;
+    const now = deps.now ?? (() => new Date());
+    const refused = { error: "the delivery was refused" };
+
+    app.post(
+      "/webhooks/stripe",
+      // Turned away before any work is spent hashing it. Stripe's events are a few kilobytes.
+      bodyLimit({ maxSize: STRIPE_MAX_BODY_BYTES, onError: (c) => c.json(refused, 400) }),
+      async (c) => {
+        const body = new Uint8Array(await c.req.arrayBuffer());
+        if (body.byteLength > STRIPE_MAX_BODY_BYTES) {
+          // The check above trusts a Content-Length header when there is one.
+          return c.json(refused, 400);
+        }
+        const verified = verifyStripeSignature({
+          secret: stripe.webhookSecret,
+          header: c.req.header("stripe-signature"),
+          body,
+          now: now(),
+        });
+        if (!verified.ok) {
+          // Nothing from an unverified body is parsed, logged or stored. The reason is our own
+          // fixed words, kept in our log so that a wrong secret can be told from a quiet line.
+          console.warn(`stripe: webhook refused: ${verified.reason}`);
+          return c.json(refused, 400);
+        }
+
+        let payload: unknown;
+        try {
+          payload = JSON.parse(Buffer.from(body).toString("utf8"));
+        } catch {
+          return c.json(refused, 400);
+        }
+        const read = readStripeEvent(payload);
+        if (read.kind === "ignored") {
+          // Acknowledged, so that Stripe does not send it again. The reason is fixed words.
+          console.info(`stripe: event ignored: ${read.reason}`);
+          return c.json({ status: "ignored" });
+        }
+        if (read.kind === "unreadable") {
+          // An error answer makes Stripe send it again and shows the failure on its side. A
+          // 200 here would lose a buyer's payment in silence.
+          console.error(`stripe: could not read an event: ${read.reason}`);
+          return c.json({ error: "the event could not be read" }, 500);
+        }
+        // Our own code's event now, from a delivery whose signature was checked. If this
+        // throws, onError answers 500 and Stripe retries; the router's dedupe key drops the
+        // repeat if the first try was stored after all. A delivery that names no customer of
+        // ours is stored as dropped and changes nothing.
+        const result = await deps.router.ingest(read.event);
+        console.info(
+          `stripe: plan event ${result.status}${result.status === "dropped" ? `: ${result.reason}` : ""}`,
+        );
+        return c.json({ status: result.status === "dropped" ? "ignored" : "received" });
       },
     );
   }

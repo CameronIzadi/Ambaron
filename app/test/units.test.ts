@@ -151,6 +151,64 @@ describe("removing what must not be stored", () => {
     }
   });
 
+  it("removes a pasted payment link or checkout id wherever it stands, and never makes a text longer", () => {
+    const random = seededRandom(20261127);
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    const word = (length: number) =>
+      Array.from({ length }, () => letters[Math.floor(random() * letters.length)]).join("");
+    const contexts = [
+      ["", ""],
+      ["", " is this the right one?"],
+      ["pay here ", " thanks"],
+      ["(", ")"],
+      ["", "."],
+      ["", ","],
+      ["", "!"],
+      ['"', '"'],
+      ["<", ">"],
+      ["first line\n", "\nnext line"],
+      ["card 4111 1111 1111 1111 and ", ""],
+    ] as const;
+    for (let i = 0; i < 40; i += 1) {
+      const session = `cs_${random() < 0.5 ? "live" : "test"}_${word(20 + Math.floor(random() * 60))}`;
+      const links = [
+        `https://checkout.stripe.com/c/pay/${session}#fid${word(30)}%2B${word(8)}`,
+        `https://checkout.stripe.com/c/pay/${session}`,
+        `checkout.stripe.com/c/pay/${session}`,
+        `HTTPS://CHECKOUT.STRIPE.COM/c/pay/${session}`,
+        `https://billing.stripe.com/p/session/${random() < 0.5 ? "live" : "test"}_${word(40)}`,
+        `http://billing.stripe.com/p/session/test_${word(24)}?x=1`,
+      ];
+      for (const link of links) {
+        for (const [before, after] of contexts) {
+          const text = `${before}${link}${after}`;
+          const cleaned = redactInbound(text);
+          const expected = `${before.replace("4111 1111 1111 1111", "[card number removed]")}[link removed]${after}`;
+          expect(cleaned, text).toBe(expected);
+          expect(cleaned.length, text).toBeLessThanOrEqual(text.length);
+        }
+      }
+      // The id by itself, as a buyer might copy it out of the address.
+      expect(redactInbound(`my session is ${session}, ok?`)).toBe(
+        "my session is [link removed], ok?",
+      );
+    }
+  });
+
+  it("leaves Stripe's other pages and words that only look like an id alone", () => {
+    for (const text of [
+      "https://stripe.com/pricing",
+      "https://docs.stripe.com/payments/checkout",
+      "https://checkout.stripe.dev/c/pay/cs_test_abc",
+      "I paid by checkout. Stripe said ok",
+      "cs_test_short",
+      "docs_test_abcdefghijklmnop",
+      "the cs_prod_abcdefghijklmnop job",
+    ]) {
+      expect(redactInbound(text), text).toBe(text);
+    }
+  });
+
   it("takes nothing but a whole token after /sign-in-link/ for a sign-in link", () => {
     for (const text of [
       `https://ambaron.test/sign-in-link/${"a".repeat(42)}`,
@@ -1121,10 +1179,12 @@ describe("tools offered by kind of run", () => {
     expect(names("customer")).toEqual([
       "create_task",
       "find_products",
+      "manage_plan",
       "remember_observation",
       "reply_to_customer",
       "show_products",
       "update_card",
+      "upgrade_to_plus",
     ]);
     // The payment tool is offered only while PAY_ON_BEHALF is "stand-in", and then only to a
     // run the buyer's own message started.
@@ -1135,11 +1195,13 @@ describe("tools offered by kind of run", () => {
     expect(withPayments("customer")).toEqual([
       "create_task",
       "find_products",
+      "manage_plan",
       "propose_payment",
       "remember_observation",
       "reply_to_customer",
       "show_products",
       "update_card",
+      "upgrade_to_plus",
     ]);
     expect(withPayments("third_party")).toEqual(names("third_party"));
     expect(withPayments("system")).toEqual(names("system"));

@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import type { Outbox } from "../actions/outbox.js";
 import type { AlertRunner } from "../alerts/types.js";
 import type { Approvals } from "../approvals/service.js";
-import type { BillingEvents } from "../billing/types.js";
+import type { BillingEvents, PlanLinks } from "../billing/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db } from "../db/client.js";
@@ -68,6 +68,8 @@ export interface RunnerDeps {
   alerts: AlertRunner;
   /** What a billing.changed event does (docs/billing.md). No model is asked. */
   billing: BillingEvents;
+  /** Makes the buyer's plan links for the plan tools, sealed. Left out, none can be made. */
+  plans?: PlanLinks;
   /**
    * Asked in order about each of the buyer's texts, after it is stored and before any model
    * is. The first that answers "handled" ends the event (src/agent/gates.ts).
@@ -569,6 +571,7 @@ export class Runner {
       outbox: this.deps.outbox,
       approvals: this.deps.approvals,
       products: this.deps.products,
+      plans: this.deps.plans,
       payOnBehalf: this.deps.payOnBehalf === true,
       buyerWords: input.buyerWords,
       nextKey: keyMaker(input.eventId),

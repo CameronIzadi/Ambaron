@@ -11,12 +11,13 @@ import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { executeTool, type ToolContext, toolMarks, toolsFor } from "../src/agent/tools.js";
 import { optOutGate } from "../src/alerts/opt-out.js";
 import { StandInAlerts } from "../src/alerts/stand-in.js";
-import { allowanceGate } from "../src/billing/allowance.js";
-import { StandInBilling } from "../src/billing/stand-in.js";
+import { allowanceGate, WholeMessageCommands } from "../src/billing/allowance.js";
+import { Billing } from "../src/billing/service.js";
+import { NOW_PLUS_TEXT } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { events, messages, runs } from "../src/db/schema.js";
+import { customers, events, messages, runs } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import {
   freshDatabase,
@@ -85,6 +86,7 @@ describe("a check's search.found event", () => {
     const asked = h.model.requests.length;
     const texts = h.messaging.sent.length;
     const event = searchFound(customerId);
+    const billing = vi.spyOn(h.ambaron.billing, "apply");
 
     const first = await h.ambaron.router.ingest(event);
     if (first.status !== "accepted") {
@@ -103,7 +105,7 @@ describe("a check's search.found event", () => {
     expect((h.ambaron.alerts as StandInAlerts).handled).toHaveLength(1);
     expect(h.model.requests).toHaveLength(asked);
     expect(h.messaging.sent).toHaveLength(texts);
-    expect((h.ambaron.billing as StandInBilling).applied).toEqual([]);
+    expect(billing).not.toHaveBeenCalled();
   });
 
   it("is dropped when it names nobody, and refused when its items are not 1 to 8", async () => {
@@ -218,12 +220,13 @@ describe("a check's search.found event", () => {
 });
 
 describe("a billing.changed event", () => {
-  it("is trusted as system, reaches the billing stand-in once, and asks no model", async () => {
+  it("is trusted as system, reaches billing once, changes the plan in fixed words and asks no model", async () => {
     const h = harness(database, { script: replyOnce("hi"), nothingSaidLine: true });
-    const { customerId } = await buyer(h);
+    const { phone, customerId } = await buyer(h);
     const asked = h.model.requests.length;
     const texts = h.messaging.sent.length;
     const event = billingChanged(customerId);
+    const applied = vi.spyOn(h.ambaron.billing, "apply");
 
     const first = await h.ambaron.router.ingest(event);
     if (first.status !== "accepted") {
@@ -234,18 +237,25 @@ describe("a billing.changed event", () => {
       trust: "system",
       attempts: 1,
     });
-    expect(h.ambaron.billing).toBeInstanceOf(StandInBilling);
-    expect((h.ambaron.billing as StandInBilling).applied).toEqual([event]);
+    expect(h.ambaron.billing).toBeInstanceOf(Billing);
+    expect(applied).toHaveBeenCalledTimes(1);
+    expect(applied.mock.calls[0]?.[0].event).toEqual(event);
 
     expect(await h.ambaron.router.ingest(event)).toEqual({ status: "duplicate" });
-    expect((h.ambaron.billing as StandInBilling).applied).toHaveLength(1);
+    expect(applied).toHaveBeenCalledTimes(1);
     expect(h.model.requests).toHaveLength(asked);
-    expect(h.messaging.sent).toHaveLength(texts);
+    expect(h.messaging.sent).toHaveLength(texts + 1);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(NOW_PLUS_TEXT);
+    const [row] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select({ plan: customers.plan }).from(customers).where(eq(customers.id, customerId)),
+    );
+    expect(row?.plan).toBe("plus");
     expect((h.ambaron.alerts as StandInAlerts).handled).toEqual([]);
   });
 
   it("is dropped when it names nobody, and is never one a webhook may deliver", async () => {
     const h = harness(database);
+    const applied = vi.spyOn(h.ambaron.billing, "apply");
     expect(await h.ambaron.router.ingest(billingChanged(randomUUID()))).toEqual({
       status: "dropped",
       reason: "no customer matched this event",
@@ -257,7 +267,7 @@ describe("a billing.changed event", () => {
         reason: "the event did not match a known shape",
       });
     }
-    expect((h.ambaron.billing as StandInBilling).applied).toEqual([]);
+    expect(applied).not.toHaveBeenCalled();
     expect((h.ambaron.alerts as StandInAlerts).handled).toEqual([]);
   });
 });
@@ -424,16 +434,19 @@ describe("the gates before a buyer's text starts a model run", () => {
     expect(h.messaging.bodies(phone)).toEqual(["A fixed line."]);
   });
 
-  it("wires the opt-out gate and then the allowance gate, each of which says go on for now", async () => {
+  it("wires the opt-out gate, which says go on for now, and then the allowance gate", async () => {
     const config = loadConfig({} as NodeJS.ProcessEnv);
     const h = harness(database, { script: replyOnce("hi") });
     const deps = { outbox: h.ambaron.outbox, clock: h.clock, config };
     const input = {} as GateInput;
     expect(optOutGate(deps).name).toBe("opt-out");
-    expect(allowanceGate(deps).name).toBe("allowance");
+    expect(
+      allowanceGate({ ...deps, plans: h.ambaron.billing, commands: new WholeMessageCommands() })
+        .name,
+    ).toBe("allowance");
     expect(await optOutGate(deps).check(input)).toBe("go_on");
-    expect(await allowanceGate(deps).check(input)).toBe("go_on");
-    // With the app's own gates, a text is answered by the model as before.
+    // With the app's own gates, a text well inside the allowance is answered by the model as
+    // before. The allowance gate's own tests are in test/billing-allowance.test.ts.
     const phone = newPhone();
     await h.text(phone, "stop");
     expect(h.messaging.bodies(phone)).toEqual(["hi"]);

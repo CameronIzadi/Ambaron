@@ -1,0 +1,479 @@
+// The monthly allowance of texts and the meter behind it (docs/billing.md, rules 3 and 4).
+
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { MessageGate } from "../src/agent/gates.js";
+import { StandInAlerts } from "../src/alerts/stand-in.js";
+import {
+  allowanceGate,
+  registerPlanCommands,
+  WholeMessageCommands,
+  wholeMessage,
+} from "../src/billing/allowance.js";
+import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
+import type { FakePayments } from "../src/billing/payments.js";
+import type { PlanLinks } from "../src/billing/types.js";
+import {
+  ALLOWANCE_NOTICE_FREE,
+  PAST_GRACE_FREE,
+  PAST_GRACE_PLUS,
+  UPGRADE_TEXT,
+} from "../src/billing/wording.js";
+import type { Database } from "../src/db/client.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
+import { customers, events, messages, runSteps, runs } from "../src/db/schema.js";
+import { systemRun } from "../src/db/scope.js";
+import { secretPlaceholder } from "../src/secrets/vault.js";
+import {
+  everythingTheModelSaw,
+  freshDatabase,
+  type Harness,
+  harness,
+  newPhone,
+  replyOnce,
+} from "./helpers.js";
+
+let database: Database;
+beforeAll(async () => {
+  database = await freshDatabase();
+});
+afterAll(async () => {
+  await database.close();
+});
+
+const LINK = secretPlaceholder("plan_link");
+/** Three texts a month and two of grace, so that a test does not need thirty-five texts. */
+const SMALL = { TEXTS_PER_MONTH_FREE: "3", TEXTS_GRACE_FREE: "2" };
+const DAY_MINUTES = 24 * 60;
+
+function fake(h: Harness): FakePayments {
+  if (!h.ambaron.fakePayments) {
+    throw new Error("the harness should have the stand-in payment provider");
+  }
+  return h.ambaron.fakePayments;
+}
+
+/** A fixed text as the buyer receives it: the latest checkout's address in place of the link. */
+function withLink(h: Harness, body: string, checkout = -1): string {
+  const url = fake(h).checkouts.at(checkout)?.url;
+  if (!url) {
+    throw new Error("no checkout was made");
+  }
+  return body.replace(LINK, url);
+}
+
+/** Texts from one buyer, one after another, the first of which makes them a customer. */
+async function texts(h: Harness, phone: string, bodies: string[]): Promise<void> {
+  for (const body of bodies) {
+    const result = await h.text(phone, body);
+    if (result.status !== "accepted") {
+      throw new Error(`a text was not accepted: ${result.status}`);
+    }
+  }
+}
+
+const numbered = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, at) => `text ${from + at}`);
+
+async function setPlus(h: Harness, phone: string): Promise<void> {
+  const { customerId } = await h.scopeFor(phone);
+  await systemRun(h.ambaron.db, (tx) =>
+    tx.update(customers).set({ plan: "plus" }).where(eq(customers.id, customerId)),
+  );
+}
+
+async function runCount(h: Harness, phone: string): Promise<number> {
+  const scope = await h.scopeFor(phone);
+  return (await scope.run((tx) => tx.select({ id: runs.id }).from(runs))).length;
+}
+
+describe("the allowance on the free plan, as the contract sets it", () => {
+  it("answers the thirtieth text and adds the notice with the Plus link once, just before the answer", async () => {
+    const h = harness(database, { script: replyOnce("ok") });
+    const phone = newPhone();
+    await texts(h, phone, numbered(1, 29));
+    expect(h.messaging.bodies(phone)).toEqual(Array(29).fill("ok"));
+    await texts(h, phone, ["text 30"]);
+    expect(h.messaging.bodies(phone).slice(29)).toEqual([withLink(h, ALLOWANCE_NOTICE_FREE), "ok"]);
+    await texts(h, phone, ["text 31", "text 32"]);
+    expect(h.messaging.bodies(phone).slice(31)).toEqual(["ok", "ok"]);
+    expect(fake(h).checkouts).toHaveLength(1);
+    expect(fake(h).checkouts[0]?.customerRef).toBe((await h.scopeFor(phone)).customerId);
+  });
+});
+
+describe("the allowance, its grace and past it", () => {
+  it("answers inside the grace, then starts no model run and sends the fixed line once in 24 hours", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const phone = newPhone();
+    await texts(h, phone, numbered(1, 5));
+    const notice = withLink(h, ALLOWANCE_NOTICE_FREE);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", notice, "ok", "ok", "ok"]);
+    const asked = h.model.requests.length;
+    const ran = await runCount(h, phone);
+
+    await texts(h, phone, ["text 6"]);
+    expect(h.model.requests).toHaveLength(asked);
+    expect(await runCount(h, phone)).toBe(ran);
+    const line = withLink(h, PAST_GRACE_FREE);
+    expect(h.messaging.bodies(phone).slice(6)).toEqual([line]);
+
+    // Inside the 24 hours: nothing at all, and still no model run.
+    h.clock.advanceMinutes(DAY_MINUTES - 1);
+    await texts(h, phone, ["text 7", "text 8"]);
+    expect(h.messaging.bodies(phone)).toHaveLength(7);
+    h.clock.advanceMinutes(2);
+    await texts(h, phone, ["text 9"]);
+    expect(h.messaging.bodies(phone).slice(7)).toEqual([withLink(h, PAST_GRACE_FREE)]);
+    expect(h.model.requests).toHaveLength(asked);
+    expect(await runCount(h, phone)).toBe(ran);
+
+    // Every one of those texts was stored and its event finished.
+    const scope = await h.scopeFor(phone);
+    const inbound = await scope.run((tx) =>
+      tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "in")),
+    );
+    expect(inbound).toHaveLength(9);
+    const states = await scope.run((tx) => tx.select({ status: events.status }).from(events));
+    expect(states.every((row) => row.status === "done")).toBe(true);
+  });
+
+  it("keeps every link out of the stored messages, the trace and the model's context", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const phone = newPhone();
+    await texts(h, phone, numbered(1, 6));
+    const host = fake(h).host;
+    expect(fake(h).checkouts.length).toBeGreaterThan(0);
+    expect(h.messaging.bodies(phone).filter((body) => body.includes(host))).toHaveLength(2);
+    const scope = await h.scopeFor(phone);
+    const stored = await scope.run((tx) =>
+      tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "out")),
+    );
+    expect(stored.map((row) => row.body)).toContain(ALLOWANCE_NOTICE_FREE);
+    expect(stored.map((row) => row.body)).toContain(PAST_GRACE_FREE);
+    expect(JSON.stringify(stored)).not.toContain(host);
+    const steps = await scope.run((tx) => tx.select().from(runSteps));
+    expect(steps.length).toBeGreaterThan(0);
+    expect(JSON.stringify(steps)).not.toContain(host);
+    expect(everythingTheModelSaw(h.model)).not.toContain(host);
+    expect(everythingTheModelSaw(h.model)).not.toContain("cs_test_");
+  });
+
+  it("counts a text the gate answered alone, an alert and a fixed text as nothing, and alerts still go out past the limit", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const phone = newPhone();
+    await texts(h, phone, numbered(1, 7));
+    const scope = await h.scopeFor(phone);
+    const since = monthStartOnClock(h.clock.now(), "America/New_York");
+    expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(5);
+
+    // An alert run reaches a model and is still not one of the buyer's texts.
+    vi.spyOn(h.ambaron.alerts, "handle").mockImplementation(async (input) => {
+      const conversationId = await input.scope.run((tx) =>
+        ensureCustomerConversation(tx, input.scope.customerId),
+      );
+      return input.runModel({ conversationId, eventNote: "[Cars a check found.]" });
+    });
+    const found = await h.ambaron.router.ingest({
+      type: "search.found",
+      source: "check",
+      externalId: `check-${randomUUID()}`,
+      customerId: scope.customerId,
+      searchId: randomUUID(),
+      checkCount: 1,
+      items: [{ listingId: randomUUID(), kind: "new" }],
+    });
+    expect(found.status).toBe("accepted");
+    expect(vi.mocked(h.ambaron.alerts.handle)).toHaveBeenCalledTimes(1);
+    const kinds = await scope.run((tx) => tx.select({ trust: runs.trust }).from(runs));
+    expect(kinds.filter((row) => row.trust === "alert")).toHaveLength(1);
+    expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(5);
+    expect(h.ambaron.alerts).toBeInstanceOf(StandInAlerts);
+  });
+
+  it("acts by itself on plus or upgrade as the whole message past the grace, and not on a longer message", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const phone = newPhone();
+    await texts(h, phone, numbered(1, 6));
+    const asked = h.model.requests.length;
+    const sent = h.messaging.bodies(phone).length;
+    const checkouts = fake(h).checkouts.length;
+
+    // Not a command: inside the 24 hours, so nothing at all is sent for it.
+    await texts(h, phone, ["plus please, and a truck"]);
+    expect(h.messaging.bodies(phone)).toHaveLength(sent);
+    expect(fake(h).checkouts).toHaveLength(checkouts);
+
+    await texts(h, phone, ["  PLUS "]);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual([withLink(h, UPGRADE_TEXT)]);
+    await texts(h, phone, ["Upgrade"]);
+    expect(h.messaging.bodies(phone).slice(sent + 1)).toEqual([withLink(h, UPGRADE_TEXT)]);
+    expect(fake(h).checkouts).toHaveLength(checkouts + 2);
+    expect(h.model.requests).toHaveLength(asked);
+  });
+
+  it("does not take plus as a command inside the allowance: the model answers it", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const phone = newPhone();
+    await texts(h, phone, ["hello", "plus"]);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok"]);
+    expect(fake(h).checkouts).toEqual([]);
+  });
+
+  it("runs a command registered by another slice past the grace, and only for the whole message", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const ran: string[] = [];
+    for (const words of ["pause", "resume", "end my search"]) {
+      h.ambaron.commands.register(words, async (input) => {
+        ran.push(`${words} ${input.plan}`);
+        return "done";
+      });
+    }
+    expect(h.ambaron.commands.words()).toEqual([
+      "end my search",
+      "pause",
+      "plus",
+      "resume",
+      "upgrade",
+    ]);
+    expect(() => h.ambaron.commands.register(" Pause", async () => "done")).toThrow(
+      'the command "pause" is registered already',
+    );
+    const phone = newPhone();
+    // Inside the allowance a command's words are the model's to answer.
+    await texts(h, phone, ["pause", "text 2", "text 3", "text 4", "text 5"]);
+    expect(ran).toEqual([]);
+    const asked = h.model.requests.length;
+    const sent = h.messaging.bodies(phone).length;
+
+    await texts(h, phone, ["pause please, and also find me a truck"]);
+    expect(ran).toEqual([]);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual([withLink(h, PAST_GRACE_FREE)]);
+    await texts(h, phone, ["Pause", "end my search ", "RESUME"]);
+    expect(ran).toEqual(["pause free", "end my search free", "resume free"]);
+    // The commands wrote no text of their own, and the past-the-grace line is not sent again.
+    expect(h.messaging.bodies(phone)).toHaveLength(sent + 1);
+    expect(h.model.requests).toHaveLength(asked);
+  });
+
+  it("gives a Plus buyer an allowance and grace too, with its own line that offers no link", async () => {
+    const h = harness(database, {
+      script: replyOnce("ok"),
+      settings: { TEXTS_PER_MONTH_PLUS: "2", TEXTS_GRACE_PLUS: "1" },
+    });
+    const phone = newPhone();
+    await texts(h, phone, ["hello"]);
+    await setPlus(h, phone);
+    await texts(h, phone, ["text 2", "text 3"]);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok"]);
+    const asked = h.model.requests.length;
+    // "plus" from a buyer who has it is any other text past the grace.
+    await texts(h, phone, ["plus", "text 5"]);
+    expect(h.messaging.bodies(phone).slice(3)).toEqual([PAST_GRACE_PLUS]);
+    expect(h.model.requests).toHaveLength(asked);
+    expect(fake(h).checkouts).toEqual([]);
+  });
+
+  it("turns the month on the buyer's own clock", async () => {
+    const h = harness(database, {
+      script: replyOnce("ok"),
+      settings: { TEXTS_PER_MONTH_FREE: "2", TEXTS_GRACE_FREE: "0" },
+    });
+    // From 13 November 15:00 to 30 November 10:00, UTC: 23:00 that day in Auckland.
+    h.clock.advanceMinutes(16 * DAY_MINUTES + 19 * 60);
+    const newYork = newPhone();
+    const auckland = newPhone();
+    await texts(h, newYork, ["hello"]);
+    await texts(h, auckland, ["hello"]);
+    const { customerId } = await h.scopeFor(auckland);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(customers)
+        .set({ timezone: "Pacific/Auckland" })
+        .where(eq(customers.id, customerId)),
+    );
+    await texts(h, newYork, ["text 2"]);
+    await texts(h, auckland, ["text 2"]);
+    // 11:30 UTC: 1 December 00:30 in Auckland, still 30 November in New York.
+    h.clock.advanceMinutes(90);
+    await texts(h, newYork, ["text 3"]);
+    await texts(h, auckland, ["text 3"]);
+    expect(h.messaging.bodies(newYork).at(-1)).toBe(withLink(h, PAST_GRACE_FREE));
+    expect(h.messaging.bodies(auckland).at(-1)).toBe("ok");
+    expect(h.messaging.bodies(auckland).filter((body) => body === "ok")).toHaveLength(3);
+  });
+
+  it("sends each fixed text once when the gate is asked again for the same event", async () => {
+    let h: Harness | undefined;
+    const twice: MessageGate = {
+      name: "allowance, asked twice",
+      async check(input) {
+        if (!h) {
+          throw new Error("no app yet");
+        }
+        const gate = allowanceGate({
+          outbox: h.ambaron.outbox,
+          clock: h.clock,
+          config: h.ambaron.config,
+          plans: h.ambaron.billing,
+          commands: h.ambaron.commands,
+        });
+        await gate.check(input);
+        return gate.check(input);
+      },
+    };
+    h = harness(database, { script: replyOnce("ok"), settings: SMALL, gates: [twice] });
+    const phone = newPhone();
+    await texts(h, phone, numbered(1, 6));
+    expect(h.messaging.bodies(phone)).toEqual([
+      "ok",
+      "ok",
+      withLink(h, ALLOWANCE_NOTICE_FREE, 0),
+      "ok",
+      "ok",
+      "ok",
+      withLink(h, PAST_GRACE_FREE, 1),
+    ]);
+    await texts(h, phone, ["plus"]);
+    expect(h.messaging.bodies(phone).slice(7)).toEqual([withLink(h, UPGRADE_TEXT)]);
+    // One checkout for each text with a link, however often the gate was asked.
+    expect(fake(h).checkouts).toHaveLength(3);
+  });
+
+  it("leaves the notice for the next text when no link can be made, and sends the line without one past the grace", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const phone = newPhone();
+    await texts(h, phone, ["text 1", "text 2"]);
+    fake(h).failing = true;
+    await texts(h, phone, ["text 3"]);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok"]);
+    fake(h).failing = false;
+    await texts(h, phone, ["text 4", "text 5"]);
+    expect(h.messaging.bodies(phone).slice(3)).toEqual([
+      withLink(h, ALLOWANCE_NOTICE_FREE),
+      "ok",
+      "ok",
+    ]);
+    fake(h).failing = true;
+    await texts(h, phone, ["text 6"]);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PLUS);
+  });
+
+  it("sends no link and offers nothing that cannot be given when payments are off", async () => {
+    const off: PlanLinks = {
+      connected: false,
+      sealedCheckout: async () => {
+        throw new Error("payments are off");
+      },
+      sealedPortal: async () => {
+        throw new Error("payments are off");
+      },
+    };
+    let h: Harness | undefined;
+    const gate: MessageGate = {
+      name: "allowance with payments off",
+      async check(input) {
+        if (!h) {
+          throw new Error("no app yet");
+        }
+        const commands = new WholeMessageCommands();
+        registerPlanCommands(commands, { outbox: h.ambaron.outbox, plans: off });
+        return allowanceGate({
+          outbox: h.ambaron.outbox,
+          clock: h.clock,
+          config: h.ambaron.config,
+          plans: off,
+          commands,
+        }).check(input);
+      },
+    };
+    h = harness(database, { script: replyOnce("ok"), settings: SMALL, gates: [gate] });
+    const phone = newPhone();
+    await texts(h, phone, numbered(1, 6));
+    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok", "ok", "ok", PAST_GRACE_PLUS]);
+    h.clock.advanceMinutes(DAY_MINUTES + 1);
+    await texts(h, phone, ["plus"]);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PLUS);
+  });
+});
+
+describe("the meter", () => {
+  it("finds the start of the month on the buyer's clock, across a change of the clocks", () => {
+    // New York left summer time at 2:00 on 1 November 2026: midnight was still UTC-4.
+    expect(monthStartOnClock(new Date("2026-11-13T15:00:00Z"), "America/New_York")).toEqual(
+      new Date("2026-11-01T04:00:00Z"),
+    );
+    expect(monthStartOnClock(new Date("2026-03-20T15:00:00Z"), "America/New_York")).toEqual(
+      new Date("2026-03-01T05:00:00Z"),
+    );
+    // Already December in Auckland.
+    expect(monthStartOnClock(new Date("2026-11-30T11:30:00Z"), "Pacific/Auckland")).toEqual(
+      new Date("2026-11-30T11:00:00Z"),
+    );
+    expect(monthStartOnClock(new Date("2026-11-30T10:30:00Z"), "Pacific/Auckland")).toEqual(
+      new Date("2026-10-31T11:00:00Z"),
+    );
+    expect(monthStartOnClock(new Date("2027-01-01T00:30:00Z"), "UTC")).toEqual(
+      new Date("2027-01-01T00:00:00Z"),
+    );
+    // A timezone that cannot be read is taken as New York's, as the timers take it.
+    expect(monthStartOnClock(new Date("2026-11-13T15:00:00Z"), "Mars/Olympus")).toEqual(
+      new Date("2026-11-01T04:00:00Z"),
+    );
+  });
+
+  it("counts a text once however many tries it took, in the month of its first try, and can leave one out", async () => {
+    const h = harness(database, { script: replyOnce("ok") });
+    const phone = newPhone();
+    await texts(h, phone, ["one", "two", "three"]);
+    const scope = await h.scopeFor(phone);
+    const since = monthStartOnClock(h.clock.now(), "America/New_York");
+    const kept = await scope.run((tx) =>
+      tx.select({ eventId: runs.eventId, model: runs.model }).from(runs),
+    );
+    expect(kept).toHaveLength(3);
+    const [first, second] = kept;
+    if (!first || !second) {
+      throw new Error("the runs were not kept");
+    }
+    // A second try of the first text.
+    await scope.run((tx) =>
+      tx.insert(runs).values({
+        customerId: scope.customerId,
+        eventId: first.eventId,
+        model: first.model,
+        trust: "customer",
+        startedAt: h.clock.now(),
+      }),
+    );
+    expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(3);
+    expect(await scope.run((tx) => textsRunSince(tx, { since, leavingOut: first.eventId }))).toBe(
+      2,
+    );
+    // A text first tried last month belongs to last month, even if a later try is in this one.
+    await scope.run((tx) =>
+      tx.insert(runs).values({
+        customerId: scope.customerId,
+        eventId: second.eventId,
+        model: second.model,
+        trust: "customer",
+        startedAt: new Date(since.getTime() - 60_000),
+      }),
+    );
+    expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(2);
+  });
+
+  it("compares the whole message, trimmed and lower-cased, and nothing looser", () => {
+    expect(wholeMessage("  PLUS\n")).toBe("plus");
+    expect(wholeMessage("End My Search")).toBe("end my search");
+    const commands = new WholeMessageCommands();
+    const handler = async () => "done" as const;
+    commands.register("plus", handler);
+    expect(commands.find(" Plus ")).toBe(handler);
+    for (const body of ["plus!", "plus please", "get plus", "p l u s", "pluss"]) {
+      expect(commands.find(body), body).toBeUndefined();
+    }
+    expect(() => commands.register("   ", handler)).toThrow("a command needs words");
+  });
+});

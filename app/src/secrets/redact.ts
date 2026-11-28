@@ -9,6 +9,18 @@ const APPROVAL_LINK = /\/a\/[A-Za-z0-9_-]{20,}/g;
 // 32 bytes in base64url, with no such character after them. An address with /s/ in it,
 // of any length, is a shop's and comes through whole.
 const SIGNIN_LINK = /\/sign-in-link\/[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
+// A link to pay for Plus or to change the plan, on the payment provider's own pages
+// (docs/billing.md, rule 5). Whoever holds a checkout link can pay on the buyer's account, so one
+// pasted back into the chat is not kept. The whole address goes, from the host to the first
+// space, quote or bracket, with or without its scheme, in any case. A full stop or a comma at
+// its end is the sentence's, and stays.
+const PAYMENT_LINK =
+  /(?:https?:\/\/)?(?:checkout|billing)\.stripe\.com\/[^\s<>"'()[\]]*[^\s<>"'()[\].,;:!?]/gi;
+// A checkout session's id by itself, which is what makes a checkout link one buyer's.
+const CHECKOUT_SESSION = /(?<![A-Za-z0-9_])cs_(?:live|test)_[A-Za-z0-9]{10,}/g;
+// Shorter than the shortest text either pattern takes (18 characters), so that removing one
+// never makes a text longer: a text at the length limit would otherwise be refused by its run.
+const PAYMENT_LINK_REMOVED = "[link removed]";
 const CARD_REMOVED = "[card number removed]";
 
 /**
@@ -293,7 +305,8 @@ function removeCards(text: string): string {
 }
 
 /**
- * Removes payment card numbers and approval links from text that came from outside.
+ * Removes payment card numbers, approval links, sign-in links and payment links from text
+ * that came from outside.
  *
  * A card number is recognised when it starts and measures like a card of a known brand,
  * passes the standard check digit, and is written the way cards are written: in one run,
@@ -306,7 +319,9 @@ export function redactInbound(text: string): string {
   return removeCards(
     text
       .replace(APPROVAL_LINK, "/a/[link removed]")
-      .replace(SIGNIN_LINK, "/sign-in-link/[link removed]"),
+      .replace(SIGNIN_LINK, "/sign-in-link/[link removed]")
+      .replace(PAYMENT_LINK, PAYMENT_LINK_REMOVED)
+      .replace(CHECKOUT_SESSION, PAYMENT_LINK_REMOVED),
   );
 }
 

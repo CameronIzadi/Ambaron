@@ -1,0 +1,342 @@
+// The tools for the buyer's plan, upgrade_to_plus and manage_plan (docs/billing.md, rule 5 and
+// "The tools"), and how payments are wired at start (rule 10).
+
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { call } from "../src/agent/models/scripted.js";
+import {
+  executeTool,
+  keyMaker,
+  type ToolContext,
+  toolMarks,
+  toolsFor,
+} from "../src/agent/tools.js";
+import { createAmbaron } from "../src/app.js";
+import type { FakePayments } from "../src/billing/payments.js";
+import { MANAGE_PLAN_TEXT, UPGRADE_TEXT } from "../src/billing/wording.js";
+import { FakeMessaging } from "../src/channels/fake.js";
+import { loadConfig } from "../src/config.js";
+import type { Database } from "../src/db/client.js";
+import { customers, messages, runSteps, runs } from "../src/db/schema.js";
+import { systemRun } from "../src/db/scope.js";
+import { secretPlaceholder } from "../src/secrets/vault.js";
+import {
+  byBuyerText,
+  everythingTheModelSaw,
+  freshDatabase,
+  type Harness,
+  harness,
+  newPhone,
+} from "./helpers.js";
+
+let database: Database;
+beforeAll(async () => {
+  database = await freshDatabase();
+});
+afterAll(async () => {
+  await database.close();
+});
+
+const LINK = secretPlaceholder("plan_link");
+
+function fake(h: Harness): FakePayments {
+  if (!h.ambaron.fakePayments) {
+    throw new Error("the harness should have the stand-in payment provider");
+  }
+  return h.ambaron.fakePayments;
+}
+
+/** A model that greets, calls one plan tool when asked, and stops once the tool has answered. */
+const planScript = byBuyerText(
+  {
+    "I want Plus": (_request, outputs) =>
+      outputs.length === 0 ? [call("upgrade_to_plus", {})] : undefined,
+    "cancel my plan": (_request, outputs) =>
+      outputs.length === 0 ? [call("manage_plan", {})] : undefined,
+  },
+  (_request, outputs) =>
+    outputs.length === 0 ? [call("reply_to_customer", { text: "hi", finished: true })] : undefined,
+);
+
+/** What the plan tools answered the model in this harness so far. */
+function planOutputs(h: Harness): Record<string, unknown>[] {
+  return h.model.requests.flatMap((request) =>
+    request.messages.flatMap((message) =>
+      message.role === "tool" ? [JSON.parse(message.content) as Record<string, unknown>] : [],
+    ),
+  );
+}
+
+async function setPlan(h: Harness, phone: string, plan: "free" | "plus"): Promise<void> {
+  const { customerId } = await h.scopeFor(phone);
+  await systemRun(h.ambaron.db, (tx) =>
+    tx.update(customers).set({ plan }).where(eq(customers.id, customerId)),
+  );
+}
+
+describe("upgrade_to_plus", () => {
+  it("texts the fixed words with a checkout made for the buyer, and the address reaches no stored text, step or model", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    await h.text(phone, "I want Plus");
+    const { customerId } = await h.scopeFor(phone);
+    expect(fake(h).checkouts).toHaveLength(1);
+    const checkout = fake(h).checkouts[0];
+    expect(checkout?.customerRef).toBe(customerId);
+    expect(h.messaging.bodies(phone)).toEqual([
+      "hi",
+      UPGRADE_TEXT.replace(LINK, checkout?.url ?? ""),
+    ]);
+    expect(planOutputs(h)).toContainEqual(expect.objectContaining({ ok: true, status: "sent" }));
+
+    const host = fake(h).host;
+    const scope = await h.scopeFor(phone);
+    const out = await scope.run((tx) =>
+      tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "out")),
+    );
+    expect(out.map((row) => row.body)).toEqual(["hi", UPGRADE_TEXT]);
+    const steps = await scope.run((tx) => tx.select().from(runSteps));
+    expect(steps.some((step) => step.toolName === "upgrade_to_plus")).toBe(true);
+    for (const seen of [JSON.stringify(steps), everythingTheModelSaw(h.model)]) {
+      expect(seen).not.toContain(host);
+      expect(seen).not.toContain(checkout?.sessionId);
+    }
+  });
+
+  it("refuses a buyer already on Plus, and a link as the first text of the thread", async () => {
+    const h = harness(database, { script: planScript });
+    const first = newPhone();
+    await h.text(first, "I want Plus");
+    expect(planOutputs(h)).toContainEqual({
+      ok: false,
+      error:
+        "a link cannot be the first text to the buyer. Reply to them first, then call this again.",
+    });
+    expect(h.messaging.bodies(first)).toEqual([]);
+
+    const plus = newPhone();
+    await h.text(plus, "hello");
+    await setPlan(h, plus, "plus");
+    await h.text(plus, "I want Plus");
+    expect(planOutputs(h)).toContainEqual({
+      ok: false,
+      error: "the buyer is already on Plus. To change the card or cancel, use manage_plan.",
+    });
+    expect(h.messaging.bodies(plus)).toEqual(["hi"]);
+    expect(fake(h).checkouts).toEqual([]);
+  });
+
+  it("makes one checkout and one text when the event is run again", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const scope = await h.scopeFor(phone);
+    const [run] = await scope.run((tx) => tx.select().from(runs));
+    if (!run) {
+      throw new Error("no run was kept");
+    }
+    const conversationId = await scope.run(async (tx) => {
+      const [row] = await tx.select({ id: messages.conversationId }).from(messages).limit(1);
+      return row?.id ?? "";
+    });
+    // Two runs of one event: each starts its keys again from the event's id.
+    const context = (): ToolContext => ({
+      scope,
+      trust: "customer",
+      runId: run.id,
+      eventId: run.eventId,
+      conversationId,
+      clock: h.clock,
+      outbox: h.ambaron.outbox,
+      approvals: h.ambaron.approvals,
+      plans: h.ambaron.billing,
+      buyerWords: [],
+      nextKey: keyMaker(run.eventId),
+      replied: false,
+      textsTried: 0,
+      textUnconfirmed: false,
+      approvalsAsked: 0,
+      toolErrors: [],
+    });
+    expect(await executeTool(context(), "upgrade_to_plus", "{}")).toMatchObject({
+      ok: true,
+      status: "sent",
+    });
+    expect(await executeTool(context(), "upgrade_to_plus", "{}")).toMatchObject({
+      ok: true,
+      status: "sent",
+    });
+    expect(fake(h).checkouts).toHaveLength(1);
+    expect(h.messaging.bodies(phone).filter((body) => body.includes(fake(h).host))).toHaveLength(1);
+  });
+
+  it("says the tool failed, in its own words, when the provider is down", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    fake(h).failing = true;
+    await h.text(phone, "I want Plus");
+    expect(planOutputs(h)).toContainEqual({
+      ok: false,
+      error: "the tool failed. Do not try it again in this run.",
+    });
+    expect(h.messaging.bodies(phone)).toEqual(["hi"]);
+  });
+});
+
+describe("manage_plan", () => {
+  it("texts a Plus buyer the provider's own page for the customer on record", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const { customerId } = await h.scopeFor(phone);
+    await h.ambaron.router.ingest({
+      type: "billing.changed",
+      source: "billing",
+      externalId: `evt_${randomUUID()}`,
+      customerId,
+      plan: "plus",
+      provider: "stand-in",
+      providerCustomerId: "cus_Fake1",
+      providerSubscriptionId: "sub_Fake1",
+      status: "active",
+    });
+    await h.text(phone, "cancel my plan");
+    expect(fake(h).portals).toHaveLength(1);
+    expect(fake(h).portals[0]?.providerCustomerId).toBe("cus_Fake1");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(
+      MANAGE_PLAN_TEXT.replace(LINK, fake(h).portals[0]?.url ?? ""),
+    );
+    expect(everythingTheModelSaw(h.model)).not.toContain(fake(h).host);
+  });
+
+  it("refuses a free buyer, and a Plus buyer with no payment account on record", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    await h.text(phone, "cancel my plan");
+    expect(planOutputs(h)).toContainEqual({
+      ok: false,
+      error:
+        "the buyer is on the free plan, so there is no plan to change. If they want Plus, use upgrade_to_plus.",
+    });
+    await setPlan(h, phone, "plus");
+    await h.text(phone, "cancel my plan");
+    expect(planOutputs(h)).toContainEqual({
+      ok: false,
+      error:
+        "no payment account is on record for the buyer, so the page cannot be made. Tell the buyer.",
+    });
+    expect(fake(h).portals).toEqual([]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi"]);
+  });
+});
+
+describe("a payment link the buyer pastes back", () => {
+  it("is removed before the text is stored or shown to the model", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    const link = "https://checkout.stripe.com/c/pay/cs_live_a1B2c3D4e5F6g7H8i9J0kLmNoPqRsT#fidabc";
+    await h.text(phone, `is this right? ${link}`);
+    const scope = await h.scopeFor(phone);
+    const stored = await scope.run((tx) =>
+      tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "in")),
+    );
+    expect(stored.map((row) => row.body)).toEqual(["is this right? [link removed]"]);
+    expect(everythingTheModelSaw(h.model)).not.toContain("cs_live_");
+    expect(everythingTheModelSaw(h.model)).not.toContain("checkout.stripe.com");
+  });
+});
+
+describe("who is offered the plan tools", () => {
+  it("offers them only to a run the buyer's own text started, and marks neither as acting", async () => {
+    for (const name of ["upgrade_to_plus", "manage_plan"]) {
+      expect(toolsFor("customer").map((tool) => tool.name)).toContain(name);
+      for (const trust of ["third_party", "system", "alert"] as const) {
+        expect(toolsFor(trust, { payOnBehalf: true }).map((tool) => tool.name)).not.toContain(name);
+        expect(
+          await executeTool({ trust, toolErrors: [] } as unknown as ToolContext, name, "{}"),
+        ).toEqual({ ok: false, error: `the tool "${name}" is not available in this run` });
+      }
+      expect(toolMarks().find((mark) => mark.name === name)?.acts).toBe(false);
+    }
+  });
+
+  it("refuses both when payments are not connected, before anything is asked of a provider", async () => {
+    const ctx = {
+      trust: "customer",
+      toolErrors: [],
+      plans: undefined,
+      scope: {
+        customerId: randomUUID(),
+        run: async () => {
+          throw new Error("reached the database");
+        },
+      },
+    } as unknown as ToolContext;
+    for (const name of ["upgrade_to_plus", "manage_plan"]) {
+      expect(await executeTool(ctx, name, "{}")).toEqual({
+        ok: false,
+        error:
+          "payments are not connected, so Plus cannot be bought or changed yet. Tell the buyer.",
+      });
+    }
+  });
+});
+
+describe("payments at start", () => {
+  const testEnv = (extra: Record<string, string> = {}) =>
+    loadConfig({
+      AMBARON_ENV: "test",
+      PUBLIC_BASE_URL: "https://ambaron.test",
+      ...extra,
+    } as NodeJS.ProcessEnv);
+
+  it("refuses the stand-in in production, and has no webhook route and no links when payments are off", async () => {
+    const adapters = { messaging: new FakeMessaging() };
+    expect(() =>
+      createAmbaron(
+        { ...testEnv(), AMBARON_ENV: "production", PAYMENTS: "stand-in" },
+        { database, adapters },
+      ),
+    ).toThrow("production needs PAYMENTS to be stripe or unset");
+    const off = createAmbaron(
+      { ...testEnv(), AMBARON_ENV: "production", PAYMENTS: undefined },
+      { database, adapters },
+    );
+    expect(off.billing.connected).toBe(false);
+    expect(off.fakePayments).toBeUndefined();
+    expect(
+      (await off.http.request("/webhooks/stripe", { method: "POST", body: "{}" })).status,
+    ).toBe(404);
+  });
+
+  it("wires Stripe with the settings, and checks its route against Stripe's secret", async () => {
+    const sent: string[] = [];
+    const stripe = createAmbaron(
+      testEnv({
+        PAYMENTS: "stripe",
+        STRIPE_SECRET_KEY: "sk_test_abcdefghijklmnop",
+        STRIPE_WEBHOOK_SECRET: "whsec_abcdefghijklmnop",
+        STRIPE_PRICE_PLUS: "price_Plus1",
+      }),
+      {
+        database,
+        fetch: (async (url: unknown) => {
+          sent.push(String(url));
+          return new Response(
+            JSON.stringify({ id: "cs_test_x", url: "https://checkout.stripe.com/c/pay/cs_test_x" }),
+          );
+        }) as typeof fetch,
+      },
+    );
+    expect(stripe.billing.connected).toBe(true);
+    expect(stripe.fakePayments).toBeUndefined();
+    await stripe.billing.sealedCheckout(randomUUID(), "key");
+    expect(sent).toEqual(["https://api.stripe.com/v1/checkout/sessions"]);
+    const unsigned = await stripe.http.request("/webhooks/stripe", { method: "POST", body: "{}" });
+    expect(unsigned.status).toBe(400);
+  });
+});

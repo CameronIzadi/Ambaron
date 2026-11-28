@@ -67,11 +67,13 @@ describe("how an optional argument is declared to the model", () => {
     expect(ALL.map((spec) => spec.name).sort()).toEqual([
       "create_task",
       "find_products",
+      "manage_plan",
       "propose_payment",
       "remember_observation",
       "reply_to_customer",
       "show_products",
       "update_card",
+      "upgrade_to_plus",
     ]);
     for (const spec of ALL) {
       // One flat object of plain values. A tool with an object or a list inside its
