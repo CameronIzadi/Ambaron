@@ -1,4 +1,4 @@
-// An idle search stops costing money (docs/searches.md, rule 9): after IDLE_ASK_DAYS with no
+// An idle search stops costing money (docs/searches.md, rule 10): after IDLE_ASK_DAYS with no
 // text from the buyer, one still_looking timer asks if they are still looking; it counts as
 // asked only once that text is recorded as sent; IDLE_PAUSE_DAYS later, with no text in
 // between, the search is paused in fixed words; and any text from the buyer after the question

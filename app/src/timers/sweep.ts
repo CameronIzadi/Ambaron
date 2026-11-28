@@ -48,7 +48,7 @@ const TRY_AGAIN = [
   "not sent: the text failed",
 ];
 
-/** IDLE_ASK_DAYS and IDLE_PAUSE_DAYS (docs/searches.md, rule 9). */
+/** IDLE_ASK_DAYS and IDLE_PAUSE_DAYS (docs/searches.md, rule 10). */
 export interface IdleSettings {
   askDays: number;
   pauseDays: number;
@@ -95,7 +95,7 @@ export class TimerSweep {
 
   /**
    * Writes the timers that are owed. Returns how many were written. The one kind is
-   * still_looking, for a buyer whose searches have gone quiet (docs/searches.md, rule 9).
+   * still_looking, for a buyer whose searches have gone quiet (docs/searches.md, rule 10).
    */
   async plan(): Promise<number> {
     const idle = this.deps.idle;

@@ -210,7 +210,7 @@ export class TimerHandlers {
   }
 
   /**
-   * A buyer whose searches have gone quiet (docs/searches.md, rule 9). The timer pass plans
+   * A buyer whose searches have gone quiet (docs/searches.md, rule 10). The timer pass plans
    * one of two steps: "ask" whether they are still looking, and, IDLE_PAUSE_DAYS after that
    * question was delivered with no text from them in between, "pause" the searches and say so.
    * The stored rows are read again here, under the buyer's lock, before a word is written: a
