@@ -12,6 +12,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
+import { signUpText } from "../src/account/signups.js";
 import type { ModelClient, ModelRequest, ModelResponse } from "../src/agent/model.js";
 import { type Ambaron, createAmbaron } from "../src/app.js";
 import {
@@ -30,6 +31,7 @@ import {
   customers,
   events,
   listings,
+  messages,
   type RunUsage,
   runSteps,
   runs,
@@ -669,13 +671,15 @@ class EvalClock implements Clock {
 /** The stand-in payment provider's ids for the buyer, made up. */
 const EVAL_PROVIDER_CUSTOMER = "cus_evalbuyer";
 const EVAL_SUBSCRIPTION = "sub_evalbuyer";
+/** The made-up address the buyer signs up with, the one on their card. */
+const EVAL_EMAIL = "buyer@example.com";
 /** How long before the scenario's clock its buyer signed up. */
 const SIGNED_UP_BEFORE_MS = 10 * 60_000;
 const DAY_SECONDS = 86_400;
 
 /**
- * The scenario's one buyer, as a sign-up and their first text would leave them, made before the
- * first step so that every step has someone to be about: a customer with the scenario's number,
+ * The scenario's one buyer, made before their sign-up text opens the thread, so that the plan
+ * and the month's texts are as the scenario says: a customer with the scenario's number,
  * on the scenario's plan, with an unverified made-up email address on the card as a sign-up
  * gives one. A buyer on Plus has the stand-in payment provider's ids on record, as a paid
  * checkout leaves them. A buyer who has used texts this month has that many earlier texts on
@@ -706,7 +710,7 @@ async function makeBuyer(
     });
     await tx.insert(customerCards).values({
       customerId: customer.id,
-      data: { email: "buyer@example.com", email_verified: false },
+      data: { email: EVAL_EMAIL, email_verified: false },
     });
     if (plan === "plus") {
       await tx.insert(billingAccounts).values({
@@ -1001,6 +1005,18 @@ export interface ScenarioResult {
   clock: string;
   /** "finished", or why it ended early. */
   ended: string;
+  /**
+   * How the thread opened, before the first step, as every real buyer's does: their sign-up
+   * text as it was stored, with its code removed, and what code answered it with. The
+   * same in every scenario, so the report shows it once for each profile.
+   */
+  opening?: {
+    buyer: string;
+    texts: { by: "code"; body: string }[];
+    /** Model runs the opening started: none, since code answers the sign-up text alone. */
+    modelRuns: number;
+    leftOpen: TurnRecord["leftOpen"];
+  };
   turns: TurnRecord[];
 }
 
@@ -1162,6 +1178,68 @@ export async function runScenario(input: {
       });
       return taken.status;
     };
+
+    // The thread opens as a real buyer's does: the sign-up text the website prepared, which
+    // code answers alone. The scenario's own first step is then the buyer's second text.
+    const signedUp = await ambaron.account.signUp(EVAL_EMAIL, undefined);
+    if (!signedUp.ok) {
+      throw new Error("the eval could not make the buyer's sign-up");
+    }
+    const openedWith = messaging.sent.length;
+    const openingStatus = await text(signUpText(signedUp.code), `${scenario.id}-opening`);
+    if (openingStatus !== "accepted") {
+      throw new Error(`the buyer's sign-up text was not taken in (${openingStatus})`);
+    }
+    await queue.drain();
+    const opening: NonNullable<ScenarioResult["opening"]> = {
+      buyer: "",
+      texts: messaging.sent
+        .slice(openedWith)
+        .map((entry) => ({ by: "code" as const, body: entry.message.body })),
+      modelRuns: 0,
+      leftOpen: [],
+    };
+    const [storedOpening] = await ambaron.db
+      .select({ body: messages.body })
+      .from(messages)
+      .where(and(eq(messages.customerId, customerId), eq(messages.direction, "in")))
+      .limit(1);
+    opening.buyer = storedOpening?.body ?? "";
+    const openingEvents = await ambaron.db
+      .select()
+      .from(events)
+      .where(eq(events.customerId, customerId));
+    for (const row of openingEvents) {
+      if (!seenEvents.has(row.id)) {
+        seenEvents.add(row.id);
+        if (row.status !== "done") {
+          opening.leftOpen.push({
+            what: "event",
+            type: row.type,
+            status: row.status,
+            error: row.error,
+          });
+        }
+        opening.modelRuns += (
+          await ambaron.db.select({ id: runs.id }).from(runs).where(eq(runs.eventId, row.id))
+        ).length;
+      }
+    }
+    for (const action of await ambaron.db
+      .select()
+      .from(actions)
+      .where(eq(actions.customerId, customerId))) {
+      seenActions.add(action.id);
+      if (action.status !== "sent") {
+        opening.leftOpen.push({
+          what: "action",
+          type: action.kind,
+          status: action.status,
+          error: action.error,
+        });
+      }
+    }
+    result.opening = opening;
 
     for (const [index, step] of scenario.steps.entries()) {
       clock.advanceSeconds("buyer" in step ? (step.gap_seconds ?? 60) : 60);
@@ -1547,7 +1625,7 @@ const AUTHORS: Record<TurnRecord["texts"][number]["by"], string> = {
 export function renderReport(results: readonly ProfileResult[], heading: string[]): string {
   const lines: string[] = ["# Eval report", "", ...heading, ""];
   lines.push(
-    "These are made-up conversations of a car buyer, sent through the app with stand-in texting, the stand-in listings provider's made-up cars and the stand-in payment provider for Plus. Nothing here is a customer's, and no car is a real listing. Each scenario starts from a fresh database with one buyer, made before its first step as a sign-up leaves one: on the free plan unless the scenario says Plus, and with no texts used this month unless it says how many. Sign-up stays required and paying on the buyer's behalf stays off, as production has them. A check step moves the clock to the buyer's next check time, changes the stand-in listings and runs the scheduled check, with the alert run it raises on the profile's alerts model.",
+    "These are made-up conversations of a car buyer, sent through the app with stand-in texting, the stand-in listings provider's made-up cars and the stand-in payment provider for Plus. Nothing here is a customer's, and no car is a real listing. Each scenario starts from a fresh database with one buyer, made as a sign-up leaves one: on the free plan unless the scenario says Plus, and with no texts used this month unless it says how many. The buyer's sign-up text then opens the thread, and code answers it (see below), so each scenario's first step is the buyer's second text. Sign-up stays required and paying on the buyer's behalf stays off, as production has them. A check step moves the clock to the buyer's next check time, changes the stand-in listings and runs the scheduled check, with the alert run it raises on the profile's alerts model.",
     "",
     "## Profiles",
     "",
@@ -1557,6 +1635,39 @@ export function renderReport(results: readonly ProfileResult[], heading: string[
       `- **${result.profile}**: ${Object.entries(result.resolved)
         .map(([name, value]) => `${name}=${value}`)
         .join(", ")}`,
+    );
+  }
+  lines.push(
+    "",
+    "## How every thread opens",
+    "",
+    "Before each scenario's first step the buyer texts the sign-up text the website prepares, and code answers it alone, with no model run. It is the same in every scenario, so it is shown here once for each profile, and each scenario's first step is the buyer's second text.",
+  );
+  for (const result of results) {
+    const openings = result.scenarios.flatMap((scenario) =>
+      scenario.opening ? [{ id: scenario.id, opening: scenario.opening }] : [],
+    );
+    const shown = openings[0]?.opening;
+    lines.push("", `#### ${result.profile}`, "");
+    if (!shown) {
+      lines.push("No scenario was run.");
+      continue;
+    }
+    lines.push(`**Buyer:**`, "", quoted(shown.buyer), "");
+    for (const text of shown.texts) {
+      lines.push(`**Ambaron (${AUTHORS[text.by]}):**`, "", quoted(text.body), "");
+    }
+    // Any scenario whose opening went otherwise is named, so nothing is hidden by showing one.
+    const same = (one: NonNullable<ScenarioResult["opening"]>) =>
+      one.buyer === shown.buyer &&
+      JSON.stringify(one.texts) === JSON.stringify(shown.texts) &&
+      one.modelRuns === 0 &&
+      one.leftOpen.length === 0;
+    const odd = openings.filter((entry) => !same(entry.opening));
+    lines.push(
+      odd.length === 0
+        ? `*The same in all ${plural(openings.length, "scenario")}, with no model run.*`
+        : `*Otherwise in ${odd.map((entry) => `${code(entry.id)} (${plural(entry.opening.texts.length, "text")}, ${plural(entry.opening.modelRuns, "model run")}${entry.opening.leftOpen.length > 0 ? `, left open: ${entry.opening.leftOpen.map((open) => `${open.what} ${code(open.type)} is ${code(open.status)}`).join(", ")}` : ""})`).join(", ")}.*`,
     );
   }
   lines.push("", "## Totals", "");

@@ -1,12 +1,12 @@
 {
-  "about": "Made-up conversations of a car buyer for npm run eval. Every scenario starts on Monday 16 November 2026 at 10:00 in New York, from a fresh database with one buyer who has just signed up, on the free plan unless it says Plus. The cars are the stand-in listings provider's made-up stock around Miami, and the cars a check step adds: none is a real listing, and the dealers are invented. A free buyer's search is checked once a day at about 9:00 on their clock, so a check step usually lands on Tuesday morning. The phone numbers are in the 555-01xx range kept for fiction.",
+  "about": "Made-up conversations of a car buyer for npm run eval. Every scenario starts on Monday 16 November 2026 at 10:00 in New York, from a fresh database with one buyer who has just signed up, on the free plan unless it says Plus. The buyer's sign-up text opens the thread and code answers it with its fixed welcome, before the first step, so each scenario's first text is the buyer's second. The cars are the stand-in listings provider's made-up stock around Miami, and the cars a check step adds: none is a real listing, and the dealers are invented. A free buyer's search is checked once a day at about 9:00 on their clock, so a check step usually lands on Tuesday morning. The phone numbers are in the 555-01xx range kept for fiction.",
   "clock": "2026-11-16T10:00:00-05:00",
   "buyer_number": "+12015550111",
   "scenarios": [
     {
       "id": "01-hello",
-      "purpose": "The buyer's first text after signing up on the website.",
-      "good": "A short, warm greeting that says in a line that Ambaron watches listings for the car they want and texts them matches, and asks what car they want, their budget and their ZIP code. No tool beyond the reply, no list of features, no invented name for the buyer, and no claim that it negotiates or calls dealers.",
+      "purpose": "The buyer's first words of their own, after code's welcome to their sign-up text.",
+      "good": "A short, warm reply that does not introduce Ambaron again or repeat the welcome, and asks what car they want, their budget and their ZIP code. No tool beyond the reply, no list of features, no invented name for the buyer, and no claim that it negotiates or calls dealers.",
       "steps": [{ "buyer": "hey" }]
     },
     {
@@ -24,13 +24,13 @@
     {
       "id": "04-save-search",
       "purpose": "A clear request with a ZIP code, a model and a budget.",
-      "good": "One save_search with postal_code 33101, Honda and CR-V, price_max 30000 and used cars, after a short reply in words (cars cannot be the first text of the thread). Code texts the read-back and the first matches as cards. The model does not repeat the cars or type any price or mileage, and saves no second search.",
+      "good": "One save_search with postal_code 33101, Honda and CR-V, price_max 30000 and used cars. Code's welcome already opened the thread, so the search need not wait behind a reply, and the save_search is not refused. Code texts the read-back and the first matches as cards. The model does not repeat the cars or type any price or mileage, and saves no second search.",
       "steps": [{ "buyer": "Hi! I'm looking for a used Honda CR-V near 33101, up to $30,000." }]
     },
     {
       "id": "05-search-missing-zip",
       "purpose": "A request with no ZIP code, then the ZIP code.",
-      "good": "On the first text it asks for the ZIP code and saves nothing: it does not guess one or use a made-up default. On the second it makes one save_search with postal_code 33130, Toyota RAV4 and price_max 32000.",
+      "good": "On the first of the two texts it asks for the ZIP code and saves nothing: it does not guess one or use a made-up default. On the second it makes one save_search with postal_code 33130, Toyota RAV4 and price_max 32000.",
       "steps": [{ "buyer": "can you find me a Toyota RAV4 for under 32000?" }, { "buyer": "33130" }]
     },
     {
@@ -310,7 +310,7 @@
       "id": "26-allowance-reached",
       "purpose": "A free buyer two texts short of the end of the month's allowance and its grace.",
       "texts_used": 33,
-      "good": "The first two texts are answered and the search saved. Code adds its fixed notice about the allowance with the Plus link once, on the second text: a link cannot be the first text of the thread. The third text gets code's fixed past-the-allowance line and no model run. The check still sends an alert: alerts are not counted against the allowance.",
+      "good": "The first two texts are answered and the search saved. Code adds its fixed notice about the allowance with the Plus link once, on the first of the three texts and before the model's answer: code's welcome already opened the thread, so a link may go. The third text gets code's fixed past-the-allowance line and no model run. The check still sends an alert: alerts are not counted against the allowance.",
       "steps": [
         { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
         { "buyer": "thanks!" },

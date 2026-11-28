@@ -13,10 +13,13 @@ import {
   runEval,
   totalsOf,
 } from "../scripts/eval-lib.js";
+import { signUpText } from "../src/account/signups.js";
+import { WELCOME_TEXT } from "../src/account/welcome.js";
 import { lastSaid, type ModelRequest, withoutSentLine } from "../src/agent/model.js";
 import { ScriptedModel } from "../src/agent/models/scripted.js";
 import { backToFreeText, nowPlusText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
+import { SIGNUP_CODE_REMOVED } from "../src/events/router.js";
 
 // The plan texts are built from the settings; the eval runs on the defaults.
 const PLAN_SETTINGS = loadConfig({ AMBARON_ENV: "development" } as NodeJS.ProcessEnv);
@@ -1036,9 +1039,34 @@ describe("the eval's dry run", () => {
     const [scenario] = readResult(outcome.outDir, DRY).scenarios;
     expect(scenario?.turns[0]?.skipped).toBeUndefined();
     expect(scenario?.turns[0]?.runs[0]?.trust).toBe("third_party");
-    // Sign-up is required, and the buyer's first text is not turned away: they are signed up.
+    // Sign-up is required, and the buyer's text is not turned away: they are signed up.
     expect(scenario?.turns[1]?.runs).toHaveLength(1);
     expect(scenario?.turns[1]?.texts.map((text) => text.by)).toEqual(["model"]);
+  }, 120_000);
+
+  it("opens every thread with the buyer's sign-up text, which code answers alone, and reports it once for each profile", async () => {
+    const { out, deps } = setUp(undefined, {});
+    const scenarios = scenariosFile(out, [{ buyer: "hi" }]);
+    const outcome = await runEval(
+      ["--dry-run", "--profiles", DRY, "--scenarios-file", scenarios, "--out", out],
+      deps,
+    );
+    expect(outcome.exitCode).toBe(0);
+    const [scenario] = readResult(outcome.outDir, DRY).scenarios;
+    // As stored: the code is replaced by the router's marker before anything keeps it.
+    expect(scenario?.opening).toEqual({
+      buyer: signUpText(SIGNUP_CODE_REMOVED),
+      texts: [{ by: "code", body: WELCOME_TEXT }],
+      modelRuns: 0,
+      leftOpen: [],
+    });
+    // The scenario's own first step is the buyer's second text, and gets no welcome.
+    expect(scenario?.turns[0]?.texts.map((text) => text.body)).not.toContain(WELCOME_TEXT);
+    const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
+    expect(report.split("## How every thread opens")).toHaveLength(2);
+    expect(report.split(`#### ${DRY}\n`)).toHaveLength(2);
+    expect(report).toContain(`**Ambaron (code wrote):**\n\n> ${WELCOME_TEXT}`);
+    expect(report).toContain("*The same in all 1 scenario, with no model run.*");
   }, 120_000);
 
   it("carries a report from outside through the app", async () => {
