@@ -23,6 +23,8 @@ auth.json
 # assemble.py: the fragment the artifact host publishes. The complete page beside it,
 # ambaron-standalone.html, is kept so the mock can be opened straight from the repository.
 prototypes/build-*/ambaron.html
+# ...and, from build 17, the fragments of the other pages
+prototypes/build-*/fragments/
 # preview.py: one page and its screenshots per section
 prototypes/build-*/source/preview/
 # capture and recording tools: screenshots, videos and frames
