@@ -295,6 +295,13 @@ describe("an alert run", () => {
       "See ｅｘａｍｐｌｅ.com today",
       "a".repeat(31),
       `Look at ${"b".repeat(40)} now`,
+      "It's under twenty K.",
+      "Thirty under the others.",
+      "Forty-five less than before.",
+      "Fifty, sixty, seventy, eighty or ninety: all cheaper.",
+      "Under twenty-five k now.",
+      "Cuesta treinta menos.",
+      "Veinte, cuarenta, cincuenta, sesenta, setenta, ochenta o noventa.",
     ]) {
       expect(alertMessage(written, ["new"]), written).toEqual({
         body: REPLACEMENT_LINES.new,
@@ -306,6 +313,8 @@ describe("an alert run", () => {
       "This one looks like a fit, and so do the other two.",
       "A grandson could drive this one.",
       "Centered on what you asked for.",
+      "One or two of these are worth a look, OK?",
+      "Kept clean, and the kind of car you asked for.",
       "a".repeat(30),
     ]) {
       expect(alertMessage(written, ["new"]), written).toEqual({ body: written, replaced: false });

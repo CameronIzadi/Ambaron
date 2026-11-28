@@ -38,10 +38,28 @@ const OTHER_STOPS = /[。．｡․﹒]/g;
 
 /**
  * Words that state an amount without a digit, in English and in Spanish, compared whole, in
- * any case and with accents removed. Not the small number words: "this one looks like a fit"
- * is ordinary speech. "por ciento" is caught by "ciento".
+ * any case and with accents removed. The tens are here, because "under twenty K" is a price;
+ * the units are not: "this one looks like a fit" is ordinary speech. A "k" standing alone is
+ * the thousand of "twenty K". "por ciento" is caught by "ciento".
  */
 export const AMOUNT_WORDS: ReadonlySet<string> = new Set([
+  "twenty",
+  "thirty",
+  "forty",
+  "fifty",
+  "sixty",
+  "seventy",
+  "eighty",
+  "ninety",
+  "k",
+  "veinte",
+  "treinta",
+  "cuarenta",
+  "cincuenta",
+  "sesenta",
+  "setenta",
+  "ochenta",
+  "noventa",
   "hundred",
   "hundreds",
   "thousand",
