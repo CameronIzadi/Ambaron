@@ -572,7 +572,10 @@ export class SearchCheck {
     // The statistics are asked for the cars likely to be offered that have no figure yet: the
     // best of the fresh cars and of the backlog this check found for sale, by what is known now.
     // One call for each make, model, year and class among them, three at most; a car beyond
-    // those goes without a comparison.
+    // those goes without a comparison. The comparison is an extra: a statistics call that fails
+    // counts as one of the three and fails nothing else, so a provider whose statistics are
+    // down still has every check's new cars told. Only a failed search fails the check.
+    const tried = new Set<string>();
     const likely = [
       ...fresh.map((car) => ({ car, rank: rankableCar(car, at) })),
       ...backlog
@@ -583,18 +586,19 @@ export class SearchCheck {
       .slice(0, MOST_FOUND_ITEMS);
     for (const { car, rank } of likely) {
       const group = groupOf(car);
-      if (
-        rank.similar !== undefined ||
-        asked.similar.has(group) ||
-        asked.similar.size >= STATS_CALLS_MAX
-      ) {
+      if (rank.similar !== undefined || tried.has(group) || tried.size >= STATS_CALLS_MAX) {
         continue;
       }
+      tried.add(group);
       await this.pace.take();
-      asked.similar.set(
-        group,
-        await this.deps.listings.priceStats(statsQuery(car, fields), caller),
-      );
+      try {
+        asked.similar.set(
+          group,
+          await this.deps.listings.priceStats(statsQuery(car, fields), caller),
+        );
+      } catch {
+        // No figure for this group this time: its cars are offered without a comparison.
+      }
     }
     return asked;
   }

@@ -16,6 +16,7 @@ import {
   markListingsShown,
   storeListings,
 } from "../src/listings/store.js";
+import { ListingSearchError } from "../src/listings/types.js";
 import {
   FAILING_LINE,
   NEW_CARS_MOST,
@@ -309,6 +310,31 @@ describe("a check", () => {
       "price_stats",
       "search",
     ]);
+  });
+
+  it("offers new cars without a comparison when the statistics call fails, and keeps the check", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    await makeDue(h, id);
+    h.clock.advanceMinutes(1);
+    const car = fakeListings(h).add({ make: "Honda", model: "CR-V", inventory_type: "used" });
+    const fake = fakeListings(h);
+    fake.priceStats = async (query) => {
+      fake.queries.push({ kind: "priceStats", query });
+      throw new ListingSearchError("the stand-in's statistics are down");
+    };
+    const logged: string[] = [];
+    expect(await checkFor(h, new FakePace(), (line) => logged.push(line)).run()).toMatchObject({
+      checked: 1,
+      found: 1,
+      failed: 0,
+    });
+    expect(fake.queries.filter((entry) => entry.kind === "priceStats")).toHaveLength(1);
+    const [row] = await carsOf(h, id);
+    expect(row).toMatchObject({ vin: car.vin, status: "considered", similarCount: null });
+    expect((await alertsHandled(h)).at(-1)?.items).toEqual([{ listingId: row?.id, kind: "new" }]);
+    expect(await searchRow(h, id)).toMatchObject({ failedChecks: 0, lastCheckedAt: h.clock.now() });
+    expect(logged).toEqual([]);
   });
 
   it("never skips a car it found: the ninth of nine is offered once the eight before it are settled, and none twice", async () => {
