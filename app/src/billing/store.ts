@@ -3,7 +3,7 @@
 // buyer's plan and reading their provider ids happen here and nowhere else. Every query names
 // the customer itself: row security does not apply to the owner.
 
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, isNotNull, lte, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -11,63 +11,77 @@ import type { Db, Tx } from "../db/client.js";
 import { lockCustomer, lockKey } from "../db/queries.js";
 import { billingAccounts, customers, type Plan } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
-import type { BillingChanged } from "../events/types.js";
 import type { PlanSettings } from "./entitlements.js";
 import { PaymentsError, type PresentState } from "./payments.js";
 import type { BillingBuyer, ProviderChange } from "./types.js";
 import { backToFreeText, nowPlusText } from "./wording.js";
 
-/** Subscription states the provider never leaves. A late word that one is active again is stale. */
-const ENDED_STATES = new Set(["canceled", "incomplete_expired"]);
+/**
+ * The key of the text that tells the buyer of one change of plan: the plan they were on and
+ * when they came to it. Every real change starts from a different pair, and whichever path
+ * applies it (an event, or a later pass that asks the provider again) gives the same key, so
+ * one change can be texted once and never twice.
+ */
+export function planTextKey(customerId: string, from: Plan, since: Date | null): string {
+  return idempotencyKey("plan-changed", customerId, from, since ? since.getTime() : "never");
+}
 
-/** The key of the text that tells the buyer of the change one event made. */
-export function planTextKey(eventId: string): string {
-  return idempotencyKey("billing-changed", eventId);
+/** What applying the provider's answer did. */
+export interface PlanApplied {
+  /** False when nothing was written: the binding was not the one asked about, or it was overtaken. */
+  applied: boolean;
+  /** The text that tells the buyer, when the plan changed. */
+  text: ActionRow | undefined;
 }
 
 /**
- * Applies one billing.changed event, as the owner role, in one transaction: the provider ids,
- * the plan and the text that tells the buyer, all or none. Returns that text when there is one
- * to send. A second run of the same event finds its text and changes nothing more; a text is
- * written only when the plan really changed, so two deliveries that both say "plus" send one.
+ * Applies what the provider says of a buyer now (docs/billing.md, rule 12), as the owner role,
+ * in one transaction: the provider ids, the plan, the end of any pending ask again, and the
+ * text that tells the buyer, all or none. A text is written only when the plan really
+ * changed, so two answers that both say "plus" send one, and an event and a later pass that
+ * apply the same change send one between them (`planTextKey`).
  */
 export async function applyPlanChange(
   db: Db,
   outbox: Outbox,
   input: {
     customerId: string;
-    eventId: string;
-    change: BillingChanged;
+    /** The provider and its customer the answer is about: the buyer's binding must be these. */
+    provider: string;
+    providerCustomerId: string;
+    /** What the provider said of that customer just now, asked outside this transaction. */
+    present: PresentState;
     /**
-     * What the provider said of the event's customer just now, asked outside this
-     * transaction. When it is given it is applied, and the event's own word is not; when it
-     * is not (the provider could not be asked), the event's word is applied under guards.
+     * Set by the pass that asks again: the time it claimed the ask at. The answer is applied
+     * only while that claim stands, so an event that answered, or failed, meanwhile wins.
      */
-    present?: PresentState | undefined;
+    reconcileClaim?: Date | undefined;
+    /** Said in the log when the answer is refused: our event's id, or nothing for the pass. */
+    eventId?: string | undefined;
     /** The buyer's thread, found in their own scope. */
     conversationId: string;
     /** What the plans allow, for the text that tells the buyer. */
     settings: PlanSettings;
     now: Date;
   },
-): Promise<ActionRow | undefined> {
-  const { customerId, change, present, now } = input;
-  return systemRun(db, async (tx) => {
+): Promise<PlanApplied> {
+  const { customerId, present, now } = input;
+  const refused = (why: string): PlanApplied => {
+    console.warn(
+      `billing: a plan answer was refused: ${why}${input.eventId ? ` (event ${input.eventId})` : ` (customer ${customerId})`}`,
+    );
+    return { applied: false, text: undefined };
+  };
+  return systemRun(db, async (tx): Promise<PlanApplied> => {
     // The binding is written under this lock too, so it cannot change while it is read here.
     await lockCustomer(tx, customerId);
-    const key = planTextKey(input.eventId);
-    const done = await outbox.findByKey(tx, key);
-    if (done) {
-      // An earlier run of this event changed the plan and wrote the text. Only the send is left.
-      return done;
-    }
     const [customer] = await tx
-      .select({ plan: customers.plan })
+      .select({ plan: customers.plan, planChangedAt: customers.planChangedAt })
       .from(customers)
       .where(eq(customers.id, customerId))
       .limit(1);
     if (!customer) {
-      return undefined;
+      return { applied: false, text: undefined };
     }
     const [account] = await tx
       .select()
@@ -79,30 +93,25 @@ export async function applyPlanChange(
     // replaced, must not change a buyer whose binding is not the event's.
     if (
       !account?.providerCustomerId ||
-      account.provider !== change.provider ||
-      account.providerCustomerId !== change.providerCustomerId
+      account.provider !== input.provider ||
+      account.providerCustomerId !== input.providerCustomerId
     ) {
-      console.warn(
-        `billing: a plan event was refused: its provider customer is not the one bound to the buyer (event ${input.eventId})`,
-      );
-      return undefined;
+      return refused("its provider customer is not the one bound to the buyer");
     }
-    const target = present
-      ? {
-          // What the provider says now, whatever the event itself claimed: deliveries come in
-          // no promised order and are retried for days, so the event is only a prompt to ask.
-          plan: present.plan,
-          providerSubscriptionId:
-            present.providerSubscriptionId ?? account?.providerSubscriptionId ?? null,
-          status: present.status,
-        }
-      : fromEventItself(change, account);
-    if (!target) {
-      return undefined;
+    if (
+      input.reconcileClaim &&
+      account.reconcileDueAt?.getTime() !== input.reconcileClaim.getTime()
+    ) {
+      // An event asked the provider since this pass claimed the ask: its answer stands, or
+      // it set a new time to ask again.
+      return { applied: false, text: undefined };
     }
     const ids = {
-      providerSubscriptionId: target.providerSubscriptionId,
-      status: target.status,
+      // What the provider says now, whatever any event said: deliveries come in no promised
+      // order and are retried for days, so an event is only a prompt to ask.
+      providerSubscriptionId: present.providerSubscriptionId ?? account.providerSubscriptionId,
+      status: present.status,
+      reconcileDueAt: null,
       updatedAt: now,
     };
     // A subscription is its customer's, so another buyer's row with it means the rows are
@@ -116,63 +125,130 @@ export async function applyPlanChange(
         ids.providerSubscriptionId,
       ))
     ) {
-      console.warn(
-        `billing: a plan event was refused: its subscription is on record for another buyer (event ${input.eventId})`,
-      );
-      return undefined;
+      return refused("its subscription is on record for another buyer");
     }
     await tx.update(billingAccounts).set(ids).where(eq(billingAccounts.customerId, customerId));
-    if (customer.plan === target.plan) {
-      return undefined;
+    if (customer.plan === present.plan) {
+      return { applied: true, text: undefined };
     }
+    // Always later than the change before, by a millisecond if the clock has not moved, so
+    // that the plan and the time it changed, which key the text, never repeat.
+    const since = customer.planChangedAt;
+    const changedAt =
+      since && since.getTime() >= now.getTime() ? new Date(since.getTime() + 1) : now;
     await tx
       .update(customers)
-      .set({ plan: target.plan, planChangedAt: now })
+      .set({ plan: present.plan, planChangedAt: changedAt })
       .where(eq(customers.id, customerId));
     const { action } = await outbox.record(tx, {
       customerId,
       kind: "message.send",
-      idempotencyKey: key,
+      idempotencyKey: planTextKey(customerId, customer.plan, customer.planChangedAt),
       payload: {
         conversationId: input.conversationId,
-        body: target.plan === "plus" ? nowPlusText(input.settings) : backToFreeText(input.settings),
+        body:
+          present.plan === "plus" ? nowPlusText(input.settings) : backToFreeText(input.settings),
         notice: true,
       },
       status: "approved",
       grant: allowMessageToCustomer("the fixed text about a change of plan"),
     });
-    return action;
+    return { applied: true, text: action };
   });
 }
 
 /**
- * The plan the event's own word gives, when the provider could not be asked what it says now,
- * or undefined when that word is stale by what is on record. These guards were all there was
- * before the provider was asked; they catch the plain cases and not every order of arrival.
+ * Marks a buyer's plan to be asked for again at `at` (docs/billing.md, rule 12), when the
+ * provider could not be asked while an event was handled. Only for the binding the event was
+ * about. An earlier time already set is kept, so a second failure never puts the ask off.
  */
-function fromEventItself(
-  change: BillingChanged,
-  account: typeof billingAccounts.$inferSelect | undefined,
-): { plan: Plan; providerSubscriptionId: string | null; status: string } | undefined {
-  if (account?.providerSubscriptionId && change.providerSubscriptionId) {
-    const sameSubscription = account.providerSubscriptionId === change.providerSubscriptionId;
-    // The end of a subscription that is not the one on record says nothing about the one
-    // the buyer has now.
-    if (change.plan === "free" && !sameSubscription) {
-      return undefined;
-    }
-    // Deliveries can arrive out of order. One that says an ended subscription is active
-    // was sent before it ended.
-    if (change.plan === "plus" && sameSubscription && ENDED_STATES.has(account.status)) {
-      return undefined;
-    }
-  }
-  return {
-    plan: change.plan,
-    providerSubscriptionId:
-      change.providerSubscriptionId ?? account?.providerSubscriptionId ?? null,
-    status: change.status,
-  };
+export async function markReconcileDue(
+  db: Db,
+  input: { customerId: string; provider: string; providerCustomerId: string; at: Date },
+): Promise<void> {
+  const at = sql`${input.at.toISOString()}::timestamptz`;
+  await systemRun(db, (tx) =>
+    tx
+      .update(billingAccounts)
+      .set({
+        reconcileDueAt: sql`least(coalesce(${billingAccounts.reconcileDueAt}, ${at}), ${at})`,
+      })
+      .where(
+        and(
+          eq(billingAccounts.customerId, input.customerId),
+          eq(billingAccounts.provider, input.provider),
+          eq(billingAccounts.providerCustomerId, input.providerCustomerId),
+        ),
+      ),
+  );
+}
+
+/** A buyer whose plan is due to be asked for again. */
+export interface ReconcileDue {
+  customerId: string;
+  providerCustomerId: string;
+  /** The time it was due at, which the claim compares against. */
+  dueAt: Date;
+}
+
+/** Up to `limit` buyers of this provider whose plan is due to be asked for again, the longest due first. */
+export async function reconcileDue(
+  db: Db,
+  input: { provider: string; now: Date; limit: number },
+): Promise<ReconcileDue[]> {
+  const rows = await systemRun(db, (tx) =>
+    tx
+      .select({
+        customerId: billingAccounts.customerId,
+        providerCustomerId: billingAccounts.providerCustomerId,
+        dueAt: billingAccounts.reconcileDueAt,
+      })
+      .from(billingAccounts)
+      .where(
+        and(
+          eq(billingAccounts.provider, input.provider),
+          isNotNull(billingAccounts.providerCustomerId),
+          lte(billingAccounts.reconcileDueAt, input.now),
+        ),
+      )
+      .orderBy(asc(billingAccounts.reconcileDueAt))
+      .limit(input.limit),
+  );
+  return rows.flatMap((row) =>
+    row.providerCustomerId && row.dueAt
+      ? [
+          {
+            customerId: row.customerId,
+            providerCustomerId: row.providerCustomerId,
+            dueAt: row.dueAt,
+          },
+        ]
+      : [],
+  );
+}
+
+/**
+ * Claims one ask again before the provider is asked, by moving its time out to `until`, so two
+ * passes cannot both ask, and a failed ask is already put off. Returns the claim, or undefined
+ * when the time is no longer the one read (an event answered or failed meanwhile).
+ */
+export async function claimReconcile(
+  db: Db,
+  input: { customerId: string; dueAt: Date; until: Date },
+): Promise<Date | undefined> {
+  const [row] = await systemRun(db, (tx) =>
+    tx
+      .update(billingAccounts)
+      .set({ reconcileDueAt: input.until })
+      .where(
+        and(
+          eq(billingAccounts.customerId, input.customerId),
+          eq(billingAccounts.reconcileDueAt, input.dueAt),
+        ),
+      )
+      .returning({ dueAt: billingAccounts.reconcileDueAt }),
+  );
+  return row?.dueAt ?? undefined;
 }
 
 /** The name of the lock on one provider customer, so that binding it takes turns. */
@@ -275,6 +351,7 @@ export async function bindProviderCustomer(
       providerCustomerId,
       providerSubscriptionId: null,
       status: "none",
+      reconcileDueAt: null,
       updatedAt: input.now,
     };
     await tx

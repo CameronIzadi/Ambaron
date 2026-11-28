@@ -88,7 +88,8 @@ export class FakePayments implements PaymentsAdapter {
   failing = false;
   /**
    * What the stand-in says of each of its customers now, set by a test. A customer with none
-   * set is one it cannot answer for, as a provider that is down: the event's own word is used.
+   * set is one it cannot answer for, as a provider that is down: the plan stays as it is and
+   * housekeeping asks again.
    */
   readonly present = new Map<string, PresentState>();
   /** Every customer whose present state was asked for, oldest first. */

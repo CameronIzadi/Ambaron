@@ -12,7 +12,7 @@ import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
-import { Billing } from "./billing/service.js";
+import { Billing, type ReconcilePass } from "./billing/service.js";
 import { StripePayments } from "./billing/stripe.js";
 import type { ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
@@ -117,6 +117,8 @@ export interface Ambaron {
     timers: { planned: number; raised: number };
     /** The scheduled check of buyers' searches (docs/searches.md). */
     checks: CheckPass;
+    /** The pass that asks the payment provider again for a buyer's plan (docs/billing.md). */
+    plans: ReconcilePass;
     stuck: number;
     released: number;
     requeued: number;
@@ -344,6 +346,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       timers: await timerSweep.run(),
       // Beside the timer pass: a check of a search is code alone, and may raise an event.
       checks: await searchCheck.run(),
+      // The plans the payment provider could not be asked for while an event was handled
+      // (docs/billing.md, rule 12). Before the sweeps, which send a text it wrote and could not.
+      plans: await billing.reconcile(),
       stuck: await outbox.sweepStuck(),
       released: await outbox.sweepApproved(),
       requeued: router ? await router.requeueStale() : 0,
