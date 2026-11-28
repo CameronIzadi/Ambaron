@@ -19,7 +19,7 @@ Listings, cards and the provider are in `docs/listings.md`. What happens after a
 
 ## The search
 
-Table `searches`: `id`, `customer_id`, `status` (`pending`, `active`, `paused`, `ended`, `replaced`), the fields below, `wishes` (at most 300 characters, cleaned), `replaces` (the search a change replaces), `next_check_at`, `last_checked_at`, `check_count`, `idle_asked_at`, `created_at`, `ended_at`.
+Table `searches`: `id`, `customer_id`, `status` (`pending`, `active`, `paused`, `ended`, `replaced`), the fields below, `wishes` (at most 300 characters, cleaned), `replaces` (the search a change replaces), `read_back_action_id` (the text that reads it back), `next_check_at`, `last_checked_at`, `check_count`, `failed_checks`, `idle_asked_at`, `created_at`, `ended_at`.
 
 Fields: `makes`, `models`, `trims`, `year_min`, `year_max`, `inventory` (new, used, certified), `body_types`, `drivetrains`, `fuel_types`, `transmissions`, `price_max`, `miles_max`, `colors`, `exclude_colors`, `features`, `exclude_previous_use`, `postal_code`, `radius_miles` (default 50, at most 500).
 
