@@ -1152,6 +1152,8 @@ describe("the eval's steps", () => {
     );
     expect(checked?.note).toMatch(/shown-1 \(\d{4} Honda CR-V\) went from \$\d+ to \$\d+/);
     expect(checked?.note).toMatch(/shown-2 \(\d{4} Honda CR-V\) was taken off sale/);
+    // Taken off sale is reported by this very check, as the one-line card of a car that is gone.
+    expect(JSON.stringify(checked?.texts)).toContain("is no longer listed.");
     // The alert run, on the profile's alerts model, at the alert level.
     expect(checked?.runs).toHaveLength(1);
     expect(checked?.runs[0]).toMatchObject({
