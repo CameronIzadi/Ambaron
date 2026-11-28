@@ -176,7 +176,7 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
         note: [
           ...(decided.replaced
             ? [
-                "Your message held a number, a currency sign or a web address, so code sent a fixed line in its place.",
+                "Your message held a number, an amount, a currency sign, a web address or an overlong word, so code sent a fixed line in its place.",
               ]
             : []),
           ...(status === "failed"

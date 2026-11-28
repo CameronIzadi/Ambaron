@@ -275,6 +275,42 @@ describe("an alert run", () => {
     expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
   });
 
+  it("replaces a message with an amount in words, an overlong word, or an address written with other full stops", () => {
+    for (const written of [
+      "Only twenty thousand dollars",
+      "Thousands below what others ask.",
+      "About a GRAND under the rest.",
+      "Five bucks less than last week.",
+      "Ten percent off now.",
+      "Solo veinte mil dólares.",
+      "Bajo diez por ciento.",
+      "Un millón de razones.",
+      "Cien pesos menos.",
+      "See example。com today",
+      "See example．com today",
+      "See example｡com today",
+      "See example․com today",
+      "See example﹒com today",
+      "See ｅｘａｍｐｌｅ.com today",
+      "a".repeat(31),
+      `Look at ${"b".repeat(40)} now`,
+    ]) {
+      expect(alertMessage(written, ["new"]), written).toEqual({
+        body: REPLACEMENT_LINES.new,
+        replaced: true,
+      });
+    }
+    // The small number words are ordinary speech, and a word that holds an amount word is not one.
+    for (const written of [
+      "This one looks like a fit, and so do the other two.",
+      "A grandson could drive this one.",
+      "Centered on what you asked for.",
+      "a".repeat(30),
+    ]) {
+      expect(alertMessage(written, ["new"]), written).toEqual({ body: written, replaced: false });
+    }
+  });
+
   it("replaces a message with a figure, a dollar sign or a web address with the fixed line, and the cards still go out", async () => {
     for (const written of [
       "Only 2 of these left!",

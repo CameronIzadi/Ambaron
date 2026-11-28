@@ -31,26 +31,93 @@ const MARKUP = /[{}<>]/g;
 const FIGURE = /[\p{N}\p{Sc}]/u;
 const WWW = /(?:^|[^\p{L}\p{N}])www\./iu;
 const DOMAIN = /[\p{L}\p{M}\p{N}-]\.(?:\p{L}\p{M}*){2,}/u;
+// What else a full stop can be written as: the ideographic one, the fullwidth and halfwidth
+// ones, the one dot leader and the small full stop. Read as "." after NFKC, which turns most
+// of them into one already, so that "example。com" reads as the address it is.
+const OTHER_STOPS = /[。．｡․﹒]/g;
 
-function readsAsAddress(word: string): boolean {
-  return word.includes("://") || word.includes("@") || WWW.test(word) || DOMAIN.test(word);
+/**
+ * Words that state an amount without a digit, in English and in Spanish, compared whole, in
+ * any case and with accents removed. Not the small number words: "this one looks like a fit"
+ * is ordinary speech. "por ciento" is caught by "ciento".
+ */
+export const AMOUNT_WORDS: ReadonlySet<string> = new Set([
+  "hundred",
+  "hundreds",
+  "thousand",
+  "thousands",
+  "million",
+  "millions",
+  "billion",
+  "billions",
+  "grand",
+  "dollar",
+  "dollars",
+  "buck",
+  "bucks",
+  "cent",
+  "cents",
+  "percent",
+  "cien",
+  "ciento",
+  "mil",
+  "millon",
+  "millones",
+  "dolar",
+  "dolares",
+  "peso",
+  "pesos",
+]);
+
+/** The longest word a message may hold: past it, a word is a string of something, not a word. */
+export const LONGEST_WORD = 30;
+
+/** Text as compatibility forms and other full stops would make it read. */
+function asRead(text: string): string {
+  return text.normalize("NFKC").replace(OTHER_STOPS, ".");
+}
+
+function wordReadsAsAddress(word: string): boolean {
+  return word.includes("://") || WWW.test(word) || DOMAIN.test(word);
+}
+
+/**
+ * Whether a text holds anything that reads as a web address once compatibility forms and
+ * other full stops are read as plain ones: a scheme, "www." or a dotted name such as
+ * "example.com". Shared with the reply path, which may not put an address in the first text
+ * of a buyer's thread.
+ */
+export function readsAsWebAddress(text: string): boolean {
+  return asRead(text).split(/\s+/u).some(wordReadsAsAddress);
+}
+
+/** Whether a message states an amount in words. */
+function holdsAmountWord(text: string): boolean {
+  const plain = asRead(text).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return plain.split(/[^\p{L}]+/u).some((word) => AMOUNT_WORDS.has(word));
 }
 
 /**
  * The message of an alert as it is sent: cleaned, and replaced whole by the fixed line for
- * its kinds of news when it holds a number, a currency sign or anything that reads as a web
- * address, or nothing is left. Code writes every figure on the cards (rule 3), so a message
- * that states one could contradict them. Returns whether it was replaced, for the trace.
+ * its kinds of news when it holds a number, a currency sign, an amount in words, a word
+ * longer than LONGEST_WORD, or anything that reads as a web address or an email address, or
+ * nothing is left. Code writes every figure on the cards (rule 3), so a message that states
+ * one could contradict them. Returns whether it was replaced, for the trace. It cannot tell a
+ * plain sentence that states a false fact: the alert rules forbid that, and the eval measures it.
  */
 export function alertMessage(
   written: string,
   kinds: readonly AlertItem["kind"][],
 ): { body: string; replaced: boolean } {
   const clean = written.replace(UNSEEN, " ").replace(MARKUP, " ").replace(/ +/g, " ").trim();
+  const read = asRead(clean);
+  const words = read.split(/\s+/u);
   const unsafe =
     clean === "" ||
-    FIGURE.test(clean) ||
-    clean.split(" ").some(readsAsAddress) ||
+    FIGURE.test(read) ||
+    holdsAmountWord(clean) ||
+    words.some((word) => Array.from(word).length > LONGEST_WORD) ||
+    words.some((word) => word.includes("@") || wordReadsAsAddress(word)) ||
     Array.from(clean).length > ALERT_MESSAGE_MAX;
   return unsafe
     ? { body: replacementLine(kinds), replaced: true }
