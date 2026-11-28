@@ -1,5 +1,6 @@
 import type { Handler, Hono } from "hono";
 import { Account } from "./account/service.js";
+import { welcomeGate } from "./account/welcome.js";
 import { Outbox } from "./actions/outbox.js";
 import type { MessageGate } from "./agent/gates.js";
 import type { ModelClient } from "./agent/model.js";
@@ -63,6 +64,12 @@ export interface Overrides {
    * tests whose scripted model says nothing on purpose. Nothing else may pass it.
    */
   nothingSaidLine?: boolean;
+  /**
+   * False leaves out the welcome gate, which answers the buyer's first text with code's fixed
+   * welcome. Only for tests whose scripted model answers a first text itself. Nothing else may
+   * pass it.
+   */
+  welcome?: boolean;
   /** What the Linq adapter and the OpenAI client send their requests with. Tests pass their own, so nothing reaches the network. */
   fetch?: typeof fetch;
   /**
@@ -284,8 +291,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // In this order: a buyer must always be able to stop, so the opt-out words are read before
   // the allowance can hold a text back (docs/billing.md, rule 4).
   const gateDeps = { outbox, clock, config };
+  // The welcome comes after the opt-out words, so "stop" as a first text is not welcomed, and
+  // before the allowance, so the first text is welcomed whatever the month's count says.
   const gates: readonly MessageGate[] = overrides.gates ?? [
     optOutGate({ ...gateDeps, db }),
+    ...(overrides.welcome === false ? [] : [welcomeGate(gateDeps)]),
     allowanceGate({ ...gateDeps, plans: billing, commands }),
   ];
   const runner = new Runner({

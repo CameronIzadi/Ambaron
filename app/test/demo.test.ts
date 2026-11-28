@@ -3,6 +3,8 @@
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { type DemoPart, type DemoRun, runDemo } from "../scripts/demo-journey.js";
+import { WELCOME_TEXT } from "../src/account/welcome.js";
+import { CONTACT_CARD_LINE } from "../src/actions/outbox.js";
 import {
   DEMO_ALERT_WORDS,
   DEMO_NO_NEWS,
@@ -12,7 +14,7 @@ import {
 import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "../src/alerts/wording.js";
 import { allowanceNoticeFree, nowPlusText, upgradeText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
-import { MATCHES_TEXT } from "../src/searches/wording.js";
+import { matchesText } from "../src/searches/wording.js";
 
 // The plan texts are built from the settings; the journey runs on the defaults.
 const PLAN_SETTINGS = loadConfig({ AMBARON_ENV: "development" } as NodeJS.ProcessEnv);
@@ -38,10 +40,17 @@ describe("the demo's journey", () => {
     }
   });
 
-  it("1: signs up by email and answers the first text with the welcome", () => {
-    const [buyer, welcome] = part(1)?.texts ?? [];
-    expect(buyer?.lines).toEqual(["Hi Ambaron! My sign-up code is [code from the page]"]);
-    expect(welcome).toEqual({ who: "ambaron", lines: [DEMO_WELCOME] });
+  it("1: signs up by email, and code answers the sign-up text alone with the welcome and the card", () => {
+    expect(part(1)?.texts).toEqual([
+      { who: "buyer", lines: ["Hi Ambaron! My sign-up code is [code from the page]"] },
+      { who: "ambaron", lines: [WELCOME_TEXT] },
+      { who: "ambaron", lines: [CONTACT_CARD_LINE] },
+    ]);
+    expect(part(1)?.notes.at(-1)).toBe(
+      "code answered the sign-up text alone, with no model run: its fixed welcome, then the line's contact card (shared) and its line",
+    );
+    // The stand-in's own welcome is for a thread code's welcome did not reach, and none is here.
+    expect(printed.join("\n")).not.toContain(DEMO_WELCOME);
   });
 
   it("2: reads the saved search back in fixed words, after its first cards with photos", () => {
@@ -63,7 +72,9 @@ describe("the demo's journey", () => {
     expect(about).not.toMatch(/\d/);
     expect(more).toMatch(/^4\. /m);
     expect(more).toContain("https://dealers.ambaron.test/");
-    expect(more?.endsWith(MATCHES_TEXT)).toBe(true);
+    const cards = (more ?? "").match(/^\d+\. /gm) ?? [];
+    expect(cards.length).toBeGreaterThan(0);
+    expect(more?.endsWith(matchesText(cards.length))).toBe(true);
   });
 
   it("4: alerts on two new cars, then sends nothing for a check with no news and for one the wishes rule out", () => {

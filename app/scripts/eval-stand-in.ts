@@ -106,7 +106,9 @@ export class EvalStandIn implements ModelClient {
       };
     }
 
-    const text = last?.role === "user" ? withoutSentLine(last.content) : "";
+    // The buyer's newest words, which a text of code's (the allowance's notice) may stand after.
+    const said = [...request.messages].reverse().find((message) => message.role === "user");
+    const text = said?.role === "user" ? withoutSentLine(said.content) : "";
     if (!offered.has("reply_to_customer")) {
       return { toolCalls: [] };
     }

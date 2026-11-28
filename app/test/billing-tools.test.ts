@@ -14,10 +14,12 @@ import {
 } from "../src/agent/tools.js";
 import { createAmbaron } from "../src/app.js";
 import type { FakePayments } from "../src/billing/payments.js";
+import { LINK_REPLY_FIRST } from "../src/billing/tools.js";
 import { MANAGE_PLAN_TEXT, NO_PLAN_TO_MANAGE_TEXT, upgradeText } from "../src/billing/wording.js";
 import { FakeMessaging } from "../src/channels/fake.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
 import { customers, messages, runSteps, runs } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { secretPlaceholder } from "../src/secrets/vault.js";
@@ -110,11 +112,7 @@ describe("upgrade_to_plus", () => {
     const h = harness(database, { script: planScript });
     const first = newPhone();
     await h.text(first, "I want Plus");
-    expect(planOutputs(h)).toContainEqual({
-      ok: false,
-      error:
-        "a link cannot be the first text to the buyer. Reply to them first, then call this again.",
-    });
+    expect(planOutputs(h)).toContainEqual(LINK_REPLY_FIRST);
     expect(h.messaging.bodies(first)).toEqual([]);
 
     const plus = newPhone();
@@ -233,6 +231,45 @@ describe("manage_plan", () => {
     expect(h.messaging.bodies(phone).at(-1)).toBe(
       MANAGE_PLAN_TEXT.replace(LINK, fake(h).portals[0]?.url ?? ""),
     );
+  });
+
+  it("refuses a link as the first text of a thread, in words that say it is not a failure", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const scope = await h.scopeFor(phone);
+    await h.ambaron.billing.providerCustomerFor(scope.customerId);
+    const [run] = await scope.run((tx) => tx.select().from(runs).limit(1));
+    if (!run) {
+      throw new Error("no run was kept");
+    }
+    // A thread on the other channel, where Ambaron has not texted yet.
+    const thread = await scope.run((tx) => ensureCustomerConversation(tx, scope.customerId, "sms"));
+    const context: ToolContext = {
+      scope,
+      trust: "customer",
+      runId: run.id,
+      eventId: run.eventId,
+      conversationId: thread,
+      clock: h.clock,
+      outbox: h.ambaron.outbox,
+      approvals: h.ambaron.approvals,
+      plans: h.ambaron.billing,
+      planSettings: h.ambaron.config,
+      buyerWords: [],
+      nextKey: keyMaker(run.eventId),
+      replied: false,
+      textsTried: 0,
+      textUnconfirmed: false,
+      approvalsAsked: 0,
+      toolErrors: [],
+    };
+    expect(await executeTool(context, "manage_plan", "{}")).toEqual(LINK_REPLY_FIRST);
+    expect(LINK_REPLY_FIRST.error).toMatch(
+      /\. This is not a failure, and it is not something to tell the buyer\.$/,
+    );
+    expect(fake(h).portals).toEqual([]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi"]);
   });
 
   it("tells a buyer with no payment account on record, free or Plus, in fixed words that there is no paid plan to manage", async () => {

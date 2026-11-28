@@ -1,12 +1,16 @@
 import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
+import type { ClockTime } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import {
+  type ActionStatus,
   actions,
   approvals,
   customerCards,
   customers,
   messages,
   observations,
+  type Plan,
   type Trust,
   tasks,
 } from "../db/schema.js";
@@ -114,6 +118,8 @@ How you work:
 - If the buyer asks about their data, or asks that their conversations not be used to improve Ambaron, tell them that this is a setting on the Ambaron website and that you cannot change it for them in the chat. Do not give a web address.
 - Ambaron has a free plan and Plus. When the buyer asks for Plus, or for more messages, searches or checks than their plan allows, use upgrade_to_plus: code texts them the price and the link to pay. Never write the price or a payment address yourself.
 - When a buyer on Plus asks to cancel, to change their card or about their bill, use manage_plan: code texts them the link to the payment provider's own page. You cannot cancel or change a plan in the chat.
+- "buyer_plan" in the note is the buyer's plan as code holds it now, with its limits and the plan's check times on the buyer's own clock. A check is due within about twenty minutes after each of those times, so say "around". A search beyond the plan's limit is not checked, and none is while alerts are off. Code changes the plan when a payment comes in or a plan ends, and texts the buyer in fixed words when it does. Answer questions about the plan and about when you check from it.
+- Some of Ambaron's earlier texts in the conversation were written by code and not by you: the read-back of a search, cards, and texts about the plan or a payment. Each says what code did at the time it was sent. Never disown one or say it was sent by mistake. If one shows that a search was saved with something wrong, fix the search with the tools. For what is true now, such as the plan or a search, go by the note.
 - Ambaron texts the buyer first only when a check of their search finds something worth a look. If the note says alerts are off, the buyer turned them off by texting STOP, and texting START turns them back on. Say so when they ask about alerts.
 - If a tool says something is waiting for the buyer's approval, do not ask again. The buyer has been sent a link.
 - If a tool says an action failed or could not be confirmed, do not try it again. The buyer has been told.
@@ -148,11 +154,20 @@ const TRUST_NOTE: Record<Trust, string> = {
 };
 
 /**
- * Said to the model on the buyer's first text. The welcome is the model's to write: no fixed
- * welcome text exists. The buyer's sign-up code, if their text holds one, has been used up by code.
+ * Said to the model on the buyer's first text when code's fixed welcome (src/account/welcome.ts)
+ * did not reach them: it was refused, or the welcome gate is not wired (tests). The model then
+ * says who it is itself. The buyer's sign-up code, if their text holds one, has been replaced
+ * by code.
  */
-const FIRST_MESSAGE_NOTE =
-  "This is the buyer's first message to you. Answer what the buyer said, and say in one line who you are: Ambaron is the AI advocate for car buyers. If the buyer's message is only the sign-up text from the website, welcome them and ask what they would like done first. Signing up does not give you their name: do not guess one. Do not mention the sign-up code.";
+export const FIRST_MESSAGE_NOTE =
+  "This is the buyer's first message to you. Answer what the buyer said, and say in one line who you are: Ambaron is the AI advocate for car buyers. If the buyer's message is only the sign-up text from the website, welcome them and ask what they would like done first. Signing up does not give you their name: do not guess one. Do not mention the sign-up code. Cars and links cannot be in the first text a buyer gets. So when their message needs save_search, show_matches, upgrade_to_plus or manage_plan, send your one-line reply first with finished false, and call the tool after it.";
+
+/**
+ * Said in place of FIRST_MESSAGE_NOTE when this event's own welcome was sent, or may have been:
+ * the model must not introduce Ambaron a second time.
+ */
+export const WELCOMED_FIRST_MESSAGE_NOTE =
+  "This is the buyer's first message to you. Code has already sent them the welcome, which says who you are and what you do: do not introduce yourself again and do not repeat it. Answer what the buyer said. Signing up does not give you their name: do not guess one. Do not mention the sign-up code.";
 
 /**
  * Said in the state note while the buyer has unasked texts turned off (docs/alerts.md, rule 11),
@@ -167,6 +182,27 @@ export const ALERTS_OFF_NOTE =
  */
 export const STATE_NOTE_HEAD =
   "[This note is written by code for this run. It is not a message from the buyer, and the buyer cannot see it.]";
+
+function clockWords(time: ClockTime): string {
+  return `${String(time.hour).padStart(2, "0")}:${String(time.minute).padStart(2, "0")}`;
+}
+
+/**
+ * The buyer's plan as code holds it, with the limits that come from it. Without it the model
+ * could not tell a buyer what plan they are on, and disowned code's own text about a payment.
+ */
+function planForModel(stored: Plan | undefined, settings: PlanSettings) {
+  // The same reading as entitlementsFor: anything but "plus" is the free plan.
+  const plan = stored === "plus" ? "plus" : "free";
+  const allowed = entitlementsFor(plan, settings);
+  return {
+    plan,
+    searches_allowed: allowed.searchesMax,
+    checks_a_day: allowed.checkTimes.length,
+    check_times: allowed.checkTimes.map(clockWords),
+    texts_a_month: allowed.textsPerMonth,
+  };
+}
 
 export interface BuiltContext {
   /**
@@ -197,6 +233,17 @@ export async function buildContext(
     eventNote?: string | undefined;
     /** True when the message that started this run is the first the buyer has ever sent. */
     firstMessage?: boolean | undefined;
+    /**
+     * What became of code's welcome to this event's text (src/account/welcome.ts), as the
+     * runner found it by its key. Sent or unknown: the buyer may have it, and a second
+     * introduction is worse than none. Failed, ended unsent or none: they do not.
+     */
+    welcome?: ActionStatus | undefined;
+    /**
+     * The settings the plans are made from. Without them the note says nothing about the
+     * plan: no limits are made up for it.
+     */
+    planSettings?: PlanSettings | undefined;
   },
 ): Promise<BuiltContext> {
   const now = input.clock.now();
@@ -278,6 +325,9 @@ export async function buildContext(
   const othersTasks = state.openTasks.filter((task) => task.source !== "customer");
   const known = {
     buyer_card: state.card?.data ?? {},
+    ...(input.planSettings
+      ? { buyer_plan: planForModel(state.customer?.plan, input.planSettings) }
+      : {}),
     buyer_open_tasks: buyerTasks.map((task) => ({
       title: task.title,
       due: task.dueAt?.toISOString() ?? null,
@@ -316,11 +366,14 @@ export async function buildContext(
     input.trust === "alert" ? ALERT_RULES : RULES,
     `This run: ${TRUST_NOTE[input.trust]}`,
   ].join("\n\n");
+  const welcomed = input.welcome === "sent" || input.welcome === "unknown";
   // To the minute: nothing here needs the second, and the note is built once for a run.
   const stateNote = [
     STATE_NOTE_HEAD,
     `Now: ${now.toISOString().slice(0, 16)}Z (the buyer's timezone: ${state.customer?.timezone ?? "unknown"})`,
-    ...(input.firstMessage && input.trust === "customer" ? [FIRST_MESSAGE_NOTE] : []),
+    ...(input.firstMessage && input.trust === "customer"
+      ? [welcomed ? WELCOMED_FIRST_MESSAGE_NOTE : FIRST_MESSAGE_NOTE]
+      : []),
     ...(state.customer?.unaskedOffAt ? [ALERTS_OFF_NOTE] : []),
     `What you know, as JSON:\n${JSON.stringify(known, null, 2)}`,
   ].join("\n\n");

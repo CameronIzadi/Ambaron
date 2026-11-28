@@ -8,15 +8,19 @@ import {
   MAX_FAILURES_IN_A_ROW,
   Meter,
   MORE_THAN_IT_COULD_HOLD,
+  openingWentOtherwise,
   type ProfileResult,
   renderReport,
   runEval,
   totalsOf,
 } from "../scripts/eval-lib.js";
+import { signUpText } from "../src/account/signups.js";
+import { WELCOME_TEXT } from "../src/account/welcome.js";
 import { lastSaid, type ModelRequest, withoutSentLine } from "../src/agent/model.js";
 import { ScriptedModel } from "../src/agent/models/scripted.js";
 import { backToFreeText, nowPlusText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
+import { SIGNUP_CODE_REMOVED } from "../src/events/router.js";
 
 // The plan texts are built from the settings; the eval runs on the defaults.
 const PLAN_SETTINGS = loadConfig({ AMBARON_ENV: "development" } as NodeJS.ProcessEnv);
@@ -1036,10 +1040,170 @@ describe("the eval's dry run", () => {
     const [scenario] = readResult(outcome.outDir, DRY).scenarios;
     expect(scenario?.turns[0]?.skipped).toBeUndefined();
     expect(scenario?.turns[0]?.runs[0]?.trust).toBe("third_party");
-    // Sign-up is required, and the buyer's first text is not turned away: they are signed up.
+    // Sign-up is required, and the buyer's text is not turned away: they are signed up.
     expect(scenario?.turns[1]?.runs).toHaveLength(1);
     expect(scenario?.turns[1]?.texts.map((text) => text.by)).toEqual(["model"]);
   }, 120_000);
+
+  it("opens every thread with the buyer's sign-up text, which code answers alone, and reports it once for each profile", async () => {
+    const { out, deps } = setUp(undefined, {});
+    const scenarios = join(out, "two-scenarios.json");
+    writeFileSync(
+      scenarios,
+      JSON.stringify({
+        clock: "2026-11-16T10:00:00-05:00",
+        buyer_number: "+12015550111",
+        scenarios: [
+          { id: "first", purpose: "A test.", good: "It works.", steps: [{ buyer: "hi" }] },
+          { id: "second", purpose: "A test.", good: "It works.", steps: [{ buyer: "hello" }] },
+        ],
+      }),
+    );
+    const profiles = [DRY, "terra-medium"];
+    const outcome = await runEval(
+      ["--dry-run", "--profiles", profiles.join(","), "--scenarios-file", scenarios, "--out", out],
+      deps,
+    );
+    expect(outcome.exitCode).toBe(0);
+    for (const profile of profiles) {
+      const result = readResult(outcome.outDir, profile);
+      expect(result.scenarios.map((scenario) => scenario.id)).toEqual(["first", "second"]);
+      for (const scenario of result.scenarios) {
+        // As stored: the code is replaced by the router's marker before anything keeps it.
+        expect(scenario.opening?.step).toEqual({ buyer: signUpText(SIGNUP_CODE_REMOVED) });
+        expect(scenario.opening?.texts).toEqual([{ by: "code", body: WELCOME_TEXT }]);
+        expect(scenario.opening?.runs).toEqual([]);
+        expect(scenario.opening?.leftOpen).toEqual([]);
+        expect(scenario.opening && openingWentOtherwise(scenario.opening)).toBe(false);
+        // The scenario's own first step is the buyer's second text, and gets no welcome.
+        expect(scenario.turns[0]?.texts.map((text) => text.body)).not.toContain(WELCOME_TEXT);
+      }
+    }
+    const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
+    const [, opens = ""] = report.split("## How every thread opens");
+    const section = opens.split("## Totals")[0] ?? "";
+    expect(report.split("## How every thread opens")).toHaveLength(2);
+    // One block for each profile, in order, each shown once and saying all its scenarios agree.
+    expect(section.indexOf(`#### ${DRY}\n`)).toBeGreaterThan(-1);
+    expect(section.indexOf("#### terra-medium\n")).toBeGreaterThan(
+      section.indexOf(`#### ${DRY}\n`),
+    );
+    expect(section).toContain("not the claim of a live code");
+    const blocks = section.split(/^#### /m).slice(1);
+    expect(blocks.map((block) => block.split("\n")[0])).toEqual(profiles);
+    for (const block of blocks) {
+      // Each profile's block shows the buyer's text and the welcome once, and says that both
+      // of its scenarios went that way.
+      expect(block.split(`> ${signUpText(SIGNUP_CODE_REMOVED)}`)).toHaveLength(2);
+      expect(block.split(`**Ambaron (code wrote):**\n\n> ${WELCOME_TEXT}`)).toHaveLength(2);
+      expect(block.split("*The same in all 2 scenarios, with no model run.*")).toHaveLength(2);
+    }
+    // And the conversations show no opening of their own: none went otherwise.
+    expect(report).not.toContain("The opening went otherwise");
+  }, 300_000);
+
+  it("names an opening whose fixed texts differ from the rest, and shows it in full", () => {
+    const openingWith = (texts: string[]) => ({
+      step: { buyer: signUpText(SIGNUP_CODE_REMOVED) },
+      wallMs: 5,
+      texts: texts.map((body) => ({ by: "code" as const, body })),
+      runs: [],
+      leftOpen: [],
+      calls: [],
+    });
+    const scenario = (id: string, texts: string[]) => ({
+      id,
+      purpose: "A test.",
+      good: "It works.",
+      clock: "2026-11-16T15:00:00.000Z",
+      ended: "finished",
+      opening: openingWith(texts),
+      turns: [],
+    });
+    const result: ProfileResult = {
+      profile: DRY,
+      settings: {},
+      resolved: {},
+      dryRun: true,
+      scenarios: [
+        scenario("usual-1", [WELCOME_TEXT]),
+        scenario("other", ["A different fixed text."]),
+        scenario("usual-2", [WELCOME_TEXT]),
+        scenario("extra", [WELCOME_TEXT, "One more fixed text."]),
+      ],
+    };
+    const report = renderReport([result], ["A test."]);
+    const [, opens = ""] = report.split("## How every thread opens");
+    const section = opens.split("## Totals")[0] ?? "";
+    // The welcome most of them share is the one shown, and the others are named.
+    expect(section).toContain(`**Ambaron (code wrote):**\n\n> ${WELCOME_TEXT}`);
+    expect(section).not.toContain("*The same in all");
+    expect(section).toContain("It went as shown in 2 scenarios.");
+    expect(section).toContain("`other` (code answered it alone, but");
+    expect(section).toContain("`extra` (code answered it alone, but");
+    // And each is shown in full under its conversation.
+    const otherBlock = report.split(`#### other / ${DRY}`)[1]?.split("###")[0] ?? "";
+    expect(otherBlock).toContain("The opening went otherwise than the one shown for this profile");
+    expect(otherBlock).toContain("> A different fixed text.");
+    const extraBlock = report.split(`#### extra / ${DRY}`)[1]?.split("###")[0] ?? "";
+    expect(extraBlock).toContain("> One more fixed text.");
+    const usualBlock = report.split(`#### usual-1 / ${DRY}`)[1]?.split("###")[0] ?? "";
+    expect(usualBlock).not.toContain("The opening went otherwise");
+  });
+
+  it("counts and reports an opening that ran a model, with its replies labelled as the model's", () => {
+    const run = {
+      eventType: "message.received",
+      model: "gpt-6.1-terra",
+      trust: "customer",
+      outcome: "reply_to_customer",
+      modelCalls: 1,
+      usage: { inputTokens: 100, outputTokens: 10 },
+      steps: [
+        {
+          kind: "model" as const,
+          model: "gpt-6.1-terra",
+          text: null,
+          toolCalls: [{ name: "reply_to_customer", arguments: '{"text":"Hello from a model."}' }],
+        },
+      ],
+    };
+    const opening = {
+      step: { buyer: signUpText(SIGNUP_CODE_REMOVED) },
+      wallMs: 5,
+      texts: [{ by: "model" as const, body: "Hello from a model." }],
+      runs: [run],
+      leftOpen: [],
+      calls: [],
+    };
+    const result: ProfileResult = {
+      profile: DRY,
+      settings: {},
+      resolved: {},
+      dryRun: true,
+      scenarios: [
+        {
+          id: "odd",
+          purpose: "A test.",
+          good: "It works.",
+          clock: "2026-11-16T15:00:00.000Z",
+          ended: "finished",
+          opening,
+          turns: [],
+        },
+      ],
+    };
+    expect(openingWentOtherwise(opening)).toBe(true);
+    const totals = totalsOf(result);
+    expect(totals.runs).toBe(1);
+    expect(totals.modelCalls).toBe(1);
+    expect(totals.inputTokens).toBe(100);
+    const report = renderReport([result], ["A test."]);
+    expect(report).toContain("It went otherwise in `odd` (it ran a model: 1 run");
+    expect(report).toContain("**The opening went otherwise than the one shown for this profile:**");
+    expect(report).toContain("**Ambaron (the model wrote):**\n\n> Hello from a model.");
+    expect(report).not.toContain("*The same in all");
+  });
 
   it("carries a report from outside through the app", async () => {
     // A scripted model that keeps a task on the buyer's text and passes the report's news on.

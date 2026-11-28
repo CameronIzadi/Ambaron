@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WELCOME_TEXT } from "../src/account/welcome.js";
 import { UNASKED_HELD } from "../src/actions/outbox.js";
 import { ScriptedModel } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
@@ -644,16 +645,17 @@ describe("through Inngest's wiring", () => {
     expect(jobs[1]?.customerId).toBe(scope.customerId);
     const [timer] = await systemRun(ambaron.db, (tx) => tx.select().from(timers));
     expect(timer?.raisedAt).not.toBeNull();
-    expect(ambaron.fakes?.messaging.sent).toEqual([]);
+    // Only code's welcome to the first text has gone so far.
+    expect(ambaron.fakes?.messaging.bodies()).toEqual([WELCOME_TEXT]);
 
     expect((await invoke("process-event", jobs[1] ?? {})).status).toBe(STEP_DONE);
-    expect(ambaron.fakes?.messaging.bodies(phone)).toEqual([STILL_LOOKING]);
+    expect(ambaron.fakes?.messaging.bodies(phone)).toEqual([WELCOME_TEXT, STILL_LOOKING]);
 
     // The next minute's pass queues nothing more.
     clock.advanceMinutes(1);
     expect((await invoke("housekeeping", {})).status).toBe(STEP_DONE);
     expect(jobs).toHaveLength(2);
-    expect(ambaron.fakes?.messaging.sent).toHaveLength(1);
+    expect(ambaron.fakes?.messaging.sent).toHaveLength(2);
     expect(model.requests).toHaveLength(1);
   });
 });

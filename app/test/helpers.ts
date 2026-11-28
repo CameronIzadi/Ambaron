@@ -188,6 +188,11 @@ export function harness(
      * asks: the scripted model often says nothing on purpose, and a real one does not.
      */
     nothingSaidLine?: boolean;
+    /**
+     * Answers the buyer's first text with code's fixed welcome, as the app always does. Off
+     * unless a test asks: the scripted model in most tests answers a first text itself.
+     */
+    welcome?: boolean;
     /** Gates for the buyer's texts, in place of the ones the app wires. For tests of that seam. */
     gates?: readonly MessageGate[];
   } = {},
@@ -218,6 +223,7 @@ export function harness(
     vault: Vault.ephemeral(),
     inlineQueueMode: options.queueMode ?? "immediate",
     nothingSaidLine: options.nothingSaidLine === true,
+    welcome: options.welcome === true,
     ...(options.gates ? { gates: options.gates } : {}),
   });
   if (!ambaron.fakes) {

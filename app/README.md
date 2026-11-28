@@ -14,7 +14,7 @@ npm run demo
 
 `npm run check` runs the typecheck, the linter (which checks Markdown and JSON too) and the tests. No service is needed.
 
-`npm run demo` walks the buyer journey on one machine: signing up on the website, the first text, a saved search and its read-back, the matches as cards, a scheduled check and its alert, the monthly allowance, the upgrade to Plus, and the opt-out. It uses an in-memory database, the stand-in listings (made-up cars around ZIP 33101), the stand-in payments and a scripted stand-in for the model. It reads no `.env` and reaches no network.
+`npm run demo` walks the buyer journey on one machine: signing up on the website, the first text (which code answers alone, with its fixed welcome and the contact card), a saved search and its read-back, the matches as cards, a scheduled check and its alert, the monthly allowance, the upgrade to Plus, and the opt-out. It uses an in-memory database, the stand-in listings (made-up cars around ZIP 33101), the stand-in payments and a scripted stand-in for the model. It reads no `.env` and reaches no network.
 
 ```
 npm run dev
@@ -30,7 +30,7 @@ curl -X POST localhost:3000/dev/outside-report -H "content-type: application/jso
   -d '{"customerId":"<the buyer'"'"'s customer id>","source":"dev","summary":"A note from outside."}'
 ```
 
-and `GET /dev/conversations`, which shows each customer's messages and the runs behind them, leaving out a customer who switched off the use of their conversations. A text from a number that has not signed up is turned away, so for this walk-through set `SIGNUP_REQUIRED=off` in `.env`. `/dev/text` exists only while texting is the stand-in.
+and `GET /dev/conversations`, which shows each customer's messages and the runs behind them, leaving out a customer who switched off the use of their conversations. A text from a number that has not signed up is turned away, so for this walk-through set `SIGNUP_REQUIRED=off` in `.env`. A number's first text gets code's fixed welcome first, then the model's answer. `/dev/text` exists only while texting is the stand-in.
 
 ```
 npm run eval -- --dry-run
@@ -63,7 +63,7 @@ text / check / timer / tap / payment delivery
 
 1. The router stores the event under a key that drops a repeat, and sets its trust: `customer` for the buyer's text, `third_party` for a report from outside, `alert` for a check that found cars, `system` for a timer, a tap or a change of plan. A text from a number that has not signed up leaves nothing (see "The website").
 2. The queue says the buyer has work. The runner takes the buyer's oldest unfinished event and claims it.
-3. For the buyer's text, the message is stored, and two gates may settle it with no model: the opt-out words, then the monthly allowance. A timer, a tap and a change of plan are code alone too. A check's event goes to the alert runner, which may ask the model once.
+3. For the buyer's text, the message is stored, and three gates may settle it with no model: the opt-out words; then the welcome, which answers the buyer's first text with code's fixed welcome before anything else and answers the sign-up text alone, with the contact card; then the monthly allowance. A timer, a tap and a change of plan are code alone too. A check's event goes to the alert runner, which may ask the model once.
 4. Otherwise the model is offered the tools of the run's trust, and each call is checked by name and schema. Policy decides, and the outbox records every outgoing action before it is sent. Texts about cars are written by code from stored rows.
 5. A run the buyer's text started that told them nothing sends one fixed line. An event that fails three times is given up on, with a fixed text when it was the buyer's message.
 
@@ -74,7 +74,7 @@ text / check / timer / tap / payment delivery
 1. **The rules.** The same words for every buyer and every run of one kind: the fixed rules (`RULES`, or `ALERT_RULES` for an alert run) and one sentence on what started the run. No time, no name, no id and none of the buyer's state.
 2. **The conversation:** between 30 and 39 of its newest messages, as stored, with a line in front of each of the buyer's that says when they sent it on their own clock. The window starts only at a multiple of ten messages, so its first message stays the same for ten messages running.
 3. **The event's note,** for a report from outside or an alert run: for an alert, the search and each car the check found, with its listing id and stored facts.
-4. **One note that code writes,** last: the time, the buyer's timezone, a line on their first message or on alerts being off, and everything known as JSON (their card, their searches, the cars shown in the last two weeks, open tasks, what waits for approval, texts that did not go through, and `from_others`).
+4. **One note that code writes,** last: the time, the buyer's timezone, a line on their first message (one of two, chosen by that event's welcome: a sent welcome and one whose send is unknown select the same note, which tells the model not to introduce itself again; a refused one or none selects the other) or on alerts being off, and everything known as JSON (their card, their plan with its limits and its check times on the buyer's clock, their searches, the cars shown in the last two weeks, open tasks, what waits for approval, texts that did not go through, and `from_others`).
 
 The order is for the provider's prompt cache, which matches a request only from its start: with the time and the state last, everything before them reads the same in the buyer's next run. No caching parameter is sent. **None of this layout has met the live API.**
 
@@ -109,7 +109,7 @@ The model is chosen by code from the kind of event and the declarations of the t
 
 ## The website
 
-The same server serves a small website, built to `docs/account.md`. `GET /` has the one email field. Signing up keeps the address and a hash of a short code for a day, and the page shows a button, a QR code and the text with the code to send to Ambaron's number. The buyer's first text that carries a live code makes them a customer, with the email on their card marked unverified; a text from any other number is turned away with one fixed text a day and nothing of it is kept. Signing in is a texted one-time link to a number that is already a customer's. `GET /account` shows the buyer's number, their email marked not verified, the switch for the use of their conversations, and a sign-out button. No page carries a script or loads an outside file.
+The same server serves a small website, built to `docs/account.md`. `GET /` has the one email field. Signing up keeps the address and a hash of a short code for a day, and the page shows a button, a QR code and the text with the code to send to Ambaron's number. The buyer's first text that carries a live code makes them a customer, with the email on their card marked unverified, and code answers that sign-up text alone with its fixed welcome and the contact card; a text from any other number is turned away with one fixed text a day and nothing of it is kept. Signing in is a texted one-time link to a number that is already a customer's. `GET /account` shows the buyer's number, their email marked not verified, the switch for the use of their conversations, and a sign-out button. No page carries a script or loads an outside file.
 
 ## Layout
 
@@ -125,7 +125,7 @@ The same server serves a small website, built to `docs/account.md`. `GET /` has 
 | `src/alerts/`     | The alert runner, its two tools, what an alert reads and settles, its fixed words, and the opt-out gate with its owner-role write                                          |
 | `src/billing/`    | Plans and entitlements, the meter, the allowance gate, the payments interface, the Stripe adapter and its webhook reader, and the plan tools                               |
 | `src/timers/`     | The timer pass (`sweep.ts`), the `still_looking` handler, the limits on unasked texts and the count of them (`unasked.ts`)                                                 |
-| `src/account/`    | The website: sign-ups, sign-in links and sessions (`service.ts`, `signups.ts`), the pages, the typed phone number and the QR code                                          |
+| `src/account/`    | The website: sign-ups, sign-in links and sessions (`service.ts`, `signups.ts`), the pages, the typed phone number, the QR code, and the welcome gate (`welcome.ts`)        |
 | `src/approvals/`  | Approval links and the page the buyer taps                                                                                                                                 |
 | `src/channels/`   | The interface for texting, the stand-in and the Linq adapter                                                                                                               |
 | `src/secrets/`    | The vault that seals secrets, and the filter that removes card numbers and links from incoming text                                                                        |
@@ -192,6 +192,10 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 - **A text Linq took and later reported as not delivered stays recorded as sent,** with the report beside it (`actions.undelivered_at`). Nothing is sent when the report arrives: a run within a day is shown it, and no sign-in link goes out while it is the buyer's last ordinary text.
 - **After STOP, Linq may refuse every send to that number,** and the opt-out's own confirmation may not arrive. The refusal is recorded as a failed send.
 - **If the development server is put behind a tunnel,** `/dev/outside-report` and `/dev/outbox` are reachable through it as well. Tunnel only `/webhooks/linq`.
+- **A crash after Linq shared the contact card and before the database recorded it** leaves the share as unknown and the line after it unrecorded, so the buyer has the card with no line. An unknown share is never tried again. An older limit, noticed in review on 2026-11-28 and not caused by the welcome.
+- **A welcome still being sent when its event is tried again** fails that try, and counts towards the event's three. If housekeeping has not settled the send by the third try, the event is given up on with the fixed apology, after the welcome may have reached the buyer.
+- **A reply that a housekeeping sweep is still sending when the run ends** can be recorded as sent after the runner's one check for the contact card, so the card waits for a later reply.
+- **When code's welcome was refused, each retry of the event asks the model again,** and a tool that needs a text of ours first can answer "reply first" more than once before the run's limits end it.
 
 **The website**
 
@@ -202,6 +206,11 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 - **A card share that was recorded is sent after a restart even if `CONTACT_CARD` was switched off in between.**
 - **The filters for pasted links are narrow.** `/a/` and 20 or more address-safe characters is taken for an approval link in any address; a sign-in link with a letter or digit straight after its token is not removed.
 - **A sign-up code is taken out of a stored text only where it stands as a word of its own,** and what is stored can show a customer whether a code-shaped word they sent is a real code. A code works once, for a day, and gives only an unverified email on a card. Up to twenty code-shaped words in one text are each looked up in turn.
+
+**The eval**
+
+- **Who wrote an opening's text is worked out by comparing it with what the model wrote,** so a model that echoed code's welcome word for word would be labelled wrongly.
+- **A charged request that failed before the app stored its usage** is in the cost and the call count, and not in the token totals.
 
 ## Settings
 

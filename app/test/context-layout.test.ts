@@ -14,7 +14,14 @@ import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { customerIdentities, events, messages, runs, searches } from "../src/db/schema.js";
+import {
+  customerIdentities,
+  customers,
+  events,
+  messages,
+  runs,
+  searches,
+} from "../src/db/schema.js";
 import type { Scope } from "../src/db/scope.js";
 import { systemRun } from "../src/db/scope.js";
 import { STATE_LABEL } from "../src/http/dev-viewer.js";
@@ -199,6 +206,21 @@ describe("the note code writes", () => {
     expect(api.bodies[0]?.instructions).toBe(rules);
   });
 
+  it("asks for the reply before a tool that sends cars or a link on the buyer's first message, and not on a later one", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const phone = newPhone();
+    await h.text(phone, "find me a CR-V near 33101");
+    await h.text(phone, "and one under $30,000");
+    const [first, later] = h.model.requests.map((request) => stateNoteOf(request));
+    const replyFirst =
+      "Cars and links cannot be in the first text a buyer gets. So when their message needs save_search, show_matches, upgrade_to_plus or manage_plan, send your one-line reply first with finished false, and call the tool after it.";
+    expect(first).toContain("This is the buyer's first message to you.");
+    expect(first).toContain(replyFirst);
+    expect(later).not.toContain("This is the buyer's first message to you.");
+    expect(later).not.toContain(replyFirst);
+    expect(h.model.requests[0]?.system).not.toContain(replyFirst);
+  });
+
   it("stands after a report from outside, which stays as it was, and before the run's own tool calls", async () => {
     const h = harness(database, {
       script: (request) => {
@@ -316,6 +338,122 @@ describe("the note code writes", () => {
     expect(html.split("What you know, as JSON:")).toHaveLength(2);
     expect(html.indexOf(STATE_LABEL)).toBeLessThan(html.indexOf("What you know, as JSON:"));
     expect(html).not.toContain("&quot;role&quot;: &quot;state&quot;");
+  });
+});
+
+describe("the buyer's plan in the note", () => {
+  const knownOf = (note: string) =>
+    JSON.parse(note.slice(note.indexOf("{", note.indexOf("What you know, as JSON:")))) as Json;
+
+  async function setPlan(h: ReturnType<typeof harness>, scope: Scope, plan: "free" | "plus") {
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(customers).set({ plan }).where(eq(customers.id, scope.customerId)),
+    );
+  }
+
+  it("holds the free plan's limits for a free buyer and Plus's once the plan changes, straight after the card", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const phone = newPhone();
+    await h.text(phone, "hi");
+    const scope = await h.scopeFor(phone);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    const planOf = async () =>
+      knownOf(
+        stateNoteOf(
+          await buildContext(scope, {
+            trust: "customer",
+            clock: h.clock,
+            conversationId,
+            planSettings: h.ambaron.config,
+          }),
+        ),
+      );
+
+    const free = await planOf();
+    expect(free.buyer_plan).toEqual({
+      plan: "free",
+      searches_allowed: 1,
+      checks_a_day: 1,
+      check_times: ["09:00"],
+      texts_a_month: 30,
+    });
+    const keys = Object.keys(free);
+    expect(keys.indexOf("buyer_plan")).toBe(keys.indexOf("buyer_card") + 1);
+
+    await setPlan(h, scope, "plus");
+    expect((await planOf()).buyer_plan).toEqual({
+      plan: "plus",
+      searches_allowed: 5,
+      checks_a_day: 2,
+      check_times: ["09:00", "18:00"],
+      texts_a_month: 150,
+    });
+
+    // A run the buyer's text starts is given it too: the runner hands the settings on.
+    await h.text(phone, "am I on Plus now?");
+    const asked = h.model.requests.at(-1);
+    expect(knownOf(stateNoteOf(asked ?? { messages: [] })).buyer_plan).toMatchObject({
+      plan: "plus",
+    });
+  });
+
+  it("is left out when no plan settings are given, and no limits are made up", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const phone = newPhone();
+    await h.text(phone, "hi");
+    const scope = await h.scopeFor(phone);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    const note = stateNoteOf(
+      await buildContext(scope, { trust: "customer", clock: h.clock, conversationId }),
+    );
+    expect(knownOf(note)).not.toHaveProperty("buyer_plan");
+    expect(note).not.toContain("searches_allowed");
+  });
+
+  it("leaves the rules byte for byte the same for a free buyer and a Plus buyer", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const free = newPhone();
+    const plus = newPhone();
+    await h.text(free, "hi");
+    await h.text(plus, "hi");
+    await setPlan(h, await h.scopeFor(plus), "plus");
+    h.clock.advanceMinutes(1);
+    await h.text(free, "what plan am I on?");
+    const forFree = h.model.requests.at(-1);
+    await h.text(plus, "what plan am I on?");
+    const forPlus = h.model.requests.at(-1);
+    expect(forFree?.system).toBeTruthy();
+    expect(forPlus?.system).toBe(forFree?.system);
+    expect(forFree?.system).toContain('"buyer_plan" in the note');
+    // The rules claim no more than code does: a check runs some minutes after its time, and a
+    // text of code's is true of the moment it was sent, not of now.
+    expect(forFree?.system).toContain(
+      'A check is due within about twenty minutes after each of those times, so say "around".',
+    );
+    expect(forFree?.system).toContain(
+      "A search beyond the plan's limit is not checked, and none is while alerts are off.",
+    );
+    expect(forFree?.system).toContain("Each says what code did at the time it was sent.");
+    expect(forFree?.system).toContain("Never disown one or say it was sent by mistake.");
+    expect(forFree?.system).toContain(
+      "If one shows that a search was saved with something wrong, fix the search with the tools.",
+    );
+    expect(forFree?.system).toContain(
+      "For what is true now, such as the plan or a search, go by the note.",
+    );
+    expect(forFree?.system).not.toContain("and they are true");
+    expect(forFree?.system).not.toContain('"plan": "free"');
+    expect(forPlus?.system).not.toContain('"plan": "plus"');
+    expect(knownOf(stateNoteOf(forFree ?? { messages: [] })).buyer_plan).toMatchObject({
+      plan: "free",
+    });
+    expect(knownOf(stateNoteOf(forPlus ?? { messages: [] })).buyer_plan).toMatchObject({
+      plan: "plus",
+    });
   });
 });
 

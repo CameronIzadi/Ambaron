@@ -19,6 +19,17 @@ async function planOf(tx: Tx): Promise<Plan> {
   return customer?.plan === "plus" ? "plus" : "free";
 }
 
+/**
+ * The backstop for a plan tool called before Ambaron's first text (the first-message note asks
+ * for the reply first). Real models took a refusal for a failure and told the buyer, so its last
+ * sentence says it is neither.
+ */
+export const LINK_REPLY_FIRST: ToolOutput = {
+  ok: false,
+  error:
+    "a link cannot be the first text to the buyer. Reply to them first, then call this again. This is not a failure, and it is not something to tell the buyer.",
+};
+
 /** What the model is told after the text with the link went out, or did not. */
 function reportSent(status: TextStatus): ToolOutput {
   switch (status) {
@@ -139,11 +150,7 @@ export function billingTools(kit: ToolKit): ToolDef<any>[] {
         };
       }
       if (!state.linkable) {
-        return {
-          ok: false,
-          error:
-            "a link cannot be the first text to the buyer. Reply to them first, then call this again.",
-        };
+        return LINK_REPLY_FIRST;
       }
       const key = ctx.nextKey("upgrade_to_plus");
       const plans = ctx.plans;
@@ -172,11 +179,7 @@ export function billingTools(kit: ToolKit): ToolDef<any>[] {
       }
       const linkable = await ctx.scope.run((tx) => threadHasOurText(tx, ctx.conversationId));
       if (!linkable) {
-        return {
-          ok: false,
-          error:
-            "a link cannot be the first text to the buyer. Reply to them first, then call this again.",
-        };
+        return LINK_REPLY_FIRST;
       }
       return textLink(ctx, kit, ctx.nextKey("manage_plan"), MANAGE_PLAN_TEXT, async () =>
         plans?.sealedPortal(ctx.scope.customerId),

@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { welcomeKey } from "../account/welcome.js";
 import type { Outbox } from "../actions/outbox.js";
 import type { AlertFacts, AlertRunner } from "../alerts/types.js";
 import type { Approvals } from "../approvals/service.js";
@@ -9,6 +10,7 @@ import { idempotencyKey } from "../core/ids.js";
 import type { Db } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
 import {
+  type ActionStatus,
   actions,
   conversations,
   customers,
@@ -310,6 +312,25 @@ export class Runner {
     }
   }
 
+  /** Whether a text that a run of this event recorded is recorded as sent. */
+  private async runTextWentOut(scope: Scope, eventId: string): Promise<boolean> {
+    const [sent] = await scope.run((tx) =>
+      tx
+        .select({ id: actions.id })
+        .from(actions)
+        .innerJoin(runs, eq(actions.runId, runs.id))
+        .where(
+          and(
+            eq(runs.eventId, eventId),
+            eq(actions.kind, "message.send"),
+            eq(actions.status, "sent"),
+          ),
+        )
+        .limit(1),
+    );
+    return sent !== undefined;
+  }
+
   /**
    * Stops retrying an event. The buyer is told when it was their own message or a report from
    * outside about them, so neither is lost in silence. The text is fixed, not model-written.
@@ -413,15 +434,21 @@ export class Runner {
             first: fromBuyer.length <= 1,
           };
         });
-        // Code may settle the text by itself: the opt-out words, or a buyer past their plan's
-        // texts. The first gate that does ends the event here, with no model asked, no fixed
-        // line and no contact card: the gate wrote whatever text was owed.
+        // Code may settle the text by itself: the opt-out words, the sign-up text (after code's
+        // welcome, which the welcome gate sends to every first text), or a buyer past their
+        // plan's texts. The first gate that does ends the event here, with no model asked, no
+        // fixed line and no contact card from here: the gate wrote whatever text was owed.
         for (const gate of this.deps.gates ?? []) {
           const answer = await gate.check({ scope, eventId: event.id, message: thread.stored });
           if (answer === "handled") {
             return { status: "done", steps: 0, toolsUsed: [], replied: false };
           }
         }
+        // This event's own welcome, if code sent one: the first-message note says the model was
+        // already introduced only when that welcome may have reached the buyer.
+        const welcome = await scope.run((tx) =>
+          this.deps.outbox.findByKey(tx, welcomeKey(event.id)),
+        );
         const summary = await this.runModel(scope, {
           eventId: event.id,
           trust: event.trust,
@@ -433,7 +460,9 @@ export class Runner {
             ? {}
             : { actor: { model: this.deps.models.act, effort: this.deps.efforts?.act } }),
           buyerWords: thread.buyerWords,
-          firstMessage: thread.first,
+          // An event with its welcome on record is the buyer's first text, whatever came after.
+          firstMessage: thread.first || welcome !== undefined,
+          welcome: welcome?.status,
           buyerText: true,
         });
         // After the run, so the reply to the buyer's text has gone first: the provider shares a
@@ -442,7 +471,10 @@ export class Runner {
         // Not in a run that needed a fixed line: the buyer would get that line and then the
         // card's line, two texts from code and none that answers them. Nothing is put on
         // record for the card here, so their next text brings it.
-        if (!summary.fixedLine) {
+        // And only when a text of this event's own runs went out: the thread may hold code's
+        // welcome while the reply to what the buyer asked failed, and the card and its line
+        // must not stand in for that answer.
+        if (!summary.fixedLine && (await this.runTextWentOut(scope, event.id))) {
           await this.deps.outbox.shareContactCard(scope, {
             trust: event.trust,
             conversationId: thread.id,
@@ -532,6 +564,8 @@ export class Runner {
       eventNote?: string | undefined;
       /** True when this is the first text the buyer has ever sent. */
       firstMessage?: boolean | undefined;
+      /** What became of code's welcome to this text, when it has one. */
+      welcome?: ActionStatus | undefined;
       /** True when the buyer's own text started this run, so it must not end with nothing said. */
       buyerText?: boolean | undefined;
       /** In an alert run, its event's checked items, for the alert tools (src/alerts/types.ts). */
@@ -599,6 +633,8 @@ export class Runner {
       conversationId: input.conversationId,
       eventNote: input.eventNote,
       firstMessage: input.firstMessage,
+      welcome: input.welcome,
+      planSettings: this.deps.planSettings,
     });
 
     // Exactly what the model is about to be given. Sealed values and approval links are

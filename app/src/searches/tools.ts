@@ -37,7 +37,7 @@ import {
 import { LIVE_STATUSES, loadSearch, placesTaken, planOf } from "./store.js";
 import { timezoneOfZip } from "./timezone.js";
 import { carDetailsForModel, carForModel } from "./view.js";
-import { endedText, MATCHES_TEXT, pausedText, readBackText, resumedText } from "./wording.js";
+import { endedText, matchesText, pausedText, readBackText, resumedText } from "./wording.js";
 
 /** How many cars a saved search's first provider check keeps as considered. */
 export const FIRST_RESULTS = 20;
@@ -69,16 +69,22 @@ const FIELD_ARGS = {
   drivetrains: list("Drivetrains, such as AWD or 4WD."),
   fuel_types: list("Fuel types, such as Hybrid or Electric."),
   transmissions: list("Transmissions, such as Automatic or Manual."),
+  // Each carries a round figure as its example: told "the most the buyer will pay", models
+  // saved "under $32,000" as 31999, and the read-back then said "Under $31,999".
   price_max: z
     .number()
     .int()
     .optional()
-    .describe("The most the buyer will pay, in whole dollars. Null when the buyer gave no price."),
+    .describe(
+      'The price limit the buyer gave, in whole dollars, as the round figure they said: 30000 for "under $30,000" and for "up to $30,000". Null when the buyer gave no price.',
+    ),
   miles_max: z
     .number()
     .int()
     .optional()
-    .describe("The most miles the car may have. Null when the buyer gave no limit."),
+    .describe(
+      'The mileage limit the buyer gave, as the round figure they said: 60000 for "under 60,000 miles". Null when the buyer gave no limit.',
+    ),
   colors: list("Colours the buyer wants, such as Gray or Blue."),
   exclude_colors: list("Colours the buyer does not want, such as White."),
   features: list("Features the car must have, such as apple_carplay."),
@@ -126,11 +132,16 @@ const ENDED_CANNOT_CHANGE: ToolOutput = {
   ok: false,
   error: "that search has ended, so it cannot be changed. Save a new one with save_search.",
 };
-const REPLY_FIRST: ToolOutput = {
+/**
+ * The backstop for a tool called before Ambaron's first text (the first-message note asks for the
+ * reply first). Real models took a refusal for a failure and told the buyer, so its last
+ * sentence says it is neither.
+ */
+export const REPLY_FIRST: ToolOutput = {
   ok: false,
   status: "reply_first",
   error:
-    "cars and web addresses cannot be the first text the buyer gets from Ambaron. Reply to the buyer in words first with reply_to_customer, then call this again with the same arguments.",
+    "cars and web addresses cannot be the first text the buyer gets from Ambaron. Reply to the buyer in words first with reply_to_customer, then call this again with the same arguments. This is not a failure, and it is not something to tell the buyer.",
 };
 
 function overLimit(allowed: Entitlements): ToolOutput {
@@ -687,7 +698,7 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
         if (cars.length === 0) {
           return undefined;
         }
-        const { action } = await kit.recordText(ctx, tx, key, MATCHES_TEXT, {
+        const { action } = await kit.recordText(ctx, tx, key, matchesText(cars.length), {
           cars: {
             items: cars.map((car) => ({ listing: car.id })),
             numbered: true,

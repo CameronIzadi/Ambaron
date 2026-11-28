@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { WELCOME_TEXT } from "../src/account/welcome.js";
 import type { ModelRequest } from "../src/agent/model.js";
 import { OpenAIModel } from "../src/agent/models/openai.js";
 import { type Ambaron, createAmbaron } from "../src/app.js";
@@ -317,7 +318,9 @@ function payingAnswers(sent: Sent): Json {
   if (last?.role === "user" && String(last.content).startsWith("[This is a report from outside")) {
     return toolBody("reply_to_customer", { text: "Your order has shipped.", finished: false });
   }
-  if (last?.role === "user") {
+  // A run's first request: no tool has answered yet. Its last message may be code's welcome,
+  // which follows the buyer's first text.
+  if (outputs.length === 0) {
     return toolBody("update_card", { field: "nail salon", value: "Halo Nails" });
   }
   const asked = outputs.find((output) => "status" in output);
@@ -420,10 +423,12 @@ describe("effort and cap through the whole app", () => {
       expect("temperature" in one.json).toBe(false);
     }
     const bodies = ambaron.fakes?.messaging.bodies() ?? [];
-    expect(bodies).toHaveLength(3);
-    // The approval text is code's, and the payment waits for the buyer's tap.
-    expect(bodies[0]).toContain("Pay $45.00 to Halo Nails?");
-    expect(bodies.slice(1)).toEqual([
+    expect(bodies).toHaveLength(4);
+    // Code's welcome opens the thread. The approval text is code's too, and the payment waits
+    // for the buyer's tap.
+    expect(bodies[0]).toBe(WELCOME_TEXT);
+    expect(bodies[1]).toContain("Pay $45.00 to Halo Nails?");
+    expect(bodies.slice(2)).toEqual([
       "I sent you a link to approve it.",
       "Your order has shipped.",
     ]);
@@ -596,7 +601,8 @@ describe("a response that is not a completed one", () => {
     const ambaron = appOn(fn);
     const after = await afterText(ambaron);
     expect(sent).toHaveLength(1);
-    expect(ambaron.fakes?.messaging.bodies()).toEqual([]);
+    // Code's welcome to the first text, and nothing of the model's.
+    expect(ambaron.fakes?.messaging.bodies()).toEqual([WELCOME_TEXT]);
     expect(after.status).toBe("failed");
     expect(after.error).toContain("not a completed one (status: failed)");
     expect(after.error + after.failures).not.toContain("PRIVATE42");
@@ -682,7 +688,8 @@ describe("errors from the transport and the parser", () => {
     expect(after.status).toBe("failed");
     expect(after.error).toContain("the model request could not be completed");
     expect(after.error + after.failures).not.toContain(KEY_PART);
-    expect(ambaron.fakes?.messaging.bodies()).toEqual([]);
+    // Code's welcome to the first text, and nothing of the model's.
+    expect(ambaron.fakes?.messaging.bodies()).toEqual([WELCOME_TEXT]);
   });
 
   it("keeps an unreadable body out of the stored event through the whole app", async () => {
@@ -693,7 +700,8 @@ describe("errors from the transport and the parser", () => {
     expect(after.status).toBe("failed");
     expect(after.error).toContain("the model's answer was not JSON");
     expect(after.error + after.failures).not.toContain("PRIVATE42");
-    expect(ambaron.fakes?.messaging.bodies()).toEqual([]);
+    // Code's welcome to the first text, and nothing of the model's.
+    expect(ambaron.fakes?.messaging.bodies()).toEqual([WELCOME_TEXT]);
   });
 });
 
@@ -802,7 +810,8 @@ describe("the items of a completed response", () => {
       const ambaron = appOn(fn);
       const after = await afterText(ambaron);
       expect(sent).toHaveLength(1);
-      expect(ambaron.fakes?.messaging.bodies()).toEqual([]);
+      // Code's welcome to the first text, and nothing of the model's.
+      expect(ambaron.fakes?.messaging.bodies()).toEqual([WELCOME_TEXT]);
       expect(after.status).toBe("failed");
       expect(after.error).toContain(ITEM_ERROR);
     }
@@ -1070,7 +1079,8 @@ describe("names, ids and roles in a completed response", () => {
       const ambaron = appOn(fn);
       const after = await afterText(ambaron);
       expect(turn).toBe(1);
-      expect(ambaron.fakes?.messaging.bodies()).toEqual([]);
+      // Code's welcome to the first text, and nothing of the model's.
+      expect(ambaron.fakes?.messaging.bodies()).toEqual([WELCOME_TEXT]);
       expect(after.status).toBe("failed");
       expect(after.error).toBe(ITEM_ERROR);
       expect(after.error + after.failures).not.toContain("PLACEHOLDER-KEY");

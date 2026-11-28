@@ -54,6 +54,11 @@ const START = "2026-11-02T15:00:00.000Z";
 const TIMEZONE = "America/New_York";
 const PHOTO_BASE = "https://photos.ambaron.test";
 const PAGE_BASE = "https://dealers.ambaron.test";
+/**
+ * The texting provider's id for the buyer's chat, made up: a card is shared only into a known
+ * chat, and an id is taken only as a UUID.
+ */
+const DEMO_CHAT = "0d3e5f7a-1b2c-4d6e-8f90-a1b2c3d4e5f6";
 
 /** Stands in front of the demo model and notes each answer, so the journey can show when none was asked. */
 class WatchedModel implements ModelClient {
@@ -90,6 +95,8 @@ export async function runDemo(options: { print?: (line: string) => void } = {}):
     AMBARON_ENV: "development",
     // On, as in production: the buyer's first text must carry the code the start page gave.
     SIGNUP_REQUIRED: "on",
+    // A card is set up for the line, so the welcome is followed by it, as a buyer would see.
+    CONTACT_CARD: "on",
   } as NodeJS.ProcessEnv);
   // The check's pace of provider requests runs on the script's time too: a wait moves it on
   // and returns, so a week of checks takes seconds and the stand-in is still asked in pace.
@@ -176,6 +183,7 @@ async function journey(
       channel: "imessage",
       from: DEMO_BUYER,
       body,
+      chatId: DEMO_CHAT,
     });
     await ambaron.inlineQueue?.drain();
     if (taken.status === "accepted" && !scope) {
@@ -236,7 +244,13 @@ async function journey(
   }
   note(`the buyer types ${DEMO_EMAIL} on the start page; the page gives a code and a text to send`);
   // The code is shown as the router stores it: a fixed marker in its place.
+  const askedBeforeSignUp = model.answers.length;
   await buyerTexts(signUpText(signed.code), signUpText("[code from the page]"));
+  note(
+    model.answers.length === askedBeforeSignUp
+      ? `code answered the sign-up text alone, with no model run: its fixed welcome, then the line's contact card (${messaging.cardsShared.length === 1 ? "shared" : "not shared"}) and its line`
+      : "the demo expected no model run for the sign-up text",
+  );
 
   // 2. The car the buyer wants.
   later(120);

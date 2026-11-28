@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { WELCOME_TEXT } from "../src/account/welcome.js";
 import type { ModelRequest, ModelResponse } from "../src/agent/model.js";
 import { type Script, ScriptedModel, call as toolCall } from "../src/agent/models/scripted.js";
 import { type Ambaron, createAmbaron } from "../src/app.js";
@@ -1573,19 +1574,38 @@ describe("the Linq webhook", () => {
   });
 });
 
+/** The words a recorded text carries. */
+const bodyOf = (action: { payload: unknown } | undefined) =>
+  (action?.payload as { body?: string } | undefined)?.body;
+
 describe("the whole app on Linq", () => {
   it("answers a signed text through Linq, with the action's own key", async () => {
-    const { fn, calls } = fakeFetch(() => acceptedResponse(uuid(902)));
+    let answered = 900;
+    const { fn, calls } = fakeFetch(() => acceptedResponse(uuid(++answered)));
     const app = linqApp(fn, "Which salon?");
     const payload = received(app.clock);
     expect(await (await deliver(app, payload)).json()).toEqual({ status: "accepted" });
 
-    const [action] = await textActions(app.ambaron, sender(payload));
+    // The buyer's first text is welcomed by code first, and the model's reply follows.
+    const texts = await textActions(app.ambaron, sender(payload));
+    const welcome = texts.find((action) => bodyOf(action) === WELCOME_TEXT);
+    const action = texts.find((action) => bodyOf(action) === "Which salon?");
+    expect(texts).toHaveLength(2);
+    expect(welcome?.status).toBe("sent");
+    expect(welcome?.providerRef).toBe(uuid(901));
     expect(action?.status).toBe("sent");
     expect(action?.providerRef).toBe(uuid(902));
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe(CHATS_URL);
+    expect(calls).toHaveLength(2);
+    expect(calls.map((call) => call.url)).toEqual([CHATS_URL, CHATS_URL]);
     expect(calls[0]?.json).toEqual({
+      from: OUR_NUMBER,
+      to: [sender(payload)],
+      message: {
+        parts: [{ type: "text", value: WELCOME_TEXT }],
+        idempotency_key: welcome?.idempotencyKey,
+      },
+    });
+    expect(calls[1]?.json).toEqual({
       from: OUR_NUMBER,
       to: [sender(payload)],
       message: {
@@ -1603,18 +1623,24 @@ describe("the whole app on Linq", () => {
     const payload = received(app.clock);
     await deliver(app, payload);
 
-    const [action] = await textActions(app.ambaron, sender(payload));
-    expect(action?.status).toBe("failed");
-    expect(action?.error).toContain("Linq code 2024");
-    expect(action?.error).not.toContain("opted out");
-    expect(action?.error).not.toContain(API_KEY);
-    expect(calls).toHaveLength(1);
+    // The welcome and the model's reply that follows it, each refused.
+    const texts = await textActions(app.ambaron, sender(payload));
+    expect(texts.map(bodyOf).sort()).toEqual(["Got it.", WELCOME_TEXT].sort());
+    for (const action of texts) {
+      expect(action.status).toBe("failed");
+      expect(action.error).toContain("Linq code 2024");
+      expect(action.error).not.toContain("opted out");
+      expect(action.error).not.toContain(API_KEY);
+    }
+    expect(calls).toHaveLength(2);
   });
 
-  /** After an unknown outcome, nothing that can happen next may send that text again. */
+  /** After an unknown outcome, nothing that can happen next may send those texts again. */
   async function neverSentAgain(app: { ambaron: Ambaron; clock: ManualClock }, payload: Payload) {
-    const [action] = await textActions(app.ambaron, sender(payload));
-    expect(action?.status).toBe("unknown");
+    // The welcome and the model's reply that follows it.
+    const texts = await textActions(app.ambaron, sender(payload));
+    expect(texts.map(bodyOf).sort()).toEqual(["Got it.", WELCOME_TEXT].sort());
+    expect(texts.map((action) => action.status)).toEqual(["unknown", "unknown"]);
 
     await app.ambaron.housekeeping();
     app.clock.advanceMinutes(15);
@@ -1625,9 +1651,9 @@ describe("the whole app on Linq", () => {
     app.clock.advanceMinutes(15);
     await app.ambaron.housekeeping();
 
-    const [after] = await textActions(app.ambaron, sender(payload));
-    expect(after?.status).toBe("unknown");
-    return action?.idempotencyKey;
+    const after = await textActions(app.ambaron, sender(payload));
+    expect(after.map((action) => action.status)).toEqual(["unknown", "unknown"]);
+    return texts.map((action) => action.idempotencyKey);
   }
 
   it("records a 503 as unknown and never sends that text again", async () => {
@@ -1636,9 +1662,11 @@ describe("the whole app on Linq", () => {
     const payload = received(app.clock);
     await deliver(app, payload);
 
-    const key = await neverSentAgain(app, payload);
-    expect(calls.filter((call) => call.json.message.idempotency_key === key)).toHaveLength(1);
-    expect(calls).toHaveLength(1);
+    const keys = await neverSentAgain(app, payload);
+    for (const key of keys) {
+      expect(calls.filter((call) => call.json.message.idempotency_key === key)).toHaveLength(1);
+    }
+    expect(calls).toHaveLength(2);
   });
 
   it("records a request that failed on the way as unknown and never sends that text again", async () => {
@@ -1649,9 +1677,11 @@ describe("the whole app on Linq", () => {
     const payload = received(app.clock);
     await deliver(app, payload);
 
-    const key = await neverSentAgain(app, payload);
-    expect(calls.filter((call) => call.json.message.idempotency_key === key)).toHaveLength(1);
-    expect(calls).toHaveLength(1);
+    const keys = await neverSentAgain(app, payload);
+    for (const key of keys) {
+      expect(calls.filter((call) => call.json.message.idempotency_key === key)).toHaveLength(1);
+    }
+    expect(calls).toHaveLength(2);
   });
 
   it("records the adapter's own timeout as unknown", async () => {
@@ -1688,11 +1718,15 @@ describe("the whole app on Linq", () => {
       from: phone,
       body: "hello",
     });
-    const [action] = await textActions(ambaron, phone);
-    expect(action?.status).toBe("unknown");
-    expect(action?.error).toContain("did not answer in time");
+    // The welcome and the model's reply that follows it.
+    const texts = await textActions(ambaron, phone);
+    expect(texts).toHaveLength(2);
+    for (const action of texts) {
+      expect(action.status).toBe("unknown");
+      expect(action.error).toContain("did not answer in time");
+    }
     await ambaron.housekeeping();
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
   });
 
   /** A model that asks to pay the buyer's salon, which needs their tap and so sends an approval link. */
@@ -1797,9 +1831,10 @@ describe("the whole app on Linq", () => {
     );
     expect(response.status).toBe(200);
     const texts = await textActions(app.ambaron, phone);
-    // The approval text is the one that is not "sent": it probably went out, unmatched.
+    // The approval text is the one that is not "sent": it probably went out, unmatched. The
+    // one that was sent is code's welcome to the first text.
     expect(texts.filter((action) => action.status === "unknown")).toHaveLength(1);
-    expect(texts.filter((action) => action.status === "sent")).toHaveLength(0);
+    expect(texts.filter((action) => action.status === "sent").map(bodyOf)).toEqual([WELCOME_TEXT]);
     const kept = await scope.run((tx) => tx.select().from(messages));
     expect(holdsToken(JSON.stringify(texts))).toBe(false);
     expect(holdsToken(JSON.stringify(kept))).toBe(false);
@@ -1826,9 +1861,10 @@ describe("the whole app on Linq", () => {
     });
     const payload = received(clock);
     await deliver({ ambaron, clock }, payload);
-    expect(calls).toHaveLength(1);
+    // The welcome and the model's reply that follows it, each answered with the key.
+    expect(calls).toHaveLength(2);
     const texts = await textActions(ambaron, sender(payload));
-    expect(texts.map((action) => action.status)).toEqual(["unknown"]);
+    expect(texts.map((action) => action.status)).toEqual(["unknown", "unknown"]);
     const kept = await customerScope(ambaron.db, texts[0]?.customerId ?? "").run((tx) =>
       tx.select().from(messages),
     );
