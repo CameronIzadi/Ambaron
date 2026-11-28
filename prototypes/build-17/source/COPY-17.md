@@ -126,8 +126,8 @@ field, with "or" between (Claude, Lovable, Clay, ElevenLabs, Modal, Baseten, Per
 - **What is the out-the-door estimate?** The list price plus your local tax and a typical range of local
   dealer fees, worked out without contacting a dealer. Asking dealers for a written out-the-door quote is
   part of the Buying Pass.
-- **How many texts do I get?** Free includes 30 texts a month, and Plus about 150. On Free, Ambaron tells you
-  when you reach the limit and offers Plus. Alerts about your search are not counted, and they keep coming
+- **How many texts do I get?** Free includes 30 texts a month, and Plus about five times that, around 150. On
+  Free, Ambaron tells you when you reach the limit and offers Plus. Alerts about your search are not counted, and they keep coming
   either way.
 - **How do I change or cancel Plus?** Text "manage plan" or "cancel plus" to Ambaron, and it sends you the
   page for it. Plus is billed monthly through Stripe.
