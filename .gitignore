@@ -80,6 +80,9 @@ CLAUDE.local.md
 Thumbs.db
 desktop.ini
 
+# Costs and margins working papers: kept on this machine, not in the repository
+finance/
+
 # Scratch and backups
 tmp/
 *.tmp

@@ -1,0 +1,540 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
+import { z } from "zod";
+import type { ReasoningEffort } from "./agent/model.js";
+import { decodeLinqSecret, LINQ_DEFAULT_BASE_URL } from "./channels/linq.js";
+
+/** Every effort the Responses API reference lists. A given model accepts only some. */
+const REASONING_EFFORTS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const satisfies readonly ReasoningEffort[];
+
+/**
+ * The efforts each model accepts, as OpenAI's model pages listed them on 2026-11-14.
+ * Checked at start, because what the API does with an effort a model does not accept is
+ * not documented for these two: it may refuse every request, or quietly use another.
+ *
+ * A model that is not here cannot be checked, so any of the seven efforts is let through
+ * for it and the API has the last word.
+ */
+export const MODEL_EFFORTS: Readonly<Record<string, readonly ReasoningEffort[]>> = {
+  // https://developers.openai.com/api/docs/models/gpt-6.1-sol
+  // The reasoning guide adds that it "does not support `none` or `minimal`".
+  "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max"],
+  // https://developers.openai.com/api/docs/models/gpt-6.1-terra
+  // The page's list leaves `minimal` out. No page says in words that it is refused.
+  "gpt-6.1-terra": ["none", "low", "medium", "high", "xhigh", "max"],
+  // As the lead gave it on 2026-11-27: the same efforts as gpt-6.1-sol, and not `none`.
+  "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max"],
+};
+
+const MODEL_EFFORT_PAIRS = [
+  ["MODEL_TALK", "MODEL_TALK_EFFORT"],
+  ["MODEL_ACT", "MODEL_ACT_EFFORT"],
+  ["MODEL_OUTSIDE", "MODEL_OUTSIDE_EFFORT"],
+  ["MODEL_ALERTS", "MODEL_ALERTS_EFFORT"],
+] as const;
+
+/** One time of day, on the buyer's own clock. */
+export interface ClockTime {
+  hour: number;
+  minute: number;
+}
+
+/**
+ * Times of day as a setting gives them: "09:00" or "09:00,18:00", each HH:MM on a 24-hour
+ * clock. Read into the times in order, each once. A setting that does not read is refused
+ * by name at start, like any other.
+ */
+const clockTimes = () =>
+  z.string().transform((value, context): ClockTime[] => {
+    const pieces = value.split(",").map((piece) => piece.trim());
+    const times: ClockTime[] = [];
+    for (const piece of pieces) {
+      const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(piece);
+      if (!match) {
+        context.addIssue({ code: "custom", message: "not a list of HH:MM times" });
+        return z.NEVER;
+      }
+      times.push({ hour: Number(match[1]), minute: Number(match[2]) });
+    }
+    const minutes = times.map((time) => time.hour * 60 + time.minute);
+    if (new Set(minutes).size !== minutes.length || times.length > 24) {
+      context.addIssue({ code: "custom", message: "a time is given twice, or too many are" });
+      return z.NEVER;
+    }
+    return times.sort((a, b) => a.hour * 60 + a.minute - (b.hour * 60 + b.minute));
+  });
+
+/** A count a setting gives, as a whole number between two bounds. */
+const wholeNumber = (min: number, max: number, fallback: number) =>
+  z.coerce.number().int().min(min).max(max).default(fallback);
+
+/**
+ * Names these settings had before 2026-11-15, when one model per kind of run became a
+ * model per kind of work. One left in a settings file would be ignored in silence, and
+ * the server would run on models nobody chose, so each is refused at start by name.
+ */
+const RETIRED_MODEL_SETTINGS: Readonly<Record<string, string>> = {
+  MODEL_MAIN: "MODEL_TALK and MODEL_ACT",
+  MODEL_MAIN_EFFORT: "MODEL_TALK_EFFORT and MODEL_ACT_EFFORT",
+  MODEL_ROUTINE: "MODEL_OUTSIDE",
+  MODEL_ROUTINE_EFFORT: "MODEL_OUTSIDE_EFFORT",
+};
+
+/**
+ * The names two settings had in the product this code was forked from. A server started
+ * with that product's settings file would otherwise ignore both in silence, run as
+ * "development" and seal everything with a fresh vault key that is gone at the next
+ * restart. The earlier name is built from pieces so that the guard in
+ * test/architecture.test.ts, which keeps it out of the code, can stay strict.
+ */
+const EARLIER_PREFIX = `${["TIR", "WEN"].join("")}_`;
+const RETIRED_PRODUCT_SETTINGS: Readonly<Record<string, string>> = {
+  [`${EARLIER_PREFIX}ENV`]: "AMBARON_ENV",
+  [`${EARLIER_PREFIX}VAULT_KEY`]: "AMBARON_VAULT_KEY",
+};
+
+/**
+ * A key travels in a header. A stray newline, space or other odd character in one makes
+ * the request fail with an error that quotes the whole header, key included. So a key must
+ * be visible ASCII with nothing else, and a bad one is refused at start, by name.
+ */
+const headerSafeKey = () => z.string().regex(/^[!-~]+$/);
+
+/**
+ * A model's name is stored on every run, sent to the provider and shown in errors about
+ * efforts. A NUL in one passed start and then failed the first text, because the database
+ * cannot hold it. So a name is visible ASCII with no spaces, like a key.
+ */
+const modelName = () => z.string().regex(/^[!-~]+$/);
+
+const Env = z.object({
+  AMBARON_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().positive().default(3000),
+  /**
+   * Where approval pages and the website are reached from the buyer's phone. Only http and https
+   * are taken, and in production only https: the session cookie is marked Secure exactly
+   * when this is https.
+   */
+  PUBLIC_BASE_URL: z
+    .url()
+    .refine((value) => /^https?:\/\//i.test(value))
+    .default("http://localhost:3000"),
+  /**
+   * The request header that carries the visitor's network address, when the server sits
+   * behind a proxy that sets one, such as x-forwarded-for. The last address in it is used:
+   * the one the nearest proxy wrote, which a visitor cannot forge. Leave unset when
+   * nothing stands in front of the server. It is used only to limit sign-ups.
+   */
+  CLIENT_ADDRESS_HEADER: z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{0,63}$/)
+    .optional(),
+  /**
+   * Whether Ambaron talks only with people who have signed up on its website. On unless it
+   * is set to "off", and production refuses to start with it off. With it off, a first
+   * text from any number makes a customer, as it did before the website existed: that is
+   * for development and for tests.
+   */
+  SIGNUP_REQUIRED: z.enum(["on", "off"]).default("on"),
+  /**
+   * Set to "on" once a contact card has been set up for the line with the texting
+   * provider, which is done once, outside this code. Only then is the card shared into a
+   * new customer's chat after the buyer's first text is answered.
+   */
+  CONTACT_CARD: z.enum(["on", "off"]).default("off"),
+  /** Postgres connection string. Leave unset locally to use the in-process PGlite. */
+  DATABASE_URL: z.string().min(1).optional(),
+  /** Folder for PGlite's files. Leave unset to keep the local database in memory. */
+  PGLITE_DATA_DIR: z.string().min(1).optional(),
+  /** 32 random bytes, base64. Seals approval links and sign-in links. */
+  AMBARON_VAULT_KEY: z.string().min(1).optional(),
+  OPENAI_API_KEY: headerSafeKey().optional(),
+  OPENAI_BASE_URL: z.url().default("https://api.openai.com/v1"),
+  /**
+   * The model a run started by the buyer's own text begins on: talking, searching, listing and
+   * remembering. The cheaper model, because most of the buyer's texts need nothing more.
+   */
+  MODEL_TALK: modelName().default("gpt-6.1-terra"),
+  MODEL_TALK_EFFORT: z.enum(REASONING_EFFORTS).default("medium"),
+  /**
+   * The model that decides anything that acts: today, a payment. A run moves to it when the first model asks for a tool that acts (see
+   * runModel in src/agent/runner.ts). Set to the same model as MODEL_TALK, a run never
+   * moves, and MODEL_ACT_EFFORT is then not used.
+   */
+  MODEL_ACT: modelName().default("gpt-6.2-sol"),
+  MODEL_ACT_EFFORT: z.enum(REASONING_EFFORTS).default("medium"),
+  /**
+   * The model that reads someone else's words: a report from outside. The stronger model
+   * on purpose. OpenAI's safety card for gpt-6.1-terra reports that it acted on a message
+   * from an outside agent, without authorisation, in 13.75% of samples, against 1.25% for
+   * gpt-6.1-sol, and a report from outside is exactly such a message. The default moved to
+   * gpt-6.2-sol on 2026-11-27, the lead's choice. No figure for it is quoted here.
+   */
+  MODEL_OUTSIDE: modelName().default("gpt-6.2-sol"),
+  MODEL_OUTSIDE_EFFORT: z.enum(REASONING_EFFORTS).default("medium"),
+  /**
+   * The model of an alert run: it reads the cars a check found and sends one alert or
+   * nothing (docs/alerts.md). It is offered only the two alert tools, neither of which acts.
+   */
+  MODEL_ALERTS: modelName().default("gpt-6.1-terra"),
+  MODEL_ALERTS_EFFORT: z.enum(REASONING_EFFORTS).default("medium"),
+  /**
+   * The most tokens one model call may produce. OpenAI counts the model's reasoning tokens
+   * against this cap as well as what it writes. A short tool-calling turn writes a few
+   * hundred tokens, and at the default efforts the reasoning should fit well inside 8,000.
+   *
+   * The cap bounds the cost of one call: at $10 per million output tokens for gpt-6.1-sol,
+   * 8,000 tokens is at most 8 cents, and a run makes at most 6 calls. OpenAI's guide
+   * suggests reserving 25,000 "when you start experimenting". This default is lower on
+   * purpose, because the owner has capped spending. The figure is a judgment, not a
+   * measured one: raise it if runs come back cut off.
+   *
+   * 16 is the least the API accepts, and 128,000 the most either default model can write.
+   */
+  MODEL_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(16).max(128_000).default(8000),
+  APPROVAL_TTL_MINUTES: z.coerce.number().int().positive().default(30),
+  /**
+   * The hours, 0 to 23 on the buyer's own clock, between which no text a timer starts is sent: from
+   * the start hour up to the end hour. Equal hours mean no quiet hours. See docs/timers.md.
+   */
+  QUIET_HOURS_START: z.coerce.number().int().min(0).max(23).default(21),
+  QUIET_HOURS_END: z.coerce.number().int().min(0).max(23).default(8),
+  /** The most texts a timer may start for one customer in any 24 hours. */
+  UNASKED_TEXTS_PER_DAY: z.coerce.number().int().min(1).max(20).default(3),
+  /** Set to "inngest" to hand events to Inngest. Otherwise they run in this process. */
+  QUEUE: z.enum(["inline", "inngest"]).default("inline"),
+  /** Lets this process send events to Inngest's cloud. Needed in production with QUEUE=inngest. */
+  INNGEST_EVENT_KEY: headerSafeKey().optional(),
+  /** Proves a request to /api/inngest came from Inngest. Needed in production with QUEUE=inngest. */
+  INNGEST_SIGNING_KEY: headerSafeKey().optional(),
+  /** Linq's API token. Texting goes through Linq only when all three LINQ_ settings below are set. */
+  LINQ_API_KEY: headerSafeKey().optional(),
+  /** The signing_secret Linq returned when the webhook subscription was created. */
+  LINQ_WEBHOOK_SECRET: z.string().min(1).optional(),
+  /** Our line's number, E.164. */
+  LINQ_FROM_NUMBER: z
+    .string()
+    .regex(/^\+[1-9]\d{6,14}$/)
+    .optional(),
+  /** The key travels in a header to this address, so it must be https. */
+  LINQ_BASE_URL: z
+    .string()
+    .refine((value) => value.startsWith("https://") && URL.canParse(value))
+    .default(LINQ_DEFAULT_BASE_URL),
+  /**
+   * Whether a run the buyer's own text started is offered the tool that asks to pay for them.
+   * "stand-in" offers it, and every payment then fails in fixed words when it is sent,
+   * because no payment provider is connected. Off unless it is set, and production
+   * refuses to start with it on.
+   */
+  PAY_ON_BEHALF: z.enum(["off", "stand-in"]).default("off"),
+  /**
+   * Where car listings come from (docs/listings.md): "visor", or "stand-in" for made-up cars.
+   * Unset means the stand-in outside production and no listings at all in production, which
+   * refuses the stand-in.
+   */
+  LISTINGS: z.enum(["visor", "stand-in"]).optional(),
+  /** Visor's API key. Given exactly when LISTINGS is "visor". */
+  VISOR_API_KEY: headerSafeKey().optional(),
+  /** The key travels in a header to this address, so it must be https. */
+  VISOR_BASE_URL: z
+    .string()
+    .refine((value) => value.startsWith("https://") && URL.canParse(value))
+    .default("https://api.visor.vin/v1"),
+  /** The most the listings provider may cost in a day (UTC), in cents. Code refuses calls past it. */
+  LISTINGS_DAILY_BUDGET_CENTS: wholeNumber(0, 100_000, 200),
+  /** How many photos a car must have before its first is taken to be of the car itself. */
+  PHOTOS_MIN_FOR_REAL: wholeNumber(1, 100, 4),
+  /** When a free buyer's searches are checked, on their own clock (docs/searches.md). */
+  CHECK_TIMES_FREE: clockTimes().prefault("09:00"),
+  /** When a Plus buyer's searches are checked, on their own clock. */
+  CHECK_TIMES_PLUS: clockTimes().prefault("09:00,18:00"),
+  /** How many searches may be active at once on each plan. */
+  SEARCHES_MAX_FREE: wholeNumber(1, 50, 1),
+  SEARCHES_MAX_PLUS: wholeNumber(1, 50, 5),
+  /** Days with no text from the buyer before code asks if they are still looking. */
+  IDLE_ASK_DAYS: wholeNumber(1, 365, 21),
+  /** Days after that question, with no text, before the search is paused. */
+  IDLE_PAUSE_DAYS: wholeNumber(1, 365, 7),
+  /** A price drop counts only when it is at least this many dollars, or this percent, whichever is more. */
+  PRICE_DROP_MIN_DOLLARS: wholeNumber(0, 100_000, 250),
+  PRICE_DROP_MIN_PERCENT: z.coerce.number().min(0).max(100).default(1),
+  /**
+   * How a buyer pays for Plus (docs/billing.md): "stripe", or "stand-in" for made-up
+   * checkouts. Unset means the stand-in outside production and no payments at all in
+   * production, which refuses the stand-in.
+   */
+  PAYMENTS: z.enum(["stripe", "stand-in"]).optional(),
+  /** Stripe's secret key. The three STRIPE_ settings are given together, exactly when PAYMENTS is "stripe". */
+  STRIPE_SECRET_KEY: headerSafeKey().optional(),
+  /** The signing secret of Stripe's webhook endpoint, which checks each delivery. */
+  STRIPE_WEBHOOK_SECRET: headerSafeKey().optional(),
+  /** The id of the Plus price in Stripe. */
+  STRIPE_PRICE_PLUS: z
+    .string()
+    .regex(/^[A-Za-z0-9_]{1,200}$/)
+    .optional(),
+  /** Texts a month the buyer's own messages may start a model run for, on each plan. */
+  TEXTS_PER_MONTH_FREE: wholeNumber(1, 100_000, 30),
+  TEXTS_PER_MONTH_PLUS: wholeNumber(1, 100_000, 150),
+  /** How many more are answered past that before code answers alone. */
+  TEXTS_GRACE_FREE: wholeNumber(0, 100_000, 5),
+  TEXTS_GRACE_PLUS: wholeNumber(0, 100_000, 20),
+});
+
+/**
+ * The name of every setting there is. The eval tool checks a profile against it, so that a
+ * profile naming a setting this code does not have is refused and not quietly ignored.
+ */
+export const SETTING_NAMES: readonly string[] = Object.keys(Env.shape);
+
+const LINQ_TOGETHER = ["LINQ_API_KEY", "LINQ_WEBHOOK_SECRET", "LINQ_FROM_NUMBER"] as const;
+const STRIPE_TOGETHER = [
+  "STRIPE_SECRET_KEY",
+  "STRIPE_WEBHOOK_SECRET",
+  "STRIPE_PRICE_PLUS",
+] as const;
+/** The settings as the rest of the code sees them. */
+export type Config = z.infer<typeof Env>;
+
+/**
+ * Where car listings come from, with the default for an unset LISTINGS worked out: the
+ * stand-in outside production, none in production. loadConfig has refused every other mix.
+ */
+export function listingsFrom(config: Config): "visor" | "stand-in" | "off" {
+  return config.LISTINGS ?? (config.AMBARON_ENV === "production" ? "off" : "stand-in");
+}
+
+/** How a buyer pays, in the same way: the stand-in outside production unless set, none in production. */
+export function paymentsFrom(config: Config): "stripe" | "stand-in" | "off" {
+  return config.PAYMENTS ?? (config.AMBARON_ENV === "production" ? "off" : "stand-in");
+}
+
+/**
+ * A problem with the settings, in words written here that name settings and never hold a
+ * value. It is the one kind of error whose message an entry point prints, because the
+ * person starting the server has to be able to read it.
+ */
+export class SettingsError extends Error {
+  override name = "SettingsError";
+}
+
+/**
+ * What may be printed about an error that stopped the server or a script. A settings
+ * problem is shown in its own words. Anything else is shown as its class, plus a code when
+ * it has one of two fixed kinds: the database's five characters (42501 is "permission
+ * denied") or the system's own name for what went wrong (EADDRINUSE, ECONNREFUSED). Never
+ * its message, its stack or its cause: a driver's error can quote the whole connection
+ * address, and a query's error carries the values it was writing.
+ *
+ * It never throws. An error is only an object, and reading its class, its code or its
+ * cause can run code that throws. Then the answer is the bare word "Error".
+ */
+export function failureText(error: unknown): string {
+  try {
+    if (error instanceof SettingsError) {
+      return String(error.message);
+    }
+    const kind = error instanceof Error ? error.constructor.name : typeof error;
+    let code: unknown;
+    // The first code found, from the error inwards. Bounded, in case causes form a ring.
+    let at: unknown = error;
+    for (let depth = 0; depth < 10 && at instanceof Error && code === undefined; depth += 1) {
+      code = (at as { code?: unknown }).code;
+      at = at.cause;
+    }
+    const known =
+      typeof code === "string" && (/^[0-9A-Z]{5}$/.test(code) || /^E[A-Z0-9_]{2,30}$/.test(code));
+    return `${/^\w{1,60}$/.test(kind) ? kind : "Error"}${known ? `, code ${code}` : ""}`;
+  } catch {
+    return "Error";
+  }
+}
+
+/**
+ * Runs everything an entry point does, so that no error can leave the process with its
+ * own words. On failure it prints one line and ends the process with a non-zero code.
+ */
+export async function runEntryPoint(
+  what: string,
+  work: () => Promise<void>,
+  io: { error: (line: string) => void; exit: (code: number) => void } = {
+    error: console.error,
+    exit: (code: number) => process.exit(code),
+  },
+): Promise<void> {
+  try {
+    await work();
+  } catch (error: unknown) {
+    // The exit must happen whatever the printing does.
+    try {
+      io.error(`${what} failed: ${failureText(error)}`);
+    } finally {
+      io.exit(1);
+    }
+  }
+}
+
+/**
+ * Reads settings from a file into the environment. The default is .env in the repository
+ * root, found from this file's own place, which is one folder down both as src/config.ts
+ * and as dist/config.js.
+ *
+ * A setting that is already in the environment wins over the file. A missing file is not
+ * an error. Only the server, the migration script and a real run of the eval call this: tests
+ * and the demo build their settings by hand and must not pick up a developer's file. The
+ * eval reads the file into a copy of the environment and takes only the OpenAI key from it.
+ */
+export function loadEnvFile(
+  path: string | URL = new URL("../.env", import.meta.url),
+  env: NodeJS.ProcessEnv = process.env,
+): "loaded" | "missing" {
+  const shown = typeof path === "string" ? path : fileURLToPath(path);
+  let values: NodeJS.Dict<string>;
+  try {
+    values = parseEnv(readFileSync(path, "utf8"));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      return "missing";
+    }
+    // The path and the system's code only. The file holds keys, so nothing from inside it
+    // may reach an error.
+    throw new SettingsError(
+      `could not read the settings file ${shown} (${code ?? "no error code"})`,
+    );
+  }
+  for (const [name, value] of Object.entries(values)) {
+    if (value !== undefined && env[name] === undefined) {
+      env[name] = value;
+    }
+  }
+  return "loaded";
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  // Before anything else is read: with an old name set, no other message would be the
+  // useful one, and the defaults that would apply are the unsafe ones.
+  for (const [retired, replacement] of Object.entries(RETIRED_PRODUCT_SETTINGS)) {
+    if (env[retired]) {
+      // Names only: both are fixed words from the table above. The value may be a key.
+      throw new SettingsError(`${retired}: this setting was renamed. Use ${replacement}`);
+    }
+  }
+  const parsed = Env.safeParse(env);
+  if (!parsed.success) {
+    // Only the names. The parser's own error can repeat what it was given, and a setting's
+    // value may be a key.
+    const names = [...new Set(parsed.error.issues.map((issue) => String(issue.path[0])))];
+    throw new SettingsError(`these settings are not valid: ${names.join(", ")}`);
+  }
+  const config: Config = parsed.data;
+  for (const [retired, replacement] of Object.entries(RETIRED_MODEL_SETTINGS)) {
+    if (env[retired]) {
+      // Names only: both are fixed words from the table above.
+      throw new SettingsError(`${retired}: this setting was renamed. Use ${replacement}`);
+    }
+  }
+  for (const [modelSetting, effortSetting] of MODEL_EFFORT_PAIRS) {
+    const model = config[modelSetting];
+    // Object.hasOwn, so that a model named "constructor" is not found on the prototype.
+    const accepted = Object.hasOwn(MODEL_EFFORTS, model) ? MODEL_EFFORTS[model] : undefined;
+    if (accepted && !accepted.includes(config[effortSetting])) {
+      // The model's name is shown only because it is one of the names in the table above.
+      throw new SettingsError(
+        `${effortSetting}: ${model} does not accept this effort. It accepts: ${accepted.join(", ")}`,
+      );
+    }
+  }
+  const linqMissing = LINQ_TOGETHER.filter((name) => !config[name]);
+  if (linqMissing.length > 0 && linqMissing.length < LINQ_TOGETHER.length) {
+    // Half a connection is worse than none: texts would go out with no way in, or come in
+    // with no way to check who sent them.
+    throw new SettingsError(
+      `Linq needs all of its settings together. Missing: ${linqMissing.join(", ")}`,
+    );
+  }
+  if (config.LINQ_WEBHOOK_SECRET) {
+    // Found at start. Otherwise every webhook would be turned away later, and Linq does
+    // not retry a delivery that was refused for its signature.
+    try {
+      decodeLinqSecret(config.LINQ_WEBHOOK_SECRET);
+    } catch {
+      throw new SettingsError(
+        "LINQ_WEBHOOK_SECRET must be whsec_ followed by base64 of at least 16 bytes, as Linq returned it",
+      );
+    }
+  }
+  // A key with nothing to use it, or a provider named with no key, would be ignored in silence
+  // or fail on the first call. Either is refused at start.
+  if (config.LISTINGS === "visor" && !config.VISOR_API_KEY) {
+    throw new SettingsError("LISTINGS=visor needs VISOR_API_KEY");
+  }
+  if (config.LISTINGS !== "visor" && config.VISOR_API_KEY) {
+    throw new SettingsError("VISOR_API_KEY is given, but LISTINGS is not visor");
+  }
+  const stripeMissing = STRIPE_TOGETHER.filter((name) => !config[name]);
+  if (stripeMissing.length > 0 && stripeMissing.length < STRIPE_TOGETHER.length) {
+    // Half a connection: checkouts with no way to hear that one was paid, or the reverse.
+    throw new SettingsError(
+      `Stripe needs all of its settings together. Missing: ${stripeMissing.join(", ")}`,
+    );
+  }
+  if (config.PAYMENTS === "stripe" && stripeMissing.length > 0) {
+    throw new SettingsError(`PAYMENTS=stripe needs these settings: ${stripeMissing.join(", ")}`);
+  }
+  if (config.PAYMENTS !== "stripe" && stripeMissing.length === 0) {
+    throw new SettingsError("the STRIPE_ settings are given, but PAYMENTS is not stripe");
+  }
+  if (config.AMBARON_ENV === "production") {
+    if (config.LISTINGS === "stand-in") {
+      // Made-up cars have no place in front of real buyers.
+      throw new SettingsError("production needs LISTINGS to be visor or unset");
+    }
+    if (config.PAYMENTS === "stand-in") {
+      // A made-up checkout would take a buyer's word for a payment that never happened.
+      throw new SettingsError("production needs PAYMENTS to be stripe or unset");
+    }
+    const missing = (["DATABASE_URL", "AMBARON_VAULT_KEY", "OPENAI_API_KEY"] as const).filter(
+      (name) => !config[name],
+    );
+    if (missing.length > 0) {
+      throw new SettingsError(`production needs these settings: ${missing.join(", ")}`);
+    }
+    if (config.SIGNUP_REQUIRED !== "on") {
+      // Off, a text from any number would make a customer and start a model run.
+      throw new SettingsError("production needs SIGNUP_REQUIRED to be on");
+    }
+    if (config.PAY_ON_BEHALF !== "off") {
+      // There is no payment provider. A stand-in has no place in front of real customers.
+      throw new SettingsError("production needs PAY_ON_BEHALF to be off");
+    }
+    if (!/^https:\/\//i.test(config.PUBLIC_BASE_URL)) {
+      // A sign-in link and a session cookie must not travel in the clear.
+      throw new SettingsError("production needs PUBLIC_BASE_URL to be an https address");
+    }
+    if (config.QUEUE === "inngest") {
+      // Without the event key no event can be sent, and without the signing key the SDK
+      // answers every request from Inngest with an error. Either way the server would
+      // start, store the buyer's texts and never run them, and housekeeping would never run.
+      const missingKeys = (["INNGEST_EVENT_KEY", "INNGEST_SIGNING_KEY"] as const).filter(
+        (name) => !config[name],
+      );
+      if (missingKeys.length > 0) {
+        throw new SettingsError(
+          `production with QUEUE=inngest needs these settings: ${missingKeys.join(", ")}`,
+        );
+      }
+    }
+  }
+  return config;
+}

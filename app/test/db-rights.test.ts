@@ -1,0 +1,647 @@
+// What a migrated database itself holds to: the run role and its rights, the kinds of
+// action every part of the runtime records, and which column only the owner role may set.
+
+import { eq, type SQL, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createDatabase, type Database } from "../src/db/client.js";
+import {
+  type ActionKind,
+  actions,
+  billingAccounts,
+  customers,
+  events,
+  listingCalls,
+  listings,
+  observations,
+  searches,
+  tasks,
+} from "../src/db/schema.js";
+import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
+import { freshDatabase, refusal } from "./helpers.js";
+
+let database: Database;
+beforeAll(async () => {
+  database = await freshDatabase();
+});
+afterAll(async () => {
+  await database.close();
+});
+
+let counter = 0;
+function unique(prefix: string): string {
+  counter += 1;
+  return `${prefix}-${counter}`;
+}
+
+async function newScope(): Promise<Scope> {
+  const [customer] = await systemRun(database.db, (tx) =>
+    tx.insert(customers).values({}).returning({ id: customers.id }),
+  );
+  return customerScope(database.db, customer?.id ?? "");
+}
+
+/** An action of the buyer's, of any kind, as a run would record it. */
+async function addAction(scope: Scope, kind: ActionKind): Promise<string> {
+  const [row] = await scope.run((tx) =>
+    tx
+      .insert(actions)
+      .values({
+        customerId: scope.customerId,
+        kind,
+        idempotencyKey: unique("key"),
+        payload: {},
+        status: "sent",
+        policyReason: "for a test",
+      })
+      .returning({ id: actions.id }),
+  );
+  if (!row) {
+    throw new Error("could not add the action");
+  }
+  return row.id;
+}
+
+describe("the kinds of action a migrated database accepts", () => {
+  it("records every kind that is left, and refuses the call, the booking kinds and an unknown one", async () => {
+    const scope = await newScope();
+    for (const kind of ["message.send", "payment.make", "signin.link", "contact.share"] as const) {
+      const actionId = await addAction(scope, kind);
+      const [kept] = await scope.run((tx) =>
+        tx.select().from(actions).where(eq(actions.id, actionId)),
+      );
+      expect(kept?.kind).toBe(kind);
+    }
+    for (const kind of ["call.place", "booking.make", "booking.cancel", "booking.move"]) {
+      expect(await refusal(addAction(scope, kind as ActionKind)), kind).toMatch(
+        /actions_kind_check/,
+      );
+    }
+  });
+});
+
+/** The rows of a plain query, whichever driver ran it: PGlite and postgres hand them back differently. */
+async function rowsOf<Row>(query: SQL): Promise<Row[]> {
+  const result: unknown = await systemRun(database.db, (tx) => tx.execute(query));
+  return (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as Row[];
+}
+
+/** Everything a role may do in this database and every policy that names it. */
+async function rightsOf(role: string): Promise<string[]> {
+  const rows = await rowsOf<{ line: string }>(
+    sql.raw(`
+    select 'table ' || c.relname || ' ' || a.privilege_type as line
+      from pg_class c, aclexplode(c.relacl) a
+     where a.grantee = '${role}'::regrole
+    union all
+    select 'column ' || c.relname || '.' || t.attname || ' ' || a.privilege_type
+      from pg_attribute t join pg_class c on c.oid = t.attrelid, aclexplode(t.attacl) a
+     where a.grantee = '${role}'::regrole
+    union all
+    select 'function ' || p.proname || ' ' || a.privilege_type
+      from pg_proc p, aclexplode(p.proacl) a
+     where a.grantee = '${role}'::regrole
+    union all
+    select 'schema ' || n.nspname || ' ' || a.privilege_type
+      from pg_namespace n, aclexplode(n.nspacl) a
+     where a.grantee = '${role}'::regrole
+    union all
+    select 'policy ' || tablename || '.' || policyname || ' ' || cmd || ' ' || roles::text
+      from pg_policies
+     where '${role}' = any (roles)
+    order by 1
+  `),
+  );
+  return rows.map((row) => row.line);
+}
+
+/** The tables that hold a customer's rows, each with a row-security policy, in name order. */
+const SCOPED_TABLES = [
+  "actions",
+  "approvals",
+  "billing_accounts",
+  "conversations",
+  "customer_cards",
+  "customer_identities",
+  "customers",
+  "events",
+  "listing_calls",
+  "listings",
+  "messages",
+  "observations",
+  "products",
+  "run_steps",
+  "runs",
+  "searches",
+  "signin_links",
+  "tasks",
+  "timers",
+  "web_sessions",
+];
+
+describe("the run role after the migrations", () => {
+  it("is ambaron_app, and the user that migrated is a member of it", async () => {
+    const [row] = await rowsOf<{ member: boolean }>(sql`
+      select exists (
+        select from pg_auth_members m
+        where m.roleid = (select oid from pg_roles where rolname = 'ambaron_app')
+          and m.member = (select oid from pg_roles where rolname = current_user)
+      ) as member`);
+    // Asked of pg_auth_members: pg_has_role says yes to a superuser that is not a member.
+    expect(row?.member).toBe(true);
+  });
+
+  it("has its rights and its policies under that name only", async () => {
+    const rights = await rightsOf("ambaron_app");
+    // One policy for each table with row security that holds a customer id, and each names
+    // the run role alone.
+    const policies = rights.filter((line) => line.startsWith("policy "));
+    expect(policies.length).toBe(SCOPED_TABLES.length);
+    for (const line of policies) {
+      expect(line).toMatch(/\{ambaron_app\}$/);
+    }
+    expect(rights).toContain("table messages SELECT");
+    expect(rights).toContain("table messages INSERT");
+    expect(rights).not.toContain("table messages UPDATE");
+    expect(rights).toContain("schema public USAGE");
+    expect(rights).toContain("function app_customer_id EXECUTE");
+    expect(rights.some((line) => line.startsWith("column "))).toBe(true);
+  });
+
+  it("has one policy on exactly these tables, each holding a row to the customer of the scope", async () => {
+    const policies = await rowsOf<{
+      table: string;
+      name: string;
+      cmd: string;
+      roles: string;
+      qual: string;
+      check: string;
+    }>(sql`
+      select tablename as table, policyname as name, cmd, roles::text as roles,
+             qual, with_check as check
+        from pg_policies where schemaname = 'public' order by tablename, policyname`);
+    expect(policies.map((policy) => policy.table)).toEqual(SCOPED_TABLES);
+    for (const policy of policies) {
+      const column = policy.table === "customers" ? "id" : "customer_id";
+      expect(policy).toEqual({
+        table: policy.table,
+        name: "customer_scope",
+        cmd: "ALL",
+        roles: "{ambaron_app}",
+        qual: `(${column} = app_customer_id())`,
+        check: `(${column} = app_customer_id())`,
+      });
+    }
+    // And every table in the schema has row security on, so a table without a policy is closed.
+    const open = await rowsOf<{ name: string }>(sql`
+      select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity`);
+    expect(open).toEqual([]);
+  });
+
+  it("lets a run open its scope and see only its own customer", async () => {
+    const [buyer, other] = [await newScope(), await newScope()];
+    const run = await buyer.run(async (tx) => {
+      const who = await tx.execute(sql`select current_user::text as name`);
+      const rows = (Array.isArray(who) ? who : (who as { rows: unknown[] }).rows) as {
+        name: string;
+      }[];
+      const seen = await tx.select({ id: customers.id }).from(customers);
+      return { name: rows[0]?.name, seen: seen.map((row) => row.id) };
+    });
+    expect(run).toEqual({ name: "ambaron_app", seen: [buyer.customerId] });
+    expect(run.seen).not.toContain(other.customerId);
+  });
+});
+
+// Roles belong to the whole server, so a second database on one server meets a run role
+// that the first one made. These always use the in-process database, never the server
+// that TEST_DATABASE_URL names, because they make a role by hand.
+describe("the migrations, where the run role is already there", () => {
+  async function migrateAfter(setUp: string[]): Promise<{
+    rights: string[];
+    memberships: number;
+    close(): Promise<void>;
+  }> {
+    const local = createDatabase();
+    try {
+      for (const statement of setUp) {
+        await local.db.execute(sql.raw(statement));
+      }
+      await local.migrate();
+      const ask = async <Row>(query: SQL) =>
+        ((await local.db.execute(query)) as unknown as { rows: Row[] }).rows;
+      const [count] = await ask<{ n: number }>(sql`
+        select count(*)::int as n from pg_auth_members m
+        where m.roleid = (select oid from pg_roles where rolname = 'ambaron_app')
+          and m.member = (select oid from pg_roles where rolname = current_user)`);
+      const rights = await ask<{ line: string }>(sql`
+        select 'table ' || c.relname || ' ' || a.privilege_type as line
+          from pg_class c, aclexplode(c.relacl) a
+         where a.grantee = 'ambaron_app'::regrole
+         order by 1`);
+      return {
+        rights: rights.map((row) => row.line),
+        memberships: count?.n ?? 0,
+        close: () => local.close(),
+      };
+    } catch (error) {
+      await local.close().catch(() => {});
+      throw error;
+    }
+  }
+
+  it("makes the user a member when an ordinary role is there and the user is not", async () => {
+    const after = await migrateAfter(["create role ambaron_app nologin"]);
+    try {
+      expect(after.memberships).toBe(1);
+      expect(after.rights).toContain("table messages INSERT");
+    } finally {
+      await after.close();
+    }
+  });
+
+  it("changes nothing about the membership when the user is a member already", async () => {
+    const after = await migrateAfter([
+      "create role ambaron_app nologin",
+      "grant ambaron_app to current_user",
+    ]);
+    try {
+      expect(after.memberships).toBe(1);
+      expect(after.rights).toContain("table messages INSERT");
+    } finally {
+      await after.close();
+    }
+  });
+});
+
+describe("the migrations, where the run role is already there with too many rights", () => {
+  // Row security is all that keeps one buyer's rows from another's. A role that skips it,
+  // or can make roles, databases or replication connections, is refused by name and in
+  // fixed words, not trusted because it is called ambaron_app.
+  for (const right of ["bypassrls", "superuser", "createrole", "createdb", "replication"]) {
+    it(`stops when the role has ${right.toUpperCase()}`, async () => {
+      const local = createDatabase();
+      try {
+        await local.db.execute(sql.raw(`create role ambaron_app nologin ${right}`));
+        expect(await refusal(local.migrate())).toContain(
+          "the role ambaron_app already exists with rights a run must not have: it must not be a superuser or have BYPASSRLS, CREATEROLE, CREATEDB or REPLICATION",
+        );
+      } finally {
+        await local.close();
+      }
+    });
+  }
+});
+
+describe("the tables that were taken out", () => {
+  it("leaves no table of places, calls, businesses, standing permission or sealed details, and no business on an action", async () => {
+    const names = (
+      await rowsOf<{ table_name: string }>(
+        sql`select table_name from information_schema.tables where table_schema = 'public'`,
+      )
+    ).map((row) => row.table_name);
+    expect(names).toContain("actions");
+    for (const gone of ["places", "calls", "businesses", "agreements", "sensitive_details"]) {
+      expect(names, gone).not.toContain(gone);
+    }
+    const actionColumns = (
+      await rowsOf<{ column_name: string }>(
+        sql`select column_name from information_schema.columns where table_schema = 'public' and table_name = 'actions'`,
+      )
+    ).map((row) => row.column_name);
+    expect(actionColumns).toContain("kind");
+    expect(actionColumns).not.toContain("business_id");
+  });
+});
+
+describe("a text reported as not delivered", () => {
+  it("can be marked so by the owner and never by a run", async () => {
+    const database = await freshDatabase();
+    try {
+      const [customer] = await systemRun(database.db, (tx) =>
+        tx.insert(customers).values({}).returning({ id: customers.id }),
+      );
+      const scope = customerScope(database.db, customer?.id ?? "");
+      const [text] = await scope.run((tx) =>
+        tx
+          .insert(actions)
+          .values({
+            customerId: scope.customerId,
+            kind: "message.send",
+            idempotencyKey: "undelivered-test",
+            payload: { body: "hello" },
+            status: "sent",
+            policyReason: "a text, for the test",
+          })
+          .returning({ id: actions.id }),
+      );
+      const said = await refusal(
+        scope.run((tx) =>
+          tx
+            .update(actions)
+            .set({ undeliveredAt: new Date() })
+            .where(eq(actions.id, text?.id ?? "")),
+        ),
+      );
+      expect(said).toContain("permission denied");
+      const [marked] = await systemRun(database.db, (tx) =>
+        tx
+          .update(actions)
+          .set({ undeliveredAt: new Date() })
+          .where(eq(actions.id, text?.id ?? ""))
+          .returning({ status: actions.status, undeliveredAt: actions.undeliveredAt }),
+      );
+      expect(marked?.status).toBe("sent");
+      expect(marked?.undeliveredAt).not.toBeNull();
+    } finally {
+      await database.close();
+    }
+  });
+});
+
+/** A search of the buyer's, as save_search would write it: pending, from the run role. */
+async function addSearch(scope: Scope): Promise<string> {
+  const [row] = await scope.run((tx) =>
+    tx
+      .insert(searches)
+      .values({ customerId: scope.customerId, makes: ["Honda"], postalCode: "33101" })
+      .returning({ id: searches.id }),
+  );
+  if (!row) {
+    throw new Error("could not add the search");
+  }
+  return row.id;
+}
+
+/** A car in one of the buyer's searches, as the search's first results are stored. */
+async function addListing(scope: Scope, searchId: string): Promise<string> {
+  const [row] = await scope.run((tx) =>
+    tx
+      .insert(listings)
+      .values({
+        customerId: scope.customerId,
+        searchId,
+        provider: "stand-in",
+        providerRef: unique("ref"),
+        vin: unique("VIN"),
+        year: 2022,
+        make: "Honda",
+        model: "CR-V",
+        price: 25_480,
+        expiresAt: new Date(Date.now() + 7 * 86_400_000),
+      })
+      .returning({ id: listings.id }),
+  );
+  if (!row) {
+    throw new Error("could not add the listing");
+  }
+  return row.id;
+}
+
+describe("the run role's rights on what listings, searches and plans need", () => {
+  it("has exactly the grants the contracts name, and none on the call log or the billing ids", async () => {
+    const rights = await rightsOf("ambaron_app");
+    const on = (table: string) =>
+      rights.filter(
+        (line) => line.startsWith(`table ${table} `) || line.startsWith(`column ${table}.`),
+      );
+    expect(on("customers").sort()).toEqual([
+      "column customers.timezone UPDATE",
+      "table customers SELECT",
+    ]);
+    expect(on("searches").sort()).toEqual([
+      "column searches.ended_at UPDATE",
+      "column searches.read_back_action_id UPDATE",
+      "column searches.status UPDATE",
+      "table searches INSERT",
+      "table searches SELECT",
+    ]);
+    expect(on("listings").sort()).toEqual([
+      "column listings.shown_at UPDATE",
+      "column listings.shown_price UPDATE",
+      "column listings.shown_seq UPDATE",
+      "column listings.status UPDATE",
+      "table listings INSERT",
+      "table listings SELECT",
+    ]);
+    expect(on("listing_calls")).toEqual([]);
+    expect(on("billing_accounts")).toEqual([]);
+    for (const table of ["searches", "listings", "listing_calls", "billing_accounts"]) {
+      expect(rights, table).toContain(`policy ${table}.customer_scope ALL {ambaron_app}`);
+    }
+  });
+
+  it("lets a run set the buyer's timezone and not their plan, when it changed, or their switch for unasked texts", async () => {
+    const scope = await newScope();
+    const theirs = eq(customers.id, scope.customerId);
+    await scope.run((tx) =>
+      tx.update(customers).set({ timezone: "America/Chicago" }).where(theirs),
+    );
+    for (const change of [
+      { plan: "plus" as const },
+      { planChangedAt: new Date() },
+      { unaskedOffAt: new Date() },
+    ]) {
+      expect(
+        await refusal(scope.run((tx) => tx.update(customers).set(change).where(theirs))),
+        Object.keys(change)[0],
+      ).toContain("permission denied");
+    }
+    const [kept] = await systemRun(database.db, (tx) => tx.select().from(customers).where(theirs));
+    expect(kept).toMatchObject({
+      timezone: "America/Chicago",
+      plan: "free",
+      planChangedAt: null,
+      unaskedOffAt: null,
+    });
+    // The owner role changes the plan, and only to one of the two words.
+    await systemRun(database.db, (tx) => tx.update(customers).set({ plan: "plus" }).where(theirs));
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx
+            .update(customers)
+            .set({ plan: "gold" as "plus" })
+            .where(theirs),
+        ),
+      ),
+    ).toContain("customers_plan_check");
+  });
+
+  it("lets a run move a search along and never rewrite what it searches for", async () => {
+    const scope = await newScope();
+    const searchId = await addSearch(scope);
+    const mine = eq(searches.id, searchId);
+    const readBack = await addAction(scope, "message.send");
+    await scope.run((tx) =>
+      tx
+        .update(searches)
+        .set({ status: "active", readBackActionId: readBack, endedAt: null })
+        .where(mine),
+    );
+    for (const change of [
+      { makes: ["Toyota"] },
+      { postalCode: "10001" },
+      { priceMax: 99_000 },
+      { nextCheckAt: new Date() },
+      { checkCount: 9 },
+      { wishes: "anything" },
+    ]) {
+      expect(
+        await refusal(scope.run((tx) => tx.update(searches).set(change).where(mine))),
+        Object.keys(change)[0],
+      ).toContain("permission denied");
+    }
+    expect(await refusal(scope.run((tx) => tx.delete(searches).where(mine)))).toContain(
+      "permission denied",
+    );
+    const [kept] = await scope.run((tx) => tx.select().from(searches).where(mine));
+    expect(kept).toMatchObject({ status: "active", makes: ["Honda"], postalCode: "33101" });
+  });
+
+  it("lets a run record that a car was shown and never rewrite its facts", async () => {
+    const scope = await newScope();
+    const listingId = await addListing(scope, await addSearch(scope));
+    const mine = eq(listings.id, listingId);
+    await scope.run((tx) =>
+      tx
+        .update(listings)
+        .set({ status: "shown", shownAt: new Date(), shownSeq: 1, shownPrice: 25_480 })
+        .where(mine),
+    );
+    for (const change of [
+      { price: 1 },
+      { miles: 0 },
+      { photoUrl: "https://example.com/a.jpg" },
+      { expiresAt: new Date(Date.now() + 365 * 86_400_000) },
+      { lastSeenAt: new Date() },
+      { similarMedian: 1 },
+    ]) {
+      expect(
+        await refusal(scope.run((tx) => tx.update(listings).set(change).where(mine))),
+        Object.keys(change)[0],
+      ).toContain("permission denied");
+    }
+    expect(await refusal(scope.run((tx) => tx.delete(listings).where(mine)))).toContain(
+      "permission denied",
+    );
+    const [kept] = await scope.run((tx) => tx.select().from(listings).where(mine));
+    expect(kept).toMatchObject({ status: "shown", price: 25_480, shownSeq: 1 });
+  });
+
+  it("gives a run no way at all to read or write the call log or the billing ids", async () => {
+    const scope = await newScope();
+    await systemRun(database.db, async (tx) => {
+      await tx
+        .insert(listingCalls)
+        .values({ customerId: scope.customerId, kind: "search", costMicros: 2000 });
+      await tx
+        .insert(billingAccounts)
+        .values({ customerId: scope.customerId, provider: "stand-in", status: "active" });
+    });
+    const attempts = [
+      () => scope.run((tx) => tx.select().from(listingCalls)),
+      () =>
+        scope.run((tx) =>
+          tx.insert(listingCalls).values({ customerId: scope.customerId, kind: "search" }),
+        ),
+      () => scope.run((tx) => tx.update(listingCalls).set({ costMicros: 0 })),
+      () => scope.run((tx) => tx.delete(listingCalls)),
+      () => scope.run((tx) => tx.select().from(billingAccounts)),
+      () =>
+        scope.run((tx) =>
+          tx
+            .insert(billingAccounts)
+            .values({ customerId: scope.customerId, provider: "stripe", status: "active" }),
+        ),
+      () => scope.run((tx) => tx.update(billingAccounts).set({ status: "canceled" })),
+      () => scope.run((tx) => tx.delete(billingAccounts)),
+    ];
+    for (const attempt of attempts) {
+      expect(await refusal(attempt())).toContain("permission denied");
+    }
+  });
+
+  it("holds a search's values and a car's addresses to what the code relies on", async () => {
+    const scope = await newScope();
+    const searchId = await addSearch(scope);
+    const write = (values: Partial<typeof searches.$inferInsert>) =>
+      scope.run((tx) =>
+        tx
+          .insert(searches)
+          .values({ customerId: scope.customerId, postalCode: "33101", ...values }),
+      );
+    expect(await refusal(write({ status: "deleted" as "ended" }))).toContain(
+      "searches_status_check",
+    );
+    expect(await refusal(write({ radiusMiles: 0 }))).toContain("searches_radius_check");
+    expect(await refusal(write({ radiusMiles: 501 }))).toContain("searches_radius_check");
+    expect(await refusal(write({ wishes: "x".repeat(301) }))).toContain("searches_wishes_check");
+    await write({ radiusMiles: 500, wishes: "x".repeat(300) });
+    const car = (values: Partial<typeof listings.$inferInsert>) =>
+      scope.run((tx) =>
+        tx.insert(listings).values({
+          customerId: scope.customerId,
+          searchId,
+          provider: "stand-in",
+          providerRef: unique("ref"),
+          vin: unique("VIN"),
+          year: 2022,
+          make: "Honda",
+          model: "CR-V",
+          expiresAt: new Date(Date.now() + 86_400_000),
+          ...values,
+        }),
+      );
+    expect(await refusal(car({ status: "sold" as "gone" }))).toContain("listings_status_check");
+    expect(await refusal(car({ photoUrl: "http://dealer.example/a.jpg" }))).toContain(
+      "listings_photo_url_check",
+    );
+    expect(await refusal(car({ pageUrl: `https://dealer.example/${"a".repeat(480)}` }))).toContain(
+      "listings_page_url_check",
+    );
+    expect(await refusal(car({ pageUrl: "https://dealer.example/a b" }))).toContain(
+      "listings_page_url_check",
+    );
+    // One row for a car in one search.
+    const vin = unique("VIN");
+    await car({ vin });
+    expect(await refusal(car({ vin }))).toContain("listings_search_vin");
+  });
+});
+
+describe("the trust level of an alert run", () => {
+  it("is one an event may carry, and is not a source of a task or an observation", async () => {
+    const scope = await newScope();
+    const [event] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(events)
+        .values({
+          customerId: scope.customerId,
+          type: "search.found",
+          source: "check",
+          dedupeKey: unique("alert-event"),
+          trust: "alert",
+          payload: {},
+        })
+        .returning({ trust: events.trust }),
+    );
+    expect(event?.trust).toBe("alert");
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx.insert(tasks).values({ customerId: scope.customerId, title: "x", source: "alert" }),
+        ),
+      ),
+    ).toContain("tasks_source_check");
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx
+            .insert(observations)
+            .values({ customerId: scope.customerId, content: "x", source: "alert" }),
+        ),
+      ),
+    ).toContain("observations_source_check");
+  });
+});

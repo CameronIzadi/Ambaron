@@ -1,0 +1,237 @@
+// What a timer.fired event does. No model is asked: code reads the timer and what it is
+// about again, in the buyer's scope, and sends one text in fixed words or none. See docs/timers.md.
+
+import { and, eq, gt, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { z } from "zod";
+import type { Outbox } from "../actions/outbox.js";
+import { allowMessageToCustomer } from "../agent/policy.js";
+import type { Clock } from "../core/clock.js";
+import { idempotencyKey } from "../core/ids.js";
+import type { Tx } from "../db/client.js";
+import { ensureCustomerConversation, lockCustomer } from "../db/queries.js";
+import { actions, customers, type TimerKind, timers } from "../db/schema.js";
+import type { Scope } from "../db/scope.js";
+import type { TimerFired } from "../events/types.js";
+import { DEFAULT_TIMEZONE, mustWait, type TimerSettings } from "./settings.js";
+import { STILL_LOOKING_TEXT } from "./wording.js";
+
+const DAY_MS = 86_400_000;
+
+export type TimerRow = typeof timers.$inferSelect;
+
+/** Handles one kind of timer, in the buyer's scope, and returns how it ended. */
+export type KindHandler = (scope: Scope, timer: TimerRow) => Promise<string>;
+
+/** What sending a timer's text needs: the outbox, the clock and the limits on texting unasked. */
+export interface TimerSendDeps {
+  outbox: Outbox;
+  clock: Clock;
+  settings: TimerSettings;
+}
+
+export interface TimerHandlersDeps extends TimerSendDeps {
+  /** Handlers for further kinds. They win over the built-in ones. */
+  more?: Partial<Record<TimerKind, KindHandler>>;
+}
+
+/** What the check of the stored rows decided: the words to send, or why nothing is sent. */
+export type TimerVerdict = { body: string } | { skip: string };
+
+/**
+ * How many unasked texts the buyer has had in the last 24 hours: texts recorded for their other
+ * timers that went out, may have, or are on their way. A text that failed, and a timer that
+ * said nothing, are not counted. Read under the buyer's lock, so two timers handled together
+ * cannot both find room for one more.
+ */
+async function unaskedLately(tx: Tx, timer: TimerRow, now: Date): Promise<number> {
+  const since = new Date(now.getTime() - DAY_MS);
+  const others = await tx
+    .select({ id: timers.id })
+    .from(timers)
+    .where(
+      and(
+        ne(timers.id, timer.id),
+        isNotNull(timers.raisedAt),
+        or(isNull(timers.handledAt), gt(timers.handledAt, since)),
+      ),
+    );
+  if (others.length === 0) {
+    return 0;
+  }
+  const texts = await tx
+    .select({ id: actions.id })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.kind, "message.send"),
+        inArray(
+          actions.idempotencyKey,
+          others.map((other) => idempotencyKey("timer", other.id)),
+        ),
+        gt(actions.createdAt, since),
+        inArray(actions.status, ["approved", "sending", "sent", "unknown"]),
+      ),
+    );
+  return texts.length;
+}
+
+/**
+ * Why a timer handled now may not text the buyer, if it may not. The limits are checked here,
+ * when the text would be written, and not only when the timer was raised: a queue can hold a
+ * raised timer past the start of the buyer's quiet hours, or until other timers have used up
+ * their day.
+ */
+async function heldBack(tx: Tx, deps: TimerSendDeps, timer: TimerRow): Promise<string | undefined> {
+  // Read at this moment, under the buyer's lock, not when the event was raised.
+  const now = deps.clock.now();
+  const [customer] = await tx.select({ timezone: customers.timezone }).from(customers).limit(1);
+  if (mustWait(now, customer?.timezone ?? DEFAULT_TIMEZONE, deps.settings)) {
+    return "quiet hours";
+  }
+  if ((await unaskedLately(tx, timer, now)) >= deps.settings.unaskedPerDay) {
+    return "daily cap";
+  }
+  return undefined;
+}
+
+/**
+ * Sends the one text a timer may send, or none. The check and the record of the text are
+ * one transaction under the buyer's lock, so the facts cannot move between them. The limits on
+ * texting unasked are checked in the same transaction. A timer they hold back is not sent and
+ * is not queued again: its outcome says why, and a later timer is the only way to text the buyer. The text's key is
+ * made from the timer's id: a second try finds the first record and sends nothing twice.
+ * Exported so that a handler for a further kind sends the same way.
+ */
+export async function sendTimerText(
+  deps: TimerSendDeps,
+  scope: Scope,
+  timer: TimerRow,
+  check: (tx: Tx) => Promise<TimerVerdict>,
+): Promise<string> {
+  const recorded = await scope.run(async (tx) => {
+    await lockCustomer(tx, scope.customerId);
+    // A text an earlier try wrote down stands, whatever the rows say by now: housekeeping
+    // would send it in any case, and the outcome must say what really happened to it.
+    const before = await deps.outbox.findByKey(tx, idempotencyKey("timer", timer.id));
+    if (before) {
+      return { actionId: before.id };
+    }
+    const held = await heldBack(tx, deps, timer);
+    if (held) {
+      return { skip: held };
+    }
+    const verdict = await check(tx);
+    if ("skip" in verdict) {
+      return verdict;
+    }
+    const { action } = await deps.outbox.record(tx, {
+      customerId: scope.customerId,
+      kind: "message.send",
+      idempotencyKey: idempotencyKey("timer", timer.id),
+      payload: {
+        conversationId: await ensureCustomerConversation(tx, scope.customerId),
+        body: verdict.body,
+        // A text of code's own. If it fails, no second text about that is raised.
+        notice: true,
+      },
+      status: "approved",
+      grant: allowMessageToCustomer(`a reminder from timer ${timer.id}`),
+    });
+    return { actionId: action.id };
+  });
+  if ("skip" in recorded) {
+    return `skipped: ${recorded.skip}`;
+  }
+  return dispatchTimerText(deps, scope, recorded.actionId);
+}
+
+/**
+ * Sends a text that a timer's run wrote down, and says what became of it. Exported so
+ * that a handler whose text is recorded another way ends the same way.
+ */
+export async function dispatchTimerText(
+  deps: { outbox: Outbox },
+  scope: Scope,
+  actionId: string,
+): Promise<string> {
+  const result = await deps.outbox.dispatch(scope, actionId);
+  let status: string = result.status;
+  if (result.status === "skipped") {
+    // An earlier try already dealt with this text. What became of it is on its record.
+    const [action] = await scope.run((tx) =>
+      tx.select({ status: actions.status }).from(actions).where(eq(actions.id, actionId)).limit(1),
+    );
+    status = action?.status ?? "unknown";
+  }
+  if (status === "sent") {
+    return "sent";
+  }
+  if (status === "failed") {
+    return "not sent: the text failed";
+  }
+  // Unknown, or still marked as being sent by a try that died. Neither is tried again.
+  return "not confirmed";
+}
+
+export class TimerHandlers {
+  private readonly handlers: Partial<Record<TimerKind, KindHandler>>;
+
+  constructor(private readonly deps: TimerHandlersDeps) {
+    this.handlers = {
+      still_looking: (scope, timer) => this.stillLooking(scope, timer),
+      ...deps.more,
+    };
+  }
+
+  /** Handles one timer.fired event in the buyer's scope and returns how the timer ended. */
+  async handle(scope: Scope, event: z.infer<typeof TimerFired>): Promise<string> {
+    const timerId = z.uuid().safeParse(event.data.timerId);
+    // A timer event that names no stored timer of the buyer's, of this kind, says nothing. Only
+    // the housekeeping pass writes timers, so nothing else can make them a text.
+    const found = timerId.success
+      ? await scope.run(async (tx) => {
+          await lockCustomer(tx, scope.customerId);
+          const [row] = await tx
+            .select()
+            .from(timers)
+            .where(and(eq(timers.id, timerId.data), eq(timers.kind, event.kind)))
+            .limit(1);
+          // The clock is read under the lock, at the moment the event is handled.
+          return row && { row, due: row.dueAt.getTime() <= this.deps.clock.now().getTime() };
+        })
+      : undefined;
+    if (!found) {
+      return "skipped: no such timer";
+    }
+    const timer = found.row;
+    if (!found.due && !timer.handledAt) {
+      // An event that names a timer before it is due. Only the housekeeping pass raises one,
+      // and only once it is due, so this is not that pass: it is ignored, and the row is left
+      // as it was for its own time.
+      return "skipped: not due yet";
+    }
+    if (timer.handledAt) {
+      // A run that died after writing the outcome. There is nothing left to do.
+      return timer.outcome ?? "skipped: already handled";
+    }
+    const handler = this.handlers[timer.kind];
+    const outcome = handler
+      ? await handler(scope, timer)
+      : "skipped: nothing handles this kind yet";
+    await scope.run((tx) =>
+      tx
+        .update(timers)
+        .set({ outcome, handledAt: this.deps.clock.now() })
+        .where(eq(timers.id, timer.id)),
+    );
+    return outcome;
+  }
+
+  /**
+   * Asks a buyer whose search has gone quiet whether the buyer is still looking. Nothing plans
+   * this kind yet, so a row exists only where a test wrote one.
+   */
+  private stillLooking(scope: Scope, timer: TimerRow): Promise<string> {
+    return sendTimerText(this.deps, scope, timer, async () => ({ body: STILL_LOOKING_TEXT }));
+  }
+}

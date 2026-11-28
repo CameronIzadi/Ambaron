@@ -1,0 +1,757 @@
+import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { allowContactCard, allowMessageToCustomer, type Grant } from "../agent/policy.js";
+import { type Adapters, DefiniteFailure } from "../channels/types.js";
+import type { Clock } from "../core/clock.js";
+import { idempotencyKey } from "../core/ids.js";
+import type { Db, Tx } from "../db/client.js";
+import { customerPhone, ensureCustomerConversation, lockCustomer } from "../db/queries.js";
+import {
+  type ActionKind,
+  actions,
+  approvals,
+  conversations,
+  messages,
+  products,
+  type Trust,
+} from "../db/schema.js";
+import { customerScope, type Scope, systemRun } from "../db/scope.js";
+import { markProductsShown, threadHasOurText } from "../products/store.js";
+import { safeErrorText } from "../secrets/redact.js";
+import { insertSecrets, type Vault } from "../secrets/vault.js";
+import { ContactCardPayload, MessagePayload, PaymentPayload, SignInPayload } from "./payloads.js";
+
+export type ActionRow = typeof actions.$inferSelect;
+
+/**
+ * An action to write down. It can be stored as "approved" only with a grant from policy,
+ * so no code path can skip the decision. Otherwise it waits for the buyer's tap on a link.
+ */
+export type NewAction = {
+  customerId: string;
+  runId?: string | undefined;
+  kind: ActionKind;
+  idempotencyKey: string;
+  payload: Record<string, unknown>;
+} & ({ status: "approved"; grant: Grant } | { status: "awaiting_approval"; reason: string });
+
+export type DispatchResult =
+  // "notice" is set when sending the action also sent the buyer a text, such as a confirmation.
+  | { status: "sent"; providerRef: string; notice?: NoticeOutcome }
+  | { status: "failed" | "unknown"; error: string; notice?: NoticeOutcome }
+  | { status: "skipped" };
+
+/** What became of the text that tells the buyer an action failed or could not be confirmed. */
+export type NoticeOutcome = "sent" | "failed" | "unknown" | "skipped";
+
+export interface OutboxDeps {
+  db: Db;
+  adapters: Adapters;
+  vault: Vault;
+  clock: Clock;
+  /**
+   * True once a contact card has been set up for the line with the texting provider. Left
+   * out or false, no card is ever shared.
+   */
+  contactCard?: boolean | undefined;
+}
+
+/** The one line sent after the contact card has been shared. Fixed, written by code. */
+export const CONTACT_CARD_LINE =
+  "I sent you my contact card too. Save it and you can text me here anytime.";
+
+/**
+ * What a send hands back: the provider's reference, and what to save in the same step as
+ * "sent". That step may write down a text for the buyer, which is then sent straight after.
+ */
+interface Sent {
+  providerRef: string;
+  finalize?: (tx: Tx) => Promise<ActionRow | undefined>;
+}
+
+/** One picture of an outgoing text, after its stored row has been found. */
+type CarriedPicture = { kind: "product"; id: string; url: string };
+
+/**
+ * Wraps the work done before a provider is reached. Whatever goes wrong there, nothing has
+ * gone out, so it is a definite failure and never "unknown".
+ */
+async function beforeSending<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof DefiniteFailure) {
+      throw error;
+    }
+    throw new DefiniteFailure(safeErrorText(error));
+  }
+}
+
+/**
+ * Runs the call to a provider. A provider's error can echo what it was sent, so the
+ * secrets that went into this send are removed from the error before it is passed on
+ * and stored.
+ */
+async function atProvider<T>(secrets: string[], work: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // A provider that never answers must not hold a run for ever. After this long the
+  // outcome is unknown: the request may still go through, so it is not tried again.
+  const tooLong = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("the provider did not answer in time")),
+      PROVIDER_TIMEOUT_MS,
+    );
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([work(), tooLong]);
+  } catch (error) {
+    const text = safeErrorText(error, secrets);
+    throw error instanceof DefiniteFailure ? new DefiniteFailure(text) : new Error(text);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** An approved action that has waited this long without being sent is too old to send. */
+const STALE_APPROVED_MS = 6 * 60 * 60_000;
+const STALE_REASON = "it waited too long to be sent";
+/** How long a provider may take to answer one request. */
+const PROVIDER_TIMEOUT_MS = 60_000;
+
+/** The text that tells the buyer a payment failed or could not be confirmed. Written by code. */
+function noticeText(outcome: "failed" | "unknown", who: string): string {
+  return outcome === "unknown"
+    ? `I tried to pay ${who}, but I could not confirm the payment went through. I have not tried again.`
+    : `I could not pay ${who}. No money moved.`;
+}
+
+/**
+ * The action record. Rules it enforces:
+ *  - every outgoing action is written down, with one key, before it is sent;
+ *  - an action goes out only from the "approved" state, and only once;
+ *  - when a send's outcome is unknown it is not tried again. The customer is told, and the
+ *    notice is written in the same step that marks the outcome, so it cannot be lost.
+ */
+export class Outbox {
+  constructor(private readonly deps: OutboxDeps) {}
+
+  /** Writes the action down. Recording the same key twice returns the first record. */
+  async record(tx: Tx, input: NewAction): Promise<{ action: ActionRow; created: boolean }> {
+    if (input.status === "approved" && typeof input.grant?.reason !== "string") {
+      throw new Error("an action can be recorded as approved only with a grant from policy");
+    }
+    const now = this.deps.clock.now();
+    const [created] = await tx
+      .insert(actions)
+      .values({
+        customerId: input.customerId,
+        runId: input.runId,
+        kind: input.kind,
+        idempotencyKey: input.idempotencyKey,
+        payload: input.payload,
+        status: input.status,
+        policyReason: input.status === "approved" ? input.grant.reason : input.reason,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing({ target: actions.idempotencyKey })
+      .returning();
+    if (created) {
+      return { action: created, created: true };
+    }
+    const existing = await this.findByKey(tx, input.idempotencyKey);
+    if (!existing) {
+      throw new Error("an action with this key exists but is not visible in this scope");
+    }
+    return { action: existing, created: false };
+  }
+
+  async findByKey(tx: Tx, key: string): Promise<ActionRow | undefined> {
+    const [row] = await tx.select().from(actions).where(eq(actions.idempotencyKey, key)).limit(1);
+    return row;
+  }
+
+  /**
+   * Withdraws an action that is still waiting for the buyer's approval. Nothing went out, so there
+   * is nothing to tell the buyer. Returns false if it was no longer waiting, for example because
+   * the buyer approved it a moment ago.
+   */
+  async cancelWaiting(tx: Tx, actionId: string, reason: string): Promise<boolean> {
+    const [row] = await tx
+      .update(actions)
+      .set({ status: "cancelled", error: reason, updatedAt: this.deps.clock.now() })
+      .where(and(eq(actions.id, actionId), eq(actions.status, "awaiting_approval")))
+      .returning({ id: actions.id });
+    return row !== undefined;
+  }
+
+  /**
+   * Sends one approved action. Safe to call twice: the second call finds nothing to claim.
+   *
+   * An action that has been approved for too long is not sent, whoever asks: a late queue,
+   * a retry or housekeeping. It is marked failed and the buyer is told.
+   */
+  async dispatch(scope: Scope, actionId: string): Promise<DispatchResult> {
+    const now = this.deps.clock.now();
+    const tooOld = new Date(now.getTime() - STALE_APPROVED_MS);
+    const claim = await scope.run(async (tx) => {
+      const [fresh] = await tx
+        .update(actions)
+        .set({ status: "sending", updatedAt: now })
+        .where(
+          and(
+            eq(actions.id, actionId),
+            eq(actions.status, "approved"),
+            gt(actions.updatedAt, tooOld),
+          ),
+        )
+        .returning();
+      if (fresh) {
+        return { claimed: fresh };
+      }
+      // Nothing fresh to claim. If it is still approved, it has waited too long.
+      await lockCustomer(tx, scope.customerId);
+      const [stale] = await tx
+        .update(actions)
+        .set({ status: "failed", error: STALE_REASON, updatedAt: now })
+        .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+        .returning();
+      if (!stale) {
+        return undefined;
+      }
+      return { expired: true as const, notice: await this.settleFailure(tx, stale, "failed") };
+    });
+    if (!claim) {
+      return { status: "skipped" };
+    }
+    if ("expired" in claim) {
+      const told = claim.notice ? await this.dispatch(scope, claim.notice.id) : undefined;
+      return { status: "failed", error: STALE_REASON, ...(told ? { notice: told.status } : {}) };
+    }
+    const claimed = claim.claimed;
+
+    let sent: Sent;
+    try {
+      sent = await this.send(scope, claimed);
+    } catch (error) {
+      const message = safeErrorText(error);
+      const status = error instanceof DefiniteFailure ? "failed" : "unknown";
+      // One step: mark the outcome and write the notice. A crash cannot separate them.
+      const notice = await scope.run(async (tx) => {
+        await lockCustomer(tx, claimed.customerId);
+        await tx
+          .update(actions)
+          .set({ status, error: message, updatedAt: this.deps.clock.now() })
+          .where(eq(actions.id, claimed.id));
+        return this.settleFailure(tx, claimed, status);
+      });
+      // The caller is told what became of the notice. If it could not be confirmed either,
+      // a run must stop texting the buyer, the same as after any text that could not be confirmed.
+      const told = notice ? await this.dispatch(scope, notice.id) : undefined;
+      return { status, error: message, ...(told ? { notice: told.status } : {}) };
+    }
+
+    // One step: what the send changed, the text that tells the buyer, and the mark "sent".
+    const followUp = await scope.run(async (tx) => {
+      const text = await sent.finalize?.(tx);
+      await tx
+        .update(actions)
+        .set({
+          status: "sent",
+          providerRef: sent.providerRef,
+          sentAt: this.deps.clock.now(),
+          updatedAt: this.deps.clock.now(),
+        })
+        .where(eq(actions.id, claimed.id));
+      return text;
+    });
+    // If this send does not happen now, housekeeping sends the recorded text later.
+    const told = followUp ? await this.dispatch(scope, followUp.id) : undefined;
+    // What became of the one text about this action.
+    const notice = told?.status;
+    return {
+      status: "sent",
+      providerRef: sent.providerRef,
+      ...(notice ? { notice } : {}),
+    };
+  }
+
+  /**
+   * Records that a text the provider had taken did not reach the buyer, by the reference the
+   * provider gave when it took it. The action is not rewritten: it went out, once, and
+   * stays "sent". What changes is what the next run is told: the text is listed as one
+   * that did not go through. Says whether a text of ours had that reference.
+   *
+   * A reference is one provider's own, so the text is found by both: only an action whose
+   * stored outgoing message carries this provider's name with this reference is marked.
+   */
+  async markUndelivered(provider: string, providerRef: string): Promise<boolean> {
+    const marked = await systemRun(this.deps.db, (tx) =>
+      tx
+        .update(actions)
+        .set({ undeliveredAt: this.deps.clock.now() })
+        .where(
+          and(
+            eq(actions.kind, "message.send"),
+            eq(actions.status, "sent"),
+            eq(actions.providerRef, providerRef),
+            isNull(actions.undeliveredAt),
+            sql`exists (select 1 from ${messages} where ${messages.customerId} = ${actions.customerId} and ${messages.direction} = 'out' and ${messages.externalId} = ${`${provider}:${providerRef}`})`,
+          ),
+        )
+        .returning({ id: actions.id }),
+    );
+    return marked.length > 0;
+  }
+
+  /**
+   * Shares the line's contact card into the buyer's chat, once for a customer, and then sends the
+   * one fixed line. Called when a run started by the buyer's own text has ended, so the reply to
+   * that text has had its turn first. Nothing happens unless all of these hold: a card is
+   * set up for the line, policy grants it for this kind of run, the thread is iMessage,
+   * the provider's id for the chat is known, a text of ours is recorded as sent in that
+   * thread (the provider shares a card only into a chat the line has written in), and no
+   * share was ever recorded for the buyer. When one of them fails nothing is written down, so
+   * a later text of the buyer's can still bring the card.
+   *
+   * The share is an action like any other: recorded once with a key before it is sent,
+   * and never tried again when its outcome is unknown. The line is written down only in
+   * the step that marks the share as sent, so a share that failed sends no line.
+   */
+  async shareContactCard(
+    scope: Scope,
+    input: { trust: Trust; conversationId: string; runId?: string | undefined },
+  ): Promise<DispatchResult> {
+    const grant = allowContactCard(input.trust);
+    if (!this.deps.contactCard || !grant) {
+      return { status: "skipped" };
+    }
+    const key = idempotencyKey("contact-card", scope.customerId);
+    const recorded = await scope.run(async (tx) => {
+      await lockCustomer(tx, scope.customerId);
+      if (await this.findByKey(tx, key)) {
+        return undefined;
+      }
+      const [thread] = await tx
+        .select({ channel: conversations.channel, chatId: conversations.providerChatId })
+        .from(conversations)
+        .where(eq(conversations.id, input.conversationId))
+        .limit(1);
+      if (thread?.channel !== "imessage" || !thread.chatId) {
+        return undefined;
+      }
+      const [written] = await tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(eq(messages.conversationId, input.conversationId), eq(messages.direction, "out")),
+        )
+        .limit(1);
+      if (!written) {
+        return undefined;
+      }
+      const { action, created } = await this.record(tx, {
+        customerId: scope.customerId,
+        runId: input.runId,
+        kind: "contact.share",
+        idempotencyKey: key,
+        payload: { conversationId: input.conversationId, chatId: thread.chatId },
+        status: "approved",
+        grant,
+      });
+      return created ? action : undefined;
+    });
+    return recorded ? this.dispatch(scope, recorded.id) : { status: "skipped" };
+  }
+
+  /**
+   * Finds actions left in "sending" by a crash and marks them unknown. They are not sent
+   * again. Each customer is told. Runs across customers, so the search uses the system scope.
+   */
+  async sweepStuck(olderThanMinutes = 10): Promise<number> {
+    const now = this.deps.clock.now();
+    const cutoff = new Date(now.getTime() - olderThanMinutes * 60_000);
+    const stuck = await systemRun(this.deps.db, (tx) =>
+      tx
+        .select({ id: actions.id, customerId: actions.customerId })
+        .from(actions)
+        .where(and(eq(actions.status, "sending"), lt(actions.updatedAt, cutoff))),
+    );
+    let swept = 0;
+    for (const row of stuck) {
+      const scope = customerScope(this.deps.db, row.customerId);
+      const outcome = await scope.run(async (tx) => {
+        const [marked] = await tx
+          .update(actions)
+          .set({ status: "unknown", error: "no result was recorded", updatedAt: now })
+          .where(and(eq(actions.id, row.id), eq(actions.status, "sending")))
+          .returning();
+        if (!marked) {
+          return undefined;
+        }
+        return { notice: await this.settleFailure(tx, marked, "unknown") };
+      });
+      if (outcome) {
+        swept += 1;
+        if (outcome.notice) {
+          await this.dispatch(scope, outcome.notice.id);
+        }
+      }
+    }
+    return swept;
+  }
+
+  /**
+   * Sends actions that were approved but never dispatched, such as after a crash between
+   * the buyer's tap on an approval link and the send, or between writing a notice and sending it.
+   */
+  async sweepApproved(olderThanMinutes = 2): Promise<number> {
+    const cutoff = new Date(this.deps.clock.now().getTime() - olderThanMinutes * 60_000);
+    const waiting = await systemRun(this.deps.db, (tx) =>
+      tx
+        .select({ id: actions.id, customerId: actions.customerId, kind: actions.kind })
+        .from(actions)
+        .where(and(eq(actions.status, "approved"), lt(actions.updatedAt, cutoff))),
+    );
+    let handled = 0;
+    for (const row of waiting) {
+      // dispatch sends what is recent and expires what has waited too long.
+      const result = await this.dispatch(customerScope(this.deps.db, row.customerId), row.id);
+      if (result.status !== "skipped") {
+        handled += 1;
+      }
+    }
+    return handled;
+  }
+
+  /**
+   * What must happen in the same step as marking an action failed or unknown. A request
+   * whose approval text clearly did not go out stops waiting. And the notice that tells
+   * the buyer is written down.
+   */
+  private async settleFailure(
+    tx: Tx,
+    action: ActionRow,
+    outcome: "failed" | "unknown",
+  ): Promise<ActionRow | undefined> {
+    if (outcome === "failed" && action.kind === "message.send") {
+      const carried = MessagePayload.safeParse(action.payload);
+      const link = carried.success ? carried.data.approval : undefined;
+      if (link) {
+        // This text's own link is dead. The request stops waiting only if the buyer holds no
+        // other link for it: a later text may have delivered a fresh one.
+        const now = this.deps.clock.now();
+        await tx
+          .update(approvals)
+          .set({ expiresAt: now })
+          .where(
+            and(eq(approvals.id, link.id), isNull(approvals.usedAt), gt(approvals.expiresAt, now)),
+          );
+        const [other] = await tx
+          .select({ id: approvals.id })
+          .from(approvals)
+          .where(
+            and(
+              eq(approvals.actionId, link.actionId),
+              isNull(approvals.usedAt),
+              gt(approvals.expiresAt, now),
+            ),
+          )
+          .limit(1);
+        if (!other) {
+          await this.cancelWaiting(
+            tx,
+            link.actionId,
+            "the text with the approval link could not be sent",
+          );
+        }
+      }
+    }
+    return this.recordNotice(tx, action, outcome);
+  }
+
+  /**
+   * Called just before a text with an approval link goes out, however late that is. The
+   * text is refused if its request is no longer waiting or its link was used, so the buyer is
+   * never sent a dead link. Otherwise the link's time starts now, which keeps the text's
+   * "expires in N minutes" true.
+   */
+  private async startApprovalClock(
+    tx: Tx,
+    customerId: string,
+    approval: { id: string; actionId: string; ttlMinutes: number },
+  ): Promise<void> {
+    if (!(await this.armApproval(tx, customerId, approval))) {
+      throw new DefiniteFailure("the request this approval link was for is no longer waiting");
+    }
+  }
+
+  /**
+   * Sets a link's time to run from now, if its request is still waiting and the link is
+   * unused. Returns false, and changes nothing, otherwise.
+   */
+  private async armApproval(
+    tx: Tx,
+    customerId: string,
+    approval: { id: string; actionId: string; ttlMinutes: number },
+  ): Promise<boolean> {
+    await lockCustomer(tx, customerId);
+    const [request] = await tx
+      .select({ status: actions.status })
+      .from(actions)
+      .where(eq(actions.id, approval.actionId))
+      .limit(1);
+    if (request?.status !== "awaiting_approval") {
+      return false;
+    }
+    const expiresAt = new Date(this.deps.clock.now().getTime() + approval.ttlMinutes * 60_000);
+    const [armed] = await tx
+      .update(approvals)
+      .set({ expiresAt })
+      .where(and(eq(approvals.id, approval.id), isNull(approvals.usedAt)))
+      .returning({ id: approvals.id });
+    return armed !== undefined;
+  }
+
+  private async send(scope: Scope, action: ActionRow): Promise<Sent> {
+    switch (action.kind) {
+      case "message.send":
+        return this.sendMessage(scope, action);
+      case "payment.make":
+        throw new DefiniteFailure("payments are not connected yet");
+      case "signin.link":
+        return this.sendSignInLink(scope, action);
+      case "contact.share":
+        return this.sendContactCard(scope, action);
+    }
+  }
+
+  /**
+   * Shares the contact card into the chat the action was recorded with. In the step that
+   * marks it as sent, the one fixed line is written down, and it is sent straight after.
+   */
+  private async sendContactCard(scope: Scope, action: ActionRow): Promise<Sent> {
+    const payload = await beforeSending(async () => ContactCardPayload.parse(action.payload));
+    await atProvider([], () => this.deps.adapters.messaging.shareContactCard(payload.chatId));
+    return {
+      // The provider gives a share no id of its own.
+      providerRef: `contact-card:${payload.chatId}`,
+      finalize: async (tx) => {
+        const { action: line } = await this.record(tx, {
+          customerId: scope.customerId,
+          runId: action.runId ?? undefined,
+          kind: "message.send",
+          idempotencyKey: idempotencyKey("contact-card-line", action.id),
+          payload: { conversationId: payload.conversationId, body: CONTACT_CARD_LINE },
+          status: "approved",
+          grant: allowMessageToCustomer("the fixed line after the buyer's contact card was shared"),
+        });
+        return line;
+      },
+    };
+  }
+
+  /**
+   * Sends the text that carries a sign-in link. The stored body keeps its placeholder and
+   * the link goes in here, at send time, as an approval link does. The text is kept in
+   * the buyer's thread with the placeholder, so the thread shows that a link was sent and never
+   * what it was.
+   */
+  private async sendSignInLink(scope: Scope, action: ActionRow): Promise<Sent> {
+    const payload = await beforeSending(async () => SignInPayload.parse(action.payload));
+    const outgoing = await beforeSending(async () => {
+      // A link lasts ten minutes from when it was asked for. A text that is this late,
+      // sent by housekeeping after a crash say, would hand the buyer a link that is dead or
+      // nearly so. The buyer asks again instead.
+      if (this.deps.clock.now() > new Date(payload.sendBy)) {
+        throw new DefiniteFailure("the sign-in link was too old to send");
+      }
+      const target = await scope.run(async (tx) => {
+        const [conversation] = await tx
+          .select({ channel: conversations.channel })
+          .from(conversations)
+          .where(eq(conversations.id, payload.conversationId))
+          .limit(1);
+        return { to: await customerPhone(tx), channel: conversation?.channel };
+      });
+      if (!target.to || !target.channel) {
+        throw new DefiniteFailure("the customer has no verified phone number or thread");
+      }
+      const body = insertSecrets(payload.body, payload.sealed, this.deps.vault);
+      const secrets = Object.values(payload.sealed).flatMap((sealed) => {
+        const value = this.deps.vault.open(sealed);
+        // A provider's error may repeat the token without the rest of the link.
+        return [value, value.slice(value.lastIndexOf("/") + 1)];
+      });
+      return { message: { to: target.to, channel: target.channel, body }, secrets };
+    });
+    const { providerRef } = await atProvider(outgoing.secrets, () =>
+      this.deps.adapters.messaging.send(outgoing.message, action.idempotencyKey),
+    );
+    return {
+      providerRef,
+      finalize: async (tx) => {
+        await tx.insert(messages).values({
+          customerId: scope.customerId,
+          conversationId: payload.conversationId,
+          direction: "out",
+          senderKind: "ambaron",
+          body: payload.body,
+          externalId: `${this.deps.adapters.messaging.name}:${providerRef}`,
+          createdAt: this.deps.clock.now(),
+        });
+        return undefined;
+      },
+    };
+  }
+
+  private async sendMessage(scope: Scope, action: ActionRow): Promise<Sent> {
+    const payload = await beforeSending(async () => MessagePayload.parse(action.payload));
+    const outgoing = await beforeSending(async () => {
+      const target = await scope.run(async (tx) => {
+        if (payload.approval) {
+          await this.startApprovalClock(tx, action.customerId, payload.approval);
+        }
+        const [conversation] = await tx
+          .select({ channel: conversations.channel })
+          .from(conversations)
+          .where(eq(conversations.id, payload.conversationId))
+          .limit(1);
+        // Every picture is resolved here, from the buyer's own stored rows, before the provider is
+        // reached. One that cannot be resolved stops the whole text.
+        const carried = payload.pictures
+          ? await this.resolvePictures(tx, payload.conversationId, payload.pictures)
+          : [];
+        return { to: await customerPhone(tx), channel: conversation?.channel, carried };
+      });
+      if (!target.to || !target.channel) {
+        throw new DefiniteFailure("the customer has no verified phone number or thread");
+      }
+      const media = target.carried.map((entry) => ({ url: entry.url }));
+      // Secrets go in here, at send time. The stored body keeps its placeholders.
+      const body = insertSecrets(payload.body, payload.sealed, this.deps.vault);
+      const secrets = Object.values(payload.sealed ?? {}).flatMap((sealed) => {
+        const value = this.deps.vault.open(sealed);
+        // The last part of a link is its token. A provider's error may repeat the token
+        // without the rest of the link, so it is looked for by itself as well.
+        const tail = value.slice(value.lastIndexOf("/") + 1);
+        return value.includes("/") && tail.length >= 16 ? [value, tail] : [value];
+      });
+      return {
+        message: {
+          to: target.to,
+          channel: target.channel,
+          body,
+          ...(media.length > 0 ? { media } : {}),
+        },
+        secrets,
+        // The products the text lists, and the ones named by a picture: a text recorded
+        // before "shows" existed names them only there.
+        shownProducts: [
+          ...new Set([...(payload.shows ?? []), ...target.carried.map((entry) => entry.id)]),
+        ],
+      };
+    });
+    const { providerRef } = await atProvider(outgoing.secrets, () =>
+      this.deps.adapters.messaging.send(outgoing.message, action.idempotencyKey),
+    );
+    return {
+      providerRef,
+      finalize: async (tx) => {
+        if (payload.approval) {
+          // The provider has taken the text. The link's time is counted again from now, in
+          // case the provider was slow, so "expires in N minutes" is true when the buyer reads it.
+          await this.armApproval(tx, action.customerId, payload.approval);
+        }
+        const now = this.deps.clock.now();
+        await tx.insert(messages).values({
+          customerId: scope.customerId,
+          conversationId: payload.conversationId,
+          direction: "out",
+          senderKind: "ambaron",
+          body: payload.body,
+          externalId: `${this.deps.adapters.messaging.name}:${providerRef}`,
+          createdAt: now,
+        });
+        // Only now has the buyer been shown these products.
+        await markProductsShown(tx, outgoing.shownProducts, now);
+        return undefined;
+      },
+    };
+  }
+
+  /**
+   * Finds the stored row behind each picture a text names, in the buyer's scope. A product must
+   * be the buyer's, not run out and hold a picture address. Anything else stops the text: nothing
+   * is sent with a picture left out. The errors name no id and no address.
+   */
+  private async resolvePictures(
+    tx: Tx,
+    conversationId: string,
+    named: NonNullable<MessagePayload["pictures"]>,
+  ): Promise<CarriedPicture[]> {
+    // Linq's guidance is that a first message holds no media. So a text with pictures
+    // waits until the buyer's thread holds a text of ours.
+    if (!(await threadHasOurText(tx, conversationId))) {
+      throw new DefiniteFailure(
+        "a text with pictures cannot be the first text of the buyer's thread",
+      );
+    }
+    const now = this.deps.clock.now();
+    const carried: CarriedPicture[] = [];
+    for (const entry of named) {
+      const [row] = await tx
+        .select({ pictureUrl: products.pictureUrl, expiresAt: products.expiresAt })
+        .from(products)
+        .where(eq(products.id, entry.product))
+        .limit(1);
+      if (!row || row.pictureUrl === null || !(row.expiresAt.getTime() > now.getTime())) {
+        throw new DefiniteFailure(
+          "a product this text shows is not the buyer's, has run out or has no picture",
+        );
+      }
+      carried.push({ kind: "product", id: entry.product, url: row.pictureUrl });
+    }
+    return carried;
+  }
+
+  /**
+   * Writes the text that tells the buyer something failed or could not be confirmed. Call it in
+   * the same transaction that marks the outcome. A failed text raises no further text: the
+   * next run is shown it instead (see context.ts).
+   */
+  private async recordNotice(
+    tx: Tx,
+    action: ActionRow,
+    outcome: "failed" | "unknown",
+  ): Promise<ActionRow | undefined> {
+    // A failed sign-in text raises no text either. The page the buyer asked on has already said
+    // that a link is sent only if it can be, and a second text would say whose number it is.
+    if (action.kind === "message.send" || action.kind === "signin.link") {
+      return undefined;
+    }
+    // A card that could not be shared is nothing the buyer asked for, so it raises no text.
+    if (action.kind === "contact.share") {
+      return undefined;
+    }
+    // A payment is the one action left that raises a notice. Its payee was cleaned when
+    // it was recorded.
+    const payment = PaymentPayload.safeParse(action.payload);
+    const body = noticeText(outcome, payment.success ? payment.data.payee : "the payee");
+    const conversationId = await ensureCustomerConversation(tx, action.customerId);
+    const { action: notice } = await this.record(tx, {
+      customerId: action.customerId,
+      runId: action.runId ?? undefined,
+      kind: "message.send",
+      idempotencyKey: idempotencyKey("notice", action.id),
+      payload: {
+        conversationId,
+        body,
+        notice: true,
+      },
+      status: "approved",
+      grant: allowMessageToCustomer(`a notice about action ${action.id}`),
+    });
+    return notice;
+  }
+}

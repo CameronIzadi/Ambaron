@@ -1,0 +1,168 @@
+// The timer pass of housekeeping: it writes the timers that are owed and hands the due ones
+// to the router. It works across customers, as the owner role, because finding what is due
+// cannot start from one customer. It sends nothing itself and reads none of the buyer's words. See
+// docs/timers.md.
+
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  like,
+  lte,
+  not,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
+import type { Clock } from "../core/clock.js";
+import type { Db, Tx } from "../db/client.js";
+import { customers, timers } from "../db/schema.js";
+import { systemRun } from "../db/scope.js";
+import type { IngestResult } from "../events/router.js";
+import type { InboundEvent } from "../events/types.js";
+import { mustWait, TIMER_LIMITS, type TimerSettings } from "./settings.js";
+
+const DAY_MS = 86_400_000;
+
+export interface TimerSweepDeps {
+  db: Db;
+  clock: Clock;
+  settings: TimerSettings;
+  /** The router's ingest. A raised timer reaches the queue through it, like any event. */
+  ingest: (event: InboundEvent) => Promise<IngestResult>;
+}
+
+export class TimerSweep {
+  constructor(private readonly deps: TimerSweepDeps) {}
+
+  /** The whole timer pass, in the order docs/timers.md gives. */
+  async run(): Promise<{ planned: number; raised: number }> {
+    const planned = await this.plan();
+    const raised = await this.raise();
+    return { planned, raised };
+  }
+
+  /**
+   * Writes the timers that are owed. Returns how many were written. No kind is planned
+   * yet: a still_looking timer exists only where a test wrote one as the owner role.
+   */
+  async plan(): Promise<number> {
+    return 0;
+  }
+
+  /**
+   * How many timers were raised for each of these customers in the last 24 hours and sent
+   * the buyer a text, or may have, or have not been handled yet: the count the daily cap is
+   * checked against. A timer whose run found nothing to say is left out, so that it does
+   * not use up a place a real text could have had.
+   */
+  private async raisedLately(
+    tx: Tx,
+    customerIds: readonly string[],
+    now: Date,
+  ): Promise<Map<string, number>> {
+    const who = [...new Set(customerIds)];
+    if (who.length === 0) {
+      return new Map();
+    }
+    const recent = await tx
+      .select({ customerId: timers.customerId, count: sql<number>`count(*)::int` })
+      .from(timers)
+      .where(
+        and(
+          inArray(timers.customerId, who),
+          gt(timers.raisedAt, new Date(now.getTime() - DAY_MS)),
+          or(isNull(timers.outcome), not(like(timers.outcome, "skipped:%"))),
+        ),
+      )
+      .groupBy(timers.customerId);
+    return new Map(recent.map((row) => [row.customerId, row.count]));
+  }
+
+  /**
+   * Hands each due timer to the router as one event, inside the limits on texting the buyer, and
+   * marks it as raised. Returns how many were handed over.
+   */
+  async raise(): Promise<number> {
+    const now = this.deps.clock.now();
+    const cap = this.deps.settings.unaskedPerDay;
+    // Read in one short transaction that is closed before anything is handed over: with
+    // the in-process queue the run happens inside ingest, and it needs the connection.
+    const { due, counts } = await systemRun(this.deps.db, async (tx) => {
+      // Who may be texted now is decided for each customer first, and only then are
+      // timers read. Read the other way round, the timers of customers who are asleep or
+      // at their cap would fill the pass and keep everyone behind them waiting.
+      const waiting = await tx
+        .select({ customerId: timers.customerId, timezone: customers.timezone })
+        .from(timers)
+        .innerJoin(customers, eq(timers.customerId, customers.id))
+        .where(and(isNull(timers.raisedAt), lte(timers.dueAt, now)))
+        .groupBy(timers.customerId, customers.timezone)
+        .orderBy(sql`min(${timers.dueAt})`, asc(timers.customerId))
+        .limit(TIMER_LIMITS.customersPerPass);
+      // Quiet hours hold everything of the buyer's. A timer stays due.
+      const awake = waiting
+        .filter((row) => !mustWait(now, row.timezone, this.deps.settings))
+        .map((row) => row.customerId);
+      if (awake.length === 0) {
+        return { due: [], counts: new Map<string, number>() };
+      }
+      const lately = await this.raisedLately(tx, awake, now);
+      const capped = awake.filter((customerId) => (lately.get(customerId) ?? 0) >= cap);
+      const rows = await tx
+        .select({ id: timers.id, customerId: timers.customerId, kind: timers.kind })
+        .from(timers)
+        .where(
+          and(
+            isNull(timers.raisedAt),
+            lte(timers.dueAt, now),
+            inArray(timers.customerId, awake),
+            // At the buyer's cap nothing goes.
+            capped.length === 0 ? undefined : notInArray(timers.customerId, capped),
+          ),
+        )
+        .orderBy(asc(timers.dueAt), asc(timers.createdAt), asc(timers.id))
+        // More than are raised: a customer can reach the buyer's cap part-way through the pass.
+        .limit(TIMER_LIMITS.timersRaisedPerPass * 10);
+      return { due: rows, counts: lately };
+    });
+
+    let raised = 0;
+    for (const timer of due) {
+      if (raised >= TIMER_LIMITS.timersRaisedPerPass) {
+        break;
+      }
+      const soFar = counts.get(timer.customerId) ?? 0;
+      if (soFar >= cap) {
+        continue;
+      }
+      try {
+        // The event's id is the timer's own id, so a second hand-over is dropped as a
+        // duplicate by the router. Whatever the router answered, the timer is done with.
+        await this.deps.ingest({
+          type: "timer.fired",
+          source: "schedule",
+          externalId: timer.id,
+          customerId: timer.customerId,
+          kind: timer.kind,
+          data: { timerId: timer.id },
+        });
+      } catch {
+        // Left unmarked, so the next pass hands it over again. The others still go.
+        continue;
+      }
+      await systemRun(this.deps.db, (tx) =>
+        tx
+          .update(timers)
+          .set({ raisedAt: now })
+          .where(and(eq(timers.id, timer.id), isNull(timers.raisedAt))),
+      );
+      counts.set(timer.customerId, soFar + 1);
+      raised += 1;
+    }
+    return raised;
+  }
+}

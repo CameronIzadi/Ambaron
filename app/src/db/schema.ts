@@ -1,0 +1,680 @@
+// Database tables. Keep this file free of local imports: drizzle-kit loads it by itself.
+//
+// Every table that holds a customer's data has a customer_id column. Row security on that
+// column, grants and CHECK constraints are added in a hand-written migration
+// (drizzle/*_row_security.sql), not here.
+
+import {
+  type AnyPgColumn,
+  bigint,
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const ts = (name: string) => timestamp(name, { withTimezone: true });
+
+/**
+ * How far the content that started a run is trusted. "alert" is a run started by a check of
+ * car listings that code made (docs/alerts.md): the cars it reads are a provider's data, and
+ * it may send one alert or nothing. It writes no task and no observation, so the CHECKs on
+ * those two tables leave it out.
+ */
+export type Trust = "customer" | "third_party" | "system" | "alert";
+export type Plan = "free" | "plus";
+export type Channel = "imessage" | "sms";
+export type ActionKind = "message.send" | "payment.make" | "signin.link" | "contact.share";
+export type ActionStatus =
+  | "awaiting_approval"
+  | "approved"
+  | "sending"
+  | "sent"
+  | "unknown"
+  | "failed"
+  | "cancelled";
+export type EventStatus = "received" | "processing" | "done" | "failed" | "dropped";
+export type BasisRef = { type: "message" | "action" | "event"; id: string };
+
+/** One person who texts Ambaron. */
+export const customers = pgTable("customers", {
+  id: id(),
+  timezone: text("timezone").notNull().default("America/New_York"),
+  /**
+   * When the buyer switched off the use of their conversations to improve Ambaron. Null means it
+   * is on. While it is set, no run_steps rows are written for the buyer's runs.
+   */
+  improvementOffAt: ts("improvement_off_at"),
+  /**
+   * What the buyer pays for (docs/billing.md). Changed only by the owner role, when a
+   * billing.changed event from a verified provider delivery is handled: the run role has no
+   * right to write it, nor plan_changed_at.
+   */
+  plan: text("plan").$type<Plan>().notNull().default("free"),
+  planChangedAt: ts("plan_changed_at"),
+  /**
+   * When the buyer turned unasked texts off with one word, such as "stop" (docs/alerts.md,
+   * rule 11). Null means they are on. While it is set, no check raises an event for them.
+   * The run role has no right to write it.
+   */
+  unaskedOffAt: ts("unasked_off_at"),
+  createdAt: createdAt(),
+});
+
+/** A verified phone number or email address that identifies a customer. */
+export const customerIdentities = pgTable(
+  "customer_identities",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    kind: text("kind").$type<"phone" | "email">().notNull(),
+    value: text("value").notNull(),
+    verifiedAt: ts("verified_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("customer_identities_kind_value").on(t.kind, t.value)],
+);
+
+/** What the buyer has told Ambaron about themselves. Only the buyer's own words change it. */
+export const customerCards = pgTable("customer_cards", {
+  customerId: uuid("customer_id")
+    .primaryKey()
+    .references(() => customers.id),
+  data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** The thread between Ambaron and the customer, one per channel the buyer uses. */
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    channel: text("channel").$type<Channel>().notNull(),
+    /**
+     * The texting provider's own id for this chat, as the buyer's latest text carried it. The
+     * line's contact card is shared into a chat by this id. Null until a text brings one.
+     */
+    providerChatId: text("provider_chat_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("conversations_customer_channel").on(t.customerId, t.channel)],
+);
+
+/**
+ * Every message, kept as stored: nothing is edited or deleted later. Card numbers and
+ * approval links are removed from an incoming text before it is stored (see redact.ts).
+ */
+export const messages = pgTable(
+  "messages",
+  {
+    id: id(),
+    /** The order messages were stored in. Two messages can share a timestamp, never a seq. */
+    seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id),
+    direction: text("direction").$type<"in" | "out">().notNull(),
+    senderKind: text("sender_kind").$type<"customer" | "ambaron">().notNull(),
+    /** For outgoing messages this is the text with secrets left as placeholders. */
+    body: text("body").notNull(),
+    externalId: text("external_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("messages_conversation_seq").on(t.conversationId, t.seq),
+    uniqueIndex("messages_customer_external").on(t.customerId, t.externalId),
+  ],
+);
+
+/** Every inbound event, stored once. The dedupe key stops a repeat from running twice. */
+export const events = pgTable(
+  "events",
+  {
+    id: id(),
+    customerId: uuid("customer_id").references(() => customers.id),
+    type: text("type").notNull(),
+    source: text("source").notNull(),
+    dedupeKey: text("dedupe_key").notNull(),
+    trust: text("trust").$type<Trust>().notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    status: text("status").$type<EventStatus>().notNull().default("received"),
+    /** How many times a run has been started for this event. */
+    attempts: integer("attempts").notNull().default(0),
+    /** When the latest run claimed it. A claim that goes stale can be taken over. */
+    claimedAt: ts("claimed_at"),
+    error: text("error"),
+    receivedAt: ts("received_at").notNull().defaultNow(),
+    /**
+     * The order events were stored in, given by the database and never by code. Two
+     * events can share a time of arrival, and the clock can be set back. This cannot tie
+     * and only grows, so it is what "the buyer's oldest unfinished event" is read from.
+     */
+    arrival: bigint("arrival", { mode: "number" }).notNull().generatedAlwaysAsIdentity(),
+    processedAt: ts("processed_at"),
+  },
+  (t) => [
+    uniqueIndex("events_dedupe_key").on(t.dedupeKey),
+    index("events_customer_arrival").on(t.customerId, t.arrival),
+  ],
+);
+
+export interface TokenCounts {
+  inputTokens: number;
+  outputTokens: number;
+  /**
+   * Input tokens the provider read from its prompt cache, and input tokens it wrote there.
+   * Both are parts of inputTokens. Left out on runs from before 2026-11-16, and when the
+   * model's answers did not say.
+   */
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
+}
+
+export interface RunUsage extends Partial<TokenCounts> {
+  /** Left out on runs from before 2026-11-15, which had one model each. */
+  byModel?: Record<string, TokenCounts>;
+}
+
+/** One short model run for one event. */
+export const runs = pgTable(
+  "runs",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => events.id),
+    model: text("model").notNull(),
+    trust: text("trust").$type<Trust>().notNull(),
+    steps: integer("steps").notNull().default(0),
+    outcome: text("outcome"),
+    /** Token totals for the run, and under `byModel` the same counts for each model that answered. */
+    usage: jsonb("usage").$type<RunUsage>(),
+    startedAt: ts("started_at").notNull().defaultNow(),
+    finishedAt: ts("finished_at"),
+  },
+  (t) => [index("runs_customer").on(t.customerId)],
+);
+
+/**
+ * "model_set_aside" is an answer from the first model that asked for a tool that acts.
+ * None of it was carried out or sent: the step was asked again of the acting model. It
+ * has a kind of its own so that nothing reading "model" steps takes its tool calls for
+ * ones that ran.
+ */
+export type RunStepKind = "context" | "model" | "model_set_aside" | "tool_result";
+
+/**
+ * How a run got to its reply: what the model was given, each answer it gave and what code
+ * handed back for each tool call, in order. Only what the model saw and said: sealed
+ * values and approval links never reach the model, so they are never here. Rows are added
+ * and never changed. None is written while the buyer has the use of their conversations off.
+ */
+export const runSteps = pgTable(
+  "run_steps",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => runs.id),
+    /** The step's place within its run, from 1. */
+    step: integer("step").notNull(),
+    kind: text("kind").$type<RunStepKind>().notNull(),
+    /** The tool a result belongs to. Null for the context and for the model's answers. */
+    toolName: text("tool_name"),
+    content: jsonb("content").$type<Record<string, unknown>>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("run_steps_run_step").on(t.runId, t.step),
+    index("run_steps_customer").on(t.customerId),
+  ],
+);
+
+/** What other people, emails and web pages say. Kept apart from the buyer's card until the buyer confirms it. */
+export const observations = pgTable(
+  "observations",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    /** Which kind of run wrote it. Anything but "customer" is someone else's claim. */
+    source: text("source").$type<Trust>().notNull(),
+    content: text("content").notNull(),
+    confirmedAt: ts("confirmed_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("observations_customer").on(t.customerId)],
+);
+
+/** Open items. Each one records what it rests on, so a change underneath can cancel it. */
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    title: text("title").notNull(),
+    status: text("status").$type<"open" | "done" | "cancelled">().notNull().default("open"),
+    /** Which kind of run wrote it. Anything but "customer" is not the buyer's request. */
+    source: text("source").$type<Trust>().notNull(),
+    dueAt: ts("due_at"),
+    basis: jsonb("basis").$type<BasisRef[]>().notNull().default([]),
+    createdAt: createdAt(),
+  },
+  (t) => [index("tasks_customer_status").on(t.customerId, t.status)],
+);
+
+/** The action record. Every outgoing action is written here, with one key, before it is sent. */
+export const actions = pgTable(
+  "actions",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    runId: uuid("run_id").references(() => runs.id),
+    kind: text("kind").$type<ActionKind>().notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    status: text("status").$type<ActionStatus>().notNull(),
+    /** Why policy allowed it, or why it had to wait for the buyer. */
+    policyReason: text("policy_reason").notNull(),
+    providerRef: text("provider_ref"),
+    error: text("error"),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+    sentAt: ts("sent_at"),
+    /**
+     * Set when a provider took a text and later reported that it did not reach the buyer. The
+     * action still went out, once, and its status stays "sent": this is a later fact about
+     * it, kept beside the record and not written over it. Only the owner role sets it on
+     * an action that exists: the run role's right to update does not name this column.
+     */
+    undeliveredAt: ts("undelivered_at"),
+  },
+  (t) => [
+    uniqueIndex("actions_idempotency_key").on(t.idempotencyKey),
+    index("actions_customer_status").on(t.customerId, t.status),
+  ],
+);
+
+/** One approval releases one stored action. Only a hash of the link's token is kept. */
+export const approvals = pgTable(
+  "approvals",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    actionId: uuid("action_id")
+      .notNull()
+      .references(() => actions.id),
+    tokenHash: text("token_hash").notNull(),
+    /** A hash of the action as it stood when the link was made. A changed action cannot be released. */
+    actionDigest: text("action_digest").notNull(),
+    summary: jsonb("summary")
+      .$type<{ title: string; lines: string[]; amountCents?: number }>()
+      .notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    usedAt: ts("used_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("approvals_token_hash").on(t.tokenHash),
+    index("approvals_action").on(t.actionId),
+  ],
+);
+
+export type TimerKind = "still_looking";
+
+/**
+ * Something to tell one customer at or after a time. Written only by the owner role in the
+ * housekeeping pass, and handed to the router once as a timer.fired event whose id is this
+ * row's id. See docs/timers.md.
+ */
+export const timers = pgTable(
+  "timers",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    kind: text("kind").$type<TimerKind>().notNull(),
+    dueAt: ts("due_at").notNull(),
+    /** Unique for the thing the timer is about, so that planning it twice writes one row. */
+    dedupeKey: text("dedupe_key").notNull(),
+    /**
+     * The instant the timer was made for, as the thing it is about stood then. If the row
+     * underneath has moved since, the timer says nothing.
+     */
+    subjectAt: ts("subject_at"),
+    /** Facts code fixed when it wrote the timer. */
+    data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
+    /** Set when the event has been handed to the router. */
+    raisedAt: ts("raised_at"),
+    /** How it ended: "sent", or why nothing was sent. Written by the run that handled it. */
+    outcome: text("outcome"),
+    handledAt: ts("handled_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("timers_dedupe_key").on(t.dedupeKey),
+    index("timers_due").on(t.raisedAt, t.dueAt),
+    index("timers_customer_raised").on(t.customerId, t.raisedAt),
+  ],
+);
+
+/**
+ * A sign-up on the website: the name the buyer gave and a hash of the short code their first text
+ * carries. No customer exists yet, so there is no customer id here. Never read or written
+ * by a run. Kept for a day.
+ */
+export const signups = pgTable(
+  "signups",
+  {
+    id: id(),
+    /** A hash of the code. The code itself is shown once, on the page, and never stored. */
+    codeHash: text("code_hash").notNull(),
+    /** Cleaned and cut to length when it was taken. */
+    name: text("name").notNull(),
+    /** A hash of the network address that signed up, for the limit. Null when it is not known. */
+    addressHash: text("address_hash"),
+    expiresAt: ts("expires_at").notNull(),
+    usedAt: ts("used_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("signups_code_hash").on(t.codeHash),
+    index("signups_created").on(t.createdAt),
+  ],
+);
+
+/** One texted sign-in link. Only a hash of its token is kept. Never read or written by a run. */
+export const signinLinks = pgTable(
+  "signin_links",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    tokenHash: text("token_hash").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    usedAt: ts("used_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("signin_links_token_hash").on(t.tokenHash),
+    index("signin_links_customer_created").on(t.customerId, t.createdAt),
+  ],
+);
+
+/** One signed-in browser. Only a hash of the cookie's value is kept. Never read or written by a run. */
+export const webSessions = pgTable(
+  "web_sessions",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    secretHash: text("secret_hash").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    lastUsedAt: ts("last_used_at").notNull(),
+    endedAt: ts("ended_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("web_sessions_secret_hash").on(t.secretHash),
+    index("web_sessions_customer").on(t.customerId),
+  ],
+);
+
+export type TurnedAwayStatus = "sending" | "sent" | "failed" | "unknown";
+
+/**
+ * A number that texted without having signed up. It is nobody's: no customer exists, and
+ * none of its words are kept. What is kept is the number, when it was last answered and a
+ * count, so that it is answered at most once a day. Never read or written by a run.
+ * Swept thirty days after the last answer.
+ */
+export const turnedAway = pgTable(
+  "turned_away",
+  {
+    phone: text("phone").primaryKey(),
+    /** When the fixed answer was last written down to be sent. */
+    lastAnsweredAt: ts("last_answered_at").notNull(),
+    /** The key of that answer, recorded before it was sent. */
+    answerKey: text("answer_key").notNull(),
+    /** What became of that answer. "sending" that never changes is an unknown outcome. */
+    answerStatus: text("answer_status").$type<TurnedAwayStatus>().notNull(),
+    /** How many texts have come from this number without a sign-up. */
+    texts: integer("texts").notNull().default(1),
+    lastTextAt: ts("last_text_at").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("turned_away_last_answered").on(t.lastAnsweredAt)],
+);
+
+/**
+ * A product a search found for the buyer, as cleaned by the product desk. Stored before anything
+ * is shown: a text can show the buyer a product only by naming its row here, and the picture
+ * that goes with it is the address stored on that row (docs/pictures.md).
+ */
+export const products = pgTable(
+  "products",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    /** Which provider found it, such as "fake". */
+    provider: text("provider").notNull(),
+    /** The provider's own id for the product. */
+    providerRef: text("provider_ref").notNull(),
+    name: text("name").notNull(),
+    shop: text("shop").notNull(),
+    priceCents: integer("price_cents").notNull(),
+    /** Sizes or shades, each a short cleaned label. */
+    options: jsonb("options").$type<string[]>().notNull().default([]),
+    /** The product's page: https, on a host the provider's adapter names. Null when it had none that passed. */
+    pageUrl: text("page_url"),
+    /** The product's picture, under the same rule. Null when it had none that passed. */
+    pictureUrl: text("picture_url"),
+    expiresAt: ts("expires_at").notNull(),
+    /** Set by code, once, when a text that shows it is recorded as sent. */
+    shownAt: ts("shown_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("products_customer_created").on(t.customerId, t.createdAt)],
+);
+
+export type SearchStatus = "pending" | "active" | "paused" | "ended" | "replaced";
+
+/**
+ * A buyer's saved search for cars (docs/searches.md). Fields, not text: code builds the
+ * provider's query from these columns and nothing else. A run may write one as "pending"
+ * with its read-back, and may change only its status, when it ended and the read-back's
+ * action. Everything a check writes is written by the owner role.
+ */
+export const searches = pgTable(
+  "searches",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    status: text("status").$type<SearchStatus>().notNull().default("pending"),
+    makes: jsonb("makes").$type<string[]>().notNull().default([]),
+    models: jsonb("models").$type<string[]>().notNull().default([]),
+    trims: jsonb("trims").$type<string[]>().notNull().default([]),
+    /** "new", "used", "certified". */
+    inventory: jsonb("inventory").$type<string[]>().notNull().default([]),
+    bodyTypes: jsonb("body_types").$type<string[]>().notNull().default([]),
+    drivetrains: jsonb("drivetrains").$type<string[]>().notNull().default([]),
+    fuelTypes: jsonb("fuel_types").$type<string[]>().notNull().default([]),
+    transmissions: jsonb("transmissions").$type<string[]>().notNull().default([]),
+    colors: jsonb("colors").$type<string[]>().notNull().default([]),
+    excludeColors: jsonb("exclude_colors").$type<string[]>().notNull().default([]),
+    features: jsonb("features").$type<string[]>().notNull().default([]),
+    excludePreviousUse: jsonb("exclude_previous_use").$type<string[]>().notNull().default([]),
+    yearMin: integer("year_min"),
+    yearMax: integer("year_max"),
+    /** Whole dollars. */
+    priceMax: integer("price_max"),
+    milesMax: integer("miles_max"),
+    postalCode: text("postal_code").notNull(),
+    radiusMiles: integer("radius_miles").notNull().default(50),
+    /** The buyer's free-text wishes, cleaned. Only the alert run reads them. */
+    wishes: text("wishes").notNull().default(""),
+    /** The search a change replaced. A change is a new row, so what the buyer was told about the old one stays true. */
+    replaces: uuid("replaces").references((): AnyPgColumn => searches.id),
+    /** The text that read the search back to the buyer. The step that records it as sent makes the search active. */
+    readBackActionId: uuid("read_back_action_id").references(() => actions.id),
+    nextCheckAt: ts("next_check_at"),
+    lastCheckedAt: ts("last_checked_at"),
+    /** Moved on by the claim of each check, so two passes cannot run the same one. */
+    checkCount: integer("check_count").notNull().default(0),
+    /** Checks in a row that the provider failed. */
+    failedChecks: integer("failed_checks").notNull().default(0),
+    /** When code asked the buyer whether they are still looking. */
+    idleAskedAt: ts("idle_asked_at"),
+    createdAt: createdAt(),
+    endedAt: ts("ended_at"),
+  },
+  (t) => [
+    index("searches_customer_status").on(t.customerId, t.status),
+    index("searches_due").on(t.status, t.nextCheckAt),
+  ],
+);
+
+export type ListingStatus = "considered" | "shown" | "passed" | "gone";
+
+/**
+ * One car in one buyer's search, as cleaned by the listing desk (docs/listings.md). Only cars
+ * shown to a buyer, or considered for one, are kept, and each row has an end. A text names
+ * cars by these rows' ids, and code builds every fact on a card from the row.
+ */
+export const listings = pgTable(
+  "listings",
+  {
+    id: id(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    searchId: uuid("search_id")
+      .notNull()
+      .references(() => searches.id),
+    /** Which provider found it, such as "visor". */
+    provider: text("provider").notNull(),
+    /** The provider's own id for the listing. */
+    providerRef: text("provider_ref").notNull(),
+    vin: text("vin").notNull(),
+    year: integer("year").notNull(),
+    make: text("make").notNull(),
+    model: text("model").notNull(),
+    trim: text("trim"),
+    bodyType: text("body_type"),
+    drivetrain: text("drivetrain"),
+    fuelType: text("fuel_type"),
+    exteriorColor: text("exterior_color"),
+    baseExteriorColor: text("base_exterior_color"),
+    miles: integer("miles"),
+    /** Whole dollars. */
+    price: integer("price"),
+    priceWithFees: integer("price_with_fees"),
+    daysOnMarket: integer("days_on_market"),
+    listedAt: ts("listed_at"),
+    inventoryType: text("inventory_type"),
+    titleStatus: text("title_status"),
+    previousUse: text("previous_use"),
+    inventoryStatus: text("inventory_status"),
+    /** The listing's page: https, checked by the desk. Null when it had none that passed. */
+    pageUrl: text("page_url"),
+    /** The photo rule 10 of docs/listings.md chose, or null. */
+    photoUrl: text("photo_url"),
+    photoCount: integer("photo_count").notNull().default(0),
+    dealerRef: text("dealer_ref"),
+    dealerName: text("dealer_name"),
+    dealerCity: text("dealer_city"),
+    dealerState: text("dealer_state"),
+    distanceMiles: doublePrecision("distance_miles"),
+    status: text("status").$type<ListingStatus>().notNull().default("considered"),
+    firstSeenAt: ts("first_seen_at").notNull().defaultNow(),
+    lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+    /** Set by code when the text that shows it is recorded as sent. */
+    shownAt: ts("shown_at"),
+    /** The number it had in the list the buyer was shown. */
+    shownSeq: integer("shown_seq"),
+    /** Its price, in whole dollars, when it was shown: what a price drop is measured from. */
+    shownPrice: integer("shown_price"),
+    /** The provider's median price for similar cars, in whole dollars, and how many it was taken over. */
+    similarMedian: integer("similar_median"),
+    similarCount: integer("similar_count"),
+    expiresAt: ts("expires_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("listings_search_vin").on(t.searchId, t.vin),
+    index("listings_customer_status").on(t.customerId, t.status),
+    index("listings_expires").on(t.expiresAt),
+  ],
+);
+
+/**
+ * What each call to a listings provider cost, as the provider reported it, so that code can
+ * cap the day's spending. No grant for the run role: only owner-role code writes and reads it.
+ * customer_id is null for a call no buyer caused.
+ */
+export const listingCalls = pgTable(
+  "listing_calls",
+  {
+    id: id(),
+    customerId: uuid("customer_id").references(() => customers.id),
+    searchId: uuid("search_id").references(() => searches.id),
+    /** "search" or "price_stats". */
+    kind: text("kind").notNull(),
+    /** The provider's own word for how the call was charged. */
+    usageClass: text("usage_class"),
+    costMicros: integer("cost_micros").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("listing_calls_created").on(t.createdAt)],
+);
+
+/**
+ * The payment provider's ids for one buyer (docs/billing.md). Card details never touch
+ * Ambaron: these are references only. No grant for the run role.
+ */
+export const billingAccounts = pgTable("billing_accounts", {
+  customerId: uuid("customer_id")
+    .primaryKey()
+    .references(() => customers.id),
+  /** Such as "stripe". */
+  provider: text("provider").notNull(),
+  providerCustomerId: text("provider_customer_id"),
+  providerSubscriptionId: text("provider_subscription_id"),
+  /** The provider's word for the subscription's state, as its delivery gave it. */
+  status: text("status").notNull(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});

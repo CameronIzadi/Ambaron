@@ -1,0 +1,67 @@
+// The seam to the outside world. Each texting provider (Linq or Sendblue) gets one adapter
+// behind this interface. Linq has one, in linq.ts, which met the live service once, in
+// part, on 2026-11-15.
+
+/**
+ * One picture on an outgoing text. Code builds every one of these from a stored row at
+ * send time: the model never supplies an address. `url` is a public picture, such as a
+ * product's: the provider fetches it.
+ */
+export type OutboundMedia = { url: string };
+
+/**
+ * One part of a text made of ordered parts: words, or a picture by its public address. A car
+ * card is a photo followed by its words, and an alert can hold several (docs/listings.md,
+ * "The card").
+ */
+export type OutboundPart = { type: "text"; value: string } | { type: "media"; url: string };
+
+export interface OutboundMessage {
+  to: string;
+  channel: "imessage" | "sms";
+  /**
+   * The words of the text. When `parts` is given, the adapter sends those and not this:
+   * it is then what the text says for the record, and is not sent.
+   */
+  body: string;
+  /** Pictures sent after `body`, in order. Not read when `parts` is given. */
+  media?: OutboundMedia[];
+  /**
+   * The whole text as parts, sent exactly in this order. Left out, the text is `body`
+   * followed by every picture in `media`.
+   */
+  parts?: OutboundPart[];
+}
+
+export interface SendResult {
+  providerRef: string;
+}
+
+export interface MessagingAdapter {
+  readonly name: string;
+  /**
+   * True only if the provider recognises a repeated idempotency key and sends once.
+   * When false, a send whose outcome is unknown is never tried again.
+   */
+  readonly idempotent: boolean;
+  send(message: OutboundMessage, idempotencyKey: string): Promise<SendResult>;
+  /**
+   * Shares the line's contact card (its name and picture) into one chat, named by the
+   * provider's own id for it. The card itself is set up for the line outside this code.
+   * One request and never a second: the provider documents no key for a repeat. A
+   * DefiniteFailure means the provider clearly refused. Any other error means "unknown".
+   */
+  shareContactCard(chatId: string): Promise<void>;
+}
+
+export interface Adapters {
+  messaging: MessagingAdapter;
+}
+
+/**
+ * Thrown by an adapter when the provider clearly refused and nothing went out.
+ * Any other error means the outcome is unknown.
+ */
+export class DefiniteFailure extends Error {
+  override readonly name = "DefiniteFailure";
+}

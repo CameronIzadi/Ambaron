@@ -1,0 +1,326 @@
+import type { Handler, Hono } from "hono";
+import { Account } from "./account/service.js";
+import { Outbox } from "./actions/outbox.js";
+import type { MessageGate } from "./agent/gates.js";
+import type { ModelClient } from "./agent/model.js";
+import { DemoModel } from "./agent/models/demo.js";
+import { OpenAIModel } from "./agent/models/openai.js";
+import { Runner } from "./agent/runner.js";
+import { optOutGate } from "./alerts/opt-out.js";
+import { StandInAlerts } from "./alerts/stand-in.js";
+import type { AlertRunner } from "./alerts/types.js";
+import { Approvals } from "./approvals/service.js";
+import { allowanceGate } from "./billing/allowance.js";
+import { StandInBilling } from "./billing/stand-in.js";
+import type { BillingEvents } from "./billing/types.js";
+import { FakeMessaging } from "./channels/fake.js";
+import { LinqMessaging } from "./channels/linq.js";
+import type { Adapters } from "./channels/types.js";
+import { type Config, SettingsError } from "./config.js";
+import { type Clock, systemClock } from "./core/clock.js";
+import { createDatabase, type Database, type Db } from "./db/client.js";
+import { Router } from "./events/router.js";
+import { createHttpApp } from "./http/app.js";
+import { ProductDesk } from "./products/desk.js";
+import { FakeCatalogue } from "./products/fake.js";
+import type { ProductProvider } from "./products/types.js";
+import { Vault } from "./secrets/vault.js";
+import { TimerHandlers } from "./timers/handlers.js";
+import { timerSettingsFrom } from "./timers/settings.js";
+import { TimerSweep } from "./timers/sweep.js";
+import { createWorkflows } from "./workflows/inngest.js";
+import { type EventQueue, InlineQueue } from "./workflows/queue.js";
+
+/** Parts a test or a script may swap in. Anything left out gets its default. */
+export interface Overrides {
+  database?: Database;
+  model?: ModelClient;
+  adapters?: Adapters;
+  /** The product catalogues that are wired in, in place of the one stand-in. */
+  productProviders?: readonly ProductProvider[];
+  clock?: Clock;
+  vault?: Vault;
+  /** "manual" holds events until the test calls queue.drain(). */
+  inlineQueueMode?: "immediate" | "manual";
+  /**
+   * False leaves out the fixed line a run sends when the buyer's text got no answer. Only for
+   * tests whose scripted model says nothing on purpose. Nothing else may pass it.
+   */
+  nothingSaidLine?: boolean;
+  /** What the Linq adapter and the OpenAI client send their requests with. Tests pass their own, so nothing reaches the network. */
+  fetch?: typeof fetch;
+  /**
+   * The gates a buyer's text passes before any model is asked, in place of the ones wired
+   * here. Only for tests of the runner's seam. Nothing else may pass it.
+   */
+  gates?: readonly MessageGate[];
+}
+
+export interface Ambaron {
+  config: Config;
+  db: Db;
+  http: Hono;
+  router: Router;
+  runner: Runner;
+  outbox: Outbox;
+  approvals: Approvals;
+  /** Sign-ups, sign-in links and sessions for the website. Never reachable from a run. */
+  account: Account;
+  vault: Vault;
+  /** What a search.found event does. A stand-in until the alerts slice is built. */
+  alerts: AlertRunner;
+  /** What a billing.changed event does. A stand-in until the billing slice is built. */
+  billing: BillingEvents;
+  /** The stand-in product catalogue, when no real one is wired in. Never in production. */
+  fakeCatalogue: FakeCatalogue | undefined;
+  /** The in-process queue, when one is in use. */
+  inlineQueue: InlineQueue | undefined;
+  /** The stand-in providers, when no real ones are connected. */
+  fakes: { messaging: FakeMessaging } | undefined;
+  /**
+   * Recovers what a crash left half done: actions stuck mid-send, actions approved but
+   * never sent, and events that never finished. Safe to run at any time, and often.
+   * It runs the timer pass first: the timers that are owed are written and the due ones
+   * are handed to the router.
+   */
+  housekeeping(): Promise<{
+    timers: { planned: number; raised: number };
+    stuck: number;
+    released: number;
+    requeued: number;
+  }>;
+  /** The timer pass of housekeeping, by itself. For tests. */
+  timerSweep: TimerSweep;
+  migrate(): Promise<void>;
+  close(): Promise<void>;
+}
+
+/** Puts the pieces together. This is the only place that knows about all of them. */
+export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaron {
+  const clock = overrides.clock ?? systemClock;
+  const database =
+    overrides.database ??
+    createDatabase({ url: config.DATABASE_URL, pgliteDataDir: config.PGLITE_DATA_DIR });
+  const db = database.db;
+
+  const vault =
+    overrides.vault ??
+    (config.AMBARON_VAULT_KEY ? Vault.fromBase64(config.AMBARON_VAULT_KEY) : Vault.ephemeral());
+
+  // loadConfig lets the three Linq settings through only together.
+  const linq =
+    !overrides.adapters &&
+    config.LINQ_API_KEY &&
+    config.LINQ_WEBHOOK_SECRET &&
+    config.LINQ_FROM_NUMBER
+      ? {
+          apiKey: config.LINQ_API_KEY,
+          webhookSecret: config.LINQ_WEBHOOK_SECRET,
+          fromNumber: config.LINQ_FROM_NUMBER,
+        }
+      : undefined;
+
+  // The texting stand-in reports success and sends nothing, so production must never
+  // fall back to it.
+  if (!overrides.adapters && !linq && config.AMBARON_ENV === "production") {
+    throw new SettingsError("production needs a real texting provider, and none is connected");
+  }
+  // With Linq connected the texting stand-in is still made, so that `fakes` keeps one
+  // shape. Nothing sends through it then.
+  const fakes = overrides.adapters ? undefined : { messaging: new FakeMessaging() };
+  const adapters: Adapters =
+    overrides.adapters ??
+    (linq
+      ? {
+          messaging: new LinqMessaging({
+            apiKey: linq.apiKey,
+            fromNumber: linq.fromNumber,
+            baseUrl: config.LINQ_BASE_URL,
+            ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+          }),
+        }
+      : (fakes as Adapters));
+
+  const model: ModelClient =
+    overrides.model ??
+    (config.OPENAI_API_KEY
+      ? new OpenAIModel({
+          apiKey: config.OPENAI_API_KEY,
+          baseUrl: config.OPENAI_BASE_URL,
+          maxOutputTokens: config.MODEL_MAX_OUTPUT_TOKENS,
+          ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+        })
+      : new DemoModel());
+
+  // No product catalogue is connected. Outside production a stand-in answers with made-up
+  // products, so the flow can be seen working. Production gets no stand-in: with nothing
+  // wired in, a search says that product search is not connected.
+  const fakeCatalogue =
+    overrides.productProviders || config.AMBARON_ENV === "production"
+      ? undefined
+      : new FakeCatalogue();
+  const products = new ProductDesk({
+    providers: overrides.productProviders ?? (fakeCatalogue ? [fakeCatalogue] : []),
+  });
+
+  const outbox = new Outbox({
+    db,
+    adapters,
+    vault,
+    clock,
+    contactCard: config.CONTACT_CARD === "on",
+  });
+  const approvals = new Approvals({
+    db,
+    clock,
+    vault,
+    baseUrl: config.PUBLIC_BASE_URL,
+    ttlMinutes: config.APPROVAL_TTL_MINUTES,
+  });
+  const account = new Account({ db, clock, vault, outbox, baseUrl: config.PUBLIC_BASE_URL });
+  const timerSettings = timerSettingsFrom(config);
+  // Stand-ins until the alerts and billing slices build theirs: each notes the event it was
+  // handed and does nothing.
+  const alerts: AlertRunner = new StandInAlerts();
+  const billing: BillingEvents = new StandInBilling();
+  // In this order: a buyer must always be able to stop, so the opt-out words are read before
+  // the allowance can hold a text back (docs/billing.md, rule 4).
+  const gateDeps = { outbox, clock, config };
+  const gates: readonly MessageGate[] = overrides.gates ?? [
+    optOutGate(gateDeps),
+    allowanceGate(gateDeps),
+  ];
+  const runner = new Runner({
+    db,
+    model,
+    models: {
+      talk: config.MODEL_TALK,
+      act: config.MODEL_ACT,
+      outside: config.MODEL_OUTSIDE,
+      alerts: config.MODEL_ALERTS,
+    },
+    efforts: {
+      talk: config.MODEL_TALK_EFFORT,
+      act: config.MODEL_ACT_EFFORT,
+      outside: config.MODEL_OUTSIDE_EFFORT,
+      alerts: config.MODEL_ALERTS_EFFORT,
+    },
+    outbox,
+    approvals,
+    payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
+    products,
+    timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
+    alerts,
+    billing,
+    gates,
+    clock,
+    ...(overrides.nothingSaidLine === false ? { nothingSaidLine: false } : {}),
+  });
+
+  // The router is built after the queue, and housekeeping needs the router, hence the late binding.
+  let router: Router | undefined;
+  const timerSweep = new TimerSweep({
+    db,
+    clock,
+    settings: timerSettings,
+    ingest: (event) => {
+      if (!router) {
+        throw new Error("the router is not built yet");
+      }
+      return router.ingest(event);
+    },
+  });
+  const housekeeping = async () => {
+    const done = {
+      // First, so that a text a timer wrote down in this pass is seen by the sweeps below.
+      timers: await timerSweep.run(),
+      stuck: await outbox.sweepStuck(),
+      released: await outbox.sweepApproved(),
+      requeued: router ? await router.requeueStale() : 0,
+    };
+    // Old sign-ups, links and ended sessions are removed. Nothing waits on this.
+    await account.sweep();
+    // So is what was kept about numbers that were turned away a month ago.
+    await router?.sweepTurnedAway();
+    return done;
+  };
+
+  let queue: EventQueue;
+  let inlineQueue: InlineQueue | undefined;
+  let inngestHandler: Handler | undefined;
+
+  if (config.QUEUE === "inngest") {
+    const workflows = createWorkflows(
+      {
+        processWaiting: (customerId) => runner.processWaiting(customerId),
+        housekeeping,
+      },
+      {
+        // Only production talks to Inngest's cloud, and there every request is signed.
+        isDev: config.AMBARON_ENV !== "production",
+        eventKey: config.INNGEST_EVENT_KEY,
+        signingKey: config.INNGEST_SIGNING_KEY,
+      },
+    );
+    queue = workflows.queue;
+    inngestHandler = workflows.handler;
+  } else {
+    inlineQueue = new InlineQueue(overrides.inlineQueueMode ?? "immediate");
+    inlineQueue.setHandler((job) => runner.processWaiting(job.customerId));
+    queue = inlineQueue;
+  }
+
+  router = new Router({
+    db,
+    queue,
+    clock,
+    messaging: adapters.messaging,
+    signUpRequired: config.SIGNUP_REQUIRED === "on",
+  });
+
+  const http = createHttpApp({
+    router,
+    approvals,
+    // With a real texting provider there is no way to pose as a customer: a posed first
+    // text would make Ambaron send a real text to a stranger's number.
+    dev:
+      config.AMBARON_ENV !== "production" && fakes
+        ? { messaging: linq ? undefined : fakes.messaging }
+        : undefined,
+    // Reading every customer's conversations is for the developer's own machine. The
+    // server listens on localhost in development and nowhere else is this registered.
+    devViewer: config.AMBARON_ENV === "development" ? { db } : undefined,
+    linq: linq ? { webhookSecret: linq.webhookSecret, ourNumber: linq.fromNumber } : undefined,
+    account: {
+      account,
+      baseUrl: config.PUBLIC_BASE_URL,
+      // The number the buyer texts is shown only when a real line is connected.
+      lineNumber: linq?.fromNumber,
+      clientAddressHeader: config.CLIENT_ADDRESS_HEADER,
+    },
+    onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
+    now: () => clock.now(),
+    inngestHandler,
+  });
+
+  return {
+    config,
+    db,
+    http,
+    router,
+    runner,
+    outbox,
+    approvals,
+    account,
+    vault,
+    alerts,
+    billing,
+    fakeCatalogue,
+    inlineQueue,
+    fakes,
+    housekeeping,
+    timerSweep,
+    migrate: () => database.migrate(),
+    close: () => database.close(),
+  };
+}

@@ -1,0 +1,153 @@
+import type { Trust } from "../db/schema.js";
+
+/**
+ * The model proposes and this file decides. Every rule here is plain code with a test.
+ */
+
+declare const granted: unique symbol;
+
+/**
+ * Proof that policy allowed an action. Only this file makes one, and the action record
+ * will not store an action as "approved" without it. It guards against a code path that
+ * forgets to ask policy. It is a type-level guard, not a defence against hostile code.
+ */
+export interface Grant {
+  readonly [granted]: true;
+  readonly reason: string;
+}
+
+function grant(reason: string): Grant {
+  return { reason } as Grant;
+}
+
+export type Decision =
+  | { decision: "allow"; reason: string; grant: Grant }
+  | { decision: "needs_approval"; reason: string }
+  | { decision: "deny"; reason: string };
+
+/**
+ * What a run may do depends on whose words started it.
+ *  - customer: the buyer's own text. The run may act for the buyer.
+ *  - third_party: a report from outside: someone else's words. The run may tell the buyer and
+ *    take notes. It may not pay or act in any other way, whatever that content says.
+ *  - system: a timer. Same limits as third_party.
+ *  - alert: a check of car listings. The run may send the buyer one alert or nothing, and is
+ *    offered only the tools that list "alert" in their trust (docs/alerts.md).
+ */
+export function mayStartOutsideActions(trust: Trust): boolean {
+  return trust === "customer";
+}
+
+/** A text to the customer themselves is always allowed. Tools cap how many a run may send. */
+export function allowMessageToCustomer(reason = "a message to the customer themselves"): Grant {
+  return grant(reason);
+}
+
+/**
+ * The grant for sharing the line's contact card into the buyer's chat, after their text has been
+ * answered. Only a run started by the buyer's own message may do it: a run started by a report
+ * from outside or a timer gets no grant, so it can share nothing.
+ */
+export function allowContactCard(trust: Trust): Grant | undefined {
+  return trust === "customer"
+    ? grant(
+        "the line's contact card, shared once into the buyer's own chat after their text was answered",
+      )
+    : undefined;
+}
+
+/**
+ * The text with a sign-in link, asked for on the website by someone who typed the buyer's number.
+ * It goes only to the buyer's own number, and the website's code limits how many go out.
+ */
+export function allowSignInLink(): Grant {
+  return grant("a sign-in link the buyer asked for on the website, sent to their own number");
+}
+
+/**
+ * What already happened with the same kind of action to the same payee.
+ *  - in_flight: one is approved or being sent right now.
+ *  - unknown_this_event: one could not be confirmed while handling this same event.
+ *  - unknown_recently: one could not be confirmed a short while ago, in an earlier event.
+ */
+export type Earlier = "none" | "in_flight" | "unknown_this_event" | "unknown_recently";
+
+/**
+ * A payee as it is compared, kept apart from the cleaning that makes a name fit to show.
+ * Compatibility forms folded together, lower case, and anything that is not a letter or a
+ * digit treated as a space, so "Northside Auto." and "northside  auto" are one payee while
+ * "A.B.C. Auto" and "X.Y.Z. Auto" stay two.
+ */
+export function payeeKey(text: string): string {
+  return text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/**
+ * Did the buyer name this payee themselves? Code looks for it, as whole words, in the stored
+ * text of their own recent messages. The model's word for it is not enough: a model that has
+ * read a hostile report could otherwise invent their request. This shows the buyer wrote the
+ * name. It cannot show who that name belongs to.
+ */
+export function namedByBuyer(input: {
+  trust: Trust;
+  buyerWords: string[];
+  payee: string;
+}): boolean {
+  if (!mayStartOutsideActions(input.trust)) {
+    return false;
+  }
+  const name = payeeKey(input.payee);
+  return (
+    name.length >= 3 &&
+    input.buyerWords.some((words) => ` ${payeeKey(words)} `.includes(` ${name} `))
+  );
+}
+
+/** What policy can say about a payment: it never allows one outright. */
+export type PaymentDecision = Exclude<Decision, { decision: "allow" }>;
+
+/**
+ * A payment for the buyer. Only a run the buyer's own message started may propose one, only to
+ * a payee the buyer named in their own words, and it always waits for their tap on an approval
+ * page: there is no standing permission.
+ */
+export function decidePayment(input: {
+  trust: Trust;
+  namedByBuyer: boolean;
+  earlierPayment: Earlier;
+}): PaymentDecision {
+  if (!mayStartOutsideActions(input.trust)) {
+    return { decision: "deny", reason: "only the buyer's own message can start a payment" };
+  }
+  if (!input.namedByBuyer) {
+    return {
+      decision: "deny",
+      reason: "the buyer has not named this payee in their own messages. Ask them who to pay",
+    };
+  }
+  if (input.earlierPayment === "in_flight") {
+    return { decision: "deny", reason: "a payment to this payee is already being sent" };
+  }
+  if (input.earlierPayment === "unknown_this_event") {
+    return {
+      decision: "deny",
+      reason:
+        "an earlier payment to this payee could not be confirmed. It is not tried again. The buyer has been told",
+    };
+  }
+  if (input.earlierPayment === "unknown_recently") {
+    return {
+      decision: "needs_approval",
+      reason:
+        "an earlier payment to this payee could not be confirmed, so paying again needs the buyer's approval",
+    };
+  }
+  return {
+    decision: "needs_approval",
+    reason: "anything that costs money needs the buyer's approval",
+  };
+}

@@ -20,6 +20,26 @@ The project is in the private GitHub repository `CameronIzadi/Ambaron` (created 
 - Commit and push only when Cameron asks.
 - Commits and pushes go out as Cameron, and only as Cameron (his rule, 2026-11-27: "whenever you commit you use my account to commit and push and no Co-Authored-By"). The author and committer are his own git identity (`CameronIzadi`, from his global git config) and pushes use his GitHub CLI sign-in. Never set another author or committer, and never add a `Co-Authored-By: Claude ...` line to a commit message. This overrides the attribution line a session adds by default.
 
+## The agent (`app/`)
+
+The agent behind the website is being built in `app/` (started 2026-11-27). It is a fork of Tirwen's always-on texting runtime (`C:\Users\Cameron\Agent_Projects\Tirwen\tirwen-app`, main at `8ba9b55`: TypeScript on Node, Hono, Drizzle, Postgres or PGlite, Linq for texting, the OpenAI Responses API), with its booking domain cut out. The approved plan is `C:\Users\Cameron\.claude\plans\cuddly-snuggling-jellyfish-of-881d0104-e304-46b1-af41-2d71b9439cbf.md`. `app/AGENTS.md` holds the rules the runtime must keep, each with tests; `npm run check` in `app/` (typecheck, lint, tests) must pass before a piece is called done.
+
+Cameron's decisions of 2026-11-27, which the code and any copy about the agent follow:
+
+- **First build is the watch.** A buyer texts the car they want; the agent saves a search, texts matches as photo cards, checks for new cars on a schedule, and sells Plus. Dealer quotes, negotiation and the purchase fee are the next build.
+- **Listings come from Visor** (visor.vin's public API, `https://api.visor.vin/v1`). Its licence bars keeping a market archive, training on its data and bulk-storing photos, so only cars shown to or considered for a buyer are stored, with an expiry.
+- **Plans.** Free: one listing check a day, 30 texts a month with a soft limit (alerts never stop, a fixed message offers Plus). Plus: $20 a month, two checks a day, about 150 texts. The purchase fee is $199 a car, not the write-up's $399.
+- **Models.** GPT-6.1 Terra talks to buyers and writes alerts. GPT-6.2 Sol takes whole hard jobs (dealer threads, negotiation, contracts) and is not swapped in turn by turn, because a switch mid-conversation re-reads the context at full price. No Luna. Model tests stay under $10 of API spend.
+- **Alerts.** Code runs the check on schedule, enforces the caps and quiet hours, and fills each car's facts and photo from the stored listing. Terra decides which cars are worth a text and writes the message; "send nothing" is an allowed answer. Not a fixed template fired on every match.
+- **No company-side human review** of the agent's work. Cameron: "We are an AI agentic first company."
+- **Business numbers rest on evidence, not on the write-up's ratios.** Plan on 2 to 5% of users paying. The consolidated figures are in `finance/Ambaron-Costs-and-Margins.pdf`, built by `python finance/build_margins.py`; the `finance/` folder is git-ignored.
+
+Working rules for `app/`:
+
+- Nothing in `app/` is pushed, and `main` is committed only when Cameron asks. Parallel slices run in git worktrees and may commit on local working branches, as Cameron and with no co-author line.
+- Never open or print an `.env` file, in `app/` or in Tirwen. Cameron copies keys across by hand.
+- Tirwen's lessons hold: prepare the shared files before parallel work starts, give each slice its migration numbers up front, prefer a small fix with a test to a rewrite, reach for a maintained library before writing a parser, and say plainly what has not met a live service.
+
 ## Orchestration (Cameron's setup, 2026-11-23)
 
 Applies to every session in this project, including nested sessions that take a slice of the task.
