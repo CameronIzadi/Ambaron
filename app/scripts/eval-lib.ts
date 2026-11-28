@@ -883,8 +883,8 @@ async function runCheck(stage: Stage, change: Extract<Step, { check: unknown }>[
       notes.push(`there was no car ${ref} to take off sale`);
       continue;
     }
-    // Marked sold, not dropped from the stand-in: a shown car that is merely missing from one
-    // recheck is not reported gone until it has been unseen for 36 hours (docs/searches.md).
+    // Marked sold, not dropped from the stand-in: a shown car that is merely missing from a
+    // recheck is not reported gone until it has stayed missing for 36 hours (docs/searches.md).
     fake.sell(vin);
     notes.push(`${ref} (${car.year} ${car.make} ${car.model}) was taken off sale`);
   }

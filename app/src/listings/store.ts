@@ -102,9 +102,10 @@ export async function storeListings(
 
 /**
  * Brings the stored rows of one search up to date with what a provider just returned for
- * them: the facts, when they were last seen and when they end. Rows are matched by VIN; a
- * car this search does not hold is skipped. The status is left to the caller. Owner role
- * only: the run role may not change these columns.
+ * them: the facts, when they were last seen and when they end. A car the provider answered
+ * for is no longer missing, so its missing_since is cleared. Rows are matched by VIN; a car
+ * this search does not hold is skipped. The status is left to the caller. Owner role only:
+ * the run role may not change these columns.
  */
 export async function refreshListings(
   tx: Tx,
@@ -128,6 +129,7 @@ export async function refreshListings(
       .set({
         ...facts(listing),
         lastSeenAt: now,
+        missingSince: null,
         expiresAt: listingExpiry(now, stored.shownAt !== null),
       })
       .where(eq(listings.id, stored.id))

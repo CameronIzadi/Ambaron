@@ -688,7 +688,9 @@ describe("the limits on an alert", () => {
     answer.now = () => ({ toolCalls: [] });
     await checkNow(h, id);
     expect((await carsOf(h, id))[0]?.status).toBe("considered");
-    fakeListings(h).remove(car.vin);
+    // Sold: the recheck returns it as no longer for sale. (One merely missing from an answer
+    // only starts its clock: docs/searches.md, rule 8.)
+    fakeListings(h).sell(car.vin);
     h.clock.advanceMinutes(60);
     expect(await checkNow(h, id)).toMatchObject({ checked: 1, found: 0 });
     expect((await carsOf(h, id))[0]?.status).toBe("passed");
