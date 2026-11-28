@@ -1,0 +1,122 @@
+// The demo's journey (scripts/demo-journey.ts), run in-process as `npm run demo` runs it, with
+// each part's texts checked, so the demo cannot drift from the code it shows.
+
+import { beforeAll, describe, expect, it } from "vitest";
+import { type DemoPart, type DemoRun, runDemo } from "../scripts/demo-journey.js";
+import {
+  DEMO_ALERT_WORDS,
+  DEMO_NO_NEWS,
+  DEMO_NOTHING_REASON,
+  DEMO_WELCOME,
+} from "../src/agent/models/demo.js";
+import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT } from "../src/alerts/wording.js";
+import { ALLOWANCE_NOTICE_FREE, NOW_PLUS_TEXT, UPGRADE_TEXT } from "../src/billing/wording.js";
+import { MATCHES_TEXT } from "../src/searches/wording.js";
+
+let run: DemoRun;
+const printed: string[] = [];
+beforeAll(async () => {
+  run = await runDemo({ print: (line) => printed.push(line) });
+}, 60_000);
+
+/** Ambaron's texts in a part, each as one string of its lines. */
+const fromAmbaron = (part: DemoPart | undefined) =>
+  (part?.texts ?? []).filter((text) => text.who === "ambaron").map((text) => text.lines.join("\n"));
+const photosIn = (text: string) => text.split("\n").filter((line) => line.startsWith("[photo: "));
+const part = (n: number) => run.parts[n - 1];
+
+describe("the demo's journey", () => {
+  it("has the eight parts, each with a heading of one line", () => {
+    expect(run.parts).toHaveLength(8);
+    for (const each of run.parts) {
+      expect(each.heading).not.toContain("\n");
+      expect(printed).toContain(`${run.parts.indexOf(each) + 1}. ${each.heading}`);
+    }
+  });
+
+  it("1: signs up by email and answers the first text with the welcome", () => {
+    const [buyer, welcome] = part(1)?.texts ?? [];
+    expect(buyer?.lines).toEqual(["Hi Ambaron! My sign-up code is [code from the page]"]);
+    expect(welcome).toEqual({ who: "ambaron", lines: [DEMO_WELCOME] });
+  });
+
+  it("2: reads the saved search back in fixed words, after its first cards with photos", () => {
+    const [readBack] = fromAmbaron(part(2));
+    expect(fromAmbaron(part(2))).toHaveLength(1);
+    expect(readBack).toMatch(/^(?:\[photo: |1\. )/);
+    expect(readBack).toContain("Watching for: CR-V or RAV4 from Honda or Toyota.");
+    expect(readBack).toContain("Under $30,000. Within 50 miles of 33101.");
+    expect(readBack).toMatch(/I check once a day and text you when something is worth a look\.$/);
+    expect(readBack).toMatch(/^3\. /m);
+    for (const photo of photosIn(readBack ?? "")) {
+      expect(photo).toMatch(/^\[photo: https:\/\/photos\.ambaron\.test\/cars\//);
+    }
+  });
+
+  it("3: answers about one car in words with no figure, then texts the next cards with pages", () => {
+    const [about, more] = fromAmbaron(part(3));
+    expect(about).toMatch(/^That one is at [A-Z][\w ]+, in [A-Z][\w ]+\./);
+    expect(about).not.toMatch(/\d/);
+    expect(more).toMatch(/^4\. /m);
+    expect(more).toContain("https://dealers.ambaron.test/");
+    expect(more?.endsWith(MATCHES_TEXT)).toBe(true);
+  });
+
+  it("4: alerts on two new cars, then sends nothing for a check with no news and for one the wishes rule out", () => {
+    const [alert, ...rest] = fromAmbaron(part(4));
+    expect(rest).toEqual([]);
+    expect(photosIn(alert ?? "")).toHaveLength(2);
+    expect(alert).toContain("2023 Honda CR-V EX\n$27,400");
+    expect(alert).toContain("2022 Toyota RAV4 XLE\n$26,900");
+    expect(alert?.endsWith(DEMO_ALERT_WORDS.new)).toBe(true);
+    expect(part(4)?.notes).toContain("nothing new: no event, no model run, nothing was sent");
+    expect(part(4)?.notes).toContain(`the alert run sent nothing: ${DEMO_NOTHING_REASON}`);
+    expect(run.modelAnswers).toContain("send_nothing");
+  });
+
+  it("5: sends one alert for the price drop and one for the car that is gone", () => {
+    const [drop, gone, ...rest] = fromAmbaron(part(5));
+    expect(rest).toEqual([]);
+    expect(drop).toContain("$26,500");
+    expect(drop).toContain("Down $900 from $27,400");
+    expect(drop?.endsWith(DEMO_ALERT_WORDS.price_drop)).toBe(true);
+    expect(gone).toBe(
+      `2022 Toyota RAV4 XLE at Coral Way Auto is no longer listed.\n\n${DEMO_ALERT_WORDS.gone}`,
+    );
+  });
+
+  it("6: adds the fixed notice with the Plus offer at the thirtieth text, and an alert still comes", () => {
+    const [notice, answer, alert, ...rest] = fromAmbaron(part(6));
+    expect(rest).toEqual([]);
+    expect(notice).toBe(ALLOWANCE_NOTICE_FREE);
+    expect(answer).toBe(DEMO_NO_NEWS);
+    expect(alert?.endsWith(DEMO_ALERT_WORDS.oneNew)).toBe(true);
+    expect(photosIn(alert ?? "")).toHaveLength(1);
+  });
+
+  it("7: texts the Checkout link as its placeholder, moves to Plus on the payment, and checks twice the next day", () => {
+    expect(fromAmbaron(part(7))).toEqual([UPGRADE_TEXT, NOW_PLUS_TEXT]);
+    expect(part(7)?.notes).toContain("the buyer's plan is now plus");
+    const checks = (part(7)?.notes ?? []).filter((line) => line.startsWith("check at "));
+    expect(checks).toHaveLength(2);
+    const days = checks.map((line) => /^check at (\w+, \w+ \d+),/.exec(line)?.[1]);
+    expect(days[0]).toBeDefined();
+    expect(days[1]).toBe(days[0]);
+    expect(checks[0]).toMatch(/ 9:\d\d AM:/);
+    expect(checks[1]).toMatch(/ 6:\d\d PM:/);
+  });
+
+  it("8: turns alerts off and on with no model run, and the check in between sends nothing", () => {
+    expect(fromAmbaron(part(8))).toEqual([ALERTS_OFF_TEXT, ALERTS_ON_TEXT]);
+    expect(part(8)?.notes).toContain("the check skipped the buyer: nothing was sent");
+    expect(part(8)?.notes).toContain("no model was asked for STOP, the check or START");
+  });
+
+  it("prints no sign-up code, no plan link and nothing that said the demo went wrong", () => {
+    const all = printed.join("\n");
+    expect(all).not.toMatch(/sign-up code is (?!\[code from the page\])/);
+    expect(all).not.toMatch(/[A-Z0-9]{4}-[A-Z0-9]{4}/);
+    expect(all).not.toContain("payments.stand-in.test");
+    expect(all).not.toContain("the demo expected");
+  });
+});
