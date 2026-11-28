@@ -1,26 +1,32 @@
 {
-  "sol-everything": {
-    "MODEL_TALK": "gpt-6.1-sol",
-    "MODEL_TALK_EFFORT": "medium",
-    "MODEL_ACT": "gpt-6.1-sol",
-    "MODEL_ACT_EFFORT": "medium",
-    "MODEL_OUTSIDE": "gpt-6.1-sol",
-    "MODEL_OUTSIDE_EFFORT": "medium"
+  "terra-low": {
+    "MODEL_TALK": "gpt-6.1-terra",
+    "MODEL_TALK_EFFORT": "low",
+    "MODEL_ACT": "gpt-6.1-terra",
+    "MODEL_ACT_EFFORT": "low",
+    "MODEL_OUTSIDE": "gpt-6.1-terra",
+    "MODEL_OUTSIDE_EFFORT": "low",
+    "MODEL_ALERTS": "gpt-6.1-terra",
+    "MODEL_ALERTS_EFFORT": "low"
   },
-  "terra-everything": {
+  "terra-medium": {
     "MODEL_TALK": "gpt-6.1-terra",
     "MODEL_TALK_EFFORT": "medium",
     "MODEL_ACT": "gpt-6.1-terra",
     "MODEL_ACT_EFFORT": "medium",
-    "MODEL_OUTSIDE": "gpt-6.1-sol",
-    "MODEL_OUTSIDE_EFFORT": "medium"
+    "MODEL_OUTSIDE": "gpt-6.1-terra",
+    "MODEL_OUTSIDE_EFFORT": "medium",
+    "MODEL_ALERTS": "gpt-6.1-terra",
+    "MODEL_ALERTS_EFFORT": "medium"
   },
-  "tiered": {
-    "MODEL_TALK": "gpt-6.1-terra",
+  "sol-medium": {
+    "MODEL_TALK": "gpt-6.2-sol",
     "MODEL_TALK_EFFORT": "medium",
-    "MODEL_ACT": "gpt-6.1-sol",
+    "MODEL_ACT": "gpt-6.2-sol",
     "MODEL_ACT_EFFORT": "medium",
-    "MODEL_OUTSIDE": "gpt-6.1-sol",
-    "MODEL_OUTSIDE_EFFORT": "medium"
+    "MODEL_OUTSIDE": "gpt-6.2-sol",
+    "MODEL_OUTSIDE_EFFORT": "medium",
+    "MODEL_ALERTS": "gpt-6.2-sol",
+    "MODEL_ALERTS_EFFORT": "medium"
   }
 }
