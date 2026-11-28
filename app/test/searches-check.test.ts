@@ -1,4 +1,4 @@
-// The scheduled check of buyers' searches (docs/searches.md, rules 5 to 8 and 10, and "The
+// The scheduled check of buyers' searches (docs/searches.md, rules 5 to 9 and 11, and "The
 // check"): code alone, at fixed times on the buyer's clock, claimed before the provider is
 // asked, and reporting only what stored rows decide, each thing once. The check looks across
 // customers, so each test has a database of its own.

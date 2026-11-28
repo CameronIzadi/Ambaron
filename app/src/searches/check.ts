@@ -457,7 +457,7 @@ export class SearchCheck {
    * Rule 7: one update moves check_count on and sets the next time, so two passes cannot both
    * run the same check. If the process stops after this, the next check simply runs at its
    * time. A search past the buyer's plan's limit of active searches, oldest first, is moved on
-   * here and not checked (rule 10). So is a check whose news could not be sent now: in the
+   * here and not checked (rule 11). So is a check whose news could not be sent now: in the
    * buyer's quiet hours, once they have had the day's unasked texts, or once they turned
    * unasked texts off. It asks the provider nothing and leaves last_checked_at where it was,
    * so the next check that runs asks from there and nothing listed in between is missed.
