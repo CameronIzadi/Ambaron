@@ -496,6 +496,13 @@ describe("the way to the page that cancels Plus", () => {
   async function plusOnRecord(h: Harness, phone: string): Promise<void> {
     const { customerId } = await h.scopeFor(phone);
     const tail = randomUUID().replaceAll("-", "").slice(0, 16);
+    // Bound as before a checkout link, and Plus by the provider's present word.
+    const providerCustomerId = await h.ambaron.billing.providerCustomerFor(customerId);
+    fake(h).present.set(providerCustomerId, {
+      plan: "plus",
+      providerSubscriptionId: `sub_${tail}`,
+      status: "active",
+    });
     await h.ambaron.router.ingest({
       type: "billing.changed",
       source: "billing",
@@ -503,7 +510,7 @@ describe("the way to the page that cancels Plus", () => {
       customerId,
       plan: "plus",
       provider: "stand-in",
-      providerCustomerId: `cus_${tail}`,
+      providerCustomerId,
       providerSubscriptionId: `sub_${tail}`,
       status: "active",
     });

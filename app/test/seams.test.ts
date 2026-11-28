@@ -65,7 +65,11 @@ function searchFound(customerId: string, externalId = `check-${randomUUID()}`) {
   };
 }
 
-function billingChanged(customerId: string, externalId = `evt_${randomUUID()}`) {
+function billingChanged(
+  customerId: string,
+  externalId = `evt_${randomUUID()}`,
+  providerCustomerId = "cus_123",
+) {
   return {
     type: "billing.changed" as const,
     source: "billing" as const,
@@ -73,7 +77,7 @@ function billingChanged(customerId: string, externalId = `evt_${randomUUID()}`) 
     customerId,
     plan: "plus" as const,
     provider: "stand-in",
-    providerCustomerId: "cus_123",
+    providerCustomerId,
     providerSubscriptionId: null,
     status: "active",
   };
@@ -240,7 +244,14 @@ describe("a billing.changed event", () => {
     const { phone, customerId } = await buyer(h);
     const asked = h.model.requests.length;
     const texts = h.messaging.sent.length;
-    const event = billingChanged(customerId);
+    // Bound as before a checkout link, and Plus by the provider's present word.
+    const providerCustomerId = await h.ambaron.billing.providerCustomerFor(customerId);
+    h.ambaron.fakePayments?.present.set(providerCustomerId, {
+      plan: "plus",
+      providerSubscriptionId: null,
+      status: "active",
+    });
+    const event = billingChanged(customerId, undefined, providerCustomerId);
     const applied = vi.spyOn(h.ambaron.billing, "apply");
     const handled = vi.spyOn(h.ambaron.alerts, "handle");
 

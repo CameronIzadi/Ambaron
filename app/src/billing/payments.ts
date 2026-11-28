@@ -4,23 +4,29 @@
 //
 // The buyer pays on the provider's own page: card details never touch Ambaron.
 
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Plan } from "../db/schema.js";
 
 export interface PaymentsAdapter {
   /** Such as "stripe". Stored with the buyer's billing ids. */
   readonly name: string;
   /**
-   * A checkout page for Plus. `customerRef` is our own id for the buyer, carried as the
-   * provider's client reference so that the delivery that says it was paid names them.
-   * `providerCustomerId` is the provider customer the buyer is bound to, when there is one:
-   * the checkout is made for that customer, so a buyer who comes back to Plus keeps the one
-   * provider customer a buyer may have (docs/billing.md, rule 8).
+   * Makes the provider's customer for one buyer and returns its id. `customerRef` is our own
+   * id for the buyer. Two calls for one buyer close together make one customer, by the
+   * provider's idempotency where it has it. The billing service stores the id it is given as
+   * the buyer's binding, the only place a binding is ever written (docs/billing.md, rule 8).
+   */
+  ensureCustomer(input: { customerRef: string }): Promise<{ providerCustomerId: string }>;
+  /**
+   * A checkout page for Plus, always for the provider customer the buyer is bound to, so a
+   * payment lands on the one provider customer a buyer has. `customerRef` is our own id for
+   * the buyer, carried as the provider's client reference for a person reading the provider's
+   * dashboard: nothing of ours reads it back.
    */
   createCheckout(input: {
     customerRef: string;
     idempotencyKey: string;
-    providerCustomerId?: string | undefined;
+    providerCustomerId: string;
   }): Promise<{ url: string; sessionId: string }>;
   /** The provider's own page for cancelling or changing the card. */
   createPortal(input: { providerCustomerId: string }): Promise<{ url: string }>;
@@ -70,10 +76,12 @@ export class FakePayments implements PaymentsAdapter {
   readonly checkouts: {
     customerRef: string;
     idempotencyKey: string;
-    providerCustomerId?: string | undefined;
+    providerCustomerId: string;
     url: string;
     sessionId: string;
   }[] = [];
+  /** Every customer of the stand-in's asked for, oldest first, one entry for each ask. */
+  readonly customersAsked: { customerRef: string; providerCustomerId: string }[] = [];
   /** Every portal page made, oldest first. */
   readonly portals: { providerCustomerId: string; url: string }[] = [];
   /** Set by a test to make the next calls fail as a provider that is down would. */
@@ -91,10 +99,28 @@ export class FakePayments implements PaymentsAdapter {
     this.webhookSecret = options.webhookSecret ?? `whsec_${randomBytes(24).toString("hex")}`;
   }
 
+  /**
+   * The stand-in's customer for a buyer: a made-up id that is the same every time for the
+   * same buyer, as Stripe's idempotency makes a repeated ask give the same customer.
+   */
+  async ensureCustomer(input: { customerRef: string }): Promise<{ providerCustomerId: string }> {
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider is set to fail", { status: 503 });
+    }
+    const providerCustomerId = FakePayments.customerIdFor(input.customerRef);
+    this.customersAsked.push({ customerRef: input.customerRef, providerCustomerId });
+    return { providerCustomerId };
+  }
+
+  /** The made-up id the stand-in gives this buyer as its customer. */
+  static customerIdFor(customerRef: string): string {
+    return `cus_standin_${createHash("sha256").update(customerRef, "utf8").digest("hex").slice(0, 24)}`;
+  }
+
   async createCheckout(input: {
     customerRef: string;
     idempotencyKey: string;
-    providerCustomerId?: string | undefined;
+    providerCustomerId: string;
   }): Promise<{ url: string; sessionId: string }> {
     if (this.failing) {
       throw new PaymentsError("the stand-in payment provider is set to fail", { status: 503 });

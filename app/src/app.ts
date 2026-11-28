@@ -14,7 +14,7 @@ import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./bil
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing } from "./billing/service.js";
 import { StripePayments } from "./billing/stripe.js";
-import type { BillingClaim } from "./billing/types.js";
+import type { ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
 import { LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
@@ -413,7 +413,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         ? {
             webhookSecret,
             provider: payments.name,
-            buyerFor: (claim: BillingClaim) => billing.buyerFor(claim),
+            buyerFor: (change: ProviderChange) => billing.buyerFor(change),
           }
         : undefined;
     })(),

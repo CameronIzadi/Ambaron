@@ -11,13 +11,18 @@ import type { BillingChanged } from "../events/types.js";
 import type { Vault } from "../secrets/vault.js";
 import type { PlanSettings } from "./entitlements.js";
 import { type PaymentsAdapter, PaymentsError, type PresentState } from "./payments.js";
-import { applyPlanChange, buyerForClaim, providerCustomerOf } from "./store.js";
+import {
+  applyPlanChange,
+  bindProviderCustomer,
+  buyerForChange,
+  providerCustomerOf,
+} from "./store.js";
 import type {
   BillingBuyer,
-  BillingClaim,
   BillingEventInput,
   BillingEvents,
   PlanLinks,
+  ProviderChange,
 } from "./types.js";
 
 export interface BillingDeps {
@@ -73,21 +78,43 @@ export class Billing implements BillingEvents, PlanLinks {
 
   async sealedCheckout(customerId: string, key: string): Promise<string> {
     const payments = this.needPayments();
-    const account = await providerCustomerOf(this.deps.db, customerId);
+    const providerCustomerId = await this.providerCustomerFor(customerId);
     const { url } = await payments.createCheckout({
       customerRef: customerId,
       // Its own key for the provider, made from the text's, so that a second try of the same
       // text asks for the same checkout.
       idempotencyKey: idempotencyKey("checkout", key),
-      providerCustomerId:
-        account && account.provider === payments.name ? account.providerCustomerId : undefined,
+      providerCustomerId,
     });
     return this.deps.vault.seal(url);
   }
 
+  /**
+   * The provider customer the buyer is bound to, made at the provider and stored first when
+   * there is none (docs/billing.md, rule 8). Called before any checkout is made, so every
+   * payment lands on a provider customer that a stored row already names: a delivery is
+   * then matched to its buyer from that row alone. Throws when the provider fails, and when
+   * payments are off.
+   */
+  async providerCustomerFor(customerId: string): Promise<string> {
+    const payments = this.needPayments();
+    const stored = await providerCustomerOf(this.deps.db, customerId);
+    if (stored && stored.provider === payments.name) {
+      return stored.providerCustomerId;
+    }
+    // Asked outside any transaction: a slow provider must not hold the buyer's lock.
+    const made = await payments.ensureCustomer({ customerRef: customerId });
+    return bindProviderCustomer(this.deps.db, {
+      customerId,
+      provider: payments.name,
+      providerCustomerId: made.providerCustomerId,
+      now: this.deps.clock.now(),
+    });
+  }
+
   /** Which buyer a verified delivery is about, asked by the webhook route before it raises the event. */
-  buyerFor(claim: BillingClaim): Promise<BillingBuyer> {
-    return buyerForClaim(this.deps.db, claim);
+  buyerFor(change: ProviderChange): Promise<BillingBuyer> {
+    return buyerForChange(this.deps.db, change);
   }
 
   /** The name of the payment provider whose ids the webhook's events carry, when payments are on. */

@@ -14,7 +14,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { PAYMENT_PAGE_HOSTS, redactInbound } from "../secrets/redact.js";
 import { type PaymentsAdapter, PaymentsError, type PresentState } from "./payments.js";
-import type { BillingClaim } from "./types.js";
+import type { ProviderChange } from "./types.js";
 
 export const STRIPE_DEFAULT_BASE_URL = "https://api.stripe.com";
 /** How far a delivery's timestamp may be from our clock, either way (docs/billing.md, rule 6). */
@@ -25,7 +25,11 @@ export const STRIPE_MAX_BODY_BYTES = 1024 * 1024;
 const TIMEOUT_MS = 10_000;
 /** The most v1 signatures read from one header. Stripe sends more than one while a secret is rolled. */
 const MAX_SIGNATURES = 10;
-/** Where a subscription carries our own id for the buyer, set when its checkout was made. */
+/**
+ * Where a Stripe customer and a subscription carry our own id for the buyer, set when we make
+ * them, for a person reading Stripe's dashboard. Never read back as a claim of who a delivery
+ * is about.
+ */
 export const CUSTOMER_METADATA_KEY = "ambaron_customer";
 
 /** Stripe's ids are letters, digits and underscores. Nothing else is stored as one. */
@@ -59,31 +63,49 @@ export class StripePayments implements PaymentsAdapter {
 
   constructor(private readonly options: StripePaymentsOptions) {}
 
+  /**
+   * Makes a Stripe customer for the buyer (`POST /v1/customers`), with our id in its metadata
+   * for a person reading Stripe's dashboard. The idempotency key is made from the buyer's id
+   * alone, so two asks inside the day Stripe keeps a key for get the one customer back.
+   */
+  async ensureCustomer(input: { customerRef: string }): Promise<{ providerCustomerId: string }> {
+    const form = new URLSearchParams({
+      [`metadata[${CUSTOMER_METADATA_KEY}]`]: input.customerRef,
+    });
+    const answer = await this.post(
+      "/v1/customers",
+      form,
+      `${CUSTOMER_METADATA_KEY}:${input.customerRef}`,
+    );
+    const read = z.object({ id: z.string().regex(STRIPE_ID) }).safeParse(answer);
+    if (!read.success) {
+      throw new PaymentsError("Stripe's customer answer could not be read", { status: 200 });
+    }
+    return { providerCustomerId: read.data.id };
+  }
+
   async createCheckout(input: {
     customerRef: string;
     idempotencyKey: string;
-    providerCustomerId?: string | undefined;
+    providerCustomerId: string;
   }): Promise<{ url: string; sessionId: string }> {
-    if (input.providerCustomerId !== undefined && !STRIPE_ID.test(input.providerCustomerId)) {
+    if (!STRIPE_ID.test(input.providerCustomerId)) {
       throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
     }
     const form = new URLSearchParams({
       mode: "subscription",
+      // Always the buyer's own customer: without it Stripe makes a new customer for every
+      // checkout, and a payment on that one would be for nobody we know.
+      customer: input.providerCustomerId,
       "line_items[0][price]": this.options.pricePlus,
       "line_items[0][quantity]": "1",
-      // How the delivery that says it was paid names the buyer: our own id, never anything typed.
+      // For a person reading Stripe's dashboard. Nothing of ours reads either back: which
+      // buyer a delivery is about is the stored binding's to say (docs/billing.md, rule 8).
       client_reference_id: input.customerRef,
-      // A later change to the subscription carries no client reference, so the id goes on
-      // the subscription as well.
       [`subscription_data[metadata][${CUSTOMER_METADATA_KEY}]`]: input.customerRef,
       success_url: this.options.returnUrl,
       cancel_url: this.options.returnUrl,
     });
-    if (input.providerCustomerId) {
-      // Without it Stripe makes a new customer for every checkout, and a buyer who came back
-      // to Plus would have a second one, which the binding refuses.
-      form.set("customer", input.providerCustomerId);
-    }
     const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
     const read = z.object({ id: z.string().regex(STRIPE_ID), url: z.string() }).safeParse(answer);
     if (!read.success) {
@@ -306,7 +328,7 @@ export function verifyStripeSignature(
 }
 
 export type StripeEvent =
-  | { kind: "change"; claim: BillingClaim }
+  | { kind: "change"; change: ProviderChange }
   | { kind: "ignored"; reason: string }
   | { kind: "unreadable"; reason: string };
 
@@ -328,7 +350,6 @@ const IdOrObject = z
 const CheckoutSession = z.object({
   mode: z.string(),
   payment_status: z.string(),
-  client_reference_id: z.string().nullish(),
   customer: IdOrObject,
   subscription: IdOrObject,
 });
@@ -337,7 +358,6 @@ const Subscription = z.object({
   id: z.string().regex(STRIPE_ID),
   status: z.string().regex(/^[a-z_]{1,60}$/),
   customer: IdOrObject,
-  metadata: z.record(z.string(), z.string()).nullish(),
 });
 
 /** The subscription states in which the buyer has Plus. Any other state is the free plan. */
@@ -369,10 +389,11 @@ const SubscriptionList = z.object({
 });
 
 /**
- * What a verified delivery claims for a buyer's plan (docs/billing.md, "The webhook"). Which
- * buyer it is about is not settled here: the provider's customer id decides that from the
- * stored rows, and the id of ours the delivery carries is only checked against them. The
- * event's id becomes the id of our event, so a repeat delivery is dropped by the router.
+ * What a verified delivery says of a plan (docs/billing.md, "The webhook"). Which buyer it is
+ * about is not settled here: the provider's customer id decides that from the stored binding,
+ * and nothing else in the delivery is read as naming a buyer, not the client reference nor the
+ * metadata, which we set only for a person reading Stripe's dashboard. The event's id becomes
+ * the id of our event, so a repeat delivery is dropped by the router.
  * `provider` is the name of the adapter whose ids these are: "stripe", or the stand-in's,
  * which signs its deliveries as Stripe does.
  */
@@ -399,11 +420,8 @@ export function readStripeEvent(payload: unknown, provider = "stripe"): StripeEv
       }
       return {
         kind: "change",
-        claim: {
+        change: {
           ...base,
-          // We set it when we made the session. It may bind the provider's customer to this
-          // buyer when neither is bound yet; it never moves a binding.
-          claimedCustomer: claimed(session.data.client_reference_id),
           plan: "plus",
           providerCustomerId: session.data.customer,
           providerSubscriptionId: session.data.subscription,
@@ -421,11 +439,8 @@ export function readStripeEvent(payload: unknown, provider = "stripe"): StripeEv
         type === "customer.subscription.updated" && PLUS_STATES.has(subscription.data.status);
       return {
         kind: "change",
-        claim: {
+        change: {
           ...base,
-          // A subscription made some other way, such as on the provider's own page, carries
-          // none, and is then about the buyer its customer is bound to.
-          claimedCustomer: claimed(subscription.data.metadata?.[CUSTOMER_METADATA_KEY]),
           plan: plus ? "plus" : "free",
           providerCustomerId: subscription.data.customer,
           providerSubscriptionId: subscription.data.id,
@@ -436,14 +451,4 @@ export function readStripeEvent(payload: unknown, provider = "stripe"): StripeEv
     default:
       return { kind: "ignored", reason: "an event that does not change a plan" };
   }
-}
-
-/**
- * The id of ours a delivery gives, lower-cased, or undefined when it gives none. A value that
- * is not in our ids' shape is still a claim: it names no buyer of ours, so it binds nobody and
- * is refused against a binding.
- */
-function claimed(value: string | null | undefined): string | undefined {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed.slice(0, 200).toLowerCase() : undefined;
 }

@@ -14,7 +14,6 @@ import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import type { ModelClient, ModelRequest, ModelResponse } from "../src/agent/model.js";
 import { type Ambaron, createAmbaron } from "../src/app.js";
-import { CUSTOMER_METADATA_KEY } from "../src/billing/stripe.js";
 import {
   type Config,
   loadConfig,
@@ -908,6 +907,17 @@ async function runPayment(stage: Stage, what: "paid" | "cancelled"): Promise<str
     throw new Error("the eval expects the stand-in payment provider");
   }
   const id = `evt_${randomUUID().replaceAll("-", "")}`;
+  // The provider customer the buyer is bound to: made and stored before any checkout link,
+  // so made here when the scenario pays without the model having made one. A delivery is
+  // about the buyer that binding names, and the plan follows what the stand-in says when
+  // asked, so it is told first.
+  const providerCustomerId = await ambaron.billing.providerCustomerFor(customerId);
+  payments.present.set(
+    providerCustomerId,
+    what === "paid"
+      ? { plan: "plus", providerSubscriptionId: EVAL_SUBSCRIPTION, status: "active" }
+      : { plan: "free", providerSubscriptionId: EVAL_SUBSCRIPTION, status: "canceled" },
+  );
   const event =
     what === "paid"
       ? {
@@ -917,8 +927,7 @@ async function runPayment(stage: Stage, what: "paid" | "cancelled"): Promise<str
             object: {
               mode: "subscription",
               payment_status: "paid",
-              client_reference_id: customerId,
-              customer: EVAL_PROVIDER_CUSTOMER,
+              customer: providerCustomerId,
               subscription: EVAL_SUBSCRIPTION,
             },
           },
@@ -930,8 +939,7 @@ async function runPayment(stage: Stage, what: "paid" | "cancelled"): Promise<str
             object: {
               id: EVAL_SUBSCRIPTION,
               status: "canceled",
-              customer: EVAL_PROVIDER_CUSTOMER,
-              metadata: { [CUSTOMER_METADATA_KEY]: customerId },
+              customer: providerCustomerId,
             },
           },
         };

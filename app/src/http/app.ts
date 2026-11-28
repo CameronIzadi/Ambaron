@@ -10,7 +10,7 @@ import {
   STRIPE_MAX_BODY_BYTES,
   verifyStripeSignature,
 } from "../billing/stripe.js";
-import type { BillingBuyer, BillingClaim } from "../billing/types.js";
+import type { BillingBuyer, ProviderChange } from "../billing/types.js";
 import type { FakeMessaging } from "../channels/fake.js";
 import { readLinqEvent, verifyLinqSignature } from "../channels/linq.js";
 import type { Db } from "../db/client.js";
@@ -46,7 +46,7 @@ export interface HttpDeps {
     | {
         webhookSecret: string;
         provider: string;
-        buyerFor: (claim: BillingClaim) => Promise<BillingBuyer>;
+        buyerFor: (change: ProviderChange) => Promise<BillingBuyer>;
       }
     | undefined;
   /**
@@ -259,11 +259,12 @@ export function createHttpApp(deps: HttpDeps): Hono {
           console.error(`stripe: could not read an event: ${read.reason}`);
           return c.json({ error: "the event could not be read" }, 500);
         }
-        // Which buyer it is about comes from the stored rows, before the event is raised, so
-        // the event the router stores names that buyer and no other.
-        const found = await stripe.buyerFor(read.claim);
+        // Which buyer it is about comes from the stored binding, before the event is raised,
+        // so the event the router stores names that buyer and no other.
+        const found = await stripe.buyerFor(read.change);
         if (found.kind !== "buyer") {
-          // Acknowledged: sent again it would be refused again. Fixed words and no ids.
+          // Acknowledged: sent again it would be refused again. Fixed words and no ids. A
+          // delivery for a provider customer bound to nobody is one our checkouts never made.
           const say = found.kind === "refused" ? console.warn : console.info;
           say(`stripe: plan event ${found.kind}: ${found.reason}`);
           return c.json({ status: "ignored" });

@@ -193,6 +193,13 @@ describe("manage_plan", () => {
     const phone = newPhone();
     await h.text(phone, "hello");
     const { customerId } = await h.scopeFor(phone);
+    // Bound as before a checkout link, and Plus by the provider's present word.
+    const providerCustomerId = await h.ambaron.billing.providerCustomerFor(customerId);
+    fake(h).present.set(providerCustomerId, {
+      plan: "plus",
+      providerSubscriptionId: "sub_Fake1",
+      status: "active",
+    });
     await h.ambaron.router.ingest({
       type: "billing.changed",
       source: "billing",
@@ -200,13 +207,13 @@ describe("manage_plan", () => {
       customerId,
       plan: "plus",
       provider: "stand-in",
-      providerCustomerId: "cus_Fake1",
+      providerCustomerId,
       providerSubscriptionId: "sub_Fake1",
       status: "active",
     });
     await h.text(phone, "cancel my plan");
     expect(fake(h).portals).toHaveLength(1);
-    expect(fake(h).portals[0]?.providerCustomerId).toBe("cus_Fake1");
+    expect(fake(h).portals[0]?.providerCustomerId).toBe(providerCustomerId);
     expect(h.messaging.bodies(phone).at(-1)).toBe(
       MANAGE_PLAN_TEXT.replace(LINK, fake(h).portals[0]?.url ?? ""),
     );
@@ -325,8 +332,12 @@ describe("payments at start", () => {
       }),
       {
         database,
-        fetch: (async (url: unknown) => {
+        fetch: (async (url: unknown, init?: RequestInit) => {
           sent.push(String(url));
+          if (String(url).endsWith("/v1/customers")) {
+            return new Response(JSON.stringify({ id: "cus_Made1", object: "customer" }));
+          }
+          sent.push(`customer=${new URLSearchParams(String(init?.body)).get("customer")}`);
           return new Response(
             JSON.stringify({ id: "cs_test_x", url: "https://checkout.stripe.com/c/pay/cs_test_x" }),
           );
@@ -335,8 +346,21 @@ describe("payments at start", () => {
     );
     expect(stripe.billing.connected).toBe(true);
     expect(stripe.fakePayments).toBeUndefined();
-    await stripe.billing.sealedCheckout(randomUUID(), "key");
-    expect(sent).toEqual(["https://api.stripe.com/v1/checkout/sessions"]);
+    // A buyer of this database's, made by a text through the harness.
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const { customerId } = await h.scopeFor(phone);
+    await stripe.billing.sealedCheckout(customerId, "key");
+    await stripe.billing.sealedCheckout(customerId, "again");
+    // The buyer's Stripe customer is made once and stored, and every checkout is for it.
+    expect(sent).toEqual([
+      "https://api.stripe.com/v1/customers",
+      "https://api.stripe.com/v1/checkout/sessions",
+      "customer=cus_Made1",
+      "https://api.stripe.com/v1/checkout/sessions",
+      "customer=cus_Made1",
+    ]);
     const unsigned = await stripe.http.request("/webhooks/stripe", { method: "POST", body: "{}" });
     expect(unsigned.status).toBe(400);
   });

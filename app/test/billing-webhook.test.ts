@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FakePayments } from "../src/billing/payments.js";
+import { FakePayments } from "../src/billing/payments.js";
 import { CUSTOMER_METADATA_KEY } from "../src/billing/stripe.js";
 import {
   backToFreeText,
@@ -47,16 +47,29 @@ function fake(h: Harness): FakePayments {
 }
 
 /**
- * A provider customer and two of its subscriptions, of this test's own: the tests share a
- * database, and a provider customer belongs to one buyer.
+ * A provider customer and two of its subscriptions, made up and bound to nobody: a provider
+ * customer belongs to one buyer.
  */
 function stripeIds(): { cus: string; sub: string; oldSub: string } {
   const tail = randomUUID().replaceAll("-", "").slice(0, 16);
   return { cus: `cus_${tail}`, sub: `sub_${tail}`, oldSub: `sub_old${tail}` };
 }
 
+/**
+ * The buyer's provider customer, made and bound as it is before any checkout link, and two
+ * subscriptions of this test's own on it.
+ */
+async function boundIds(
+  h: Harness,
+  customerId: string,
+): Promise<{ cus: string; sub: string; oldSub: string }> {
+  const cus = await h.ambaron.billing.providerCustomerFor(customerId);
+  return { ...stripeIds(), cus };
+}
+
 const eventId = () => `evt_${randomUUID().replaceAll("-", "")}`;
 
+/** A paid checkout. `customerId` is the client reference we set, which nothing reads back. */
 function paidCheckout(
   customerId: string | null,
   ids: { cus: string; sub: string },
@@ -143,7 +156,7 @@ describe("a verified delivery that changes a plan", () => {
   it("moves the buyer to Plus as the owner, keeps the provider's ids and texts the fixed words, with no model run", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
-    const ids = stripeIds();
+    const ids = await boundIds(h, customerId);
     const asked = h.model.requests.length;
 
     const answer = await deliver(h, paidCheckout(customerId, ids));
@@ -167,7 +180,7 @@ describe("a verified delivery that changes a plan", () => {
   it("changes the plan once and texts once when the same delivery comes again", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
-    const event = paidCheckout(customerId, stripeIds());
+    const event = paidCheckout(customerId, await boundIds(h, customerId));
     expect((await deliver(h, event)).status).toBe(200);
     const changedAt = (await account(h, customerId)).planChangedAt;
     h.clock.advanceMinutes(1);
@@ -180,7 +193,7 @@ describe("a verified delivery that changes a plan", () => {
   it("sends nothing for a second event that says the plan it already has", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
-    const ids = stripeIds();
+    const ids = await boundIds(h, customerId);
     await deliver(h, paidCheckout(customerId, ids));
     // Stripe sends both on a new subscription.
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
@@ -191,7 +204,7 @@ describe("a verified delivery that changes a plan", () => {
   it("moves a Plus buyer back to free when the subscription ends or stops being paid", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
-    const ids = stripeIds();
+    const ids = await boundIds(h, customerId);
     await deliver(h, paidCheckout(customerId, ids));
     await deliver(
       h,
@@ -220,7 +233,7 @@ describe("a verified delivery that changes a plan", () => {
   it("takes no word from the end of an older subscription, nor a late word that an ended one is active", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
-    const ids = stripeIds();
+    const ids = await boundIds(h, customerId);
     await deliver(h, paidCheckout(customerId, ids));
     // An old subscription's end says nothing about the one on record.
     await deliver(
@@ -255,7 +268,7 @@ describe("the plan follows what the provider says now, not the order deliveries 
   it("ends a buyer on free when a late word that a replaced subscription is active comes before the cancellation of the real one", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
-    const ids = stripeIds();
+    const ids = await boundIds(h, customerId);
     const [subA, subB] = [ids.oldSub, ids.sub];
     const present = fake(h).present;
     present.set(ids.cus, plus(subA));
@@ -300,7 +313,7 @@ describe("the plan follows what the provider says now, not the order deliveries 
   it("keeps a buyer on free when a late active comes after a newer past due, and moves them when the provider says so", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
-    const ids = stripeIds();
+    const ids = await boundIds(h, customerId);
     const present = fake(h).present;
     present.set(ids.cus, plus(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
@@ -334,7 +347,7 @@ describe("the plan follows what the provider says now, not the order deliveries 
   it("changes the plan and texts once for the same event delivered twice", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
-    const ids = stripeIds();
+    const ids = await boundIds(h, customerId);
     fake(h).present.set(ids.cus, plus(ids.sub));
     const event = paidCheckout(customerId, ids);
     await deliver(h, event);
@@ -347,7 +360,7 @@ describe("the plan follows what the provider says now, not the order deliveries 
   it("applies the event's own word under the old guards when the provider cannot be reached, and says so in fixed words", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
-    const ids = stripeIds();
+    const ids = await boundIds(h, customerId);
     fake(h).present.set(ids.cus, plus(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
     const warned = vi.spyOn(console, "warn");
@@ -381,116 +394,184 @@ describe("the plan follows what the provider says now, not the order deliveries 
 });
 
 describe("which buyer a delivery is about", () => {
-  it("is the buyer the stored row names for its provider customer, whatever a later event's metadata says", async () => {
+  const plusNow = (sub: string) => ({
+    plan: "plus" as const,
+    providerSubscriptionId: sub,
+    status: "active",
+  });
+
+  it("is the buyer its provider customer is bound to, whatever the delivery's client reference or metadata say", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const a = await buyer(h);
     const b = await buyer(h);
-    const ids = stripeIds();
-    await deliver(h, paidCheckout(a.customerId, ids));
-    expect((await account(h, a.customerId)).plan).toBe("plus");
-    const stored = await eventCount(h);
-    const warned = vi.spyOn(console, "warn");
+    const ids = await boundIds(h, a.customerId);
+    const present = fake(h).present;
+    present.set(ids.cus, plusNow(ids.sub));
 
-    // Signed, and naming buyer B, but for buyer A's customer at the provider.
-    for (const forged of [
-      subscriptionEvent(b.customerId, "customer.subscription.updated", "active", ids),
+    // Signed, and naming buyer B, but for buyer A's customer at the provider: about A.
+    for (const event of [
       paidCheckout(b.customerId, ids),
+      subscriptionEvent(b.customerId, "customer.subscription.updated", "active", ids),
       subscriptionEvent("not-an-id", "customer.subscription.updated", "active", ids),
     ]) {
-      const answer = await deliver(h, forged);
+      const answer = await deliver(h, event);
+      expect(await answer.json()).toEqual({ status: "received" });
+    }
+    expect((await account(h, a.customerId)).plan).toBe("plus");
+    // A cancellation whose metadata names another buyer still ends the bound buyer's Plus.
+    present.set(ids.cus, { plan: "free", providerSubscriptionId: ids.sub, status: "canceled" });
+    await deliver(
+      h,
+      subscriptionEvent(b.customerId, "customer.subscription.deleted", "canceled", ids),
+    );
+    expect(await account(h, a.customerId)).toMatchObject({
+      plan: "free",
+      ids: { providerCustomerId: ids.cus, status: "canceled" },
+    });
+    expect(h.messaging.bodies(a.phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
+    expect(await account(h, b.customerId)).toMatchObject({ plan: "free", ids: undefined });
+    expect(h.messaging.bodies(b.phone)).toEqual(["hi"]);
+  });
+
+  it("changes nothing for a signed event whose provider customer is bound to nobody, whoever it names", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const a = await buyer(h);
+    const unbound = stripeIds();
+    fake(h).present.set(unbound.cus, plusNow(unbound.sub));
+    const stored = await eventCount(h);
+    const said = vi.spyOn(console, "info");
+
+    for (const event of [
+      subscriptionEvent(a.customerId, "customer.subscription.updated", "active", unbound),
+      paidCheckout(a.customerId, unbound),
+      subscriptionEvent(undefined, "customer.subscription.updated", "active", unbound),
+    ]) {
+      const answer = await deliver(h, event);
       expect(answer.status).toBe(200);
       expect(await answer.json()).toEqual({ status: "ignored" });
     }
     expect(await eventCount(h)).toBe(stored);
-    expect(await account(h, b.customerId)).toMatchObject({ plan: "free", ids: undefined });
-    expect(await account(h, a.customerId)).toMatchObject({
-      plan: "plus",
-      ids: { providerCustomerId: ids.cus },
-    });
-    expect(h.messaging.bodies(b.phone)).toEqual(["hi"]);
-    // Logged in fixed words, with no id of anyone's.
-    const lines = warned.mock.calls.map((call) => String(call[0]));
-    expect(lines).toContain(
-      "stripe: plan event refused: it names another buyer than the one its provider customer is bound to",
-    );
-    for (const line of lines) {
-      for (const id of [a.customerId, b.customerId, ids.cus, ids.sub]) {
-        expect(line).not.toContain(id);
-      }
-    }
-    warned.mockRestore();
-
-    // An event that names nobody, or the bound buyer, is about the bound buyer.
-    await deliver(
-      h,
-      subscriptionEvent(undefined, "customer.subscription.updated", "past_due", ids),
-    );
-    expect((await account(h, a.customerId)).plan).toBe("free");
-    await deliver(
-      h,
-      subscriptionEvent(a.customerId, "customer.subscription.updated", "active", ids),
-    );
-    expect((await account(h, a.customerId)).plan).toBe("plus");
-    expect((await account(h, b.customerId)).plan).toBe("free");
-  });
-
-  it("refuses to bind a second provider customer to a buyer who has one, and binds nobody with an event that names no buyer", async () => {
-    const h = harness(database, { script: replyOnce("hi") });
-    const a = await buyer(h);
-    const first = stripeIds();
-    const second = stripeIds();
-    await deliver(h, paidCheckout(a.customerId, first));
-    const answer = await deliver(h, paidCheckout(a.customerId, second));
-    expect(await answer.json()).toEqual({ status: "ignored" });
-    expect((await account(h, a.customerId)).ids).toMatchObject({ providerCustomerId: first.cus });
-    const unbound = stripeIds();
-    const bare = await deliver(
-      h,
-      subscriptionEvent(undefined, "customer.subscription.updated", "active", unbound),
-    );
-    expect(await bare.json()).toEqual({ status: "ignored" });
+    expect(await account(h, a.customerId)).toMatchObject({ plan: "free", ids: undefined });
     const rows = await systemRun(h.ambaron.db, (tx) =>
       tx.select().from(billingAccounts).where(eq(billingAccounts.providerCustomerId, unbound.cus)),
     );
     expect(rows).toEqual([]);
+    expect(h.messaging.bodies(a.phone)).toEqual(["hi"]);
+    // Logged in fixed words, with no id of anyone's.
+    const lines = said.mock.calls.map((call) => String(call[0]));
+    expect(lines).toContain(
+      "stripe: plan event unknown: an event for a provider customer that no buyer of ours is bound to",
+    );
+    for (const line of lines) {
+      for (const id of [a.customerId, unbound.cus, unbound.sub]) {
+        expect(line).not.toContain(id);
+      }
+    }
+    said.mockRestore();
   });
 
-  it("holds the rule under the buyer's lock too, for two events raised before either was bound", async () => {
+  it("makes every checkout link for one buyer for one provider customer, asked for once", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const a = await buyer(h);
+    await h.ambaron.billing.sealedCheckout(a.customerId, "first");
+    await h.ambaron.billing.sealedCheckout(a.customerId, "again");
+    const bound = (await account(h, a.customerId)).ids?.providerCustomerId;
+    expect(bound).toBe(FakePayments.customerIdFor(a.customerId));
+    expect(fake(h).checkouts.map((made) => made.providerCustomerId)).toEqual([bound, bound]);
+    expect(fake(h).customersAsked).toHaveLength(1);
+    // A payment on either lands on the buyer.
+    fake(h).present.set(bound ?? "", plusNow("sub_paid1"));
+    await deliver(h, paidCheckout(null, { cus: bound ?? "", sub: "sub_paid1" }));
+    expect((await account(h, a.customerId)).plan).toBe("plus");
+  });
+
+  it("keeps the first binding stored when two links are made at once, and leaves the spare unused", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const a = await buyer(h);
+    // A provider that makes a new customer for each ask, and answers only once both asked:
+    // both links read that the buyer has none before either is stored.
+    let made = 0;
+    let bothAsked: () => void = () => {};
+    const barrier = new Promise<void>((resolve) => {
+      bothAsked = resolve;
+    });
+    vi.spyOn(fake(h), "ensureCustomer").mockImplementation(async () => {
+      made += 1;
+      const id = `cus_spare${made}`;
+      if (made === 2) {
+        bothAsked();
+      }
+      await barrier;
+      return { providerCustomerId: id };
+    });
+    await Promise.all([
+      h.ambaron.billing.sealedCheckout(a.customerId, "one"),
+      h.ambaron.billing.sealedCheckout(a.customerId, "two"),
+    ]);
+    expect(made).toBe(2);
+    const bound = (await account(h, a.customerId)).ids?.providerCustomerId;
+    expect(bound).toMatch(/^cus_spare[12]$/);
+    expect(fake(h).checkouts.map((checkout) => checkout.providerCustomerId)).toEqual([
+      bound,
+      bound,
+    ]);
+  });
+
+  it("never binds two buyers to one provider customer", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const a = await buyer(h);
     const b = await buyer(h);
-    const ids = stripeIds();
-    const raised = (customerId: string) => ({
+    const forA = await h.ambaron.billing.providerCustomerFor(a.customerId);
+    const forB = await h.ambaron.billing.providerCustomerFor(b.customerId);
+    expect(forA).not.toBe(forB);
+    // A provider that hands a third buyer A's customer: refused, and no checkout is made.
+    const c = await buyer(h);
+    vi.spyOn(fake(h), "ensureCustomer").mockResolvedValue({ providerCustomerId: forA });
+    const checkouts = fake(h).checkouts.length;
+    await expect(h.ambaron.billing.sealedCheckout(c.customerId, "k")).rejects.toThrow(
+      "the provider's customer is on record for another buyer",
+    );
+    expect(fake(h).checkouts).toHaveLength(checkouts);
+    expect((await account(h, c.customerId)).ids).toBeUndefined();
+    expect((await account(h, a.customerId)).ids).toMatchObject({ providerCustomerId: forA });
+  });
+
+  it("holds the binding under the buyer's lock too, for an event raised by other means", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const a = await buyer(h);
+    const b = await buyer(h);
+    const ids = await boundIds(h, a.customerId);
+    fake(h).present.set(ids.cus, plusNow(ids.sub));
+    const warned = vi.spyOn(console, "warn");
+    // Raised for B with A's provider customer, as no route of ours raises one.
+    await h.ambaron.router.ingest({
       type: "billing.changed" as const,
       source: "billing" as const,
       externalId: eventId(),
-      customerId,
+      customerId: b.customerId,
       plan: "plus" as const,
       provider: "stand-in",
       providerCustomerId: ids.cus,
       providerSubscriptionId: ids.sub,
       status: "active",
     });
-    // Both passed the route's lookup while the provider customer was bound to nobody.
-    const warned = vi.spyOn(console, "warn");
-    await h.ambaron.router.ingest(raised(a.customerId));
-    await h.ambaron.router.ingest(raised(b.customerId));
-    expect((await account(h, a.customerId)).plan).toBe("plus");
     expect(await account(h, b.customerId)).toMatchObject({ plan: "free", ids: undefined });
+    expect((await account(h, a.customerId)).plan).toBe("free");
     expect(h.messaging.bodies(b.phone)).toEqual(["hi"]);
     const line = warned.mock.calls
       .map((call) => String(call[0]))
       .find((said) => said.startsWith("billing: a plan event was refused"));
     expect(line).toMatch(
-      /^billing: a plan event was refused: its provider customer is bound to another buyer \(event [0-9a-f-]{36}\)$/,
+      /^billing: a plan event was refused: its provider customer is not the one bound to the buyer \(event [0-9a-f-]{36}\)$/,
     );
     warned.mockRestore();
   });
 
-  it("records the name of the adapter that verified the delivery, so a buyer who paid through the stand-in is sent the plan page", async () => {
+  it("records the name of the adapter in use with the binding, so a buyer who paid through the stand-in is sent the plan page", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
-    const ids = stripeIds();
+    const ids = await boundIds(h, customerId);
+    fake(h).present.set(ids.cus, plusNow(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
     expect((await account(h, customerId)).ids).toMatchObject({
       provider: fake(h).name,
@@ -504,17 +585,6 @@ describe("which buyer a delivery is about", () => {
     );
     expect(await h.ambaron.billing.sealedPortal(customerId)).toBeDefined();
   });
-
-  it("makes a returning buyer's checkout for the provider customer they are bound to", async () => {
-    const h = harness(database, { script: replyOnce("hi") });
-    const a = await buyer(h);
-    const ids = stripeIds();
-    await h.ambaron.billing.sealedCheckout(a.customerId, "first");
-    expect(fake(h).checkouts.at(-1)?.providerCustomerId).toBeUndefined();
-    await deliver(h, paidCheckout(a.customerId, ids));
-    await h.ambaron.billing.sealedCheckout(a.customerId, "again");
-    expect(fake(h).checkouts.at(-1)?.providerCustomerId).toBe(ids.cus);
-  });
 });
 
 describe("a delivery that fails a check", () => {
@@ -523,7 +593,7 @@ describe("a delivery that fails a check", () => {
     const { phone, customerId } = await buyer(h);
     const ingest = vi.spyOn(h.ambaron.router, "ingest");
     const events = await eventCount(h);
-    const event = paidCheckout(customerId, stripeIds());
+    const event = paidCheckout(customerId, await boundIds(h, customerId));
     const good = fake(h).signedDelivery(event, h.clock.now());
     const answers = [
       await deliver(h, event, {
