@@ -1641,13 +1641,8 @@ export function renderReport(results: readonly ProfileResult[], heading: string[
     "Before each scenario's first step the buyer texts the sign-up text the website prepares, with a sign-up code the eval made. The buyer is made before that text is sent, so the opening exercises the router's replacement of the code in the stored text and the welcome gate, and not the claim of a live code: a text from a number that is already a customer is not looked at for a code to claim. Code should answer it alone, with no model run. It is shown here once for each profile, as it was stored. A scenario whose opening started a model run, was left incomplete or went otherwise is named below, and its opening is shown in full under its conversation, with each text labelled by who wrote it. Each scenario's first step is the buyer's second text.",
   );
   for (const result of results) {
-    const openings = result.scenarios.flatMap((scenario) =>
-      scenario.opening ? [{ id: scenario.id, opening: scenario.opening }] : [],
-    );
     lines.push("", `#### ${result.profile}`, "");
-    const plain = openings.filter((entry) => !openingWentOtherwise(entry.opening));
-    const odd = openings.filter((entry) => openingWentOtherwise(entry.opening));
-    const shown = plain[0]?.opening;
+    const { openings, shown, odd } = openingsOf(result);
     if (shown) {
       lines.push(`**Buyer:**`, "", quoted(stepBuyer(shown)), "");
       for (const text of shown.texts) {
@@ -1660,8 +1655,8 @@ export function renderReport(results: readonly ProfileResult[], heading: string[
       lines.push(`*The same in all ${plural(openings.length, "scenario")}, with no model run.*`);
     } else {
       lines.push(
-        `*Code answered it alone in ${plural(plain.length, "scenario")}. It went otherwise in ${odd
-          .map((entry) => `${code(entry.id)} (${openingTrouble(entry.opening)})`)
+        `*It went as shown in ${plural(openings.length - odd.length, "scenario")}. It went otherwise in ${odd
+          .map((entry) => `${code(entry.id)} (${openingTrouble(entry.opening, shown)})`)
           .join(", ")}.*`,
       );
     }
@@ -1721,8 +1716,9 @@ export function renderReport(results: readonly ProfileResult[], heading: string[
         lines.push("Not run.");
         continue;
       }
-      if (scenario.opening && openingWentOtherwise(scenario.opening)) {
-        lines.push("**The opening went otherwise than code answering alone:**", "");
+      const oddIds = new Set(openingsOf(result).odd.map((entry) => entry.id));
+      if (scenario.opening && oddIds.has(scenario.id)) {
+        lines.push("**The opening went otherwise than the one shown for this profile:**", "");
         pushTurn(lines, scenario.opening, result.dryRun);
       }
       for (const turn of scenario.turns) {
@@ -1755,9 +1751,54 @@ export function openingWentOtherwise(turn: TurnRecord): boolean {
   );
 }
 
-/** What went otherwise in an opening, in plain words. */
-function openingTrouble(turn: TurnRecord): string {
+/** An opening's words, the buyer's stored text and every outgoing text with who wrote it. */
+function openingWords(turn: TurnRecord): string {
+  return JSON.stringify([stepBuyer(turn), turn.texts.map((text) => [text.by, text.body])]);
+}
+
+/**
+ * A profile's openings: the one shown, which code answered alone and whose words most of the
+ * others share, and every one that differs from it in any way, its words included.
+ */
+function openingsOf(result: ProfileResult): {
+  openings: { id: string; opening: TurnRecord }[];
+  shown: TurnRecord | undefined;
+  odd: { id: string; opening: TurnRecord }[];
+} {
+  const openings = result.scenarios.flatMap((scenario) =>
+    scenario.opening ? [{ id: scenario.id, opening: scenario.opening }] : [],
+  );
+  const counts = new Map<string, number>();
+  for (const entry of openings) {
+    if (!openingWentOtherwise(entry.opening)) {
+      const words = openingWords(entry.opening);
+      counts.set(words, (counts.get(words) ?? 0) + 1);
+    }
+  }
+  // The most common words, the first of them on a tie.
+  let usual: string | undefined;
+  for (const [words, count] of counts) {
+    if (usual === undefined || count > (counts.get(usual) ?? 0)) {
+      usual = words;
+    }
+  }
+  const shown = openings.find(
+    (entry) => !openingWentOtherwise(entry.opening) && openingWords(entry.opening) === usual,
+  )?.opening;
+  const odd = openings.filter(
+    (entry) => openingWentOtherwise(entry.opening) || openingWords(entry.opening) !== usual,
+  );
+  return { openings, shown, odd };
+}
+
+/** What went otherwise in an opening, in plain words, against the one shown. */
+function openingTrouble(turn: TurnRecord, shown: TurnRecord | undefined): string {
   const said: string[] = [];
+  if (shown && !openingWentOtherwise(turn) && openingWords(turn) !== openingWords(shown)) {
+    said.push(
+      `code answered it alone, but the buyer's text or what code sent differs from the one shown: ${plural(turn.texts.length, "text")} sent`,
+    );
+  }
   if (turn.skipped) {
     said.push(turn.skipped);
   }

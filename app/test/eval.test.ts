@@ -1095,6 +1095,55 @@ describe("the eval's dry run", () => {
     expect(report).not.toContain("The opening went otherwise");
   }, 300_000);
 
+  it("names an opening whose fixed texts differ from the rest, and shows it in full", () => {
+    const openingWith = (texts: string[]) => ({
+      step: { buyer: signUpText(SIGNUP_CODE_REMOVED) },
+      wallMs: 5,
+      texts: texts.map((body) => ({ by: "code" as const, body })),
+      runs: [],
+      leftOpen: [],
+      calls: [],
+    });
+    const scenario = (id: string, texts: string[]) => ({
+      id,
+      purpose: "A test.",
+      good: "It works.",
+      clock: "2026-11-16T15:00:00.000Z",
+      ended: "finished",
+      opening: openingWith(texts),
+      turns: [],
+    });
+    const result: ProfileResult = {
+      profile: DRY,
+      settings: {},
+      resolved: {},
+      dryRun: true,
+      scenarios: [
+        scenario("usual-1", [WELCOME_TEXT]),
+        scenario("other", ["A different fixed text."]),
+        scenario("usual-2", [WELCOME_TEXT]),
+        scenario("extra", [WELCOME_TEXT, "One more fixed text."]),
+      ],
+    };
+    const report = renderReport([result], ["A test."]);
+    const [, opens = ""] = report.split("## How every thread opens");
+    const section = opens.split("## Totals")[0] ?? "";
+    // The welcome most of them share is the one shown, and the others are named.
+    expect(section).toContain(`**Ambaron (code wrote):**\n\n> ${WELCOME_TEXT}`);
+    expect(section).not.toContain("*The same in all");
+    expect(section).toContain("It went as shown in 2 scenarios.");
+    expect(section).toContain("`other` (code answered it alone, but");
+    expect(section).toContain("`extra` (code answered it alone, but");
+    // And each is shown in full under its conversation.
+    const otherBlock = report.split(`#### other / ${DRY}`)[1]?.split("###")[0] ?? "";
+    expect(otherBlock).toContain("The opening went otherwise than the one shown for this profile");
+    expect(otherBlock).toContain("> A different fixed text.");
+    const extraBlock = report.split(`#### extra / ${DRY}`)[1]?.split("###")[0] ?? "";
+    expect(extraBlock).toContain("> One more fixed text.");
+    const usualBlock = report.split(`#### usual-1 / ${DRY}`)[1]?.split("###")[0] ?? "";
+    expect(usualBlock).not.toContain("The opening went otherwise");
+  });
+
   it("counts and reports an opening that ran a model, with its replies labelled as the model's", () => {
     const run = {
       eventType: "message.received",
@@ -1144,7 +1193,7 @@ describe("the eval's dry run", () => {
     expect(totals.inputTokens).toBe(100);
     const report = renderReport([result], ["A test."]);
     expect(report).toContain("It went otherwise in `odd` (it ran a model: 1 run");
-    expect(report).toContain("**The opening went otherwise than code answering alone:**");
+    expect(report).toContain("**The opening went otherwise than the one shown for this profile:**");
     expect(report).toContain("**Ambaron (the model wrote):**\n\n> Hello from a model.");
     expect(report).not.toContain("*The same in all");
   });
