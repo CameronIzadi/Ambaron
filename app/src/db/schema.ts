@@ -604,6 +604,12 @@ export const listings = pgTable(
     origin: text("origin").$type<ListingOrigin>().notNull().default("saved"),
     firstSeenAt: ts("first_seen_at").notNull().defaultNow(),
     lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+    /**
+     * When a recheck first failed to find this car, and null while the provider answers for
+     * it. A car missing from one answer is not gone: it is gone once it has stayed missing
+     * long enough (docs/searches.md, rule 8). Written only by the scheduled check.
+     */
+    missingSince: ts("missing_since"),
     /** Set by code when the text that shows it is recorded as sent. */
     shownAt: ts("shown_at"),
     /** The number it had in the list the buyer was shown. */
@@ -660,6 +666,12 @@ export const billingAccounts = pgTable(
     /** The provider's word for the subscription's state, as its delivery gave it. */
     status: text("status").notNull(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
+    /**
+     * Set when the provider could not be asked what this buyer's plan is now, to the time it
+     * should be asked again, and null once it has answered. Housekeeping asks again; a
+     * delivery's own word is never applied in its place (docs/billing.md).
+     */
+    reconcileDueAt: ts("reconcile_due_at"),
   },
   // One buyer for each of the provider's customers and subscriptions. The billing code holds
   // this under a lock; these are the database's backstop for it.
