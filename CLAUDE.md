@@ -41,6 +41,15 @@ Working rules for `app/`:
 - Never open or print an `.env` file, in `app/` or in Tirwen. Cameron copies keys across by hand.
 - Tirwen's lessons hold: prepare the shared files before parallel work starts, give each slice its migration numbers up front, prefer a small fix with a test to a rewrite, reach for a maintained library before writing a parser, and say plainly what has not met a live service.
 
+Where the first build stood at the end of 2026-11-27 (local branch `agent-build`, not pushed; `main` untouched):
+
+- **Built:** the fork, the five slices (listings, plans and billing, sign-up by email, searches and the scheduled check, alerts and the opt-out), `npm run demo` (the buyer journey in eight parts on stand-ins), the eval (35 car-buyer scenarios, three profiles: Terra low, Terra medium, Sol medium; `npm run eval -- --dry-run` costs nothing), and `app/AGENTS.md`, `app/README.md` and `app/docs/` rewritten for Ambaron. `npm run check` passed with 1,271 tests. The products template from the fork is gone.
+- **Reviewed** by Sol 6.2 at xhigh six times: the fork, the seams, the five slices together, the fixes, and billing twice more. What was fixed, what was left for deployment and what was accepted is in the plan file's running notes. Accepted limits are in `app/README.md` ("Known limits") and at the end of each contract in `app/docs/`. A Sol pass at xhigh finds a further layer every time, so set a stopping rule before the last one: fix a fault in what was just changed or a regression, and write the rest down as a known limit.
+- **Not run:** nothing has met a live service through this code. A throwaway probe on 2026-11-27 made a few Visor calls and sent one photo text through Linq. Step 5 of the plan is next, inside the $10 cap: the Visor adapter live, the eval on a real model, one conversation and one alert through Linq, Stripe in test mode. It needs from Cameron the keys copied into `app/.env` by hand (OpenAI, Linq with its webhook secret, Visor) and Stripe test-mode keys with a Plus price id. Two lines about Linq in `app/.env.example` are stale and are to be corrected then.
+- **Left for deployment:** event order under concurrent delivery (the router takes no lock before it stores an event; the fix needs a two-connection test on a real Postgres), the run role's privileges on a shared server, the migrations and the concurrency tests on a real Postgres.
+- **Waiting for Cameron:** the choices listed at the end of each contract under "Choices made here that Cameron should confirm".
+- **Two things seen in the demo and not changed:** the read-back of a search with several makes and models reads "CR-V or RAV4 from Honda or Toyota" (the search stores makes and models as separate lists), and a new search's first text puts its three cards before the read-back.
+
 ## Orchestration (Cameron's setup, 2026-11-23)
 
 Applies to every session in this project, including nested sessions that take a slice of the task.
