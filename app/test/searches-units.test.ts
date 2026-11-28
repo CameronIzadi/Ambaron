@@ -1,0 +1,350 @@
+// The parts of searches that need no database (docs/searches.md): how a model's fields are
+// held to what a search may be, the query built from them, the read-back's words, when a
+// search is checked on the buyer's clock, the buyer's timezone from a ZIP code, what counts
+// as a price drop, and the pace of requests to the provider.
+
+import { describe, expect, it } from "vitest";
+import type { ListingRow } from "../src/listings/store.js";
+import {
+  isPriceDrop,
+  REQUEST_WINDOW_MS,
+  REQUESTS_PER_WINDOW,
+  RequestPace,
+} from "../src/searches/check.js";
+import {
+  checkFields,
+  NO_POSTAL_CODE,
+  NOTHING_NAMED,
+  queryOf,
+  type SearchFields,
+  yearsOf,
+} from "../src/searches/fields.js";
+import { instantOnClock, nextCheckAt, spreadMinutes } from "../src/searches/schedule.js";
+import { timezoneOfZip } from "../src/searches/timezone.js";
+import { bestNotShown } from "../src/searches/tools.js";
+import { readBackText, searchName } from "../src/searches/wording.js";
+import { FakePace } from "./search-helpers.js";
+
+const NOW = new Date("2026-11-27T15:00:00.000Z");
+
+function fields(over: Record<string, unknown> = {}): SearchFields {
+  const checked = checkFields({ postal_code: "33101", models: ["CR-V"], ...over }, NOW);
+  if ("refused" in checked) {
+    throw new Error(checked.refused);
+  }
+  return checked;
+}
+
+describe("the fields of a search", () => {
+  it("refuses a search with no ZIP code, or one that is not five digits", () => {
+    for (const postal_code of [undefined, "", "3310", "331011", "33 101", "ABCDE"]) {
+      expect(checkFields({ postal_code, makes: ["Honda"] }, NOW), String(postal_code)).toEqual({
+        refused: NO_POSTAL_CODE,
+      });
+    }
+  });
+
+  it("refuses a search with none of make, model and body type, and takes any one of them", () => {
+    expect(checkFields({ postal_code: "33101", colors: ["Blue"], price_max: 30_000 }, NOW)).toEqual(
+      { refused: NOTHING_NAMED },
+    );
+    // A list of blanks names nothing either.
+    expect(checkFields({ postal_code: "33101", makes: ["  ", ""] }, NOW)).toEqual({
+      refused: NOTHING_NAMED,
+    });
+    for (const named of [{ makes: ["Honda"] }, { models: ["CR-V"] }, { body_types: ["SUV"] }]) {
+      expect(checkFields({ postal_code: "33101", ...named }, NOW)).not.toHaveProperty("refused");
+    }
+  });
+
+  it("refuses years and figures out of range in fixed words", () => {
+    for (const over of [
+      { year_min: 2030 },
+      { year_max: 1970 },
+      { year_min: 2024, year_max: 2022 },
+      { year_min: 2022.5 },
+    ]) {
+      expect(
+        String((checkFields({ ...CRV_ARGS, ...over }, NOW) as { refused?: string }).refused),
+      ).toContain("the years do not make sense");
+    }
+    for (const over of [
+      { price_max: 0 },
+      { miles_max: -1 },
+      { radius_miles: 501 },
+      { radius_miles: 0 },
+    ]) {
+      expect(
+        String((checkFields({ ...CRV_ARGS, ...over }, NOW) as { refused?: string }).refused),
+      ).toContain("out of range");
+    }
+  });
+
+  it("cleans every value, keeps no comma, and keeps a value once whatever its case", () => {
+    const kept = fields({
+      makes: ["Honda", "honda", "Toyota, Mazda"],
+      models: ["CR-V", "https://evil.example/x"],
+      features: ["Apple CarPlay", "backup-camera", "no {{secret}}"],
+      exclude_previous_use: ["Rental"],
+      wishes: "no sunroof, please. www.evil.example",
+    });
+    expect(kept.makes).toEqual(["Honda", "Toyota Mazda"]);
+    expect(kept.models).toEqual(["CR-V"]);
+    expect(kept.features).toEqual(["apple_carplay", "backup_camera"]);
+    expect(kept.excludePreviousUse).toEqual(["rental"]);
+    expect(kept.wishes).toBe("no sunroof, please.");
+    expect(kept.radiusMiles).toBe(50);
+  });
+
+  it("lists each model year the provider wants, and builds its query from the fields alone", () => {
+    expect(yearsOf({ yearMin: 2022, yearMax: 2024 }, NOW)).toEqual([2022, 2023, 2024]);
+    expect(yearsOf({ yearMin: 2025, yearMax: null }, NOW)).toEqual([2025, 2026, 2027]);
+    expect(yearsOf({ yearMin: null, yearMax: 2010 }, NOW)).toEqual(
+      Array.from({ length: 21 }, (_, i) => 1990 + i),
+    );
+    expect(yearsOf({ yearMin: null, yearMax: null }, NOW)).toEqual([]);
+    const query = queryOf(
+      fields({ year_min: 2022, wishes: "a sunroof would be lovely", exclude_colors: ["White"] }),
+      NOW,
+      { limit: 20 },
+    );
+    expect(query).toMatchObject({
+      models: ["CR-V"],
+      years: [2022, 2023, 2024, 2025, 2026, 2027],
+      excludeColors: ["White"],
+      postalCode: "33101",
+      radiusMiles: 50,
+      vins: [],
+      sort: "newest",
+      limit: 20,
+    });
+    // The buyer's free-text wishes never reach the provider.
+    expect(JSON.stringify(query)).not.toContain("sunroof");
+  });
+});
+
+const CRV_ARGS = { postal_code: "33101", models: ["CR-V"] };
+
+describe("the read-back", () => {
+  it("says every field in fixed words, as the contract's example does", () => {
+    const watched = fields({
+      makes: ["Honda", "Toyota", "Mazda"],
+      models: ["CR-V", "RAV4", "CX-5"],
+      year_min: 2022,
+      price_max: 28_000,
+      exclude_colors: ["White"],
+    });
+    expect(readBackText(watched, { checksPerDay: 1, cars: 3, change: false })).toBe(
+      [
+        "Those are the newest matches.",
+        "",
+        "Watching for: 2022 or newer CR-V, RAV4 or CX-5 from Honda, Toyota or Mazda.",
+        "Under $28,000. Any colour but white. Within 50 miles of 33101.",
+        "I check once a day and text you when something is worth a look.",
+      ].join("\n"),
+    );
+  });
+
+  it("names a model with its one make, and says twice a day on Plus and when nothing matches", () => {
+    const watched = fields({
+      makes: ["Honda"],
+      inventory: ["used", "certified"],
+      miles_max: 60_000,
+      drivetrains: ["AWD"],
+      features: ["apple_carplay"],
+      exclude_previous_use: ["rental", "fleet"],
+      radius_miles: 25,
+    });
+    expect(readBackText(watched, { checksPerDay: 2, cars: 0, change: true })).toBe(
+      [
+        "Nothing matches right now, so I will keep looking.",
+        "",
+        "Changed. Watching for: used or certified pre-owned Honda CR-V.",
+        "Under 60,000 miles. Drivetrain: AWD. With apple carplay. No rental or fleet cars. Within 25 miles of 33101.",
+        "I check twice a day and text you when something is worth a look.",
+      ].join("\n"),
+    );
+  });
+
+  it("never puts the buyer's wishes in a text", () => {
+    const watched = fields({ wishes: "no sunroof" });
+    expect(readBackText(watched, { checksPerDay: 1, cars: 1, change: false })).not.toContain(
+      "sunroof",
+    );
+    expect(searchName(fields({ models: [], body_types: ["SUV", "Pickup"], year_max: 2020 }))).toBe(
+      "2020 or older SUV or Pickup",
+    );
+  });
+});
+
+describe("when a search is checked, on the buyer's clock", () => {
+  const SPREAD_ZERO = "00000000-0000-4000-8000-000000000000";
+  const nine = [{ hour: 9, minute: 0 }];
+
+  it("moves each search on by 0 to 20 minutes, the same for a search every time", () => {
+    const spreads = Array.from({ length: 300 }, (_, i) =>
+      spreadMinutes(`${i.toString(16).padStart(8, "0")}-1111-4111-8111-111111111111`),
+    );
+    expect(Math.min(...spreads)).toBe(0);
+    expect(Math.max(...spreads)).toBe(20);
+    expect(spreadMinutes(SPREAD_ZERO)).toBe(0);
+    expect(spreadMinutes("0000000a-0000-4000-8000-000000000000")).toBe(10);
+  });
+
+  it("keeps 9:00 on the buyer's clock across the autumn change from daylight saving time", () => {
+    // On Saturday 31 October 2026 New York is four hours behind UTC; from Sunday 1 November, five.
+    const saturday = new Date("2026-10-31T12:00:00.000Z");
+    const first = nextCheckAt(saturday, {
+      times: nine,
+      timezone: "America/New_York",
+      searchId: SPREAD_ZERO,
+    });
+    expect(first.toISOString()).toBe("2026-10-31T13:00:00.000Z");
+    const second = nextCheckAt(first, {
+      times: nine,
+      timezone: "America/New_York",
+      searchId: SPREAD_ZERO,
+    });
+    expect(second.toISOString()).toBe("2026-11-01T14:00:00.000Z");
+  });
+
+  it("keeps it across the spring change too, and adds the search's spread", () => {
+    // Daylight saving time starts on Sunday 8 March 2026.
+    const spread = "0000000a-0000-4000-8000-000000000000";
+    const saturday = nextCheckAt(new Date("2026-03-07T10:00:00.000Z"), {
+      times: nine,
+      timezone: "America/New_York",
+      searchId: spread,
+    });
+    expect(saturday.toISOString()).toBe("2026-03-07T14:10:00.000Z");
+    const sunday = nextCheckAt(saturday, {
+      times: nine,
+      timezone: "America/New_York",
+      searchId: spread,
+    });
+    expect(sunday.toISOString()).toBe("2026-03-08T13:10:00.000Z");
+  });
+
+  it("takes the plan's times in order, on another clock, and New York's when the zone cannot be read", () => {
+    const plus = [
+      { hour: 9, minute: 0 },
+      { hour: 18, minute: 0 },
+    ];
+    const after = new Date("2026-11-27T18:00:00.000Z");
+    // 10:00 in Los Angeles: the next is 18:00 there.
+    expect(
+      nextCheckAt(after, {
+        times: plus,
+        timezone: "America/Los_Angeles",
+        searchId: SPREAD_ZERO,
+      }).toISOString(),
+    ).toBe("2026-11-28T02:00:00.000Z");
+    expect(
+      nextCheckAt(after, {
+        times: plus,
+        timezone: "Not/AZone",
+        searchId: SPREAD_ZERO,
+      }).toISOString(),
+    ).toBe("2026-11-27T23:00:00.000Z");
+    expect(
+      instantOnClock(
+        { year: 2026, month: 7, day: 4 },
+        { hour: 9, minute: 0 },
+        "Pacific/Honolulu",
+      ).toISOString(),
+    ).toBe("2026-07-04T19:00:00.000Z");
+  });
+
+  it("finds yesterday's evening check when it is still ahead just after midnight", () => {
+    const late = [{ hour: 23, minute: 55 }];
+    const spread = "00000014-0000-4000-8000-000000000000";
+    expect(spreadMinutes(spread)).toBe(20);
+    // 00:05 on 28 November in New York: the check of the 27th, at 23:55 and 20 minutes, is at 00:15.
+    const next = nextCheckAt(new Date("2026-11-28T05:05:00.000Z"), {
+      times: late,
+      timezone: "America/New_York",
+      searchId: spread,
+    });
+    expect(next.toISOString()).toBe("2026-11-28T05:15:00.000Z");
+  });
+});
+
+describe("the buyer's timezone from a ZIP code", () => {
+  it("reads the timezone a US ZIP code is in, from its point and the zone boundaries", () => {
+    expect(timezoneOfZip("33101")).toBe("America/New_York");
+    expect(timezoneOfZip("60601")).toBe("America/Chicago");
+    expect(timezoneOfZip("85001")).toBe("America/Phoenix");
+    expect(timezoneOfZip("90210")).toBe("America/Los_Angeles");
+    expect(timezoneOfZip("96813")).toBe("Pacific/Honolulu");
+    // Ontario, Oregon keeps Mountain time, which a table by state gets wrong.
+    expect(timezoneOfZip("97914")).toBe("America/Boise");
+  });
+
+  it("knows nothing of a code it does not hold, or of anything but five digits", () => {
+    for (const code of ["00000", "1234", "K1A0B1", "K1A", "__proto__", "constructor", ""]) {
+      expect(timezoneOfZip(code), code).toBeUndefined();
+    }
+  });
+});
+
+describe("a price drop (rule 8)", () => {
+  const settings = { PRICE_DROP_MIN_DOLLARS: 250, PRICE_DROP_MIN_PERCENT: 1 };
+
+  it("is at least $250 or 1%, whichever is more", () => {
+    expect(isPriceDrop(25_000, 24_900, settings)).toBe(false);
+    expect(isPriceDrop(25_000, 24_750, settings)).toBe(true);
+    expect(isPriceDrop(25_000, 24_700, settings)).toBe(true);
+    // 1% of $60,000 is $600, more than $250.
+    expect(isPriceDrop(60_000, 59_500, settings)).toBe(false);
+    expect(isPriceDrop(60_000, 59_400, settings)).toBe(true);
+    expect(isPriceDrop(25_000, 25_000, settings)).toBe(false);
+    expect(isPriceDrop(25_000, 26_000, settings)).toBe(false);
+  });
+});
+
+describe("the pace of requests to the provider", () => {
+  it("lets eight through in any ten seconds, and makes the ninth wait for the first to age out", async () => {
+    const clock = new FakePace();
+    const pace = new RequestPace(clock);
+    for (let i = 0; i < REQUESTS_PER_WINDOW; i += 1) {
+      await pace.take();
+      clock.at += 100;
+    }
+    expect(clock.waits).toEqual([]);
+    await pace.take();
+    // The first went at 0; the ninth comes at 800 and waits until 10,000.
+    expect(clock.waits).toEqual([REQUEST_WINDOW_MS - 800]);
+    expect(clock.at).toBe(REQUEST_WINDOW_MS);
+  });
+});
+
+describe("the best cars not yet shown", () => {
+  const row = (id: string, over: Partial<ListingRow> = {}) =>
+    ({
+      id,
+      status: "considered",
+      price: 25_000,
+      similarMedian: null,
+      similarCount: null,
+      ...over,
+    }) as ListingRow;
+
+  it("puts the cars furthest under similar cars first, then the newest, and leaves out shown ones", () => {
+    const rows = [
+      row("newest"),
+      row("over", { price: 27_000, similarMedian: 25_000, similarCount: 30 }),
+      row("under", { price: 23_000, similarMedian: 25_000, similarCount: 30 }),
+      row("few", { price: 20_000, similarMedian: 25_000, similarCount: 9 }),
+      row("shown", { status: "shown", price: 10_000, similarMedian: 25_000, similarCount: 30 }),
+      row("oldest"),
+    ];
+    expect(bestNotShown(rows, 5).map((car) => car.id)).toEqual([
+      "under",
+      "newest",
+      "few",
+      "oldest",
+      "over",
+    ]);
+    expect(bestNotShown(rows, 2).map((car) => car.id)).toEqual(["under", "newest"]);
+  });
+});

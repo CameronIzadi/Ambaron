@@ -2,9 +2,9 @@
 // that file has a database of its own.
 
 import { randomUUID } from "node:crypto";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, max } from "drizzle-orm";
 import type { Db } from "../src/db/client.js";
-import { events, timers } from "../src/db/schema.js";
+import { events, messages, searches, timers } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { STILL_LOOKING_TEXT } from "../src/timers/wording.js";
 import type { Harness } from "./helpers.js";
@@ -31,25 +31,42 @@ export async function newCustomer(h: Harness): Promise<{ phone: string; scope: S
 }
 
 /**
- * A still_looking timer, written as the owner role, as the housekeeping pass would write
- * one. Nothing plans this kind yet, so a test is the only thing that makes one.
+ * A still_looking timer that asks whether the buyer is still looking, written as the owner
+ * role, as the housekeeping pass would write one: about a running search of the buyer's, for
+ * the quiet stretch since their last text. The search is made here, so the timer's run finds
+ * what it checks for. The tests of how the pass plans one are in test/searches-idle.test.ts.
  */
 export async function addTimer(
   db: Db,
   scope: Scope,
   input: { dueAt: Date | string; dedupeKey?: string },
 ): Promise<string> {
-  const [row] = await systemRun(db, (tx) =>
-    tx
+  const [row] = await systemRun(db, async (tx) => {
+    const [search] = await tx
+      .insert(searches)
+      .values({
+        customerId: scope.customerId,
+        status: "active",
+        makes: ["Honda"],
+        postalCode: "33101",
+      })
+      .returning({ id: searches.id, createdAt: searches.createdAt });
+    const [latest] = await tx
+      .select({ at: max(messages.createdAt) })
+      .from(messages)
+      .where(and(eq(messages.customerId, scope.customerId), eq(messages.direction, "in")));
+    return tx
       .insert(timers)
       .values({
         customerId: scope.customerId,
         kind: "still_looking",
         dueAt: new Date(input.dueAt),
         dedupeKey: input.dedupeKey ?? `test-${randomUUID()}`,
+        subjectAt: latest?.at ?? search?.createdAt ?? new Date(0),
+        data: { step: "ask", searchIds: [search?.id] },
       })
-      .returning({ id: timers.id }),
-  );
+      .returning({ id: timers.id });
+  });
   if (!row) {
     throw new Error("could not write the timer");
   }

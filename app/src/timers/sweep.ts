@@ -6,26 +6,63 @@
 import {
   and,
   asc,
+  desc,
   eq,
   gt,
   inArray,
+  isNotNull,
   isNull,
   like,
   lte,
+  max,
   not,
   notInArray,
   or,
   sql,
 } from "drizzle-orm";
 import type { Clock } from "../core/clock.js";
+import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
-import { customers, timers } from "../db/schema.js";
+import { lockCustomer } from "../db/queries.js";
+import { actions, customers, messages, searches, timers } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import type { IngestResult } from "../events/router.js";
 import type { InboundEvent } from "../events/types.js";
+import { StillLookingData } from "./handlers.js";
 import { mustWait, TIMER_LIMITS, type TimerSettings } from "./settings.js";
 
 const DAY_MS = 86_400_000;
+/** The most quiet buyers one pass looks at. The rest wait for the next. */
+const IDLE_BUYERS_PER_PASS = 200;
+/** The most tries at one step of a quiet stretch, a day apart, before it is left. */
+const IDLE_TRIES = 14;
+/** How a timer ended when the limits on texting held it back, so that it is planned again. */
+const HELD_BACK = ["skipped: quiet hours", "skipped: daily cap"];
+
+/** IDLE_ASK_DAYS and IDLE_PAUSE_DAYS (docs/searches.md, rule 9). */
+export interface IdleSettings {
+  askDays: number;
+  pauseDays: number;
+}
+
+/**
+ * The first moment from `from` on when a timer may be raised for the buyer: outside their quiet
+ * hours and the minutes before them. Looked for ten minutes at a time, over a day at most.
+ */
+export function firstAwake(from: Date, timezone: string, settings: TimerSettings): Date {
+  let at = from;
+  for (let step = 0; step <= 144 && mustWait(at, timezone, settings); step += 1) {
+    at = new Date(at.getTime() + 10 * 60_000);
+  }
+  return at;
+}
+
+/** A buyer with a running search, as the planning of the idle question reads them. */
+interface QuietBuyer {
+  customerId: string;
+  timezone: string;
+  unaskedOffAt: Date | null;
+}
 
 export interface TimerSweepDeps {
   db: Db;
@@ -33,6 +70,8 @@ export interface TimerSweepDeps {
   settings: TimerSettings;
   /** The router's ingest. A raised timer reaches the queue through it, like any event. */
   ingest: (event: InboundEvent) => Promise<IngestResult>;
+  /** When a quiet buyer is asked and paused. Left out, no still_looking timer is planned. */
+  idle?: IdleSettings | undefined;
 }
 
 export class TimerSweep {
@@ -46,11 +85,192 @@ export class TimerSweep {
   }
 
   /**
-   * Writes the timers that are owed. Returns how many were written. No kind is planned
-   * yet: a still_looking timer exists only where a test wrote one as the owner role.
+   * Writes the timers that are owed. Returns how many were written. The one kind is
+   * still_looking, for a buyer whose searches have gone quiet (docs/searches.md, rule 9).
    */
   async plan(): Promise<number> {
-    return 0;
+    const idle = this.deps.idle;
+    if (!idle) {
+      return 0;
+    }
+    const now = this.deps.clock.now();
+    const quietSince = new Date(now.getTime() - idle.askDays * DAY_MS);
+    const lastText = sql`(select max(${messages.createdAt}) from ${messages} where ${messages.customerId} = ${searches.customerId} and ${messages.direction} = 'in')`;
+    // A buyer has a place here when a search of theirs is running and either they have been
+    // asked, or they have sent no text for IDLE_ASK_DAYS. With no text at all, the time their
+    // oldest running search was made stands in for their last text.
+    const quiet = await systemRun(this.deps.db, (tx) =>
+      tx
+        .select({
+          customerId: searches.customerId,
+          timezone: customers.timezone,
+          unaskedOffAt: customers.unaskedOffAt,
+        })
+        .from(searches)
+        .innerJoin(customers, eq(customers.id, searches.customerId))
+        .where(eq(searches.status, "active"))
+        .groupBy(searches.customerId, customers.timezone, customers.unaskedOffAt)
+        .having(
+          sql`bool_or(${searches.idleAskedAt} is not null) or coalesce(${lastText}, min(${searches.createdAt})) <= ${quietSince}`,
+        )
+        .orderBy(asc(searches.customerId))
+        .limit(IDLE_BUYERS_PER_PASS),
+    );
+    let planned = 0;
+    for (const buyer of quiet) {
+      planned += await systemRun(this.deps.db, (tx) => this.planIdle(tx, buyer, now, idle));
+    }
+    return planned;
+  }
+
+  /**
+   * One quiet buyer's next step, under their lock. The question is the step "ask". It counts
+   * as asked only once its text is recorded as sent: idle_asked_at is then set from that
+   * moment. Any text from the buyer after it clears idle_asked_at, and the searches keep
+   * running. IDLE_PAUSE_DAYS after it, with no text in between, the step is "pause". Nothing
+   * is planned while unasked texts are off. Returns how many timers it wrote.
+   */
+  private async planIdle(
+    tx: Tx,
+    buyer: QuietBuyer,
+    now: Date,
+    idle: IdleSettings,
+  ): Promise<number> {
+    await lockCustomer(tx, buyer.customerId);
+    const running = await tx
+      .select({ id: searches.id, idleAskedAt: searches.idleAskedAt, createdAt: searches.createdAt })
+      .from(searches)
+      .where(and(eq(searches.customerId, buyer.customerId), eq(searches.status, "active")));
+    if (running.length === 0) {
+      return 0;
+    }
+    const [latest] = await tx
+      .select({ at: max(messages.createdAt) })
+      .from(messages)
+      .where(and(eq(messages.customerId, buyer.customerId), eq(messages.direction, "in")));
+    const lastText = latest?.at ?? null;
+    const askedTimes = running.flatMap((row) =>
+      row.idleAskedAt ? [row.idleAskedAt.getTime()] : [],
+    );
+    if (askedTimes.length > 0) {
+      const askedAt = new Date(Math.max(...askedTimes));
+      if (lastText && lastText.getTime() > askedAt.getTime()) {
+        // The buyer answered, in any words.
+        await tx
+          .update(searches)
+          .set({ idleAskedAt: null })
+          .where(and(eq(searches.customerId, buyer.customerId), isNotNull(searches.idleAskedAt)));
+        return 0;
+      }
+      if (buyer.unaskedOffAt || now.getTime() < askedAt.getTime() + idle.pauseDays * DAY_MS) {
+        return 0;
+      }
+      const asked = running.filter((row) => row.idleAskedAt !== null).map((row) => row.id);
+      return this.planStep(tx, buyer, "pause", askedAt, asked, now);
+    }
+    if (buyer.unaskedOffAt) {
+      return 0;
+    }
+    const since = lastText ?? new Date(Math.min(...running.map((row) => row.createdAt.getTime())));
+    if (since.getTime() > now.getTime() - idle.askDays * DAY_MS) {
+      return 0;
+    }
+    const ids = running.map((row) => row.id);
+    // A question of this quiet stretch whose text is recorded as sent: the searches it named
+    // count as asked from the moment it was sent.
+    const asks = await tx
+      .select({ id: timers.id, data: timers.data })
+      .from(timers)
+      .where(
+        and(
+          eq(timers.customerId, buyer.customerId),
+          eq(timers.kind, "still_looking"),
+          eq(timers.subjectAt, since),
+          eq(timers.outcome, "sent"),
+          sql`${timers.data}->>'step' = 'ask'`,
+        ),
+      );
+    for (const ask of asks) {
+      const [text] = await tx
+        .select({ sentAt: actions.sentAt })
+        .from(actions)
+        .where(
+          and(
+            eq(actions.customerId, buyer.customerId),
+            eq(actions.idempotencyKey, idempotencyKey("timer", ask.id)),
+            eq(actions.status, "sent"),
+          ),
+        )
+        .limit(1);
+      if (!text?.sentAt) {
+        continue;
+      }
+      const about = StillLookingData.safeParse(ask.data);
+      const named = about.success ? ids.filter((id) => about.data.searchIds.includes(id)) : [];
+      if (named.length === 0) {
+        continue;
+      }
+      await tx
+        .update(searches)
+        .set({ idleAskedAt: text.sentAt })
+        .where(
+          and(
+            inArray(searches.id, named),
+            eq(searches.status, "active"),
+            isNull(searches.idleAskedAt),
+          ),
+        );
+      return 0;
+    }
+    return this.planStep(tx, buyer, "ask", since, ids, now);
+  }
+
+  /**
+   * Writes the timer for one step of a quiet stretch, if one is owed: when there is none yet,
+   * or the last one was held back by quiet hours or the daily cap, in which case the next is
+   * due a day after it. A step whose timer is still waiting, or that ended any other way, gets
+   * none.
+   */
+  private async planStep(
+    tx: Tx,
+    buyer: QuietBuyer,
+    step: StillLookingData["step"],
+    subjectAt: Date,
+    searchIds: string[],
+    now: Date,
+  ): Promise<number> {
+    const earlier = await tx
+      .select({ dueAt: timers.dueAt, outcome: timers.outcome })
+      .from(timers)
+      .where(
+        and(
+          eq(timers.customerId, buyer.customerId),
+          eq(timers.kind, "still_looking"),
+          eq(timers.subjectAt, subjectAt),
+          sql`${timers.data}->>'step' = ${step}`,
+        ),
+      )
+      .orderBy(desc(timers.dueAt));
+    const last = earlier[0];
+    if ((last && !HELD_BACK.includes(last.outcome ?? "")) || earlier.length >= IDLE_TRIES) {
+      return 0;
+    }
+    const from = last ? new Date(Math.max(now.getTime(), last.dueAt.getTime() + DAY_MS)) : now;
+    const data: StillLookingData = { step, searchIds: searchIds.slice(0, 50) };
+    const written = await tx
+      .insert(timers)
+      .values({
+        customerId: buyer.customerId,
+        kind: "still_looking",
+        dueAt: firstAwake(from, buyer.timezone, this.deps.settings),
+        // One timer for each try at each step of each quiet stretch.
+        dedupeKey: `still_looking:${step}:${buyer.customerId}:${subjectAt.toISOString()}:${earlier.length}`,
+        subjectAt,
+        data,
+      })
+      .onConflictDoNothing({ target: timers.dedupeKey })
+      .returning({ id: timers.id });
+    return written.length;
   }
 
   /**

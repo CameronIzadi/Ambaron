@@ -24,6 +24,11 @@ import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { customers, events, messages, runSteps, runs } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import {
+  NO_SEARCH_TO_END,
+  NO_SEARCH_TO_PAUSE,
+  NO_SEARCH_TO_RESUME,
+} from "../src/searches/wording.js";
 import { secretPlaceholder } from "../src/secrets/vault.js";
 import {
   everythingTheModelSaw,
@@ -223,13 +228,7 @@ describe("the allowance, its grace and past it", () => {
 
   it("runs a command registered by another slice past the grace, and only for the whole message", async () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
-    const ran: string[] = [];
-    for (const words of ["pause", "resume", "end my search"]) {
-      h.ambaron.commands.register(words, async (input) => {
-        ran.push(`${words} ${input.plan}`);
-        return "done";
-      });
-    }
+    // The searches slice registers "pause", "resume" and "end my search" (src/searches/commands.ts).
     expect(h.ambaron.commands.words()).toEqual([
       "end my search",
       "pause",
@@ -243,17 +242,19 @@ describe("the allowance, its grace and past it", () => {
     const phone = newPhone();
     // Inside the allowance a command's words are the model's to answer.
     await texts(h, phone, ["pause", "text 2", "text 3", "text 4", "text 5"]);
-    expect(ran).toEqual([]);
     const asked = h.model.requests.length;
     const sent = h.messaging.bodies(phone).length;
+    expect(h.messaging.bodies(phone)).not.toContain(NO_SEARCH_TO_PAUSE);
 
     await texts(h, phone, ["pause please, and also find me a truck"]);
-    expect(ran).toEqual([]);
     expect(h.messaging.bodies(phone).slice(sent)).toEqual([withLink(h, PAST_GRACE_FREE)]);
     await texts(h, phone, ["Pause", "end my search ", "RESUME"]);
-    expect(ran).toEqual(["pause free", "end my search free", "resume free"]);
-    // The commands wrote no text of their own, and the past-the-grace line is not sent again.
-    expect(h.messaging.bodies(phone)).toHaveLength(sent + 1);
+    // Each command answered in its own fixed words, and the past-the-grace line is not sent again.
+    expect(h.messaging.bodies(phone).slice(sent + 1)).toEqual([
+      NO_SEARCH_TO_PAUSE,
+      NO_SEARCH_TO_END,
+      NO_SEARCH_TO_RESUME,
+    ]);
     expect(h.model.requests).toHaveLength(asked);
   });
 

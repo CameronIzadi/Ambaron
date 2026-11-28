@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import type { Outbox } from "../actions/outbox.js";
 import type { AlertRunner } from "../alerts/types.js";
 import type { Approvals } from "../approvals/service.js";
+import type { PlanSettings } from "../billing/entitlements.js";
 import type { BillingEvents, PlanLinks } from "../billing/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -28,6 +29,7 @@ import {
   SearchFound,
   TimerFired,
 } from "../events/types.js";
+import type { ListingDesk } from "../listings/desk.js";
 import type { ProductDesk } from "../products/desk.js";
 import { safeErrorText } from "../secrets/redact.js";
 import type { TimerHandlers } from "../timers/handlers.js";
@@ -84,6 +86,10 @@ export interface RunnerDeps {
   payOnBehalf?: boolean;
   /** Searches for products. Tools reach a product catalogue only through it. */
   products?: ProductDesk;
+  /** The one caller of the listings provider. Tools reach car listings only through it. */
+  listings?: ListingDesk;
+  /** The settings each plan's limits are made from, for the search tools. */
+  planSettings?: PlanSettings;
   /** What a timer.fired event does: fixed wording from stored rows, with no model run. */
   timers: TimerHandlers;
   clock: Clock;
@@ -572,6 +578,8 @@ export class Runner {
       approvals: this.deps.approvals,
       products: this.deps.products,
       plans: this.deps.plans,
+      listings: this.deps.listings,
+      planSettings: this.deps.planSettings,
       payOnBehalf: this.deps.payOnBehalf === true,
       buyerWords: input.buyerWords,
       nextKey: keyMaker(input.eventId),

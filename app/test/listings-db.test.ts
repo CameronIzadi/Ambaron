@@ -58,8 +58,12 @@ async function twoBuyers() {
   return { h, a, b, searchA: await newSearch(a), searchB: await newSearch(b) };
 }
 
+/**
+ * A running search. Written as the owner role: a run stores a search as pending, and only the
+ * step that records its read-back as sent makes it active (drizzle/0002_search_read_back.sql).
+ */
 async function newSearch(scope: Scope): Promise<string> {
-  const [row] = await scope.run((tx) =>
+  const [row] = await systemRun(database.db, (tx) =>
     tx
       .insert(searches)
       .values({ customerId: scope.customerId, postalCode: "33101", status: "active" })

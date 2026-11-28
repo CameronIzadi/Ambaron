@@ -65,12 +65,19 @@ function optionalsOf(parameters: Record<string, unknown>): [string, Record<strin
 describe("how an optional argument is declared to the model", () => {
   it("requires every argument and lets an optional one be null, for every tool", () => {
     expect(ALL.map((spec) => spec.name).sort()).toEqual([
+      "car_details",
+      "change_search",
       "create_task",
+      "end_search",
       "find_products",
       "manage_plan",
+      "pause_search",
       "propose_payment",
       "remember_observation",
       "reply_to_customer",
+      "resume_search",
+      "save_search",
+      "show_matches",
       "show_products",
       "update_card",
       "upgrade_to_plus",
@@ -277,9 +284,52 @@ describe("every tool's arguments go through that one step", () => {
     }
     // Every optional argument there is: no tool's optional argument is an id today, so the
     // all-zeros id is tried only where one belongs, and a new optional id is tried here
-    // the day it is added.
-    expect(seen.sort()).toEqual(["create_task.due_at", "find_products.max_price_dollars"]);
-    expect(checked).toBe(4);
+    // the day it is added. The search tools' fields are each optional, and each is tried.
+    expect(seen.sort()).toEqual([
+      "change_search.body_types",
+      "change_search.clear_fields",
+      "change_search.colors",
+      "change_search.drivetrains",
+      "change_search.exclude_colors",
+      "change_search.exclude_previous_use",
+      "change_search.features",
+      "change_search.fuel_types",
+      "change_search.inventory",
+      "change_search.makes",
+      "change_search.miles_max",
+      "change_search.models",
+      "change_search.postal_code",
+      "change_search.price_max",
+      "change_search.radius_miles",
+      "change_search.transmissions",
+      "change_search.trims",
+      "change_search.wishes",
+      "change_search.year_max",
+      "change_search.year_min",
+      "create_task.due_at",
+      "find_products.max_price_dollars",
+      "save_search.body_types",
+      "save_search.colors",
+      "save_search.drivetrains",
+      "save_search.exclude_colors",
+      "save_search.exclude_previous_use",
+      "save_search.features",
+      "save_search.fuel_types",
+      "save_search.inventory",
+      "save_search.makes",
+      "save_search.miles_max",
+      "save_search.models",
+      "save_search.price_max",
+      "save_search.radius_miles",
+      "save_search.transmissions",
+      "save_search.trims",
+      "save_search.wishes",
+      "save_search.year_max",
+      "save_search.year_min",
+      "show_matches.count",
+    ]);
+    // Null for each, and a blank and spaces as well for the four that are text.
+    expect(checked).toBe(seen.length + 2 * 4);
   });
 
   it("refuses the all-zeros id for every required id of every tool, before the tool runs", async () => {
@@ -302,9 +352,16 @@ describe("every tool's arguments go through that one step", () => {
         checked.push(`${spec.name}.${key}`);
       }
     }
-    // No tool takes a required id outside a list today: the ids of show_products are a
-    // list, checked under "ids inside a list" below. A tool that adds one is checked here.
-    expect(checked).toEqual([]);
+    // The search tools each take a required id. The ids of show_products are a list,
+    // checked under "ids inside a list" below.
+    expect(checked.sort()).toEqual([
+      "car_details.listing_id",
+      "change_search.search_id",
+      "end_search.search_id",
+      "pause_search.search_id",
+      "resume_search.search_id",
+      "show_matches.search_id",
+    ]);
   });
 });
 
@@ -815,12 +872,15 @@ describe("what the model is told it cannot do yet", () => {
     const h = harness(database, { script: replyOnce("Hi.") });
     await h.text(newPhone(), "hey");
     const rules = h.model.requests[0]?.system ?? "";
-    // A product search exists on a stand-in catalogue. Watching listings, contacting
-    // dealers, payments and buying do not.
-    expect(rules).toContain("You can look for things to buy and show them with pictures.");
+    // Saved searches watch car listings, and a product search exists on a stand-in
+    // catalogue. Contacting dealers, payments and buying do not.
     expect(rules).toContain(
-      "Watching car listings, contacting dealers and payments are not built yet: you cannot watch listings, contact a dealer, pay for anything or buy anything. Say so plainly when the buyer asks.",
+      "You can save a search for cars and watch listings for the buyer, and you can look for things to buy and show them with pictures.",
     );
+    expect(rules).toContain(
+      "Contacting dealers and payments are not built yet: you cannot contact a dealer, pay for anything or buy anything. Say so plainly when the buyer asks.",
+    );
+    expect(rules).not.toContain("Watching car listings");
     expect(rules).not.toContain("You cannot search for products");
     // Nothing in the rules names a tool or a kind of work that was taken out.
     expect(rules).not.toMatch(
@@ -844,7 +904,7 @@ describe("ids inside a list", () => {
         (property) => property.type === "array",
       ),
     ).map((spec) => spec.name);
-    expect(names.sort()).toEqual(["show_products"]);
+    expect(names.sort()).toEqual(["change_search", "save_search", "show_products"]);
     // And the two tools of products are among the tools every check above walks.
     for (const name of ["find_products", "show_products"]) {
       expect(ALL.map((spec) => spec.name)).toContain(name);

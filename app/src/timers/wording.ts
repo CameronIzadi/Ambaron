@@ -4,3 +4,10 @@
 
 /** What the buyer is asked when their search has gone quiet. */
 export const STILL_LOOKING_TEXT = "Still looking for a car? Reply and I'll keep watching for you.";
+
+/**
+ * What the buyer is told when their searches are paused because the question above had no
+ * answer (docs/searches.md, rule 9).
+ */
+export const STILL_LOOKING_PAUSED_TEXT =
+  "I have not heard from you in a while, so I have paused your car search. Text me when you want me to start watching again.";

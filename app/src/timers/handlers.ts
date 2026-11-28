@@ -1,7 +1,7 @@
 // What a timer.fired event does. No model is asked: code reads the timer and what it is
 // about again, in the buyer's scope, and sends one text in fixed words or none. See docs/timers.md.
 
-import { and, eq, gt, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, max, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import type { Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
@@ -9,11 +9,11 @@ import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { ensureCustomerConversation, lockCustomer } from "../db/queries.js";
-import { actions, customers, type TimerKind, timers } from "../db/schema.js";
+import { actions, customers, messages, searches, type TimerKind, timers } from "../db/schema.js";
 import type { Scope } from "../db/scope.js";
 import type { TimerFired } from "../events/types.js";
 import { DEFAULT_TIMEZONE, mustWait, type TimerSettings } from "./settings.js";
-import { STILL_LOOKING_TEXT } from "./wording.js";
+import { STILL_LOOKING_PAUSED_TEXT, STILL_LOOKING_TEXT } from "./wording.js";
 
 const DAY_MS = 86_400_000;
 
@@ -228,10 +228,72 @@ export class TimerHandlers {
   }
 
   /**
-   * Asks a buyer whose search has gone quiet whether the buyer is still looking. Nothing plans
-   * this kind yet, so a row exists only where a test wrote one.
+   * A buyer whose searches have gone quiet (docs/searches.md, rule 9). The timer pass plans
+   * one of two steps: "ask" whether they are still looking, and, IDLE_PAUSE_DAYS after that
+   * question was delivered with no text from them in between, "pause" the searches and say so.
+   * The stored rows are read again here, under the buyer's lock, before a word is written: a
+   * search still running, no text from the buyer since the moment the timer was made for, and
+   * unasked texts not switched off. The pause and its text are one transaction, so the
+   * searches are never paused without the text being written down.
    */
   private stillLooking(scope: Scope, timer: TimerRow): Promise<string> {
-    return sendTimerText(this.deps, scope, timer, async () => ({ body: STILL_LOOKING_TEXT }));
+    return sendTimerText(this.deps, scope, timer, async (tx) => {
+      const about = StillLookingData.safeParse(timer.data);
+      if (!about.success || !timer.subjectAt) {
+        return { skip: "the timer names no search" };
+      }
+      const [customer] = await tx
+        .select({ unaskedOffAt: customers.unaskedOffAt })
+        .from(customers)
+        .limit(1);
+      if (!customer || customer.unaskedOffAt) {
+        return { skip: "unasked texts are off" };
+      }
+      const [latest] = await tx
+        .select({ at: max(messages.createdAt) })
+        .from(messages)
+        .where(eq(messages.direction, "in"));
+      if (latest?.at && latest.at.getTime() > timer.subjectAt.getTime()) {
+        return { skip: "the buyer has texted since" };
+      }
+      const running = await tx
+        .select({ id: searches.id })
+        .from(searches)
+        .where(
+          and(
+            inArray(searches.id, about.data.searchIds),
+            eq(searches.status, "active"),
+            about.data.step === "ask"
+              ? isNull(searches.idleAskedAt)
+              : isNotNull(searches.idleAskedAt),
+          ),
+        );
+      if (running.length === 0) {
+        return { skip: "no search is running" };
+      }
+      if (about.data.step === "ask") {
+        return { body: STILL_LOOKING_TEXT };
+      }
+      await tx
+        .update(searches)
+        .set({ status: "paused" })
+        .where(
+          and(
+            inArray(
+              searches.id,
+              running.map((row) => row.id),
+            ),
+            eq(searches.status, "active"),
+          ),
+        );
+      return { body: STILL_LOOKING_PAUSED_TEXT };
+    });
   }
 }
+
+/** What a still_looking timer is about, as the timer pass writes it. */
+export const StillLookingData = z.object({
+  step: z.enum(["ask", "pause"]),
+  searchIds: z.array(z.uuid()).min(1).max(50),
+});
+export type StillLookingData = z.infer<typeof StillLookingData>;

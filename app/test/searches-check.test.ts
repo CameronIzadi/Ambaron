@@ -1,0 +1,460 @@
+// The scheduled check of buyers' searches (docs/searches.md, rules 5 to 8 and 10, and "The
+// check"): code alone, at fixed times on the buyer's clock, claimed before the provider is
+// asked, and reporting only what stored rows decide, each thing once. The check looks across
+// customers, so each test has a database of its own.
+
+import { and, eq } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Database } from "../src/db/client.js";
+import { customers, events, listingCalls, listings, searches } from "../src/db/schema.js";
+import { type Scope, systemRun } from "../src/db/scope.js";
+import { visorTime } from "../src/listings/fake.js";
+import { markListingsShown, storeListings } from "../src/listings/store.js";
+import { FAILING_LINE, STATS_CALLS_MAX } from "../src/searches/check.js";
+import { nextCheckAt } from "../src/searches/schedule.js";
+import { freshDatabase, type Harness, harness } from "./helpers.js";
+import { listingQuery } from "./listing-fixtures.js";
+import {
+  alertsHandled,
+  carsOf,
+  checkFor,
+  FakePace,
+  fakeListings,
+  greetedBuyer,
+  runningSearch,
+  searchesOf,
+  searchScript,
+  setPlan,
+} from "./search-helpers.js";
+import { advanceTo, DAY, HOUR, MINUTE } from "./timer-helpers.js";
+
+let database: Database;
+beforeEach(async () => {
+  database = await freshDatabase();
+});
+afterEach(async () => {
+  await database.close();
+});
+
+/** A search id whose checks are moved on by no minutes, so its times can be written out. */
+const NO_SPREAD = "00000000-0000-4000-8000-00000000000a";
+
+async function setup(): Promise<{ h: Harness; phone: string; scope: Scope }> {
+  const h = harness(database, { script: searchScript({}) });
+  const buyer = await greetedBuyer(h);
+  // The stand-in lists its newest made-up car at the moment it is made. Two hours on, none of
+  // its cars is new to a search made now, so each test adds the cars it means.
+  h.clock.advanceMinutes(120);
+  return { h, ...buyer };
+}
+
+/** Makes a search due now, as its time coming round would. */
+async function makeDue(h: Harness, id: string): Promise<void> {
+  await systemRun(h.ambaron.db, (tx) =>
+    tx.update(searches).set({ nextCheckAt: h.clock.now() }).where(eq(searches.id, id)),
+  );
+}
+
+const searchRow = async (h: Harness, id: string) =>
+  (await systemRun(h.ambaron.db, (tx) => tx.select().from(searches).where(eq(searches.id, id))))[0];
+
+/** The newest-cars searches a check made, as the stand-in received them. */
+const newestAsked = (h: Harness) =>
+  fakeListings(h).queries.filter(
+    (entry) => entry.kind === "search" && entry.query.vins.length === 0,
+  );
+
+/** One car the stand-in now lists, stored for a search as shown at a price, as an earlier text left it. */
+async function shownCar(h: Harness, scope: Scope, searchId: string, price = 25_000) {
+  const car = fakeListings(h).add({
+    make: "Honda",
+    model: "CR-V",
+    year: 2023,
+    inventory_type: "used",
+    price,
+    price_with_fees: price,
+  });
+  const found = await h.ambaron.listings.search(listingQuery({ vins: [car.vin], limit: 1 }));
+  const [row] = await scope.run((tx) =>
+    storeListings(tx, scope.customerId, searchId, found.listings, h.clock.now()),
+  );
+  await scope.run((tx) =>
+    markListingsShown(tx, [{ id: row?.id ?? "", price, seq: 1 }], h.clock.now()),
+  );
+  return { vin: car.vin, id: row?.id ?? "" };
+}
+
+describe("a search just made active", () => {
+  it("is given its first check time on the buyer's clock, and no provider call", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope, { id: NO_SPREAD });
+    const asked = fakeListings(h).queries.length;
+    const pass = await checkFor(h).run();
+    expect(pass).toMatchObject({ scheduled: 1, checked: 0 });
+    expect(fakeListings(h).queries.length).toBe(asked);
+    // 10:00 in New York on Friday 13 November: the next 9:00 there is Saturday's.
+    expect((await searchRow(h, id))?.nextCheckAt?.toISOString()).toBe("2026-11-14T14:00:00.000Z");
+    expect((await searchRow(h, id))?.checkCount).toBe(0);
+  });
+
+  it("is scheduled by housekeeping, beside the timer pass", async () => {
+    const { h, scope } = await setup();
+    await runningSearch(h, scope);
+    const done = await h.ambaron.housekeeping();
+    expect(done.checks).toMatchObject({ scheduled: 1, checked: 0, failed: 0 });
+  });
+});
+
+describe("a check", () => {
+  it("claims before it asks, so two passes at once run one check", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    await makeDue(h, id);
+    h.clock.advanceMinutes(5);
+    fakeListings(h).add({ make: "Honda", model: "CR-V" });
+    const [one, two] = await Promise.all([checkFor(h).run(), checkFor(h).run()]);
+    expect((one?.found ?? 0) + (two?.found ?? 0)).toBe(1);
+    expect(newestAsked(h)).toHaveLength(1);
+    expect((await searchRow(h, id))?.checkCount).toBe(1);
+    expect(alertsHandled(h)).toHaveLength(1);
+  });
+
+  it("writes no event, and starts nothing, when it finds nothing new", async () => {
+    const { h, phone, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    await makeDue(h, id);
+    const texts = h.messaging.bodies(phone).length;
+    const asked = h.model.requests.length;
+    expect(await checkFor(h).run()).toMatchObject({ checked: 1, found: 0 });
+    const found = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.type, "search.found")),
+    );
+    expect(found).toEqual([]);
+    expect(alertsHandled(h)).toEqual([]);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect(h.model.requests).toHaveLength(asked);
+    expect(await searchRow(h, id)).toMatchObject({ checkCount: 1, failedChecks: 0 });
+    expect((await searchRow(h, id))?.lastCheckedAt).toEqual(h.clock.now());
+  });
+
+  it("reports a car with no row for its VIN in the search as new, and one already stored as nothing", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    // Stored before the check, as the search's first results would be.
+    const stored = fakeListings(h).add({ make: "Honda", model: "CR-V" });
+    const [known] = (
+      await h.ambaron.listings.search(listingQuery({ vins: [stored.vin], limit: 1 }))
+    ).listings;
+    await scope.run((tx) =>
+      storeListings(tx, scope.customerId, id, known ? [known] : [], h.clock.now()),
+    );
+    await makeDue(h, id);
+    expect(await checkFor(h).run()).toMatchObject({ found: 0 });
+
+    h.clock.advanceMinutes(60);
+    const fresh = fakeListings(h).add({ make: "Honda", model: "CR-V" });
+    await makeDue(h, id);
+    expect(await checkFor(h).run()).toMatchObject({ found: 1 });
+    const [event] = alertsHandled(h);
+    const cars = await carsOf(h, id);
+    const freshRow = cars.find((car) => car.vin === fresh.vin);
+    expect(event).toMatchObject({
+      type: "search.found",
+      source: "check",
+      searchId: id,
+      checkCount: 2,
+      externalId: `${id}:2`,
+      items: [{ listingId: freshRow?.id, kind: "new" }],
+    });
+    expect(freshRow?.status).toBe("considered");
+    // A second hand-over of the same check is dropped by its id.
+    const again = await h.ambaron.router.ingest(event as never);
+    expect(again).toEqual({ status: "duplicate" });
+  });
+
+  it("keeps at most eight new cars, the best against similar cars first and then the newest, with three statistics calls at most", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope, { models: [] });
+    const fake = fakeListings(h);
+    const tenDaysAgo = visorTime(new Date(h.clock.now().getTime() - 10 * DAY));
+    // Similar cars for sale for some time: the median the comparison is made against.
+    for (let i = 0; i < 12; i += 1) {
+      fake.add({
+        make: "Honda",
+        model: "CR-V",
+        year: 2024,
+        inventory_type: "used",
+        price: 30_000,
+        listed_at: tenDaysAgo,
+      });
+    }
+    await makeDue(h, id);
+    h.clock.advanceMinutes(30);
+    // The cheap one is listed first, so nine newer cars come after it.
+    const cheap = fake.add({
+      make: "Honda",
+      model: "CR-V",
+      year: 2024,
+      inventory_type: "used",
+      price: 24_000,
+    });
+    const groups = [
+      ["CR-V", 2023],
+      ["Civic", 2024],
+      ["Civic", 2022],
+      ["CR-V", 2024],
+    ] as const;
+    for (let i = 0; i < 9; i += 1) {
+      h.clock.advanceMinutes(1);
+      const [model, year] = groups[i % groups.length] as (typeof groups)[number];
+      fake.add({ make: "Honda", model, year, inventory_type: "used", price: 26_000 + i });
+    }
+    const pass = await checkFor(h).run();
+    expect(pass).toMatchObject({ found: 1 });
+    const stats = fake.queries.filter((entry) => entry.kind === "priceStats");
+    expect(stats.length).toBeLessThanOrEqual(STATS_CALLS_MAX);
+    expect(stats.length).toBe(3);
+    for (const entry of stats) {
+      // Similar cars are of one make, model and year, of the same class, in the search's radius.
+      expect(entry.query).toMatchObject({
+        makes: ["Honda"],
+        inventory: ["used", "certified"],
+        postalCode: "33101",
+        radiusMiles: 50,
+        priceMax: null,
+        colors: [],
+      });
+      expect(entry.query.models).toHaveLength(1);
+      expect(entry.query.years).toHaveLength(1);
+    }
+    const [event] = alertsHandled(h);
+    expect(event?.items).toHaveLength(8);
+    const cars = await carsOf(h, id);
+    expect(cars).toHaveLength(8);
+    const first = cars.find((car) => car.id === event?.items[0]?.listingId);
+    expect(first).toMatchObject({ vin: cheap.vin, similarMedian: 30_000 });
+    expect(first?.similarCount).toBeGreaterThanOrEqual(10);
+    // The costs went on the ledger against this buyer and this search.
+    const calls = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(listingCalls).where(eq(listingCalls.searchId, id)),
+    );
+    expect(calls.map((entry) => entry.kind).sort()).toEqual([
+      "price_stats",
+      "price_stats",
+      "price_stats",
+      "search",
+    ]);
+  });
+
+  it("reports a price lower by $300 as a drop, once, and one lower by $100 as nothing", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    const car = await shownCar(h, scope, id, 25_000);
+    const check = checkFor(h);
+    fakeListings(h).setPrice(car.vin, 24_900);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    // The stored price follows the provider's.
+    expect((await carsOf(h, id))[0]).toMatchObject({ price: 24_900, shownPrice: 25_000 });
+
+    h.clock.advanceMinutes(60);
+    fakeListings(h).setPrice(car.vin, 24_700);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ found: 1 });
+    expect(alertsHandled(h).at(-1)?.items).toEqual([{ listingId: car.id, kind: "price_drop" }]);
+
+    h.clock.advanceMinutes(60);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    expect(alertsHandled(h)).toHaveLength(1);
+  });
+
+  it("reports a shown car missing from the recheck as gone, once, and marks it so", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    const car = await shownCar(h, scope, id);
+    const check = checkFor(h);
+    fakeListings(h).remove(car.vin);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ found: 1 });
+    expect(alertsHandled(h).at(-1)?.items).toEqual([{ listingId: car.id, kind: "gone" }]);
+    expect((await carsOf(h, id))[0]?.status).toBe("gone");
+    const rechecks = fakeListings(h).queries.filter((entry) => entry.query.vins.length > 0);
+    expect(rechecks.at(-1)?.query.vins).toEqual([car.vin]);
+
+    h.clock.advanceMinutes(60);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    expect(alertsHandled(h)).toHaveLength(1);
+  });
+
+  it("reports a car the recheck finds no longer for sale as gone", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    const shown = await shownCar(h, scope, id);
+    const held = fakeListings(h)
+      .all()
+      .find((entry) => entry.vin === shown.vin);
+    fakeListings(h).remove(shown.vin);
+    fakeListings(h).add({ ...held, vin: shown.vin, inventory_status: "sold" });
+    await makeDue(h, id);
+    await checkFor(h).run();
+    expect(alertsHandled(h).at(-1)?.items).toEqual([{ listingId: shown.id, kind: "gone" }]);
+  });
+
+  it("changes nothing stored but its count when the provider fails, and logs the third failure in a row once", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    const car = await shownCar(h, scope, id);
+    const logged: string[] = [];
+    const check = checkFor(h, new FakePace(), (line) => logged.push(line));
+    const before = await carsOf(h, id);
+    fakeListings(h).mode = "fail";
+    for (let i = 1; i <= 4; i += 1) {
+      await makeDue(h, id);
+      expect(await check.run()).toMatchObject({ failed: 1 });
+      expect(await searchRow(h, id)).toMatchObject({ failedChecks: i, lastCheckedAt: null });
+      h.clock.advanceMinutes(60);
+    }
+    expect(logged).toEqual([FAILING_LINE]);
+    expect(await carsOf(h, id)).toEqual(before);
+    expect(alertsHandled(h)).toEqual([]);
+    fakeListings(h).mode = "ok";
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1 });
+    expect((await searchRow(h, id))?.failedChecks).toBe(0);
+    expect(car.vin).toBeTruthy();
+  });
+
+  it("runs for no search that is not active, and for no buyer who turned unasked texts off", async () => {
+    const { h, scope } = await setup();
+    const paused = await runningSearch(h, scope, { status: "paused" });
+    const other = await greetedBuyer(h);
+    const off = await runningSearch(h, other.scope);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(customers)
+        .set({ unaskedOffAt: h.clock.now() })
+        .where(eq(customers.id, other.scope.customerId)),
+    );
+    await makeDue(h, paused);
+    await makeDue(h, off);
+    fakeListings(h).add({ make: "Honda", model: "CR-V" });
+    const asked = fakeListings(h).queries.length;
+    expect(await checkFor(h).run()).toMatchObject({ checked: 0, found: 0, failed: 0, held: 0 });
+    expect(fakeListings(h).queries.length).toBe(asked);
+    expect((await searchRow(h, paused))?.checkCount).toBe(0);
+    expect((await searchRow(h, off))?.checkCount).toBe(0);
+    expect(alertsHandled(h)).toEqual([]);
+  });
+
+  it("holds a free buyer to one checked search, and checks a second on Plus", async () => {
+    const { h, scope } = await setup();
+    const oldest = await runningSearch(h, scope);
+    h.clock.advanceMinutes(1);
+    const second = await runningSearch(h, scope, { models: ["Civic"] });
+    await makeDue(h, oldest);
+    await makeDue(h, second);
+    expect(await checkFor(h).run()).toMatchObject({ checked: 1, held: 1 });
+    expect(newestAsked(h)).toHaveLength(1);
+    expect(newestAsked(h)[0]?.query.models).toEqual(["CR-V"]);
+    // The held one is moved on to its next time all the same.
+    expect((await searchRow(h, second))?.checkCount).toBe(1);
+    await setPlan(h, scope, "plus");
+    await makeDue(h, oldest);
+    await makeDue(h, second);
+    expect(await checkFor(h).run()).toMatchObject({ checked: 2, held: 0 });
+  });
+
+  it("sets the next check from the plan and the buyer's clock at the moment of the check, across a daylight-saving change", async () => {
+    const { h, scope } = await setup();
+    // Saturday 31 October 2026, 9:30 in New York, still on daylight saving time.
+    advanceTo(h, "2026-10-31T13:30:00.000Z");
+    const id = await runningSearch(h, scope, { id: NO_SPREAD });
+    await makeDue(h, id);
+    await checkFor(h).run();
+    // Sunday's 9:00 in New York is an hour later in UTC.
+    expect((await searchRow(h, id))?.nextCheckAt?.toISOString()).toBe("2026-11-01T14:00:00.000Z");
+    // A buyer on Plus who moved to Los Angeles: the plan and the clock are read at the check.
+    await setPlan(h, scope, "plus");
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(customers)
+        .set({ timezone: "America/Los_Angeles" })
+        .where(eq(customers.id, scope.customerId)),
+    );
+    advanceTo(h, "2026-11-01T14:00:00.000Z");
+    await checkFor(h).run();
+    // 6:00 in Los Angeles; the next is 9:00 there.
+    expect((await searchRow(h, id))?.nextCheckAt?.toISOString()).toBe(
+      nextCheckAt(h.clock.now(), {
+        times: [
+          { hour: 9, minute: 0 },
+          { hour: 18, minute: 0 },
+        ],
+        timezone: "America/Los_Angeles",
+        searchId: id,
+      }).toISOString(),
+    );
+    expect((await searchRow(h, id))?.nextCheckAt?.toISOString()).toBe("2026-11-01T17:00:00.000Z");
+  });
+
+  it("keeps to eight requests in any ten seconds across all searches", async () => {
+    const { h, scope } = await setup();
+    for (let i = 0; i < 5; i += 1) {
+      const other = await greetedBuyer(h);
+      const id = await runningSearch(h, other.scope);
+      await shownCar(h, other.scope, id);
+      await makeDue(h, id);
+    }
+    expect(scope).toBeDefined();
+    const pace = new FakePace();
+    const pass = await checkFor(h, pace).run();
+    expect(pass.checked).toBe(5);
+    // Five checks of two requests each: the ninth waited for the first to be ten seconds old.
+    expect(pace.waits).toEqual([10_000]);
+  });
+
+  it("asks for cars first seen since the last check, less an hour", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    await makeDue(h, id);
+    await checkFor(h).run();
+    const first = newestAsked(h).at(-1)?.query.listedAfter;
+    const made = (await searchRow(h, id))?.createdAt;
+    expect(first?.getTime()).toBe((made?.getTime() ?? 0) - HOUR);
+    h.clock.advanceMinutes(24 * 60);
+    await makeDue(h, id);
+    await checkFor(h).run();
+    expect(newestAsked(h).at(-1)?.query.listedAfter?.getTime()).toBe(
+      h.clock.now().getTime() - 24 * HOUR - HOUR,
+    );
+    expect(MINUTE).toBe(60_000);
+  });
+
+  it("stores nothing and reports nothing for a search ended while the provider was asked", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    await makeDue(h, id);
+    fakeListings(h).add({ make: "Honda", model: "CR-V" });
+    const fake = fakeListings(h);
+    const search = fake.search.bind(fake);
+    fake.search = async (query) => {
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.update(searches).set({ status: "ended" }).where(eq(searches.id, id)),
+      );
+      return search(query);
+    };
+    await checkFor(h).run();
+    expect(await carsOf(h, id)).toEqual([]);
+    expect(alertsHandled(h)).toEqual([]);
+    const shown = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select()
+        .from(listings)
+        .where(and(eq(listings.searchId, id))),
+    );
+    expect(shown).toEqual([]);
+    expect((await searchesOf(h, scope))[0]?.status).toBe("ended");
+  });
+});

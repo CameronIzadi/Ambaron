@@ -56,6 +56,12 @@ export const MessagePayload = z.object({
       addresses: z.boolean().optional(),
     })
     .optional(),
+  /**
+   * Set when this text reads a saved search back to the buyer (docs/searches.md, rule 2). The
+   * step that records it as sent makes that search active, and the one it replaces
+   * `replaced`. A text that fails or cannot be confirmed leaves the search pending.
+   */
+  readBack: z.object({ search: z.uuid(), replaces: z.uuid().optional() }).optional(),
 });
 export type MessagePayload = z.infer<typeof MessagePayload>;
 

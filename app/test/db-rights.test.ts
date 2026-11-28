@@ -43,7 +43,11 @@ async function newScope(): Promise<Scope> {
 }
 
 /** An action of the buyer's, of any kind, as a run would record it. */
-async function addAction(scope: Scope, kind: ActionKind): Promise<string> {
+async function addAction(
+  scope: Scope,
+  kind: ActionKind,
+  payload: Record<string, unknown> = {},
+): Promise<string> {
   const [row] = await scope.run((tx) =>
     tx
       .insert(actions)
@@ -51,7 +55,7 @@ async function addAction(scope: Scope, kind: ActionKind): Promise<string> {
         customerId: scope.customerId,
         kind,
         idempotencyKey: unique("key"),
-        payload: {},
+        payload,
         status: "sent",
         policyReason: "for a test",
       })
@@ -485,7 +489,8 @@ describe("the run role's rights on what listings, searches and plans need", () =
     const scope = await newScope();
     const searchId = await addSearch(scope);
     const mine = eq(searches.id, searchId);
-    const readBack = await addAction(scope, "message.send");
+    // The text that read this search back, recorded as sent: only then may a run make it active.
+    const readBack = await addAction(scope, "message.send", { readBack: { search: searchId } });
     await scope.run((tx) =>
       tx
         .update(searches)

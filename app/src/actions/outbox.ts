@@ -24,6 +24,7 @@ import {
 } from "../listings/store.js";
 import { cardText, goneCardText } from "../listings/wording.js";
 import { markProductsShown, threadHasOurText } from "../products/store.js";
+import { activateReadBack } from "../searches/store.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
 import { ContactCardPayload, MessagePayload, PaymentPayload, SignInPayload } from "./payloads.js";
@@ -302,9 +303,10 @@ export class Outbox {
       return { status, error: message, ...(told ? { notice: told.status } : {}) };
     }
 
-    // One step: what the send changed, the text that tells the buyer, and the mark "sent".
+    // One step: the mark "sent", what the send changed and the text that tells the buyer.
+    // The mark goes first, so that what the send changed can rest on it: a search is made
+    // active only once its read-back is recorded as sent, and the database checks that.
     const followUp = await scope.run(async (tx) => {
-      const text = await sent.finalize?.(tx);
       await tx
         .update(actions)
         .set({
@@ -314,7 +316,7 @@ export class Outbox {
           updatedAt: this.deps.clock.now(),
         })
         .where(eq(actions.id, claimed.id));
-      return text;
+      return sent.finalize?.(tx);
     });
     // If this send does not happen now, housekeeping sends the recorded text later.
     const told = followUp ? await this.dispatch(scope, followUp.id) : undefined;
@@ -744,6 +746,10 @@ export class Outbox {
         // Only now has the buyer been shown these products, and these cars at these prices.
         await markProductsShown(tx, outgoing.shownProducts, now);
         await markListingsShown(tx, outgoing.shownCars, now);
+        // Only now has the buyer read the search back, so only now does it count.
+        if (payload.readBack) {
+          await activateReadBack(tx, action.id, payload.readBack, now);
+        }
         return undefined;
       },
     };

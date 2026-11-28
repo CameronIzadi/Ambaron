@@ -48,7 +48,9 @@ async function buyerWithCars(
   if (options.greeted === false) {
     expect(h.messaging.bodies(phone)).toEqual([]);
   }
-  const [search] = await scope.run((tx) =>
+  // A running search, written as the owner role: a run stores a search as pending, and only
+  // the step that records its read-back as sent makes it active.
+  const [search] = await systemRun(h.ambaron.db, (tx) =>
     tx
       .insert(searches)
       .values({ customerId: scope.customerId, postalCode: "33101", status: "active" })

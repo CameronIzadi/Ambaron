@@ -4,6 +4,7 @@ import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { MessagePayload, PaymentPayload } from "../actions/payloads.js";
 import { alertTools } from "../alerts/tools.js";
 import type { ApprovalSummary, Approvals } from "../approvals/service.js";
+import type { PlanSettings } from "../billing/entitlements.js";
 import { billingTools } from "../billing/tools.js";
 import type { PlanLinks } from "../billing/types.js";
 import { cleanLabel } from "../core/clean.js";
@@ -23,6 +24,7 @@ import {
   tasks,
 } from "../db/schema.js";
 import { ClaimLost, type Scope } from "../db/scope.js";
+import type { ListingDesk } from "../listings/desk.js";
 import type { ProductDesk } from "../products/desk.js";
 import { productTools } from "../products/tools.js";
 import { searchTools } from "../searches/tools.js";
@@ -73,6 +75,13 @@ export interface ToolContext {
    * payment provider. Left out, none is connected.
    */
   plans?: PlanLinks | undefined;
+  /**
+   * The one caller of the listings provider (docs/listings.md). The only way a tool reaches
+   * car listings. Left out, none is connected.
+   */
+  listings?: ListingDesk | undefined;
+  /** The settings each plan's limits are made from (docs/billing.md, rule 2). */
+  planSettings?: PlanSettings | undefined;
   /**
    * What the last reply_to_customer call that reached its handler gave as `finished`. The
    * runner clears it before it carries out an answer and reads it afterwards, to decide
@@ -252,6 +261,7 @@ function recordText(
     pictures?: MessagePayload["pictures"];
     shows?: MessagePayload["shows"];
     cars?: MessagePayload["cars"];
+    readBack?: MessagePayload["readBack"];
   } = {},
 ) {
   return ctx.outbox.record(tx, {

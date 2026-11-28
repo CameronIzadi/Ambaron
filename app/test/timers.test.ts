@@ -1,7 +1,7 @@
 // The timer mechanism and the limits on texting the buyer unasked, against docs/timers.md:
 // one timer, one event, one text; quiet hours; the daily cap; and no model run. The one
-// kind of timer left is still_looking, and nothing plans it yet, so every timer here is
-// written by the test as the owner role.
+// kind of timer left is still_looking. Every timer here is written by the test as the owner
+// role; how the pass plans one is tested in test/searches-idle.test.ts.
 
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -61,7 +61,7 @@ const sendDeps = (h: ReturnType<typeof harness>) => ({
 });
 
 describe("still_looking, the one kind of timer", () => {
-  it("is planned by nothing, and sends its fixed words", async () => {
+  it("sends its fixed words", async () => {
     expect(STILL_LOOKING).toBe("Still looking for a car? Reply and I'll keep watching for you.");
     const h = harness(database);
     const { phone, scope } = await newCustomer(h);

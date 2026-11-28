@@ -21,6 +21,7 @@ import { type Config, listingsFrom, paymentsFrom, SettingsError } from "./config
 import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import { Router } from "./events/router.js";
+import type { InboundEvent } from "./events/types.js";
 import { createHttpApp } from "./http/app.js";
 import { ListingCalls } from "./listings/calls.js";
 import { ListingDesk } from "./listings/desk.js";
@@ -31,6 +32,8 @@ import { VisorListings } from "./listings/visor.js";
 import { ProductDesk } from "./products/desk.js";
 import { FakeCatalogue } from "./products/fake.js";
 import type { ProductProvider } from "./products/types.js";
+import { type CheckPass, SearchCheck } from "./searches/check.js";
+import { registerSearchCommands } from "./searches/commands.js";
 import { Vault } from "./secrets/vault.js";
 import { TimerHandlers } from "./timers/handlers.js";
 import { timerSettingsFrom } from "./timers/settings.js";
@@ -112,12 +115,16 @@ export interface Ambaron {
    */
   housekeeping(): Promise<{
     timers: { planned: number; raised: number };
+    /** The scheduled check of buyers' searches (docs/searches.md). */
+    checks: CheckPass;
     stuck: number;
     released: number;
     requeued: number;
   }>;
   /** The timer pass of housekeeping, by itself. For tests. */
   timerSweep: TimerSweep;
+  /** The check of buyers' searches, by itself. For tests. */
+  searchCheck: SearchCheck;
   migrate(): Promise<void>;
   close(): Promise<void>;
 }
@@ -271,6 +278,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   const billing = new Billing({ db, outbox, vault, clock, payments });
   const commands = new WholeMessageCommands();
   registerPlanCommands(commands, { outbox, plans: billing });
+  // "pause", "resume" and "end my search" past the allowance (docs/billing.md, rule 4).
+  registerSearchCommands(commands, { outbox, clock, config });
   // In this order: a buyer must always be able to stop, so the opt-out words are read before
   // the allowance can hold a text back (docs/billing.md, rule 4).
   const gateDeps = { outbox, clock, config };
@@ -297,6 +306,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     approvals,
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
     products,
+    listings,
+    planSettings: config,
     timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
     alerts,
     billing,
@@ -308,21 +319,26 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
 
   // The router is built after the queue, and housekeeping needs the router, hence the late binding.
   let router: Router | undefined;
+  const ingest = (event: InboundEvent) => {
+    if (!router) {
+      throw new Error("the router is not built yet");
+    }
+    return router.ingest(event);
+  };
   const timerSweep = new TimerSweep({
     db,
     clock,
     settings: timerSettings,
-    ingest: (event) => {
-      if (!router) {
-        throw new Error("the router is not built yet");
-      }
-      return router.ingest(event);
-    },
+    ingest,
+    idle: { askDays: config.IDLE_ASK_DAYS, pauseDays: config.IDLE_PAUSE_DAYS },
   });
+  const searchCheck = new SearchCheck({ db, clock, listings, settings: config, ingest });
   const housekeeping = async () => {
     const done = {
       // First, so that a text a timer wrote down in this pass is seen by the sweeps below.
       timers: await timerSweep.run(),
+      // Beside the timer pass: a check of a search is code alone, and may raise an event.
+      checks: await searchCheck.run(),
       stuck: await outbox.sweepStuck(),
       released: await outbox.sweepApproved(),
       requeued: router ? await router.requeueStale() : 0,
@@ -424,6 +440,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     fakes,
     housekeeping,
     timerSweep,
+    searchCheck,
     migrate: () => database.migrate(),
     close: () => database.close(),
   };

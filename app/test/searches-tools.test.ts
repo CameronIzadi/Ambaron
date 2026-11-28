@@ -1,0 +1,733 @@
+// The tools for a buyer's saved searches (docs/searches.md, rules 1 to 4, 6 and 10, and "The
+// tools"), the read-back that makes a search count, the trigger that holds a run to it, the
+// buyer's clock from the ZIP code, the three whole-message commands past the allowance, and
+// what the model is shown of searches and cars.
+
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { executeTool, type ToolContext, toolsFor } from "../src/agent/tools.js";
+import type { Database } from "../src/db/client.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
+import { actions, customers, events, listings, searches } from "../src/db/schema.js";
+import { systemRun } from "../src/db/scope.js";
+import { fieldsOf, NO_POSTAL_CODE, NOTHING_NAMED, type SearchRow } from "../src/searches/fields.js";
+import { FIRST_RESULTS } from "../src/searches/tools.js";
+import {
+  endedText,
+  MATCHES_TEXT,
+  pausedText,
+  RESUME_OVER_LIMIT,
+  resumedText,
+} from "../src/searches/wording.js";
+import {
+  freshDatabase,
+  type Harness,
+  harness,
+  newPhone,
+  refusal,
+  whatTheModelKnows,
+} from "./helpers.js";
+import {
+  CRV,
+  carsOf,
+  fakeListings,
+  greetedBuyer,
+  lastOutput,
+  once,
+  onceWith,
+  runningSearch,
+  says,
+  searchesOf,
+  searchScript,
+  setPlan,
+} from "./search-helpers.js";
+
+let database: Database;
+beforeAll(async () => {
+  database = await freshDatabase();
+});
+afterAll(async () => {
+  await database.close();
+});
+
+const SEARCH_TOOLS = [
+  "car_details",
+  "change_search",
+  "end_search",
+  "pause_search",
+  "resume_search",
+  "save_search",
+  "show_matches",
+];
+
+/** Every optional field of save_search, as the real model sends it when it has nothing: null. */
+const ALL_NULL = {
+  makes: null,
+  models: null,
+  trims: null,
+  year_min: null,
+  year_max: null,
+  inventory: null,
+  body_types: null,
+  drivetrains: null,
+  fuel_types: null,
+  transmissions: null,
+  price_max: null,
+  miles_max: null,
+  colors: null,
+  exclude_colors: null,
+  features: null,
+  exclude_previous_use: null,
+  radius_miles: null,
+  wishes: null,
+};
+
+/** A harness whose model saves a CR-V search when the buyer asks, and does what else is listed. */
+function withSearch(turns: Parameters<typeof searchScript>[0] = {}, settings = {}): Harness {
+  return harness(database, {
+    script: searchScript({ "find me a cr-v": once("save_search", CRV), ...turns }),
+    settings,
+  });
+}
+
+describe("save_search", () => {
+  it("reads the search back with the first three cars, and makes it active only in the step that records that text as sent", async () => {
+    const h = withSearch();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const [search] = await searchesOf(h, scope);
+    expect(search).toMatchObject({
+      status: "active",
+      makes: ["Honda"],
+      models: ["CR-V"],
+      postalCode: "33101",
+      radiusMiles: 50,
+      replaces: null,
+      nextCheckAt: null,
+      checkCount: 0,
+    });
+    // The text that read it back is the one the search names, and it is recorded as sent.
+    const [text] = await scope.run((tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(eq(actions.id, search?.readBackActionId ?? "")),
+    );
+    expect(text?.status).toBe("sent");
+    expect(text?.payload).toMatchObject({ readBack: { search: search?.id } });
+    const sent = h.messaging.bodies(phone).at(-1) ?? "";
+    expect(sent).toMatch(/^1\. \d{4} Honda CR-V/);
+    expect(sent).toContain("\n\n2. ");
+    expect(sent).toContain("\n\n3. ");
+    expect(sent).toContain("Those are the newest matches.");
+    expect(sent).toContain("Watching for: Honda CR-V.\nWithin 50 miles of 33101.\n");
+    expect(sent).toMatch(/I check once a day and text you when something is worth a look\.$/);
+    // The first results are kept: three shown with the read-back, the rest considered.
+    const cars = await carsOf(h, search?.id ?? "");
+    expect(cars.length).toBeGreaterThan(3);
+    expect(cars.length).toBeLessThanOrEqual(FIRST_RESULTS);
+    expect(cars.every((car) => car.model === "CR-V")).toBe(true);
+    expect(
+      cars
+        .filter((car) => car.status === "shown")
+        .map((car) => car.shownSeq)
+        .sort(),
+    ).toEqual([1, 2, 3]);
+    expect(cars.filter((car) => car.status === "considered")).toHaveLength(cars.length - 3);
+    expect(lastOutput(h)).toMatchObject({ ok: true, status: "saved", search_id: search?.id });
+    expect(JSON.stringify(lastOutput(h))).not.toMatch(/"price"|"miles"/);
+  });
+
+  it.each([
+    ["is refused", "refuse", "not_sent"],
+    ["cannot be confirmed", "unknown", "unknown"],
+  ] as const)("leaves the search pending when its read-back %s", async (_what, mode, status) => {
+    const h = withSearch();
+    const { phone, scope } = await greetedBuyer(h);
+    h.messaging.mode = mode;
+    await says(h, phone, "find me a cr-v");
+    const [search] = await searchesOf(h, scope);
+    expect(search?.status).toBe("pending");
+    expect(lastOutput(h)).toMatchObject({ ok: false, status, search_status: "pending" });
+    // None of its cars counts as shown either.
+    const cars = await carsOf(h, search?.id ?? "");
+    expect(cars.every((car) => car.status === "considered")).toBe(true);
+    // Housekeeping gives a pending search no check.
+    h.clock.advanceMinutes(3 * 24 * 60);
+    await h.ambaron.housekeeping();
+    expect((await searchesOf(h, scope))[0]).toMatchObject({ status: "pending", nextCheckAt: null });
+  });
+
+  it("refuses a search with no ZIP code, or with no make, model or body type, and asks the provider nothing", async () => {
+    const h = harness(database, {
+      script: searchScript({
+        "no zip": once("save_search", { ...ALL_NULL, postal_code: "", makes: ["Honda"] }),
+        "no car": once("save_search", { ...ALL_NULL, postal_code: "33101", colors: ["Blue"] }),
+      }),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    const asked = fakeListings(h).queries.length;
+    await says(h, phone, "no zip");
+    expect(lastOutput(h)).toEqual({ ok: false, error: NO_POSTAL_CODE });
+    await says(h, phone, "no car");
+    expect(lastOutput(h)).toEqual({ ok: false, error: NOTHING_NAMED });
+    expect(await searchesOf(h, scope)).toEqual([]);
+    expect(fakeListings(h).queries.length).toBe(asked);
+    expect(h.messaging.bodies(phone)).toEqual(["Hello."]);
+  });
+
+  it("stores nothing for a search the provider warns about, and names back only the buyer's own words", async () => {
+    const h = harness(database, {
+      script: searchScript({
+        "find me a cr-z": once("save_search", { ...CRV, models: ["CR-Z"] }),
+      }),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-z");
+    expect(lastOutput(h)).toEqual({
+      ok: false,
+      status: "not_matched",
+      error:
+        "the listings provider knows no cars by these names: CR-Z. Check the spelling with the buyer, or leave the name out. Nothing was saved.",
+    });
+    expect(await searchesOf(h, scope)).toEqual([]);
+    const stored = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(listings).where(eq(listings.customerId, scope.customerId)),
+    );
+    expect(stored).toEqual([]);
+    expect(h.messaging.bodies(phone)).toEqual(["Hello."]);
+  });
+
+  it("stores nothing when the provider cannot be asked", async () => {
+    const h = withSearch();
+    const { phone, scope } = await greetedBuyer(h);
+    fakeListings(h).mode = "fail";
+    await says(h, phone, "find me a cr-v");
+    expect(lastOutput(h)).toMatchObject({ ok: false, status: "search_failed" });
+    expect(await searchesOf(h, scope)).toEqual([]);
+  });
+
+  it("takes what the real model sends, every optional field null, and a radius and wishes when given", async () => {
+    const h = harness(database, {
+      script: searchScript({
+        "any suv near me": once("save_search", {
+          ...ALL_NULL,
+          postal_code: "33101",
+          body_types: ["SUV"],
+          radius_miles: 25,
+          wishes: "room for a large dog",
+        }),
+      }),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "any suv near me");
+    const [search] = await searchesOf(h, scope);
+    expect(search).toMatchObject({
+      status: "active",
+      bodyTypes: ["SUV"],
+      makes: [],
+      yearMin: null,
+      priceMax: null,
+      radiusMiles: 25,
+      wishes: "room for a large dog",
+    });
+    expect(h.messaging.bodies(phone).at(-1)).not.toContain("dog");
+  });
+
+  it("asks the buyer to be answered in words first when the thread holds no text of ours", async () => {
+    const h = harness(database, { script: searchScript({ hi: once("save_search", CRV) }) });
+    const phone = newPhone();
+    await says(h, phone, "hi");
+    expect(lastOutput(h)).toMatchObject({ ok: false, status: "reply_first" });
+    expect(await searchesOf(h, await h.scopeFor(phone))).toEqual([]);
+  });
+
+  it("sets the buyer's clock from the ZIP code, and leaves it when the lookup does not know the code", async () => {
+    const h = harness(database, {
+      script: searchScript({
+        "near 90210": once("save_search", { ...CRV, postal_code: "90210" }),
+        "near 00000": once("save_search", { ...CRV, postal_code: "00000" }),
+      }),
+      settings: { SEARCHES_MAX_FREE: "5" },
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    const timezone = async () =>
+      (await scope.run((tx) => tx.select({ timezone: customers.timezone }).from(customers)))[0]
+        ?.timezone;
+    expect(await timezone()).toBe("America/New_York");
+    await says(h, phone, "near 90210");
+    expect(await timezone()).toBe("America/Los_Angeles");
+    await says(h, phone, "near 00000");
+    expect(lastOutput(h)).toMatchObject({ ok: true, status: "saved" });
+    expect(await timezone()).toBe("America/Los_Angeles");
+  });
+});
+
+describe("the plan's limit on searches (rule 10)", () => {
+  it("refuses a free buyer's second search and lets a Plus buyer have it", async () => {
+    const h = withSearch({
+      "and a rav4": once("save_search", { ...CRV, makes: ["Toyota"], models: ["RAV4"] }),
+    });
+    const free = await greetedBuyer(h);
+    await says(h, free.phone, "find me a cr-v");
+    await says(h, free.phone, "and a rav4");
+    expect(lastOutput(h)).toMatchObject({ ok: false, status: "over_plan_limit" });
+    expect((await searchesOf(h, free.scope)).map((row) => row.status)).toEqual(["active"]);
+
+    const plus = await greetedBuyer(h);
+    await setPlan(h, plus.scope, "plus");
+    await says(h, plus.phone, "find me a cr-v");
+    await says(h, plus.phone, "and a rav4");
+    expect(lastOutput(h)).toMatchObject({ ok: true, status: "saved" });
+    expect((await searchesOf(h, plus.scope)).map((row) => row.status)).toEqual([
+      "active",
+      "active",
+    ]);
+    // Plus is read back as twice a day.
+    expect(h.messaging.bodies(plus.phone).at(-1)).toContain("I check twice a day");
+  });
+
+  it("does not count a search whose read-back failed", async () => {
+    const h = withSearch();
+    const { phone, scope } = await greetedBuyer(h);
+    h.messaging.mode = "refuse";
+    await says(h, phone, "find me a cr-v");
+    h.messaging.mode = "ok";
+    await says(h, phone, "find me a cr-v");
+    expect(lastOutput(h)).toMatchObject({ ok: true, status: "saved" });
+    expect((await searchesOf(h, scope)).map((row) => row.status).sort()).toEqual([
+      "active",
+      "pending",
+    ]);
+  });
+});
+
+describe("who may use the search tools (rule 4)", () => {
+  it("offers them only to a run the buyer's own text started, and refuses them to any other", async () => {
+    expect(toolsFor("customer").map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(SEARCH_TOOLS),
+    );
+    for (const trust of ["third_party", "system", "alert"] as const) {
+      const offered = toolsFor(trust, { payOnBehalf: true }).map((tool) => tool.name);
+      expect(
+        offered.filter((name) => SEARCH_TOOLS.includes(name)),
+        trust,
+      ).toEqual([]);
+      for (const name of SEARCH_TOOLS) {
+        const ctx = { trust, toolErrors: [] } as unknown as ToolContext;
+        expect(
+          await executeTool(ctx, name, JSON.stringify({ postal_code: "33101" })),
+          name,
+        ).toEqual({
+          ok: false,
+          error: `the tool "${name}" is not available in this run`,
+        });
+      }
+    }
+  });
+
+  it("lets no second buyer read, change, end or show the first's search or cars", async () => {
+    const h = withSearch();
+    const first = await greetedBuyer(h);
+    await says(h, first.phone, "find me a cr-v");
+    const [search] = await searchesOf(h, first.scope);
+    const [car] = await carsOf(h, search?.id ?? "");
+    const theirs = { search_id: search?.id };
+    const second = harness(database, {
+      script: searchScript({
+        "end it": once("end_search", theirs),
+        "pause it": once("pause_search", theirs),
+        "change it": once("change_search", { ...theirs, price_max: 20_000 }),
+        "show it": once("show_matches", theirs),
+        "that car": once("car_details", { listing_id: car?.id }),
+      }),
+    });
+    const other = await greetedBuyer(second);
+    for (const text of ["end it", "pause it", "change it", "show it"]) {
+      await says(second, other.phone, text);
+      expect(lastOutput(second), text).toMatchObject({
+        ok: false,
+        error:
+          "that is not one of the buyer's searches. Use a search_id from buyer_searches in the note.",
+      });
+    }
+    await says(second, other.phone, "that car");
+    expect(lastOutput(second)).toMatchObject({ ok: false });
+    // Nothing of the first buyer's car reached the second's model.
+    const seen = JSON.stringify(second.model.requests);
+    expect(seen).not.toContain(car?.vin ?? "missing");
+    expect(seen).not.toContain(car?.pageUrl ?? "missing");
+    const request = second.model.requests.at(-1);
+    expect(request && whatTheModelKnows(request).buyer_searches).toEqual([]);
+    expect((await searchesOf(h, first.scope))[0]?.status).toBe("active");
+    expect(second.messaging.bodies(other.phone)).toEqual(["Hello."]);
+  });
+});
+
+describe("change_search", () => {
+  it("stores the change as a new search that replaces the old one once it is read back", async () => {
+    const h = withSearch({
+      "under 25k, any year": onceWith("change_search", () => ({
+        ...ALL_NULL,
+        search_id: SEARCH_ID.value,
+        postal_code: null,
+        price_max: 25_000,
+        clear_fields: ["year_min"],
+      })),
+      "the same": onceWith("change_search", () => ({ search_id: SEARCH_ID.value })),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    const SEARCH_ID_SEED = await runningSearch(h, scope, { yearMin: 2022, models: ["CR-V"] });
+    SEARCH_ID.value = SEARCH_ID_SEED;
+    await says(h, phone, "under 25k, any year");
+    const both = await searchesOf(h, scope);
+    const old = both.find((row) => row.id === SEARCH_ID_SEED);
+    const changed = both.find((row) => row.id !== SEARCH_ID_SEED);
+    expect(old).toMatchObject({ id: SEARCH_ID_SEED, status: "replaced" });
+    expect(old?.endedAt).not.toBeNull();
+    expect(changed).toMatchObject({
+      status: "active",
+      replaces: SEARCH_ID_SEED,
+      priceMax: 25_000,
+      yearMin: null,
+      models: ["CR-V"],
+    });
+    expect(h.messaging.bodies(phone).at(-1)).toContain(
+      "Changed. Watching for: Honda CR-V.\nUnder $25,000. Within 50 miles of 33101.",
+    );
+    SEARCH_ID.value = changed?.id ?? "";
+    await says(h, phone, "the same");
+    expect(lastOutput(h)).toEqual({
+      ok: false,
+      error: "those fields are the search as it already is. Nothing was changed.",
+    });
+  });
+
+  it("leaves the old search running when the change's read-back does not go out", async () => {
+    const h = withSearch({
+      cheaper: onceWith("change_search", () => ({ search_id: SEARCH_ID.value, price_max: 20_000 })),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    SEARCH_ID.value = await runningSearch(h, scope);
+    h.messaging.mode = "refuse";
+    await says(h, phone, "cheaper");
+    const rows = await searchesOf(h, scope);
+    expect(rows.find((row) => row.id === SEARCH_ID.value)?.status).toBe("active");
+    expect(rows.find((row) => row.id !== SEARCH_ID.value)).toMatchObject({
+      status: "pending",
+      replaces: SEARCH_ID.value,
+    });
+  });
+});
+
+/** The id the scripts above name, set by each test before the text that uses it. */
+const SEARCH_ID = { value: "" };
+
+describe("pause_search, resume_search and end_search", () => {
+  it("change the status and tell the buyer in fixed words, and refuse what does not fit", async () => {
+    const h = harness(database, {
+      script: searchScript({
+        pause: onceWith("pause_search", () => ({ search_id: SEARCH_ID.value })),
+        resume: onceWith("resume_search", () => ({ search_id: SEARCH_ID.value })),
+        end: onceWith("end_search", () => ({ search_id: SEARCH_ID.value })),
+      }),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    SEARCH_ID.value = await runningSearch(h, scope);
+    const [search] = await searchesOf(h, scope);
+    const fields = fieldsOf(search as SearchRow);
+    const status = async () => (await searchesOf(h, scope))[0]?.status;
+    await says(h, phone, "pause");
+    expect(await status()).toBe("paused");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(pausedText(fields));
+    await says(h, phone, "pause");
+    expect(lastOutput(h)).toMatchObject({
+      ok: false,
+      error: "that search is not running, so it cannot be paused.",
+    });
+    await says(h, phone, "resume");
+    expect(await status()).toBe("active");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(resumedText(fields, 1));
+    await says(h, phone, "end");
+    expect(await status()).toBe("ended");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(endedText(fields));
+    await says(h, phone, "resume");
+    expect(lastOutput(h)).toMatchObject({ ok: false });
+    expect(await status()).toBe("ended");
+    expect(search?.id).toBe(SEARCH_ID.value);
+  });
+
+  it("resumes nothing past the plan's limit, and never a search whose read-back did not go out", async () => {
+    const h = harness(database, {
+      script: searchScript({
+        resume: onceWith("resume_search", () => ({ search_id: SEARCH_ID.value })),
+      }),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    await runningSearch(h, scope);
+    SEARCH_ID.value = await runningSearch(h, scope, { status: "paused", models: ["RAV4"] });
+    await says(h, phone, "resume");
+    expect(lastOutput(h)).toMatchObject({ ok: false, status: "over_plan_limit" });
+    // A search that was pending when it was paused never had its read-back sent.
+    const never = await systemRun(h.ambaron.db, async (tx) => {
+      const [row] = await tx
+        .insert(searches)
+        .values({
+          customerId: scope.customerId,
+          status: "paused",
+          models: ["Civic"],
+          postalCode: "33101",
+        })
+        .returning({ id: searches.id });
+      return row?.id ?? "";
+    });
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(searches).set({ status: "ended" }).where(eq(searches.status, "active")),
+    );
+    SEARCH_ID.value = never;
+    await says(h, phone, "resume");
+    expect(lastOutput(h)).toMatchObject({
+      ok: false,
+      error:
+        "that search was never read back to the buyer, so it cannot run. Save it again with save_search.",
+    });
+    expect(RESUME_OVER_LIMIT).toContain("no room");
+  });
+});
+
+describe("show_matches and car_details", () => {
+  it("texts the best cars not yet shown as numbered cards with their pages, marks them shown when sent, and says when none is left", async () => {
+    const h = withSearch({
+      "show me more": onceWith("show_matches", () => ({ search_id: SEARCH_ID.value, count: 5 })),
+      "all of them": onceWith("show_matches", () => ({ search_id: SEARCH_ID.value, count: 5 })),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const [search] = await searchesOf(h, scope);
+    SEARCH_ID.value = search?.id ?? "";
+    const before = await carsOf(h, SEARCH_ID.value);
+    const waiting = before.filter((car) => car.status === "considered").length;
+    await says(h, phone, "show me more");
+    const sent = h.messaging.bodies(phone).at(-1) ?? "";
+    // The numbers carry on from the read-back's three.
+    expect(sent).toMatch(/^4\. \d{4} Honda CR-V/);
+    expect(sent).toContain("https://dealers.ambaron.test/");
+    expect(sent.endsWith(MATCHES_TEXT)).toBe(true);
+    const after = await carsOf(h, SEARCH_ID.value);
+    expect(after.filter((car) => car.status === "shown")).toHaveLength(3 + Math.min(5, waiting));
+    for (let shown = 3 + Math.min(5, waiting); shown < before.length; shown += 5) {
+      await says(h, phone, "all of them");
+    }
+    await says(h, phone, "all of them");
+    expect(lastOutput(h)).toMatchObject({ ok: false, status: "nothing_to_show" });
+  });
+
+  it("hands the model a car's stored facts and page, and sends the buyer nothing", async () => {
+    const h = withSearch({
+      "tell me about it": onceWith("car_details", () => ({ listing_id: SEARCH_ID.value })),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const [search] = await searchesOf(h, scope);
+    const [car] = (await carsOf(h, search?.id ?? "")).filter((row) => row.shownSeq === 1);
+    SEARCH_ID.value = car?.id ?? "";
+    const texts = h.messaging.bodies(phone).length;
+    await says(h, phone, "tell me about it");
+    expect(lastOutput(h)).toMatchObject({
+      ok: true,
+      car: {
+        listing_id: car?.id,
+        make: "Honda",
+        model: "CR-V",
+        price: car?.price,
+        page_url: car?.pageUrl,
+        number_shown_with: 1,
+      },
+    });
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+  });
+});
+
+describe("what the model is shown of searches and cars", () => {
+  it("lists the buyer's searches and the cars shown lately in the note code writes, and nothing of them in the rules", async () => {
+    const h = withSearch({
+      "what am i watching": (_request, outputs) => (outputs.length === 0 ? [] : undefined),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    await says(h, phone, "what am i watching");
+    const request = h.model.requests.at(-1);
+    const known = request ? whatTheModelKnows(request) : {};
+    const [search] = await searchesOf(h, scope);
+    expect(known.buyer_searches).toEqual([
+      expect.objectContaining({
+        search_id: search?.id,
+        status: "active",
+        models: ["CR-V"],
+        wishes: "",
+      }),
+    ]);
+    const shown = known.cars_shown_recently as Record<string, unknown>[];
+    expect(shown).toHaveLength(3);
+    expect(Object.keys(shown[0] ?? {}).sort()).toEqual(
+      [
+        "listing_id",
+        "make",
+        "miles",
+        "model",
+        "price",
+        "search_id",
+        "status",
+        "trim",
+        "year",
+      ].sort(),
+    );
+    expect(request?.system).not.toContain(search?.id ?? "missing");
+    expect(request?.system).toContain("call save_search");
+    expect(request?.system).toContain(
+      "never type a price, a mileage or any other figure about a car",
+    );
+    expect(request?.system).toContain('Put in "wishes" only what the fields cannot hold');
+  });
+});
+
+describe("the trigger that holds a run to the read-back (drizzle/0002_search_read_back.sql)", () => {
+  async function buyer() {
+    const h = harness(database);
+    const phone = newPhone();
+    await h.text(phone, "hi");
+    return { h, scope: await h.scopeFor(phone) };
+  }
+
+  it("refuses a run that stores a search as active, or with what a check writes", async () => {
+    const { scope } = await buyer();
+    const write = (values: Partial<typeof searches.$inferInsert>) =>
+      refusal(
+        scope.run((tx) =>
+          tx
+            .insert(searches)
+            .values({ customerId: scope.customerId, postalCode: "33101", ...values }),
+        ),
+      );
+    expect(await write({ status: "active" })).toContain("a run stores a search as pending");
+    for (const values of [
+      { nextCheckAt: new Date() },
+      { lastCheckedAt: new Date() },
+      { checkCount: 1 },
+      { failedChecks: 1 },
+      { idleAskedAt: new Date() },
+    ]) {
+      expect(await write(values), Object.keys(values)[0]).toContain(
+        "a run stores a search with nothing a check writes",
+      );
+    }
+    expect(await write({ status: "pending" })).toBe("nothing was refused");
+  });
+
+  it("makes a search active for a run only once that buyer's text that reads it back is recorded as sent", async () => {
+    const { h, scope } = await buyer();
+    const [search] = await scope.run((tx) =>
+      tx
+        .insert(searches)
+        .values({ customerId: scope.customerId, postalCode: "33101", models: ["CR-V"] })
+        .returning({ id: searches.id }),
+    );
+    const id = search?.id ?? "";
+    const text = async (status: "approved" | "sent", readBack: string) => {
+      const [row] = await scope.run((tx) =>
+        tx
+          .insert(actions)
+          .values({
+            customerId: scope.customerId,
+            kind: "message.send",
+            idempotencyKey: `trigger-${Math.random()}`,
+            payload: { readBack: { search: readBack } },
+            status,
+            policyReason: "for a test",
+          })
+          .returning({ id: actions.id }),
+      );
+      return row?.id ?? "";
+    };
+    const activate = (readBackActionId: string | null) =>
+      refusal(
+        scope.run((tx) =>
+          tx
+            .update(searches)
+            .set({ status: "active", readBackActionId })
+            .where(eq(searches.id, id)),
+        ),
+      );
+    const NOT_YET = "a search is made active only once the text that reads it back is sent";
+    expect(await activate(null)).toContain(NOT_YET);
+    expect(await activate(await text("approved", id))).toContain(NOT_YET);
+    // A sent text that read back another search does not count.
+    expect(await activate(await text("sent", "0b0f6c1e-6f0e-4d0a-9d57-2f5a3c1b7e11"))).toContain(
+      NOT_YET,
+    );
+    // Nor does pausing it first and resuming it.
+    await scope.run((tx) =>
+      tx.update(searches).set({ status: "paused" }).where(eq(searches.id, id)),
+    );
+    expect(await activate(null)).toContain(NOT_YET);
+    expect(await activate(await text("sent", id))).toBe("nothing was refused");
+    // An ended search stays ended.
+    await scope.run((tx) =>
+      tx.update(searches).set({ status: "ended" }).where(eq(searches.id, id)),
+    );
+    expect(await activate(null)).toContain("an ended or replaced search stays so");
+    // The owner role is not held by it: only owner code that checks writes the rest.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(searches).set({ status: "active" }).where(eq(searches.id, id)),
+    );
+  });
+});
+
+describe("pause, resume and end my search past the allowance (docs/billing.md, rule 4)", () => {
+  it("are acted on by code alone, in fixed words, and give the same answer when the event is run again", async () => {
+    const h = harness(database, {
+      script: searchScript({}),
+      settings: { TEXTS_PER_MONTH_FREE: "1", TEXTS_GRACE_FREE: "0" },
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    const id = await runningSearch(h, scope);
+    const asked = h.model.requests.length;
+    const [row] = await searchesOf(h, scope);
+    const fields = fieldsOf(row as SearchRow);
+    await says(h, phone, "Pause");
+    expect((await searchesOf(h, scope))[0]?.status).toBe("paused");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(pausedText(fields));
+    await says(h, phone, "resume");
+    expect((await searchesOf(h, scope))[0]?.status).toBe("active");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(resumedText(fields, 1));
+    await says(h, phone, "end my search");
+    expect((await searchesOf(h, scope))[0]).toMatchObject({ id, status: "ended" });
+    expect(h.messaging.bodies(phone).at(-1)).toBe(endedText(fields));
+    expect(h.model.requests).toHaveLength(asked);
+
+    // The same event run again: the text is found by its key and nothing changes twice.
+    const stored = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.customerId, scope.customerId)),
+    );
+    const endEvent = stored.find((entry) => entry.payload.body === "end my search");
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    const sent = h.messaging.bodies(phone).length;
+    const answer = await h.ambaron.commands.find("end my search")?.({
+      scope,
+      eventId: endEvent?.id ?? "",
+      plan: "free",
+      message: {
+        id: "0b0f6c1e-6f0e-4d0a-9d57-2f5a3c1b7e11",
+        conversationId,
+        channel: "imessage",
+        body: "end my search",
+        createdAt: h.clock.now(),
+      },
+    });
+    expect(answer).toBe("done");
+    expect(h.messaging.bodies(phone)).toHaveLength(sent);
+    expect((await searchesOf(h, scope))[0]?.status).toBe("ended");
+  });
+});
