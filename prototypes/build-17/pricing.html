@@ -1,0 +1,936 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pricing | Ambaron</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
+<style>body{margin:0}img{max-width:100%}</style>
+<style>
+/* Ambaron design system (from build 5; Dawn tokens added in build 12).
+   Palette: warm paper (#FAF9F6), deep ink (#141412), racing green accent (#1E5B3C),
+   dark editorial ink (#0F0E0D) for contrast breaks, and 4 quiet pastels reserved ONLY for the #after bento.
+   Type: Newsreader (display serif 400/500), Inter (UI sans 400/500/600), Geist Mono (eyebrows/data 400/500). */
+:root {
+  --bg: #FAF9F6;
+  --bg-2: #F3F1EC;
+  --bg-3: #E9E6DF;
+  --card: #FFFFFF;
+  --ink: #141412;
+  --ink-2: #3A3935;
+  --ink-3: #68655E;
+  --line: #E4E1DA;
+  --line-2: #CFCBC3;
+  --accent: #1E5B3C;
+  --accent-deep: #16442D;
+  --accent-soft: #E3EDE5;
+  --night: #0F0E0D;
+  --night-2: #191816;
+  --night-3: #22201D;
+  --on-night: #FAFAF8;
+  --on-night-2: #A39F97;
+  --night-line: #2F2D29;
+  --accent-on-night: #8FD1A4;
+  --minus-on-night: #EA9890;
+  /* Pastel card tints — reserved exclusively for the After You Buy bento */
+  --tint-sand: #F1E9D7; --tone-sand: #5B4B20;
+  --tint-sage: #DFEAE0; --tone-sage: #1E5B3C;
+  --tint-sky:  #DFE8F0; --tone-sky:  #24476B;
+  --tint-clay: #F1E0D6; --tone-clay: #7A3A20;
+  /* Dawn: the hero's colour world, shared by the sections that echo it */
+  --dawn: #FCF8F1; --dawn-sky: #D3E0F7; --dawn-rose: #F8D2DA; --dawn-sun: #FF9256; --dawn-sun-2: #FFB27C; --dawn-sun-3: #FFD0A2;
+  --serif: "Newsreader", "Iowan Old Style", Georgia, serif;
+  --sans: "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --ease: cubic-bezier(.16, 1, .3, 1);
+  --gut: clamp(20px, 4.4vw, 64px);
+  interpolate-size: allow-keywords;
+}
+
+* { box-sizing: border-box }
+html { scroll-behavior: smooth; scroll-padding-top: calc(112px + env(safe-area-inset-top, 0px)) }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 400 16.5px/1.5 var(--sans); letter-spacing: -.008em;
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px);
+  z-index: 50; background: var(--bg);
+}
+a { color: inherit }
+p, h1, h2, h3, h4, ul, ol, figure, dl, dd, pre { margin: 0 }
+ul, ol { padding: 0; list-style: none }
+button, input, textarea { font: inherit; color: inherit; letter-spacing: inherit }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 4px }
+.night :focus-visible { outline-color: var(--on-night) }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+
+/* Layout */
+.wrap {
+  max-width: 1240px; margin-inline: auto;
+  padding-left: max(var(--gut), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--gut), env(safe-area-inset-right, 0px));
+}
+.sec { padding-block: clamp(72px, 7.5vw, 116px) }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px 24px }
+.grid > * { min-width: 0 }
+@media (min-width: 960px) { .grid { grid-template-columns: repeat(12, minmax(0, 1fr)) } }
+.night { background: var(--night); color: var(--on-night) }
+
+/* Typography */
+.h1 { font: 400 clamp(44px, 5vw, 72px)/1.04 var(--serif); letter-spacing: -.018em; text-wrap: balance }
+.h2 { font: 400 clamp(34px, 3.6vw, 52px)/1.08 var(--serif); letter-spacing: -.015em; text-wrap: balance }
+.h3 { font: 500 clamp(19px, 1.5vw, 22px)/1.25 var(--sans); letter-spacing: -.02em }
+.lead { font-size: clamp(17px, 1.3vw, 19.5px); line-height: 1.48; color: var(--ink-2); text-wrap: pretty }
+.night .lead { color: var(--on-night-2) }
+.label { font: 500 12px/1.3 var(--mono); letter-spacing: 0; color: var(--ink-3) }
+.night .label { color: var(--on-night-2) }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.head { display: grid; gap: 16px; align-content: start; margin-bottom: clamp(32px, 4vw, 56px) }
+.head .h2 { max-width: 18ch }
+.head .lead { max-width: 48ch }
+.cap { font: 400 12px/1.5 var(--mono); letter-spacing: .01em; color: var(--ink-3); text-wrap: pretty }
+.cap b { font-weight: 500; color: var(--ink) }
+.night .cap { color: var(--on-night-2) }
+.night .cap b { color: var(--on-night) }
+
+/* Buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 46px; padding: 0 22px; border: 0; border-radius: 999px;
+  background: var(--ink); color: #FFFFFF; font: 500 15px/1 var(--sans); letter-spacing: -.006em;
+  text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background-color .2s ease-in-out, color .2s ease-in-out, box-shadow .2s ease-in-out, transform .2s var(--ease);
+}
+.btn:hover { background: #3A3834 }
+.btn:active { transform: scale(.98) }
+.btn--accent { background: var(--accent) }
+.btn--accent:hover { background: var(--accent-deep) }
+.btn--line { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2) }
+.btn--line:hover { background: var(--bg-2); color: var(--ink) }
+.btn--light { background: var(--on-night); color: var(--night) }
+.btn--light:hover { background: #E6E3DC; color: var(--night) }
+.btn--sm { height: 40px; min-height: 44px; padding: 0 18px; font-size: 14.5px }
+
+/* Shared product surfaces & media placeholders */
+.win {
+  min-width: 0; background: var(--card); border-radius: 14px; overflow: hidden;
+  box-shadow: 0 0 0 1px var(--line), 0 16px 40px -24px rgba(20, 20, 18, .18);
+}
+.win__bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 18px; border-bottom: 1px solid var(--line) }
+.win__foot { padding: 13px 18px; border-top: 1px solid var(--line); font-size: 14px; color: var(--ink-2); background: var(--bg) }
+.scroller { overflow-x: auto }
+.scroller:focus-visible { outline-offset: -2px }
+.tagc { display: inline-flex; align-items: center; font-size: 12.5px; font-weight: 500; line-height: 1.3; padding: 3px 9px; border-radius: 999px; background: var(--bg-2); color: var(--ink-2); white-space: nowrap }
+.tagc--good { background: var(--accent-soft); color: var(--accent) }
+
+/* Editorial media placeholder slot (clean, architectural, easy to drop real assets into) */
+.slot {
+  position: relative; overflow: hidden; display: grid; place-items: center;
+  background-color: var(--bg-2);
+  background-image:
+    linear-gradient(135deg, rgba(20, 20, 18, .025) 25%, transparent 25%, transparent 50%, rgba(20, 20, 18, .025) 50%, rgba(20, 20, 18, .025) 75%, transparent 75%);
+  background-size: 24px 24px;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.night .slot {
+  background-color: var(--night-2);
+  background-image:
+    linear-gradient(135deg, rgba(250, 250, 248, .03) 25%, transparent 25%, transparent 50%, rgba(250, 250, 248, .03) 50%, rgba(250, 250, 248, .03) 75%, transparent 75%);
+  border-color: var(--night-line);
+  color: var(--on-night-2);
+}
+.slot__meta {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+  background: rgba(250, 249, 246, .9); border: 1px solid var(--line-2);
+  font: 500 11px/1.2 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2);
+}
+.night .slot__meta {
+  background: rgba(15, 14, 13, .82); border-color: var(--night-line); color: var(--on-night);
+}
+
+/* Get started: one email field, shared by the opening and the closing. After Decagon's, measured on its
+   live page (prototypes/tools/record_interaction.py, 2026-11-24): a pill of about 528 x 73, white at 35%
+   over a 25px blur with a faint white edge, an 18px placeholder, and a dark 133 x 43 button inside it whose
+   background eases over .3s. Ambaron works by text message, so nothing is searched from the page itself. */
+.kt-signup {
+  position: relative; display: flex; align-items: center; gap: 8px;
+  min-height: 68px; padding: 10px 10px 10px 28px; border-radius: 999px;
+  background: rgba(255, 255, 255, .5); border: 1px solid rgba(255, 255, 255, .6);
+  -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, .06), 0 24px 48px -28px rgba(132, 68, 24, .32);
+  text-align: left;
+  transition: background-color .25s ease, box-shadow .25s ease;
+}
+.kt-signup:focus-within {
+  background: rgba(255, 255, 255, .78);
+  box-shadow: 0 0 0 2px #141412, 0 24px 48px -28px rgba(132, 68, 24, .32);
+}
+.kt-signup input {
+  /* width 0 and grow: the field's own default width must not set how wide the pill wants to be */
+  flex: 1 1 0%; width: 0; min-width: 0; height: 46px; padding: 0; border: 0; border-radius: 0; background: transparent; outline: none;
+  font: inherit; font-size: 18px; color: var(--ink);
+}
+.kt-signup input::placeholder { color: #5C5850; opacity: 1 }
+/* forced colours drop the shadow ring, so the focused pill gets a real outline there */
+@media (forced-colors: active) { .kt-signup:focus-within { outline: 2px solid Highlight; outline-offset: 2px } }
+.kt-signup__btn {
+  flex: none; height: 46px; padding: 0 24px; border: 0; border-radius: 999px;
+  background: #141412; color: #FFFFFF; font: inherit; font-weight: 500; font-size: 16px; white-space: nowrap; cursor: pointer;
+  transition: background-color .3s ease, transform .15s var(--ease);
+}
+.kt-signup__btn:hover { background: #3A3834 }
+.kt-signup__btn:active { transform: scale(.98) }
+.kt-signup__btn:focus-visible { outline: 2px solid #141412; outline-offset: 3px }
+.kt-signup__done { display: none; flex: 1 1 auto; min-width: 0; margin: 0; font-size: 16.5px; line-height: 1.35; color: var(--ink); outline: none }
+.kt-signup.is-sent { padding-right: 28px }
+/* focus moves to the confirmation so it is read out; it is not a field, so no focus ring round the pill */
+.kt-signup.is-sent:focus-within { background: rgba(255, 255, 255, .5); box-shadow: 0 0 0 1px rgba(20, 20, 18, .06), 0 24px 48px -28px rgba(132, 68, 24, .32) }
+.kt-signup.is-sent input, .kt-signup.is-sent .kt-signup__btn { display: none }
+.kt-signup.is-sent .kt-signup__done { display: block }
+@media (max-width: 479px) {
+  .kt-signup { min-height: 62px; padding: 8px 8px 8px 20px }
+  .kt-signup input { font-size: 16px }
+  .kt-signup__btn { height: 46px; padding: 0 18px; font-size: 15px }
+  .kt-signup.is-sent { padding-right: 20px }
+  .kt-signup__done { font-size: 15.5px }
+}
+
+/* ---------- Build 17: shared by the pricing, sign-in and account pages ---------- */
+
+/* Until Inter arrives the browser sets text in a fallback, and a fallback of another width wraps lines
+   differently, so text below it moves when the web font lands (measured with delayed fonts: the Sign in
+   button on a phone dropped 25px). This is Arial resized to Inter's widths and line metrics, used by the
+   three new pages only: the home page keeps the stack it was checked with. Where there is no Arial the
+   next family in the stack is used, as before. */
+@font-face {
+  font-family: "Inter Fallback"; src: local("Arial"), local("ArialMT");
+  size-adjust: 107.12%; ascent-override: 90.44%; descent-override: 22.52%; line-gap-override: 0%;
+}
+.kt-pricing, .kt-signin, .kt-account {
+  --sans: "Inter", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--sans);
+}
+
+/* A Dawn card: the hero's colour world on any rounded card (the Buying Pass, the picture card beside the
+   sign-in form). Put <span class="kt-dawn__wash" aria-hidden="true"></span> first inside it for the two corner
+   tints, and <span class="kt-dawn__sun" aria-hidden="true"></span> for the warm glow, placed with --sun-x and
+   --sun-y (the glow's centre) and sized with --sun-w and --sun-h. Content inside needs no z-index. */
+.kt-dawn {
+  position: relative; isolation: isolate; overflow: hidden; border-radius: 28px;
+  background: var(--dawn); color: var(--ink);
+}
+.kt-dawn::before {
+  content: ""; position: absolute; inset: 0; z-index: -3; pointer-events: none;
+  background-image: radial-gradient(circle, rgba(20, 20, 18, .085) 1px, transparent 1.4px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, #000 18%, transparent 82%);
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, #000 18%, transparent 82%);
+}
+.kt-dawn::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  opacity: .11; mix-blend-mode: multiply;
+}
+.kt-dawn__wash {
+  position: absolute; inset: 0; z-index: -4; pointer-events: none;
+  background:
+    radial-gradient(70% 60% at 6% -4%, var(--dawn-sky) 0%, rgba(211, 224, 247, 0) 72%),
+    radial-gradient(70% 60% at 96% -4%, var(--dawn-rose) 0%, rgba(248, 210, 218, 0) 72%);
+}
+.kt-dawn__sun {
+  position: absolute; z-index: -2; pointer-events: none;
+  left: var(--sun-x, 50%); top: var(--sun-y, 100%); width: var(--sun-w, 90%); height: var(--sun-h, 80%); translate: -50% -50%;
+  background: radial-gradient(closest-side, rgba(255, 146, 86, .9) 0%, rgba(255, 178, 124, .68) 28%, rgba(255, 208, 162, .46) 56%, rgba(255, 226, 192, 0) 100%);
+}
+@media (max-width: 640px) { .kt-dawn { border-radius: 22px } }
+
+/* Larger and full-width buttons */
+.btn--lg { height: 52px; padding: 0 26px; font-size: 16px }
+.btn--block { display: flex; width: 100% }
+
+/* One labelled field above a button (the sign-in form). The email way in keeps .kt-signup. */
+.kt-field { display: grid; gap: 8px; text-align: left }
+.kt-field label { font-size: 14.5px; font-weight: 500; color: var(--ink) }
+.kt-field input {
+  width: 100%; height: 56px; padding: 0 22px; border: 0; border-radius: 999px; outline: none;
+  /* the edge stands 3:1 against the white panel, so the field can be found before it is focused */
+  background: var(--card); box-shadow: inset 0 0 0 1px #8E8A82; font-size: 17px; color: var(--ink);
+  transition: box-shadow .2s ease;
+}
+.kt-field input::placeholder { color: var(--ink-3); opacity: 1 }
+.kt-field input:focus-visible { box-shadow: inset 0 0 0 2px var(--ink); border-radius: 999px }
+@media (forced-colors: active) { .kt-field input:focus-visible { outline: 2px solid Highlight; outline-offset: 2px } }
+
+/* A text link inside a sentence */
+.kt-link { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; transition: text-decoration-color .2s ease }
+.kt-link:hover { text-decoration-color: var(--ink) }
+
+/* Mock only: the strip under a page that lists the other states of the same mock page. It is not part of
+   the design and is never served by the real site. */
+.kt-mock { padding-block: 16px; background: var(--bg-2); border-top: 1px solid var(--line) }
+.kt-mock__in { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; font-size: 13.5px; color: var(--ink-3) }
+.kt-mock__in a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; color: var(--ink-2); text-underline-offset: 3px }
+.kt-mock__in a[aria-current="page"] { color: var(--ink); font-weight: 500; text-decoration: none }
+
+/* Scroll reveal: visible at rest, subtle rise on scroll */
+@keyframes rise { from { opacity: .25; transform: translateY(20px) } }
+.rv-in { animation: rise .75s var(--ease) both; animation-delay: calc(var(--d, 0) * 80ms) }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto }
+  *, *::before, *::after { animation: none !important; transition: none !important }
+}
+[hidden] { display: none !important }
+</style>
+</head>
+<body>
+
+<!-- shared/nav.html -->
+<style>
+/* Nav: Granola floating pill. Transparent over the hero scene, morphing smoothly into a frosted white pill on scroll. */
+.kt-nav {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 40;
+  padding-top: 0; transition: padding-top .3s var(--ease);
+}
+.kt-nav__in {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 20px;
+  height: 70px; margin-inline: auto; max-width: 1240px; border-radius: 999px;
+  padding-inline: 14px;
+  background: rgba(250, 249, 246, 0);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, 0), 0 8px 24px -12px rgba(20, 20, 18, 0);
+  transition: max-width .3s var(--ease), height .3s var(--ease), background-color .3s var(--ease), box-shadow .3s var(--ease), padding .3s var(--ease);
+}
+.kt-nav.is-stuck { padding-top: 10px }
+.kt-nav.is-stuck .kt-nav__in {
+  max-width: 880px; height: 58px; padding-inline: 22px 8px;
+  background: rgba(250, 249, 246, .9);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, .12), 0 10px 30px -14px rgba(20, 20, 18, .22);
+}
+.kt-nav__brand {
+  display: inline-flex; align-items: center; min-height: 44px; justify-self: start;
+  font: 500 24px/1 var(--serif); letter-spacing: -.02em; text-decoration: none;
+  color: var(--ink); transition: color .2s ease;
+}
+.kt-nav__links { display: none; gap: 26px; font-size: 14.5px }
+.kt-nav__links a {
+  display: inline-flex; align-items: center; min-height: 44px;
+  text-decoration: none; color: var(--ink-2); transition: color .2s ease;
+}
+.kt-nav__links a:hover, .kt-nav__links a[aria-current="page"], .kt-nav__login[aria-current="page"] { color: var(--ink) }
+.kt-nav__cta { display: inline-flex; align-items: center; gap: 2px; justify-self: end }
+.kt-nav__login {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 999px;
+  font-size: 14.5px; text-decoration: none; color: var(--ink-2); transition: color .2s ease;
+}
+.kt-nav__login:hover { color: var(--ink) }
+.kt-nav__login { white-space: nowrap }
+/* Phones and tablets: the four links and Log in move into a menu under the bar */
+.kt-nav > .wrap { position: relative }
+.kt-nav__menu {
+  display: none; place-items: center; width: 44px; height: 44px; margin-left: 4px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: var(--ink); cursor: pointer;
+  transition: background-color .2s ease;
+}
+.kt-nav__menu:hover, .kt-nav__menu[aria-expanded="true"] { background: rgba(20, 20, 18, .07) }
+.kt-nav__menu:focus-visible { outline: 2px solid #141412; outline-offset: 2px }
+.kt-nav__sheet {
+  position: absolute; top: calc(100% + 8px); z-index: 41;
+  left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; padding: 8px; border-radius: 22px;
+  max-height: calc(100svh - 96px); overflow-y: auto; overscroll-behavior: contain;
+  background: rgba(250, 249, 246, .97);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, .1), 0 24px 48px -20px rgba(20, 20, 18, .32);
+}
+.kt-nav__sheet a {
+  display: flex; align-items: center; min-height: 50px; padding: 0 16px; border-radius: 14px;
+  font-size: 17px; text-decoration: none; color: var(--ink);
+}
+.kt-nav__sheet a:hover, .kt-nav__sheet a:focus-visible { background: rgba(20, 20, 18, .05) }
+.kt-nav__sheet a.kt-nav__sheet-login { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 14px 14px; color: var(--ink-2) }
+@media (max-width: 959px) {
+  .kt-nav__menu:not([hidden]) { display: grid }
+  .kt-nav.has-menu .kt-nav__login { display: none }
+}
+@media (min-width: 960px) { .kt-nav__sheet { display: none } }
+@media (max-width: 359px) {
+  .kt-nav__in { gap: 8px; padding-inline: 10px }
+  .kt-nav.is-stuck .kt-nav__in { padding-inline: 16px 6px }
+  .kt-nav__menu { margin-left: 0 }
+}
+@media (min-width: 960px) {
+  .kt-nav__in { grid-template-columns: 1fr auto 1fr }
+  .kt-nav__links { display: flex }
+}
+</style>
+
+<header class="kt-nav" id="nav" data-look="dawn">
+  <div class="wrap">
+    <div class="kt-nav__in">
+      <a class="kt-nav__brand" href="ambaron-standalone.html" aria-label="Ambaron home">Ambaron</a>
+      <nav class="kt-nav__links" aria-label="Primary">
+        <a href="ambaron-standalone.html#what">Product</a>
+        <a href="ambaron-standalone.html#reach">Channels</a>
+        <a href="ambaron-standalone.html#after">Ownership</a>
+        <a href="#top" aria-current="page">Pricing</a>
+      </nav>
+      <div class="kt-nav__cta">
+
+        <a class="kt-nav__login" href="signin.html">Log in</a>
+        <a class="btn btn--sm" href="#close">Get started</a>
+
+
+        <button class="kt-nav__menu" id="nav-menu-btn" type="button" aria-expanded="false" aria-controls="nav-sheet" hidden>
+          <span class="sr">Menu</span>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 7h13M3.5 13h13"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="kt-nav__sheet" id="nav-sheet" hidden>
+      <a href="ambaron-standalone.html#what">Product</a>
+      <a href="ambaron-standalone.html#reach">Channels</a>
+      <a href="ambaron-standalone.html#after">Ownership</a>
+      <a href="#top" aria-current="page">Pricing</a>
+
+      <a class="kt-nav__sheet-login" href="signin.html">Log in</a>
+
+
+    </div>
+  </div>
+</header>
+
+<script>
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+
+  const nav = $('#nav');
+  const stuck = () => nav.classList.toggle('is-stuck', scrollY > 24);
+  addEventListener('scroll', stuck, { passive: true });
+  stuck();
+
+  /* Phone menu: the button is hidden until this script runs, so there is never a dead control */
+  const menuBtn = $('#nav-menu-btn');
+  const sheet = $('#nav-sheet');
+  if (menuBtn && sheet) {
+    menuBtn.hidden = false;
+    nav.classList.add('has-menu');
+    const setOpen = (open) => { sheet.hidden = !open; menuBtn.setAttribute('aria-expanded', String(open)); };
+    menuBtn.addEventListener('click', () => setOpen(sheet.hidden));
+    nav.addEventListener('click', (e) => { if (e.target.closest('a')) setOpen(false); });
+    nav.addEventListener('focusout', (e) => { if (!sheet.hidden && e.relatedTarget && !nav.contains(e.relatedTarget)) setOpen(false); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !sheet.hidden) { setOpen(false); menuBtn.focus(); }
+    });
+    document.addEventListener('pointerdown', (e) => { if (!sheet.hidden && !nav.contains(e.target)) setOpen(false); });
+    const wide = matchMedia('(min-width: 960px)');
+    if (wide.addEventListener) wide.addEventListener('change', (e) => { if (e.matches) setOpen(false); });
+  }
+})();
+</script>
+
+<main>
+
+<!-- pages/pricing/10-pricing.html -->
+<style>
+/* Pricing page. Head, plan cards, compare table and questions after Granola's pricing page
+   (refs/granola-pricing-plans.png, -cards-foot, -compare, -questions); the Buying Pass as one wide card
+   under the row of plans after Clay's (refs/clay-pricing-wide-card.png), in the hero's Dawn colours.
+   Everything shares one content width of 1040px. */
+.kt-pricing__in { max-width: 1040px; margin-inline: auto }
+
+/* Head: centred serif claim, one line under it, a lot of air before the cards */
+.kt-pricing__head { padding-top: clamp(56px, 7.2vw, 104px) }
+.kt-pricing__intro { display: grid; justify-items: center; gap: 20px; text-align: center }
+.kt-pricing__intro .h1 { max-width: 13em }
+.kt-pricing__intro .lead { max-width: 30em }
+
+/* Plans: two cards, rows shared through subgrid so prices, buttons and lists line up */
+.kt-pricing__plans { padding-top: clamp(64px, 7.8vw, 112px) }
+.kt-pricing__row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 20px }
+@media (min-width: 720px) { .kt-pricing__row { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+.kt-pricing__plan {
+  display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 0; min-width: 0;
+  background: var(--card); border: 1px solid var(--line); border-radius: 20px;
+}
+@media (max-width: 719px) { .kt-pricing__plan + .kt-pricing__plan { margin-top: 20px } }
+.kt-pricing__plan-top { padding: 28px 32px 24px; border-bottom: 1px solid var(--line) }
+.kt-pricing__plan-name { font: 500 19px/1.3 var(--sans); letter-spacing: -.015em; color: var(--ink) }
+.kt-pricing__plan-who { margin-top: 4px; font-size: 15.5px; line-height: 1.45; color: var(--ink-3) }
+.kt-pricing__price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding: 28px 32px 0 }
+.kt-pricing__fig { font: 400 clamp(48px, 4.2vw, 60px)/1 var(--serif); letter-spacing: -.025em; color: var(--ink) }
+.kt-pricing__unit { font-size: 15.5px; color: var(--ink-2) }
+.kt-pricing__act { padding: 28px 32px 0 }
+.kt-pricing__list { display: grid; align-content: start; gap: 12px; padding: 32px 32px 36px }
+.kt-pricing__list li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; align-items: start; font-size: 15.5px; line-height: 1.45; color: var(--ink) }
+.kt-pricing__list .kt-pricing__list-lead { font-weight: 500 }
+@media (max-width: 479px) {
+  .kt-pricing__plan-top { padding: 24px 24px 20px }
+  .kt-pricing__price { padding: 24px 24px 0 }
+  .kt-pricing__act { padding: 24px 24px 0 }
+  .kt-pricing__list { padding: 28px 24px 32px }
+}
+
+/* The round check mark (cards and table), the plus that opens Plus's list, the dash for "not included" */
+.kt-pricing__tick, .kt-pricing__more {
+  position: relative; display: inline-block; flex: none; width: 22px; height: 22px; border-radius: 50%;
+}
+.kt-pricing__tick { background: var(--accent-soft) }
+.kt-pricing__tick::after {
+  content: ""; position: absolute; left: 8px; top: 5px; width: 5px; height: 9px;
+  border: solid var(--accent); border-width: 0 1.75px 1.75px 0; rotate: 45deg;
+}
+.kt-pricing__more {
+  background:
+    linear-gradient(#FFFFFF, #FFFFFF) center / 9px 1.75px no-repeat,
+    linear-gradient(#FFFFFF, #FFFFFF) center / 1.75px 9px no-repeat,
+    var(--ink);
+}
+.kt-pricing__dash { display: inline-block; width: 14px; height: 2px; border-radius: 1px; background: var(--ink-3); vertical-align: middle }
+
+.kt-pricing__note { margin-top: 28px; text-align: center; font-size: 15.5px; line-height: 1.5; color: var(--ink-3); text-wrap: balance }
+
+/* The Buying Pass: one wide Dawn card under the plans, the only colour on the page. The glow sits low on
+   the right, under the frosted cells, so no line of text is set on its brightest part. */
+.kt-pricing__pass {
+  margin-top: 48px; padding: clamp(28px, 5vw, 56px);
+  --sun-x: 88%; --sun-y: 102%; --sun-w: 76%; --sun-h: 84%;
+}
+@media (max-width: 959px) { .kt-pricing__pass { --sun-x: 96%; --sun-y: 100%; --sun-w: 110%; --sun-h: 46% } }
+.kt-pricing__pass-top { display: grid; gap: 24px }
+@media (min-width: 960px) { .kt-pricing__pass-top { grid-template-columns: 5fr 7fr; gap: 40px } }
+.kt-pricing__pass-top > * { min-width: 0 }
+.kt-pricing__pass .kt-pricing__price { padding: 16px 0 0 }
+.kt-pricing__pass-h { font: 400 clamp(30px, 2.8vw, 40px)/1.12 var(--serif); letter-spacing: -.015em; color: var(--ink); text-wrap: balance; max-width: 16em }
+.kt-pricing__pass-line { margin-top: 16px; font-size: clamp(16.5px, 1.2vw, 18px); line-height: 1.5; color: var(--ink-2); max-width: 32em; text-wrap: pretty }
+.kt-pricing__cells { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 40px }
+@media (min-width: 600px) { .kt-pricing__cells { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+@media (min-width: 960px) { .kt-pricing__cells { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 48px } }
+.kt-pricing__cell {
+  min-width: 0; padding: 24px; border-radius: 16px;
+  background: rgba(255, 255, 255, .5); border: 1px solid rgba(255, 255, 255, .6);
+  -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, .06);
+}
+@media (max-width: 599px) { .kt-pricing__cell { padding: 20px } }
+.kt-pricing__cell h3 { font: 500 18px/1.3 var(--sans); letter-spacing: -.015em; color: var(--ink) }
+.kt-pricing__cell p { margin-top: 8px; font-size: 15.5px; line-height: 1.5; color: var(--ink-2) }
+.kt-pricing__pass-foot { margin-top: 40px; padding-top: 24px; border-top: 1px solid rgba(20, 20, 18, .14); font-size: 15.5px; line-height: 1.5; color: var(--ink-2); max-width: 100% }
+
+/* Compare: one bordered, rounded table, band rows per group, checks centred */
+.kt-pricing__sec { padding-top: clamp(72px, 7.5vw, 116px) }
+.kt-pricing__sec:last-child { padding-bottom: clamp(72px, 7.5vw, 116px) }
+.kt-pricing__sec-h { text-align: center; margin-bottom: clamp(32px, 4vw, 56px) }
+.kt-pricing__table { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden }
+.kt-pricing__table table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 15.5px; line-height: 1.4 }
+.kt-pricing__table col.kt-pricing__c1 { width: 52% }
+.kt-pricing__table col.kt-pricing__cv { width: 24% }
+.kt-pricing__table th, .kt-pricing__table td { padding: 16px 24px; text-align: center; vertical-align: middle; font-weight: 400; color: var(--ink) }
+.kt-pricing__table th[scope="row"] { text-align: left }
+.kt-pricing__table thead th { padding-block: 20px; font-weight: 500; font-size: 17px }
+.kt-pricing__table thead th:first-child { text-align: left }
+.kt-pricing__table td, .kt-pricing__table thead th + th { border-left: 1px solid var(--line) }
+.kt-pricing__table tbody tr > * { border-top: 1px solid var(--line) }
+.kt-pricing__table .kt-pricing__band th {
+  padding-block: 12px; background: var(--bg-2); text-align: left;
+  font-size: 14px; font-weight: 500; color: var(--ink-2);
+}
+.kt-pricing__table td .kt-pricing__tick { vertical-align: middle }
+@media (max-width: 599px) {
+  .kt-pricing__table table { font-size: 14.5px }
+  .kt-pricing__table col.kt-pricing__c1 { width: 44% }
+  .kt-pricing__table col.kt-pricing__cv { width: 28% }
+  .kt-pricing__table th, .kt-pricing__table td { padding: 14px 8px }
+  .kt-pricing__table th[scope="row"], .kt-pricing__table thead th:first-child, .kt-pricing__table .kt-pricing__band th { padding-left: 16px }
+  .kt-pricing__table thead th { font-size: 16px }
+}
+
+/* Questions: serif questions between hairlines, a chevron that turns, opened with no script */
+.kt-pricing__qs { max-width: 768px; margin-inline: auto; border-top: 1px solid var(--line-2) }
+.kt-pricing__q { border-bottom: 1px solid var(--line-2) }
+.kt-pricing__q summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  min-height: 72px; padding-block: 20px; cursor: pointer; list-style: none;
+  font: 400 clamp(20px, 1.7vw, 24px)/1.3 var(--serif); letter-spacing: -.01em; color: var(--ink);
+}
+.kt-pricing__q summary::-webkit-details-marker { display: none }
+.kt-pricing__q summary::marker { content: "" }
+.kt-pricing__q summary svg { flex: none; width: 20px; height: 20px; color: var(--ink-2); transition: rotate .3s var(--ease), color .2s ease }
+.kt-pricing__q summary:hover svg { color: var(--ink) }
+.kt-pricing__q[open] summary svg { rotate: 180deg }
+.kt-pricing__q summary:focus-visible { outline-offset: 4px }
+.kt-pricing__q::details-content { block-size: 0; overflow: hidden; transition: block-size .35s var(--ease), content-visibility .35s allow-discrete }
+.kt-pricing__q[open]::details-content { block-size: auto }
+.kt-pricing__a { max-width: 40em; padding: 0 44px 28px 0; font-size: 16.5px; line-height: 1.6; color: var(--ink-2); text-wrap: pretty }
+@media (max-width: 599px) { .kt-pricing__a { padding-right: 0 } }
+</style>
+
+<div class="kt-pricing">
+
+  <section class="kt-pricing__head" id="top" aria-labelledby="pricing-h">
+    <div class="wrap">
+      <div class="kt-pricing__in kt-pricing__intro rv">
+        <h1 class="h1" id="pricing-h">Free until you send Ambaron to the dealers.</h1>
+        <p class="lead">Search, alerts and an out-the-door estimate, free. One payment of $199 when you ask Ambaron to contact dealers.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="kt-pricing__plans" id="plans" aria-label="Plans">
+    <div class="wrap">
+      <div class="kt-pricing__in">
+        <div class="kt-pricing__row rv">
+          <article class="kt-pricing__plan" aria-labelledby="plan-free">
+            <div class="kt-pricing__plan-top">
+              <h2 class="kt-pricing__plan-name" id="plan-free">Free</h2>
+              <p class="kt-pricing__plan-who">For finding the right car</p>
+            </div>
+            <p class="kt-pricing__price"><span class="kt-pricing__fig">$0</span></p>
+            <div class="kt-pricing__act"><a class="btn btn--line btn--lg btn--block" href="#close">Get started</a></div>
+            <ul class="kt-pricing__list">
+              <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>One saved search</span></li>
+              <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>Listings checked once a day</span></li>
+              <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>Photo cards with prices for similar cars</span></li>
+              <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>An out-the-door estimate: list price, local tax and typical dealer fees</span></li>
+              <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>30 texts a month, and alerts that keep coming after that</span></li>
+            </ul>
+          </article>
+
+          <article class="kt-pricing__plan" aria-labelledby="plan-plus">
+            <div class="kt-pricing__plan-top">
+              <h2 class="kt-pricing__plan-name" id="plan-plus">Plus</h2>
+              <p class="kt-pricing__plan-who">For comparing several cars</p>
+            </div>
+            <p class="kt-pricing__price"><span class="kt-pricing__fig">$20</span> <span class="kt-pricing__unit">per month</span></p>
+            <div class="kt-pricing__act"><a class="btn btn--lg btn--block" href="#close">Get started</a></div>
+            <ul class="kt-pricing__list">
+              <li class="kt-pricing__list-lead"><span class="kt-pricing__more" aria-hidden="true"></span><span>Everything in Free, plus</span></li>
+              <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>Up to five saved searches</span></li>
+              <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>Listings checked twice a day</span></li>
+              <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>About 150 texts a month</span></li>
+              <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>Side-by-side car comparisons</span></li>
+              <li><span class="kt-pricing__tick" aria-hidden="true"></span><span>Checks for listing red flags and dealer fees</span></li>
+            </ul>
+          </article>
+        </div>
+
+        <p class="kt-pricing__note">Every account starts on Free. Move to Plus from your thread at any time.</p>
+
+        <article class="kt-pricing__pass kt-dawn rv" id="pass" aria-labelledby="pass-label pass-h">
+          <span class="kt-dawn__wash" aria-hidden="true"></span>
+          <span class="kt-dawn__sun" aria-hidden="true"></span>
+          <div class="kt-pricing__pass-top">
+            <div>
+              <p class="kt-pricing__plan-name" id="pass-label">Buying Pass</p>
+              <p class="kt-pricing__price"><span class="kt-pricing__fig">$199</span> <span class="kt-pricing__unit">once</span></p>
+            </div>
+            <div>
+              <h2 class="kt-pricing__pass-h" id="pass-h">When you are ready to buy, Ambaron goes to the dealers.</h2>
+              <p class="kt-pricing__pass-line">One payment, made when you ask Ambaron to contact dealers. It works with Free or Plus.</p>
+            </div>
+          </div>
+          <ul class="kt-pricing__cells">
+            <li class="kt-pricing__cell">
+              <h3>Private dealer outreach</h3>
+              <p>Ambaron contacts the dealer and nearby dealers with comparable cars, under a proxy number and email that keep your details private.</p>
+            </li>
+            <li class="kt-pricing__cell">
+              <h3>Itemized written quotes</h3>
+              <p>Each dealer is asked for an out-the-door price in writing, with every tax, fee and add-on listed.</p>
+            </li>
+            <li class="kt-pricing__cell">
+              <h3>Price and fee negotiation</h3>
+              <p>Competing written quotes and comparable listings are put to work on the price and on fees you did not ask for.</p>
+            </li>
+            <li class="kt-pricing__cell">
+              <h3>Financing comparison</h3>
+              <p>Loan offers compared before you meet the dealership's finance desk.</p>
+            </li>
+            <li class="kt-pricing__cell">
+              <h3>Contract review, line by line</h3>
+              <p>The buyer's order and finance contract are checked against the agreed quote, so surprise charges are flagged before you sign.</p>
+            </li>
+            <li class="kt-pricing__cell">
+              <h3>Delivery or pickup</h3>
+              <p>Ambaron arranges home delivery, or one short visit to sign and collect the car.</p>
+            </li>
+          </ul>
+          <p class="kt-pricing__pass-foot">You pay the dealer for the car directly. Ambaron never takes title and never handles the car's money.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="kt-pricing__sec" id="compare" aria-labelledby="compare-h">
+    <div class="wrap">
+      <div class="kt-pricing__in">
+        <h2 class="h2 kt-pricing__sec-h" id="compare-h">Compare Free and Plus.</h2>
+        <div class="kt-pricing__table rv">
+          <table>
+            <caption class="sr">What Free and Plus include</caption>
+            <colgroup><col class="kt-pricing__c1"><col class="kt-pricing__cv"><col class="kt-pricing__cv"></colgroup>
+            <thead>
+              <tr><th scope="col"><span class="sr">Feature</span></th><th scope="col">Free</th><th scope="col">Plus</th></tr>
+            </thead>
+            <tbody>
+              <tr class="kt-pricing__band"><th scope="rowgroup" colspan="3">Search</th></tr>
+              <tr><th scope="row">Saved searches</th><td>1</td><td>Up to 5</td></tr>
+              <tr><th scope="row">Listing checks</th><td>Once a day</td><td>Twice a day</td></tr>
+              <tr><th scope="row">Alerts for new cars, price drops and cars that are gone</th><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td></tr>
+            </tbody>
+            <tbody>
+              <tr class="kt-pricing__band"><th scope="rowgroup" colspan="3">Texts</th></tr>
+              <tr><th scope="row">Texts a month</th><td>30</td><td>About 150</td></tr>
+              <tr><th scope="row">Alerts after the limit</th><td>Keep coming</td><td>Keep coming</td></tr>
+            </tbody>
+            <tbody>
+              <tr class="kt-pricing__band"><th scope="rowgroup" colspan="3">On each car</th></tr>
+              <tr><th scope="row">Photo cards with prices for similar cars</th><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td></tr>
+              <tr><th scope="row">Out-the-door estimate</th><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td></tr>
+              <tr><th scope="row">Side-by-side comparisons</th><td><span class="kt-pricing__dash" aria-hidden="true"></span><span class="sr">Not included</span></td><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td></tr>
+              <tr><th scope="row">Listing red-flag checks</th><td><span class="kt-pricing__dash" aria-hidden="true"></span><span class="sr">Not included</span></td><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td></tr>
+              <tr><th scope="row">Dealer-fee checks</th><td><span class="kt-pricing__dash" aria-hidden="true"></span><span class="sr">Not included</span></td><td><span class="kt-pricing__tick" aria-hidden="true"></span><span class="sr">Included</span></td></tr>
+            </tbody>
+            <tbody>
+              <tr class="kt-pricing__band"><th scope="rowgroup" colspan="3">Buying</th></tr>
+              <tr><th scope="row">Buying Pass</th><td>$199 once</td><td>$199 once</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="kt-pricing__sec" id="questions" aria-labelledby="questions-h">
+    <div class="wrap">
+      <div class="kt-pricing__in">
+        <h2 class="h2 kt-pricing__sec-h" id="questions-h">Questions, answered.</h2>
+        <div class="kt-pricing__qs rv">
+          <details class="kt-pricing__q" open>
+            <summary>When do I pay the $199?<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 7.5 10 13l5.5-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+            <p class="kt-pricing__a">When you ask Ambaron to contact dealers about a car. Searching, alerts and estimates never need a pass.</p>
+          </details>
+          <details class="kt-pricing__q">
+            <summary>Is the $199 a fee on the car?<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 7.5 10 13l5.5-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+            <p class="kt-pricing__a">No. It is one payment for Ambaron's work on your purchase: outreach, written quotes, negotiation and contract review. You pay the dealer for the car directly, and Ambaron never takes title or handles that money.</p>
+          </details>
+          <details class="kt-pricing__q">
+            <summary>Why pay before the car is bought?<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 7.5 10 13l5.5-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+            <p class="kt-pricing__a">The pass pays for the work itself, which starts with the first dealer Ambaron contacts. It also means Ambaron reaches out only for buyers who are ready to buy.</p>
+          </details>
+          <details class="kt-pricing__q">
+            <summary>What is the out-the-door estimate?<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 7.5 10 13l5.5-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+            <p class="kt-pricing__a">The list price plus your local tax and a typical range of local dealer fees, worked out without contacting a dealer. Asking dealers for a written out-the-door quote is part of the Buying Pass.</p>
+          </details>
+          <details class="kt-pricing__q">
+            <summary>What happens after 30 texts on Free?<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 7.5 10 13l5.5-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+            <p class="kt-pricing__a">Ambaron tells you when you reach the limit and offers Plus. Alerts about your search keep coming either way.</p>
+          </details>
+          <details class="kt-pricing__q">
+            <summary>How do I change or cancel Plus?<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 7.5 10 13l5.5-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+            <p class="kt-pricing__a">Text "manage plan" or "cancel plus" to Ambaron, and it sends you the page for it. Plus is billed monthly through Stripe.</p>
+          </details>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<!-- shared/close.html -->
+<style>
+/* Closing: Lovable's ending (the opening repeated over a glow rising from the bottom) inside the hero's own
+   Dawn scene card, so the page ends where it began. Footer on the light page ground. */
+.kt-close { padding-block: 0 }
+.kt-close__scene {
+  position: relative; isolation: isolate; overflow: hidden;
+  margin-inline: 10px; border-radius: 28px;
+  padding-block: clamp(88px, 11vw, 160px);
+  background: var(--dawn); color: var(--ink);
+}
+@media (max-width: 640px) {
+  .kt-close__scene { margin-inline: 6px; border-radius: 22px }
+}
+
+/* The hero's Dawn: two corner tints at the top, a dotted field, film grain */
+.kt-close__wash {
+  position: absolute; inset: 0; z-index: -4; pointer-events: none;
+  background:
+    radial-gradient(960px 540px at 8% -4%, var(--dawn-sky) 0%, color-mix(in srgb, var(--dawn-sky) 0%, transparent) 68%),
+    radial-gradient(920px 540px at 94% -4%, var(--dawn-rose) 0%, color-mix(in srgb, var(--dawn-rose) 0%, transparent) 68%);
+}
+.kt-close__scene::before {
+  content: ""; position: absolute; inset: 0; z-index: -3; pointer-events: none;
+  background-image: radial-gradient(circle, rgba(20, 20, 18, .085) 1px, transparent 1.4px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 38%, #000 18%, transparent 82%);
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 38%, #000 18%, transparent 82%);
+}
+.kt-close__scene::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  opacity: .11; mix-blend-mode: multiply;
+}
+
+/* The sunrise: a wide glow rising from the bottom centre, strongest at the bottom edge */
+.kt-close__sun {
+  position: absolute; inset: 0; z-index: -2; pointer-events: none;
+  transform-origin: 50% 100%;
+  --sun-w: 36%; --sun-h: 40%; --halo-w: 78%; --halo-h: 64%;
+  background:
+    radial-gradient(var(--sun-w) var(--sun-h) at 50% 100%,
+      color-mix(in srgb, var(--dawn-sun) 92%, transparent) 0%,
+      color-mix(in srgb, var(--dawn-sun) 46%, transparent) 46%,
+      color-mix(in srgb, var(--dawn-sun) 0%, transparent) 100%),
+    radial-gradient(var(--halo-w) var(--halo-h) at 50% 100%,
+      color-mix(in srgb, var(--dawn-sun) 90%, transparent) 0%,
+      color-mix(in srgb, var(--dawn-sun-2) 78%, transparent) 26%,
+      color-mix(in srgb, var(--dawn-sun-3) 62%, transparent) 52%,
+      color-mix(in srgb, var(--dawn-sun-3) 26%, transparent) 76%,
+      color-mix(in srgb, var(--dawn-sun-3) 0%, transparent) 100%);
+}
+@media (max-width: 640px) {
+  .kt-close__sun { --sun-w: 70%; --sun-h: 32%; --halo-w: 140%; --halo-h: 60% }
+}
+/* With the script: the glow rests low and soft below the fold, then rises when the card comes into view */
+.kt-close.js .kt-close__sun {
+  opacity: .5; transform: translateY(14%) scaleY(.82);
+  transition: opacity 1.8s cubic-bezier(.22, .61, .36, 1), transform 2.4s cubic-bezier(.22, .61, .36, 1);
+}
+.kt-close.js.is-up .kt-close__sun { opacity: 1; transform: none }
+
+/* Centred content: the headline, then the opening's prompt box */
+.kt-close__in { display: grid; justify-items: center; text-align: center }
+.kt-close__h {
+  font: 400 clamp(44px, 5.4vw, 80px)/1.04 var(--serif); letter-spacing: -.022em;
+  max-width: 16ch; text-wrap: balance; color: var(--ink);
+}
+.kt-close__ask { width: min(520px, 100%); margin-top: clamp(32px, 3.6vw, 48px) }
+</style>
+
+<section class="kt-close" id="close" aria-labelledby="close-h">
+  <div class="kt-close__scene">
+    <span class="kt-close__wash" aria-hidden="true"></span>
+    <span class="kt-close__sun" aria-hidden="true"></span>
+    <div class="wrap">
+      <div class="kt-close__in">
+        <h2 class="kt-close__h rv" id="close-h">The AI advocate for car buyers.</h2>
+        <div class="kt-close__ask rv" style="--d:1">
+          <form class="kt-signup" id="ask-2" method="dialog">
+            <label class="sr" for="ask-2-email">Email address</label>
+            <input id="ask-2-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" required placeholder="Email address" enterkeyhint="go">
+            <button class="kt-signup__btn" type="submit">Get started</button>
+            <p class="kt-signup__done" tabindex="-1"></p>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+(() => {
+  /* closing: the sunrise rises into view */
+  const sec = document.getElementById('close');
+  if (!sec) return;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!reduce && 'IntersectionObserver' in window) {
+    sec.classList.add('js');
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        io.disconnect();
+        requestAnimationFrame(() => requestAnimationFrame(() => sec.classList.add('is-up')));
+      }
+    }, { threshold: 0.25 });
+    io.observe(sec);
+  }
+
+  /* The email field: nothing is sent anywhere in this mock. A valid address leads to the page that
+     follows a sign-up, as the server's does. */
+  const signup = document.getElementById('ask-2');
+  if (signup) {
+    const email = signup.querySelector('input[type="email"]');
+    const done = signup.querySelector('.kt-signup__done');
+    signup.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!email || !done || !email.checkValidity()) return;
+      /* The server answers a sign-up with the "One step left" page. A complete file goes there. One
+         artifact cannot open another by itself, so there the pill offers the link instead. The address
+         typed is not passed on. */
+      const next = 'signin.html#start';
+      if (!/^https?:/.test(next)) { signup.reset(); location.href = next; return; }
+      const go = document.createElement('a');
+      go.href = next; go.className = 'kt-link'; go.textContent = 'Text Ambaron to start';
+      done.textContent = 'One step left. ';
+      done.append(go);
+      signup.classList.add('is-sent');
+      done.focus({ preventScroll: true });
+    });
+  }
+})();
+</script>
+
+</main>
+
+<!-- shared/foot.html -->
+<style>
+/* Footer on the light page ground */
+.kt-foot { padding-block: 40px 56px; background: var(--bg) }
+.kt-foot__row { display: flex; align-items: center; justify-content: space-between; gap: 8px 40px; flex-wrap: wrap }
+.kt-foot__row > * { min-width: 0 }
+.kt-foot__brand {
+  display: inline-flex; align-items: center; min-height: 44px;
+  font: 500 26px/1 var(--serif); letter-spacing: -.02em; text-decoration: none; color: var(--ink);
+}
+.kt-foot nav { display: flex; flex-wrap: wrap; gap: 0 28px; font-size: 15px }
+.kt-foot nav a {
+  display: inline-flex; align-items: center; min-height: 44px;
+  text-decoration: none; color: var(--ink-2); transition: color .2s ease;
+}
+.kt-foot nav a:hover { color: var(--ink) }
+.kt-foot__base { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--line) }
+.kt-foot__legal {
+  max-width: 88ch; font-size: 13.5px; line-height: 1.55; color: var(--ink-3); text-wrap: pretty;
+}
+</style>
+
+<footer class="kt-foot">
+  <div class="wrap">
+    <div class="kt-foot__row">
+      <a class="kt-foot__brand" href="ambaron-standalone.html" aria-label="Ambaron home">Ambaron</a>
+      <nav aria-label="Footer">
+        <a href="ambaron-standalone.html#what">Product</a>
+        <a href="ambaron-standalone.html#reach">Channels</a>
+        <a href="ambaron-standalone.html#after">Ownership</a>
+        <a href="#top">Pricing</a>
+      </nav>
+    </div>
+    <div class="kt-foot__base">
+      <p class="kt-foot__legal">© 2026 Ambaron. In states requiring a buyer's-agent or auto-broker license, Ambaron operates under the applicable license. All vehicle listings, quotes, deal sheets, and ownership figures shown on this page are illustrative examples.</p>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  /* shared: content is visible at rest and plays its entrance as it scrolls into view */
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!('IntersectionObserver' in window)) return;
+  document.querySelectorAll('.rv').forEach(function (el) {
+    if (el.getBoundingClientRect().top <= window.innerHeight) return;
+    var io = new IntersectionObserver(function (entries) {
+      if (entries.some(function (e) { return e.isIntersecting; })) {
+        io.disconnect();
+        el.classList.add('rv-in');
+      }
+    }, { rootMargin: '0px 0px 40px 0px' });
+    io.observe(el);
+  });
+})();
+</script>
+
+</body>
+</html>
