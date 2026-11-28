@@ -310,6 +310,25 @@ export class Runner {
     }
   }
 
+  /** Whether a text that a run of this event recorded is recorded as sent. */
+  private async runTextWentOut(scope: Scope, eventId: string): Promise<boolean> {
+    const [sent] = await scope.run((tx) =>
+      tx
+        .select({ id: actions.id })
+        .from(actions)
+        .innerJoin(runs, eq(actions.runId, runs.id))
+        .where(
+          and(
+            eq(runs.eventId, eventId),
+            eq(actions.kind, "message.send"),
+            eq(actions.status, "sent"),
+          ),
+        )
+        .limit(1),
+    );
+    return sent !== undefined;
+  }
+
   /**
    * Stops retrying an event. The buyer is told when it was their own message or a report from
    * outside about them, so neither is lost in silence. The text is fixed, not model-written.
@@ -443,7 +462,10 @@ export class Runner {
         // Not in a run that needed a fixed line: the buyer would get that line and then the
         // card's line, two texts from code and none that answers them. Nothing is put on
         // record for the card here, so their next text brings it.
-        if (!summary.fixedLine) {
+        // And only when a text of this event's own runs went out: the thread may hold code's
+        // welcome while the reply to what the buyer asked failed, and the card and its line
+        // must not stand in for that answer.
+        if (!summary.fixedLine && (await this.runTextWentOut(scope, event.id))) {
           await this.deps.outbox.shareContactCard(scope, {
             trust: event.trust,
             conversationId: thread.id,

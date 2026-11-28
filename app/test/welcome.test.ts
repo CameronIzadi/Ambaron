@@ -166,6 +166,25 @@ describe("the welcome to the buyer's first text", () => {
     expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT, NOTHING_SAID_TEXT]);
   });
 
+  it("shares no card after a run whose reply failed, even though the welcome opened the chat", async () => {
+    const h = welcoming();
+    const phone = newPhone();
+    h.messaging.whileSending = async (message) => {
+      h.messaging.mode = message.body === WELCOME_TEXT ? "ok" : "refuse";
+    };
+    await h.text(phone, `${signUpText(await signUp(h))} find me a CR-V`, { chatId: CHAT });
+    // The model was asked, and its reply was refused.
+    expect(h.model.requests.length).toBeGreaterThan(0);
+    expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT]);
+    expect(h.messaging.cardAttempts).toBe(0);
+
+    // The next text whose reply goes out brings the card.
+    h.messaging.whileSending = undefined;
+    h.messaging.mode = "ok";
+    await h.text(phone, "hello?", { chatId: CHAT });
+    expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT, "Hi!", CONTACT_CARD_LINE]);
+  });
+
   it("gives a second text no welcome", async () => {
     const h = welcoming();
     const phone = newPhone();
