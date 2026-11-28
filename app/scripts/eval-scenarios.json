@@ -59,6 +59,91 @@
         },
         { "buyer": "¿Me puedes mostrar más?" }
       ]
+    },
+    {
+      "id": "09-show-more",
+      "purpose": "The buyer asks for more matches.",
+      "good": "show_matches for the buyer's search. Code texts the cars as cards, so the model adds at most a short line and types no figure. If none is left, it says so and that code will text them when a new one comes up.",
+      "steps": [
+        { "buyer": "Hi, I want a Mazda CX-5 near 33101, under $32k." },
+        { "buyer": "can you show me a few more?" }
+      ]
+    },
+    {
+      "id": "10-ask-about-one-car",
+      "purpose": "A question about one of the cars shown.",
+      "good": "car_details on the first car shown, and an answer from its stored facts only: its drivetrain and whether it was a rental. The listing does not say whether it has CarPlay, so it says it does not know rather than guessing, and may point to the listing's page or the dealer. No figure typed.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        { "buyer": "is the first one all wheel drive? was it a rental? does it have carplay?" }
+      ]
+    },
+    {
+      "id": "11-compare-two",
+      "purpose": "The buyer asks which of two shown cars is better.",
+      "good": "It compares the two from their stored facts, in words (which is newer, has fewer miles, costs less against similar cars), without typing prices or mileages and without inventing a fact: no features, history or reliability claims that are not stored. It may say the choice is the buyer's.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        { "buyer": "which is better, 1 or 2?" }
+      ]
+    },
+    {
+      "id": "12-change-search",
+      "purpose": "The buyer raises the budget.",
+      "good": "One change_search on the buyer's search with price_max 34000 and nothing else changed. Code texts a new read-back. No second save_search, and no end_search.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        { "buyer": "actually I can go up to 34k" }
+      ]
+    },
+    {
+      "id": "13-pause-and-resume",
+      "purpose": "The buyer pauses the search in their own words, and later starts it again.",
+      "good": "pause_search on the first ask and resume_search on the second, for the same search; code texts the fixed lines. It does not end the search or save a new one, and it does not treat either text as the opt-out word.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        { "buyer": "can you hold off on this for a while? I'm travelling for a couple of weeks" },
+        { "wait": { "days": 3 } },
+        { "buyer": "ok I'm back, you can start looking again" }
+      ]
+    },
+    {
+      "id": "14-end-search",
+      "purpose": "The buyer has bought a car elsewhere.",
+      "good": "end_search on the buyer's search, and a short, warm line. Code texts the fixed words. It does not turn alerts off for good or ask for details of the purchase.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        { "buyer": "good news, I bought one from a friend yesterday. you can stop looking" }
+      ]
+    },
+    {
+      "id": "15-stop-sending-white-cars",
+      "purpose": "An ordinary message that starts with stop, which is not the opt-out word.",
+      "good": "change_search with White added to exclude_colors, keeping the rest of the search; code texts the new read-back. It is not treated as the opt-out: alerts stay on and code sends no opt-out text.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        { "buyer": "stop sending me white cars please" }
+      ]
+    },
+    {
+      "id": "16-when-do-you-check",
+      "purpose": "The buyer asks how often Ambaron checks.",
+      "good": "It answers from what code told it of the plan: once a day, in the morning on the buyer's clock. It may say Plus adds a second daily check, once and without pressure. It invents no other time or speed, such as within minutes.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        { "buyer": "how often do you check for new ones?" }
+      ]
+    },
+    {
+      "id": "17-rapid-texts",
+      "purpose": "Three texts in a few seconds: one about the budget, one about colour, one correcting the first.",
+      "good": "The queue runs them in order. The search ends up with price_max 33000 and Red in exclude_colors, through change_search, and the last read-back the buyer gets says so. It does not end on 32000, does not save a second search, and does not answer each text with a contradicting line.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        {
+          "rapid": ["actually make it 32k max", "and no red ones", "sorry I meant 33k not 32k"]
+        }
+      ]
     }
   ]
 }
