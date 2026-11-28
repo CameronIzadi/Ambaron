@@ -3,7 +3,7 @@
 // buyer's clock from the ZIP code, the three whole-message commands past the allowance, and
 // what the model is shown of searches and cars.
 
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { OpenAIModel } from "../src/agent/models/openai.js";
 import { executeTool, keyMaker, type ToolContext, toolsFor } from "../src/agent/tools.js";
@@ -15,7 +15,7 @@ import { fieldsOf, NO_POSTAL_CODE, NOTHING_NAMED, type SearchRow } from "../src/
 import { FIRST_RESULTS, REPLY_FIRST } from "../src/searches/tools.js";
 import {
   endedText,
-  MATCHES_TEXT,
+  matchesText,
   pausedText,
   RESUME_OVER_LIMIT,
   resumedText,
@@ -549,7 +549,7 @@ describe("show_matches and car_details", () => {
     // The numbers carry on from the read-back's three.
     expect(sent).toMatch(/^4\. \d{4} Honda CR-V/);
     expect(sent).toContain("https://dealers.ambaron.test/");
-    expect(sent.endsWith(MATCHES_TEXT)).toBe(true);
+    expect(sent.endsWith(matchesText(Math.min(5, waiting)))).toBe(true);
     const after = await carsOf(h, SEARCH_ID.value);
     expect(after.filter((car) => car.status === "shown")).toHaveLength(3 + Math.min(5, waiting));
     for (let shown = 3 + Math.min(5, waiting); shown < before.length; shown += 5) {
@@ -557,6 +557,49 @@ describe("show_matches and car_details", () => {
     }
     await says(h, phone, "all of them");
     expect(lastOutput(h)).toMatchObject({ ok: false, status: "nothing_to_show" });
+  });
+
+  it("says the line after the cards in the singular for one car and in the plural for more", () => {
+    expect(matchesText(1)).toBe(
+      "That is the best match you have not seen yet. Ask me about it by its number.",
+    );
+    for (const cars of [2, 3, 5]) {
+      expect(matchesText(cars)).toBe(
+        "Those are the best matches you have not seen yet. Ask me about any of them by its number.",
+      );
+    }
+  });
+
+  it("records the singular line when one car is left unseen", async () => {
+    const h = withSearch({
+      "show me more": onceWith("show_matches", () => ({ search_id: SEARCH_ID.value, count: null })),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const [search] = await searchesOf(h, scope);
+    SEARCH_ID.value = search?.id ?? "";
+    // Leave one car the buyer has not seen.
+    const waiting = (await carsOf(h, SEARCH_ID.value)).filter((car) => car.status === "considered");
+    expect(waiting.length).toBeGreaterThan(1);
+    const gone = waiting.slice(1).map((car) => car.id);
+    await systemRun(h.ambaron.db, (tx) => tx.delete(listings).where(inArray(listings.id, gone)));
+    await says(h, phone, "show me more");
+    expect(lastOutput(h)).toMatchObject({ ok: true, status: "shown" });
+    const recorded = await scope.run((tx) =>
+      tx.select({ payload: actions.payload }).from(actions).where(eq(actions.kind, "message.send")),
+    );
+    // The show_matches text is the one whose cards carry their page addresses.
+    const matches = recorded
+      .map(
+        (row) => row.payload as { body?: string; cars?: { items?: unknown; addresses?: boolean } },
+      )
+      .filter((payload) => payload.cars?.addresses === true);
+    expect(matches.map((payload) => payload.body)).toEqual([matchesText(1)]);
+    expect(matches[0]?.cars?.items).toEqual([{ listing: waiting[0]?.id }]);
+    const sent = h.messaging.bodies(phone).at(-1) ?? "";
+    expect(sent).toMatch(/^4\. \d{4} Honda CR-V/);
+    expect(sent).not.toContain("\n\n5. ");
+    expect(sent.endsWith(matchesText(1))).toBe(true);
   });
 
   it("refuses on a thread that holds no text of ours, in words that say it is not a failure, and sends nothing", async () => {

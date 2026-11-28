@@ -37,7 +37,7 @@ import {
 import { LIVE_STATUSES, loadSearch, placesTaken, planOf } from "./store.js";
 import { timezoneOfZip } from "./timezone.js";
 import { carDetailsForModel, carForModel } from "./view.js";
-import { endedText, MATCHES_TEXT, pausedText, readBackText, resumedText } from "./wording.js";
+import { endedText, matchesText, pausedText, readBackText, resumedText } from "./wording.js";
 
 /** How many cars a saved search's first provider check keeps as considered. */
 export const FIRST_RESULTS = 20;
@@ -698,7 +698,7 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
         if (cars.length === 0) {
           return undefined;
         }
-        const { action } = await kit.recordText(ctx, tx, key, MATCHES_TEXT, {
+        const { action } = await kit.recordText(ctx, tx, key, matchesText(cars.length), {
           cars: {
             items: cars.map((car) => ({ listing: car.id })),
             numbered: true,

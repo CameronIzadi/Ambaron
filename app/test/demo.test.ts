@@ -12,7 +12,7 @@ import {
 import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "../src/alerts/wording.js";
 import { allowanceNoticeFree, nowPlusText, upgradeText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
-import { MATCHES_TEXT } from "../src/searches/wording.js";
+import { matchesText } from "../src/searches/wording.js";
 
 // The plan texts are built from the settings; the journey runs on the defaults.
 const PLAN_SETTINGS = loadConfig({ AMBARON_ENV: "development" } as NodeJS.ProcessEnv);
@@ -63,7 +63,9 @@ describe("the demo's journey", () => {
     expect(about).not.toMatch(/\d/);
     expect(more).toMatch(/^4\. /m);
     expect(more).toContain("https://dealers.ambaron.test/");
-    expect(more?.endsWith(MATCHES_TEXT)).toBe(true);
+    const cards = (more ?? "").match(/^\d+\. /gm) ?? [];
+    expect(cards.length).toBeGreaterThan(0);
+    expect(more?.endsWith(matchesText(cards.length))).toBe(true);
   });
 
   it("4: alerts on two new cars, then sends nothing for a check with no news and for one the wishes rule out", () => {

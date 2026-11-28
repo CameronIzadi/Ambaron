@@ -167,9 +167,12 @@ export function endedText(fields: SearchFields): string {
   return `Ended: ${searchName(fields)}. I have stopped watching it.`;
 }
 
-/** The words after the cards of show_matches. */
-export const MATCHES_TEXT =
-  "Those are the best matches you have not seen yet. Ask me about any of them by its number.";
+/** The words after the cards of show_matches, which may carry a single car. */
+export function matchesText(cars: number): string {
+  return cars === 1
+    ? "That is the best match you have not seen yet. Ask me about it by its number."
+    : "Those are the best matches you have not seen yet. Ask me about any of them by its number.";
+}
 
 /** What a whole-message command past the allowance says when there is nothing to do. */
 export const NO_SEARCH_TO_PAUSE = "You have no search running to pause.";
