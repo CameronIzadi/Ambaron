@@ -949,3 +949,23 @@ describe("ids inside a list", () => {
     expect(readArguments(lists, given)).toEqual({ ok: true, value: given });
   });
 });
+
+describe("the buyer's email on their card", () => {
+  it("is refused to update_card in fixed words, in the JSON the real model sends, before anything is read", async () => {
+    // Only the trust is set: the refusal comes before the tool reaches the database.
+    const ctx = contextFor("update_card");
+    for (const args of [
+      '{"field":"email","value":"someone.else@example.com"}',
+      '{"field":"Email","value":"someone.else@example.com"}',
+      '{"field":"email address","value":"someone.else@example.com"}',
+      '{"field":"email_verified","value":"true"}',
+      '{"field":"Email Verified","value":"false"}',
+    ]) {
+      expect(await executeTool(ctx, "update_card", args), args).toEqual({
+        ok: false,
+        error:
+          "the buyer's email address is set on the Ambaron website and cannot be set or changed in the chat. Do not store it here. If the buyer asks, tell them it is set on the Ambaron website.",
+      });
+    }
+  });
+});

@@ -388,9 +388,12 @@ export const timers = pgTable(
 );
 
 /**
- * A sign-up on the website: the name the buyer gave and a hash of the short code their first text
- * carries. No customer exists yet, so there is no customer id here. Never read or written
- * by a run. Kept for a day.
+ * A sign-up on the website: the email address the buyer typed and a hash of the short code their
+ * first text carries. No customer exists yet, so there is no customer id here. Never read or
+ * written by a run. Kept for a day.
+ *
+ * The email is not unique: nothing proves the address belongs to the person who typed it, so
+ * two sign-ups may hold the same one, and a unique index would tell a visitor it is known.
  */
 export const signups = pgTable(
   "signups",
@@ -398,8 +401,8 @@ export const signups = pgTable(
     id: id(),
     /** A hash of the code. The code itself is shown once, on the page, and never stored. */
     codeHash: text("code_hash").notNull(),
-    /** Cleaned and cut to length when it was taken. */
-    name: text("name").notNull(),
+    /** Cleaned when it was taken, with the domain in lower case. Not verified. */
+    email: text("email").notNull(),
     /** A hash of the network address that signed up, for the limit. Null when it is not known. */
     addressHash: text("address_hash"),
     expiresAt: ts("expires_at").notNull(),

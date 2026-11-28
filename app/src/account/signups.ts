@@ -1,19 +1,27 @@
-// A sign-up: a name and a short code, kept for a day. The code is what joins the name the buyer
-// typed on the website to the number their first text comes from. Nothing here signs anyone
-// in, and nothing here is reachable from a run: the table has no grant for the run role,
-// so every function below needs a transaction of the owner role.
+// A sign-up: an email address and a short code, kept for a day. The code is what joins the
+// address the buyer typed on the website to the number their first text comes from. Nothing
+// here signs anyone in, and nothing here is reachable from a run: the table has no grant for
+// the run role, so every function below needs a transaction of the owner role.
+//
+// The address is not verified. Nothing proves it belongs to the person who typed it, so it is
+// never an identity: it goes on the buyer's card marked unverified, never into
+// customer_identities, and two sign-ups or two customers may hold the same one.
 
 import { randomInt } from "node:crypto";
 import { and, eq, gt, isNull, lt } from "drizzle-orm";
-import { cleanLabel } from "../core/clean.js";
+import { z } from "zod";
 import { sha256Hex } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { signups } from "../db/schema.js";
 
 /** How long a sign-up waits for the buyer's first text. */
 export const SIGNUP_LIFE_MS = 24 * 60 * 60_000;
-/** The longest name kept. */
-export const NAME_MAX = 40;
+/** The longest email address kept, the most a mail server's path allows. */
+export const EMAIL_MAX = 254;
+
+// zod's own check: a plain rule that takes no quoted parts, no comments and no address
+// without a dot in its domain. Anything it refuses is asked for again.
+const EMAIL = z.email();
 
 // No I, L or O and no 0 or 1: none of these letters and digits can be taken for another
 // when the buyer reads the code off the page and types it.
@@ -41,9 +49,32 @@ export function signUpText(code: string): string {
   return `Hi Ambaron! My sign-up code is ${code}`;
 }
 
-/** The name as it is kept: cleaned like any name that is later shown to someone, and cut. */
-export function cleanSignUpName(value: unknown): string {
-  return cleanLabel(value, NAME_MAX);
+/**
+ * The email address as it is kept, or undefined when it is not one. Trimmed, at most
+ * EMAIL_MAX characters, one "@", a domain with a dot, no space or control character, and
+ * the domain in lower case. The part before the "@" is kept as typed: a mail server may
+ * tell its cases apart.
+ */
+export function cleanSignUpEmail(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  // Printable ASCII only: no space, no control character, and nothing that could pass for
+  // another character when it is shown.
+  if (trimmed.length === 0 || trimmed.length > EMAIL_MAX || !/^[\x21-\x7e]+$/.test(trimmed)) {
+    return undefined;
+  }
+  const at = trimmed.indexOf("@");
+  if (at <= 0 || at !== trimmed.lastIndexOf("@")) {
+    return undefined;
+  }
+  const domain = trimmed.slice(at + 1).toLowerCase();
+  if (!domain.includes(".")) {
+    return undefined;
+  }
+  const email = `${trimmed.slice(0, at)}@${domain}`;
+  return EMAIL.safeParse(email).success ? email : undefined;
 }
 
 function hashOf(code: string): string {
@@ -53,12 +84,12 @@ function hashOf(code: string): string {
 /** Stores a sign-up and returns its code, which is kept nowhere. Owner role only. */
 export async function storeSignUp(
   tx: Tx,
-  input: { name: string; addressHash: string | undefined; now: Date },
+  input: { email: string; addressHash: string | undefined; now: Date },
 ): Promise<string> {
   const code = newSignUpCode();
   await tx.insert(signups).values({
     codeHash: hashOf(code),
-    name: input.name,
+    email: input.email,
     addressHash: input.addressHash,
     expiresAt: new Date(input.now.getTime() + SIGNUP_LIFE_MS),
     createdAt: input.now,
@@ -68,10 +99,10 @@ export async function storeSignUp(
 
 /**
  * Takes a sign-up code as it was written in a text. If it is live and unused, marks it
- * used and returns the name it was signed up with. Otherwise changes nothing and returns
- * undefined: a wrong, used and stale code are not told apart.
+ * used and returns the email address it was signed up with. Otherwise changes nothing and
+ * returns undefined: a wrong, used and stale code are not told apart.
  *
- * It works in the caller's transaction, so the name can be put on the buyer's card in the same
+ * It works in the caller's transaction, so the address can be put on the buyer's card in the same
  * step, both or neither. That transaction must be the owner role's: the run role has no
  * right on this table. Letters may arrive in either case. Anything that is not exactly one
  * code is refused without a lookup.
@@ -84,7 +115,7 @@ export async function claimSignUp(
   tx: Tx,
   codeAsWritten: string,
   now: Date,
-): Promise<{ name: string } | undefined> {
+): Promise<{ email: string } | undefined> {
   const code = codeAsWritten.trim().toUpperCase();
   if (!WHOLE_CODE.test(code)) {
     return undefined;
@@ -94,8 +125,8 @@ export async function claimSignUp(
     .update(signups)
     .set({ usedAt: now })
     .where(liveCode(code, now))
-    .returning({ name: signups.name });
-  return claimed ? { name: claimed.name } : undefined;
+    .returning({ email: signups.email });
+  return claimed ? { email: claimed.email } : undefined;
 }
 
 /**

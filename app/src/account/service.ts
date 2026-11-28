@@ -22,6 +22,7 @@ import {
 } from "../db/queries.js";
 import {
   actions,
+  customerCards,
   customerIdentities,
   customers,
   signinLinks,
@@ -32,7 +33,7 @@ import { customerScope, systemRun } from "../db/scope.js";
 import type { Vault } from "../secrets/vault.js";
 import { secretPlaceholder } from "../secrets/vault.js";
 import { maskPhone } from "./phone.js";
-import { cleanSignUpName, storeSignUp, sweepSignUps } from "./signups.js";
+import { cleanSignUpEmail, storeSignUp, sweepSignUps } from "./signups.js";
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -79,7 +80,15 @@ export interface Session {
   formToken: string;
 }
 
-export type SignUpResult = { ok: true; code: string } | { ok: false; reason: "name" | "limit" };
+export type SignUpResult = { ok: true; code: string } | { ok: false; reason: "email" | "limit" };
+
+/** What the settings page shows. */
+export interface SettingsView {
+  maskedPhone: string | undefined;
+  /** The address the buyer typed when they signed up. Never verified. */
+  email: string | undefined;
+  improvementOn: boolean;
+}
 
 /** The token a signed-in form carries. Worked out from the session's secret, so nothing is stored. */
 function formTokenFor(secret: string): string {
@@ -94,12 +103,13 @@ export class Account {
 
   /**
    * Takes a sign-up. The limits are counted in the database, one request at a time, so
-   * two that arrive together cannot both slip under one.
+   * two that arrive together cannot both slip under one. Whether the address is held by
+   * another sign-up or a customer is never asked: the answer is the same either way.
    */
-  async signUp(typedName: unknown, address: string | undefined): Promise<SignUpResult> {
-    const name = cleanSignUpName(typedName);
-    if (!name) {
-      return { ok: false, reason: "name" };
+  async signUp(typedEmail: unknown, address: string | undefined): Promise<SignUpResult> {
+    const email = cleanSignUpEmail(typedEmail);
+    if (!email) {
+      return { ok: false, reason: "email" };
     }
     const now = this.deps.clock.now();
     const addressHash =
@@ -126,7 +136,7 @@ export class Account {
           return { ok: false, reason: "limit" };
         }
       }
-      return { ok: true, code: await storeSignUp(tx, { name, addressHash, now }) };
+      return { ok: true, code: await storeSignUp(tx, { email, addressHash, now }) };
     });
   }
 
@@ -362,9 +372,7 @@ export class Account {
   }
 
   /** What the buyer's settings page shows. Read inside the buyer's own scope. */
-  async settings(
-    customerId: string,
-  ): Promise<{ maskedPhone: string | undefined; improvementOn: boolean } | undefined> {
+  async settings(customerId: string): Promise<SettingsView | undefined> {
     return customerScope(this.deps.db, customerId).run(async (tx) => {
       const [buyer] = await tx
         .select({ offAt: customers.improvementOffAt })
@@ -375,8 +383,17 @@ export class Account {
         return undefined;
       }
       const phone = await customerPhone(tx);
+      const [card] = await tx
+        .select({ data: customerCards.data })
+        .from(customerCards)
+        .where(eq(customerCards.customerId, customerId))
+        .limit(1);
+      // The card's email is written only by the buyer's first text, from their sign-up: the
+      // model cannot set it. It is still read as data and checked for its type.
+      const email = card?.data.email;
       return {
         maskedPhone: phone === undefined ? undefined : maskPhone(phone),
+        email: typeof email === "string" && email ? email : undefined,
         improvementOn: buyer.offAt === null,
       };
     });

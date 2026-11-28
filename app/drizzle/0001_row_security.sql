@@ -441,7 +441,7 @@ CREATE POLICY customer_scope ON web_sessions FOR ALL TO ambaron_app
 --> statement-breakpoint
 REVOKE ALL ON web_sessions FROM ambaron_app;
 --> statement-breakpoint
--- signups is nobody's yet: a row is a name waiting for a first text. It has no customer
+-- signups is nobody's yet: a row is an email address waiting for a first text. It has no customer
 -- id, so there is nothing for a policy to compare. Row security with no policy at all
 -- means that even a mistaken grant would show the run role no row.
 ALTER TABLE signups ENABLE ROW LEVEL SECURITY;

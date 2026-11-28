@@ -1,6 +1,6 @@
 // The pages of the website, as strings. Every word on them is fixed here, and every value
-// that is not (the buyer's name, the code, their number) goes through escapeHtml. There is no
-// script and no outside file: the headers forbid both, and the pages need neither.
+// that is not (the buyer's email address, the code, their number) goes through escapeHtml.
+// There is no script and no outside file: the headers forbid both, and the pages need neither.
 
 import { qrSvg } from "./qr.js";
 
@@ -20,7 +20,7 @@ h1{font-size:1.5rem;line-height:1.2;margin:0 0 1rem}
 p{color:#4c4b45;margin:0 0 1rem}
 a{color:#c15f3c}
 label{display:block;font-weight:600;margin:0 0 .4rem}
-input[type=text],input[type=tel]{box-sizing:border-box;width:100%;padding:.8rem;border:1px solid #cfccc0;border-radius:10px;background:#fff;color:#141413;font:inherit;margin:0 0 1rem}
+input[type=text],input[type=tel],input[type=email]{box-sizing:border-box;width:100%;padding:.8rem;border:1px solid #cfccc0;border-radius:10px;background:#fff;color:#141413;font:inherit;margin:0 0 1rem}
 button,.button{display:block;box-sizing:border-box;width:100%;padding:.9rem 1rem;border:0;border-radius:10px;background:#c15f3c;color:#fff;font:inherit;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}
 button.plain{background:transparent;color:#c15f3c;border:1px solid #c15f3c}
 .box{background:#fff;border:1px solid #e3e0d6;border-radius:10px;padding:1rem;margin:0 0 1rem}
@@ -50,36 +50,39 @@ ${body}
 </html>`;
 }
 
+/** The one field a sign-up asks for. On the start page and on the sign-up page alike. */
+function emailForm(button: string): string {
+  return `<form method="post" action="/signup">
+<label for="email">Your email address</label>
+<input type="email" id="email" name="email" maxlength="254" autocomplete="email" required>
+<button type="submit">${escapeHtml(button)}</button>
+</form>`;
+}
+
 export function startPage(): string {
   return page(
     "Ambaron",
-    `<h1>An assistant you text.</h1>
-<p>Ambaron is the AI advocate for car buyers.</p>
-<p><a class="button" href="/signup">Sign up</a></p>
+    `<h1>Ambaron is the AI advocate for car buyers.</h1>
+${emailForm("Get started")}
 <p>Already texting Ambaron? <a href="/signin">Sign in</a></p>`,
   );
 }
 
-export function signUpForm(problem?: "name"): string {
+export function signUpForm(problem?: "email"): string {
   const error =
-    problem === "name"
-      ? '<p class="error">Please type a name using letters, so Ambaron knows what to call you.</p>'
+    problem === "email"
+      ? '<p class="error">Please type your email address, such as name@example.com.</p>'
       : "";
   return page(
     "Sign up",
     `<h1>Sign up</h1>
-<p>What should Ambaron call you?</p>
-${error}<form method="post" action="/signup">
-<label for="name">Your name</label>
-<input type="text" id="name" name="name" maxlength="40" autocomplete="given-name" required>
-<button type="submit">Continue</button>
-</form>
+<p>Start with your email address.</p>
+${error}${emailForm("Continue")}
 <p class="small">That is all we ask here. You do not type your phone number: Ambaron learns it from your first text.</p>`,
   );
 }
 
 export interface SignUpDone {
-  name: string;
   /** The text to send, with the code in it. */
   text: string;
   /**
@@ -129,8 +132,8 @@ export function signUpDonePage(done: SignUpDone): string {
 </div>`;
   return page(
     "Text Ambaron to start",
-    `<h1>Nice to meet you, ${escapeHtml(done.name)}.</h1>
-<p>One step left: send Ambaron your first text. The code in it tells Ambaron that the name you gave here is yours.</p>
+    `<h1>One step left</h1>
+<p>Send Ambaron your first text. The code in it joins the number you text from to the sign-up you made here.</p>
 ${start}
 <p class="small">The code works once and for one day. Sending it does not sign this browser in.</p>`,
   );
@@ -199,6 +202,8 @@ export function refusedPage(): string {
 
 export interface AccountView {
   maskedPhone: string | undefined;
+  /** The address from the buyer's sign-up. Never verified, and shown as such. */
+  email: string | undefined;
   improvementOn: boolean;
   formToken: string;
 }
@@ -213,6 +218,11 @@ export function accountPage(view: AccountView): string {
     `<h1>Your settings</h1>
 <div class="box">
 <p>Signed in as <span class="value">${escapeHtml(view.maskedPhone ?? "(no number on file)")}</span></p>
+${
+  view.email === undefined
+    ? '<p>Email: <span class="value">(no email on file)</span></p>'
+    : `<p>Email: <span class="value">${escapeHtml(view.email)}</span> (not verified)</p>`
+}
 </div>
 <div class="box">
 <p><span class="value">Using your conversations to improve Ambaron</span></p>

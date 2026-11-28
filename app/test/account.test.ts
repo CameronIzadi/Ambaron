@@ -20,6 +20,7 @@ import type { Database } from "../src/db/client.js";
 import {
   actions,
   customerCards,
+  customerIdentities,
   customers,
   messages,
   signinLinks,
@@ -294,7 +295,6 @@ describe("the pages' headers (rules 11 and 12)", () => {
   it("escapes every value written into a page", () => {
     const nasty = `<script>alert("x")</script>'&`;
     const done = signUpDonePage({
-      name: nasty,
       text: nasty,
       line: { number: nasty, href: `sms:${nasty}`, scan: signUpQrContent(nasty, nasty) },
     });
@@ -303,20 +303,32 @@ describe("the pages' headers (rules 11 and 12)", () => {
     expect(done).not.toContain("<script>");
     expect(done).not.toContain('alert("x")');
     expect(done).toContain("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;");
-    const account = accountPage({ maskedPhone: nasty, improvementOn: true, formToken: nasty });
+    const account = accountPage({
+      maskedPhone: nasty,
+      email: nasty,
+      improvementOn: true,
+      formToken: nasty,
+    });
     expect(account).not.toContain("<script>");
     expect(account).not.toContain(`value="${nasty}"`);
+    expect(account).toContain(
+      "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;</span> (not verified)",
+    );
   });
 });
 
 describe("signing up (rules 13, 14, 16 and 18)", () => {
-  it("asks for a name and nothing else, and answers with the code and the text", async () => {
+  it("asks for an email address and nothing else, and answers with the code and the text", async () => {
     const h = harness(database);
     const formPage = await (await h.ambaron.http.request("/signup")).text();
     expect(formPage.match(/<input /g)).toHaveLength(1);
-    expect(formPage).toContain('name="name"');
+    expect(formPage).toContain('<input type="email" id="email" name="email"');
+    expect(formPage).not.toContain('name="name"');
 
-    const response = await h.ambaron.http.request("/signup", form({ name: "  Maya   Lin " }));
+    const response = await h.ambaron.http.request(
+      "/signup",
+      form({ email: "  Maya.Lin@Example.COM " }),
+    );
     expect(response.status).toBe(200);
     // Rule 16: signing up signs no browser in.
     expect(response.headers.get("set-cookie")).toBe(null);
@@ -324,7 +336,9 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     const code = new RegExp(`My sign-up code is (${SIGNUP_CODE_SHAPE.source})`).exec(html)?.[1];
     expect(code).toMatch(/^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
     expect(html).toContain(`Hi Ambaron! My sign-up code is ${code}`);
-    expect(html).toContain("Nice to meet you, Maya Lin.");
+    expect(html).toContain("One step left");
+    // The page does not write the address back.
+    expect(html.toLowerCase()).not.toContain("maya.lin@example.com");
     // The harness has no texting line, and the page says so instead of showing a number.
     expect(html).toContain("Texting is not connected on this server");
     expect(html).not.toContain("sms:");
@@ -332,7 +346,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     expect(html).not.toMatch(/<svg|SMSTO/i);
 
     const rows = await systemRun(h.ambaron.db, (tx) =>
-      tx.select().from(signups).where(eq(signups.name, "Maya Lin")),
+      tx.select().from(signups).where(eq(signups.email, "Maya.Lin@example.com")),
     );
     const row = rows.at(-1);
     // Only a hash of the code is stored, and the sign-up lasts a day.
@@ -340,6 +354,23 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     expect(row?.codeHash).toMatch(/^[0-9a-f]{64}$/);
     expect(row?.usedAt).toBe(null);
     expect(row && row.expiresAt.getTime() - row.createdAt.getTime()).toBe(24 * 60 * 60_000);
+  });
+
+  it("starts from the start page's one email field, which posts to the sign-up", async () => {
+    const h = harness(database);
+    const start = await (await h.ambaron.http.request("/")).text();
+    expect(start).toContain("Ambaron is the AI advocate for car buyers.");
+    expect(start.match(/<form /g)).toHaveLength(1);
+    expect(start).toContain('<form method="post" action="/signup">');
+    expect(start.match(/<input /g)).toHaveLength(1);
+    expect(start).toContain('<input type="email" id="email" name="email"');
+    expect(start).toContain('<a href="/signin">Sign in</a>');
+    // What that field sends is a sign-up like any other.
+    const response = await h.ambaron.http.request("/signup", form({ email: "start@example.com" }));
+    expect(response.status).toBe(200);
+    expect(await response.text()).toMatch(
+      new RegExp(`My sign-up code is ${SIGNUP_CODE_SHAPE.source}`),
+    );
   });
 
   it("makes codes that cannot be misread, in the one shape", () => {
@@ -357,7 +388,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
       baseUrl: "https://ambaron.test",
       lineNumber: "+15550100000",
     });
-    const iphone = await (await app.request("/signup", form({ name: "Maya" }))).text();
+    const iphone = await (await app.request("/signup", form({ email: "maya@example.com" }))).text();
     const code = new RegExp(SIGNUP_CODE_SHAPE.source).exec(iphone)?.[0];
     expect(iphone).toContain(
       `href="sms:+15550100000&amp;body=Hi%20Ambaron!%20My%20sign-up%20code%20is%20${code}"`,
@@ -368,7 +399,10 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     const android = await (
       await app.request(
         "/signup",
-        form({ name: "Maya" }, { "user-agent": "Mozilla/5.0 (Linux; Android 16; Pixel 10)" }),
+        form(
+          { email: "maya@example.com" },
+          { "user-agent": "Mozilla/5.0 (Linux; Android 16; Pixel 10)" },
+        ),
       )
     ).text();
     expect(android).toMatch(/href="sms:\+15550100000\?body=Hi%20Ambaron!%20My%20sign-up%20code/);
@@ -382,7 +416,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
       baseUrl: "https://ambaron.test",
       lineNumber: "+15550100000",
     });
-    const response = await app.request("/signup", form({ name: "Maya" }));
+    const response = await app.request("/signup", form({ email: "maya@example.com" }));
     const html = await response.text();
     const code = new RegExp(SIGNUP_CODE_SHAPE.source).exec(html)?.[0];
     expect(code).toBeDefined();
@@ -430,7 +464,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     });
     const order = async (agent: string) => {
       const html = await (
-        await app.request("/signup", form({ name: "Maya" }, { "user-agent": agent }))
+        await app.request("/signup", form({ email: "maya@example.com" }, { "user-agent": agent }))
       ).text();
       // Whatever the order, all three ways to send the text are there.
       expect(html.match(/<svg/g)).toHaveLength(1);
@@ -458,40 +492,94 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     expect(readQr(qrSvg(long))).toBe(long);
   });
 
-  it("cleans the name, cuts it, and keeps markup out of the page", async () => {
+  it("keeps the email address as typed but for its domain, and keeps markup out of the page", async () => {
     const h = harness(database);
     const response = await h.ambaron.http.request(
       "/signup",
-      form({ name: `<script>alert("x")</script> Maya {{secret:signin_link}} ${"z".repeat(80)}` }),
+      form({ email: "\t O'Brien+cars@Mail.Example.ORG \n" }),
     );
+    expect(response.status).toBe(200);
     const html = await response.text();
-    expect(html).not.toContain("<script>");
-    expect(html).not.toContain("{{");
+    expect(html).not.toContain("O'Brien");
     const [row] = await systemRun(h.ambaron.db, (tx) =>
       tx
-        .select({ name: signups.name })
+        .select({ email: signups.email })
         .from(signups)
-        .where(sql`${signups.name} like 'script alert%'`),
+        .where(sql`${signups.email} like 'O''Brien%'`),
     );
-    expect(row?.name).toMatch(/^script alert\( x \) /);
-    expect(Array.from(row?.name ?? "").length).toBeLessThanOrEqual(40);
+    // The part before the "@" keeps its case: a mail server may tell them apart.
+    expect(row?.email).toBe("O'Brien+cars@mail.example.org");
   });
 
-  it("asks again when the name has nothing usable in it, and stores nothing", async () => {
+  it("asks again when what was typed is not an email address, and stores nothing", async () => {
     const h = harness(database);
     const before = await systemRun(h.ambaron.db, (tx) => tx.$count(signups));
-    for (const fields of [{ name: "   " }, { name: "{}<>" }, { other: "x" }]) {
+    const longest = `${"a".repeat(64)}@${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(57)}.com`;
+    expect(longest).toHaveLength(254);
+    for (const fields of [
+      { email: "   " },
+      { email: "maya" },
+      { email: "maya@example" },
+      { email: "maya@@example.com" },
+      { email: "maya@home@example.com" },
+      { email: "@example.com" },
+      { email: "maya@" },
+      { email: "maya lin@example.com" },
+      { email: "maya@exa mple.com" },
+      { email: "maya\u0000@example.com" },
+      { email: "maya\u0007@example.com" },
+      { email: "maya@example.com\u0085x" },
+      { email: "maya\u00a0@example.com" },
+      { email: "m\u00e1ya@example.com" },
+      { email: '<script>alert("x")</script>@example.com' },
+      { email: '"maya"@example.com' },
+      { email: `${longest}x` },
+      { name: "Maya" },
+      { other: "x" },
+    ]) {
       const response = await h.ambaron.http.request("/signup", form(fields as never));
-      expect(response.status).toBe(400);
-      expect(await response.text()).toContain('name="name"');
+      expect(response.status, JSON.stringify(fields)).toBe(400);
+      const html = await response.text();
+      expect(html).toContain('name="email"');
+      expect(html).toContain("Please type your email address");
+      expect(html).not.toContain("<script>alert");
     }
     expect(await systemRun(h.ambaron.db, (tx) => tx.$count(signups))).toBe(before);
+    // The longest address there can be is taken.
+    expect((await h.ambaron.http.request("/signup", form({ email: longest }))).status).toBe(200);
+  });
+
+  it("takes a second sign-up with the same email address, and answers it the same", async () => {
+    const h = harness(database);
+    const page = async (email: string) => {
+      const response = await h.ambaron.http.request("/signup", form({ email }));
+      const html = await response.text();
+      return {
+        status: response.status,
+        // The page with its code taken out, so that two answers can be compared whole.
+        html: html.replace(new RegExp(SIGNUP_CODE_SHAPE.source, "g"), "CODE"),
+        code: new RegExp(SIGNUP_CODE_SHAPE.source).exec(html)?.[0],
+      };
+    };
+    const first = await page("same@example.com");
+    const again = await page("same@example.com");
+    const otherCase = await page("same@EXAMPLE.com");
+    const fresh = await page("never-seen@example.com");
+    for (const answer of [first, again, otherCase, fresh]) {
+      expect(answer.status).toBe(200);
+      expect(answer.html).toBe(fresh.html);
+    }
+    expect(new Set([first.code, again.code, otherCase.code]).size).toBe(3);
+    const held = await systemRun(h.ambaron.db, (tx) =>
+      tx.$count(signups, eq(signups.email, "same@example.com")),
+    );
+    expect(held).toBe(3);
   });
 
   it("keeps the address of a sign-up only as a hash that needs the vault key to make", async () => {
     const h = harness(database);
     const address = "203.0.113.77";
-    expect((await h.ambaron.account.signUp("Maya", address)).ok).toBe(true);
+    expect((await h.ambaron.account.signUp("maya@example.com", address)).ok).toBe(true);
     const rows = await systemRun(h.ambaron.db, (tx) =>
       tx.select({ addressHash: signups.addressHash }).from(signups),
     );
@@ -521,7 +609,8 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
       clientAddressHeader: "x-forwarded-for",
     });
     // The last address in the header is the one the nearest proxy wrote.
-    const from = (address: string) => form({ name: "Maya" }, { "x-forwarded-for": address });
+    const from = (address: string) =>
+      form({ email: "maya@example.com" }, { "x-forwarded-for": address });
     for (let i = 0; i < SIGNUPS_PER_ADDRESS; i += 1) {
       expect((await app.request("/signup", from(`10.9.9.${i}, 203.0.113.7`))).status).toBe(200);
     }
@@ -545,40 +634,134 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
       const h = harness(own);
       await systemRun(h.ambaron.db, (tx) =>
         tx.execute(sql`
-          insert into signups (code_hash, name, expires_at, created_at)
-          select 'filler-' || n, 'Filler', ${h.clock.now()}::timestamptz + interval '1 day', ${h.clock.now()}::timestamptz
+          insert into signups (code_hash, email, expires_at, created_at)
+          select 'filler-' || n, 'filler@example.com', ${h.clock.now()}::timestamptz + interval '1 day', ${h.clock.now()}::timestamptz
           from generate_series(1, ${SIGNUPS_IN_ALL - 1}) n
         `),
       );
-      expect((await h.ambaron.http.request("/signup", form({ name: "Maya" }))).status).toBe(200);
-      expect((await h.ambaron.http.request("/signup", form({ name: "Maya" }))).status).toBe(429);
+      expect(
+        (await h.ambaron.http.request("/signup", form({ email: "maya@example.com" }))).status,
+      ).toBe(200);
+      expect(
+        (await h.ambaron.http.request("/signup", form({ email: "maya@example.com" }))).status,
+      ).toBe(429);
     } finally {
       await own.close();
     }
   });
 });
 
-describe("the function left for the texting side (rule 15's lookup)", () => {
-  async function signUpCode(h: Harness, name: string): Promise<string> {
-    const html = await (await h.ambaron.http.request("/signup", form({ name }))).text();
+describe("the email address from a sign-up, which is not an identity (rules 13 and 15)", () => {
+  /** A sign-up through the form, returning its code. */
+  async function codeFor(h: Harness, email: string): Promise<string> {
+    const html = await (await h.ambaron.http.request("/signup", form({ email }))).text();
     return String(new RegExp(SIGNUP_CODE_SHAPE.source).exec(html)?.[0]);
   }
 
-  it("gives the name for a live code once, and marks it used", async () => {
+  /** The sign-up page for an address, with its code taken out so two can be compared. */
+  async function answerFor(h: Harness, email: string): Promise<{ status: number; html: string }> {
+    const response = await h.ambaron.http.request("/signup", form({ email }));
+    return {
+      status: response.status,
+      html: (await response.text()).replace(new RegExp(SIGNUP_CODE_SHAPE.source, "g"), "CODE"),
+    };
+  }
+
+  it("makes two buyers customers from sign-ups with the same email, and gives neither an email identity", async () => {
+    const h = harness(database, { script: replyOnce("Hi!"), signUpRequired: true });
+    const shared = "shared.buyer@example.com";
+    const [first, second] = [await codeFor(h, shared), await codeFor(h, shared)];
+    expect(first).not.toBe(second);
+    const [one, two] = [newUsPhone(), newUsPhone()];
+    expect((await h.text(one, `Hi Ambaron! My sign-up code is ${first}`)).status).toBe("accepted");
+    expect((await h.text(two, `Hi Ambaron! My sign-up code is ${second}`)).status).toBe("accepted");
+    const ids = [(await h.scopeFor(one)).customerId, (await h.scopeFor(two)).customerId];
+    expect(ids[0]).not.toBe(ids[1]);
+    for (const customerId of ids) {
+      const [card] = await systemRun(h.ambaron.db, (tx) =>
+        tx.select().from(customerCards).where(eq(customerCards.customerId, customerId)),
+      );
+      expect(card?.data).toEqual({ email: shared, email_verified: false });
+      // Each has the phone number their first text came from, and nothing else.
+      const identities = await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .select({ kind: customerIdentities.kind })
+          .from(customerIdentities)
+          .where(eq(customerIdentities.customerId, customerId)),
+      );
+      expect(identities).toEqual([{ kind: "phone" }]);
+    }
+    const anywhere = await systemRun(h.ambaron.db, (tx) =>
+      tx.$count(
+        customerIdentities,
+        sql`${customerIdentities.kind} <> 'phone' or lower(${customerIdentities.value}) like '%example.com%'`,
+      ),
+    );
+    expect(anywhere).toBe(0);
+
+    // Now that two customers hold it, a third sign-up with it is answered as one with an
+    // address nobody has ever typed.
+    const known = await answerFor(h, shared);
+    const unknown = await answerFor(h, "nobody.yet@example.com");
+    expect(known.status).toBe(200);
+    expect(known).toEqual(unknown);
+  });
+
+  it("logs nothing that was typed into the form", async () => {
     const h = harness(database);
-    const code = await signUpCode(h, "Maya");
+    const said = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {}),
+    );
+    await h.ambaron.http.request("/signup", form({ email: "quiet.buyer@example.com" }));
+    await h.ambaron.http.request("/signup", form({ email: "quiet.buyer@example.com" }));
+    await h.ambaron.http.request("/signup", form({ email: "not an address quiet" }));
+    expect(JSON.stringify(said.map((spy) => spy.mock.calls))).not.toMatch(/quiet/);
+  });
+
+  it("is shown on the settings page, escaped and marked as not verified, with no way to change it", async () => {
+    const h = harness(database, { script: replyOnce("Hi!"), signUpRequired: true });
+    const phone = newUsPhone();
+    // An apostrophe is one of the few marks an address may hold that a page must escape.
+    const code = await codeFor(h, "O'Brien.Cars@Example.com");
+    await h.text(phone, `Hi Ambaron! My sign-up code is ${code}`);
+    const page = await accountHtml(h, await signIn(h, phone));
+    expect(page).toContain(
+      'Email: <span class="value">O&#39;Brien.Cars@example.com</span> (not verified)',
+    );
+    expect(page).not.toContain("O'Brien");
+    // The only forms are the switch and signing out.
+    expect(page.match(/<form /g)).toHaveLength(2);
+    expect(page).not.toContain('name="email"');
+
+    // A customer who never signed up on the website has no email on file.
+    const { h: other, phone: otherPhone } = await withCustomer();
+    const plain = await accountHtml(other, await signIn(other, otherPhone));
+    expect(plain).toContain('Email: <span class="value">(no email on file)</span>');
+    expect(plain).not.toContain("not verified");
+  });
+});
+
+describe("the function left for the texting side (rule 15's lookup)", () => {
+  async function signUpCode(h: Harness, email: string): Promise<string> {
+    const html = await (await h.ambaron.http.request("/signup", form({ email }))).text();
+    return String(new RegExp(SIGNUP_CODE_SHAPE.source).exec(html)?.[0]);
+  }
+
+  it("gives the email address for a live code once, and marks it used", async () => {
+    const h = harness(database);
+    const code = await signUpCode(h, "maya@example.com");
     const now = h.clock.now();
     // Letters may arrive in either case, with space around them.
     const first = await systemRun(h.ambaron.db, (tx) =>
       claimSignUp(tx, ` ${code.toLowerCase()} `, now),
     );
-    expect(first).toEqual({ name: "Maya" });
+    expect(first).toEqual({ email: "maya@example.com" });
     expect(await systemRun(h.ambaron.db, (tx) => claimSignUp(tx, code, now))).toBeUndefined();
   });
 
   it("gives nothing for a wrong, stale or misshapen code, and changes nothing", async () => {
     const h = harness(database);
-    const code = await signUpCode(h, "Maya");
+    const code = await signUpCode(h, "maya@example.com");
     const now = h.clock.now();
     const claim = (written: string, at = now) =>
       systemRun(h.ambaron.db, (tx) => claimSignUp(tx, written, at));
@@ -587,21 +770,21 @@ describe("the function left for the texting side (rule 15's lookup)", () => {
       expect(await claim(written), written).toBeUndefined();
     }
     expect(await claim(code, new Date(now.getTime() + 24 * 60 * 60_000))).toBeUndefined();
-    expect(await claim(code)).toEqual({ name: "Maya" });
+    expect(await claim(code)).toEqual({ email: "maya@example.com" });
   });
 
   it("works in the caller's transaction, so a step that fails leaves the code unused", async () => {
     const h = harness(database);
-    const code = await signUpCode(h, "Maya");
+    const code = await signUpCode(h, "maya@example.com");
     const now = h.clock.now();
     await expect(
       systemRun(h.ambaron.db, async (tx) => {
-        expect(await claimSignUp(tx, code, now)).toEqual({ name: "Maya" });
+        expect(await claimSignUp(tx, code, now)).toEqual({ email: "maya@example.com" });
         throw new Error("the rest of the step failed");
       }),
     ).rejects.toThrow("the rest of the step failed");
     expect(await systemRun(h.ambaron.db, (tx) => claimSignUp(tx, code, now))).toEqual({
-      name: "Maya",
+      email: "maya@example.com",
     });
   });
 });
@@ -1038,7 +1221,7 @@ describe("a form that is too large (rule 11)", () => {
       const response = await h.ambaron.http.request(
         path,
         form(
-          { name: "n".repeat(9000), phone: "2".repeat(9000), form: "f".repeat(9000) },
+          { email: "n".repeat(9000), phone: "2".repeat(9000), form: "f".repeat(9000) },
           { cookie },
         ),
       );
@@ -1179,7 +1362,7 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
 
   it("turns away a form that is too large before reading it", async () => {
     const h = harness(database);
-    const response = await h.ambaron.http.request("/signup", form({ name: "m".repeat(20_000) }));
+    const response = await h.ambaron.http.request("/signup", form({ email: "m".repeat(20_000) }));
     expect(response.status).toBe(413);
   });
 });

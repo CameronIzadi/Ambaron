@@ -708,16 +708,37 @@ const replyToCustomer = tool({
   },
 });
 
-/** The longest name kept on the buyer's card, the same as a sign-up's. */
+/** The longest name kept on the buyer's card. */
 const NAME_MAX = 40;
+
+/** The answer when the model tries to write the buyer's email. Fixed words. */
+export const EMAIL_NOT_ON_CARD_ERROR =
+  "the buyer's email address is set on the Ambaron website and cannot be set or changed in the chat. Do not store it here. If the buyer asks, tell them it is set on the Ambaron website.";
+
+/**
+ * Whether a field names the buyer's email or whether it is verified. Read loosely ("Email",
+ * "e-mail", "email address", "email_verified"), because the card's email comes only from
+ * the sign-up on the website and a near spelling would put a second, model-written one
+ * beside it.
+ */
+function namesTheEmail(field: string): boolean {
+  const key = field
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "_");
+  return /^e_?mails?(_|$)/.test(key);
+}
 
 const updateCard = tool({
   name: "update_card",
   description:
-    "Save a fact the buyer has just told you about themselves, such as their name, a size, a shade or a budget. Use only for what the buyer said in their own message. Never for payment details, a password, a date of birth or an identity number such as a driver's licence.",
+    "Save a fact the buyer has just told you about themselves, such as their name, a size, a shade or a budget. Use only for what the buyer said in their own message. Never for payment details, a password, a date of birth or an identity number such as a driver's licence. Never for their email address, which is set on the Ambaron website.",
   args: z.object({ field: shortText(60), value: shortText(500) }),
   trust: BUYER_WORDS_ONLY,
   async run(ctx, args) {
+    if (namesTheEmail(args.field)) {
+      return { ok: false, error: EMAIL_NOT_ON_CARD_ERROR };
+    }
     if (notForTheCard(args.field, args.value)) {
       return {
         ok: false,
@@ -725,8 +746,8 @@ const updateCard = tool({
           "payment details, passwords and identity numbers are not kept in the buyer's card, and nor is a date of birth or a driver's licence. Do not store them here.",
       };
     }
-    // What the buyer is called is kept under one key, cleaned and cut like the name a sign-up
-    // gives, because it is later shown to the model and in texts code writes.
+    // What the buyer is called is kept under one key, cleaned and cut, because it is later
+    // shown to the model and in texts code writes.
     const isName = args.field.trim().toLowerCase() === "name";
     const field = isName ? "name" : args.field;
     const value = isName ? cleanLabel(args.value, NAME_MAX) : args.value;

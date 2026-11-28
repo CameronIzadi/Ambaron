@@ -201,8 +201,8 @@ export class Router {
   /**
    * The customer a text is from, or undefined when its number is nobody's and must be
    * turned away. A number becomes a customer's here, in the same transaction that uses up
-   * the buyer's sign-up code, so the buyer never has an account without their name or a used code without
-   * an account. A customer who already exists is never turned away, signed up or not.
+   * the buyer's sign-up code, so the buyer never has an account without their sign-up's email or a
+   * used code without an account. A customer who already exists is never turned away, signed up or not.
    */
   private async whoTexted(tx: Tx, message: Message, now: Date): Promise<string | undefined> {
     const known = () => this.customerOf(tx, message.from);
@@ -232,10 +232,13 @@ export class Router {
       value: message.from,
       verifiedAt: now,
     });
-    // The name was cleaned and cut when the sign-up took it.
-    await tx
-      .insert(customerCards)
-      .values({ customerId: customer.id, data: signUp ? { name: signUp.name } : {} });
+    // The email address was cleaned when the sign-up took it. It goes on the card marked
+    // unverified and never into customer_identities: nothing proves it is this buyer's, and
+    // that table's unique index would make a second customer with the same address fail.
+    await tx.insert(customerCards).values({
+      customerId: customer.id,
+      data: signUp ? { email: signUp.email, email_verified: false } : {},
+    });
     return customer.id;
   }
 
@@ -264,7 +267,7 @@ export class Router {
     tx: Tx,
     body: string,
     now: Date,
-  ): Promise<{ name: string } | undefined> {
+  ): Promise<{ email: string } | undefined> {
     for (const candidate of this.codesTried(body)) {
       const claimed = await claimSignUp(tx, candidate, now);
       if (claimed) {
