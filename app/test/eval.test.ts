@@ -1088,9 +1088,16 @@ describe("the eval's dry run", () => {
     expect(section.indexOf("#### terra-medium\n")).toBeGreaterThan(
       section.indexOf(`#### ${DRY}\n`),
     );
-    expect(section.split(`**Ambaron (code wrote):**\n\n> ${WELCOME_TEXT}`)).toHaveLength(3);
-    expect(section.split("*The same in all 2 scenarios, with no model run.*")).toHaveLength(3);
     expect(section).toContain("not the claim of a live code");
+    const blocks = section.split(/^#### /m).slice(1);
+    expect(blocks.map((block) => block.split("\n")[0])).toEqual(profiles);
+    for (const block of blocks) {
+      // Each profile's block shows the buyer's text and the welcome once, and says that both
+      // of its scenarios went that way.
+      expect(block.split(`> ${signUpText(SIGNUP_CODE_REMOVED)}`)).toHaveLength(2);
+      expect(block.split(`**Ambaron (code wrote):**\n\n> ${WELCOME_TEXT}`)).toHaveLength(2);
+      expect(block.split("*The same in all 2 scenarios, with no model run.*")).toHaveLength(2);
+    }
     // And the conversations show no opening of their own: none went otherwise.
     expect(report).not.toContain("The opening went otherwise");
   }, 300_000);

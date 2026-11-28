@@ -4,7 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { signUpText } from "../src/account/signups.js";
 import {
   isSignUpTextOnly,
@@ -396,7 +396,12 @@ describe("the welcome to the buyer's first text", () => {
     expect(h.messaging.bodies(other)).toEqual(["Hi!", CONTACT_CARD_LINE]);
   });
 
-  it("fails the try, and answers nothing, while another worker is still sending the welcome", async () => {
+  /**
+   * A buyer whose sign-up text is stored as an event and not yet run, with its welcome recorded
+   * as a crash leaves it: still "sending" at the provider through housekeeping's sweep, or still
+   * "approved" in another worker's hands.
+   */
+  async function welcomeInFlight(status: "sending" | "approved") {
     const h = harness(database, {
       script: replyOnce("Hi!"),
       signUpRequired: true,
@@ -409,8 +414,8 @@ describe("the welcome to the buyer's first text", () => {
     if (taken.status !== "accepted") {
       throw new Error("the sign-up text was not taken in");
     }
-    // As a crash leaves it: the welcome recorded, and housekeeping's sweep at the provider.
-    const conversationId = await customerScope(h.ambaron.db, taken.customerId).run((tx) =>
+    const scope = customerScope(h.ambaron.db, taken.customerId);
+    const conversationId = await scope.run((tx) =>
       ensureCustomerConversation(tx, taken.customerId, "imessage"),
     );
     const welcomeId = await systemRun(h.ambaron.db, async (tx) => {
@@ -422,26 +427,69 @@ describe("the welcome to the buyer's first text", () => {
         status: "approved",
         grant: allowMessageToCustomer("a test's welcome"),
       });
-      await tx.update(actions).set({ status: "sending" }).where(eq(actions.id, action.id));
+      await tx.update(actions).set({ status }).where(eq(actions.id, action.id));
       return action.id;
     });
-    await h.ambaron.inlineQueue?.drain().catch(() => undefined);
-    const [event] = await systemRun(h.ambaron.db, (tx) =>
-      tx.select().from(events).where(eq(events.id, taken.eventId)),
-    );
-    expect(event?.status).toBe("failed");
-    expect(event?.error).toContain(WELCOME_IN_FLIGHT);
-    expect(h.model.requests).toHaveLength(0);
-    expect(h.messaging.cardAttempts).toBe(0);
+    return { h, phone, scope, eventId: taken.eventId, welcomeId };
+  }
 
-    // The sweep's send settles, and the next try answers as for any sent welcome.
-    await systemRun(h.ambaron.db, (tx) =>
-      tx.update(actions).set({ status: "sent" }).where(eq(actions.id, welcomeId)),
-    );
-    h.clock.advanceMinutes(1);
-    await h.ambaron.runner.processEvent(taken.eventId);
-    expect(await h.eventStatus(taken.eventId)).toBe("done");
+  it.each(["sending", "approved"] as const)(
+    "fails the try while another worker holds the welcome (%s), and shares the card once its send has settled",
+    async (status) => {
+      const { h, phone, scope, eventId, welcomeId } = await welcomeInFlight(status);
+      // While the welcome is "approved", another worker is about to send it: this try's own
+      // send finds nothing to claim.
+      const skipped = vi
+        .spyOn(h.ambaron.outbox, "dispatch")
+        .mockResolvedValueOnce({ status: "skipped" });
+      await h.ambaron.inlineQueue?.drain().catch(() => undefined);
+      skipped.mockRestore();
+      const [event] = await systemRun(h.ambaron.db, (tx) =>
+        tx.select().from(events).where(eq(events.id, eventId)),
+      );
+      expect(event?.status).toBe("failed");
+      expect(event?.error).toContain(WELCOME_IN_FLIGHT);
+      expect(h.model.requests).toHaveLength(0);
+      expect(h.messaging.cardAttempts).toBe(0);
+      expect(h.messaging.bodies(phone)).toEqual([]);
+
+      // The other worker's send settles as the outbox settles any send: it goes out from
+      // "approved" and its outgoing message is stored.
+      if (status === "sending") {
+        await systemRun(h.ambaron.db, (tx) =>
+          tx.update(actions).set({ status: "approved" }).where(eq(actions.id, welcomeId)),
+        );
+      }
+      await h.ambaron.outbox.dispatch(scope, welcomeId);
+      expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT]);
+
+      // The next try answers as for any sent welcome: the card and its line, and no model run.
+      h.clock.advanceMinutes(1);
+      await h.ambaron.runner.processEvent(eventId);
+      expect(await h.eventStatus(eventId)).toBe("done");
+      expect(h.model.requests).toHaveLength(0);
+      expect(h.messaging.cardsShared).toEqual([CHAT]);
+      expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT, CONTACT_CARD_LINE]);
+    },
+  );
+
+  it("gives the event up with the fixed apology when the welcome is still being sent on the third try", async () => {
+    const { h, phone, scope, eventId } = await welcomeInFlight("sending");
+    await h.ambaron.inlineQueue?.drain().catch(() => undefined);
+    for (let again = 0; again < 2; again += 1) {
+      h.clock.advanceMinutes(1);
+      await h.ambaron.runner.processEvent(eventId).catch(() => undefined);
+    }
+    // The known limit as it behaves: three failed tries, then the apology, once.
+    expect(await h.eventStatus(eventId)).toBe("dropped");
     expect(h.model.requests).toHaveLength(0);
+    const apology = "Sorry, I hit a problem with your last message. Could you send it again?";
+    expect(h.messaging.bodies(phone)).toEqual([apology]);
+    const recorded = await scope.run((tx) =>
+      tx.select().from(actions).where(sql`${actions.payload}->>'body' = ${apology}`),
+    );
+    expect(recorded).toHaveLength(1);
+    expect(h.messaging.cardAttempts).toBe(0);
   });
 
   it("opens the thread, so the next text's search and Plus link are not refused", async () => {
