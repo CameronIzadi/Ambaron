@@ -15,6 +15,7 @@ import {
 } from "../scripts/eval-lib.js";
 import { type ModelRequest, withoutSentLine } from "../src/agent/model.js";
 import { ScriptedModel } from "../src/agent/models/scripted.js";
+import { BACK_TO_FREE_TEXT, NOW_PLUS_TEXT } from "../src/billing/wording.js";
 
 // The eval is the one script that may reach the OpenAI API. These tests hold it to its
 // guards with a fetch of their own: nothing here reaches the network.
@@ -1216,5 +1217,42 @@ describe("the eval's steps", () => {
     // A wait of neither is refused.
     const { outcome: refused } = await dryRun([{ wait: {} }]);
     expect(refused.exitCode).toBe(2);
+  }, 120_000);
+
+  it("payment: the provider's signed delivery goes through the webhook, and code texts the change", async () => {
+    const { outcome, scenario } = await dryRun([
+      { buyer: "hey" },
+      { payment: "paid" },
+      { payment: "cancelled" },
+    ]);
+    expect(outcome.exitCode).toBe(0);
+    const [, paid, cancelled] = scenario?.turns ?? [];
+    expect(paid?.note).toBe(
+      "the payment provider's webhook said the buyer paid for Plus, and the route answered 200",
+    );
+    expect(paid?.texts).toEqual([{ by: "code", body: NOW_PLUS_TEXT }]);
+    expect(paid?.runs).toEqual([]);
+    expect(cancelled?.note).toBe(
+      "the payment provider's webhook said the buyer cancelled Plus, and the route answered 200",
+    );
+    expect(cancelled?.texts).toEqual([{ by: "code", body: BACK_TO_FREE_TEXT }]);
+    const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
+    expect(report).toContain("**[The payment provider reports that the buyer paid for Plus]**");
+    expect(report).toContain("**[The payment provider reports that the buyer's Plus has ended]**");
+  }, 120_000);
+
+  it("payment: a scenario on Plus starts with the provider's ids on record, so the plan's page can be sent", async () => {
+    const { outcome, scenario } = await dryRun(
+      [{ buyer: "hey" }, { buyer: "I want to cancel Plus" }, { payment: "cancelled" }],
+      { plan: "plus" },
+    );
+    expect(outcome.exitCode).toBe(0);
+    const [, asked, cancelled] = scenario?.turns ?? [];
+    expect(asked?.runs[0]?.steps.map((step) => step.toolName ?? null)).toContain("manage_plan");
+    expect(asked?.texts.at(-1)).toMatchObject({ by: "code" });
+    expect(asked?.texts.at(-1)?.body).toMatch(
+      /^You can change your card or cancel Plus here: https:\/\/payments\.stand-in\.test\/portal\//,
+    );
+    expect(cancelled?.texts).toEqual([{ by: "code", body: BACK_TO_FREE_TEXT }]);
   }, 120_000);
 });
