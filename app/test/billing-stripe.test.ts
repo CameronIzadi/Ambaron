@@ -311,6 +311,65 @@ describe("the Stripe adapter", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("reads a customer's present plan from all their subscriptions, newest first", async () => {
+    const sent: Sent[] = [];
+    const list = (data: unknown[], has_more = false) => ({ object: "list", data, has_more });
+    const sub = (id: string, status: string, created: number) => ({
+      id,
+      object: "subscription",
+      status,
+      created,
+      customer: "cus_1",
+    });
+    const present = (body: unknown) =>
+      adapter(answering(200, body, sent)).presentState({ providerCustomerId: "cus_1" });
+
+    expect(
+      await present(
+        list([
+          sub("sub_old", "active", 100),
+          sub("sub_new", "canceled", 300),
+          sub("sub_mid", "trialing", 200),
+        ]),
+      ),
+    ).toEqual({ plan: "plus", providerSubscriptionId: "sub_mid", status: "trialing" });
+    const asked = new URL(sent[0]?.url ?? "");
+    expect(`${asked.origin}${asked.pathname}`).toBe("https://api.stripe.com/v1/subscriptions");
+    expect(Object.fromEntries(asked.searchParams)).toEqual({
+      customer: "cus_1",
+      status: "all",
+      limit: "100",
+    });
+    expect(sent[0]?.init.method).toBe("GET");
+    expect(sent[0]?.init.body).toBeUndefined();
+    expect((sent[0]?.init.headers as Record<string, string> | undefined)?.Authorization).toBe(
+      "Bearer sk_test_123",
+    );
+
+    expect(
+      await present(list([sub("sub_a", "canceled", 100), sub("sub_b", "past_due", 200)])),
+    ).toEqual({ plan: "free", providerSubscriptionId: "sub_b", status: "past_due" });
+    expect(await present(list([]))).toEqual({
+      plan: "free",
+      providerSubscriptionId: null,
+      status: "none",
+    });
+    for (const unreadable of [
+      list([sub("sub_a", "active", 1)], true),
+      list([{ id: "sub a", status: "active", created: 1 }]),
+      { data: "nothing" },
+    ]) {
+      await expect(present(unreadable)).rejects.toThrow(
+        "Stripe's list of subscriptions could not be read",
+      );
+    }
+    const before = sent.length;
+    await expect(
+      adapter(answering(200, list([]), sent)).presentState({ providerCustomerId: "cus_1&x=y" }),
+    ).rejects.toThrow("the Stripe customer id is not in Stripe's shape");
+    expect(sent).toHaveLength(before);
+  });
+
   it("fails in fixed words with a status and a numeric code, never Stripe's own words", async () => {
     const said = "No such price: 'price_Plus1'; the key sk_test_123 was used";
     const stripe = adapter(

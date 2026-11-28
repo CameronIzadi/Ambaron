@@ -5,6 +5,7 @@
 // The buyer pays on the provider's own page: card details never touch Ambaron.
 
 import { createHmac, randomBytes } from "node:crypto";
+import type { Plan } from "../db/schema.js";
 
 export interface PaymentsAdapter {
   /** Such as "stripe". Stored with the buyer's billing ids. */
@@ -23,6 +24,21 @@ export interface PaymentsAdapter {
   }): Promise<{ url: string; sessionId: string }>;
   /** The provider's own page for cancelling or changing the card. */
   createPortal(input: { providerCustomerId: string }): Promise<{ url: string }>;
+  /**
+   * What the provider says of this customer now: Plus if any of their subscriptions is in a
+   * state that gives it. Deliveries arrive in no promised order and are retried for days, so
+   * a change of plan follows this answer, not the delivery that prompted it.
+   */
+  presentState(input: { providerCustomerId: string }): Promise<PresentState>;
+}
+
+/** A provider customer's plan as the provider gives it now. */
+export interface PresentState {
+  plan: Plan;
+  /** The subscription that gives Plus, or else the latest one; null when they have none. */
+  providerSubscriptionId: string | null;
+  /** The provider's word for that subscription's state, or "none". */
+  status: string;
 }
 
 /**
@@ -62,6 +78,13 @@ export class FakePayments implements PaymentsAdapter {
   readonly portals: { providerCustomerId: string; url: string }[] = [];
   /** Set by a test to make the next calls fail as a provider that is down would. */
   failing = false;
+  /**
+   * What the stand-in says of each of its customers now, set by a test. A customer with none
+   * set is one it cannot answer for, as a provider that is down: the event's own word is used.
+   */
+  readonly present = new Map<string, PresentState>();
+  /** Every customer whose present state was asked for, oldest first. */
+  readonly presentAsked: string[] = [];
 
   constructor(options: { host?: string; webhookSecret?: string } = {}) {
     this.host = options.host ?? "payments.stand-in.test";
@@ -93,6 +116,15 @@ export class FakePayments implements PaymentsAdapter {
     const url = `https://${this.host}/portal/${randomBytes(16).toString("hex")}`;
     this.portals.push({ providerCustomerId: input.providerCustomerId, url });
     return { url };
+  }
+
+  async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
+    this.presentAsked.push(input.providerCustomerId);
+    const state = this.present.get(input.providerCustomerId);
+    if (this.failing || !state) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    return { ...state };
   }
 
   /** A delivery of this event, signed as Stripe signs one, at this moment. */

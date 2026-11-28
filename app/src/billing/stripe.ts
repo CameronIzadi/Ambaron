@@ -3,15 +3,16 @@
  *
  * NEVER RUN AGAINST THE LIVE SERVICE. Everything here is written from Stripe's published API
  * reference and its guide to checking webhook signatures, read from memory on 2026-11-27 and
- * not compared with the live pages: making a Checkout Session, making a Billing Portal
- * session, the shape of an error answer, the Stripe-Signature header, and the three events
- * read below. No request has been sent to Stripe and no delivery from Stripe has been checked.
+ * not compared with the live pages: making a Checkout Session (with an existing customer
+ * too), making a Billing Portal session, listing a customer's subscriptions, the shape of an
+ * error answer, the Stripe-Signature header, and the three events read below. No request has
+ * been sent to Stripe and no delivery from Stripe has been checked.
  * Its tests pass their own fetch and sign their own deliveries.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { type PaymentsAdapter, PaymentsError } from "./payments.js";
+import { type PaymentsAdapter, PaymentsError, type PresentState } from "./payments.js";
 import type { BillingClaim } from "./types.js";
 
 export const STRIPE_DEFAULT_BASE_URL = "https://api.stripe.com";
@@ -106,9 +107,47 @@ export class StripePayments implements PaymentsAdapter {
     return { url: read.data.url };
   }
 
-  private async post(
+  /**
+   * Lists the customer's subscriptions (`GET /v1/subscriptions` with `customer` and
+   * `status=all`, which Stripe needs to include the ended ones) and reads the plan from them.
+   * One page of 100, the most Stripe gives in one: a buyer has one subscription at a time,
+   * and a customer with more than a page of them is refused rather than half read.
+   */
+  async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
+    if (!STRIPE_ID.test(input.providerCustomerId)) {
+      throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
+    }
+    const query = new URLSearchParams({
+      customer: input.providerCustomerId,
+      status: "all",
+      limit: "100",
+    });
+    const answer = await this.request("GET", `/v1/subscriptions?${query.toString()}`);
+    const read = SubscriptionList.safeParse(answer);
+    if (!read.success || read.data.has_more) {
+      throw new PaymentsError("Stripe's list of subscriptions could not be read", {
+        status: 200,
+      });
+    }
+    // The newest first, so that of two that give Plus, or of none, the latest is the one kept.
+    const newest = [...read.data.data].sort((a, b) => b.created - a.created);
+    const giving = newest.find((subscription) => PLUS_STATES.has(subscription.status));
+    const shown = giving ?? newest[0];
+    return {
+      plan: giving ? "plus" : "free",
+      providerSubscriptionId: shown?.id ?? null,
+      status: shown?.status ?? "none",
+    };
+  }
+
+  private post(path: string, form: URLSearchParams, idempotencyKey?: string): Promise<unknown> {
+    return this.request("POST", path, form, idempotencyKey);
+  }
+
+  private async request(
+    method: "GET" | "POST",
     path: string,
-    form: URLSearchParams,
+    form?: URLSearchParams,
     idempotencyKey?: string,
   ): Promise<unknown> {
     const send = this.options.fetch ?? globalThis.fetch;
@@ -116,15 +155,15 @@ export class StripePayments implements PaymentsAdapter {
     let response: Response;
     try {
       response = await send(`${base}${path}`, {
-        method: "POST",
+        method,
         headers: {
           Authorization: `Bearer ${this.options.secretKey}`,
-          "Content-Type": "application/x-www-form-urlencoded",
+          ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
           // Stripe answers a repeat of the same key with the first answer, so a retry of the
           // same event never makes a second checkout.
           ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
         },
-        body: form.toString(),
+        ...(form ? { body: form.toString() } : {}),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch {
@@ -258,6 +297,21 @@ const Subscription = z.object({
 
 /** The subscription states in which the buyer has Plus. Any other state is the free plan. */
 const PLUS_STATES = new Set(["active", "trialing"]);
+
+/** A page of a customer's subscriptions, as `GET /v1/subscriptions` answers. */
+const SubscriptionList = z.object({
+  data: z
+    .array(
+      z.object({
+        id: z.string().regex(STRIPE_ID),
+        status: z.string().regex(/^[a-z_]{1,60}$/),
+        /** Unix seconds. */
+        created: z.number().int(),
+      }),
+    )
+    .max(100),
+  has_more: z.boolean(),
+});
 
 /**
  * What a verified delivery claims for a buyer's plan (docs/billing.md, "The webhook"). Which

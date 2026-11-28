@@ -125,6 +125,8 @@ async function eventCount(h: Harness): Promise<number> {
   return rows.length;
 }
 
+// The stand-in has no present state for these customers, so it cannot say, and each event's
+// own word is applied under the guards kept for a provider that does not answer.
 describe("a verified delivery that changes a plan", () => {
   it("moves the buyer to Plus as the owner, keeps the provider's ids and texts the fixed words, with no model run", async () => {
     const h = harness(database, { script: replyOnce("hi") });
@@ -223,6 +225,146 @@ describe("a verified delivery that changes a plan", () => {
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
     expect((await account(h, customerId)).plan).toBe("free");
     expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
+  });
+});
+
+describe("the plan follows what the provider says now, not the order deliveries arrive in", () => {
+  const plus = (sub: string) => ({
+    plan: "plus" as const,
+    providerSubscriptionId: sub,
+    status: "active",
+  });
+  const free = (sub: string, status: string) => ({
+    plan: "free" as const,
+    providerSubscriptionId: sub,
+    status,
+  });
+
+  it("ends a buyer on free when a late word that a replaced subscription is active comes before the cancellation of the real one", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId } = await buyer(h);
+    const ids = stripeIds();
+    const [subA, subB] = [ids.oldSub, ids.sub];
+    const present = fake(h).present;
+    present.set(ids.cus, plus(subA));
+    await deliver(h, paidCheckout(customerId, { cus: ids.cus, sub: subA }));
+    expect((await account(h, customerId)).plan).toBe("plus");
+
+    // A ends and B takes its place.
+    present.set(ids.cus, plus(subB));
+    await deliver(
+      h,
+      subscriptionEvent(customerId, "customer.subscription.deleted", "canceled", ids, subA),
+    );
+    await deliver(
+      h,
+      subscriptionEvent(customerId, "customer.subscription.updated", "active", ids, subB),
+    );
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "plus",
+      ids: { providerSubscriptionId: subB, status: "active" },
+    });
+    // A retry from days ago, saying A is active.
+    await deliver(
+      h,
+      subscriptionEvent(customerId, "customer.subscription.updated", "active", ids, subA),
+    );
+    expect((await account(h, customerId)).ids).toMatchObject({ providerSubscriptionId: subB });
+    // B is cancelled.
+    present.set(ids.cus, free(subB, "canceled"));
+    await deliver(
+      h,
+      subscriptionEvent(customerId, "customer.subscription.deleted", "canceled", ids, subB),
+    );
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "free",
+      ids: { providerSubscriptionId: subB, status: "canceled" },
+    });
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
+    expect(fake(h).presentAsked.every((asked) => asked === ids.cus)).toBe(true);
+    expect(fake(h).presentAsked).toHaveLength(5);
+  });
+
+  it("keeps a buyer on free when a late active comes after a newer past due, and moves them when the provider says so", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId } = await buyer(h);
+    const ids = stripeIds();
+    const present = fake(h).present;
+    present.set(ids.cus, plus(ids.sub));
+    await deliver(h, paidCheckout(customerId, ids));
+    present.set(ids.cus, free(ids.sub, "past_due"));
+    await deliver(
+      h,
+      subscriptionEvent(customerId, "customer.subscription.updated", "past_due", ids),
+    );
+    expect((await account(h, customerId)).plan).toBe("free");
+    // Sent before the past due, delivered after it.
+    await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "free",
+      ids: { status: "past_due" },
+    });
+    // The card is fixed: whichever event comes next, the provider's answer is what counts.
+    present.set(ids.cus, plus(ids.sub));
+    await deliver(
+      h,
+      subscriptionEvent(customerId, "customer.subscription.updated", "past_due", ids),
+    );
+    expect((await account(h, customerId)).plan).toBe("plus");
+    expect(h.messaging.bodies(phone)).toEqual([
+      "hi",
+      NOW_PLUS_TEXT,
+      BACK_TO_FREE_TEXT,
+      NOW_PLUS_TEXT,
+    ]);
+  });
+
+  it("changes the plan and texts once for the same event delivered twice", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId } = await buyer(h);
+    const ids = stripeIds();
+    fake(h).present.set(ids.cus, plus(ids.sub));
+    const event = paidCheckout(customerId, ids);
+    await deliver(h, event);
+    h.clock.advanceMinutes(1);
+    expect(await (await deliver(h, event)).json()).toEqual({ status: "received" });
+    expect((await account(h, customerId)).plan).toBe("plus");
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+  });
+
+  it("applies the event's own word under the old guards when the provider cannot be reached, and says so in fixed words", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId } = await buyer(h);
+    const ids = stripeIds();
+    fake(h).present.set(ids.cus, plus(ids.sub));
+    await deliver(h, paidCheckout(customerId, ids));
+    const warned = vi.spyOn(console, "warn");
+    fake(h).failing = true;
+    await deliver(
+      h,
+      subscriptionEvent(customerId, "customer.subscription.updated", "past_due", ids),
+    );
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "free",
+      ids: { status: "past_due" },
+    });
+    expect(warned).toHaveBeenCalledWith(
+      "billing: the provider's present state could not be read, so the event's own word is applied (PaymentsError)",
+    );
+    warned.mockRestore();
+    // The guard on an older subscription's end still holds.
+    await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
+    await deliver(
+      h,
+      subscriptionEvent(customerId, "customer.subscription.deleted", "canceled", ids, ids.oldSub),
+    );
+    expect((await account(h, customerId)).plan).toBe("plus");
+    expect(h.messaging.bodies(phone)).toEqual([
+      "hi",
+      NOW_PLUS_TEXT,
+      BACK_TO_FREE_TEXT,
+      NOW_PLUS_TEXT,
+    ]);
   });
 });
 
