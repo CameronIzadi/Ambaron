@@ -207,7 +207,20 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
       const settled = await ctx.scope.run(async (tx) => {
         await lockCustomer(tx, ctx.scope.customerId);
         if (await ctx.outbox.findByKey(tx, alertTextKey(ctx.eventId))) {
-          return false;
+          return { kind: "already" as const };
+        }
+        // What send_alert checks under the lock as well: news the buyer has turned off, or of
+        // a search that has stopped, is not the model's to settle. The rows wait as they are.
+        const [buyer] = await tx
+          .select({ unaskedOffAt: customers.unaskedOffAt })
+          .from(customers)
+          .limit(1);
+        if (!buyer || buyer.unaskedOffAt) {
+          return { kind: "held" as const, why: "the buyer has turned alerts off" };
+        }
+        const search = await loadSearch(tx, facts.searchId);
+        if (search?.status !== "active") {
+          return { kind: "held" as const, why: "the search is no longer running" };
         }
         const rows = await loadListings(
           tx,
@@ -215,10 +228,13 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
           now,
         );
         await settleLeftOut(tx, standingItems(facts.items, rows, facts.searchId, facts.limits));
-        return true;
+        return { kind: "settled" as const };
       });
-      if (!settled) {
+      if (settled.kind === "already") {
         return ALREADY;
+      }
+      if (settled.kind === "held") {
+        return heldOutput(settled.why);
       }
       return { ok: true, status: "nothing_sent", reason: args.reason };
     },

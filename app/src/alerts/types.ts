@@ -42,13 +42,16 @@ export interface AlertRunInput {
    * MODEL_ALERTS names, the tools toolsFor("alert") offers, the trace and the runner's limits.
    * The note is written by code and goes after the conversation, before the state note
    * (buildContext). `alert` reaches the run's tools through their context. It sends no fixed
-   * line when the run says nothing, and shares no contact card. Call it at most once: an
-   * alert run that is not worth a model call is not made.
+   * line when the run says nothing, shares no contact card, and never sends a plain-text
+   * answer as a reply. Call it at most once: an alert run that is not worth a model call is
+   * not made. `maxSteps` is the most times the model is asked in this run, in place of the
+   * runner's own limit; the alert runner always gives it (ALERT_MODEL_CALLS).
    */
   runModel(input: {
     conversationId: string;
     eventNote: string;
     alert: AlertFacts;
+    maxSteps?: number | undefined;
   }): Promise<RunSummary>;
 }
 

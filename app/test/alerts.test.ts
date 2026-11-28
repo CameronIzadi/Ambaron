@@ -791,6 +791,72 @@ async function recordedNotSent(h: Harness, searchId: string) {
   return alert as NonNullable<typeof alert>;
 }
 
+describe("how an alert run ends", () => {
+  for (const change of ["alerts off", "search paused"] as const) {
+    it(`settles nothing on send_nothing once it is ${change}`, async () => {
+      const { h, scope, answer } = await setup();
+      const id = await runningSearch(h, scope);
+      newCar(h);
+      // While the model decides, the buyer texts STOP, or the search is paused.
+      answer.now = async (_request, outputs) => {
+        if (outputs.length > 0) {
+          return { toolCalls: [] };
+        }
+        await systemRun(h.ambaron.db, (tx) =>
+          change === "alerts off"
+            ? tx
+                .update(customers)
+                .set({ unaskedOffAt: h.clock.now() })
+                .where(eq(customers.id, scope.customerId))
+            : tx.update(searches).set({ status: "paused" }).where(eq(searches.id, id)),
+        );
+        return { toolCalls: [call("send_nothing", { reason: "None fits." })] };
+      };
+      await checkNow(h, id);
+      expect((await carsOf(h, id))[0]?.status, change).toBe("considered");
+      expect(alertRequests(h), change).toHaveLength(1);
+      const steps = await scope.run((tx) =>
+        tx.select().from(runSteps).where(eq(runSteps.kind, "tool_result")),
+      );
+      expect(JSON.stringify(steps.map((step) => step.content)), change).toContain(
+        '"status":"held"',
+      );
+    });
+  }
+
+  it("asks the model at most twice: once more after a refused call, and no more", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    const texts = h.messaging.bodies(phone).length;
+    // Every answer names a car that is not of this check.
+    answer.now = () => ({
+      toolCalls: [call("send_alert", { listing_ids: [randomUUID()], message: "Look." })],
+    });
+    await checkNow(h, id);
+    expect(alertRequests(h)).toHaveLength(2);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
+  });
+
+  it("never hands a plain-text answer to reply_to_customer", async () => {
+    const { h, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = () => ({ toolCalls: [], text: "Here is a great CR-V for you!" });
+    await checkNow(h, id);
+    const [run] = await scope.run((tx) => tx.select().from(runs).where(eq(runs.trust, "alert")));
+    expect(run?.outcome).toBe("no action");
+    const tried = await scope.run((tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(eq(actions.runId, run?.id ?? "")),
+    );
+    expect(tried).toEqual([]);
+  });
+});
+
 describe("an alert checked again when it is sent", () => {
   it("is not sent by the sweep after the buyer texts STOP, leaves its cars unsettled, and they are offered after START", async () => {
     const { h, phone, scope, answer } = await setup();
