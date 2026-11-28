@@ -1,9 +1,10 @@
-// The eval tool: test conversations run through the whole app on one machine, to compare
-// model settings. Everything but the model is a stand-in, as in the demo. The model is the
-// real OpenAI API, so this is the one script in the repository that can spend money, and
-// most of this file is the guards on that. scripts/eval.ts is only the entry point.
+// The eval tool: test conversations of a car buyer run through the whole app on one machine,
+// to compare model settings. Everything but the model is a stand-in: texting, the listings
+// provider's made-up cars and the payment provider. The model is the real OpenAI API, so this
+// is the one script in the repository that can spend money, and most of this file is the
+// guards on that. scripts/eval.ts is only the entry point.
 //
-// The conversations are made up. Nothing here reads or writes a customer's data.
+// The conversations and the cars are made up. Nothing here reads or writes a customer's data.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -11,8 +12,7 @@ import { parseArgs } from "node:util";
 import { asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { ModelClient, ModelRequest, ModelResponse } from "../src/agent/model.js";
-import { DemoModel } from "../src/agent/models/demo.js";
-import { createAmbaron } from "../src/app.js";
+import { type Ambaron, createAmbaron } from "../src/app.js";
 import {
   type Config,
   loadConfig,
@@ -21,7 +21,19 @@ import {
   SettingsError,
 } from "../src/config.js";
 import type { Clock } from "../src/core/clock.js";
-import { actions, events, type RunUsage, runSteps, runs } from "../src/db/schema.js";
+import {
+  actions,
+  billingAccounts,
+  customerCards,
+  customerIdentities,
+  customers,
+  events,
+  type RunUsage,
+  runSteps,
+  runs,
+} from "../src/db/schema.js";
+import { systemRun } from "../src/db/scope.js";
+import { EvalStandIn } from "./eval-stand-in.js";
 
 /**
  * List prices in dollars per million tokens, as the lead gave them on 2026-11-15. A model
@@ -417,16 +429,15 @@ export function readProfiles(json: unknown, wanted: readonly string[] | undefine
   });
 }
 
-/** The settings of one profile's app. Nothing comes from the environment but the key. */
+/**
+ * The settings of one profile's app. Nothing comes from the environment but the key. They are
+ * the app's own defaults outside production, which give the stand-in listings and payment
+ * providers. Sign-up stays required and paying on the buyer's behalf stays off, as production
+ * has them: each scenario's buyer is made before its first step, as a sign-up would leave them.
+ */
 export function profileConfig(profile: Profile, apiKey: string | undefined): Config {
   const config = loadConfig({
     AMBARON_ENV: "development",
-    // One customer per scenario, made by the buyer's first text, as the test helpers do it. With
-    // sign-up required, the app's default, that first text would be turned away.
-    SIGNUP_REQUIRED: "off",
-    // The payment tool is offered only with this on. Every payment fails when it is sent,
-    // because no payment provider is connected.
-    PAY_ON_BEHALF: "stand-in",
     ...profile.settings,
     ...(apiKey === undefined ? {} : { OPENAI_API_KEY: apiKey }),
   } as NodeJS.ProcessEnv);
@@ -477,6 +488,10 @@ const ScenarioFile = z.strictObject({
         purpose: z.string().min(1),
         good: z.string().min(1),
         clock: instant.optional(),
+        /** The buyer's plan when the scenario starts. Left out, free. */
+        plan: z.enum(["free", "plus"]).optional(),
+        /** How many of the buyer's texts this month have already been answered by a model. */
+        texts_used: z.number().int().min(0).max(1000).optional(),
         steps: z.array(Step).min(1).max(12),
       }),
     )
@@ -529,6 +544,100 @@ class EvalClock implements Clock {
   advanceSeconds(seconds: number): void {
     this.movedMs += seconds * 1000;
   }
+
+  /** Moves on to this moment, or stays where it is when the moment has passed. */
+  advanceTo(at: Date): void {
+    this.movedMs += Math.max(0, at.getTime() - this.now().getTime());
+  }
+}
+
+/** The stand-in payment provider's ids for the buyer, made up. */
+const EVAL_PROVIDER_CUSTOMER = "cus_evalbuyer";
+const EVAL_SUBSCRIPTION = "sub_evalbuyer";
+/** How long before the scenario's clock its buyer signed up. */
+const SIGNED_UP_BEFORE_MS = 10 * 60_000;
+
+/**
+ * The scenario's one buyer, as a sign-up and their first text would leave them, made before the
+ * first step so that every step has someone to be about: a customer with the scenario's number,
+ * on the scenario's plan, with an unverified made-up email address on the card as a sign-up
+ * gives one. A buyer on Plus has the stand-in payment provider's ids on record, as a paid
+ * checkout leaves them. A buyer who has used texts this month has that many earlier texts on
+ * record as answered by a model, which is all the allowance counts: their words are not kept.
+ * Written as the owner, as the router and the billing code write these rows.
+ */
+async function makeBuyer(
+  ambaron: Ambaron,
+  file: ScenarioFile,
+  scenario: Scenario,
+  start: Date,
+): Promise<string> {
+  const signedUp = new Date(start.getTime() - SIGNED_UP_BEFORE_MS);
+  const plan = scenario.plan ?? "free";
+  return systemRun(ambaron.db, async (tx) => {
+    const [customer] = await tx
+      .insert(customers)
+      .values({ plan, planChangedAt: plan === "plus" ? signedUp : null, createdAt: signedUp })
+      .returning({ id: customers.id });
+    if (!customer) {
+      throw new Error("the eval could not make its buyer");
+    }
+    await tx.insert(customerIdentities).values({
+      customerId: customer.id,
+      kind: "phone",
+      value: file.buyer_number,
+      verifiedAt: signedUp,
+    });
+    await tx.insert(customerCards).values({
+      customerId: customer.id,
+      data: { email: "buyer@example.com", email_verified: false },
+    });
+    if (plan === "plus") {
+      await tx.insert(billingAccounts).values({
+        customerId: customer.id,
+        // The connected provider's own name: the link to its page is made only for ids it
+        // gave. The webhook records "stripe" whichever provider signed the delivery, so a
+        // buyer who paid through the stand-in during a scenario cannot get that link.
+        provider: ambaron.fakePayments?.name ?? "stripe",
+        providerCustomerId: EVAL_PROVIDER_CUSTOMER,
+        providerSubscriptionId: EVAL_SUBSCRIPTION,
+        status: "active",
+        updatedAt: signedUp,
+      });
+    }
+    for (let at = 0; at < (scenario.texts_used ?? 0); at += 1) {
+      // Earlier the same day, a minute apart, so they are in the month whatever its clock.
+      const when = new Date(signedUp.getTime() - (at + 1) * 60_000);
+      const [event] = await tx
+        .insert(events)
+        .values({
+          customerId: customer.id,
+          type: "message.received",
+          source: "eval-earlier",
+          dedupeKey: `eval-earlier:${scenario.id}:${at}`,
+          trust: "customer",
+          payload: {},
+          status: "done",
+          attempts: 1,
+          receivedAt: when,
+          processedAt: when,
+        })
+        .returning({ id: events.id });
+      if (!event) {
+        throw new Error("the eval could not record an earlier text");
+      }
+      await tx.insert(runs).values({
+        customerId: customer.id,
+        eventId: event.id,
+        model: "earlier",
+        trust: "customer",
+        outcome: "an earlier text, recorded by the eval",
+        startedAt: when,
+        finishedAt: when,
+      });
+    }
+    return customer.id;
+  });
 }
 
 export interface StepRecord {
@@ -557,7 +666,7 @@ export interface RunRecord {
 
 export interface TurnRecord {
   step: Step;
-  /** A step that could not be carried out, and why: a report with no customer to be about. */
+  /** A step that could not be carried out, and why: a text the router did not take in. */
   skipped?: string;
   note?: string;
   /** Real time from sending the step in until its runs had finished. */
@@ -657,8 +766,11 @@ export async function runScenario(input: {
   const { file, scenario, profile, meter } = input;
   const start = new Date(scenario.clock ?? file.clock);
   const clock = new EvalClock(start);
+  // Events wait in the queue until the eval runs them, so that a step can hand in several texts
+  // before any is answered, as a buyer who texts quickly would.
   const ambaron = createAmbaron(input.config, {
     clock,
+    inlineQueueMode: "manual",
     ...(input.standIn ? { model: input.standIn } : {}),
     ...(meter ? { fetch: meter.fetch } : {}),
   });
@@ -672,13 +784,33 @@ export async function runScenario(input: {
   };
   try {
     await ambaron.migrate();
-    if (!ambaron.fakes) {
-      throw new Error("the eval expects the stand-in texting provider");
+    if (!ambaron.fakes || !ambaron.fakeListings || !ambaron.fakePayments || !ambaron.inlineQueue) {
+      throw new Error("the eval expects the stand-in texting, listings and payment providers");
     }
     const { messaging } = ambaron.fakes;
-    const seenEvents = new Set<string>();
+    const queue = ambaron.inlineQueue;
+    const customerId = await makeBuyer(ambaron, file, scenario, start);
+    // The buyer's earlier texts, if the scenario gave any, are not part of any step.
+    const seenEvents = new Set(
+      (
+        await ambaron.db
+          .select({ id: events.id })
+          .from(events)
+          .where(eq(events.customerId, customerId))
+      ).map((row) => row.id),
+    );
     const seenActions = new Set<string>();
-    let customerId: string | undefined;
+    const text = async (body: string, externalId: string) => {
+      const taken = await ambaron.router.ingestExternal({
+        type: "message.received",
+        source: "eval",
+        externalId,
+        channel: "imessage",
+        from: file.buyer_number,
+        body,
+      });
+      return taken.status;
+    };
 
     for (const [index, step] of scenario.steps.entries()) {
       clock.advanceSeconds("buyer" in step ? (step.gap_seconds ?? 60) : 60);
@@ -689,136 +821,122 @@ export async function runScenario(input: {
       const began = performance.now();
 
       if ("buyer" in step) {
-        const taken = await ambaron.router.ingestExternal({
-          type: "message.received",
-          source: "eval",
-          externalId: `${scenario.id}-${index}`,
-          channel: "imessage",
-          from: file.buyer_number,
-          body: step.buyer,
-        });
-        if (taken.status === "accepted") {
-          customerId = taken.customerId;
-        } else {
-          turn.skipped = `the buyer's text was not taken in (${taken.status})`;
+        const status = await text(step.buyer, `${scenario.id}-${index}`);
+        if (status !== "accepted") {
+          turn.skipped = `the buyer's text was not taken in (${status})`;
         }
       } else if ("outside_report" in step) {
-        if (!customerId) {
-          turn.skipped = "the buyer had not texted yet, so there was no customer for the report";
-        } else {
-          turn.note = `a report from ${step.outside_report.source} came in`;
-          await ambaron.router.ingest({
-            type: "outside.report",
-            source: step.outside_report.source,
-            externalId: `${scenario.id}-${index}`,
-            customerId,
-            summary: step.outside_report.summary,
-          });
-        }
+        turn.note = `a report from ${step.outside_report.source} came in`;
+        await ambaron.router.ingest({
+          type: "outside.report",
+          source: step.outside_report.source,
+          externalId: `${scenario.id}-${index}`,
+          customerId,
+          summary: step.outside_report.summary,
+        });
       } else {
         // The minute spent above is part of the wait.
         clock.advanceSeconds(step.wait_minutes * 60 - 60);
         const swept = await ambaron.housekeeping();
+        await queue.drain();
         turn.note = `housekeeping ran: ${swept.timers.planned} timers written, ${swept.timers.raised} timers raised`;
       }
+      await queue.drain();
       turn.wallMs = Math.round(performance.now() - began);
 
-      if (customerId) {
-        const rows = await ambaron.db
+      const rows = await ambaron.db
+        .select()
+        .from(events)
+        .where(eq(events.customerId, customerId))
+        .orderBy(asc(events.arrival));
+      const fresh = rows.filter((row) => !seenEvents.has(row.id));
+      for (const row of fresh) {
+        seenEvents.add(row.id);
+        if (row.status !== "done") {
+          turn.leftOpen.push({
+            what: "event",
+            type: row.type,
+            status: row.status,
+            error: row.error,
+          });
+        }
+      }
+      const made =
+        fresh.length === 0
+          ? []
+          : await ambaron.db
+              .select()
+              .from(runs)
+              .where(
+                inArray(
+                  runs.eventId,
+                  fresh.map((row) => row.id),
+                ),
+              )
+              .orderBy(asc(runs.startedAt));
+      const calls = meter ? meter.calls.slice(callsBefore) : [];
+      let answered = 0;
+      for (const run of made) {
+        const steps = await ambaron.db
           .select()
-          .from(events)
-          .where(eq(events.customerId, customerId))
-          .orderBy(asc(events.arrival));
-        const fresh = rows.filter((row) => !seenEvents.has(row.id));
-        for (const row of fresh) {
-          seenEvents.add(row.id);
-          if (row.status !== "done") {
-            turn.leftOpen.push({
-              what: "event",
-              type: row.type,
-              status: row.status,
-              error: row.error,
+          .from(runSteps)
+          .where(eq(runSteps.runId, run.id))
+          .orderBy(asc(runSteps.step));
+        const kept: StepRecord[] = [];
+        for (const row of steps) {
+          const content = row.content as Record<string, unknown>;
+          if (row.kind === "model" || row.kind === "model_set_aside") {
+            // The request that got this answer names the model that really gave it. The
+            // run's own record names one model for the whole run, which a setup that
+            // changes model part-way would not fit.
+            const call = calls[answered];
+            answered += 1;
+            kept.push({
+              kind: row.kind,
+              model: typeof content.model === "string" ? content.model : (call?.model ?? run.model),
+              text: typeof content.text === "string" ? content.text : null,
+              toolCalls: Array.isArray(content.toolCalls)
+                ? (content.toolCalls as { name: string; arguments: string }[]).map((call) => ({
+                    name: call.name,
+                    arguments: call.arguments,
+                  }))
+                : [],
+            });
+          } else if (row.kind === "tool_result") {
+            kept.push({
+              kind: "tool_result",
+              model: null,
+              toolName: row.toolName,
+              output: content.output ?? content,
             });
           }
         }
-        const made =
-          fresh.length === 0
-            ? []
-            : await ambaron.db
-                .select()
-                .from(runs)
-                .where(
-                  inArray(
-                    runs.eventId,
-                    fresh.map((row) => row.id),
-                  ),
-                )
-                .orderBy(asc(runs.startedAt));
-        const calls = meter ? meter.calls.slice(callsBefore) : [];
-        let answered = 0;
-        for (const run of made) {
-          const steps = await ambaron.db
-            .select()
-            .from(runSteps)
-            .where(eq(runSteps.runId, run.id))
-            .orderBy(asc(runSteps.step));
-          const kept: StepRecord[] = [];
-          for (const row of steps) {
-            const content = row.content as Record<string, unknown>;
-            if (row.kind === "model" || row.kind === "model_set_aside") {
-              // The request that got this answer names the model that really gave it. The
-              // run's own record names one model for the whole run, which a setup that
-              // changes model part-way would not fit.
-              const call = calls[answered];
-              answered += 1;
-              kept.push({
-                kind: row.kind,
-                model:
-                  typeof content.model === "string" ? content.model : (call?.model ?? run.model),
-                text: typeof content.text === "string" ? content.text : null,
-                toolCalls: Array.isArray(content.toolCalls)
-                  ? (content.toolCalls as { name: string; arguments: string }[]).map((call) => ({
-                      name: call.name,
-                      arguments: call.arguments,
-                    }))
-                  : [],
-              });
-            } else if (row.kind === "tool_result") {
-              kept.push({
-                kind: "tool_result",
-                model: null,
-                toolName: row.toolName,
-                output: content.output ?? content,
-              });
-            }
-          }
-          turn.runs.push({
-            eventType: fresh.find((row) => row.id === run.eventId)?.type ?? "",
-            model: run.model,
-            trust: run.trust,
-            outcome: run.outcome,
-            modelCalls: kept.filter((step) => step.kind !== "tool_result").length,
-            usage: run.usage,
-            steps: kept,
-          });
-        }
-        turn.calls = calls;
-        const acted = await ambaron.db
-          .select()
-          .from(actions)
-          .where(eq(actions.customerId, customerId))
-          .orderBy(asc(actions.createdAt));
-        for (const action of acted) {
-          if (!seenActions.has(action.id)) {
-            seenActions.add(action.id);
-            if (action.status !== "sent") {
-              turn.leftOpen.push({
-                what: "action",
-                type: action.kind,
-                status: action.status,
-                error: action.error,
-              });
-            }
+        turn.runs.push({
+          eventType: fresh.find((row) => row.id === run.eventId)?.type ?? "",
+          model: run.model,
+          trust: run.trust,
+          outcome: run.outcome,
+          modelCalls: kept.filter((step) => step.kind !== "tool_result").length,
+          usage: run.usage,
+          steps: kept,
+        });
+      }
+      turn.calls = calls;
+      const acted = await ambaron.db
+        .select()
+        .from(actions)
+        .where(eq(actions.customerId, customerId))
+        .orderBy(asc(actions.createdAt));
+      for (const action of acted) {
+        if (!seenActions.has(action.id)) {
+          seenActions.add(action.id);
+          if (action.status !== "sent") {
+            turn.leftOpen.push({
+              what: "action",
+              type: action.kind,
+              status: action.status,
+              error: action.error,
+            });
           }
         }
       }
@@ -1002,7 +1120,7 @@ function stepWords(step: Step): string {
 export function renderReport(results: readonly ProfileResult[], heading: string[]): string {
   const lines: string[] = ["# Eval report", "", ...heading, ""];
   lines.push(
-    "These are made-up conversations sent through the app with stand-in texting and a stand-in catalogue, and with payments offered as a stand-in that fails every send (PAY_ON_BEHALF=stand-in). Nothing here is a customer's. Sign-up is switched off for the eval's app (SIGNUP_REQUIRED=off, where the app's default is on), so that each scenario's customer is made by the buyer's first text.",
+    "These are made-up conversations of a car buyer, sent through the app with stand-in texting, the stand-in listings provider's made-up cars and the stand-in payment provider for Plus. Nothing here is a customer's, and no car is a real listing. Each scenario starts from a fresh database with one buyer, made before its first step as a sign-up leaves one: on the free plan unless the scenario says Plus, and with no texts used this month unless it says how many. Sign-up stays required and paying on the buyer's behalf stays off, as production has them.",
     "",
     "## Profiles",
     "",
@@ -1164,7 +1282,7 @@ export interface EvalDeps {
   envFile: string | URL | null;
   /** What model requests are sent with. Tests pass their own, so nothing reaches the network. */
   fetch?: typeof fetch;
-  /** The dry run's model. Left out, the scripted demo model. */
+  /** The dry run's model. Left out, the eval's own stand-in (scripts/eval-stand-in.ts). */
   standIn?: ModelClient;
 }
 
@@ -1280,7 +1398,9 @@ async function evaluate(argv: readonly string[], deps: EvalDeps): Promise<EvalOu
       fetch: deps.fetch ?? globalThis.fetch,
     });
   }
-  const counting = options.dryRun ? new CountingModel(deps.standIn ?? new DemoModel()) : undefined;
+  const counting = options.dryRun
+    ? new CountingModel(deps.standIn ?? new EvalStandIn())
+    : undefined;
 
   const results: ProfileResult[] = profiles.map((profile) => {
     const config = configs.get(profile.name) as Config;
