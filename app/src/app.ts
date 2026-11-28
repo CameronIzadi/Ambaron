@@ -346,9 +346,6 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       timers: await timerSweep.run(),
       // Beside the timer pass: a check of a search is code alone, and may raise an event.
       checks: await searchCheck.run(),
-      // The plans the payment provider could not be asked for while an event was handled
-      // (docs/billing.md, rule 12). Before the sweeps, which send a text it wrote and could not.
-      plans: await billing.reconcile(),
       stuck: await outbox.sweepStuck(),
       released: await outbox.sweepApproved(),
       requeued: router ? await router.requeueStale() : 0,
@@ -359,7 +356,23 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     await router?.sweepTurnedAway();
     // And the stored cars whose time is up (docs/listings.md, rule 4).
     await listingSweep.run();
-    return done;
+    // Last: the asks of the payment provider that are owed (docs/billing.md, rule 12). Each may
+    // wait on the provider for its ten seconds, so nothing above waits on them. A text it
+    // writes and cannot send now is sent by the outbox's sweep of the next pass.
+    return { ...done, plans: await reconcilePlans() };
+  };
+  // A failure of the pass is logged and leaves the rest of housekeeping done. Each ask it
+  // started is already put off, so the next housekeeping runs it again.
+  const reconcilePlans = async (): Promise<ReconcilePass> => {
+    try {
+      return await billing.reconcile();
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `billing: the pass that asks the payment provider again failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+      return { asked: 0, applied: 0, postponed: 0 };
+    }
   };
 
   let queue: EventQueue;

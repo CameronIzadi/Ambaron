@@ -6,7 +6,11 @@ import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakePayments } from "../src/billing/payments.js";
-import { RECONCILE_AGAIN_MINUTES, RECONCILE_FIRST_MINUTES } from "../src/billing/service.js";
+import {
+  RECONCILE_AGAIN_MINUTES,
+  RECONCILE_BATCH,
+  RECONCILE_FIRST_MINUTES,
+} from "../src/billing/service.js";
 import { applyPlanChange, planTextKey, startLookup } from "../src/billing/store.js";
 import { CUSTOMER_METADATA_KEY } from "../src/billing/stripe.js";
 import {
@@ -537,6 +541,50 @@ describe("when the provider cannot be asked", () => {
       ids: { providerSubscriptionId: subB, status: "canceled", reconcileDueAt: null },
     });
     expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
+  });
+
+  it("runs last in housekeeping, at most five buyers a pass, and a pass that fails is run again by the next", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const owed: string[] = [];
+    for (let at = 0; at < RECONCILE_BATCH + 1; at += 1) {
+      const { customerId } = await buyer(h);
+      const ids = await boundIds(h, customerId);
+      fake(h).present.set(ids.cus, plus(ids.sub));
+      fake(h).failing = true;
+      await deliver(h, paidCheckout(customerId, ids));
+      fake(h).failing = false;
+      owed.push(customerId);
+    }
+    h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
+
+    // The first pass fails outright: the rest of housekeeping is done, and nothing changed.
+    const reconcile = vi.spyOn(h.ambaron.billing, "reconcile");
+    reconcile.mockRejectedValueOnce(new Error("the pass failed"));
+    const requeue = vi.spyOn(h.ambaron.router, "requeueStale");
+    const sweep = vi.spyOn(h.ambaron.outbox, "sweepApproved");
+    const listings = vi.spyOn(h.ambaron.listingSweep, "run");
+    const failed = vi.spyOn(console, "error");
+    expect((await h.ambaron.housekeeping()).plans).toEqual({ asked: 0, applied: 0, postponed: 0 });
+    expect(failed).toHaveBeenCalledWith(
+      "billing: the pass that asks the payment provider again failed, and the next housekeeping runs it again (Error)",
+    );
+    failed.mockRestore();
+    // After the sweeps, the requeue and the rest: last.
+    const last = reconcile.mock.invocationCallOrder[0] ?? 0;
+    for (const before of [requeue, sweep, listings]) {
+      expect(before.mock.invocationCallOrder[0]).toBeLessThan(last);
+    }
+
+    // The next housekeeping runs it again: five buyers, then the one left.
+    expect((await h.ambaron.housekeeping()).plans).toEqual({
+      asked: RECONCILE_BATCH,
+      applied: RECONCILE_BATCH,
+      postponed: 0,
+    });
+    expect((await h.ambaron.housekeeping()).plans).toEqual({ asked: 1, applied: 1, postponed: 0 });
+    for (const customerId of owed) {
+      expect((await account(h, customerId)).plan).toBe("plus");
+    }
   });
 
   it("does not drop a paying buyer to free on a late 'past_due' for a subscription that recovered", async () => {

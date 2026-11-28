@@ -36,8 +36,11 @@ import type {
 export const RECONCILE_FIRST_MINUTES = 5;
 /** How long a failed ask again is put off. A fixed interval: Stripe's outages are short. */
 export const RECONCILE_AGAIN_MINUTES = 15;
-/** The most buyers asked for again in one housekeeping pass, so one pass stays short. */
-export const RECONCILE_BATCH = 20;
+/**
+ * The most buyers asked for again in one housekeeping pass. Each ask may wait on the provider
+ * for its ten seconds, so one pass stays under a minute; the rest wait for the next pass.
+ */
+export const RECONCILE_BATCH = 5;
 
 /** What one pass of asking again did. */
 export interface ReconcilePass {
