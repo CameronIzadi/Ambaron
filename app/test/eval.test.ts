@@ -13,7 +13,7 @@ import {
   runEval,
   totalsOf,
 } from "../scripts/eval-lib.js";
-import { type ModelRequest, withoutSentLine } from "../src/agent/model.js";
+import { lastSaid, type ModelRequest, withoutSentLine } from "../src/agent/model.js";
 import { ScriptedModel } from "../src/agent/models/scripted.js";
 import { BACK_TO_FREE_TEXT, NOW_PLUS_TEXT } from "../src/billing/wording.js";
 
@@ -1254,5 +1254,69 @@ describe("the eval's steps", () => {
       /^You can change your card or cancel Plus here: https:\/\/payments\.stand-in\.test\/portal\//,
     );
     expect(cancelled?.texts).toEqual([{ by: "code", body: BACK_TO_FREE_TEXT }]);
+  }, 120_000);
+
+  it("rapid: hands in every text before any is run, and the queue runs each in order", async () => {
+    const asked: string[] = [];
+    const model = new ScriptedModel((request) => {
+      const last = lastSaid(request);
+      if (last?.role === "tool") {
+        return { toolCalls: [] };
+      }
+      const said = last?.role === "user" ? withoutSentLine(last.content) : "";
+      asked.push(said);
+      return {
+        toolCalls: [
+          {
+            id: `c_${asked.length}`,
+            name: "reply_to_customer",
+            arguments: JSON.stringify({ text: `About ${said}.`, finished: true }),
+          },
+        ],
+      };
+    });
+    const { out, deps } = setUp(undefined, {});
+    const outcome = await runEval(
+      [
+        "--dry-run",
+        "--profiles",
+        DRY,
+        "--scenarios-file",
+        scenariosFile(out, [{ rapid: ["one", "two", "three"], gap_seconds: 2 }]),
+        "--out",
+        out,
+      ],
+      { ...deps, standIn: model },
+    );
+    expect(outcome.exitCode).toBe(0);
+    const [turn] = readResult(outcome.outDir, DRY).scenarios[0]?.turns ?? [];
+    expect(turn?.note).toBe("3 texts came in 2 seconds apart, all before any was run");
+    expect(turn?.runs.map((run) => [run.eventType, run.trust])).toEqual([
+      ["message.received", "customer"],
+      ["message.received", "customer"],
+      ["message.received", "customer"],
+    ]);
+    expect(asked).toEqual(["one", "two", "three"]);
+    expect(turn?.texts.map((text) => text.body)).toEqual([
+      "About one.",
+      "About two.",
+      "About three.",
+    ]);
+    const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
+    expect(report).toContain(
+      "**Buyer, 3 texts 2 seconds apart, handed in before any was run:**\n\n> one\n\n> two\n\n> three",
+    );
+  }, 120_000);
+
+  it("rapid: a buyer past the month's allowance gets code's one line and no model run", async () => {
+    const { outcome, scenario } = await dryRun([{ rapid: ["one", "two", "three"] }], {
+      texts_used: 35,
+    });
+    expect(outcome.exitCode).toBe(0);
+    const [turn] = scenario?.turns ?? [];
+    expect(turn?.runs).toEqual([]);
+    // The past-the-allowance line goes at most once a day, so three texts get one.
+    expect(turn?.texts).toHaveLength(1);
+    expect(turn?.texts[0]?.by).toBe("code");
   }, 120_000);
 });
