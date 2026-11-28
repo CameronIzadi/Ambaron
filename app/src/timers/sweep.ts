@@ -18,7 +18,6 @@ import {
   sql,
 } from "drizzle-orm";
 import type { Clock } from "../core/clock.js";
-import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { actions, customers, messages, searches, timers } from "../db/schema.js";
@@ -27,7 +26,7 @@ import type { IngestResult } from "../events/router.js";
 import type { InboundEvent } from "../events/types.js";
 import { StillLookingData } from "./handlers.js";
 import { mustWait, TIMER_LIMITS, type TimerSettings } from "./settings.js";
-import { unaskedTextsToday } from "./unasked.js";
+import { timerTextKey, unaskedTextsToday } from "./unasked.js";
 
 const DAY_MS = 86_400_000;
 /** The most quiet buyers one pass looks at. The rest wait for the next. */
@@ -199,7 +198,7 @@ export class TimerSweep {
         .where(
           and(
             eq(actions.customerId, buyer.customerId),
-            eq(actions.idempotencyKey, idempotencyKey("timer", ask.id)),
+            eq(actions.idempotencyKey, timerTextKey(ask.id)),
             eq(actions.status, "sent"),
           ),
         )
@@ -278,9 +277,11 @@ export class TimerSweep {
   /**
    * The count the daily cap is checked against for each of these customers: their unasked
    * texts today (unaskedTextsToday), and the timers raised in the last day whose run has not
-   * yet ended. A raised timer's text is not written until its run, which a slow queue can
-   * hold, so without those a pass could raise more than the cap before any of them is
-   * handled. The run checks the cap again, under the buyer's lock, before it writes a word.
+   * yet ended and has not yet written its text down. A raised timer's text is not written
+   * until its run, which a slow queue can hold, so without those a pass could raise more than
+   * the cap before any of them is handled. One whose text is written is counted by the text
+   * alone, so nothing is counted twice. The run checks the cap again, under the buyer's lock,
+   * before it writes a word.
    */
   private async countedToday(
     tx: Tx,
@@ -290,8 +291,8 @@ export class TimerSweep {
     const counts = new Map<string, number>();
     for (const buyer of waiting) {
       const sent = await unaskedTextsToday(tx, { ...buyer, now });
-      const [inFlight] = await tx
-        .select({ count: sql<number>`count(*)::int` })
+      const inFlight = await tx
+        .select({ id: timers.id })
         .from(timers)
         .where(
           and(
@@ -300,7 +301,23 @@ export class TimerSweep {
             isNull(timers.handledAt),
           ),
         );
-      counts.set(buyer.customerId, sent + (inFlight?.count ?? 0));
+      const written =
+        inFlight.length === 0
+          ? []
+          : await tx
+              .select({ key: actions.idempotencyKey })
+              .from(actions)
+              .where(
+                and(
+                  eq(actions.customerId, buyer.customerId),
+                  inArray(
+                    actions.idempotencyKey,
+                    inFlight.map((row) => timerTextKey(row.id)),
+                  ),
+                ),
+              );
+      const unwritten = inFlight.length - written.length;
+      counts.set(buyer.customerId, sent + unwritten);
     }
     return counts;
   }

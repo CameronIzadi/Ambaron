@@ -716,7 +716,7 @@ describe("the limits on an alert", () => {
           customerId: scope.customerId,
           kind: "message.send",
           idempotencyKey: timerTextKey(timer?.id ?? ""),
-          payload: { conversationId, body: "A timer's text." },
+          payload: { conversationId, body: "A timer's text.", unasked: true },
           status: "sent",
           policyReason: "a timer's text a test records as sent",
           createdAt: h.clock.now(),
