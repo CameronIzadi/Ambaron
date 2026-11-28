@@ -377,85 +377,126 @@ describe("the Stripe adapter", () => {
     expect(sent).toHaveLength(1);
   });
 
-  it("reads a customer's present plan from all their subscriptions, newest first", async () => {
-    const sent: Sent[] = [];
+  describe("the customer's present plan", () => {
     const list = (data: unknown[], has_more = false) => ({ object: "list", data, has_more });
-    const sub = (id: string, status: string, created: number, price = "price_Plus1") => ({
+    const sub = (id: string, status: string, created: number) => ({
       id,
       object: "subscription",
       status,
       created,
       customer: "cus_1",
-      items: { object: "list", data: [{ id: `si_${id}`, price: { id: price, object: "price" } }] },
     });
-    const present = (body: unknown) =>
-      adapter(answering(200, body, sent)).presentState({ providerCustomerId: "cus_1" });
+    /** A Stripe that answers each list call with the next of these pages, and records it. */
+    const paging = (pages: unknown[], sent: Sent[]) =>
+      (async (url: unknown, init?: RequestInit) => {
+        sent.push({ url: String(url), init: init ?? {} });
+        const page = pages[sent.length - 1] ?? list([]);
+        return new Response(JSON.stringify(page), { status: 200 });
+      }) as typeof fetch;
+    const present = (pages: unknown[], sent: Sent[] = []) =>
+      adapter(paging(pages, sent)).presentState({ providerCustomerId: "cus_1" });
+    const params = (sent: Sent) => Object.fromEntries(new URL(sent.url).searchParams);
 
-    expect(
-      await present(
-        list([
-          sub("sub_old", "active", 100),
-          sub("sub_new", "canceled", 300),
-          sub("sub_mid", "trialing", 200),
-        ]),
-      ),
-    ).toEqual({ plan: "plus", providerSubscriptionId: "sub_mid", status: "trialing" });
-    const asked = new URL(sent[0]?.url ?? "");
-    expect(`${asked.origin}${asked.pathname}`).toBe("https://api.stripe.com/v1/subscriptions");
-    expect(Object.fromEntries(asked.searchParams)).toEqual({
-      customer: "cus_1",
-      status: "all",
-      limit: "100",
-    });
-    expect(sent[0]?.init.method).toBe("GET");
-    expect(sent[0]?.init.body).toBeUndefined();
-    expect((sent[0]?.init.headers as Record<string, string> | undefined)?.Authorization).toBe(
-      "Bearer sk_test_123",
-    );
-
-    expect(
-      await present(list([sub("sub_a", "canceled", 100), sub("sub_b", "past_due", 200)])),
-    ).toEqual({ plan: "free", providerSubscriptionId: "sub_b", status: "past_due" });
-    expect(await present(list([]))).toEqual({
-      plan: "free",
-      providerSubscriptionId: null,
-      status: "none",
-    });
-    // Only the Plus price counts: an active subscription to another price, beside a cancelled
-    // Plus one, is the free plan.
-    expect(
-      await present(
-        list([sub("sub_other", "active", 300, "price_Other9"), sub("sub_plus", "canceled", 200)]),
-      ),
-    ).toEqual({ plan: "free", providerSubscriptionId: "sub_plus", status: "canceled" });
-    expect(
-      await present(
-        list([
-          sub("sub_other", "active", 300, "price_Other9"),
-          { ...sub("sub_bare", "active", 400), items: undefined },
-        ]),
-      ),
-    ).toEqual({ plan: "free", providerSubscriptionId: null, status: "none" });
-    // A price given by its id alone counts the same.
-    expect(
-      await present(
-        list([{ ...sub("sub_ids", "active", 100), items: { data: [{ price: "price_Plus1" }] } }]),
-      ),
-    ).toEqual({ plan: "plus", providerSubscriptionId: "sub_ids", status: "active" });
-    for (const unreadable of [
-      list([sub("sub_a", "active", 1)], true),
-      list([{ id: "sub a", status: "active", created: 1 }]),
-      { data: "nothing" },
-    ]) {
-      await expect(present(unreadable)).rejects.toThrow(
-        "Stripe's list of subscriptions could not be read",
+    it("asks Stripe only for this customer's subscriptions to the Plus price, ended ones too", async () => {
+      const sent: Sent[] = [];
+      expect(
+        await present(
+          [
+            list([
+              sub("sub_new", "canceled", 300),
+              sub("sub_mid", "trialing", 200),
+              sub("sub_old", "active", 100),
+            ]),
+          ],
+          sent,
+        ),
+      ).toEqual({ plan: "plus", providerSubscriptionId: "sub_mid", status: "trialing" });
+      expect(sent).toHaveLength(1);
+      const asked = new URL(sent[0]?.url ?? "");
+      expect(`${asked.origin}${asked.pathname}`).toBe("https://api.stripe.com/v1/subscriptions");
+      expect(Object.fromEntries(asked.searchParams)).toEqual({
+        customer: "cus_1",
+        price: "price_Plus1",
+        status: "all",
+        limit: "100",
+      });
+      expect(sent[0]?.init.method).toBe("GET");
+      expect(sent[0]?.init.body).toBeUndefined();
+      expect((sent[0]?.init.headers as Record<string, string> | undefined)?.Authorization).toBe(
+        "Bearer sk_test_123",
       );
-    }
-    const before = sent.length;
-    await expect(
-      adapter(answering(200, list([]), sent)).presentState({ providerCustomerId: "cus_1&x=y" }),
-    ).rejects.toThrow("the Stripe customer id is not in Stripe's shape");
-    expect(sent).toHaveLength(before);
+    });
+
+    it("answers free, naming the newest, when none gives Plus, and none when there are none", async () => {
+      expect(
+        await present([list([sub("sub_b", "past_due", 200), sub("sub_a", "canceled", 100)])]),
+      ).toEqual({ plan: "free", providerSubscriptionId: "sub_b", status: "past_due" });
+      expect(await present([list([])])).toEqual({
+        plan: "free",
+        providerSubscriptionId: null,
+        status: "none",
+      });
+    });
+
+    it("follows the pages after one with none that gives Plus, and stops at the first that does", async () => {
+      const ended = (from: number) =>
+        Array.from({ length: 100 }, (_, at) =>
+          sub(`sub_end${from + at}`, "canceled", 10_000 - from - at),
+        );
+      const sent: Sent[] = [];
+      expect(
+        await present(
+          [
+            list(ended(0), true),
+            list([...ended(100).slice(0, 50), sub("sub_live", "active", 1)], true),
+            list(ended(300), false),
+          ],
+          sent,
+        ),
+      ).toEqual({ plan: "plus", providerSubscriptionId: "sub_live", status: "active" });
+      expect(sent).toHaveLength(2);
+      expect(params(sent[0] as Sent).starting_after).toBeUndefined();
+      expect(params(sent[1] as Sent)).toMatchObject({
+        price: "price_Plus1",
+        status: "all",
+        starting_after: "sub_end99",
+      });
+
+      // Every page read before free is answered.
+      const more: Sent[] = [];
+      expect(await present([list(ended(0), true), list(ended(100), false)], more)).toEqual({
+        plan: "free",
+        providerSubscriptionId: "sub_end0",
+        status: "canceled",
+      });
+      expect(more).toHaveLength(2);
+    });
+
+    it("refuses an answer it cannot read, or one with more pages than it follows, rather than say free", async () => {
+      const ended = Array.from({ length: 100 }, (_, at) => sub(`sub_x${at}`, "canceled", at));
+      const endless: Sent[] = [];
+      await expect(
+        present(
+          Array.from({ length: 10 }, () => list(ended, true)),
+          endless,
+        ),
+      ).rejects.toThrow("Stripe's list of subscriptions could not be read");
+      expect(endless).toHaveLength(5);
+      for (const unreadable of [
+        list([], true),
+        list([{ id: "sub a", status: "active", created: 1 }]),
+        { data: "nothing" },
+      ]) {
+        await expect(present([unreadable])).rejects.toThrow(
+          "Stripe's list of subscriptions could not be read",
+        );
+      }
+      const sent: Sent[] = [];
+      await expect(
+        adapter(paging([list([])], sent)).presentState({ providerCustomerId: "cus_1&x=y" }),
+      ).rejects.toThrow("the Stripe customer id is not in Stripe's shape");
+      expect(sent).toHaveLength(0);
+    });
   });
 
   it("fails in fixed words with a status and a numeric code, never Stripe's own words", async () => {
