@@ -47,6 +47,11 @@
 .kt-signin .kt-signin__google { display: flex; width: 100%; gap: 10px; background: var(--bg-2); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line) }
 .kt-signin .kt-signin__google:hover { background: var(--bg-3); color: var(--ink) }
 .kt-signin__google svg { flex: none }
+.kt-signin__form > * { min-width: 0 }
+@media (max-width: 359px) {
+  .kt-signin__form { padding: 20px }
+  .kt-signin .kt-signin__google { padding-inline: 12px }
+}
 .kt-signin__or { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; font-size: 13.5px; line-height: 1; color: var(--ink-3) }
 .kt-signin__or::before, .kt-signin__or::after { content: ""; height: 1px; background: var(--line) }
 .kt-signin__lead + .kt-signin__small { margin-top: 24px }
@@ -266,7 +271,7 @@
         <h1 class="kt-signin__h1" tabindex="-1">Welcome back.</h1>
         <p class="kt-signin__lead">Sign in with Google, or with a link texted to the number you text Ambaron from.</p>
         <form class="kt-signin__panel kt-signin__form" id="signin-form" method="dialog">
-          <a class="btn btn--lg kt-signin__google" href="@@href:account@@"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2045c0-.6381-.0573-1.2518-.1636-1.8409H9v3.4814h4.8436c-.2086 1.125-.8427 2.0782-1.7959 2.7164v2.2581h2.9087c1.7018-1.5668 2.6836-3.874 2.6836-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.4673-.8059 5.9564-2.1805l-2.9087-2.2581c-.8059.54-1.8368.8591-3.0477.8591-2.3441 0-4.3282-1.5832-5.036-3.7105H.9574v2.3318C2.4382 15.9832 5.4818 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.71c-.18-.54-.2823-1.1168-.2823-1.71s.1023-1.17.2823-1.71V4.9582H.9574C.3477 6.1732 0 7.5477 0 9s.3477 2.8268.9574 4.0418L3.964 10.71z"/><path fill="#EA4335" d="M9 3.5795c1.3214 0 2.5077.4541 3.4405 1.346l2.5813-2.5814C13.4632.8918 11.4259 0 9 0 5.4818 0 2.4382 2.0168.9574 4.9582L3.964 7.29C4.6718 5.1627 6.6559 3.5795 9 3.5795z"/></svg>Continue with Google</a>
+          <a class="btn btn--lg kt-signin__google" href="@@href:account#plus@@"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2045c0-.6381-.0573-1.2518-.1636-1.8409H9v3.4814h4.8436c-.2086 1.125-.8427 2.0782-1.7959 2.7164v2.2581h2.9087c1.7018-1.5668 2.6836-3.874 2.6836-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.4673-.8059 5.9564-2.1805l-2.9087-2.2581c-.8059.54-1.8368.8591-3.0477.8591-2.3441 0-4.3282-1.5832-5.036-3.7105H.9574v2.3318C2.4382 15.9832 5.4818 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.71c-.18-.54-.2823-1.1168-.2823-1.71s.1023-1.17.2823-1.71V4.9582H.9574C.3477 6.1732 0 7.5477 0 9s.3477 2.8268.9574 4.0418L3.964 10.71z"/><path fill="#EA4335" d="M9 3.5795c1.3214 0 2.5077.4541 3.4405 1.346l2.5813-2.5814C13.4632.8918 11.4259 0 9 0 5.4818 0 2.4382 2.0168.9574 4.9582L3.964 7.29C4.6718 5.1627 6.6559 3.5795 9 3.5795z"/></svg>Continue with Google</a>
           <p class="kt-signin__or">or</p>
           <div class="kt-field">
             <label for="signin-phone">Phone number</label>
@@ -486,9 +491,14 @@
     if (!loaded) { loaded = true; return; }
     /* a hash this page does not know leaves the reader where they were */
     if (!changed) return;
-    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    /* each of these is its own page on the real site, so nothing half-typed outlives the one it was typed on */
+    root.querySelectorAll('form').forEach((f) => f.reset());
     const h = root.querySelector('[data-state="' + view + '"] h1');
     if (h) h.focus({ preventScroll: true });
+    /* again after the browser has put back the scroll position it kept for Back, so the heading is on screen */
+    const toTop = () => window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    toTop();
+    requestAnimationFrame(toTop);
   };
   apply();
   window.addEventListener('hashchange', apply);
