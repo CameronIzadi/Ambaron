@@ -206,6 +206,21 @@ describe("the note code writes", () => {
     expect(api.bodies[0]?.instructions).toBe(rules);
   });
 
+  it("asks for the reply before a tool that sends cars or a link on the buyer's first message, and not on a later one", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const phone = newPhone();
+    await h.text(phone, "find me a CR-V near 33101");
+    await h.text(phone, "and one under $30,000");
+    const [first, later] = h.model.requests.map((request) => stateNoteOf(request));
+    const replyFirst =
+      "Cars and links cannot be in the first text a buyer gets. So when their message needs save_search, show_matches, upgrade_to_plus or manage_plan, send your one-line reply first with finished false, and call the tool after it.";
+    expect(first).toContain("This is the buyer's first message to you.");
+    expect(first).toContain(replyFirst);
+    expect(later).not.toContain("This is the buyer's first message to you.");
+    expect(later).not.toContain(replyFirst);
+    expect(h.model.requests[0]?.system).not.toContain(replyFirst);
+  });
+
   it("stands after a report from outside, which stays as it was, and before the run's own tool calls", async () => {
     const h = harness(database, {
       script: (request) => {

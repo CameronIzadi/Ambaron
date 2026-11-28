@@ -157,7 +157,7 @@ const TRUST_NOTE: Record<Trust, string> = {
  * welcome text exists. The buyer's sign-up code, if their text holds one, has been used up by code.
  */
 const FIRST_MESSAGE_NOTE =
-  "This is the buyer's first message to you. Answer what the buyer said, and say in one line who you are: Ambaron is the AI advocate for car buyers. If the buyer's message is only the sign-up text from the website, welcome them and ask what they would like done first. Signing up does not give you their name: do not guess one. Do not mention the sign-up code.";
+  "This is the buyer's first message to you. Answer what the buyer said, and say in one line who you are: Ambaron is the AI advocate for car buyers. If the buyer's message is only the sign-up text from the website, welcome them and ask what they would like done first. Signing up does not give you their name: do not guess one. Do not mention the sign-up code. Cars and links cannot be in the first text a buyer gets. So when their message needs save_search, show_matches, upgrade_to_plus or manage_plan, send your one-line reply first with finished false, and call the tool after it.";
 
 /**
  * Said in the state note while the buyer has unasked texts turned off (docs/alerts.md, rule 11),

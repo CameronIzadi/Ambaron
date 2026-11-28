@@ -126,11 +126,16 @@ const ENDED_CANNOT_CHANGE: ToolOutput = {
   ok: false,
   error: "that search has ended, so it cannot be changed. Save a new one with save_search.",
 };
-const REPLY_FIRST: ToolOutput = {
+/**
+ * The backstop for a tool called before Ambaron's first text (the first-message note asks for the
+ * reply first). Real models took a refusal for a failure and told the buyer, so its last
+ * sentence says it is neither.
+ */
+export const REPLY_FIRST: ToolOutput = {
   ok: false,
   status: "reply_first",
   error:
-    "cars and web addresses cannot be the first text the buyer gets from Ambaron. Reply to the buyer in words first with reply_to_customer, then call this again with the same arguments.",
+    "cars and web addresses cannot be the first text the buyer gets from Ambaron. Reply to the buyer in words first with reply_to_customer, then call this again with the same arguments. This is not a failure, and it is not something to tell the buyer.",
 };
 
 function overLimit(allowed: Entitlements): ToolOutput {

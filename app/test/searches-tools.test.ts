@@ -5,13 +5,13 @@
 
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { executeTool, type ToolContext, toolsFor } from "../src/agent/tools.js";
+import { executeTool, keyMaker, type ToolContext, toolsFor } from "../src/agent/tools.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { actions, customers, events, listings, searches } from "../src/db/schema.js";
+import { actions, customers, events, listings, runs, searches } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { fieldsOf, NO_POSTAL_CODE, NOTHING_NAMED, type SearchRow } from "../src/searches/fields.js";
-import { FIRST_RESULTS } from "../src/searches/tools.js";
+import { FIRST_RESULTS, REPLY_FIRST } from "../src/searches/tools.js";
 import {
   endedText,
   MATCHES_TEXT,
@@ -238,7 +238,10 @@ describe("save_search", () => {
     const h = harness(database, { script: searchScript({ hi: once("save_search", CRV) }) });
     const phone = newPhone();
     await says(h, phone, "hi");
-    expect(lastOutput(h)).toMatchObject({ ok: false, status: "reply_first" });
+    expect(lastOutput(h)).toEqual(REPLY_FIRST);
+    expect(REPLY_FIRST.error).toMatch(
+      /\. This is not a failure, and it is not something to tell the buyer\.$/,
+    );
     expect(await searchesOf(h, await h.scopeFor(phone))).toEqual([]);
   });
 
@@ -521,6 +524,44 @@ describe("show_matches and car_details", () => {
     }
     await says(h, phone, "all of them");
     expect(lastOutput(h)).toMatchObject({ ok: false, status: "nothing_to_show" });
+  });
+
+  it("refuses on a thread that holds no text of ours, in words that say it is not a failure, and sends nothing", async () => {
+    const h = withSearch();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const [search] = await searchesOf(h, scope);
+    const [run] = await scope.run((tx) => tx.select().from(runs).limit(1));
+    if (!run || !search) {
+      throw new Error("the search should have been saved by a run");
+    }
+    // A thread on the other channel, where Ambaron has not texted yet.
+    const thread = await scope.run((tx) => ensureCustomerConversation(tx, scope.customerId, "sms"));
+    const ctx: ToolContext = {
+      scope,
+      trust: "customer",
+      runId: run.id,
+      eventId: run.eventId,
+      conversationId: thread,
+      clock: h.clock,
+      outbox: h.ambaron.outbox,
+      approvals: h.ambaron.approvals,
+      listings: h.ambaron.listings,
+      planSettings: h.ambaron.config,
+      buyerWords: [],
+      nextKey: keyMaker(run.eventId),
+      replied: false,
+      textsTried: 0,
+      textUnconfirmed: false,
+      approvalsAsked: 0,
+      toolErrors: [],
+    };
+    const texts = h.messaging.bodies(phone).length;
+    expect(
+      await executeTool(ctx, "show_matches", JSON.stringify({ search_id: search.id, count: null })),
+    ).toEqual(REPLY_FIRST);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect((await carsOf(h, search.id)).filter((car) => car.status === "shown")).toHaveLength(3);
   });
 
   it("hands the model a car's stored facts and page, and sends the buyer nothing", async () => {
