@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { type ListingQuery, ListingSearchError } from "../src/listings/types.js";
-import { VISOR_FIELDS, VisorListings } from "../src/listings/visor.js";
+import { VisorListings } from "../src/listings/visor.js";
 import { listingQuery, visorRow } from "./listing-fixtures.js";
 
 type Fetch = typeof globalThis.fetch;
@@ -92,9 +92,37 @@ describe("the query the Visor adapter builds", () => {
 
   it("asks for exactly the fields taken", async () => {
     const request = await searchOnce();
-    expect(request.url.searchParams.get("fields")?.split(",")).toEqual([...VISOR_FIELDS]);
-    expect(VISOR_FIELDS).toContain("photo_urls");
-    expect(VISOR_FIELDS).not.toContain("description");
+    // Written out from docs/listings.md, "Fields taken", and not read from the adapter, so a
+    // field added to the adapter alone fails here.
+    expect(request.url.searchParams.get("fields")?.split(",")).toEqual([
+      "id",
+      "vin",
+      "year",
+      "make",
+      "model",
+      "trim",
+      "body_type",
+      "drivetrain",
+      "fuel_type",
+      "exterior_color",
+      "base_exterior_color",
+      "miles",
+      "price",
+      "price_with_fees",
+      "days_on_market",
+      "listed_at",
+      "inventory_type",
+      "title_status",
+      "previous_use",
+      "inventory_status",
+      "vdp_url",
+      "dealer_id",
+      "dealer_name",
+      "city",
+      "state",
+      "distance_miles",
+      "photo_urls",
+    ]);
   });
 
   it("sends only the ZIP code, the radius, the order and the limit for an empty query", async () => {
@@ -136,9 +164,14 @@ describe("the query the Visor adapter builds", () => {
     ["the cheapest first", { sort: "price" as const }, "sort", "price"],
     ["the nearest first", { sort: "distance" as const }, "sort", "distance"],
     ["a limit", { limit: 100 }, "limit", "100"],
+    ["a later page", { offset: 45 }, "offset", "45"],
   ])("sends %s as Visor documents it", async (_what, over, name, value) => {
     const request = await searchOnce(over);
     expect(request.url.searchParams.getAll(name)).toEqual([value]);
+  });
+
+  it("sends no offset for the first page", async () => {
+    expect((await searchOnce({ offset: 0 })).url.searchParams.has("offset")).toBe(false);
   });
 
   it("leaves out a top price and a top mileage that are not set", async () => {

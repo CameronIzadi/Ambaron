@@ -1,6 +1,6 @@
 # Listings: the contract
 
-How Ambaron reads car listings from a provider, keeps the few it needs, and turns one into the card a buyer sees. The code is in `src/listings/`. It is built on the shape of `src/products/` (a provider behind a desk, stored rows, wording written by code), which it replaces.
+How Ambaron reads car listings from a provider, keeps the few it needs, and turns one into the card a buyer sees. The code is in `src/listings/`. It is built on the shape of the products feature it replaced, since removed (a provider behind a desk, stored rows, wording written by code).
 
 The provider is Visor's public API (`https://api.visor.vin/v1`, bearer key, read-only GET requests). Its documentation was read on 27 November 2026.
 
@@ -11,13 +11,13 @@ The provider is Visor's public API (`https://api.visor.vin/v1`, bearer key, read
 1. **A listing is outside content.** Only the fields named under "Fields taken" are read from a provider's answer. Each is cleaned before it is stored, shown to a buyer or given to a model. Anything else in an answer is never read.
 2. **Only `ListingDesk` calls a provider.** A provider returns its fields as they came, and the desk is the one place that cleans them. A provider throws `ListingSearchError` with fixed wording, a status and a numeric code, never the provider's own words.
 3. **A car reaches a buyer only from a stored row.** A text names cars by the id of their rows. Code resolves each row when the text is sent: its facts, its photo address and its page address. No tool takes an address, a price or a mileage.
-4. **Only cars shown to a buyer, or considered for one, are stored, and each has an end.** Visor's licence allows keeping what the product needs and bars a market archive. A row that was considered and not shown is deleted 7 days after it was last seen. A row that was shown is deleted 45 days after it was last seen, or when its search has been ended for 14 days. Housekeeping does the deleting, as the owner role.
-5. **A photo is sent by its address and never downloaded by us.** Tirwen held a picture's address to hosts fixed in the adapter. Dealer photo hosts cannot be listed in advance, so a listing's photo and page addresses are instead held to: `https`, no credentials, no port, at most 500 characters, and equal to themselves after parsing. This is a deliberate loosening. An address that fails is dropped and the card goes out without it.
+4. **Only cars shown to a buyer, or considered for one, are stored, and each has an end.** Visor's licence allows keeping what the product needs and bars a market archive. A row that was considered and not shown is deleted 7 days after it was last seen. A row that was shown is deleted 45 days after it was last seen. Every row of a search that has been ended, or replaced by a change, is deleted 14 days after that, if not before. Housekeeping does the deleting, as the owner role.
+5. **A photo is sent by its address and never downloaded by us.** Tirwen held a picture's address to hosts fixed in the adapter. Dealer photo hosts cannot be listed in advance, so a listing's photo and page addresses are instead held to: `https`, no credentials, no port, at most 500 characters, equal to themselves after parsing, and a host on the public web: not an IPv4 or IPv6 literal, not `localhost`, not a single-label name or one with a trailing dot, and not a name ending in `.local`, `.localhost`, `.internal`, `.lan`, `.home` or `.corp`. This is a deliberate loosening of a list of hosts. An address that fails is dropped and the card goes out without it.
 6. **Every figure a buyer sees is computed by code from stored values.** That covers price, miles, distance, days listed and the figure against similar cars. A model never types a number into a card.
 7. **The figure against similar cars is a comparison, not a valuation.** A car is compared with cars of its own make, model and year, of the same inventory class, inside the search's radius: not with everything the search matched, which can span several models. It is shown only when the provider returned a median for at least 10 such cars, and it is worded as a comparison with similar cars for sale. Visor's own documentation says its data is not a valuation product.
 8. **Spending on the provider is capped in code.** Every call's cost, as the provider reports it, is written to `listing_calls`. When the day's total reaches `LISTINGS_DAILY_BUDGET_CENTS`, the desk refuses further calls in fixed words until the next day (UTC), and the refusal is logged once.
-9. **A photo or a web address is never in the first text of a thread.** The outbox already enforces this (`resolvePictures`); listings go through the same path.
-10. **A photo is sent only when it is likely to be of the car itself.** Dealers put a stock picture or a "coming soon" placeholder on a car until they have photographed it, and a stock picture can show the wrong colour: the first live test card said Soul Red and showed a blue car. Code decides from the stored row, never a model: the car has at least `PHOTOS_MIN_FOR_REAL` photos, and the chosen photo's address holds none of the stock markers in "The card". Otherwise the card goes out with no picture and a line that says the dealer has not posted photos yet.
+9. **A photo or a web address is never in the first text of a thread.** The outbox enforces this when it resolves a text's cars (`resolveCars` in `src/actions/outbox.ts`).
+10. **A photo is sent only when it is likely to be of the car itself.** Dealers put a stock picture or a "coming soon" placeholder on a car until they have photographed it, and a stock picture can show the wrong colour: the first live test card said Soul Red and showed a blue car. Code decides from the stored row, never a model: the car has at least `PHOTOS_MIN_FOR_REAL` photos, counted as the distinct addresses that pass rule 5, and the chosen photo's decoded path holds none of the stock markers in "The card". Otherwise the card goes out with no picture and a line that says the dealer has not posted photos yet.
 
 ## The provider interface
 
@@ -44,6 +44,7 @@ export interface ListingQuery {
   vins: string[]; // exact VINs, at most 100; other filters are then ignored
   sort: "newest" | "price" | "distance";
   limit: number; // at most 100
+  offset?: number; // how many matches to skip, for the next page; none when absent
 }
 export interface ListingProvider {
   readonly name: string;
@@ -64,6 +65,7 @@ export interface ProviderAnswer<T> {
 How the Visor adapter maps this:
 
 - `search` is `GET /v1/listings` with `fields` set to exactly the fields below. `sort=newest` is `-listed_at`. Pre-owned is `inventory_type=used,certified`. Branded titles stay excluded, which is Visor's default.
+- A later page is the same `search` with `offset` set (Visor's `limit` and `offset` paging, from its quickstart's "Pagination"); the first page sends no `offset`. The desk refuses an offset over 1,000. The scheduled check's use of pages is in `docs/searches.md`, "The check".
 - A recheck of cars already shown is one `search` with `vins` set.
 - `priceStats` is `GET /v1/facets?facets=price` with the query's filters, read from `data.stats.price` (`count`, `median`). Visor returns no quartiles there, and no range buckets came back in the probe.
 - Costs come from the `X-Usage-Class` and `X-Usage-Cost-Micros` response headers.
@@ -74,11 +76,13 @@ How the Visor adapter maps this:
 
 `id`, `vin`, `year`, `make`, `model`, `trim`, `body_type`, `drivetrain`, `fuel_type`, `exterior_color`, `base_exterior_color`, `miles`, `price`, `price_with_fees`, `days_on_market`, `listed_at`, `inventory_type`, `title_status`, `previous_use`, `inventory_status`, `vdp_url`, `dealer_id`, `dealer_name`, `city`, `state`, `distance_miles`, and from `photo_urls` how many there are and the first five.
 
-Cleaning: text through `cleanText` in `src/core/clean.ts` and cut (names to 60 characters, a dealer's name to 80); a VIN must be 17 characters of `A-HJ-NPR-Z0-9`; `year` 1981 to next year; `price` and `miles` whole numbers from 0 to 2,000,000 or null; `listed_at` a parseable time or null. A row with no `id`, no `vin`, no year, no make or no model is dropped.
+Cleaning: text through `cleanLabel` in `src/core/clean.ts` and cut (names to 60 characters, a dealer's name to 80), and the ids (`id`, `dealer_id`) through `cleanRef` there; a VIN must be 17 characters of `A-HJ-NPR-Z0-9`; `year` 1981 to next year; `price` and `miles` whole numbers from 0 to 2,000,000 or null; `listed_at` a parseable time or null. A row with no `id`, no `vin`, no year, no make or no model is dropped.
 
 ## Stored rows
 
-Table `listings`, one row for a car in one buyer's search: `id`, `customer_id`, `search_id`, `provider`, `provider_ref`, `vin`, the cleaned fields above, `photo_url` (the photo rule 10 chose, or null), `photo_count`, `page_url`, `status` (`considered`, `shown`, `passed`, `gone`), `first_seen_at`, `last_seen_at`, `shown_at`, `shown_seq`, `shown_price`, `similar_median`, `similar_count`, `expires_at`. Unique on (`search_id`, `vin`). The provider's `city` and `state` are stored as `dealer_city` and `dealer_state`, so that `status` is the only word for where a row stands. The run role may read and insert its customer's rows (a search's first results are stored by the tool that saves it) and may update only `status`, `shown_at`, `shown_seq` and `shown_price`. The check, which runs as the owner role, writes everything else.
+Table `listings`, one row for a car in one buyer's search: `id`, `customer_id`, `search_id`, `provider`, `provider_ref`, `vin`, the cleaned fields above, `photo_url` (the photo rule 10 chose, or null), `photo_count`, `page_url`, `status` (`considered`, `shown`, `passed`, `gone`), `origin` (`saved` for a search's first results, stored by the tool that saved or changed it; `check` for a car a scheduled check found), `first_seen_at`, `last_seen_at`, `shown_at`, `shown_seq`, `shown_price`, `similar_median`, `similar_count`, `expires_at`. Unique on (`search_id`, `vin`). The provider's `city` and `state` are stored as `dealer_city` and `dealer_state`, so that `status` is the only word for where a row stands. The run role may read and insert its customer's rows (a search's first results are stored by the tool that saves it) and may update only `status`, `shown_at`, `shown_seq` and `shown_price`. Triggers say what a grant cannot (`drizzle/0001_row_security.sql`, `drizzle/0005_listing_rules.sql`): a run inserts a car only as `considered`, of `origin` `saved`, with no shown columns and no figure against similar cars, and ending no later than 46 days from the transaction's time; and a run changes nothing about a row whose status is `gone`. Every write a run makes names the status it moves a row from, so none touches a gone row: in particular the step that records a text as sent leaves a car another text has since told gone as it is. The check, which runs as the owner role, writes everything else.
+
+A car shown again takes the newer price and list number, because that is what the buyer last read; one shown again with no number (an alert's card is not numbered) keeps the number it had, so "the second one" still names it.
 
 Table `listing_calls`: `id`, `customer_id` (null for a call no buyer caused), `search_id`, `kind`, `usage_class`, `cost_micros`, `created_at`. No grant for the run role.
 
@@ -105,7 +109,7 @@ Gray · North Shore Honda
 - **The comparison** is `price` against `similar_median`, rounded to the nearest $100: "About $900 under similar cars", "About $600 over similar cars", or "In line with similar cars" inside $200. It is left out when `similar_count` is under 10 or either figure is missing.
 - **When listed:** "listed today", "listed yesterday", then "listed N days ago", from `listed_at` on the buyer's clock.
 - **No photo** (rule 10): no picture is sent, and the card ends with the line "No photos from the dealer yet".
-- **Stock markers.** A photo address is treated as a stock picture or placeholder when its path, lower-cased, holds any of: `stock`, `coming_soon`, `comingsoon`, `placeholder`, `no_image`, `noimage`, `jellies`, `autodata`, `/chrome/`, `evox`. The chosen photo is the first of the car's first five that holds none. `PHOTOS_MIN_FOR_REAL` is 4.
+- **Stock markers.** A photo address is treated as a stock picture or placeholder when its path, decoded and lower-cased, holds any of (a path that cannot be decoded counts as marked): `stock`, `coming_soon`, `comingsoon`, `placeholder`, `no_image`, `noimage`, `jellies`, `autodata`, `/chrome/`, `evox`. The chosen photo is the first of the car's first five that holds none. `PHOTOS_MIN_FOR_REAL` is 4, counted as the distinct addresses among the car's first 100 that pass rule 5: the same picture listed four times is one photo.
 - The page address goes on a line of its own when a caller asks for addresses.
 - A list of cars is numbered, and the numbers carry on from the buyer's last list for two days, as Tirwen's option lists do.
 
@@ -128,7 +132,7 @@ Not shown by the probe: how long after a dealer posts a car Visor first sees it,
 
 ## The stand-in
 
-`FakeListings` holds a few dozen made-up cars around one ZIP code and answers `search` and `priceStats` by filtering them. Tests and the demo can add a car, change a price and remove a car, with a clock they control. It reports a cost of 2,000 micros a search and 3,000 a statistics call so the spending cap can be tested. It is refused in production.
+`FakeListings` holds a few dozen made-up cars around one ZIP code and answers `search` and `priceStats` by filtering them. Tests and the demo can add a car, change a price, mark a car sold (a recheck by VIN then returns it with the status `sold`) and remove a car altogether, with a clock they control. It honours `offset`. It reports a cost of 2,000 micros a search and 3,000 a statistics call so the spending cap can be tested. It is refused in production.
 
 ## Settings
 
@@ -136,7 +140,7 @@ Not shown by the probe: how long after a dealer posts a car Visor first sees it,
 
 ## Tests this contract needs
 
-A provider answer with extra fields stores none of them. A malformed row is dropped and the rest kept. A photo address with credentials, a port, `http` or 600 characters is dropped. A second buyer cannot read the first's rows. The card for a row with no median has no comparison line. The budget cap refuses the next call and records one refusal. The Visor adapter builds the documented query for each field of `ListingQuery` and reads cost from the headers, tested with its own `fetch`. Expired rows are deleted and live ones kept.
+A provider answer with extra fields stores none of them. A malformed row is dropped and the rest kept. A photo address with credentials, a port, `http`, 600 characters, an IP literal or a private name is dropped. A stock marker written with percent escapes is found, and a car with one picture listed four times sends none. A second buyer cannot read the first's rows. A run cannot store a car as shown, as a check's find, or ending past 46 days, and cannot change a gone car. A car shown again without a number keeps its number. The cars of a replaced search go 14 days after it was replaced. The card for a row with no median has no comparison line. The budget cap refuses the next call and records one refusal. The Visor adapter builds the documented query for each field of `ListingQuery` and reads cost from the headers, tested with its own `fetch`. Expired rows are deleted and live ones kept.
 
 ## Choices made here that Cameron should confirm
 

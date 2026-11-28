@@ -617,6 +617,87 @@ describe("the run role's rights on what listings, searches and plans need", () =
     );
   });
 
+  it("lets a run store a car only as a considered first result that ends within 46 days", async () => {
+    const scope = await newScope();
+    const searchId = await addSearch(scope);
+    const day = 86_400_000;
+    const car = (values: Partial<typeof listings.$inferInsert>) => ({
+      customerId: scope.customerId,
+      searchId,
+      provider: "stand-in",
+      providerRef: unique("ref"),
+      vin: unique("VIN"),
+      year: 2022,
+      make: "Honda",
+      model: "CR-V",
+      expiresAt: new Date(Date.now() + day),
+      ...values,
+    });
+    const tries: [Partial<typeof listings.$inferInsert>, string][] = [
+      [{ status: "shown" }, "a run stores a car as considered"],
+      [{ status: "passed" }, "a run stores a car as considered"],
+      [{ status: "gone" }, "a run stores a car as considered"],
+      [{ origin: "check" }, "a run stores a car only as a first result of the search it saved"],
+      [
+        { expiresAt: new Date(Date.now() + 47 * day) },
+        "a run stores a car that ends within 46 days",
+      ],
+    ];
+    for (const [planted, words] of tries) {
+      expect(
+        await refusal(scope.run((tx) => tx.insert(listings).values(car(planted)))),
+        JSON.stringify(planted),
+      ).toContain(words);
+    }
+    // A shown car's 45 days is inside the limit, and the defaults are a first result.
+    const [kept] = await scope.run((tx) =>
+      tx
+        .insert(listings)
+        .values(car({ expiresAt: new Date(Date.now() + 45 * day) }))
+        .returning(),
+    );
+    expect(kept).toMatchObject({ status: "considered", origin: "saved" });
+    // The check, as the owner role, stores what it found.
+    const [found] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(listings)
+        .values(car({ origin: "check", expiresAt: new Date(Date.now() + 90 * day) }))
+        .returning(),
+    );
+    expect(found?.origin).toBe("check");
+  });
+
+  it("lets a run change nothing about a car the buyer was told is gone", async () => {
+    const scope = await newScope();
+    const listingId = await addListing(scope, await addSearch(scope));
+    const mine = eq(listings.id, listingId);
+    await scope.run((tx) =>
+      tx
+        .update(listings)
+        .set({ status: "shown", shownAt: new Date(), shownSeq: 1, shownPrice: 25_480 })
+        .where(mine),
+    );
+    await scope.run((tx) => tx.update(listings).set({ status: "gone" }).where(mine));
+    for (const change of [
+      { status: "shown" as const },
+      { status: "considered" as const },
+      { shownSeq: 4 },
+      { shownPrice: 1 },
+      { shownAt: new Date() },
+    ]) {
+      expect(
+        await refusal(scope.run((tx) => tx.update(listings).set(change).where(mine))),
+        Object.keys(change)[0],
+      ).toContain("a car the buyer was told is gone stays as it is");
+    }
+    const [kept] = await scope.run((tx) => tx.select().from(listings).where(mine));
+    expect(kept).toMatchObject({ status: "gone", shownSeq: 1, shownPrice: 25_480 });
+    // The owner role is not held to it: the sweep and the check write such rows.
+    await systemRun(database.db, (tx) =>
+      tx.update(listings).set({ lastSeenAt: new Date() }).where(mine),
+    );
+  });
+
   it("gives a run no way at all to read or write the call log or the billing ids", async () => {
     const scope = await newScope();
     await systemRun(database.db, async (tx) => {
@@ -681,7 +762,28 @@ describe("the run role's rights on what listings, searches and plans need", () =
           ...values,
         }),
       );
-    expect(await refusal(car({ status: "sold" as "gone" }))).toContain("listings_status_check");
+    // A run stores only considered cars (drizzle/0005_listing_rules.sql), so the words a status
+    // may be are tried as the owner role, which the check runs as.
+    const owned = (values: Partial<typeof listings.$inferInsert>) =>
+      systemRun(database.db, (tx) =>
+        tx.insert(listings).values({
+          customerId: scope.customerId,
+          searchId,
+          provider: "stand-in",
+          providerRef: unique("ref"),
+          vin: unique("VIN"),
+          year: 2022,
+          make: "Honda",
+          model: "CR-V",
+          expiresAt: new Date(Date.now() + 86_400_000),
+          ...values,
+        }),
+      );
+    expect(await refusal(owned({ status: "sold" as "gone" }))).toContain("listings_status_check");
+    expect(await refusal(owned({ origin: "import" as "check" }))).toContain(
+      "listings_origin_check",
+    );
+    await owned({ origin: "check" });
     expect(await refusal(car({ photoUrl: "http://dealer.example/a.jpg" }))).toContain(
       "listings_photo_url_check",
     );

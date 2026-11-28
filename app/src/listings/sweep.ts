@@ -3,7 +3,7 @@
 // every stored car has an end. This works across customers, as the owner role, because finding
 // what has run out cannot start from one customer; and the run role may not delete a row.
 
-import { and, eq, isNotNull, lte, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import type { Clock } from "../core/clock.js";
 import type { Db } from "../db/client.js";
 import { listings, searches } from "../db/schema.js";
@@ -31,7 +31,8 @@ export class ListingSweep {
           ),
         );
       // Every car of a search that has been ended goes 14 days after it was ended, whatever
-      // its own end.
+      // its own end. A search a change replaced has ended too: the new search holds its own
+      // rows.
       await tx
         .update(listings)
         .set({
@@ -42,7 +43,7 @@ export class ListingSweep {
           and(
             eq(searches.id, listings.searchId),
             eq(searches.customerId, listings.customerId),
-            eq(searches.status, "ended"),
+            inArray(searches.status, ["ended", "replaced"]),
             isNotNull(searches.endedAt),
             sql`${listings.expiresAt} > ${searches.endedAt} + ${`${ENDED_SEARCH_LIFE_MS / 1000} seconds`}::interval`,
           ),

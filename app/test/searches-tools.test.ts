@@ -1,4 +1,4 @@
-// The tools for a buyer's saved searches (docs/searches.md, rules 1 to 4, 6 and 10, and "The
+// The tools for a buyer's saved searches (docs/searches.md, rules 1 to 4, 6 and 11, and "The
 // tools"), the read-back that makes a search count, the trigger that holds a run to it, the
 // buyer's clock from the ZIP code, the three whole-message commands past the allowance, and
 // what the model is shown of searches and cars.
@@ -263,7 +263,7 @@ describe("save_search", () => {
   });
 });
 
-describe("the plan's limit on searches (rule 10)", () => {
+describe("the plan's limit on searches (rule 11)", () => {
   it("refuses a free buyer's second search and lets a Plus buyer have it", async () => {
     const h = withSearch({
       "and a rav4": once("save_search", { ...CRV, makes: ["Toyota"], models: ["RAV4"] }),

@@ -5,9 +5,9 @@
 // scheduled check writes besides (a car's refreshed facts, when it was last seen, when it ends
 // and the figure against similar cars) needs the owner role, which the check runs as.
 
-import { and, desc, eq, gt, inArray, isNotNull, lt, max, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, lt, max, ne, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { type ListingStatus, listings } from "../db/schema.js";
+import { type ListingOrigin, type ListingStatus, listings } from "../db/schema.js";
 import type { CleanListing } from "./types.js";
 
 export type ListingRow = typeof listings.$inferSelect;
@@ -64,7 +64,9 @@ function facts(listing: CleanListing) {
 /**
  * Stores cars the desk returned for one search as `considered`, in the order given. A car
  * whose VIN this search already holds is left as it is and not returned: what a stored row
- * says is changed only by refreshListings. Either role; a run does this in the buyer's scope.
+ * says is changed only by refreshListings. `origin` says where they came from: "saved" for a
+ * search's first results, stored by the tool that saved it in the buyer's scope (the only
+ * origin a run may store), and "check" for what a scheduled check found, as the owner role.
  */
 export async function storeListings(
   tx: Tx,
@@ -72,6 +74,7 @@ export async function storeListings(
   searchId: string,
   found: readonly CleanListing[],
   now: Date,
+  origin: ListingOrigin = "saved",
 ): Promise<ListingRow[]> {
   if (found.length === 0) {
     return [];
@@ -85,6 +88,7 @@ export async function storeListings(
         vin: listing.vin,
         ...facts(listing),
         status: "considered" as const,
+        origin,
         firstSeenAt: now,
         lastSeenAt: now,
         expiresAt: listingExpiry(now, false),
@@ -214,7 +218,11 @@ export async function nextListNumber(tx: Tx, now: Date): Promise<number> {
 /**
  * Called in the step that records a text as sent: only now has the buyer seen these cars,
  * at these prices and with these numbers. A car shown again takes the newer price and number,
- * because that is what the buyer last read. Run role or owner.
+ * because that is what the buyer last read; one shown again with no number (an alert's card)
+ * keeps the number it had, so "the second one" still names it. A car the buyer has since been
+ * told is gone stays
+ * gone: another text, sent while this one was with the provider, said so last. Run role or
+ * owner.
  */
 export async function markListingsShown(
   tx: Tx,
@@ -224,8 +232,13 @@ export async function markListingsShown(
   for (const car of shown) {
     await tx
       .update(listings)
-      .set({ status: "shown", shownAt: now, shownSeq: car.seq, shownPrice: car.price })
-      .where(eq(listings.id, car.id));
+      .set({
+        status: "shown",
+        shownAt: now,
+        shownSeq: car.seq ?? sql`${listings.shownSeq}`,
+        shownPrice: car.price,
+      })
+      .where(and(eq(listings.id, car.id), ne(listings.status, "gone")));
   }
 }
 

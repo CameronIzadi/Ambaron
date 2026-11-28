@@ -1009,7 +1009,7 @@ describe("news a check reports until its alert settles it", () => {
     const { h, phone, scope, answer } = await setup();
     const id = await runningSearch(h, scope);
     const sent = await shownCar(h, scope, id);
-    fakeListings(h).remove(sent.vin);
+    fakeListings(h).sell(sent.vin);
     answer.now = () => ({ toolCalls: [] });
     expect(await checkNow(h, id)).toMatchObject({ found: 1 });
     expect((await rowOf(h, sent.id))?.status).toBe("shown");
@@ -1025,7 +1025,7 @@ describe("news a check reports until its alert settles it", () => {
 
     // One the alert left out is settled as gone too.
     const passed = await shownCar(h, scope, id);
-    fakeListings(h).remove(passed.vin);
+    fakeListings(h).sell(passed.vin);
     answer.now = nothing();
     h.clock.advanceMinutes(60);
     expect(await checkNow(h, id)).toMatchObject({ found: 1 });
@@ -1084,7 +1084,7 @@ describe("news a check reports until its alert settles it", () => {
     ]);
   });
 
-  it("offers the cars of earlier checks before fresh ones, and never a search's first results", async () => {
+  it("offers the cars of earlier checks with fresh ones, newest first, and never a search's first results", async () => {
     const { h, scope, answer } = await setup();
     const id = await runningSearch(h, scope);
     // The search's first results, stored by the tool that saved it at the moment it was made.
@@ -1111,8 +1111,8 @@ describe("news a check reports until its alert settles it", () => {
     await checkNow(h, id);
     const freshRow = (await carsOf(h, id)).find((row) => row.vin === fresh.vin);
     expect((await alertsHandled(h)).at(-1)?.items).toEqual([
-      { listingId: earlierRow?.id, kind: "new" },
       { listingId: freshRow?.id, kind: "new" },
+      { listingId: earlierRow?.id, kind: "new" },
     ]);
     // The first result is neither offered nor passed: it is the buyer's to ask for.
     expect((await rowOf(h, firstRow?.id ?? ""))?.status).toBe("considered");

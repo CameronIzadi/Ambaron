@@ -28,6 +28,7 @@ export interface ListingQuery {
   vins: string[]; // exact VINs, at most 100; other filters are then ignored
   sort: "newest" | "price" | "distance";
   limit: number; // at most 100
+  offset?: number; // how many matches to skip, for the next page; none when absent
 }
 
 export interface ListingProvider {

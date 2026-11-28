@@ -354,6 +354,7 @@ async function saveSearch(
         searchId,
         found.listings.slice(0, FIRST_RESULTS),
         now,
+        "saved",
       );
       const shown = cars.slice(0, READ_BACK_CARS);
       const body = readBackText(fields, {

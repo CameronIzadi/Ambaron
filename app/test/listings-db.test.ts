@@ -13,6 +13,7 @@ import { cleanListing, ListingDesk } from "../src/listings/desk.js";
 import {
   CONSIDERED_LIFE_MS,
   loadListings,
+  markListingsGone,
   markListingsPassed,
   markListingsShown,
   nextListNumber,
@@ -202,6 +203,51 @@ describe("stored cars", () => {
     expect((await reread(a, two?.id ?? ""))?.status).toBe("passed");
   });
 
+  it("keeps a car's list number when a text shows it again with none", async () => {
+    // An alert's card has no number: "the second one" still means the car numbered 2.
+    const { a, searchA } = await twoBuyers();
+    const [row] = await a.run((tx) => storeListings(tx, a.customerId, searchA, [clean()], NOW));
+    await a.run((tx) => markListingsShown(tx, [{ id: row?.id ?? "", price: 25250, seq: 2 }], NOW));
+    await a.run((tx) =>
+      markListingsShown(tx, [{ id: row?.id ?? "", price: 24500, seq: null }], at(1)),
+    );
+    expect(await reread(a, row?.id ?? "")).toMatchObject({
+      status: "shown",
+      shownAt: at(1),
+      shownSeq: 2,
+      shownPrice: 24500,
+    });
+  });
+
+  it("leaves a car told as gone as it is when a text that also showed it is recorded as sent", async () => {
+    // A text can name a car that another text, sent while this one was with the provider,
+    // told the buyer is gone. Recording this one as sent must not fail on it, nor bring the
+    // car back as shown (drizzle/0005_listing_rules.sql).
+    const { a, searchA } = await twoBuyers();
+    const [gone, other] = await a.run((tx) =>
+      storeListings(tx, a.customerId, searchA, [clean(), clean()], NOW),
+    );
+    await a.run((tx) => markListingsShown(tx, [{ id: gone?.id ?? "", price: 25250, seq: 1 }], NOW));
+    await a.run((tx) => markListingsGone(tx, [gone?.id ?? ""]));
+    await a.run((tx) =>
+      markListingsShown(
+        tx,
+        [
+          { id: gone?.id ?? "", price: 24000, seq: 5 },
+          { id: other?.id ?? "", price: 25000, seq: 6 },
+        ],
+        at(1),
+      ),
+    );
+    expect(await reread(a, gone?.id ?? "")).toMatchObject({
+      status: "gone",
+      shownSeq: 1,
+      shownPrice: 25250,
+      shownAt: NOW,
+    });
+    expect(await reread(a, other?.id ?? "")).toMatchObject({ status: "shown", shownSeq: 6 });
+  });
+
   it("carries list numbers on for two days, for this buyer only", async () => {
     const { a, b, searchA } = await twoBuyers();
     expect(await a.run((tx) => nextListNumber(tx, NOW))).toBe(1);
@@ -383,6 +429,24 @@ describe("the listings pass of housekeeping (rule 4)", () => {
     expect((await sweep(15)).deleted).toBeGreaterThanOrEqual(1);
     expect(await a.run((tx) => tx.select().from(listings))).toEqual([]);
     expect(await b.run((tx) => tx.select().from(listings))).toHaveLength(1);
+  });
+
+  it("deletes the cars of a search a change replaced 14 days ago, as of an ended one", async () => {
+    const { h, a, searchA } = await twoBuyers();
+    const [mine] = await a.run((tx) => storeListings(tx, a.customerId, searchA, [clean()], NOW));
+    await a.run((tx) => markListingsShown(tx, [{ id: mine?.id ?? "", price: 1, seq: 1 }], NOW));
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(searches)
+        .set({ status: "replaced", endedAt: at(1) })
+        .where(eq(searches.id, searchA)),
+    );
+    const sweep = (days: number) =>
+      new ListingSweep({ db: h.ambaron.db, clock: new ManualClock(at(days)) }).run();
+    await sweep(14.9);
+    expect(await a.run((tx) => tx.select().from(listings))).toHaveLength(1);
+    await sweep(15);
+    expect(await a.run((tx) => tx.select().from(listings))).toEqual([]);
   });
 
   it("runs as part of housekeeping", async () => {
