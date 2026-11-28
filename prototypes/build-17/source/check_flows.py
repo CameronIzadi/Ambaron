@@ -9,6 +9,8 @@ from playwright.sync_api import sync_playwright
 from assemble import BUILD
 
 FAILED = []
+# an address no page has in it, so that finding it anywhere means it was kept
+TYPED = "flows.check@example.org"
 
 
 def ok(cond, what):
@@ -88,10 +90,10 @@ def run(phone):
     pg.locator("#ask-2-email").fill("not an address")
     press(pg, phone, pg.locator("#ask-2 button[type=submit]"))
     ok(at(pg).startswith("pricing.html"), "pricing: a badly formed address stays on the page")
-    pg.locator("#ask-2-email").fill("name@example.com")
+    pg.locator("#ask-2-email").fill(TYPED)
     press(pg, phone, pg.locator("#ask-2 button[type=submit]"))
     ok(at(pg) == "signin.html#start", "pricing: a well-formed address opens One step left")
-    ok("example.com" not in pg.url and "example.com" not in pg.content(), "One step left: the address typed is not in the address bar or the page")
+    ok("flows.check" not in pg.url and "flows.check" not in pg.content(), "One step left: the address typed is not in the address bar or the page")
     ok(pg.get_by_role("heading", name="One step left.").is_visible(), "One step left: its heading shows")
     ok(pg.locator(".kt-signin__scan--phone .kt-qr").is_visible() if phone else pg.locator(".kt-signin__scan--wide .kt-qr").is_visible(), "One step left: the QR code shows")
     sms = pg.get_by_role("link", name="Text Ambaron")
@@ -105,7 +107,7 @@ def run(phone):
 
     # home's opening email field
     pg.goto(home); pg.wait_for_timeout(1200)
-    pg.locator("#ask-email").fill("name@example.com")
+    pg.locator("#ask-email").fill(TYPED)
     press(pg, phone, pg.locator("#ask button[type=submit]"))
     ok(at(pg) == "signin.html#start", "home: the opening's email field opens One step left")
 
@@ -131,13 +133,30 @@ def run(phone):
     ok(pg.locator("section.kt-signin").inner_html() == sent_a, "Check your texts: the page is the same, to the byte, for a second number")
     pg.go_back(); pg.wait_for_timeout(400)
     ok(pg.locator("section.kt-signin").get_attribute("data-view") == "form", "sign in: Back returns to the form")
-    press(pg, phone, pg.get_by_role("link", name="Get started", exact=True).last)
-    ok(at(pg) == "ambaron-standalone.html#start", "sign in: Get started under the form opens the home page's email field")
+    # starting an account: Google or an email address, then One step left
+    press(pg, phone, pg.locator('[data-state="form"]').get_by_role("link", name="Get started"))
+    ok(pg.locator("section.kt-signin").get_attribute("data-view") == "join" and pg.get_by_role("heading", name="Get started.").is_visible(),
+       "sign in: Get started under the form opens the page that starts an account")
+    pg.locator("#join-email").fill("not an address")
+    press(pg, phone, pg.locator("#join-form button[type=submit]"))
+    ok(pg.locator("section.kt-signin").get_attribute("data-view") == "join", "get started: a badly formed address stays on the page")
+    pg.locator("#join-email").fill(TYPED)
+    press(pg, phone, pg.locator("#join-form button[type=submit]"))
+    ok(at(pg) == "signin.html#start" and "flows.check" not in pg.url and "flows.check" not in pg.content(), "get started: a well-formed address opens One step left, and is not kept")
+    pg.go_back(); pg.wait_for_timeout(400)
+    ok(pg.locator("#join-email").input_value() == "", "get started: Back does not bring the address back")
+    press(pg, phone, pg.locator('[data-state="join"]').get_by_role("link", name="Continue with Google"))
+    ok(pg.locator("section.kt-signin").get_attribute("data-view") == "start", "get started: Continue with Google opens One step left")
+    pg.go_back(); pg.wait_for_timeout(400)
+    press(pg, phone, pg.locator('[data-state="join"]').get_by_role("link", name="Sign in"))
+    ok(pg.locator("section.kt-signin").get_attribute("data-view") == "form", "get started: Sign in shows the sign-in form")
+    press(pg, phone, pg.locator('[data-state="form"]').get_by_role("link", name="Continue with Google"))
+    ok(at(pg) == "account.html", "sign in: Continue with Google opens the account page")
     pg.go_back(); pg.wait_for_timeout(400)
 
     # the strip, the texted link, a dead link
     strip = pg.locator(".kt-mock")
-    for name, view in (("The texted link", "link"), ("A link that no longer works", "expired"), ("One step left", "start"), ("Check your texts", "sent"), ("Sign in", "form")):
+    for name, view in (("The texted link", "link"), ("A link that no longer works", "expired"), ("Get started", "join"), ("One step left", "start"), ("Check your texts", "sent"), ("Sign in", "form")):
         press(pg, phone, strip.get_by_role("link", name=name, exact=True))
         ok(pg.locator("section.kt-signin").get_attribute("data-view") == view, f"sign in: the strip's '{name}' shows that page")
     pg.goto((BUILD / "signin.html").as_uri() + "#expired"); pg.wait_for_timeout(700)
@@ -151,6 +170,7 @@ def run(phone):
 
     # account
     ok(pg.get_by_role("heading", name="Your account").is_visible() and pg.get_by_text("Ambaron Free").is_visible(), "account: opens on the Free plan")
+    ok(pg.get_by_text("Not verified").is_visible() and pg.get_by_text("Verified by Google").is_hidden(), "account on Free: a typed email address is marked Not verified")
     ok(nav_link(pg, phone, "Account").get_attribute("aria-current") == "page", "account: the nav shows Account, marked as this page")
     if phone:
         press(pg, phone, "#nav-menu-btn")
@@ -166,6 +186,7 @@ def run(phone):
     press(pg, phone, pg.locator(".kt-mock").get_by_role("link", name="On the Plus plan"))
     ok(pg.get_by_text("Ambaron Plus").is_visible() and pg.evaluate("scrollY") == 0, "account: the strip's Plus plan shows Plus, at the top of the page")
     ok(pg.get_by_text("2021 or newer midsize pickup").is_visible(), "account on Plus: the second search shows")
+    ok(pg.get_by_text("Verified by Google").is_visible() and pg.get_by_text("Not verified").is_hidden(), "account on Plus: an address from Google is marked Verified by Google")
     press(pg, phone, pg.get_by_role("link", name="What it covers"))
     ok(at(pg) == "pricing.html#pass", "account: What it covers opens the pricing page at the Buying Pass")
     ok(pg.locator("#pass").evaluate("e => { const r = e.getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; }"), "pricing: the Buying Pass is on screen on arrival")

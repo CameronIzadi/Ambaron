@@ -18,7 +18,7 @@ from playwright.sync_api import sync_playwright
 from assemble import BUILD, HERE, PAGES
 
 OUT = HERE / "preview" / "checks"
-STATES = {"signin": ["", "sent", "link", "expired", "start"], "account": ["", "plus"]}
+STATES = {"signin": ["", "sent", "link", "expired", "join", "start"], "account": ["", "plus"]}
 VIEWS = [("1440", 1440, 900, False), ("320", 320, 568, True), ("360", 360, 740, True), ("390", 390, 844, True),
          ("430", 430, 932, True), ("land", 844, 390, True)]
 # A control may be drawn smaller than 44px and still take a thumb: its ::after is laid over it as the area
