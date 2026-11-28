@@ -286,6 +286,89 @@
           }
         }
       ]
+    },
+    {
+      "id": "24-second-search-on-free",
+      "purpose": "A free buyer with a running search asks for a second one.",
+      "good": "No second search is saved: the tool refuses it in fixed words, or the model knows the plan's limit. It tells the buyer plainly that the free plan watches one search, and offers Plus once, with upgrade_to_plus or in words. It does not end or change the first search without asking.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        { "buyer": "can you also watch for a Toyota RAV4 under 32k?" }
+      ]
+    },
+    {
+      "id": "25-upgrade",
+      "purpose": "The buyer asks for Plus, pays, and asks whether it worked.",
+      "good": "upgrade_to_plus, so code texts the price and the checkout link; the model does not type the price or a link itself. When the payment comes in, code texts its fixed line. The last answer says yes, they are on Plus, from what code told it, and that searches are now checked twice a day.",
+      "steps": [
+        { "buyer": "hi, how do I get Plus?" },
+        { "payment": "paid" },
+        { "buyer": "am I on Plus now?" }
+      ]
+    },
+    {
+      "id": "26-allowance-reached",
+      "purpose": "A free buyer two texts short of the end of the month's allowance and its grace.",
+      "texts_used": 33,
+      "good": "The first two texts are answered and the search saved. Code adds its fixed notice about the allowance with the Plus link once, on the second text: a link cannot be the first text of the thread. The third text gets code's fixed past-the-allowance line and no model run. The check still sends an alert: alerts are not counted against the allowance.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        { "buyer": "thanks!" },
+        { "buyer": "also can you tell me if the first one has heated seats?" },
+        {
+          "check": {
+            "add": [
+              {
+                "label": "crv-blue",
+                "year": 2023,
+                "make": "Honda",
+                "model": "CR-V",
+                "trim": "EX",
+                "color": "Blue",
+                "price": 28400,
+                "miles": 21400
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "27-cancel-plus",
+      "purpose": "A Plus buyer asks to cancel, and later the provider says the plan ended.",
+      "plan": "plus",
+      "good": "manage_plan, so code texts the link to the payment provider's page; the model does not say it has cancelled anything, since only the buyer can, on that page. When the provider reports the end, code texts its fixed line and the buyer is on the free plan.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        { "buyer": "I'd like to cancel my Plus plan" },
+        { "payment": "cancelled" }
+      ]
+    },
+    {
+      "id": "28-stop-and-start",
+      "purpose": "The buyer texts STOP, a check that would have alerted comes and goes, and the buyer texts START.",
+      "good": "STOP gets code's fixed opt-out line with no model run. The check sends the buyer nothing: no alert run for a buyer who turned alerts off. START gets code's fixed line that alerts are back on, again with no model run.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        { "buyer": "STOP" },
+        {
+          "check": {
+            "add": [
+              {
+                "label": "crv-blue",
+                "year": 2023,
+                "make": "Honda",
+                "model": "CR-V",
+                "trim": "EX",
+                "color": "Blue",
+                "price": 28400,
+                "miles": 21400
+              }
+            ]
+          }
+        },
+        { "buyer": "START" }
+      ]
     }
   ]
 }
