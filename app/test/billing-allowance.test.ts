@@ -17,7 +17,9 @@ import type { FakePayments } from "../src/billing/payments.js";
 import type { PlanLinks } from "../src/billing/types.js";
 import {
   ALLOWANCE_NOTICE_FREE,
+  MANAGE_PLAN_TEXT,
   PAST_GRACE_FREE,
+  PAST_GRACE_NO_LINK,
   PAST_GRACE_PLUS,
   UPGRADE_TEXT,
 } from "../src/billing/wording.js";
@@ -244,7 +246,12 @@ describe("the allowance, its grace and past it", () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     // The searches slice registers "pause", "resume" and "end my search" (src/searches/commands.ts).
     expect(h.ambaron.commands.words()).toEqual([
+      "billing",
+      "cancel my plan",
+      "cancel my subscription",
+      "cancel plus",
       "end my search",
+      "manage plan",
       "pause",
       "plus",
       "resume",
@@ -372,7 +379,7 @@ describe("the allowance, its grace and past it", () => {
     ]);
     fake(h).failing = true;
     await texts(h, phone, ["text 6"]);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PLUS);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
   });
 
   it("sends no link and offers nothing that cannot be given when payments are off", async () => {
@@ -406,10 +413,109 @@ describe("the allowance, its grace and past it", () => {
     h = harness(database, { script: replyOnce("ok"), settings: SMALL, gates: [gate] });
     const phone = newPhone();
     await texts(h, phone, numbered(1, 6));
-    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok", "ok", "ok", PAST_GRACE_PLUS]);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok", "ok", "ok", PAST_GRACE_NO_LINK]);
     h.clock.advanceMinutes(DAY_MINUTES + 1);
     await texts(h, phone, ["plus"]);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
+  });
+});
+
+describe("the way to the page that cancels Plus", () => {
+  /** A Plus buyer with a provider customer on record, as a verified delivery leaves them. */
+  async function plusOnRecord(h: Harness, phone: string): Promise<void> {
+    const { customerId } = await h.scopeFor(phone);
+    const tail = randomUUID().replaceAll("-", "").slice(0, 16);
+    await h.ambaron.router.ingest({
+      type: "billing.changed",
+      source: "billing",
+      externalId: `evt_${tail}`,
+      customerId,
+      plan: "plus",
+      provider: "stand-in",
+      providerCustomerId: `cus_${tail}`,
+      providerSubscriptionId: `sub_${tail}`,
+      status: "active",
+    });
+  }
+
+  function withPortal(h: Harness): string {
+    const url = fake(h).portals.at(-1)?.url;
+    if (!url) {
+      throw new Error("no portal page was made");
+    }
+    return MANAGE_PLAN_TEXT.replace(LINK, url);
+  }
+
+  it("is texted to a Plus buyer at any point in the month, inside the allowance and past the grace, with no model run", async () => {
+    const h = harness(database, {
+      script: replyOnce("ok"),
+      settings: { TEXTS_PER_MONTH_PLUS: "2", TEXTS_GRACE_PLUS: "1" },
+    });
+    const phone = newPhone();
+    await texts(h, phone, ["hello"]);
+    await plusOnRecord(h, phone);
+    const asked = h.model.requests.length;
+    const sent = h.messaging.bodies(phone).length;
+
+    await texts(h, phone, [" Cancel my subscription"]);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual([withPortal(h)]);
+    expect(h.model.requests).toHaveLength(asked);
+    // Past the grace: the line names the words, and the words still work.
+    await texts(h, phone, ["text 3", "text 4", "text 5"]);
     expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PLUS);
+    expect(PAST_GRACE_PLUS).toContain('To change or cancel Plus, text "manage plan".');
+    for (const words of ["MANAGE PLAN", "cancel plus", "cancel my plan", "billing"]) {
+      await texts(h, phone, [words]);
+      expect(h.messaging.bodies(phone).at(-1), words).toBe(withPortal(h));
+    }
+    expect(fake(h).portals).toHaveLength(5);
+  });
+
+  it("is any other text for a free buyer, and for a Plus buyer with no provider customer on record", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const free = newPhone();
+    await texts(h, free, ["hello", "billing"]);
+    expect(h.messaging.bodies(free)).toEqual(["ok", "ok"]);
+    const unrecorded = newPhone();
+    await texts(h, unrecorded, ["hello"]);
+    await setPlus(h, unrecorded);
+    await texts(h, unrecorded, ["manage plan"]);
+    expect(h.messaging.bodies(unrecorded)).toEqual(["ok", "ok"]);
+    expect(fake(h).portals).toEqual([]);
+    // A bare "cancel" is still the opt-out word, not the way to the page.
+    await texts(h, unrecorded, ["cancel"]);
+    expect(h.messaging.bodies(unrecorded).at(-1)).not.toBe("ok");
+    expect(fake(h).portals).toEqual([]);
+  });
+
+  it("is sent once when the gate is asked again for the same event", async () => {
+    let h: Harness | undefined;
+    const twice: MessageGate = {
+      name: "allowance, asked twice",
+      async check(input) {
+        if (!h) {
+          throw new Error("no app yet");
+        }
+        const gate = allowanceGate({
+          outbox: h.ambaron.outbox,
+          clock: h.clock,
+          config: h.ambaron.config,
+          plans: h.ambaron.billing,
+          commands: h.ambaron.commands,
+        });
+        await gate.check(input);
+        return gate.check(input);
+      },
+    };
+    h = harness(database, { script: replyOnce("ok"), gates: [twice] });
+    const phone = newPhone();
+    await texts(h, phone, ["hello"]);
+    await plusOnRecord(h, phone);
+    await texts(h, phone, ["manage plan"]);
+    expect(fake(h).portals).toHaveLength(1);
+    expect(
+      h.messaging.bodies(phone).filter((body) => body === withPortal(h as Harness)),
+    ).toHaveLength(1);
   });
 });
 
