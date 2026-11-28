@@ -12,7 +12,7 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { PAYMENT_PAGE_HOSTS } from "../secrets/redact.js";
+import { PAYMENT_PAGE_HOSTS, redactInbound } from "../secrets/redact.js";
 import { type PaymentsAdapter, PaymentsError, type PresentState } from "./payments.js";
 import type { BillingClaim } from "./types.js";
 
@@ -89,12 +89,13 @@ export class StripePayments implements PaymentsAdapter {
     if (!read.success) {
       throw new PaymentsError("Stripe's checkout answer could not be read", { status: 200 });
     }
-    if (!isPaymentPage(read.data.url)) {
+    const url = paymentPage(read.data.url);
+    if (!url) {
       throw new PaymentsError("Stripe's checkout answer named a page not on its own hosts", {
         status: 200,
       });
     }
-    return { url: read.data.url, sessionId: read.data.id };
+    return { url, sessionId: read.data.id };
   }
 
   async createPortal(input: { providerCustomerId: string }): Promise<{ url: string }> {
@@ -110,12 +111,13 @@ export class StripePayments implements PaymentsAdapter {
     if (!read.success) {
       throw new PaymentsError("Stripe's portal answer could not be read", { status: 200 });
     }
-    if (!isPaymentPage(read.data.url)) {
+    const url = paymentPage(read.data.url);
+    if (!url) {
       throw new PaymentsError("Stripe's portal answer named a page not on its own hosts", {
         status: 200,
       });
     }
-    return { url: read.data.url };
+    return { url };
   }
 
   /**
@@ -202,27 +204,41 @@ export class StripePayments implements PaymentsAdapter {
   }
 }
 
+/** What inbound redaction puts in the place of a payment link (src/secrets/redact.ts). */
+const PAYMENT_LINK_REMOVED = "[link removed]";
+
 /**
- * Whether an address Stripe answered is one of its own payment pages: https, on one of the
- * hosts that inbound redaction removes (src/secrets/redact.ts), and on no other port. A link
+ * The address Stripe answered, written as the parser writes it, when it is one of Stripe's
+ * own payment pages: https, on one of the hosts that inbound redaction removes
+ * (src/secrets/redact.ts), on no other port and with no user name; otherwise undefined. A link
  * on any other host would go out, and come back pasted, with nothing to take it out again.
+ *
+ * The parsed form is what is sent, not Stripe's own spelling: "https://billing.stripe.com:443/"
+ * passes the parser's checks, and redaction, which looks for the path straight after the host,
+ * would not remove it as written. And the parsed form is refused unless redaction, given it
+ * alone, removes every character of it, so a page that ends in a full stop or holds a bracket
+ * is never sent half removable.
  */
-function isPaymentPage(value: string): boolean {
+function paymentPage(value: string): string | undefined {
   if (value.length > 2048 || /\s/.test(value)) {
-    return false;
+    return undefined;
   }
+  let url: URL;
   try {
-    const url = new URL(value);
-    return (
-      url.protocol === "https:" &&
-      url.port === "" &&
-      url.username === "" &&
-      url.password === "" &&
-      PAYMENT_PAGE_HOSTS.includes(url.hostname.toLowerCase())
-    );
+    url = new URL(value);
   } catch {
-    return false;
+    return undefined;
   }
+  const onOwnHost =
+    url.protocol === "https:" &&
+    url.port === "" &&
+    url.username === "" &&
+    url.password === "" &&
+    PAYMENT_PAGE_HOSTS.includes(url.hostname);
+  if (!onOwnHost || redactInbound(url.href) !== PAYMENT_LINK_REMOVED) {
+    return undefined;
+  }
+  return url.href;
 }
 
 export interface StripeSignatureInput {

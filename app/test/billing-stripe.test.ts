@@ -470,6 +470,78 @@ describe("the Stripe adapter", () => {
     );
   });
 
+  it("sends a page as the parser writes it, and every page it takes is removed whole when pasted back", async () => {
+    const taken = async (url: string, kind: "checkout" | "portal") => {
+      const stripe = adapter(answering(200, { id: "cs_test_abc", url }, []));
+      const made =
+        kind === "checkout"
+          ? stripe.createCheckout({ customerRef: CUSTOMER, idempotencyKey: "k" })
+          : stripe.createPortal({ providerCustomerId: "cus_1" });
+      return made.then(
+        (page) => page.url,
+        () => undefined,
+      );
+    };
+    // The default port, written out, passes the parser's checks; the address sent is the
+    // parsed one, with the path straight after the host, as redaction looks for it.
+    expect(await taken("https://billing.stripe.com:443/p/session/test_abc", "portal")).toBe(
+      "https://billing.stripe.com/p/session/test_abc",
+    );
+    expect(await taken("https://CHECKOUT.stripe.com/c/pay/cs_test_abc", "checkout")).toBe(
+      "https://checkout.stripe.com/c/pay/cs_test_abc",
+    );
+    // Spellings of every part that redaction might stop short on, and random paths.
+    const tails = [
+      "c/pay/cs_test_abc",
+      "c/pay/cs_test_abc.",
+      "c/pay/cs_test_abc)",
+      "c/pay/(cs_test_abc)",
+      "c/pay/cs_test_abc#fid=a.b",
+      "c/pay/cs_test_abc?x=1&y=[2]",
+      "c/pay/a'b",
+      'c/pay/a"b',
+      "c/pay/a<b>",
+      "c/pay/%41%2e",
+      "c/pay/x!",
+      "c/pay/x,",
+      "",
+      "./c",
+      "c/pay/é",
+    ];
+    const symbols = "abcXYZ019_-./?#&=%()[]'\",.;:!~@";
+    let seed = 7;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    for (let at = 0; at < 200; at += 1) {
+      const length = 1 + Math.floor(random() * 20);
+      let tail = "";
+      for (let i = 0; i < length; i += 1) {
+        tail += symbols[Math.floor(random() * symbols.length)];
+      }
+      tails.push(tail);
+    }
+    let accepted = 0;
+    for (const host of PAYMENT_PAGE_HOSTS) {
+      for (const port of ["", ":443"]) {
+        for (const tail of tails) {
+          for (const kind of ["checkout", "portal"] as const) {
+            const page = await taken(`https://${host}${port}/${tail}`, kind);
+            if (page === undefined) {
+              continue;
+            }
+            accepted += 1;
+            expect(redactInbound(page), page).toBe("[link removed]");
+            expect(redactInbound(`here: ${page} ok`), page).toBe("here: [link removed] ok");
+            expect(redactInbound(`${page}.`), page).toBe("[link removed].");
+          }
+        }
+      }
+    }
+    expect(accepted).toBeGreaterThan(100);
+  });
+
   it("says at its top that it has never met the live service", () => {
     const top = readFileSync(new URL("../src/billing/stripe.ts", import.meta.url), "utf8").slice(
       0,
