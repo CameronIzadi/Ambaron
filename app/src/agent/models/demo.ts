@@ -1,3 +1,4 @@
+import { FIRST_MESSAGE_NOTE } from "../context.js";
 import {
   lastSaid,
   type ModelClient,
@@ -18,10 +19,10 @@ function reply(text: string): ModelResponse {
   return { toolCalls: [toolCall("reply_to_customer", { text, finished: true })] };
 }
 
-/** The first words of the note for a buyer's first message (src/agent/context.ts). */
-const FIRST_MESSAGE_MARK = "This is the buyer's first message to you.";
-
-/** The welcome for a buyer's first text. Its words are this stand-in's, as a real model's would be. */
+/**
+ * The welcome for a buyer's first text when code's own welcome did not go out (the note then
+ * asks the model to say who it is). Its words are this stand-in's, as a real model's would be.
+ */
 export const DEMO_WELCOME =
   "Welcome to Ambaron, the AI advocate for car buyers. Tell me the car you want and your ZIP code, and I will watch the listings for you.";
 
@@ -209,8 +210,9 @@ export class DemoModel implements ModelClient {
     }
 
     if (offered.has("reply_to_customer")) {
+      // Only when the note asks it to say who it is: after code's welcome it must not again.
       return reply(
-        stateNoteOf(request).includes(FIRST_MESSAGE_MARK) ? DEMO_WELCOME : DEMO_FALLBACK,
+        stateNoteOf(request).includes(FIRST_MESSAGE_NOTE) ? DEMO_WELCOME : DEMO_FALLBACK,
       );
     }
     return { toolCalls: [] };

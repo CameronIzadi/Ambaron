@@ -3,6 +3,8 @@
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { type DemoPart, type DemoRun, runDemo } from "../scripts/demo-journey.js";
+import { WELCOME_TEXT } from "../src/account/welcome.js";
+import { CONTACT_CARD_LINE } from "../src/actions/outbox.js";
 import {
   DEMO_ALERT_WORDS,
   DEMO_NO_NEWS,
@@ -38,10 +40,17 @@ describe("the demo's journey", () => {
     }
   });
 
-  it("1: signs up by email and answers the first text with the welcome", () => {
-    const [buyer, welcome] = part(1)?.texts ?? [];
-    expect(buyer?.lines).toEqual(["Hi Ambaron! My sign-up code is [code from the page]"]);
-    expect(welcome).toEqual({ who: "ambaron", lines: [DEMO_WELCOME] });
+  it("1: signs up by email, and code answers the sign-up text alone with the welcome and the card", () => {
+    expect(part(1)?.texts).toEqual([
+      { who: "buyer", lines: ["Hi Ambaron! My sign-up code is [code from the page]"] },
+      { who: "ambaron", lines: [WELCOME_TEXT] },
+      { who: "ambaron", lines: [CONTACT_CARD_LINE] },
+    ]);
+    expect(part(1)?.notes.at(-1)).toBe(
+      "code answered the sign-up text alone, with no model run: its fixed welcome, then the line's contact card (shared) and its line",
+    );
+    // The stand-in's own welcome is for a thread code's welcome did not reach, and none is here.
+    expect(printed.join("\n")).not.toContain(DEMO_WELCOME);
   });
 
   it("2: reads the saved search back in fixed words, after its first cards with photos", () => {
