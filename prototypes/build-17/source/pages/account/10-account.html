@@ -1,0 +1,368 @@
+<style>
+/* Account page. One column of grouped cards, after Granola's settings (a small group label above one white
+   card whose rows are split by hairlines: the name on the left, the value or control on the right) and, for
+   the plan, Lovable's "Plans & credit usage" card (the plan's name with a small outline button beside it, an
+   inner tinted panel with the usage bar and its rows, and a second bordered box under it).
+   Two states on data-view: free (the default) and plus. [data-for] marks the pieces that differ. */
+.kt-account { padding-block: clamp(56px, 5vw, 72px) clamp(80px, 8vw, 112px) }
+.kt-account:not([data-view="plus"]) [data-for="plus"] { display: none }
+.kt-account[data-view="plus"] [data-for="free"] { display: none }
+
+.kt-account__col { max-width: 720px; margin-inline: auto }
+.kt-account__head { display: grid; gap: 12px; margin-bottom: 48px }
+.kt-account__who { font-size: 16.5px; color: var(--ink-2) }
+.kt-account__mono { font-family: var(--mono); font-size: .94em; letter-spacing: 0 }
+
+.kt-account__group + .kt-account__group { margin-top: 40px }
+.kt-account__label { margin: 0 0 12px 4px; font: 500 14px/1.3 var(--sans); letter-spacing: -.004em; color: var(--ink-3) }
+.kt-account__card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 1px 2px rgba(20, 20, 18, .03);
+}
+
+/* A row: the name and its sentence on the left, the value or the control on the right */
+.kt-account__row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 24px;
+  min-height: 56px; padding: 16px 20px;
+}
+.kt-account__row + .kt-account__row, .kt-account__card > * + * { border-top: 1px solid var(--line) }
+.kt-account__text { min-width: 0 }
+.kt-account__name { font-size: 16px; font-weight: 500; line-height: 1.35; color: var(--ink) }
+.kt-account__desc { margin-top: 4px; max-width: 60ch; font-size: 14.5px; line-height: 1.45; color: var(--ink-2); text-wrap: pretty }
+/* an inline link in a sentence: padding on an inline box widens the tap area without moving the lines */
+.kt-account__desc .kt-link { padding-block: 14px }
+.kt-account__value { min-width: 0; font-size: 15.5px; color: var(--ink); text-align: right }
+.kt-account__value--mono { font-family: var(--mono); font-size: 15px; letter-spacing: 0 }
+.kt-account__right { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; min-width: 0 }
+.kt-account__email { overflow-wrap: anywhere }
+
+/* Plan */
+.kt-account__plan { padding: 24px }
+.kt-account__planhead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px }
+.kt-account__planname { font: 500 20px/1.25 var(--sans); letter-spacing: -.016em }
+.kt-account__pill {
+  position: relative; display: inline-flex; align-items: center; height: 34px; padding: 0 14px;
+  border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line-2); background: var(--card);
+  font-size: 14px; font-weight: 500; color: var(--ink); text-decoration: none; white-space: nowrap;
+  transition: background-color .2s ease-in-out;
+}
+/* the pill is drawn small, as Lovable's Manage is; its hit area is 44px tall */
+.kt-account__pill::after { content: ""; position: absolute; inset: -5px -2px }
+.kt-account__pill:hover { background: var(--bg-2) }
+.kt-account__plansub { margin-top: 8px; font-size: 15.5px; line-height: 1.45; color: var(--ink-2) }
+
+.kt-account__panel { margin-top: 20px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px }
+.kt-account__panel > * + * { border-top: 1px solid var(--line) }
+.kt-account__usage { padding: 16px 20px 20px }
+.kt-account__usehead, .kt-account__prow { display: flex; align-items: center; justify-content: space-between; gap: 16px }
+.kt-account__usehead { font-weight: 500 }
+.kt-account__prow { min-height: 52px; padding: 12px 20px }
+.kt-account__fig { font-variant-numeric: tabular-nums; color: var(--ink-3); white-space: nowrap }
+.kt-account__fig b { font-weight: 600; color: var(--ink) }
+.kt-account__fig--plain { color: var(--ink); font-weight: 500 }
+.kt-account__bar { height: 8px; margin-top: 12px; border-radius: 999px; background: var(--bg-3); overflow: hidden }
+.kt-account__bar span { display: block; height: 100%; border-radius: 999px; background: var(--accent) }
+.kt-account__note { margin-top: 12px; font-size: 14.5px; line-height: 1.45; color: var(--ink-2) }
+.kt-account__pass { margin-top: 12px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 12px }
+
+/* Cars you asked Ambaron to find */
+.kt-account__search { padding: 20px }
+.kt-account__ask { font-size: 16.5px; font-weight: 500; line-height: 1.4; color: var(--ink); text-wrap: pretty }
+.kt-account__cars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px }
+.kt-account__car { min-width: 0 }
+.kt-account__car img {
+  display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover;
+  border-radius: 10px; background: var(--bg-2);
+}
+.kt-account__carname { margin-top: 8px; font-size: 14px; font-weight: 500; line-height: 1.3; color: var(--ink); overflow-wrap: break-word }
+.kt-account__price { margin-top: 4px; font: 400 13px/1.3 var(--mono); letter-spacing: 0; color: var(--ink-2) }
+.kt-account__empty {
+  margin-top: 16px; padding: 20px; border: 1px dashed var(--line-2); border-radius: 10px;
+  background: var(--bg); font-size: 14.5px; line-height: 1.45; color: var(--ink-2);
+}
+.kt-account__foot { padding: 16px 20px; font-size: 14.5px; line-height: 1.45; color: var(--ink-2) }
+
+/* Privacy: a switch, 52 x 32 drawn inside a button 44px tall */
+.kt-account__switch {
+  display: grid; place-items: center; width: 52px; height: 44px; padding: 0; border: 0;
+  background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.kt-account__switch:focus-visible { outline: none }
+.kt-account h1:focus { outline: none }
+.kt-account__track {
+  position: relative; display: block; width: 52px; height: 32px; border-radius: 999px;
+  /* off: a grey that stands 3:1 against the white card, so the switch can be seen when it is off */
+  background: #8E8A82; transition: background-color .2s ease;
+}
+.kt-account__switch:focus-visible .kt-account__track { outline: 2px solid var(--ink); outline-offset: 3px }
+.kt-account__thumb {
+  position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%;
+  background: #FFFFFF; box-shadow: 0 1px 3px rgba(20, 20, 18, .22);
+  transition: transform .22s var(--ease);
+}
+.kt-account__switch[aria-checked="true"] .kt-account__track { background: var(--accent) }
+.kt-account__switch[aria-checked="true"] .kt-account__thumb { transform: translateX(20px) }
+@media (forced-colors: active) {
+  .kt-account__track { border: 1px solid ButtonText }
+  .kt-account__thumb { background: ButtonText }
+  .kt-account__switch[aria-checked="true"] .kt-account__track { background: Highlight }
+}
+
+/* Delete: the row turns into the confirm step in place. A <details> holds the first button, so it works
+   with no script: open, the row's words and the red pill give way to the question, Cancel (the same button)
+   and the solid red link. */
+.kt-account__danger { color: #B3261E; background: var(--card); box-shadow: inset 0 0 0 1px rgba(179, 38, 30, .42) }
+.kt-account__acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px }
+.kt-account__acts summary { list-style: none }
+.kt-account__acts summary::-webkit-details-marker { display: none }
+.kt-account__yes { background: #B3261E; color: #FFFFFF }
+.kt-account__ask-step, .kt-account__yes, .kt-account__when-open { display: none }
+.kt-account__confirm-q { font-size: 16px; font-weight: 500; line-height: 1.4; color: var(--ink); outline: none }
+.kt-account__del:has(details[open]) .kt-account__text { display: none }
+.kt-account__del:has(details[open]) .kt-account__ask-step { display: block }
+.kt-account__del:has(details[open]) .kt-account__yes { display: inline-flex }
+.kt-account__del:has(details[open]) .kt-account__when-open { display: inline }
+.kt-account__del:has(details[open]) .kt-account__when-closed { display: none }
+.kt-account__del details[open] summary { color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2) }
+/* hover tints only where there is a pointer that hovers, so a tapped button does not stay tinted */
+@media (hover: hover) {
+  .kt-account__danger:hover { background: rgba(179, 38, 30, .06); color: #B3261E }
+  .kt-account__yes:hover { background: #9A2019; color: #FFFFFF }
+  .kt-account__del details[open] summary:hover { background: var(--bg-2) }
+}
+@media (hover: none) { .kt-account__del details[open] summary { background: var(--card) } }
+
+/* Phones: a row whose right side is longer than a short value stacks; the switch stays on the right */
+@media (max-width: 639px) {
+  .kt-account__head { margin-bottom: 40px }
+  .kt-account__plan { padding: 20px 16px }
+  .kt-account__row { padding: 16px }
+  .kt-account__usage { padding: 16px 16px 20px }
+  .kt-account__prow { padding: 12px 16px }
+  .kt-account__pass { padding: 16px }
+  .kt-account__search { padding: 20px 16px }
+  .kt-account__foot { padding: 16px }
+  .kt-account__cars { gap: 12px }
+  .kt-account__row--stack { grid-template-columns: minmax(0, 1fr) }
+  .kt-account__row--stack .kt-account__right, .kt-account__row--stack .kt-account__acts { justify-content: flex-start }
+  .kt-account__row--stack .kt-account__value { text-align: left }
+  .kt-account__row--stack > .tagc { justify-self: start }
+  /* the switch stays beside the name; the long sentence takes the card's full width under both */
+  .kt-account__row--switch { grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; row-gap: 0 }
+  .kt-account__row--switch .kt-account__text { display: contents }
+  .kt-account__row--switch .kt-account__name { grid-area: 1 / 1; align-self: center }
+  .kt-account__row--switch .kt-account__switch { grid-area: 1 / 2; margin-block: -6px }
+  .kt-account__row--switch .kt-account__desc { grid-area: 2 / 1 / 3 / 3; margin-top: 8px }
+}
+@media (max-width: 379px) {
+  .kt-account__plan { padding: 20px 12px }
+  .kt-account__usage { padding: 16px 12px 20px }
+  .kt-account__prow { padding: 12px }
+  .kt-account__pass { padding: 16px 12px }
+  .kt-account__panel { font-size: 15.5px }
+  .kt-account__cars { gap: 8px }
+  .kt-account__carname { font-size: 13px }
+  .kt-account__price { font-size: 12.5px }
+}
+</style>
+
+<section class="kt-account" id="top" data-view="free" aria-labelledby="account-title">
+  <div class="wrap">
+    <div class="kt-account__col">
+      <header class="kt-account__head">
+        <h1 class="h2" id="account-title" tabindex="-1">Your account</h1>
+        <p class="kt-account__who">Signed in as <span class="kt-account__mono">***-***-0142</span></p>
+      </header>
+
+      <section class="kt-account__group rv" aria-labelledby="account-plan">
+        <h2 class="kt-account__label" id="account-plan">Plan</h2>
+        <div class="kt-account__card">
+          <div class="kt-account__plan">
+            <div class="kt-account__planhead">
+              <h3 class="kt-account__planname"><span data-for="free">Ambaron Free</span><span data-for="plus">Ambaron Plus</span></h3>
+              <a class="kt-account__pill" data-for="free" href="@@href:pricing@@">See Plus</a>
+              <a class="kt-account__pill" data-for="plus" href="#plus">Manage plan</a>
+            </div>
+            <p class="kt-account__plansub"><span data-for="free">One saved search, checked once a day</span><span data-for="plus">$20 a month. Up to five saved searches, checked twice a day</span></p>
+
+            <div class="kt-account__panel">
+              <div class="kt-account__usage">
+                <div class="kt-account__usehead">
+                  <span>Texts this month</span>
+                  <span class="kt-account__fig" data-for="free"><b>12</b> of 30</span>
+                  <span class="kt-account__fig" data-for="plus"><b>41</b> of 150</span>
+                </div>
+                <div class="kt-account__bar" data-for="free" role="img" aria-label="12 of 30 texts used this month"><span style="width: 40%"></span></div>
+                <div class="kt-account__bar" data-for="plus" role="img" aria-label="41 of 150 texts used this month"><span style="width: 27.3%"></span></div>
+                <p class="kt-account__note">Alerts are not counted, and they keep coming after the limit.</p>
+              </div>
+              <div class="kt-account__prow">
+                <span>Saved searches</span>
+                <span class="kt-account__fig" data-for="free"><b>1</b> of 1</span>
+                <span class="kt-account__fig" data-for="plus"><b>2</b> of 5</span>
+              </div>
+              <div class="kt-account__prow">
+                <span>Listing checks</span>
+                <span class="kt-account__fig kt-account__fig--plain" data-for="free">Once a day</span>
+                <span class="kt-account__fig kt-account__fig--plain" data-for="plus">Twice a day</span>
+              </div>
+            </div>
+
+            <div class="kt-account__pass kt-account__row kt-account__row--stack">
+              <div class="kt-account__text">
+                <p class="kt-account__name">Buying Pass</p>
+                <p class="kt-account__desc">$199 once, when you ask Ambaron to contact dealers. <a class="kt-link" href="@@href:pricing#pass@@">What it covers</a></p>
+              </div>
+              <span class="tagc">Not started</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="kt-account__group rv" aria-labelledby="account-cars">
+        <h2 class="kt-account__label" id="account-cars">Cars you asked Ambaron to find</h2>
+        <div class="kt-account__card">
+          <div class="kt-account__search">
+            <p class="kt-account__ask">2022 or newer compact SUV, under $28,000 out the door, not white</p>
+            <p class="kt-account__desc">Within 50 miles of 33133. Checked today at 7:00 AM.</p>
+            <ul class="kt-account__cars" aria-label="Cars shown so far">
+              <li class="kt-account__car">
+                <img src="@@p-02a@@" width="240" height="180" alt="A grey Honda CR-V in a dealer's lot" loading="lazy">
+                <p class="kt-account__carname">2022 Honda CR-V EX</p>
+                <p class="kt-account__price">$25,480</p>
+              </li>
+              <li class="kt-account__car">
+                <img src="@@p-02b@@" width="240" height="180" alt="A dark blue Toyota RAV4 in a dealer's lot" loading="lazy">
+                <p class="kt-account__carname">2022 Toyota RAV4 XLE</p>
+                <p class="kt-account__price">$24,990</p>
+              </li>
+              <li class="kt-account__car">
+                <img src="@@p-02c@@" width="240" height="180" alt="A red Mazda CX-5 in a dealer's lot" loading="lazy">
+                <p class="kt-account__carname">2023 Mazda CX-5 Select</p>
+                <p class="kt-account__price">$25,150</p>
+              </li>
+            </ul>
+          </div>
+          <div class="kt-account__search" data-for="plus">
+            <p class="kt-account__ask">2021 or newer midsize pickup, under $38,000 out the door</p>
+            <p class="kt-account__desc">Within 100 miles of 33133. Checked today at 1:00 PM.</p>
+            <p class="kt-account__empty">No matches yet. Ambaron texts you when one fits.</p>
+          </div>
+          <p class="kt-account__foot">To change or stop a search, text Ambaron.</p>
+        </div>
+      </section>
+
+      <section class="kt-account__group rv" aria-labelledby="account-privacy">
+        <h2 class="kt-account__label" id="account-privacy">Privacy</h2>
+        <div class="kt-account__card">
+          <div class="kt-account__row kt-account__row--switch">
+            <div class="kt-account__text">
+              <p class="kt-account__name" id="improve-name">Use my conversations to improve Ambaron</p>
+              <p class="kt-account__desc" id="improve-desc">Your messages are kept either way, because they are your conversation and what Ambaron remembers. Turning this off stops the record of how Ambaron worked on them from being written, and keeps your conversations out of anything read to improve Ambaron.</p>
+            </div>
+            <button class="kt-account__switch" type="button" role="switch" aria-checked="true" id="improve-switch" aria-labelledby="improve-name" aria-describedby="improve-desc"><span class="kt-account__track" aria-hidden="true"><span class="kt-account__thumb"></span></span></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="kt-account__group" aria-labelledby="account-account">
+        <h2 class="kt-account__label" id="account-account">Account</h2>
+        <div class="kt-account__card">
+          <div class="kt-account__row">
+            <p class="kt-account__name">Phone</p>
+            <span class="kt-account__value kt-account__value--mono">***-***-0142</span>
+          </div>
+          <div class="kt-account__row kt-account__row--stack">
+            <p class="kt-account__name">Email</p>
+            <span class="kt-account__right"><span class="kt-account__value kt-account__email">name@example.com</span><span class="tagc">Not verified</span></span>
+          </div>
+          <div class="kt-account__row">
+            <span><a class="btn btn--line btn--sm" href="@@href:signin@@">Sign out</a></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="kt-account__group" aria-labelledby="account-delete">
+        <h2 class="kt-account__label" id="account-delete">Delete</h2>
+        <div class="kt-account__card">
+          <div class="kt-account__row kt-account__row--stack kt-account__del">
+            <div class="kt-account__text">
+              <p class="kt-account__name">Delete my data</p>
+              <p class="kt-account__desc">Deletes your account, your searches and your conversations with Ambaron. This cannot be undone.</p>
+            </div>
+            <p class="kt-account__ask-step kt-account__confirm-q" id="delete-question" tabindex="-1">Delete everything? This cannot be undone.</p>
+            <div class="kt-account__acts">
+              <details>
+                <summary class="btn btn--sm kt-account__danger"><span class="kt-account__when-closed">Delete my data</span><span class="kt-account__when-open">Cancel</span></summary>
+              </details>
+              <a class="btn btn--sm kt-account__yes" href="@@href:home@@">Yes, delete my data</a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</section>
+
+<div class="kt-mock">
+  <div class="wrap kt-mock__in">
+    <span>Pages in this mock:</span>
+    <a href="#top" data-account-view="free" aria-current="page">On the Free plan</a>
+    <a href="#plus" data-account-view="plus">On the Plus plan</a>
+  </div>
+</div>
+
+<script>
+(function () {
+  var root = document.querySelector('.kt-account');
+  if (!root) return;
+  root.classList.add('js');
+  var links = document.querySelectorAll('[data-account-view]');
+
+  // The state is the hash: #plus shows the Plus plan; anything else (none, #top, unknown) shows Free.
+  // The strip that changes it is at the foot of the page and what changes is at the top, so a change
+  // after the page has loaded goes to the top and puts focus on the heading.
+  var loaded = false;
+  function show() {
+    var view = location.hash === '#plus' ? 'plus' : 'free';
+    var changed = root.getAttribute('data-view') !== view;
+    root.setAttribute('data-view', view);
+    links.forEach(function (a) {
+      if (a.getAttribute('data-account-view') === view) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+    if (loaded && changed) {
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+      var h = root.querySelector('#account-title');
+      if (h) h.focus({ preventScroll: true });
+    }
+    loaded = true;
+  }
+  show();
+  window.addEventListener('hashchange', show);
+
+  // The switch: a button, so Space and Enter already click it.
+  var sw = root.querySelector('#improve-switch');
+  if (sw) sw.addEventListener('click', function () {
+    sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') === 'true' ? 'false' : 'true');
+  });
+
+  // Delete: the details opens the confirm step in place (CSS does the swap). On open, focus moves to the
+  // question so it is read out; Cancel is the same summary, so closing leaves focus on the first button.
+  var del = root.querySelector('.kt-account__del');
+  var details = del && del.querySelector('details');
+  var question = del && del.querySelector('#delete-question');
+  var summary = details && details.querySelector('summary');
+  if (details && question && summary) {
+    details.addEventListener('toggle', function () {
+      if (details.open) question.focus();
+    });
+    del.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && details.open) {
+        details.open = false;
+        summary.focus();
+      }
+    });
+  }
+})();
+</script>
