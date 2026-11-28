@@ -8,7 +8,7 @@
 // A gate is asked again when its event is retried, so every text it records is keyed from the
 // event's id: a second try finds the first record and only sends it.
 
-import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
 import type { ActionRow } from "../actions/outbox.js";
 import type { GateAnswer, GateDeps, GateInput, MessageGate } from "../agent/gates.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
@@ -266,8 +266,17 @@ async function recordFixed(
 }
 
 /**
- * Whether one of these fixed texts was written down for the buyer since a moment. The stored
- * body keeps its placeholder, so a fixed text is always stored in the same words.
+ * The states of a text that surely never reached the buyer: the provider refused it, or it
+ * was given up on before it was sent. One of these does not use up the "once" of a fixed
+ * text, so the next message gets it. A text whose outcome is unknown still counts: it may
+ * have arrived, and is never sent again.
+ */
+const NEVER_ARRIVED = ["failed", "cancelled"] as const;
+
+/**
+ * Whether one of these fixed texts was written down for the buyer since a moment, and may
+ * have reached them. The stored body keeps its placeholder, so a fixed text is always stored
+ * in the same words.
  */
 async function recordedSince(tx: Tx, bodies: readonly string[], since: Date): Promise<boolean> {
   const [row] = await tx
@@ -278,6 +287,7 @@ async function recordedSince(tx: Tx, bodies: readonly string[], since: Date): Pr
         eq(actions.kind, "message.send"),
         inArray(sql<string>`${actions.payload}->>'body'`, [...bodies]),
         gte(actions.createdAt, since),
+        notInArray(actions.status, [...NEVER_ARRIVED]),
       ),
     )
     .limit(1);

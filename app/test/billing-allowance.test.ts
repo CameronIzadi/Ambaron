@@ -159,6 +159,32 @@ describe("the allowance, its grace and past it", () => {
     expect(states.every((row) => row.status === "done")).toBe(true);
   });
 
+  it("does not count a past-the-grace line that surely never arrived, and does count one that may have", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const refused = newPhone();
+    await texts(h, refused, numbered(1, 5));
+    const sent = h.messaging.bodies(refused).length;
+    h.messaging.mode = "refuse";
+    await texts(h, refused, ["text 6"]);
+    h.messaging.mode = "ok";
+    expect(h.messaging.bodies(refused)).toHaveLength(sent);
+    // Inside the 24 hours, and the line is sent: the one before it never reached the buyer.
+    await texts(h, refused, ["text 7"]);
+    expect(h.messaging.bodies(refused).slice(sent)).toEqual([withLink(h, PAST_GRACE_FREE)]);
+    await texts(h, refused, ["text 8"]);
+    expect(h.messaging.bodies(refused)).toHaveLength(sent + 1);
+
+    const unknown = newPhone();
+    await texts(h, unknown, numbered(1, 5));
+    const before = h.messaging.bodies(unknown).length;
+    h.messaging.mode = "unknown";
+    await texts(h, unknown, ["text 6"]);
+    h.messaging.mode = "ok";
+    await texts(h, unknown, ["text 7"]);
+    // It may have arrived, so nothing more inside the 24 hours.
+    expect(h.messaging.bodies(unknown)).toHaveLength(before);
+  });
+
   it("keeps every link out of the stored messages, the trace and the model's context", async () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const phone = newPhone();
