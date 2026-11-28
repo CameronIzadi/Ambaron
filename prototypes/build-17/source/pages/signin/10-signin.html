@@ -1,0 +1,468 @@
+<style>
+/* Sign-in: five states of one page, one shown at a time by data-view (form, sent, link, expired, start).
+   Layout A (form, sent, start) is Claude's sign-in page: the form in a white panel on the left, a rounded
+   picture card on the right; the card holds our own product on its own colour ground, as Lovable's does.
+   Layout B (link, expired) is Harvey's: one centred column, one button. */
+.kt-signin {
+  --stage: clamp(520px, calc(100svh - 110px), 780px);
+  padding-block: 8px 40px;
+}
+.kt-signin [data-state] { display: none }
+.kt-signin[data-view="form"] [data-state="form"],
+.kt-signin[data-view="sent"] [data-state="sent"],
+.kt-signin[data-view="start"] [data-state="start"],
+.kt-signin[data-view="link"] [data-state="link"],
+.kt-signin[data-view="expired"] [data-state="expired"] { display: grid }
+.kt-signin[data-view="link"] .kt-signin__a,
+.kt-signin[data-view="expired"] .kt-signin__a { display: none }
+.kt-signin__b { display: none }
+.kt-signin[data-view="link"] .kt-signin__b,
+.kt-signin[data-view="expired"] .kt-signin__b { display: block }
+.kt-signin h1:focus { outline: none }
+
+/* ---------- Layout A ---------- */
+.kt-signin__a { display: grid; grid-template-columns: minmax(0, 1fr) }
+.kt-signin__main { display: grid; justify-items: center; align-items: start; min-width: 0; padding-top: 24px }
+.kt-signin__side { display: none }
+.kt-signin__state {
+  grid-template-columns: minmax(0, 1fr); align-content: start;
+  width: min(520px, 100%); min-width: 0; text-align: left;
+}
+.kt-signin__h1 { font: 400 clamp(40px, 3.8vw, 56px)/1.04 var(--serif); letter-spacing: -.02em; color: var(--ink); text-wrap: balance }
+.kt-signin__lead { margin-top: 16px; font-size: clamp(17px, 1.25vw, 18.5px); line-height: 1.48; color: var(--ink-2); text-wrap: pretty }
+.kt-signin__small { font-size: 14.5px; line-height: 1.5; color: var(--ink-3); text-wrap: pretty }
+/* padding on an inline link widens what a thumb can hit to 44px without changing the line */
+.kt-signin__small .kt-link { padding-block: 14px; color: var(--ink); font-weight: 500 }
+
+/* Claude's panel: white, a 1px edge, a soft shadow, about 24px round */
+.kt-signin__panel {
+  background: var(--card); border: 1px solid var(--line); border-radius: 24px;
+  box-shadow: 0 1px 2px rgba(20, 20, 18, .04), 0 16px 40px -24px rgba(20, 20, 18, .2);
+}
+.kt-signin__form { display: grid; gap: 16px; margin-top: 32px; padding: 28px }
+.kt-signin__form + .kt-signin__small { margin-top: 20px }
+.kt-signin__lead + .kt-signin__small { margin-top: 24px }
+
+/* One step left */
+.kt-signin__ways { display: flex; flex-direction: column; margin-top: 32px; min-width: 0 }
+.kt-signin__ways > * { min-width: 0 }
+.kt-signin__scan { container-type: inline-size }
+.kt-signin__qrbox {
+  display: grid; justify-items: start; gap: 4px; padding: 8px 8px 20px;
+}
+.kt-signin__qrbox p { padding-inline: 20px; font-size: 14.5px; line-height: 1.5; color: var(--ink-2); text-wrap: pretty }
+@container (min-width: 420px) {
+  .kt-signin__qrbox { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0; padding: 8px }
+  .kt-signin__qrbox p { padding: 0 20px 0 8px }
+}
+.kt-signin .kt-qr { display: block; width: 232px; height: 232px; flex: none; background: #FFFFFF }
+/* The QR block is in the page twice: before the button for a wide screen and after the written-out text
+   for a phone. One is shown, so what is read out follows the order that is seen. */
+.kt-signin__scan--phone { display: none }
+.kt-signin__phonenote { margin-bottom: 12px; font-size: 14.5px; line-height: 1.5; color: var(--ink-2) }
+.kt-signin__already { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin-top: 24px }
+.kt-signin__already p { font-size: 15.5px; font-weight: 500; color: var(--ink) }
+.kt-signin__manual { margin-top: 24px }
+.kt-signin__manual > p { font-size: 14.5px; line-height: 1.5; color: var(--ink-2) }
+.kt-signin__dl { display: grid; margin-top: 8px; padding: 4px 16px; border-radius: 16px; background: var(--bg-2) }
+.kt-signin__dl > div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px; padding-block: 8px }
+.kt-signin__dl > div + div { border-top: 1px solid var(--line) }
+.kt-signin__dl dt { font-size: 14px; line-height: 1.5; color: var(--ink-3) }
+.kt-signin__dl dd { font: 400 14px/1.5 var(--mono); color: var(--ink); overflow-wrap: anywhere; -webkit-user-select: all; user-select: all }
+.kt-signin__ways > .kt-signin__small { margin-top: 20px }
+
+@media (max-width: 959px) {
+  /* a phone already has its messages app: the button first, then the written-out text, then the code */
+  .kt-signin__already { margin-top: 0 }
+  .kt-signin__already p { display: none }
+  .kt-signin .kt-signin__sms { display: flex; width: 100%; background: var(--ink); color: #FFFFFF; box-shadow: none }
+  .kt-signin .kt-signin__sms:hover { background: #3A3834; color: #FFFFFF }
+  .kt-signin__scan--wide { display: none }
+  .kt-signin__scan--phone { display: block; margin-top: 32px }
+  .kt-signin__qrbox { justify-self: start; width: fit-content; max-width: 100%; padding: 8px }
+}
+@media (max-width: 299px) { .kt-signin .kt-qr { width: 200px; height: 200px } }
+@media (min-width: 960px) and (min-height: 640px) {
+  .kt-signin__side { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 78px) }
+}
+
+@media (min-width: 960px) {
+  .kt-signin__a { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px }
+  /* The column starts a fixed distance down, about where centring would put the form. It is not centred:
+     a centred column moves when the web fonts arrive and its lines wrap differently (measured: the heading
+     of "Check your texts" jumped 13px). The form and "Check your texts" start at the same height, so the
+     heading stays put when the form is sent. */
+  .kt-signin__main { align-items: start; min-height: var(--stage); padding-top: 0 }
+  .kt-signin__state { width: min(420px, 100%); padding-top: max(40px, calc((var(--stage) - 412px) / 2)) }
+  .kt-signin__state[data-state="start"] { width: min(460px, 100%); padding-block: 32px }
+  /* The card keeps its own height whatever the column beside it does, and stays in view under the nav
+     while a longer column ("One step left" on a short window) scrolls past it. */
+  .kt-signin__side {
+    align-self: start;
+    display: grid; place-items: center; min-width: 0; height: var(--stage); padding: 32px 24px;
+    --s-shadow: rgba(132, 68, 24, .28);
+    --sun-x: 50%; --sun-y: 58%; --sun-w: 120%; --sun-h: 76%;
+  }
+}
+
+/* ---------- The iPhone: the hero's, copied under this page's prefix ---------- */
+.kt-signin .ip {
+  --blue: #006FE6; --gray: #E9E9EB; --sys: #6C6C70; --glass: #F1F1F3;
+  position: relative; width: min(340px, 100%); padding: 10px; border-radius: 56px;
+  background: rgba(255, 255, 255, .7);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .9), 0 0 0 1px rgba(20, 20, 18, .06), 0 44px 80px -34px var(--s-shadow);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: -.012em;
+}
+.kt-signin .ip[data-phone="start"] { display: none }
+.kt-signin[data-view="start"] .ip[data-phone="msg"] { display: none }
+.kt-signin[data-view="start"] .ip[data-phone="start"] { display: block }
+.kt-signin .ip__screen {
+  position: relative; display: flex; flex-direction: column; height: 716px;
+  border-radius: 46px; background: #FFFFFF; color: #000000; overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, .05);
+}
+.kt-signin .ip__status {
+  display: flex; align-items: center; justify-content: space-between; flex: none;
+  height: 46px; padding: 12px 26px 0 32px; font-size: 15px; font-weight: 600;
+}
+.kt-signin .ip__status span { display: inline-flex; align-items: center; gap: 5px }
+.kt-signin .ip__head {
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; flex: none;
+  padding: 6px 14px 2px;
+}
+.kt-signin .ip__btn {
+  width: 36px; height: 36px; margin-top: 5px; border-radius: 50%;
+  background: var(--glass); color: #1C1C1E; display: grid; place-items: center;
+}
+.kt-signin .ip__head > :last-child { justify-self: end }
+.kt-signin .ip__who { display: grid; justify-items: center; gap: 4px }
+.kt-signin .ip__avatar {
+  width: 46px; height: 46px; border-radius: 50%; background: #1E5B3C; color: #FFFFFF;
+  display: grid; place-items: center; font: 500 23px/1 var(--serif);
+}
+.kt-signin .ip__name {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px 3px 10px; border-radius: 999px;
+  background: var(--glass); font-size: 12.5px; font-weight: 600; line-height: 1.3; color: #000000;
+}
+.kt-signin .ip__name svg { color: #8E8E93 }
+.kt-signin .ip__thread {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-start;
+  padding: 4px 14px 8px; overflow: hidden; font-size: 14px; line-height: 1.3;
+}
+.kt-signin .im {
+  position: relative; flex: none; max-width: 80%; padding: 6.5px 12px; border-radius: 18px;
+  overflow-wrap: anywhere; margin-top: 6px; isolation: isolate;
+}
+.kt-signin .im--me { align-self: flex-end; background: var(--blue); color: #FFFFFF; text-wrap: balance }
+.kt-signin .im--ag { align-self: flex-start; background: var(--gray); color: #000000 }
+.kt-signin .im--ag.im--tail::before { content: ""; position: absolute; z-index: -1; bottom: 0; width: 18px; height: 16px }
+.kt-signin .im--ag.im--tail::after { content: ""; position: absolute; z-index: -1; bottom: 0; width: 10px; height: 16px; background: #FFFFFF }
+.kt-signin .im--ag.im--tail::before { left: -5px; background: var(--gray); border-bottom-right-radius: 15px 13px }
+.kt-signin .im--ag.im--tail::after { left: -10px; border-bottom-right-radius: 9px }
+.kt-signin .im--time { align-self: center; max-width: none; margin-top: 10px; padding: 0 0 2px; font-size: 11px; color: var(--sys); text-align: center }
+.kt-signin .im--time b { font-weight: 600 }
+/* parts of one text from the same sender sit close together; only the last has a tail */
+.kt-signin .im--next { margin-top: 2px }
+/* the match arrives as a photo with its details set over the lower edge */
+.kt-signin .im--card {
+  display: flex; flex-direction: column; justify-content: flex-end; gap: 1px;
+  width: 80%; aspect-ratio: 4 / 3; padding: 11px 13px 10px; border-radius: 18px;
+  background: #2A2A2C; color: #FFFFFF; overflow: hidden;
+}
+.kt-signin .im--card::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(rgba(0, 0, 0, 0) 36%, rgba(0, 0, 0, .6) 60%, rgba(0, 0, 0, .84) 100%) }
+.kt-signin img.im__photo { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: 50% 35% }
+.kt-signin .im--card strong { font-size: 14px; font-weight: 600; line-height: 1.25 }
+.kt-signin .im--card span { font-size: 11.5px; line-height: 1.3 }
+.kt-signin .im--card em { font-style: normal; font-size: 11.5px; font-weight: 600; line-height: 1.3 }
+/* the sign-in link, drawn as Messages draws a link: a picture band over a title row, no address */
+.kt-signin .im--link { display: flex; flex-direction: column; width: 80%; padding: 0; overflow: hidden }
+.kt-signin .im__band { display: grid; place-items: center; height: 68px; background: #F6F6F8 }
+.kt-signin .im__mark {
+  width: 32px; height: 32px; border-radius: 50%; background: #1E5B3C; color: #FFFFFF;
+  display: grid; place-items: center; font: 500 17px/1 var(--serif);
+}
+.kt-signin .im__title { padding: 9px 12px 10px; font-weight: 600 }
+.kt-signin .ip__bar { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 14px 4px }
+.kt-signin .ip__plus {
+  width: 36px; height: 36px; flex: none; border-radius: 50%; background: #FFFFFF; color: #1C1C1E;
+  box-shadow: 0 0 0 1px #E3E3E7, 0 1px 3px rgba(0, 0, 0, .06); display: grid; place-items: center;
+}
+.kt-signin .ip__field {
+  flex: 1; display: flex; align-items: center; justify-content: space-between;
+  height: 36px; padding: 0 12px 0 14px; border-radius: 18px;
+  box-shadow: 0 0 0 1px #E3E3E7, 0 1px 3px rgba(0, 0, 0, .05);
+  font-size: 15px; color: #A0A0A6;
+}
+.kt-signin .ip__field svg { color: #8E8E93 }
+.kt-signin .ip__home { flex: none; width: 124px; height: 5px; margin: 9px auto 8px; border-radius: 3px; background: #1C1C1E }
+/* One step left: a new thread with the first text typed and not yet sent */
+.kt-signin .ip__bar--typed { align-items: flex-end }
+.kt-signin .ip__plus--low { margin-bottom: 0 }
+.kt-signin .ip__field--typed {
+  align-items: flex-end; gap: 8px; height: auto; min-height: 36px; padding: 7px 4px 4px 14px;
+  line-height: 1.3; color: #000000;
+}
+.kt-signin .ip__field--typed > span:first-child { flex: 1; min-width: 0; padding-bottom: 3px }
+.kt-signin .ip__send { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--blue); display: grid; place-items: center }
+.kt-signin .ip__new { margin-top: 12px; line-height: 1.4 }
+/* keep the whole phone inside the card, and the card inside the first screen, on shorter windows */
+@media (min-width: 960px) { .kt-signin__side .ip { zoom: .94 } }
+@media (min-width: 960px) and (max-height: 889px) { .kt-signin__side .ip { zoom: .89 } }
+@media (min-width: 960px) and (max-height: 849px) { .kt-signin__side .ip { zoom: .84 } }
+@media (min-width: 960px) and (max-height: 809px) { .kt-signin__side .ip { zoom: .79 } }
+@media (min-width: 960px) and (max-height: 769px) { .kt-signin__side .ip { zoom: .73 } }
+@media (min-width: 960px) and (max-height: 729px) { .kt-signin__side .ip { zoom: .68 } }
+@media (min-width: 960px) and (max-height: 689px) { .kt-signin__side .ip { zoom: .62 } }
+@media (min-width: 960px) and (max-height: 649px) { .kt-signin__side .ip { zoom: .6 } }
+
+/* ---------- Layout B: the page a texted link opens ---------- */
+.kt-signin__b { max-width: 1240px; margin-inline: auto; padding-left: max(var(--gut), env(safe-area-inset-left, 0px)); padding-right: max(var(--gut), env(safe-area-inset-right, 0px)) }
+.kt-signin__bcard {
+  /* the panel hangs from the top at a fixed distance, so it grows downward and does not move when the
+     web fonts arrive (centred, it jumped 12px on a phone) */
+  display: grid; place-items: start center; min-height: clamp(440px, calc(100svh - 112px), 560px);
+  padding: clamp(48px, 11.5svh, 104px) 16px 48px;
+  --sun-x: 50%; --sun-y: 104%; --sun-w: 96%; --sun-h: 86%;
+}
+.kt-signin__box {
+  justify-items: center; width: min(440px, 100%); padding: 32px 28px; text-align: center;
+}
+.kt-signin__box .ip__avatar {
+  width: 46px; height: 46px; border-radius: 50%; background: #1E5B3C; color: #FFFFFF;
+  display: grid; place-items: center; font: 500 23px/1 var(--serif);
+}
+.kt-signin__boxh1 { margin-top: 20px; font: 400 clamp(32px, 2.6vw, 38px)/1.08 var(--serif); letter-spacing: -.018em; color: var(--ink); text-wrap: balance }
+.kt-signin__box .kt-signin__lead { margin-top: 12px; font-size: 17px }
+.kt-signin__box .btn { margin-top: 28px }
+.kt-signin__box .kt-signin__small { margin-top: 16px }
+@media (max-width: 640px) {
+  .kt-signin__b { padding-inline: max(6px, env(safe-area-inset-left, 0px)) max(6px, env(safe-area-inset-right, 0px)) }
+  .kt-signin__bcard { padding: clamp(32px, 9svh, 80px) 16px 32px }
+  .kt-signin__box { width: 100%; padding: 28px 20px }
+}
+</style>
+
+<section class="kt-signin" id="top" data-view="form">
+  <div class="wrap kt-signin__a">
+    <div class="kt-signin__main">
+
+      <div class="kt-signin__state" data-state="form">
+        <h1 class="kt-signin__h1" tabindex="-1">Welcome back.</h1>
+        <p class="kt-signin__lead">Enter the number you text Ambaron from. Ambaron texts you a link that signs you in.</p>
+        <form class="kt-signin__panel kt-signin__form" id="signin-form" method="dialog">
+          <div class="kt-field">
+            <label for="signin-phone">Phone number</label>
+            <input type="tel" id="signin-phone" name="phone" autocomplete="tel" inputmode="tel" maxlength="40" required placeholder="(305) 555-0142">
+          </div>
+          <button class="btn btn--lg btn--block" type="submit">Text me a link</button>
+        </form>
+        <p class="kt-signin__small">No password to remember. New to Ambaron? <a class="kt-link" href="@@href:start@@">Get started</a></p>
+      </div>
+
+      <div class="kt-signin__state" data-state="sent">
+        <h1 class="kt-signin__h1" tabindex="-1">Check your texts.</h1>
+        <p class="kt-signin__lead">If that number has texted Ambaron, a sign-in link is on its way. The link works once and lasts 10 minutes.</p>
+        <p class="kt-signin__small">Nothing arrived? Check the number and try again. Only a few links can be sent in an hour. <a class="kt-link" href="#top" data-signin-again>Try again</a></p>
+      </div>
+
+      <div class="kt-signin__state" data-state="start">
+        <h1 class="kt-signin__h1" tabindex="-1">One step left.</h1>
+        <p class="kt-signin__lead">Send Ambaron your first text. The code in it connects the number you text from to the sign-up you just made.</p>
+        <div class="kt-signin__ways">
+          <div class="kt-signin__scan kt-signin__scan--wide">
+            <div class="kt-signin__panel kt-signin__qrbox">
+              <svg class="kt-qr" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41" width="232" height="232" role="img" aria-label="QR code that opens your messages with the first text to Ambaron ready to send" shape-rendering="crispEdges"><rect width="41" height="41" fill="#FFFFFF"/><path d="M4,4h7v1h-7zM12,4h1v1h-1zM15,4h1v1h-1zM22,4h2v1h-2zM25,4h4v1h-4zM30,4h7v1h-7zM4,5h1v1h-1zM10,5h1v1h-1zM12,5h2v1h-2zM15,5h2v1h-2zM18,5h1v1h-1zM21,5h1v1h-1zM26,5h3v1h-3zM30,5h1v1h-1zM36,5h1v1h-1zM4,6h1v1h-1zM6,6h3v1h-3zM10,6h1v1h-1zM15,6h5v1h-5zM22,6h2v1h-2zM26,6h1v1h-1zM28,6h1v1h-1zM30,6h1v1h-1zM32,6h3v1h-3zM36,6h1v1h-1zM4,7h1v1h-1zM6,7h3v1h-3zM10,7h1v1h-1zM12,7h1v1h-1zM15,7h1v1h-1zM23,7h2v1h-2zM26,7h1v1h-1zM28,7h1v1h-1zM30,7h1v1h-1zM32,7h3v1h-3zM36,7h1v1h-1zM4,8h1v1h-1zM6,8h3v1h-3zM10,8h1v1h-1zM13,8h1v1h-1zM20,8h2v1h-2zM28,8h1v1h-1zM30,8h1v1h-1zM32,8h3v1h-3zM36,8h1v1h-1zM4,9h1v1h-1zM10,9h1v1h-1zM13,9h5v1h-5zM19,9h2v1h-2zM23,9h2v1h-2zM28,9h1v1h-1zM30,9h1v1h-1zM36,9h1v1h-1zM4,10h7v1h-7zM12,10h1v1h-1zM14,10h1v1h-1zM16,10h1v1h-1zM18,10h1v1h-1zM20,10h1v1h-1zM22,10h1v1h-1zM24,10h1v1h-1zM26,10h1v1h-1zM28,10h1v1h-1zM30,10h7v1h-7zM12,11h1v1h-1zM15,11h2v1h-2zM19,11h3v1h-3zM23,11h1v1h-1zM26,11h1v1h-1zM28,11h1v1h-1zM4,12h1v1h-1zM6,12h2v1h-2zM9,12h3v1h-3zM19,12h2v1h-2zM22,12h2v1h-2zM25,12h4v1h-4zM30,12h1v1h-1zM33,12h1v1h-1zM35,12h2v1h-2zM4,13h1v1h-1zM8,13h2v1h-2zM13,13h1v1h-1zM17,13h1v1h-1zM20,13h12v1h-12zM33,13h1v1h-1zM36,13h1v1h-1zM5,14h3v1h-3zM9,14h2v1h-2zM12,14h1v1h-1zM17,14h1v1h-1zM20,14h3v1h-3zM24,14h1v1h-1zM26,14h4v1h-4zM31,14h2v1h-2zM36,14h1v1h-1zM9,15h1v1h-1zM11,15h2v1h-2zM14,15h3v1h-3zM19,15h1v1h-1zM22,15h2v1h-2zM28,15h1v1h-1zM33,15h1v1h-1zM7,16h1v1h-1zM9,16h3v1h-3zM14,16h3v1h-3zM18,16h1v1h-1zM21,16h4v1h-4zM28,16h2v1h-2zM31,16h4v1h-4zM36,16h1v1h-1zM4,17h2v1h-2zM7,17h2v1h-2zM11,17h1v1h-1zM14,17h2v1h-2zM17,17h2v1h-2zM21,17h1v1h-1zM23,17h2v1h-2zM28,17h2v1h-2zM33,17h1v1h-1zM36,17h1v1h-1zM4,18h2v1h-2zM7,18h1v1h-1zM9,18h3v1h-3zM16,18h3v1h-3zM20,18h1v1h-1zM23,18h2v1h-2zM26,18h1v1h-1zM28,18h2v1h-2zM6,19h4v1h-4zM11,19h1v1h-1zM13,19h1v1h-1zM18,19h3v1h-3zM23,19h1v1h-1zM25,19h1v1h-1zM27,19h3v1h-3zM32,19h5v1h-5zM4,20h2v1h-2zM7,20h1v1h-1zM9,20h2v1h-2zM12,20h6v1h-6zM22,20h4v1h-4zM27,20h2v1h-2zM30,20h1v1h-1zM32,20h1v1h-1zM34,20h1v1h-1zM36,20h1v1h-1zM4,21h1v1h-1zM9,21h1v1h-1zM11,21h1v1h-1zM14,21h3v1h-3zM19,21h1v1h-1zM21,21h1v1h-1zM23,21h2v1h-2zM27,21h1v1h-1zM30,21h1v1h-1zM32,21h1v1h-1zM36,21h1v1h-1zM5,22h1v1h-1zM8,22h1v1h-1zM10,22h4v1h-4zM16,22h2v1h-2zM19,22h1v1h-1zM25,22h1v1h-1zM29,22h1v1h-1zM31,22h3v1h-3zM35,22h1v1h-1zM8,23h1v1h-1zM16,23h4v1h-4zM21,23h4v1h-4zM27,23h4v1h-4zM32,23h1v1h-1zM35,23h2v1h-2zM4,24h2v1h-2zM7,24h5v1h-5zM14,24h1v1h-1zM17,24h1v1h-1zM20,24h2v1h-2zM25,24h1v1h-1zM33,24h1v1h-1zM36,24h1v1h-1zM4,25h2v1h-2zM11,25h1v1h-1zM14,25h1v1h-1zM16,25h6v1h-6zM24,25h2v1h-2zM27,25h1v1h-1zM29,25h2v1h-2zM34,25h2v1h-2zM7,26h2v1h-2zM10,26h2v1h-2zM15,26h3v1h-3zM21,26h2v1h-2zM24,26h1v1h-1zM27,26h1v1h-1zM30,26h3v1h-3zM34,26h3v1h-3zM5,27h1v1h-1zM7,27h1v1h-1zM9,27h1v1h-1zM11,27h1v1h-1zM13,27h2v1h-2zM16,27h1v1h-1zM18,27h1v1h-1zM20,27h1v1h-1zM22,27h2v1h-2zM30,27h4v1h-4zM36,27h1v1h-1zM4,28h1v1h-1zM10,28h1v1h-1zM12,28h2v1h-2zM15,28h1v1h-1zM20,28h2v1h-2zM24,28h1v1h-1zM28,28h5v1h-5zM36,28h1v1h-1zM12,29h1v1h-1zM14,29h1v1h-1zM16,29h2v1h-2zM19,29h3v1h-3zM23,29h4v1h-4zM28,29h1v1h-1zM32,29h1v1h-1zM36,29h1v1h-1zM4,30h7v1h-7zM12,30h2v1h-2zM16,30h1v1h-1zM21,30h1v1h-1zM23,30h1v1h-1zM26,30h3v1h-3zM30,30h1v1h-1zM32,30h1v1h-1zM4,31h1v1h-1zM10,31h1v1h-1zM12,31h1v1h-1zM15,31h1v1h-1zM19,31h1v1h-1zM22,31h2v1h-2zM25,31h2v1h-2zM28,31h1v1h-1zM32,31h3v1h-3zM4,32h1v1h-1zM6,32h3v1h-3zM10,32h1v1h-1zM15,32h1v1h-1zM17,32h2v1h-2zM21,32h2v1h-2zM24,32h10v1h-10zM36,32h1v1h-1zM4,33h1v1h-1zM6,33h3v1h-3zM10,33h1v1h-1zM12,33h3v1h-3zM22,33h1v1h-1zM29,33h1v1h-1zM31,33h1v1h-1zM34,33h1v1h-1zM36,33h1v1h-1zM4,34h1v1h-1zM6,34h3v1h-3zM10,34h1v1h-1zM12,34h1v1h-1zM14,34h3v1h-3zM19,34h1v1h-1zM21,34h2v1h-2zM24,34h3v1h-3zM28,34h4v1h-4zM33,34h2v1h-2zM4,35h1v1h-1zM10,35h1v1h-1zM14,35h1v1h-1zM16,35h2v1h-2zM21,35h1v1h-1zM23,35h2v1h-2zM27,35h2v1h-2zM30,35h3v1h-3zM36,35h1v1h-1zM4,36h7v1h-7zM12,36h2v1h-2zM17,36h1v1h-1zM19,36h8v1h-8zM29,36h1v1h-1zM31,36h1v1h-1zM34,36h1v1h-1z" fill="#000000"/></svg>
+              <p>Scan this with your phone's camera. It opens your messages with the text to Ambaron ready to send.</p>
+            </div>
+          </div>
+          <div class="kt-signin__already">
+            <p>Already on your phone?</p>
+            <a class="btn btn--line btn--lg kt-signin__sms" href="sms:+13055550142&amp;body=Hi%20Ambaron!%20My%20sign-up%20code%20is%20K7QM-2XHD">Text Ambaron</a>
+          </div>
+          <div class="kt-signin__manual">
+            <p>If that does not open your messages, send this yourself:</p>
+            <dl class="kt-signin__dl">
+              <div><dt>To</dt><dd>(305) 555-0142</dd></div>
+              <div><dt>Message</dt><dd>Hi Ambaron! My sign-up code is K7QM-2XHD</dd></div>
+            </dl>
+          </div>
+          <div class="kt-signin__scan kt-signin__scan--phone">
+            <p class="kt-signin__phonenote">On a computer? Scan this with your phone's camera instead.</p>
+            <div class="kt-signin__panel kt-signin__qrbox">
+              <svg class="kt-qr" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41" width="232" height="232" role="img" aria-label="QR code that opens your messages with the first text to Ambaron ready to send" shape-rendering="crispEdges"><rect width="41" height="41" fill="#FFFFFF"/><path d="M4,4h7v1h-7zM12,4h1v1h-1zM15,4h1v1h-1zM22,4h2v1h-2zM25,4h4v1h-4zM30,4h7v1h-7zM4,5h1v1h-1zM10,5h1v1h-1zM12,5h2v1h-2zM15,5h2v1h-2zM18,5h1v1h-1zM21,5h1v1h-1zM26,5h3v1h-3zM30,5h1v1h-1zM36,5h1v1h-1zM4,6h1v1h-1zM6,6h3v1h-3zM10,6h1v1h-1zM15,6h5v1h-5zM22,6h2v1h-2zM26,6h1v1h-1zM28,6h1v1h-1zM30,6h1v1h-1zM32,6h3v1h-3zM36,6h1v1h-1zM4,7h1v1h-1zM6,7h3v1h-3zM10,7h1v1h-1zM12,7h1v1h-1zM15,7h1v1h-1zM23,7h2v1h-2zM26,7h1v1h-1zM28,7h1v1h-1zM30,7h1v1h-1zM32,7h3v1h-3zM36,7h1v1h-1zM4,8h1v1h-1zM6,8h3v1h-3zM10,8h1v1h-1zM13,8h1v1h-1zM20,8h2v1h-2zM28,8h1v1h-1zM30,8h1v1h-1zM32,8h3v1h-3zM36,8h1v1h-1zM4,9h1v1h-1zM10,9h1v1h-1zM13,9h5v1h-5zM19,9h2v1h-2zM23,9h2v1h-2zM28,9h1v1h-1zM30,9h1v1h-1zM36,9h1v1h-1zM4,10h7v1h-7zM12,10h1v1h-1zM14,10h1v1h-1zM16,10h1v1h-1zM18,10h1v1h-1zM20,10h1v1h-1zM22,10h1v1h-1zM24,10h1v1h-1zM26,10h1v1h-1zM28,10h1v1h-1zM30,10h7v1h-7zM12,11h1v1h-1zM15,11h2v1h-2zM19,11h3v1h-3zM23,11h1v1h-1zM26,11h1v1h-1zM28,11h1v1h-1zM4,12h1v1h-1zM6,12h2v1h-2zM9,12h3v1h-3zM19,12h2v1h-2zM22,12h2v1h-2zM25,12h4v1h-4zM30,12h1v1h-1zM33,12h1v1h-1zM35,12h2v1h-2zM4,13h1v1h-1zM8,13h2v1h-2zM13,13h1v1h-1zM17,13h1v1h-1zM20,13h12v1h-12zM33,13h1v1h-1zM36,13h1v1h-1zM5,14h3v1h-3zM9,14h2v1h-2zM12,14h1v1h-1zM17,14h1v1h-1zM20,14h3v1h-3zM24,14h1v1h-1zM26,14h4v1h-4zM31,14h2v1h-2zM36,14h1v1h-1zM9,15h1v1h-1zM11,15h2v1h-2zM14,15h3v1h-3zM19,15h1v1h-1zM22,15h2v1h-2zM28,15h1v1h-1zM33,15h1v1h-1zM7,16h1v1h-1zM9,16h3v1h-3zM14,16h3v1h-3zM18,16h1v1h-1zM21,16h4v1h-4zM28,16h2v1h-2zM31,16h4v1h-4zM36,16h1v1h-1zM4,17h2v1h-2zM7,17h2v1h-2zM11,17h1v1h-1zM14,17h2v1h-2zM17,17h2v1h-2zM21,17h1v1h-1zM23,17h2v1h-2zM28,17h2v1h-2zM33,17h1v1h-1zM36,17h1v1h-1zM4,18h2v1h-2zM7,18h1v1h-1zM9,18h3v1h-3zM16,18h3v1h-3zM20,18h1v1h-1zM23,18h2v1h-2zM26,18h1v1h-1zM28,18h2v1h-2zM6,19h4v1h-4zM11,19h1v1h-1zM13,19h1v1h-1zM18,19h3v1h-3zM23,19h1v1h-1zM25,19h1v1h-1zM27,19h3v1h-3zM32,19h5v1h-5zM4,20h2v1h-2zM7,20h1v1h-1zM9,20h2v1h-2zM12,20h6v1h-6zM22,20h4v1h-4zM27,20h2v1h-2zM30,20h1v1h-1zM32,20h1v1h-1zM34,20h1v1h-1zM36,20h1v1h-1zM4,21h1v1h-1zM9,21h1v1h-1zM11,21h1v1h-1zM14,21h3v1h-3zM19,21h1v1h-1zM21,21h1v1h-1zM23,21h2v1h-2zM27,21h1v1h-1zM30,21h1v1h-1zM32,21h1v1h-1zM36,21h1v1h-1zM5,22h1v1h-1zM8,22h1v1h-1zM10,22h4v1h-4zM16,22h2v1h-2zM19,22h1v1h-1zM25,22h1v1h-1zM29,22h1v1h-1zM31,22h3v1h-3zM35,22h1v1h-1zM8,23h1v1h-1zM16,23h4v1h-4zM21,23h4v1h-4zM27,23h4v1h-4zM32,23h1v1h-1zM35,23h2v1h-2zM4,24h2v1h-2zM7,24h5v1h-5zM14,24h1v1h-1zM17,24h1v1h-1zM20,24h2v1h-2zM25,24h1v1h-1zM33,24h1v1h-1zM36,24h1v1h-1zM4,25h2v1h-2zM11,25h1v1h-1zM14,25h1v1h-1zM16,25h6v1h-6zM24,25h2v1h-2zM27,25h1v1h-1zM29,25h2v1h-2zM34,25h2v1h-2zM7,26h2v1h-2zM10,26h2v1h-2zM15,26h3v1h-3zM21,26h2v1h-2zM24,26h1v1h-1zM27,26h1v1h-1zM30,26h3v1h-3zM34,26h3v1h-3zM5,27h1v1h-1zM7,27h1v1h-1zM9,27h1v1h-1zM11,27h1v1h-1zM13,27h2v1h-2zM16,27h1v1h-1zM18,27h1v1h-1zM20,27h1v1h-1zM22,27h2v1h-2zM30,27h4v1h-4zM36,27h1v1h-1zM4,28h1v1h-1zM10,28h1v1h-1zM12,28h2v1h-2zM15,28h1v1h-1zM20,28h2v1h-2zM24,28h1v1h-1zM28,28h5v1h-5zM36,28h1v1h-1zM12,29h1v1h-1zM14,29h1v1h-1zM16,29h2v1h-2zM19,29h3v1h-3zM23,29h4v1h-4zM28,29h1v1h-1zM32,29h1v1h-1zM36,29h1v1h-1zM4,30h7v1h-7zM12,30h2v1h-2zM16,30h1v1h-1zM21,30h1v1h-1zM23,30h1v1h-1zM26,30h3v1h-3zM30,30h1v1h-1zM32,30h1v1h-1zM4,31h1v1h-1zM10,31h1v1h-1zM12,31h1v1h-1zM15,31h1v1h-1zM19,31h1v1h-1zM22,31h2v1h-2zM25,31h2v1h-2zM28,31h1v1h-1zM32,31h3v1h-3zM4,32h1v1h-1zM6,32h3v1h-3zM10,32h1v1h-1zM15,32h1v1h-1zM17,32h2v1h-2zM21,32h2v1h-2zM24,32h10v1h-10zM36,32h1v1h-1zM4,33h1v1h-1zM6,33h3v1h-3zM10,33h1v1h-1zM12,33h3v1h-3zM22,33h1v1h-1zM29,33h1v1h-1zM31,33h1v1h-1zM34,33h1v1h-1zM36,33h1v1h-1zM4,34h1v1h-1zM6,34h3v1h-3zM10,34h1v1h-1zM12,34h1v1h-1zM14,34h3v1h-3zM19,34h1v1h-1zM21,34h2v1h-2zM24,34h3v1h-3zM28,34h4v1h-4zM33,34h2v1h-2zM4,35h1v1h-1zM10,35h1v1h-1zM14,35h1v1h-1zM16,35h2v1h-2zM21,35h1v1h-1zM23,35h2v1h-2zM27,35h2v1h-2zM30,35h3v1h-3zM36,35h1v1h-1zM4,36h7v1h-7zM12,36h2v1h-2zM17,36h1v1h-1zM19,36h8v1h-8zM29,36h1v1h-1zM31,36h1v1h-1zM34,36h1v1h-1z" fill="#000000"/></svg>
+            </div>
+          </div>
+          <p class="kt-signin__small">The code works once and for one day. Sending it does not sign this browser in.</p>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="kt-signin__side kt-dawn">
+      <span class="kt-dawn__wash" aria-hidden="true"></span>
+      <span class="kt-dawn__sun" aria-hidden="true"></span>
+
+      <div class="ip" data-phone="msg" role="img" aria-label="Example of the sign-in text in Messages. It reads: Your Ambaron sign-in link, then a link card titled Sign in to Ambaron, then: It works once and expires in 10 minutes. If you did not ask for it, ignore this text.">
+        <div class="ip__screen" aria-hidden="true">
+          <div class="ip__status">
+            <span>9:41</span>
+            <span>
+              <svg width="16" height="11" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#000000"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="#000000"/><rect x="10" y="3" width="3" height="9" rx="1" fill="#000000"/><rect x="15" y="0" width="3" height="12" rx="1" fill="#000000"/></svg>
+              <svg width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round"><path d="M1.5 4.2a9.5 9.5 0 0 1 13 0" fill="none"/><path d="M4 7a6 6 0 0 1 8 0" fill="none"/><circle cx="8" cy="10" r="1.1" fill="#000000" stroke="none"/></svg>
+              <svg width="24" height="12" viewBox="0 0 27 13"><rect x=".5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="#000000" stroke-opacity=".4"/><rect x="2" y="2" width="19" height="9" rx="2.2" fill="#000000"/><rect x="24" y="4.2" width="2" height="4.6" rx="1" fill="#000000" fill-opacity=".45"/></svg>
+            </span>
+          </div>
+          <div class="ip__head">
+            <span class="ip__btn"><svg width="10" height="17" viewBox="0 0 13 22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2L2.5 11 11 20" fill="none"/></svg></span>
+            <div class="ip__who">
+              <span class="ip__avatar">A</span>
+              <span class="ip__name">Ambaron <svg width="6" height="10" viewBox="0 0 6 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1.2 1.2L4.8 5 1.2 8.8" fill="none"/></svg></span>
+            </div>
+            <span class="ip__btn"><svg width="21" height="14" viewBox="0 0 27 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="1" y="2" width="17" height="14" rx="4" fill="none"/><path d="M18 7.5l7-4v11l-7-4z" fill="none"/></svg></span>
+          </div>
+          <div class="ip__thread">
+            <p class="im im--time"><b>Thursday</b> 6:42 AM</p>
+            <div class="im im--ag im--card">
+              <img class="im__photo" src="@@p-01@@" alt="Grey 2022 Honda CR-V EX on a dealer lot" width="800" height="450" decoding="async">
+              <strong>2022 Honda CR-V EX</strong>
+              <span>31,204 mi · Meteorite Gray</span>
+              <em>$25,480 · about $900 under market</em>
+            </div>
+            <p class="im im--ag im--tail">Listed 9 min ago. Want written quotes from three dealers?</p>
+            <p class="im im--time"><b>Today</b> 9:41 AM</p>
+            <p class="im im--ag">Your Ambaron sign-in link:</p>
+            <div class="im im--ag im--link im--next">
+              <span class="im__band"><span class="im__mark">A</span></span>
+              <span class="im__title">Sign in to Ambaron</span>
+            </div>
+            <p class="im im--ag im--tail im--next">It works once and expires in 10 minutes. If you did not ask for it, ignore this text.</p>
+          </div>
+          <div class="ip__bar">
+            <span class="ip__plus"><svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11" fill="none"/></svg></span>
+            <span class="ip__field">iMessage <svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 7v2M4.2 5v6M7.4 2v12M10.6 4.5v7M13.8 6v4M17 7v2" fill="none"/></svg></span>
+          </div>
+          <span class="ip__home"></span>
+        </div>
+      </div>
+
+      <div class="ip" data-phone="start" role="img" aria-label="Example of a new Messages thread to Ambaron, with the first text and its sign-up code typed in and ready to send">
+        <div class="ip__screen" aria-hidden="true">
+          <div class="ip__status">
+            <span>9:41</span>
+            <span>
+              <svg width="16" height="11" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#000000"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="#000000"/><rect x="10" y="3" width="3" height="9" rx="1" fill="#000000"/><rect x="15" y="0" width="3" height="12" rx="1" fill="#000000"/></svg>
+              <svg width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round"><path d="M1.5 4.2a9.5 9.5 0 0 1 13 0" fill="none"/><path d="M4 7a6 6 0 0 1 8 0" fill="none"/><circle cx="8" cy="10" r="1.1" fill="#000000" stroke="none"/></svg>
+              <svg width="24" height="12" viewBox="0 0 27 13"><rect x=".5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="#000000" stroke-opacity=".4"/><rect x="2" y="2" width="19" height="9" rx="2.2" fill="#000000"/><rect x="24" y="4.2" width="2" height="4.6" rx="1" fill="#000000" fill-opacity=".45"/></svg>
+            </span>
+          </div>
+          <div class="ip__head">
+            <span class="ip__btn"><svg width="10" height="17" viewBox="0 0 13 22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2L2.5 11 11 20" fill="none"/></svg></span>
+            <div class="ip__who">
+              <span class="ip__avatar">A</span>
+              <span class="ip__name">Ambaron <svg width="6" height="10" viewBox="0 0 6 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1.2 1.2L4.8 5 1.2 8.8" fill="none"/></svg></span>
+            </div>
+            <span class="ip__btn"><svg width="21" height="14" viewBox="0 0 27 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="1" y="2" width="17" height="14" rx="4" fill="none"/><path d="M18 7.5l7-4v11l-7-4z" fill="none"/></svg></span>
+          </div>
+          <div class="ip__thread">
+            <p class="im im--time ip__new"><b>iMessage</b><br>Today 9:41 AM</p>
+          </div>
+          <div class="ip__bar ip__bar--typed">
+            <span class="ip__plus"><svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11" fill="none"/></svg></span>
+            <span class="ip__field ip__field--typed"><span>Hi Ambaron! My sign-up code is K7QM-2XHD</span><span class="ip__send"><svg width="12" height="14" viewBox="0 0 12 14" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12.5V1.8M1.5 6L6 1.5 10.5 6" fill="none"/></svg></span></span>
+          </div>
+          <span class="ip__home"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="kt-signin__b">
+    <div class="kt-dawn kt-signin__bcard">
+      <span class="kt-dawn__wash" aria-hidden="true"></span>
+      <span class="kt-dawn__sun" aria-hidden="true"></span>
+
+      <div class="kt-signin__panel kt-signin__box" data-state="link">
+        <span class="ip__avatar" aria-hidden="true">A</span>
+        <h1 class="kt-signin__boxh1" tabindex="-1">Sign in to Ambaron</h1>
+        <p class="kt-signin__lead">Tap the button to sign in on this device.</p>
+        <a class="btn btn--lg btn--block" href="@@href:account@@">Sign in</a>
+        <p class="kt-signin__small">The link works once. Anyone who has it can sign in as you, so do not forward it.</p>
+      </div>
+
+      <div class="kt-signin__panel kt-signin__box" data-state="expired">
+        <span class="ip__avatar" aria-hidden="true">A</span>
+        <h1 class="kt-signin__boxh1" tabindex="-1">This link does not work.</h1>
+        <p class="kt-signin__lead">A sign-in link works once and lasts 10 minutes.</p>
+        <a class="btn btn--lg btn--block" href="#top">Ask for a new one</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="kt-mock" data-signin-mock>
+  <div class="wrap kt-mock__in">
+    <span>Pages in this mock:</span>
+    <a href="#top">Sign in</a>
+    <a href="#sent">Check your texts</a>
+    <a href="#link">The texted link</a>
+    <a href="#expired">A link that no longer works</a>
+    <a href="#start">One step left</a>
+  </div>
+</div>
+
+<script>
+(() => {
+  const root = document.querySelector('section.kt-signin');
+  if (!root) return;
+  const VIEWS = ['form', 'sent', 'link', 'expired', 'start'];
+  const TITLES = {
+    form: 'Sign in | Ambaron',
+    sent: 'Check your texts | Ambaron',
+    link: 'Sign in to Ambaron',
+    expired: 'This link does not work | Ambaron',
+    start: 'Text Ambaron to start | Ambaron'
+  };
+  const toView = (hash) => {
+    const h = String(hash || '').replace(/^#/, '');
+    return VIEWS.includes(h) ? h : 'form';
+  };
+  const strip = Array.from(document.querySelectorAll('[data-signin-mock] a[href^="#"]'));
+
+  /* The drawn phone never moves. An example text that "arrived" around the moment the form was sent could
+     be read as proof that a link went out, and the page must look the same whatever was typed. */
+  let loaded = false;
+  const apply = () => {
+    const view = toView(location.hash);
+    const changed = root.dataset.view !== view;
+    root.dataset.view = view;
+    document.title = TITLES[view];
+    strip.forEach((a) => {
+      if (toView(a.getAttribute('href')) === view) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+    if (!loaded) { loaded = true; return; }
+    /* a hash this page does not know leaves the reader where they were */
+    if (!changed) return;
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    const h = root.querySelector('[data-state="' + view + '"] h1');
+    if (h) h.focus({ preventScroll: true });
+  };
+  apply();
+  window.addEventListener('hashchange', apply);
+
+  /* The form: nothing is sent, kept or put in the address. A filled field goes to "Check your texts",
+     which looks the same whatever was typed. */
+  const form = root.querySelector('#signin-form');
+  const field = root.querySelector('#signin-phone');
+  if (form && field) {
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!field.value.trim()) { field.value = ''; form.reportValidity(); return; }
+      field.value = '';
+      location.hash = 'sent';
+    });
+    root.querySelectorAll('[data-signin-again]').forEach((a) => a.addEventListener('click', () => { field.value = ''; }));
+  }
+})();
+</script>
