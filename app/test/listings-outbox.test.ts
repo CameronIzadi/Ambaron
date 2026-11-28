@@ -7,8 +7,11 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { carParts } from "../src/actions/outbox.js";
 import { MessagePayload } from "../src/actions/payloads.js";
+import type { ModelRequest } from "../src/agent/model.js";
+import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
-import { toolsFor } from "../src/agent/tools.js";
+import { FIRST_TEXT_ADDRESS_ERROR, toolsFor } from "../src/agent/tools.js";
+import { readsAsWebAddress } from "../src/alerts/wording.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { actions, listings, messages, searches } from "../src/db/schema.js";
@@ -17,7 +20,16 @@ import { cleanListing } from "../src/listings/desk.js";
 import { storeListings } from "../src/listings/store.js";
 import type { CleanListing } from "../src/listings/types.js";
 import { NO_PHOTOS_LINE } from "../src/listings/wording.js";
-import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
+import {
+  byBuyerText,
+  freshDatabase,
+  type Harness,
+  harness,
+  newPhone,
+  replyOnce,
+  type Turn,
+  toolOutputs,
+} from "./helpers.js";
 import { DOT, realPhotos, visorRow } from "./listing-fixtures.js";
 
 let database: Database;
@@ -177,8 +189,16 @@ describe("a photo reaches the buyer only from a stored car", () => {
 
   it("sends a reply that holds a photo's address as words only, with no picture", async () => {
     const words = "Here it is: https://content.example-cdn.test/photos/crv-1.jpg";
-    const h = harness(database, { script: replyOnce(words) });
+    const replyWith =
+      (text: string): Turn =>
+      (_request, outputs) =>
+        outputs.length > 0 ? undefined : [call("reply_to_customer", { text, finished: true })];
+    // Greeted first: a web address is never the first text of the thread.
+    const h = harness(database, {
+      script: byBuyerText({ hi: replyWith("Hello."), "show me the car": replyWith(words) }),
+    });
     const phone = newPhone();
+    await h.text(phone, "hi");
     await h.text(phone, "show me the car");
     const sent = h.messaging.sent.at(-1);
     expect(sent?.message.body).toBe(words);
@@ -380,5 +400,35 @@ describe("a text that carries cars", () => {
     );
     expect(failed?.error).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
     expect((await statusOf(first.scope, first.rows[0]?.id ?? ""))?.status).toBe("considered");
+  });
+});
+
+describe("a reply the model writes", () => {
+  it("is refused when it holds a web address and would be the first text of the thread, and goes once the thread has one of ours", async () => {
+    const withAddress = "See https://ambaron.test/cars for more.";
+    const inWords = "Hello. Tell me the car you want.";
+    const h = harness(database, {
+      script: (request) => {
+        const outputs = toolOutputs(request);
+        const text = outputs.length === 0 ? withAddress : outputs.length === 1 ? inWords : "";
+        return text
+          ? { toolCalls: [call("reply_to_customer", { text, finished: true })] }
+          : { toolCalls: [] };
+      },
+    });
+    const phone = newPhone();
+    await h.text(phone, "hi");
+    const first = h.model.requests.at(-1) as ModelRequest;
+    expect(toolOutputs(first)[0]).toEqual({ ok: false, error: FIRST_TEXT_ADDRESS_ERROR });
+    expect(h.messaging.bodies(phone)).toEqual([inWords]);
+
+    await h.text(phone, "show me more");
+    expect(h.messaging.bodies(phone)).toEqual([inWords, withAddress]);
+  });
+
+  it("reads an address written with another full stop, and lets plain words through", () => {
+    expect(readsAsWebAddress("ambaron。test/cars")).toBe(true);
+    expect(readsAsWebAddress("www.example.test")).toBe(true);
+    expect(readsAsWebAddress("Hello. Tell me the car you want.")).toBe(false);
   });
 });

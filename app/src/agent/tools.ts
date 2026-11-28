@@ -4,6 +4,7 @@ import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { MessagePayload, PaymentPayload } from "../actions/payloads.js";
 import { alertTools } from "../alerts/tools.js";
 import type { AlertFacts } from "../alerts/types.js";
+import { readsAsWebAddress } from "../alerts/wording.js";
 import type { ApprovalSummary, Approvals } from "../approvals/service.js";
 import type { PlanSettings } from "../billing/entitlements.js";
 import { billingTools } from "../billing/tools.js";
@@ -12,7 +13,7 @@ import { cleanLabel } from "../core/clean.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
-import { lockCustomer } from "../db/queries.js";
+import { lockCustomer, threadHasOurText } from "../db/queries.js";
 import {
   type ActionStatus,
   actions,
@@ -693,6 +694,10 @@ async function carryOut(ctx: ToolContext, proposal: Proposal): Promise<ToolOutpu
   }
 }
 
+/** The answer when a reply with a web address would be the first text of the buyer's thread. */
+export const FIRST_TEXT_ADDRESS_ERROR =
+  "this would be the first text you send the buyer, and the first text cannot hold a web address. Answer in words first, with no web address; an address can go in a later text.";
+
 const replyToCustomer = tool({
   name: "reply_to_customer",
   description:
@@ -719,6 +724,14 @@ const replyToCustomer = tool({
     }
     if (ctx.textsTried >= MAX_TEXTS_PER_RUN) {
       return { ok: false, error: "this run has already sent the buyer enough texts. Stop here." };
+    }
+    // The texting provider refuses a link in the first text of a thread, as cards and plan
+    // links already know (threadHasOurText). Read only when the reply holds an address.
+    if (
+      readsAsWebAddress(args.text) &&
+      !(await ctx.scope.run((tx) => threadHasOurText(tx, ctx.conversationId)))
+    ) {
+      return { ok: false, error: FIRST_TEXT_ADDRESS_ERROR };
     }
     // Tries are counted, not successes, so a provider that is failing is not hammered.
     const status = await sendToCustomer(ctx, ctx.nextKey("reply"), args.text);
