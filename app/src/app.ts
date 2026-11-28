@@ -14,6 +14,7 @@ import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./bil
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing } from "./billing/service.js";
 import { StripePayments } from "./billing/stripe.js";
+import type { BillingClaim } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
 import { LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
@@ -271,9 +272,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   if (fakePayments && config.AMBARON_ENV === "production") {
     throw new SettingsError("production needs PAYMENTS to be stripe or unset");
   }
-  const billing = new Billing({ db, outbox, vault, clock, payments });
+  const billing = new Billing({ db, outbox, vault, clock, payments, settings: config });
   const commands = new WholeMessageCommands();
-  registerPlanCommands(commands, { outbox, plans: billing });
+  registerPlanCommands(commands, { outbox, plans: billing, config });
   // "pause", "resume" and "end my search" past the allowance (docs/billing.md, rule 4).
   registerSearchCommands(commands, { outbox, clock, config });
   // In this order: a buyer must always be able to stop, so the opt-out words are read before
@@ -402,12 +403,18 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     linq: linq ? { webhookSecret: linq.webhookSecret, ourNumber: linq.fromNumber } : undefined,
     // The stand-in signs its deliveries with a secret of its own, so a test goes through the
     // same checks as a delivery from Stripe.
-    stripe:
-      paymentsMode === "stripe" && config.STRIPE_WEBHOOK_SECRET
-        ? { webhookSecret: config.STRIPE_WEBHOOK_SECRET }
-        : fakePayments
-          ? { webhookSecret: fakePayments.webhookSecret }
-          : undefined,
+    // Its events carry the ids of the adapter in use, so the stand-in's say "stand-in".
+    stripe: (() => {
+      const webhookSecret =
+        paymentsMode === "stripe" ? config.STRIPE_WEBHOOK_SECRET : fakePayments?.webhookSecret;
+      return webhookSecret && payments
+        ? {
+            webhookSecret,
+            provider: payments.name,
+            buyerFor: (claim: BillingClaim) => billing.buyerFor(claim),
+          }
+        : undefined;
+    })(),
     account: {
       account,
       baseUrl: config.PUBLIC_BASE_URL,

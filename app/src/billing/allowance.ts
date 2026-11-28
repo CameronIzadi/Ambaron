@@ -8,7 +8,7 @@
 // A gate is asked again when its event is retried, so every text it records is keyed from the
 // event's id: a second try finds the first record and only sends it.
 
-import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
 import type { ActionRow } from "../actions/outbox.js";
 import type { GateAnswer, GateDeps, GateInput, MessageGate } from "../agent/gates.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
@@ -21,12 +21,14 @@ import { entitlementsFor } from "./entitlements.js";
 import { monthStartOnClock, textsRunSince } from "./meter.js";
 import type { PlanLinks } from "./types.js";
 import {
-  ALLOWANCE_NOTICE_FREE,
+  allowanceNoticeFree,
+  MANAGE_PLAN_TEXT,
   PAST_GRACE_FREE,
   PAST_GRACE_LINES,
+  PAST_GRACE_NO_LINK,
   PAST_GRACE_PLUS,
   PLAN_LINK,
-  UPGRADE_TEXT,
+  upgradeText,
 } from "./wording.js";
 
 /** The past-the-grace line goes to a buyer at most once in this long. */
@@ -57,8 +59,14 @@ export function wholeMessage(body: string): string {
  */
 export class WholeMessageCommands {
   private readonly handlers = new Map<string, WholeMessageCommand>();
+  private readonly always = new Set<string>();
 
-  register(words: string, handler: WholeMessageCommand): void {
+  /**
+   * `anyTime` makes the command one code acts on at every point in the month, not only past
+   * the grace: one that must never wait on the allowance, such as reaching the page that
+   * cancels Plus. When it hands the text back, the text goes on as any other.
+   */
+  register(words: string, handler: WholeMessageCommand, options: { anyTime?: boolean } = {}): void {
     const key = wholeMessage(words);
     if (!key) {
       throw new Error("a command needs words");
@@ -67,11 +75,19 @@ export class WholeMessageCommands {
       throw new Error(`the command "${key}" is registered already`);
     }
     this.handlers.set(key, handler);
+    if (options.anyTime) {
+      this.always.add(key);
+    }
   }
 
   /** The command this whole message is, if it is one. */
   find(body: string): WholeMessageCommand | undefined {
     return this.handlers.get(wholeMessage(body));
+  }
+
+  /** Whether this whole message is a command code acts on at every point in the month. */
+  isAnyTime(body: string): boolean {
+    return this.always.has(wholeMessage(body));
   }
 
   /** Every registered command's words, sorted. */
@@ -102,6 +118,12 @@ export function allowanceGate(deps: AllowanceDeps): MessageGate {
         const counted = await textsRunSince(tx, { since: monthStart, leavingOut: input.eventId });
         return { plan: customer?.plan ?? "free", monthStart, counted };
       });
+      const command = deps.commands.find(input.message.body);
+      const anyTime = deps.commands.isAnyTime(input.message.body);
+      // Before the count: the page that cancels Plus is never held back by the allowance.
+      if (command && anyTime && (await command({ ...input, plan: seen.plan })) === "done") {
+        return "handled";
+      }
       const allowed = entitlementsFor(seen.plan, deps.config);
       // Where this text stands in the month's count, if a model is asked for it.
       const place = seen.counted + 1;
@@ -118,8 +140,8 @@ export function allowanceGate(deps: AllowanceDeps): MessageGate {
         }
         return "go_on";
       }
-      const command = deps.commands.find(input.message.body);
-      if (command && (await command({ ...input, plan: seen.plan })) === "done") {
+      // A command for every point in the month was asked above and handed the text back.
+      if (command && !anyTime && (await command({ ...input, plan: seen.plan })) === "done") {
         return "handled";
       }
       await pastGraceLine(deps, input, seen.plan, now);
@@ -128,15 +150,65 @@ export function allowanceGate(deps: AllowanceDeps): MessageGate {
   };
 }
 
+/** The whole messages that, past the grace, text a free buyer the Plus link. */
+export const UPGRADE_WORDS = ["plus", "upgrade"] as const;
+
 /**
- * Registers "plus" and "upgrade": past the grace, either as a whole message does what
- * upgrade_to_plus does. A Plus buyer, or a buyer for whom no link can be made, gets the
- * past-the-grace line instead.
+ * The whole messages that text a Plus buyer the provider's own page for cancelling or
+ * changing the card, at every point in the month. A bare "cancel" is not one: it is an
+ * opt-out word (docs/alerts.md, rule 11) and turns unasked texts off.
+ */
+export const MANAGE_PLAN_WORDS = [
+  "manage plan",
+  "cancel plus",
+  "cancel my plan",
+  "cancel my subscription",
+  "billing",
+] as const;
+
+/**
+ * Registers the plan's commands. "plus" and "upgrade": past the grace, either as a whole
+ * message does what upgrade_to_plus does. A Plus buyer, or a buyer for whom no link can be
+ * made, gets the past-the-grace line instead. "manage plan" and the rest of
+ * MANAGE_PLAN_WORDS: at any point in the month, they do what manage_plan does for a Plus
+ * buyer with a provider customer on record; for anyone else they are any other text.
  */
 export function registerPlanCommands(
   commands: WholeMessageCommands,
-  deps: Pick<AllowanceDeps, "outbox" | "plans">,
+  deps: Pick<AllowanceDeps, "outbox" | "plans" | "config">,
 ): void {
+  const manage: WholeMessageCommand = async (input) => {
+    if (input.plan !== "plus" || !deps.plans.connected) {
+      return "not_for_this_buyer";
+    }
+    const key = idempotencyKey("manage-command", input.eventId);
+    const earlier = await input.scope.run(async (tx) => ({
+      action: await deps.outbox.findByKey(tx, key),
+      linkable: await threadHasOurText(tx, input.message.conversationId),
+    }));
+    if (earlier.action) {
+      await deps.outbox.dispatch(input.scope, earlier.action.id);
+      return "done";
+    }
+    if (!earlier.linkable) {
+      return "not_for_this_buyer";
+    }
+    // If the provider fails, this throws and the event is tried again, as for "plus".
+    const sealed = await deps.plans.sealedPortal(input.scope.customerId);
+    if (!sealed) {
+      // No provider customer on record: there is no page to send.
+      return "not_for_this_buyer";
+    }
+    const action = await input.scope.run((tx) =>
+      recordFixed(deps, tx, input, key, MANAGE_PLAN_TEXT, { [PLAN_LINK]: sealed }),
+    );
+    await deps.outbox.dispatch(input.scope, action.id);
+    return "done";
+  };
+  for (const words of MANAGE_PLAN_WORDS) {
+    commands.register(words, manage, { anyTime: true });
+  }
+
   const upgrade: WholeMessageCommand = async (input) => {
     if (input.plan === "plus" || !deps.plans.connected) {
       return "not_for_this_buyer";
@@ -157,13 +229,14 @@ export function registerPlanCommands(
     // If the provider fails, this throws and the event is tried again, as any failed run is.
     const sealed = await deps.plans.sealedCheckout(input.scope.customerId, key);
     const action = await input.scope.run((tx) =>
-      recordFixed(deps, tx, input, key, UPGRADE_TEXT, { [PLAN_LINK]: sealed }),
+      recordFixed(deps, tx, input, key, upgradeText(deps.config), { [PLAN_LINK]: sealed }),
     );
     await deps.outbox.dispatch(input.scope, action.id);
     return "done";
   };
-  commands.register("plus", upgrade);
-  commands.register("upgrade", upgrade);
+  for (const words of UPGRADE_WORDS) {
+    commands.register(words, upgrade);
+  }
 }
 
 /** Writes down one fixed text for the buyer, approved by policy. Call under the buyer's lock. */
@@ -192,8 +265,17 @@ async function recordFixed(
 }
 
 /**
- * Whether one of these fixed texts was written down for the buyer since a moment. The stored
- * body keeps its placeholder, so a fixed text is always stored in the same words.
+ * The states of a text that surely never reached the buyer: the provider refused it, or it
+ * was given up on before it was sent. One of these does not use up the "once" of a fixed
+ * text, so the next message gets it. A text whose outcome is unknown still counts: it may
+ * have arrived, and is never sent again.
+ */
+const NEVER_ARRIVED = ["failed", "cancelled"] as const;
+
+/**
+ * Whether one of these fixed texts was written down for the buyer since a moment, and may
+ * have reached them. The stored body keeps its placeholder, so a fixed text is always stored
+ * in the same words.
  */
 async function recordedSince(tx: Tx, bodies: readonly string[], since: Date): Promise<boolean> {
   const [row] = await tx
@@ -204,6 +286,7 @@ async function recordedSince(tx: Tx, bodies: readonly string[], since: Date): Pr
         eq(actions.kind, "message.send"),
         inArray(sql<string>`${actions.payload}->>'body'`, [...bodies]),
         gte(actions.createdAt, since),
+        notInArray(actions.status, [...NEVER_ARRIVED]),
       ),
     )
     .limit(1);
@@ -213,7 +296,9 @@ async function recordedSince(tx: Tx, bodies: readonly string[], since: Date): Pr
 /** The free plan's notice with the Plus link, at most once in the buyer's calendar month. */
 async function noticeOnce(deps: AllowanceDeps, input: GateInput, monthStart: Date): Promise<void> {
   const key = idempotencyKey("allowance-notice", input.eventId);
-  const look = (tx: Tx) => lookFor(deps, tx, key, [ALLOWANCE_NOTICE_FREE], monthStart);
+  // Found again by its words, so in the words of the settings in force now.
+  const notice = allowanceNoticeFree(deps.config);
+  const look = (tx: Tx) => lookFor(deps, tx, key, [notice], monthStart);
   const first = await input.scope.run(look);
   if (first === "not_owed") {
     return;
@@ -233,7 +318,7 @@ async function noticeOnce(deps: AllowanceDeps, input: GateInput, monthStart: Dat
     if (again !== "owed") {
       return again === "not_owed" ? undefined : again;
     }
-    return recordFixed(deps, tx, input, key, ALLOWANCE_NOTICE_FREE, { [PLAN_LINK]: sealed });
+    return recordFixed(deps, tx, input, key, notice, { [PLAN_LINK]: sealed });
   });
   if (action) {
     await deps.outbox.dispatch(input.scope, action.id);
@@ -267,9 +352,18 @@ async function pastGraceLine(
     if (again !== "owed") {
       return again === "not_owed" ? undefined : again;
     }
-    return sealed
-      ? recordFixed(deps, tx, input, key, PAST_GRACE_FREE, { [PLAN_LINK]: sealed })
-      : recordFixed(deps, tx, input, key, PAST_GRACE_PLUS);
+    if (sealed) {
+      return recordFixed(deps, tx, input, key, PAST_GRACE_FREE, { [PLAN_LINK]: sealed });
+    }
+    // Only a Plus buyer is told how to reach the page that cancels: a free buyer has no plan
+    // to change.
+    return recordFixed(
+      deps,
+      tx,
+      input,
+      key,
+      plan === "plus" ? PAST_GRACE_PLUS : PAST_GRACE_NO_LINK,
+    );
   });
   if (action) {
     await deps.outbox.dispatch(input.scope, action.id);

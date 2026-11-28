@@ -13,6 +13,23 @@ export interface BillingEventInput {
   event: BillingChanged;
 }
 
+/**
+ * What a verified delivery claims, before it is known which buyer it is about. The provider's
+ * customer id decides that, from the stored rows (`buyerForClaim` in src/billing/store.ts):
+ * `claimedCustomer`, the id of ours the delivery itself carries, is only a check on it, and
+ * binds a provider customer to a buyer only when neither is bound yet.
+ */
+export type BillingClaim = Omit<BillingChanged, "customerId"> & {
+  /** Our id for the buyer as the delivery gives it, lower-cased, or undefined when it gives none. */
+  claimedCustomer: string | undefined;
+};
+
+/** Which buyer a claim is about, or why it is about nobody. The reasons are fixed words. */
+export type BillingBuyer =
+  | { kind: "buyer"; event: BillingChanged }
+  | { kind: "unknown"; reason: string }
+  | { kind: "refused"; reason: string };
+
 /** What a billing.changed event does. */
 export interface BillingEvents {
   /**

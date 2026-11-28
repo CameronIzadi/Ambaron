@@ -7,10 +7,18 @@ import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
+import type { BillingChanged } from "../events/types.js";
 import type { Vault } from "../secrets/vault.js";
-import { type PaymentsAdapter, PaymentsError } from "./payments.js";
-import { applyPlanChange, providerCustomerOf } from "./store.js";
-import type { BillingEventInput, BillingEvents, PlanLinks } from "./types.js";
+import type { PlanSettings } from "./entitlements.js";
+import { type PaymentsAdapter, PaymentsError, type PresentState } from "./payments.js";
+import { applyPlanChange, buyerForClaim, providerCustomerOf } from "./store.js";
+import type {
+  BillingBuyer,
+  BillingClaim,
+  BillingEventInput,
+  BillingEvents,
+  PlanLinks,
+} from "./types.js";
 
 export interface BillingDeps {
   db: Db;
@@ -19,6 +27,8 @@ export interface BillingDeps {
   clock: Clock;
   /** The payment provider. Left out when payments are off: then no link is ever made. */
   payments?: PaymentsAdapter | undefined;
+  /** What the plans allow, for the texts that tell the buyer of a change of plan. */
+  settings: PlanSettings;
 }
 
 export class Billing implements BillingEvents, PlanLinks {
@@ -42,11 +52,15 @@ export class Billing implements BillingEvents, PlanLinks {
     const conversationId = await scope.run((tx) =>
       ensureCustomerConversation(tx, scope.customerId),
     );
+    // Asked outside any transaction: a slow provider must not hold the buyer's lock.
+    const present = await this.presentStateFor(input.event);
     const text = await applyPlanChange(this.deps.db, this.deps.outbox, {
       customerId: scope.customerId,
       eventId: input.eventId,
       change: input.event,
+      present,
       conversationId,
+      settings: this.deps.settings,
       now: this.deps.clock.now(),
     });
     if (!text) {
@@ -59,13 +73,26 @@ export class Billing implements BillingEvents, PlanLinks {
 
   async sealedCheckout(customerId: string, key: string): Promise<string> {
     const payments = this.needPayments();
+    const account = await providerCustomerOf(this.deps.db, customerId);
     const { url } = await payments.createCheckout({
       customerRef: customerId,
       // Its own key for the provider, made from the text's, so that a second try of the same
       // text asks for the same checkout.
       idempotencyKey: idempotencyKey("checkout", key),
+      providerCustomerId:
+        account && account.provider === payments.name ? account.providerCustomerId : undefined,
     });
     return this.deps.vault.seal(url);
+  }
+
+  /** Which buyer a verified delivery is about, asked by the webhook route before it raises the event. */
+  buyerFor(claim: BillingClaim): Promise<BillingBuyer> {
+    return buyerForClaim(this.deps.db, claim);
+  }
+
+  /** The name of the payment provider whose ids the webhook's events carry, when payments are on. */
+  get providerName(): string | undefined {
+    return this.deps.payments?.name;
   }
 
   async sealedPortal(customerId: string): Promise<string | undefined> {
@@ -79,6 +106,29 @@ export class Billing implements BillingEvents, PlanLinks {
       providerCustomerId: account.providerCustomerId,
     });
     return this.deps.vault.seal(url);
+  }
+
+  /**
+   * What the provider says of the event's customer now (docs/billing.md, rule 12), or
+   * undefined when it cannot be asked or does not answer. Then the event's own word is
+   * applied, under the guards applyPlanChange keeps for it: no worse than taking every event
+   * at its word, which is all there was before.
+   */
+  private async presentStateFor(change: BillingChanged): Promise<PresentState | undefined> {
+    const payments = this.deps.payments;
+    // Ids from another provider mean nothing to this one.
+    if (!payments || payments.name !== change.provider || !change.providerCustomerId) {
+      return undefined;
+    }
+    try {
+      return await payments.presentState({ providerCustomerId: change.providerCustomerId });
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.warn(
+        `billing: the provider's present state could not be read, so the event's own word is applied (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+      return undefined;
+    }
   }
 
   private needPayments(): PaymentsAdapter {

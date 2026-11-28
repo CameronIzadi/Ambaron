@@ -15,7 +15,11 @@ import {
 } from "../scripts/eval-lib.js";
 import { lastSaid, type ModelRequest, withoutSentLine } from "../src/agent/model.js";
 import { ScriptedModel } from "../src/agent/models/scripted.js";
-import { BACK_TO_FREE_TEXT, NOW_PLUS_TEXT } from "../src/billing/wording.js";
+import { backToFreeText, nowPlusText } from "../src/billing/wording.js";
+import { loadConfig } from "../src/config.js";
+
+// The plan texts are built from the settings; the eval runs on the defaults.
+const PLAN_SETTINGS = loadConfig({ AMBARON_ENV: "development" } as NodeJS.ProcessEnv);
 
 // The eval is the one script that may reach the OpenAI API. These tests hold it to its
 // guards with a fetch of their own: nothing here reaches the network.
@@ -1230,12 +1234,12 @@ describe("the eval's steps", () => {
     expect(paid?.note).toBe(
       "the payment provider's webhook said the buyer paid for Plus, and the route answered 200",
     );
-    expect(paid?.texts).toEqual([{ by: "code", body: NOW_PLUS_TEXT }]);
+    expect(paid?.texts).toEqual([{ by: "code", body: nowPlusText(PLAN_SETTINGS) }]);
     expect(paid?.runs).toEqual([]);
     expect(cancelled?.note).toBe(
       "the payment provider's webhook said the buyer cancelled Plus, and the route answered 200",
     );
-    expect(cancelled?.texts).toEqual([{ by: "code", body: BACK_TO_FREE_TEXT }]);
+    expect(cancelled?.texts).toEqual([{ by: "code", body: backToFreeText(PLAN_SETTINGS) }]);
     const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
     expect(report).toContain("**[The payment provider reports that the buyer paid for Plus]**");
     expect(report).toContain("**[The payment provider reports that the buyer's Plus has ended]**");
@@ -1253,7 +1257,7 @@ describe("the eval's steps", () => {
     expect(asked?.texts.at(-1)?.body).toMatch(
       /^You can change your card or cancel Plus here: https:\/\/payments\.stand-in\.test\/portal\//,
     );
-    expect(cancelled?.texts).toEqual([{ by: "code", body: BACK_TO_FREE_TEXT }]);
+    expect(cancelled?.texts).toEqual([{ by: "code", body: backToFreeText(PLAN_SETTINGS) }]);
   }, 120_000);
 
   it("rapid: hands in every text before any is run, and the queue runs each in order", async () => {

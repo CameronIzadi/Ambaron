@@ -1,10 +1,19 @@
 // What each plan allows: one function, read by the tools, the check and the allowance
 // (docs/billing.md, rule 2).
 
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { entitlementsFor } from "../src/billing/entitlements.js";
-import { loadConfig } from "../src/config.js";
+import {
+  allowanceNoticeFree,
+  backToFreeText,
+  nowPlusText,
+  PLAN_LINK,
+  upgradeText,
+} from "../src/billing/wording.js";
+import { loadConfig, SETTING_NAMES } from "../src/config.js";
 import type { Plan } from "../src/db/schema.js";
+import { secretPlaceholder } from "../src/secrets/vault.js";
 
 const env = (values: Record<string, string>) => values as NodeJS.ProcessEnv;
 
@@ -66,6 +75,75 @@ describe("what a plan allows", () => {
         entitlementsFor("free", settings),
       );
     }
+  });
+
+  it("states the plans in their texts from the same settings, so a changed setting cannot make a text false", () => {
+    const link = secretPlaceholder(PLAN_LINK);
+    const defaults = loadConfig(env({}));
+    expect(defaults.PLUS_PRICE_DOLLARS).toBe(20);
+    expect(upgradeText(defaults)).toBe(
+      `Plus is $20 a month: a second check every day, five searches, and more messages. You can start here: ${link}`,
+    );
+    expect(allowanceNoticeFree(defaults)).toBe(
+      `That's this month's 30 free messages. I'll keep watching and texting you matches. For more messages and a second daily check, Plus is $20 a month: ${link}`,
+    );
+    expect(nowPlusText(defaults)).toBe("You're on Plus. I now check twice a day.");
+    expect(backToFreeText(defaults)).toBe(
+      "Your Plus plan has ended, so you're on the free plan. I'm still watching your first search once a day.",
+    );
+
+    const changed = loadConfig(
+      env({
+        PLUS_PRICE_DOLLARS: "25",
+        SEARCHES_MAX_FREE: "2",
+        SEARCHES_MAX_PLUS: "8",
+        CHECK_TIMES_PLUS: "07:00,12:00,18:00",
+        TEXTS_PER_MONTH_FREE: "40",
+      }),
+    );
+    expect(upgradeText(changed)).toBe(
+      `Plus is $25 a month: checks three times a day, eight searches, and more messages. You can start here: ${link}`,
+    );
+    expect(allowanceNoticeFree(changed)).toBe(
+      `That's this month's 40 free messages. I'll keep watching and texting you matches. For more messages and checks three times a day, Plus is $25 a month: ${link}`,
+    );
+    expect(nowPlusText(changed)).toBe("You're on Plus. I now check three times a day.");
+    expect(backToFreeText(changed)).toBe(
+      "Your Plus plan has ended, so you're on the free plan. I'm still watching your first two searches once a day.",
+    );
+
+    // Nothing is offered that Plus does not add.
+    const same = loadConfig(
+      env({
+        SEARCHES_MAX_PLUS: "1",
+        CHECK_TIMES_PLUS: "09:00",
+        TEXTS_PER_MONTH_PLUS: "30",
+        TEXTS_PER_MONTH_FREE: "1",
+      }),
+    );
+    expect(upgradeText(same)).toBe(
+      `Plus is $20 a month: more messages. You can start here: ${link}`,
+    );
+    expect(allowanceNoticeFree(same)).toBe(
+      `That's this month's 1 free message. I'll keep watching and texting you matches. For more messages, Plus is $20 a month: ${link}`,
+    );
+    const nothing = loadConfig(
+      env({ SEARCHES_MAX_PLUS: "1", CHECK_TIMES_PLUS: "09:00", TEXTS_PER_MONTH_PLUS: "30" }),
+    );
+    expect(upgradeText(nothing)).toBe(`Plus is $20 a month. You can start here: ${link}`);
+    expect(allowanceNoticeFree(nothing)).toMatch(/ Plus is \$20 a month: /);
+  });
+
+  it("takes the price of Plus as a whole number of dollars, by name", () => {
+    expect(loadConfig(env({ PLUS_PRICE_DOLLARS: "199" })).PLUS_PRICE_DOLLARS).toBe(199);
+    for (const value of ["0", "19.99", "-5", "twenty", "10001"]) {
+      expect(() => loadConfig(env({ PLUS_PRICE_DOLLARS: value })), value).toThrow(
+        "these settings are not valid: PLUS_PRICE_DOLLARS",
+      );
+    }
+    expect(SETTING_NAMES).toContain("PLUS_PRICE_DOLLARS");
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    expect(example).toMatch(/^PLUS_PRICE_DOLLARS=20$/m);
   });
 
   it("hands out check times that cannot change the settings", () => {

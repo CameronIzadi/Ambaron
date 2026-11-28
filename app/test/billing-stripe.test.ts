@@ -12,6 +12,7 @@ import {
   StripePayments,
   verifyStripeSignature,
 } from "../src/billing/stripe.js";
+import { PAYMENT_PAGE_HOSTS, redactInbound } from "../src/secrets/redact.js";
 
 const SECRET = "whsec_test_secret_for_signatures";
 const NOW = new Date("2026-11-27T12:00:00.000Z");
@@ -129,14 +130,14 @@ describe("what a Stripe event means for a plan", () => {
     metadata: { [CUSTOMER_METADATA_KEY]: CUSTOMER },
   });
 
-  it("turns a paid subscription checkout into Plus, with the provider's ids and the event's id", () => {
+  it("turns a paid subscription checkout into a claim of Plus, with the provider's ids, the event's id and the buyer it names", () => {
     expect(readStripeEvent(event("checkout.session.completed", paidCheckout))).toEqual({
       kind: "change",
-      event: {
+      claim: {
         type: "billing.changed",
         source: "billing",
         externalId: "evt_1Abc",
-        customerId: CUSTOMER,
+        claimedCustomer: CUSTOMER,
         plan: "plus",
         provider: "stripe",
         providerCustomerId: "cus_1",
@@ -154,26 +155,38 @@ describe("what a Stripe event means for a plan", () => {
         subscription: { id: "sub_9" },
       }),
     );
-    expect(read.kind === "change" && read.event.providerCustomerId).toBe("cus_9");
-    expect(read.kind === "change" && read.event.providerSubscriptionId).toBe("sub_9");
+    expect(read.kind === "change" && read.claim.providerCustomerId).toBe("cus_9");
+    expect(read.kind === "change" && read.claim.providerSubscriptionId).toBe("sub_9");
   });
 
-  it("ignores a checkout that is not a paid subscription, or names no customer of ours", () => {
+  it("ignores a checkout that is not a paid subscription", () => {
     for (const object of [
       { ...paidCheckout, payment_status: "unpaid" },
       { ...paidCheckout, mode: "payment" },
-      { ...paidCheckout, client_reference_id: null },
-      { ...paidCheckout, client_reference_id: "+15551234567" },
-      { ...paidCheckout, client_reference_id: `${CUSTOMER}x` },
     ]) {
       expect(readStripeEvent(event("checkout.session.completed", object)).kind).toBe("ignored");
     }
   });
 
+  it("passes on the id of ours a delivery gives as a claim only, lower-cased, and the adapter's name", () => {
+    const claimOf = (value: unknown) => {
+      const read = readStripeEvent(
+        event("checkout.session.completed", { ...paidCheckout, client_reference_id: value }),
+        "stand-in",
+      );
+      return read.kind === "change" ? [read.claim.claimedCustomer, read.claim.provider] : read;
+    };
+    expect(claimOf(CUSTOMER.toUpperCase())).toEqual([CUSTOMER, "stand-in"]);
+    // Which buyer it is about is the stored rows' to say (test/billing-webhook.test.ts).
+    expect(claimOf(null)).toEqual([undefined, "stand-in"]);
+    expect(claimOf("  ")).toEqual([undefined, "stand-in"]);
+    expect(claimOf("+15551234567")).toEqual(["+15551234567", "stand-in"]);
+  });
+
   it("turns an active or trialing subscription into Plus and every other state into free", () => {
     const plan = (type: string, status: string) => {
       const read = readStripeEvent(event(type, subscription(status)));
-      return read.kind === "change" ? read.event.plan : read.kind;
+      return read.kind === "change" ? read.claim.plan : read.kind;
     };
     expect(plan("customer.subscription.updated", "active")).toBe("plus");
     expect(plan("customer.subscription.updated", "trialing")).toBe("plus");
@@ -185,12 +198,12 @@ describe("what a Stripe event means for a plan", () => {
     expect(plan("customer.subscription.deleted", "active")).toBe("free");
   });
 
-  it("ignores a subscription with no id of ours on it, and every other kind of event", () => {
-    expect(
-      readStripeEvent(
-        event("customer.subscription.updated", { ...subscription("active"), metadata: {} }),
-      ).kind,
-    ).toBe("ignored");
+  it("reads a subscription with no id of ours on it as a claim that names nobody, and ignores every other kind of event", () => {
+    const bare = readStripeEvent(
+      event("customer.subscription.updated", { ...subscription("active"), metadata: {} }),
+    );
+    expect(bare.kind === "change" && bare.claim.claimedCustomer).toBeUndefined();
+    expect(bare.kind).toBe("change");
     for (const type of ["invoice.paid", "customer.created", "charge.refunded"]) {
       expect(readStripeEvent(event(type, {})).kind, type).toBe("ignored");
     }
@@ -252,6 +265,33 @@ describe("the Stripe adapter", () => {
     expect(form.get(`subscription_data[metadata][${CUSTOMER_METADATA_KEY}]`)).toBe(CUSTOMER);
     expect(form.get("success_url")).toBe("https://ambaron.test");
     expect(sent[0]?.init.signal).toBeInstanceOf(AbortSignal);
+    // No customer of Stripe's is named for a buyer who has none on record.
+    expect(form.has("customer")).toBe(false);
+  });
+
+  it("makes the checkout for the provider customer the buyer is bound to, when there is one", async () => {
+    const sent: Sent[] = [];
+    const stripe = adapter(
+      answering(
+        200,
+        { id: "cs_test_abc", url: "https://checkout.stripe.com/c/pay/cs_test_abc" },
+        sent,
+      ),
+    );
+    await stripe.createCheckout({
+      customerRef: CUSTOMER,
+      idempotencyKey: "key-2",
+      providerCustomerId: "cus_Bound1",
+    });
+    expect(new URLSearchParams(String(sent[0]?.init.body)).get("customer")).toBe("cus_Bound1");
+    await expect(
+      stripe.createCheckout({
+        customerRef: CUSTOMER,
+        idempotencyKey: "key-3",
+        providerCustomerId: "cus_1&mode=payment",
+      }),
+    ).rejects.toThrow("the Stripe customer id is not in Stripe's shape");
+    expect(sent).toHaveLength(1);
   });
 
   it("makes a portal page for the provider's customer", async () => {
@@ -270,6 +310,65 @@ describe("the Stripe adapter", () => {
       "the Stripe customer id is not in Stripe's shape",
     );
     expect(sent).toHaveLength(1);
+  });
+
+  it("reads a customer's present plan from all their subscriptions, newest first", async () => {
+    const sent: Sent[] = [];
+    const list = (data: unknown[], has_more = false) => ({ object: "list", data, has_more });
+    const sub = (id: string, status: string, created: number) => ({
+      id,
+      object: "subscription",
+      status,
+      created,
+      customer: "cus_1",
+    });
+    const present = (body: unknown) =>
+      adapter(answering(200, body, sent)).presentState({ providerCustomerId: "cus_1" });
+
+    expect(
+      await present(
+        list([
+          sub("sub_old", "active", 100),
+          sub("sub_new", "canceled", 300),
+          sub("sub_mid", "trialing", 200),
+        ]),
+      ),
+    ).toEqual({ plan: "plus", providerSubscriptionId: "sub_mid", status: "trialing" });
+    const asked = new URL(sent[0]?.url ?? "");
+    expect(`${asked.origin}${asked.pathname}`).toBe("https://api.stripe.com/v1/subscriptions");
+    expect(Object.fromEntries(asked.searchParams)).toEqual({
+      customer: "cus_1",
+      status: "all",
+      limit: "100",
+    });
+    expect(sent[0]?.init.method).toBe("GET");
+    expect(sent[0]?.init.body).toBeUndefined();
+    expect((sent[0]?.init.headers as Record<string, string> | undefined)?.Authorization).toBe(
+      "Bearer sk_test_123",
+    );
+
+    expect(
+      await present(list([sub("sub_a", "canceled", 100), sub("sub_b", "past_due", 200)])),
+    ).toEqual({ plan: "free", providerSubscriptionId: "sub_b", status: "past_due" });
+    expect(await present(list([]))).toEqual({
+      plan: "free",
+      providerSubscriptionId: null,
+      status: "none",
+    });
+    for (const unreadable of [
+      list([sub("sub_a", "active", 1)], true),
+      list([{ id: "sub a", status: "active", created: 1 }]),
+      { data: "nothing" },
+    ]) {
+      await expect(present(unreadable)).rejects.toThrow(
+        "Stripe's list of subscriptions could not be read",
+      );
+    }
+    const before = sent.length;
+    await expect(
+      adapter(answering(200, list([]), sent)).presentState({ providerCustomerId: "cus_1&x=y" }),
+    ).rejects.toThrow("the Stripe customer id is not in Stripe's shape");
+    expect(sent).toHaveLength(before);
   });
 
   it("fails in fixed words with a status and a numeric code, never Stripe's own words", async () => {
@@ -301,11 +400,52 @@ describe("the Stripe adapter", () => {
     expect(notJson.message).toBe("Stripe's answer was not JSON");
     expect(notJson.details).toEqual({ status: 502 });
     const plain = adapter(
-      answering(200, { id: "cs_test_abc", url: "http://checkout.example" }, []),
+      answering(200, { id: "cs_test_abc", url: "http://checkout.stripe.com/c/pay/x" }, []),
     );
     await expect(
       plain.createCheckout({ customerRef: CUSTOMER, idempotencyKey: "k" }),
-    ).rejects.toThrow("Stripe's checkout answer could not be read");
+    ).rejects.toThrow("Stripe's checkout answer named a page not on its own hosts");
+  });
+
+  it("takes a returned page only on a host that inbound redaction removes, and on no other port", async () => {
+    expect(PAYMENT_PAGE_HOSTS).toEqual(["checkout.stripe.com", "billing.stripe.com"]);
+    for (const host of PAYMENT_PAGE_HOSTS) {
+      // Every page the adapter takes is removed when it is pasted back.
+      expect(redactInbound(`here https://${host}/p/session/test_A1b2C3d4 ok`)).toBe(
+        "here [link removed] ok",
+      );
+    }
+    const refusedPage = async (url: string, kind: "checkout" | "portal") => {
+      const stripe = adapter(answering(200, { id: "cs_test_abc", url }, []));
+      const made =
+        kind === "checkout"
+          ? stripe.createCheckout({ customerRef: CUSTOMER, idempotencyKey: "k" })
+          : stripe.createPortal({ providerCustomerId: "cus_1" });
+      return made.then(
+        () => "taken",
+        (error: unknown) => (error as Error).message,
+      );
+    };
+    for (const url of [
+      "https://pay.example/c/pay/cs_test_abc",
+      "https://checkout.stripe.com.pay.example/c/pay/cs_test_abc",
+      "https://stripe.com/c/pay/cs_test_abc",
+      "https://checkout.stripe.com:8443/c/pay/cs_test_abc",
+      "https://someone@checkout.stripe.com/c/pay/cs_test_abc",
+    ]) {
+      expect(await refusedPage(url, "checkout"), url).toBe(
+        "Stripe's checkout answer named a page not on its own hosts",
+      );
+      expect(await refusedPage(url.replace("checkout.", "billing."), "portal"), url).toBe(
+        "Stripe's portal answer named a page not on its own hosts",
+      );
+    }
+    expect(await refusedPage("https://CHECKOUT.stripe.com/c/pay/cs_test_abc", "checkout")).toBe(
+      "taken",
+    );
+    expect(await refusedPage("https://billing.stripe.com/p/session/test_abc", "portal")).toBe(
+      "taken",
+    );
   });
 
   it("says at its top that it has never met the live service", () => {

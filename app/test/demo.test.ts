@@ -10,8 +10,12 @@ import {
   DEMO_WELCOME,
 } from "../src/agent/models/demo.js";
 import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT } from "../src/alerts/wording.js";
-import { ALLOWANCE_NOTICE_FREE, NOW_PLUS_TEXT, UPGRADE_TEXT } from "../src/billing/wording.js";
+import { allowanceNoticeFree, nowPlusText, upgradeText } from "../src/billing/wording.js";
+import { loadConfig } from "../src/config.js";
 import { MATCHES_TEXT } from "../src/searches/wording.js";
+
+// The plan texts are built from the settings; the journey runs on the defaults.
+const PLAN_SETTINGS = loadConfig({ AMBARON_ENV: "development" } as NodeJS.ProcessEnv);
 
 let run: DemoRun;
 const printed: string[] = [];
@@ -88,14 +92,14 @@ describe("the demo's journey", () => {
   it("6: adds the fixed notice with the Plus offer at the thirtieth text, and an alert still comes", () => {
     const [notice, answer, alert, ...rest] = fromAmbaron(part(6));
     expect(rest).toEqual([]);
-    expect(notice).toBe(ALLOWANCE_NOTICE_FREE);
+    expect(notice).toBe(allowanceNoticeFree(PLAN_SETTINGS));
     expect(answer).toBe(DEMO_NO_NEWS);
     expect(alert?.endsWith(DEMO_ALERT_WORDS.oneNew)).toBe(true);
     expect(photosIn(alert ?? "")).toHaveLength(1);
   });
 
   it("7: texts the Checkout link as its placeholder, moves to Plus on the payment, and checks twice the next day", () => {
-    expect(fromAmbaron(part(7))).toEqual([UPGRADE_TEXT, NOW_PLUS_TEXT]);
+    expect(fromAmbaron(part(7))).toEqual([upgradeText(PLAN_SETTINGS), nowPlusText(PLAN_SETTINGS)]);
     expect(part(7)?.notes).toContain("the buyer's plan is now plus");
     const checks = (part(7)?.notes ?? []).filter((line) => line.startsWith("check at "));
     expect(checks).toHaveLength(2);

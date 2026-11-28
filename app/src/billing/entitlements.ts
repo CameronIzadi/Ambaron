@@ -4,9 +4,10 @@
 import type { ClockTime, Config } from "../config.js";
 import type { Plan } from "../db/schema.js";
 
-/** The settings the plans are made from. */
+/** The settings the plans are made from, and the texts about them (src/billing/wording.ts). */
 export type PlanSettings = Pick<
   Config,
+  | "PLUS_PRICE_DOLLARS"
   | "SEARCHES_MAX_FREE"
   | "SEARCHES_MAX_PLUS"
   | "CHECK_TIMES_FREE"

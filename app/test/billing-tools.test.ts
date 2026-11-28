@@ -14,7 +14,7 @@ import {
 } from "../src/agent/tools.js";
 import { createAmbaron } from "../src/app.js";
 import type { FakePayments } from "../src/billing/payments.js";
-import { MANAGE_PLAN_TEXT, UPGRADE_TEXT } from "../src/billing/wording.js";
+import { MANAGE_PLAN_TEXT, upgradeText } from "../src/billing/wording.js";
 import { FakeMessaging } from "../src/channels/fake.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
@@ -87,7 +87,7 @@ describe("upgrade_to_plus", () => {
     expect(checkout?.customerRef).toBe(customerId);
     expect(h.messaging.bodies(phone)).toEqual([
       "hi",
-      UPGRADE_TEXT.replace(LINK, checkout?.url ?? ""),
+      upgradeText(h.ambaron.config).replace(LINK, checkout?.url ?? ""),
     ]);
     expect(planOutputs(h)).toContainEqual(expect.objectContaining({ ok: true, status: "sent" }));
 
@@ -96,7 +96,7 @@ describe("upgrade_to_plus", () => {
     const out = await scope.run((tx) =>
       tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "out")),
     );
-    expect(out.map((row) => row.body)).toEqual(["hi", UPGRADE_TEXT]);
+    expect(out.map((row) => row.body)).toEqual(["hi", upgradeText(h.ambaron.config)]);
     const steps = await scope.run((tx) => tx.select().from(runSteps));
     expect(steps.some((step) => step.toolName === "upgrade_to_plus")).toBe(true);
     for (const seen of [JSON.stringify(steps), everythingTheModelSaw(h.model)]) {
@@ -152,6 +152,7 @@ describe("upgrade_to_plus", () => {
       outbox: h.ambaron.outbox,
       approvals: h.ambaron.approvals,
       plans: h.ambaron.billing,
+      planSettings: h.ambaron.config,
       buyerWords: [],
       nextKey: keyMaker(run.eventId),
       replied: false,

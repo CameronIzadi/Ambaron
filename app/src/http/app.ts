@@ -10,6 +10,7 @@ import {
   STRIPE_MAX_BODY_BYTES,
   verifyStripeSignature,
 } from "../billing/stripe.js";
+import type { BillingBuyer, BillingClaim } from "../billing/types.js";
 import type { FakeMessaging } from "../channels/fake.js";
 import { readLinqEvent, verifyLinqSignature } from "../channels/linq.js";
 import type { Db } from "../db/client.js";
@@ -37,9 +38,17 @@ export interface HttpDeps {
   linq?: { webhookSecret: string; ourNumber: string } | undefined;
   /**
    * Present when payments are on: the secret the payment provider's webhook route checks
-   * deliveries against. Stripe's, or the stand-in's own.
+   * deliveries against (Stripe's, or the stand-in's own), the name of the adapter whose ids
+   * the deliveries carry, and the lookup of which buyer a delivery is about, from the stored
+   * rows (docs/billing.md, rule 8).
    */
-  stripe?: { webhookSecret: string } | undefined;
+  stripe?:
+    | {
+        webhookSecret: string;
+        provider: string;
+        buyerFor: (claim: BillingClaim) => Promise<BillingBuyer>;
+      }
+    | undefined;
   /**
    * Told when the texting provider reports, in a delivery that passed its signature check,
    * that a text it had taken did not reach the buyer. Given the provider's id for that text.
@@ -238,7 +247,7 @@ export function createHttpApp(deps: HttpDeps): Hono {
         } catch {
           return c.json(refused, 400);
         }
-        const read = readStripeEvent(payload);
+        const read = readStripeEvent(payload, stripe.provider);
         if (read.kind === "ignored") {
           // Acknowledged, so that Stripe does not send it again. The reason is fixed words.
           console.info(`stripe: event ignored: ${read.reason}`);
@@ -250,11 +259,20 @@ export function createHttpApp(deps: HttpDeps): Hono {
           console.error(`stripe: could not read an event: ${read.reason}`);
           return c.json({ error: "the event could not be read" }, 500);
         }
+        // Which buyer it is about comes from the stored rows, before the event is raised, so
+        // the event the router stores names that buyer and no other.
+        const found = await stripe.buyerFor(read.claim);
+        if (found.kind !== "buyer") {
+          // Acknowledged: sent again it would be refused again. Fixed words and no ids.
+          const say = found.kind === "refused" ? console.warn : console.info;
+          say(`stripe: plan event ${found.kind}: ${found.reason}`);
+          return c.json({ status: "ignored" });
+        }
         // Our own code's event now, from a delivery whose signature was checked. If this
         // throws, onError answers 500 and Stripe retries; the router's dedupe key drops the
         // repeat if the first try was stored after all. A delivery that names no customer of
         // ours is stored as dropped and changes nothing.
-        const result = await deps.router.ingest(read.event);
+        const result = await deps.router.ingest(found.event);
         console.info(
           `stripe: plan event ${result.status}${result.status === "dropped" ? `: ${result.reason}` : ""}`,
         );

@@ -3,16 +3,18 @@
  *
  * NEVER RUN AGAINST THE LIVE SERVICE. Everything here is written from Stripe's published API
  * reference and its guide to checking webhook signatures, read from memory on 2026-11-27 and
- * not compared with the live pages: making a Checkout Session, making a Billing Portal
- * session, the shape of an error answer, the Stripe-Signature header, and the three events
- * read below. No request has been sent to Stripe and no delivery from Stripe has been checked.
+ * not compared with the live pages: making a Checkout Session (with an existing customer
+ * too), making a Billing Portal session, listing a customer's subscriptions, the shape of an
+ * error answer, the Stripe-Signature header, and the three events read below. No request has
+ * been sent to Stripe and no delivery from Stripe has been checked.
  * Its tests pass their own fetch and sign their own deliveries.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import type { BillingChanged } from "../events/types.js";
-import { type PaymentsAdapter, PaymentsError } from "./payments.js";
+import { PAYMENT_PAGE_HOSTS } from "../secrets/redact.js";
+import { type PaymentsAdapter, PaymentsError, type PresentState } from "./payments.js";
+import type { BillingClaim } from "./types.js";
 
 export const STRIPE_DEFAULT_BASE_URL = "https://api.stripe.com";
 /** How far a delivery's timestamp may be from our clock, either way (docs/billing.md, rule 6). */
@@ -26,7 +28,6 @@ const MAX_SIGNATURES = 10;
 /** Where a subscription carries our own id for the buyer, set when its checkout was made. */
 export const CUSTOMER_METADATA_KEY = "ambaron_customer";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Stripe's ids are letters, digits and underscores. Nothing else is stored as one. */
 const STRIPE_ID = /^[A-Za-z0-9_]{1,200}$/;
 
@@ -61,7 +62,11 @@ export class StripePayments implements PaymentsAdapter {
   async createCheckout(input: {
     customerRef: string;
     idempotencyKey: string;
+    providerCustomerId?: string | undefined;
   }): Promise<{ url: string; sessionId: string }> {
+    if (input.providerCustomerId !== undefined && !STRIPE_ID.test(input.providerCustomerId)) {
+      throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
+    }
     const form = new URLSearchParams({
       mode: "subscription",
       "line_items[0][price]": this.options.pricePlus,
@@ -74,10 +79,20 @@ export class StripePayments implements PaymentsAdapter {
       success_url: this.options.returnUrl,
       cancel_url: this.options.returnUrl,
     });
+    if (input.providerCustomerId) {
+      // Without it Stripe makes a new customer for every checkout, and a buyer who came back
+      // to Plus would have a second one, which the binding refuses.
+      form.set("customer", input.providerCustomerId);
+    }
     const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
     const read = z.object({ id: z.string().regex(STRIPE_ID), url: z.string() }).safeParse(answer);
-    if (!read.success || !isHttpsAddress(read.data.url)) {
+    if (!read.success) {
       throw new PaymentsError("Stripe's checkout answer could not be read", { status: 200 });
+    }
+    if (!isPaymentPage(read.data.url)) {
+      throw new PaymentsError("Stripe's checkout answer named a page not on its own hosts", {
+        status: 200,
+      });
     }
     return { url: read.data.url, sessionId: read.data.id };
   }
@@ -92,15 +107,58 @@ export class StripePayments implements PaymentsAdapter {
     });
     const answer = await this.post("/v1/billing_portal/sessions", form);
     const read = z.object({ url: z.string() }).safeParse(answer);
-    if (!read.success || !isHttpsAddress(read.data.url)) {
+    if (!read.success) {
       throw new PaymentsError("Stripe's portal answer could not be read", { status: 200 });
+    }
+    if (!isPaymentPage(read.data.url)) {
+      throw new PaymentsError("Stripe's portal answer named a page not on its own hosts", {
+        status: 200,
+      });
     }
     return { url: read.data.url };
   }
 
-  private async post(
+  /**
+   * Lists the customer's subscriptions (`GET /v1/subscriptions` with `customer` and
+   * `status=all`, which Stripe needs to include the ended ones) and reads the plan from them.
+   * One page of 100, the most Stripe gives in one: a buyer has one subscription at a time,
+   * and a customer with more than a page of them is refused rather than half read.
+   */
+  async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
+    if (!STRIPE_ID.test(input.providerCustomerId)) {
+      throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
+    }
+    const query = new URLSearchParams({
+      customer: input.providerCustomerId,
+      status: "all",
+      limit: "100",
+    });
+    const answer = await this.request("GET", `/v1/subscriptions?${query.toString()}`);
+    const read = SubscriptionList.safeParse(answer);
+    if (!read.success || read.data.has_more) {
+      throw new PaymentsError("Stripe's list of subscriptions could not be read", {
+        status: 200,
+      });
+    }
+    // The newest first, so that of two that give Plus, or of none, the latest is the one kept.
+    const newest = [...read.data.data].sort((a, b) => b.created - a.created);
+    const giving = newest.find((subscription) => PLUS_STATES.has(subscription.status));
+    const shown = giving ?? newest[0];
+    return {
+      plan: giving ? "plus" : "free",
+      providerSubscriptionId: shown?.id ?? null,
+      status: shown?.status ?? "none",
+    };
+  }
+
+  private post(path: string, form: URLSearchParams, idempotencyKey?: string): Promise<unknown> {
+    return this.request("POST", path, form, idempotencyKey);
+  }
+
+  private async request(
+    method: "GET" | "POST",
     path: string,
-    form: URLSearchParams,
+    form?: URLSearchParams,
     idempotencyKey?: string,
   ): Promise<unknown> {
     const send = this.options.fetch ?? globalThis.fetch;
@@ -108,15 +166,15 @@ export class StripePayments implements PaymentsAdapter {
     let response: Response;
     try {
       response = await send(`${base}${path}`, {
-        method: "POST",
+        method,
         headers: {
           Authorization: `Bearer ${this.options.secretKey}`,
-          "Content-Type": "application/x-www-form-urlencoded",
+          ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
           // Stripe answers a repeat of the same key with the first answer, so a retry of the
           // same event never makes a second checkout.
           ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
         },
-        body: form.toString(),
+        ...(form ? { body: form.toString() } : {}),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch {
@@ -138,12 +196,24 @@ export class StripePayments implements PaymentsAdapter {
   }
 }
 
-function isHttpsAddress(value: string): boolean {
+/**
+ * Whether an address Stripe answered is one of its own payment pages: https, on one of the
+ * hosts that inbound redaction removes (src/secrets/redact.ts), and on no other port. A link
+ * on any other host would go out, and come back pasted, with nothing to take it out again.
+ */
+function isPaymentPage(value: string): boolean {
   if (value.length > 2048 || /\s/.test(value)) {
     return false;
   }
   try {
-    return new URL(value).protocol === "https:";
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" &&
+      url.port === "" &&
+      url.username === "" &&
+      url.password === "" &&
+      PAYMENT_PAGE_HOSTS.includes(url.hostname.toLowerCase())
+    );
   } catch {
     return false;
   }
@@ -214,7 +284,7 @@ export function verifyStripeSignature(
 }
 
 export type StripeEvent =
-  | { kind: "change"; event: BillingChanged }
+  | { kind: "change"; claim: BillingClaim }
   | { kind: "ignored"; reason: string }
   | { kind: "unreadable"; reason: string };
 
@@ -251,11 +321,30 @@ const Subscription = z.object({
 /** The subscription states in which the buyer has Plus. Any other state is the free plan. */
 const PLUS_STATES = new Set(["active", "trialing"]);
 
+/** A page of a customer's subscriptions, as `GET /v1/subscriptions` answers. */
+const SubscriptionList = z.object({
+  data: z
+    .array(
+      z.object({
+        id: z.string().regex(STRIPE_ID),
+        status: z.string().regex(/^[a-z_]{1,60}$/),
+        /** Unix seconds. */
+        created: z.number().int(),
+      }),
+    )
+    .max(100),
+  has_more: z.boolean(),
+});
+
 /**
- * What a verified delivery means for a buyer's plan (docs/billing.md, "The webhook"). The
+ * What a verified delivery claims for a buyer's plan (docs/billing.md, "The webhook"). Which
+ * buyer it is about is not settled here: the provider's customer id decides that from the
+ * stored rows, and the id of ours the delivery carries is only checked against them. The
  * event's id becomes the id of our event, so a repeat delivery is dropped by the router.
+ * `provider` is the name of the adapter whose ids these are: "stripe", or the stand-in's,
+ * which signs its deliveries as Stripe does.
  */
-export function readStripeEvent(payload: unknown): StripeEvent {
+export function readStripeEvent(payload: unknown, provider = "stripe"): StripeEvent {
   const envelope = Envelope.safeParse(payload);
   if (!envelope.success) {
     return { kind: "unreadable", reason: "the delivery is not a Stripe event" };
@@ -265,7 +354,7 @@ export function readStripeEvent(payload: unknown): StripeEvent {
     type: "billing.changed" as const,
     source: "billing" as const,
     externalId: id,
-    provider: "stripe",
+    provider,
   };
   switch (type) {
     case "checkout.session.completed": {
@@ -276,15 +365,13 @@ export function readStripeEvent(payload: unknown): StripeEvent {
       if (session.data.mode !== "subscription" || session.data.payment_status !== "paid") {
         return { kind: "ignored", reason: "a checkout that is not a paid subscription" };
       }
-      const customerId = ourCustomer(session.data.client_reference_id);
-      if (!customerId) {
-        return { kind: "ignored", reason: "a checkout that names no customer of ours" };
-      }
       return {
         kind: "change",
-        event: {
+        claim: {
           ...base,
-          customerId,
+          // We set it when we made the session. It may bind the provider's customer to this
+          // buyer when neither is bound yet; it never moves a binding.
+          claimedCustomer: claimed(session.data.client_reference_id),
           plan: "plus",
           providerCustomerId: session.data.customer,
           providerSubscriptionId: session.data.subscription,
@@ -298,17 +385,15 @@ export function readStripeEvent(payload: unknown): StripeEvent {
       if (!subscription.success) {
         return { kind: "unreadable", reason: "a subscription could not be read" };
       }
-      const customerId = ourCustomer(subscription.data.metadata?.[CUSTOMER_METADATA_KEY]);
-      if (!customerId) {
-        return { kind: "ignored", reason: "a subscription that names no customer of ours" };
-      }
       const plus =
         type === "customer.subscription.updated" && PLUS_STATES.has(subscription.data.status);
       return {
         kind: "change",
-        event: {
+        claim: {
           ...base,
-          customerId,
+          // A subscription made some other way, such as on the provider's own page, carries
+          // none, and is then about the buyer its customer is bound to.
+          claimedCustomer: claimed(subscription.data.metadata?.[CUSTOMER_METADATA_KEY]),
           plan: plus ? "plus" : "free",
           providerCustomerId: subscription.data.customer,
           providerSubscriptionId: subscription.data.id,
@@ -321,7 +406,12 @@ export function readStripeEvent(payload: unknown): StripeEvent {
   }
 }
 
-/** Our own id for the buyer, when the value is in its shape. */
-function ourCustomer(value: string | null | undefined): string | undefined {
-  return value && UUID.test(value) ? value.toLowerCase() : undefined;
+/**
+ * The id of ours a delivery gives, lower-cased, or undefined when it gives none. A value that
+ * is not in our ids' shape is still a claim: it names no buyer of ours, so it binds nobody and
+ * is refused against a binding.
+ */
+function claimed(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed.slice(0, 200).toLowerCase() : undefined;
 }

@@ -2,10 +2,11 @@
 
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MessageGate } from "../src/agent/gates.js";
-import { Alerts } from "../src/alerts/runner.js";
-import type { AlertLimits } from "../src/alerts/types.js";
+import type { ModelRequest, ModelResponse } from "../src/agent/model.js";
+import { call } from "../src/agent/models/scripted.js";
+import { ALERT_NOTE_HEAD } from "../src/alerts/runner.js";
 import {
   allowanceGate,
   registerPlanCommands,
@@ -16,14 +17,15 @@ import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
 import type { FakePayments } from "../src/billing/payments.js";
 import type { PlanLinks } from "../src/billing/types.js";
 import {
-  ALLOWANCE_NOTICE_FREE,
+  allowanceNoticeFree,
+  MANAGE_PLAN_TEXT,
   PAST_GRACE_FREE,
+  PAST_GRACE_NO_LINK,
   PAST_GRACE_PLUS,
-  UPGRADE_TEXT,
+  upgradeText,
 } from "../src/billing/wording.js";
 import type { Database } from "../src/db/client.js";
-import { ensureCustomerConversation } from "../src/db/queries.js";
-import { customers, events, messages, runSteps, runs } from "../src/db/schema.js";
+import { customers, events, messages, runSteps, runs, searches } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import {
   NO_SEARCH_TO_END,
@@ -38,16 +40,38 @@ import {
   harness,
   newPhone,
   replyOnce,
+  toolOutputs,
 } from "./helpers.js";
+import { carsOf, checkFor, fakeListings, runningSearch } from "./search-helpers.js";
 
-/** The limits an alert is held to, as the default settings give them. */
-const ALERT_LIMITS: AlertLimits = {
-  quietStartHour: 21,
-  quietEndHour: 8,
-  unaskedPerDay: 3,
-  PRICE_DROP_MIN_DOLLARS: 250,
-  PRICE_DROP_MIN_PERCENT: 1,
-};
+/** Whether a request is an alert run's: it is offered the alert tools. */
+const isAlertRun = (request: ModelRequest) =>
+  request.tools.some((tool) => tool.name === "send_alert");
+
+/** The alerts model: sends the first car of code's note with fixed words, once. */
+function alertOnce(request: ModelRequest): ModelResponse {
+  if (toolOutputs(request).length > 0) {
+    return { toolCalls: [] };
+  }
+  const note = request.messages.find(
+    (message) => message.role === "user" && message.content.startsWith(ALERT_NOTE_HEAD),
+  );
+  if (note?.role !== "user") {
+    throw new Error("the alert run was given no note");
+  }
+  const marker = "within each kind of news:\n";
+  const cars = JSON.parse(note.content.slice(note.content.indexOf(marker) + marker.length)) as {
+    listing_id: string;
+  }[];
+  return {
+    toolCalls: [
+      call("send_alert", {
+        listing_ids: cars.slice(0, 1).map((car) => car.listing_id),
+        message: "This one fits what you asked for.",
+      }),
+    ],
+  };
+}
 
 let database: Database;
 beforeAll(async () => {
@@ -110,7 +134,10 @@ describe("the allowance on the free plan, as the contract sets it", () => {
     await texts(h, phone, numbered(1, 29));
     expect(h.messaging.bodies(phone)).toEqual(Array(29).fill("ok"));
     await texts(h, phone, ["text 30"]);
-    expect(h.messaging.bodies(phone).slice(29)).toEqual([withLink(h, ALLOWANCE_NOTICE_FREE), "ok"]);
+    expect(h.messaging.bodies(phone).slice(29)).toEqual([
+      withLink(h, allowanceNoticeFree(h.ambaron.config)),
+      "ok",
+    ]);
     await texts(h, phone, ["text 31", "text 32"]);
     expect(h.messaging.bodies(phone).slice(31)).toEqual(["ok", "ok"]);
     expect(fake(h).checkouts).toHaveLength(1);
@@ -123,7 +150,7 @@ describe("the allowance, its grace and past it", () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const phone = newPhone();
     await texts(h, phone, numbered(1, 5));
-    const notice = withLink(h, ALLOWANCE_NOTICE_FREE);
+    const notice = withLink(h, allowanceNoticeFree(h.ambaron.config));
     expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", notice, "ok", "ok", "ok"]);
     const asked = h.model.requests.length;
     const ran = await runCount(h, phone);
@@ -154,6 +181,32 @@ describe("the allowance, its grace and past it", () => {
     expect(states.every((row) => row.status === "done")).toBe(true);
   });
 
+  it("does not count a past-the-grace line that surely never arrived, and does count one that may have", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const refused = newPhone();
+    await texts(h, refused, numbered(1, 5));
+    const sent = h.messaging.bodies(refused).length;
+    h.messaging.mode = "refuse";
+    await texts(h, refused, ["text 6"]);
+    h.messaging.mode = "ok";
+    expect(h.messaging.bodies(refused)).toHaveLength(sent);
+    // Inside the 24 hours, and the line is sent: the one before it never reached the buyer.
+    await texts(h, refused, ["text 7"]);
+    expect(h.messaging.bodies(refused).slice(sent)).toEqual([withLink(h, PAST_GRACE_FREE)]);
+    await texts(h, refused, ["text 8"]);
+    expect(h.messaging.bodies(refused)).toHaveLength(sent + 1);
+
+    const unknown = newPhone();
+    await texts(h, unknown, numbered(1, 5));
+    const before = h.messaging.bodies(unknown).length;
+    h.messaging.mode = "unknown";
+    await texts(h, unknown, ["text 6"]);
+    h.messaging.mode = "ok";
+    await texts(h, unknown, ["text 7"]);
+    // It may have arrived, so nothing more inside the 24 hours.
+    expect(h.messaging.bodies(unknown)).toHaveLength(before);
+  });
+
   it("keeps every link out of the stored messages, the trace and the model's context", async () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const phone = newPhone();
@@ -165,7 +218,7 @@ describe("the allowance, its grace and past it", () => {
     const stored = await scope.run((tx) =>
       tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "out")),
     );
-    expect(stored.map((row) => row.body)).toContain(ALLOWANCE_NOTICE_FREE);
+    expect(stored.map((row) => row.body)).toContain(allowanceNoticeFree(h.ambaron.config));
     expect(stored.map((row) => row.body)).toContain(PAST_GRACE_FREE);
     expect(JSON.stringify(stored)).not.toContain(host);
     const steps = await scope.run((tx) => tx.select().from(runSteps));
@@ -175,40 +228,48 @@ describe("the allowance, its grace and past it", () => {
     expect(everythingTheModelSaw(h.model)).not.toContain("cs_test_");
   });
 
-  it("counts a text the gate answered alone, an alert and a fixed text as nothing, and alerts still go out past the limit", async () => {
-    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
-    const phone = newPhone();
-    await texts(h, phone, numbered(1, 7));
-    const scope = await h.scopeFor(phone);
-    const since = monthStartOnClock(h.clock.now(), "America/New_York");
-    expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(5);
-
-    // An alert run reaches a model and is still not one of the buyer's texts.
-    vi.spyOn(h.ambaron.alerts, "handle").mockImplementation(async (input) => {
-      const conversationId = await input.scope.run((tx) =>
-        ensureCustomerConversation(tx, input.scope.customerId),
-      );
-      return input.runModel({
-        conversationId,
-        eventNote: "[Cars a check found.]",
-        alert: { searchId: input.event.searchId, items: [], limits: ALERT_LIMITS },
+  it("counts a text the gate answered alone, an alert and a fixed text as nothing, and a real alert still reaches a buyer past the grace", async () => {
+    // The check looks across customers, so this test has a database of its own.
+    const own = await freshDatabase();
+    try {
+      const talk = replyOnce("ok") as (request: ModelRequest, turn: number) => ModelResponse;
+      const h = harness(own, {
+        settings: SMALL,
+        script: (request, turn) => (isAlertRun(request) ? alertOnce(request) : talk(request, turn)),
       });
-    });
-    const found = await h.ambaron.router.ingest({
-      type: "search.found",
-      source: "check",
-      externalId: `check-${randomUUID()}`,
-      customerId: scope.customerId,
-      searchId: randomUUID(),
-      checkCount: 1,
-      items: [{ listingId: randomUUID(), kind: "new" }],
-    });
-    expect(found.status).toBe("accepted");
-    expect(vi.mocked(h.ambaron.alerts.handle)).toHaveBeenCalledTimes(1);
-    const kinds = await scope.run((tx) => tx.select({ trust: runs.trust }).from(runs));
-    expect(kinds.filter((row) => row.trust === "alert")).toHaveLength(1);
-    expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(5);
-    expect(h.ambaron.alerts).toBeInstanceOf(Alerts);
+      const phone = newPhone();
+      await texts(h, phone, numbered(1, 7));
+      const scope = await h.scopeFor(phone);
+      const since = monthStartOnClock(h.clock.now(), "America/New_York");
+      expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(5);
+      // Past the grace: the buyer's last text got nothing at all.
+      const sent = h.messaging.bodies(phone).length;
+      expect(h.messaging.bodies(phone).at(-1)).toBe(withLink(h, PAST_GRACE_FREE));
+
+      // The stand-in lists its made-up cars when it is made; two hours on, none is new to a
+      // search made now, so the car added next is the one the check finds.
+      h.clock.advanceMinutes(120);
+      const searchId = await runningSearch(h, scope);
+      const car = fakeListings(h).add({ make: "Honda", model: "CR-V" });
+      h.clock.advanceMinutes(1);
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.update(searches).set({ nextCheckAt: h.clock.now() }).where(eq(searches.id, searchId)),
+      );
+      expect(await checkFor(h).run()).toMatchObject({ found: 1 });
+
+      // The real alert runner ran a model at the alert level and its text went out.
+      expect(h.model.requests.filter(isAlertRun)).toHaveLength(1);
+      expect(h.messaging.bodies(phone)).toHaveLength(sent + 1);
+      expect(h.messaging.bodies(phone).at(-1)).toMatch(/\n\nThis one fits what you asked for\.$/);
+      const [row] = await carsOf(h, searchId);
+      expect(row).toMatchObject({ vin: car.vin, status: "shown" });
+      const kinds = await scope.run((tx) => tx.select({ trust: runs.trust }).from(runs));
+      expect(kinds.filter((entry) => entry.trust === "alert")).toHaveLength(1);
+      // And the meter did not count it.
+      expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(5);
+    } finally {
+      await own.close();
+    }
   });
 
   it("acts by itself on plus or upgrade as the whole message past the grace, and not on a longer message", async () => {
@@ -225,9 +286,13 @@ describe("the allowance, its grace and past it", () => {
     expect(fake(h).checkouts).toHaveLength(checkouts);
 
     await texts(h, phone, ["  PLUS "]);
-    expect(h.messaging.bodies(phone).slice(sent)).toEqual([withLink(h, UPGRADE_TEXT)]);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual([
+      withLink(h, upgradeText(h.ambaron.config)),
+    ]);
     await texts(h, phone, ["Upgrade"]);
-    expect(h.messaging.bodies(phone).slice(sent + 1)).toEqual([withLink(h, UPGRADE_TEXT)]);
+    expect(h.messaging.bodies(phone).slice(sent + 1)).toEqual([
+      withLink(h, upgradeText(h.ambaron.config)),
+    ]);
     expect(fake(h).checkouts).toHaveLength(checkouts + 2);
     expect(h.model.requests).toHaveLength(asked);
   });
@@ -244,7 +309,12 @@ describe("the allowance, its grace and past it", () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     // The searches slice registers "pause", "resume" and "end my search" (src/searches/commands.ts).
     expect(h.ambaron.commands.words()).toEqual([
+      "billing",
+      "cancel my plan",
+      "cancel my subscription",
+      "cancel plus",
       "end my search",
+      "manage plan",
       "pause",
       "plus",
       "resume",
@@ -344,14 +414,16 @@ describe("the allowance, its grace and past it", () => {
     expect(h.messaging.bodies(phone)).toEqual([
       "ok",
       "ok",
-      withLink(h, ALLOWANCE_NOTICE_FREE, 0),
+      withLink(h, allowanceNoticeFree(h.ambaron.config), 0),
       "ok",
       "ok",
       "ok",
       withLink(h, PAST_GRACE_FREE, 1),
     ]);
     await texts(h, phone, ["plus"]);
-    expect(h.messaging.bodies(phone).slice(7)).toEqual([withLink(h, UPGRADE_TEXT)]);
+    expect(h.messaging.bodies(phone).slice(7)).toEqual([
+      withLink(h, upgradeText(h.ambaron.config)),
+    ]);
     // One checkout for each text with a link, however often the gate was asked.
     expect(fake(h).checkouts).toHaveLength(3);
   });
@@ -366,13 +438,13 @@ describe("the allowance, its grace and past it", () => {
     fake(h).failing = false;
     await texts(h, phone, ["text 4", "text 5"]);
     expect(h.messaging.bodies(phone).slice(3)).toEqual([
-      withLink(h, ALLOWANCE_NOTICE_FREE),
+      withLink(h, allowanceNoticeFree(h.ambaron.config)),
       "ok",
       "ok",
     ]);
     fake(h).failing = true;
     await texts(h, phone, ["text 6"]);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PLUS);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
   });
 
   it("sends no link and offers nothing that cannot be given when payments are off", async () => {
@@ -393,7 +465,11 @@ describe("the allowance, its grace and past it", () => {
           throw new Error("no app yet");
         }
         const commands = new WholeMessageCommands();
-        registerPlanCommands(commands, { outbox: h.ambaron.outbox, plans: off });
+        registerPlanCommands(commands, {
+          outbox: h.ambaron.outbox,
+          plans: off,
+          config: h.ambaron.config,
+        });
         return allowanceGate({
           outbox: h.ambaron.outbox,
           clock: h.clock,
@@ -406,10 +482,109 @@ describe("the allowance, its grace and past it", () => {
     h = harness(database, { script: replyOnce("ok"), settings: SMALL, gates: [gate] });
     const phone = newPhone();
     await texts(h, phone, numbered(1, 6));
-    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok", "ok", "ok", PAST_GRACE_PLUS]);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok", "ok", "ok", PAST_GRACE_NO_LINK]);
     h.clock.advanceMinutes(DAY_MINUTES + 1);
     await texts(h, phone, ["plus"]);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
+  });
+});
+
+describe("the way to the page that cancels Plus", () => {
+  /** A Plus buyer with a provider customer on record, as a verified delivery leaves them. */
+  async function plusOnRecord(h: Harness, phone: string): Promise<void> {
+    const { customerId } = await h.scopeFor(phone);
+    const tail = randomUUID().replaceAll("-", "").slice(0, 16);
+    await h.ambaron.router.ingest({
+      type: "billing.changed",
+      source: "billing",
+      externalId: `evt_${tail}`,
+      customerId,
+      plan: "plus",
+      provider: "stand-in",
+      providerCustomerId: `cus_${tail}`,
+      providerSubscriptionId: `sub_${tail}`,
+      status: "active",
+    });
+  }
+
+  function withPortal(h: Harness): string {
+    const url = fake(h).portals.at(-1)?.url;
+    if (!url) {
+      throw new Error("no portal page was made");
+    }
+    return MANAGE_PLAN_TEXT.replace(LINK, url);
+  }
+
+  it("is texted to a Plus buyer at any point in the month, inside the allowance and past the grace, with no model run", async () => {
+    const h = harness(database, {
+      script: replyOnce("ok"),
+      settings: { TEXTS_PER_MONTH_PLUS: "2", TEXTS_GRACE_PLUS: "1" },
+    });
+    const phone = newPhone();
+    await texts(h, phone, ["hello"]);
+    await plusOnRecord(h, phone);
+    const asked = h.model.requests.length;
+    const sent = h.messaging.bodies(phone).length;
+
+    await texts(h, phone, [" Cancel my subscription"]);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual([withPortal(h)]);
+    expect(h.model.requests).toHaveLength(asked);
+    // Past the grace: the line names the words, and the words still work.
+    await texts(h, phone, ["text 3", "text 4", "text 5"]);
     expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PLUS);
+    expect(PAST_GRACE_PLUS).toContain('To change or cancel Plus, text "manage plan".');
+    for (const words of ["MANAGE PLAN", "cancel plus", "cancel my plan", "billing"]) {
+      await texts(h, phone, [words]);
+      expect(h.messaging.bodies(phone).at(-1), words).toBe(withPortal(h));
+    }
+    expect(fake(h).portals).toHaveLength(5);
+  });
+
+  it("is any other text for a free buyer, and for a Plus buyer with no provider customer on record", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const free = newPhone();
+    await texts(h, free, ["hello", "billing"]);
+    expect(h.messaging.bodies(free)).toEqual(["ok", "ok"]);
+    const unrecorded = newPhone();
+    await texts(h, unrecorded, ["hello"]);
+    await setPlus(h, unrecorded);
+    await texts(h, unrecorded, ["manage plan"]);
+    expect(h.messaging.bodies(unrecorded)).toEqual(["ok", "ok"]);
+    expect(fake(h).portals).toEqual([]);
+    // A bare "cancel" is still the opt-out word, not the way to the page.
+    await texts(h, unrecorded, ["cancel"]);
+    expect(h.messaging.bodies(unrecorded).at(-1)).not.toBe("ok");
+    expect(fake(h).portals).toEqual([]);
+  });
+
+  it("is sent once when the gate is asked again for the same event", async () => {
+    let h: Harness | undefined;
+    const twice: MessageGate = {
+      name: "allowance, asked twice",
+      async check(input) {
+        if (!h) {
+          throw new Error("no app yet");
+        }
+        const gate = allowanceGate({
+          outbox: h.ambaron.outbox,
+          clock: h.clock,
+          config: h.ambaron.config,
+          plans: h.ambaron.billing,
+          commands: h.ambaron.commands,
+        });
+        await gate.check(input);
+        return gate.check(input);
+      },
+    };
+    h = harness(database, { script: replyOnce("ok"), gates: [twice] });
+    const phone = newPhone();
+    await texts(h, phone, ["hello"]);
+    await plusOnRecord(h, phone);
+    await texts(h, phone, ["manage plan"]);
+    expect(fake(h).portals).toHaveLength(1);
+    expect(
+      h.messaging.bodies(phone).filter((body) => body === withPortal(h as Harness)),
+    ).toHaveLength(1);
   });
 });
 
