@@ -12,10 +12,14 @@ export interface PaymentsAdapter {
   /**
    * A checkout page for Plus. `customerRef` is our own id for the buyer, carried as the
    * provider's client reference so that the delivery that says it was paid names them.
+   * `providerCustomerId` is the provider customer the buyer is bound to, when there is one:
+   * the checkout is made for that customer, so a buyer who comes back to Plus keeps the one
+   * provider customer a buyer may have (docs/billing.md, rule 8).
    */
   createCheckout(input: {
     customerRef: string;
     idempotencyKey: string;
+    providerCustomerId?: string | undefined;
   }): Promise<{ url: string; sessionId: string }>;
   /** The provider's own page for cancelling or changing the card. */
   createPortal(input: { providerCustomerId: string }): Promise<{ url: string }>;
@@ -50,6 +54,7 @@ export class FakePayments implements PaymentsAdapter {
   readonly checkouts: {
     customerRef: string;
     idempotencyKey: string;
+    providerCustomerId?: string | undefined;
     url: string;
     sessionId: string;
   }[] = [];
@@ -66,6 +71,7 @@ export class FakePayments implements PaymentsAdapter {
   async createCheckout(input: {
     customerRef: string;
     idempotencyKey: string;
+    providerCustomerId?: string | undefined;
   }): Promise<{ url: string; sessionId: string }> {
     if (this.failing) {
       throw new PaymentsError("the stand-in payment provider is set to fail", { status: 503 });

@@ -129,14 +129,14 @@ describe("what a Stripe event means for a plan", () => {
     metadata: { [CUSTOMER_METADATA_KEY]: CUSTOMER },
   });
 
-  it("turns a paid subscription checkout into Plus, with the provider's ids and the event's id", () => {
+  it("turns a paid subscription checkout into a claim of Plus, with the provider's ids, the event's id and the buyer it names", () => {
     expect(readStripeEvent(event("checkout.session.completed", paidCheckout))).toEqual({
       kind: "change",
-      event: {
+      claim: {
         type: "billing.changed",
         source: "billing",
         externalId: "evt_1Abc",
-        customerId: CUSTOMER,
+        claimedCustomer: CUSTOMER,
         plan: "plus",
         provider: "stripe",
         providerCustomerId: "cus_1",
@@ -154,26 +154,38 @@ describe("what a Stripe event means for a plan", () => {
         subscription: { id: "sub_9" },
       }),
     );
-    expect(read.kind === "change" && read.event.providerCustomerId).toBe("cus_9");
-    expect(read.kind === "change" && read.event.providerSubscriptionId).toBe("sub_9");
+    expect(read.kind === "change" && read.claim.providerCustomerId).toBe("cus_9");
+    expect(read.kind === "change" && read.claim.providerSubscriptionId).toBe("sub_9");
   });
 
-  it("ignores a checkout that is not a paid subscription, or names no customer of ours", () => {
+  it("ignores a checkout that is not a paid subscription", () => {
     for (const object of [
       { ...paidCheckout, payment_status: "unpaid" },
       { ...paidCheckout, mode: "payment" },
-      { ...paidCheckout, client_reference_id: null },
-      { ...paidCheckout, client_reference_id: "+15551234567" },
-      { ...paidCheckout, client_reference_id: `${CUSTOMER}x` },
     ]) {
       expect(readStripeEvent(event("checkout.session.completed", object)).kind).toBe("ignored");
     }
   });
 
+  it("passes on the id of ours a delivery gives as a claim only, lower-cased, and the adapter's name", () => {
+    const claimOf = (value: unknown) => {
+      const read = readStripeEvent(
+        event("checkout.session.completed", { ...paidCheckout, client_reference_id: value }),
+        "stand-in",
+      );
+      return read.kind === "change" ? [read.claim.claimedCustomer, read.claim.provider] : read;
+    };
+    expect(claimOf(CUSTOMER.toUpperCase())).toEqual([CUSTOMER, "stand-in"]);
+    // Which buyer it is about is the stored rows' to say (test/billing-webhook.test.ts).
+    expect(claimOf(null)).toEqual([undefined, "stand-in"]);
+    expect(claimOf("  ")).toEqual([undefined, "stand-in"]);
+    expect(claimOf("+15551234567")).toEqual(["+15551234567", "stand-in"]);
+  });
+
   it("turns an active or trialing subscription into Plus and every other state into free", () => {
     const plan = (type: string, status: string) => {
       const read = readStripeEvent(event(type, subscription(status)));
-      return read.kind === "change" ? read.event.plan : read.kind;
+      return read.kind === "change" ? read.claim.plan : read.kind;
     };
     expect(plan("customer.subscription.updated", "active")).toBe("plus");
     expect(plan("customer.subscription.updated", "trialing")).toBe("plus");
@@ -185,12 +197,12 @@ describe("what a Stripe event means for a plan", () => {
     expect(plan("customer.subscription.deleted", "active")).toBe("free");
   });
 
-  it("ignores a subscription with no id of ours on it, and every other kind of event", () => {
-    expect(
-      readStripeEvent(
-        event("customer.subscription.updated", { ...subscription("active"), metadata: {} }),
-      ).kind,
-    ).toBe("ignored");
+  it("reads a subscription with no id of ours on it as a claim that names nobody, and ignores every other kind of event", () => {
+    const bare = readStripeEvent(
+      event("customer.subscription.updated", { ...subscription("active"), metadata: {} }),
+    );
+    expect(bare.kind === "change" && bare.claim.claimedCustomer).toBeUndefined();
+    expect(bare.kind).toBe("change");
     for (const type of ["invoice.paid", "customer.created", "charge.refunded"]) {
       expect(readStripeEvent(event(type, {})).kind, type).toBe("ignored");
     }
@@ -252,6 +264,33 @@ describe("the Stripe adapter", () => {
     expect(form.get(`subscription_data[metadata][${CUSTOMER_METADATA_KEY}]`)).toBe(CUSTOMER);
     expect(form.get("success_url")).toBe("https://ambaron.test");
     expect(sent[0]?.init.signal).toBeInstanceOf(AbortSignal);
+    // No customer of Stripe's is named for a buyer who has none on record.
+    expect(form.has("customer")).toBe(false);
+  });
+
+  it("makes the checkout for the provider customer the buyer is bound to, when there is one", async () => {
+    const sent: Sent[] = [];
+    const stripe = adapter(
+      answering(
+        200,
+        { id: "cs_test_abc", url: "https://checkout.stripe.com/c/pay/cs_test_abc" },
+        sent,
+      ),
+    );
+    await stripe.createCheckout({
+      customerRef: CUSTOMER,
+      idempotencyKey: "key-2",
+      providerCustomerId: "cus_Bound1",
+    });
+    expect(new URLSearchParams(String(sent[0]?.init.body)).get("customer")).toBe("cus_Bound1");
+    await expect(
+      stripe.createCheckout({
+        customerRef: CUSTOMER,
+        idempotencyKey: "key-3",
+        providerCustomerId: "cus_1&mode=payment",
+      }),
+    ).rejects.toThrow("the Stripe customer id is not in Stripe's shape");
+    expect(sent).toHaveLength(1);
   });
 
   it("makes a portal page for the provider's customer", async () => {

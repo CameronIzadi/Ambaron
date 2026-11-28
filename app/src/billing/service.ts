@@ -9,8 +9,14 @@ import type { Db } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
 import type { Vault } from "../secrets/vault.js";
 import { type PaymentsAdapter, PaymentsError } from "./payments.js";
-import { applyPlanChange, providerCustomerOf } from "./store.js";
-import type { BillingEventInput, BillingEvents, PlanLinks } from "./types.js";
+import { applyPlanChange, buyerForClaim, providerCustomerOf } from "./store.js";
+import type {
+  BillingBuyer,
+  BillingClaim,
+  BillingEventInput,
+  BillingEvents,
+  PlanLinks,
+} from "./types.js";
 
 export interface BillingDeps {
   db: Db;
@@ -59,13 +65,26 @@ export class Billing implements BillingEvents, PlanLinks {
 
   async sealedCheckout(customerId: string, key: string): Promise<string> {
     const payments = this.needPayments();
+    const account = await providerCustomerOf(this.deps.db, customerId);
     const { url } = await payments.createCheckout({
       customerRef: customerId,
       // Its own key for the provider, made from the text's, so that a second try of the same
       // text asks for the same checkout.
       idempotencyKey: idempotencyKey("checkout", key),
+      providerCustomerId:
+        account && account.provider === payments.name ? account.providerCustomerId : undefined,
     });
     return this.deps.vault.seal(url);
+  }
+
+  /** Which buyer a verified delivery is about, asked by the webhook route before it raises the event. */
+  buyerFor(claim: BillingClaim): Promise<BillingBuyer> {
+    return buyerForClaim(this.deps.db, claim);
+  }
+
+  /** The name of the payment provider whose ids the webhook's events carry, when payments are on. */
+  get providerName(): string | undefined {
+    return this.deps.payments?.name;
   }
 
   async sealedPortal(customerId: string): Promise<string | undefined> {
