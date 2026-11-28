@@ -12,6 +12,7 @@ import { FIRST_MESSAGE_NOTE, WELCOMED_FIRST_MESSAGE_NOTE } from "../src/agent/co
 import type { StoredMessage } from "../src/agent/gates.js";
 import { stateNoteOf } from "../src/agent/model.js";
 import { call, type Script } from "../src/agent/models/scripted.js";
+import { NOTHING_SAID_TEXT } from "../src/agent/runner.js";
 import { ALERTS_OFF_TEXT } from "../src/alerts/wording.js";
 import { textsRunSince } from "../src/billing/meter.js";
 import type { Database } from "../src/db/client.js";
@@ -144,6 +145,17 @@ describe("the welcome to the buyer's first text", () => {
     await h.text(phone, "and a RAV4", { chatId: CHAT });
     const later = stateNoteOf(h.model.requests.at(-1) ?? { messages: [] });
     expect(later).not.toContain("This is the buyer's first message to you.");
+  });
+
+  it("still owes the buyer an answer after the welcome: a run that says nothing sends the fixed line", async () => {
+    const h = harness(database, {
+      script: () => ({ toolCalls: [] }),
+      welcome: true,
+      nothingSaidLine: true,
+    });
+    const phone = newPhone();
+    await h.text(phone, "is anyone there?");
+    expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT, NOTHING_SAID_TEXT]);
   });
 
   it("gives a second text no welcome", async () => {
