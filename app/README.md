@@ -74,7 +74,7 @@ text / check / timer / tap / payment delivery
 1. **The rules.** The same words for every buyer and every run of one kind: the fixed rules (`RULES`, or `ALERT_RULES` for an alert run) and one sentence on what started the run. No time, no name, no id and none of the buyer's state.
 2. **The conversation:** between 30 and 39 of its newest messages, as stored, with a line in front of each of the buyer's that says when they sent it on their own clock. The window starts only at a multiple of ten messages, so its first message stays the same for ten messages running.
 3. **The event's note,** for a report from outside or an alert run: for an alert, the search and each car the check found, with its listing id and stored facts.
-4. **One note that code writes,** last: the time, the buyer's timezone, a line on their first message or on alerts being off, and everything known as JSON (their card, their searches, the cars shown in the last two weeks, open tasks, what waits for approval, texts that did not go through, and `from_others`).
+4. **One note that code writes,** last: the time, the buyer's timezone, a line on their first message or on alerts being off, and everything known as JSON (their card, their plan with its limits and the times of day their searches are checked, their searches, the cars shown in the last two weeks, open tasks, what waits for approval, texts that did not go through, and `from_others`).
 
 The order is for the provider's prompt cache, which matches a request only from its start: with the time and the state last, everything before them reads the same in the buyer's next run. No caching parameter is sent. **None of this layout has met the live API.**
 

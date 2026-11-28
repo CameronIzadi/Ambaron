@@ -14,7 +14,14 @@ import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { customerIdentities, events, messages, runs, searches } from "../src/db/schema.js";
+import {
+  customerIdentities,
+  customers,
+  events,
+  messages,
+  runs,
+  searches,
+} from "../src/db/schema.js";
 import type { Scope } from "../src/db/scope.js";
 import { systemRun } from "../src/db/scope.js";
 import { STATE_LABEL } from "../src/http/dev-viewer.js";
@@ -316,6 +323,105 @@ describe("the note code writes", () => {
     expect(html.split("What you know, as JSON:")).toHaveLength(2);
     expect(html.indexOf(STATE_LABEL)).toBeLessThan(html.indexOf("What you know, as JSON:"));
     expect(html).not.toContain("&quot;role&quot;: &quot;state&quot;");
+  });
+});
+
+describe("the buyer's plan in the note", () => {
+  const knownOf = (note: string) =>
+    JSON.parse(note.slice(note.indexOf("{", note.indexOf("What you know, as JSON:")))) as Json;
+
+  async function setPlan(h: ReturnType<typeof harness>, scope: Scope, plan: "free" | "plus") {
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(customers).set({ plan }).where(eq(customers.id, scope.customerId)),
+    );
+  }
+
+  it("holds the free plan's limits for a free buyer and Plus's once the plan changes, straight after the card", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const phone = newPhone();
+    await h.text(phone, "hi");
+    const scope = await h.scopeFor(phone);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    const planOf = async () =>
+      knownOf(
+        stateNoteOf(
+          await buildContext(scope, {
+            trust: "customer",
+            clock: h.clock,
+            conversationId,
+            planSettings: h.ambaron.config,
+          }),
+        ),
+      );
+
+    const free = await planOf();
+    expect(free.buyer_plan).toEqual({
+      plan: "free",
+      searches_allowed: 1,
+      checks_a_day: 1,
+      checked_at: ["09:00"],
+      texts_a_month: 30,
+    });
+    const keys = Object.keys(free);
+    expect(keys.indexOf("buyer_plan")).toBe(keys.indexOf("buyer_card") + 1);
+
+    await setPlan(h, scope, "plus");
+    expect((await planOf()).buyer_plan).toEqual({
+      plan: "plus",
+      searches_allowed: 5,
+      checks_a_day: 2,
+      checked_at: ["09:00", "18:00"],
+      texts_a_month: 150,
+    });
+
+    // A run the buyer's text starts is given it too: the runner hands the settings on.
+    await h.text(phone, "am I on Plus now?");
+    const asked = h.model.requests.at(-1);
+    expect(knownOf(stateNoteOf(asked ?? { messages: [] })).buyer_plan).toMatchObject({
+      plan: "plus",
+    });
+  });
+
+  it("is left out when no plan settings are given, and no limits are made up", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const phone = newPhone();
+    await h.text(phone, "hi");
+    const scope = await h.scopeFor(phone);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    const note = stateNoteOf(
+      await buildContext(scope, { trust: "customer", clock: h.clock, conversationId }),
+    );
+    expect(knownOf(note)).not.toHaveProperty("buyer_plan");
+    expect(note).not.toContain("searches_allowed");
+  });
+
+  it("leaves the rules byte for byte the same for a free buyer and a Plus buyer", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const free = newPhone();
+    const plus = newPhone();
+    await h.text(free, "hi");
+    await h.text(plus, "hi");
+    await setPlan(h, await h.scopeFor(plus), "plus");
+    h.clock.advanceMinutes(1);
+    await h.text(free, "what plan am I on?");
+    const forFree = h.model.requests.at(-1);
+    await h.text(plus, "what plan am I on?");
+    const forPlus = h.model.requests.at(-1);
+    expect(forFree?.system).toBeTruthy();
+    expect(forPlus?.system).toBe(forFree?.system);
+    expect(forFree?.system).toContain('"buyer_plan" in the note');
+    expect(forFree?.system).not.toContain('"plan": "free"');
+    expect(forPlus?.system).not.toContain('"plan": "plus"');
+    expect(knownOf(stateNoteOf(forFree ?? { messages: [] })).buyer_plan).toMatchObject({
+      plan: "free",
+    });
+    expect(knownOf(stateNoteOf(forPlus ?? { messages: [] })).buyer_plan).toMatchObject({
+      plan: "plus",
+    });
   });
 });
 

@@ -599,6 +599,7 @@ export class Runner {
       conversationId: input.conversationId,
       eventNote: input.eventNote,
       firstMessage: input.firstMessage,
+      planSettings: this.deps.planSettings,
     });
 
     // Exactly what the model is about to be given. Sealed values and approval links are

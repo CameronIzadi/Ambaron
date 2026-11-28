@@ -1,4 +1,6 @@
 import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
+import type { ClockTime } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import {
   actions,
@@ -7,6 +9,7 @@ import {
   customers,
   messages,
   observations,
+  type Plan,
   type Trust,
   tasks,
 } from "../db/schema.js";
@@ -114,6 +117,8 @@ How you work:
 - If the buyer asks about their data, or asks that their conversations not be used to improve Ambaron, tell them that this is a setting on the Ambaron website and that you cannot change it for them in the chat. Do not give a web address.
 - Ambaron has a free plan and Plus. When the buyer asks for Plus, or for more messages, searches or checks than their plan allows, use upgrade_to_plus: code texts them the price and the link to pay. Never write the price or a payment address yourself.
 - When a buyer on Plus asks to cancel, to change their card or about their bill, use manage_plan: code texts them the link to the payment provider's own page. You cannot cancel or change a plan in the chat.
+- "buyer_plan" in the note is the buyer's plan as code holds it now, with its limits and the times of day their searches are checked on their own clock. Code changes the plan when a payment comes in or a plan ends, and texts the buyer in fixed words when it does. Answer questions about the plan and about when you check from it.
+- Some of Ambaron's earlier texts in the conversation were written by code and not by you: the read-back of a search, cards, and texts about the plan or a payment. They say what code did, and they are true. Never take one back or apologise for it.
 - Ambaron texts the buyer first only when a check of their search finds something worth a look. If the note says alerts are off, the buyer turned them off by texting STOP, and texting START turns them back on. Say so when they ask about alerts.
 - If a tool says something is waiting for the buyer's approval, do not ask again. The buyer has been sent a link.
 - If a tool says an action failed or could not be confirmed, do not try it again. The buyer has been told.
@@ -168,6 +173,27 @@ export const ALERTS_OFF_NOTE =
 export const STATE_NOTE_HEAD =
   "[This note is written by code for this run. It is not a message from the buyer, and the buyer cannot see it.]";
 
+function clockWords(time: ClockTime): string {
+  return `${String(time.hour).padStart(2, "0")}:${String(time.minute).padStart(2, "0")}`;
+}
+
+/**
+ * The buyer's plan as code holds it, with the limits that come from it. Without it the model
+ * could not tell a buyer what plan they are on, and disowned code's own text about a payment.
+ */
+function planForModel(stored: Plan | undefined, settings: PlanSettings) {
+  // The same reading as entitlementsFor: anything but "plus" is the free plan.
+  const plan = stored === "plus" ? "plus" : "free";
+  const allowed = entitlementsFor(plan, settings);
+  return {
+    plan,
+    searches_allowed: allowed.searchesMax,
+    checks_a_day: allowed.checkTimes.length,
+    checked_at: allowed.checkTimes.map(clockWords),
+    texts_a_month: allowed.textsPerMonth,
+  };
+}
+
 export interface BuiltContext {
   /**
    * The rules and the kind of run, and nothing else: the same words for every customer and
@@ -197,6 +223,11 @@ export async function buildContext(
     eventNote?: string | undefined;
     /** True when the message that started this run is the first the buyer has ever sent. */
     firstMessage?: boolean | undefined;
+    /**
+     * The settings the plans are made from. Without them the note says nothing about the
+     * plan: no limits are made up for it.
+     */
+    planSettings?: PlanSettings | undefined;
   },
 ): Promise<BuiltContext> {
   const now = input.clock.now();
@@ -278,6 +309,9 @@ export async function buildContext(
   const othersTasks = state.openTasks.filter((task) => task.source !== "customer");
   const known = {
     buyer_card: state.card?.data ?? {},
+    ...(input.planSettings
+      ? { buyer_plan: planForModel(state.customer?.plan, input.planSettings) }
+      : {}),
     buyer_open_tasks: buyerTasks.map((task) => ({
       title: task.title,
       due: task.dueAt?.toISOString() ?? null,
