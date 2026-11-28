@@ -155,7 +155,7 @@ meant only the searches, the three small car cards come out.
 - `check_pages.py`: 0 problems across 60 page, state and width combinations (54 before the sixth sign-in
   state). No sideways overflow, no
   console errors, the menu opens under 960px on every page, every link resolves.
-- `check_flows.py`: 134 steps, 0 failed, on a desktop and on a 390px touch phone (112 before the second
+- `check_flows.py`: 144 steps, 0 failed, on a desktop and on a 390px touch phone (112 before the second
   round). It includes: two
   different phone numbers give a "Check your texts" page that is the same byte for byte; the number and the
   email address never reach the address bar; Back does not bring the address back.
@@ -188,7 +188,18 @@ storage), heading order, the table's semantics, control names, keyboard focus, r
 The fixes were not sent back for a second review. The stopping rule from the project notes was applied: fix
 a fault in what was just built, and write the rest down.
 
-Left, and why:
+**The second review (the second round's changes only).** It found the sign-in privacy rule still clean: two
+numbers give the same page and the same picture, and nothing typed reaches the address bar or storage.
+Fixed from it: a half-typed email address or number outlived the page it was typed on (the forms are now
+cleared on every change of page); "Continue with Google" on the sign-in page opened the account example
+that says "Not verified" (it opens the one whose address came from Google); focus could land off screen
+after Back on a small phone; the form's controls ran 20px past the panel's padding at 320px; the question
+about texts said "about 150" beside a card that says "5x" (it now says "about five times that, around
+150"); and the checks did not look at what was left in a field or at which page had opened. These fixes
+were not sent back for a third review. Left: on a desktop window 480px tall the form's button is below the
+first screen.
+
+Left from the first review, and why:
 - **The home page's phone menu needs script.** Under 960px the nav's links are in a menu whose button shows
   only once the script has run. That is build 16's behaviour and the home page was to stay as it was.
 - **The home page still has `mcp.ambaron.app` in its "Works wherever you start" panel** and two upper-case
