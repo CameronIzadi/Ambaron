@@ -12,7 +12,7 @@ import type { Db } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { customers } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
-import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT } from "./wording.js";
+import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "./wording.js";
 
 /** The key of the one confirmation an opt-out word's event may send. */
 export function optOutTextKey(eventId: string): string {
@@ -38,7 +38,7 @@ export async function setUnaskedTexts(
       return done;
     }
     const [buyer] = await tx
-      .select({ offAt: customers.unaskedOffAt })
+      .select({ offAt: customers.unaskedOffAt, plan: customers.plan })
       .from(customers)
       .where(eq(customers.id, input.customerId))
       .limit(1);
@@ -55,7 +55,12 @@ export async function setUnaskedTexts(
       idempotencyKey: key,
       payload: {
         conversationId: input.conversationId,
-        body: input.on ? ALERTS_ON_TEXT : ALERTS_OFF_TEXT,
+        body: input.on
+          ? ALERTS_ON_TEXT
+          : // A Plus buyer who texted "cancel" may have meant the plan.
+            buyer.plan === "plus"
+            ? `${ALERTS_OFF_TEXT} ${CANCEL_PLUS_LINE}`
+            : ALERTS_OFF_TEXT,
         // The texting provider may block a number that sent an opt-out word, so this text
         // may fail. A failure raises no second text.
         notice: true,

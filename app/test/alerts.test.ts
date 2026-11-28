@@ -23,6 +23,7 @@ import {
   ALERTS_OFF_TEXT,
   ALERTS_ON_TEXT,
   alertMessage,
+  CANCEL_PLUS_LINE,
   OPT_IN_WORDS,
   OPT_OUT_WORDS,
   REPLACEMENT_LINES,
@@ -1249,6 +1250,19 @@ describe("the opt-out words", () => {
     expect(JSON.stringify(h.model.requests.at(-1)?.messages.at(-1))).not.toContain(
       "Alerts are off",
     );
+  });
+
+  it("tell a Plus buyer how to cancel the plan, and a free buyer nothing more", async () => {
+    expect(CANCEL_PLUS_LINE).toBe('To cancel Plus, text "cancel plus".');
+    const { h, phone, scope } = await setup();
+    await h.text(phone, "cancel");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_OFF_TEXT);
+    await setPlan(h, scope, "plus");
+    await h.text(phone, "cancel");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(`${ALERTS_OFF_TEXT} ${CANCEL_PLUS_LINE}`);
+    // Turning them back on says nothing about the plan.
+    await h.text(phone, "start");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_ON_TEXT);
   });
 
   it("reads cancel and end as opt-out words before any other reader, and an ordinary message as one", async () => {
