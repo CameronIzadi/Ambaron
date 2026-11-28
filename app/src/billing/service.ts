@@ -109,7 +109,7 @@ export class Billing implements BillingEvents, PlanLinks {
   }
 
   /**
-   * What the provider says of the event's customer now (docs/billing.md, rule 11), or
+   * What the provider says of the event's customer now (docs/billing.md, rule 12), or
    * undefined when it cannot be asked or does not answer. Then the event's own word is
    * applied, under the guards applyPlanChange keeps for it: no worse than taking every event
    * at its word, which is all there was before.
