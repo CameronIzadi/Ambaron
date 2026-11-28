@@ -12,7 +12,7 @@ import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../a
 import type { Tx } from "../db/client.js";
 import { customers, type Plan } from "../db/schema.js";
 import { threadHasOurText } from "../products/store.js";
-import { MANAGE_PLAN_TEXT, PLAN_LINK, UPGRADE_TEXT } from "./wording.js";
+import { MANAGE_PLAN_TEXT, PLAN_LINK, upgradeText } from "./wording.js";
 
 async function planOf(tx: Tx): Promise<Plan> {
   const [customer] = await tx.select({ plan: customers.plan }).from(customers).limit(1);
@@ -99,6 +99,15 @@ export function billingTools(kit: ToolKit): ToolDef<any>[] {
       if (refused) {
         return refused;
       }
+      const settings = ctx.planSettings;
+      if (!settings) {
+        // The text states the price and the limits, and they come from the settings alone.
+        return {
+          ok: false,
+          error:
+            "the plan's settings are not known in this run, so Plus cannot be offered. Tell the buyer.",
+        };
+      }
       const state = await ctx.scope.run(async (tx) => ({
         plan: await planOf(tx),
         linkable: await threadHasOurText(tx, ctx.conversationId),
@@ -118,7 +127,7 @@ export function billingTools(kit: ToolKit): ToolDef<any>[] {
       }
       const key = ctx.nextKey("upgrade_to_plus");
       const plans = ctx.plans;
-      return textLink(ctx, kit, key, UPGRADE_TEXT, async () =>
+      return textLink(ctx, kit, key, upgradeText(settings), async () =>
         plans?.sealedCheckout(ctx.scope.customerId, key),
       );
     },

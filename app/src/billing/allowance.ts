@@ -22,14 +22,14 @@ import { entitlementsFor } from "./entitlements.js";
 import { monthStartOnClock, textsRunSince } from "./meter.js";
 import type { PlanLinks } from "./types.js";
 import {
-  ALLOWANCE_NOTICE_FREE,
+  allowanceNoticeFree,
   MANAGE_PLAN_TEXT,
   PAST_GRACE_FREE,
   PAST_GRACE_LINES,
   PAST_GRACE_NO_LINK,
   PAST_GRACE_PLUS,
   PLAN_LINK,
-  UPGRADE_TEXT,
+  upgradeText,
 } from "./wording.js";
 
 /** The past-the-grace line goes to a buyer at most once in this long. */
@@ -176,7 +176,7 @@ export const MANAGE_PLAN_WORDS = [
  */
 export function registerPlanCommands(
   commands: WholeMessageCommands,
-  deps: Pick<AllowanceDeps, "outbox" | "plans">,
+  deps: Pick<AllowanceDeps, "outbox" | "plans" | "config">,
 ): void {
   const manage: WholeMessageCommand = async (input) => {
     if (input.plan !== "plus" || !deps.plans.connected) {
@@ -230,7 +230,7 @@ export function registerPlanCommands(
     // If the provider fails, this throws and the event is tried again, as any failed run is.
     const sealed = await deps.plans.sealedCheckout(input.scope.customerId, key);
     const action = await input.scope.run((tx) =>
-      recordFixed(deps, tx, input, key, UPGRADE_TEXT, { [PLAN_LINK]: sealed }),
+      recordFixed(deps, tx, input, key, upgradeText(deps.config), { [PLAN_LINK]: sealed }),
     );
     await deps.outbox.dispatch(input.scope, action.id);
     return "done";
@@ -287,7 +287,9 @@ async function recordedSince(tx: Tx, bodies: readonly string[], since: Date): Pr
 /** The free plan's notice with the Plus link, at most once in the buyer's calendar month. */
 async function noticeOnce(deps: AllowanceDeps, input: GateInput, monthStart: Date): Promise<void> {
   const key = idempotencyKey("allowance-notice", input.eventId);
-  const look = (tx: Tx) => lookFor(deps, tx, key, [ALLOWANCE_NOTICE_FREE], monthStart);
+  // Found again by its words, so in the words of the settings in force now.
+  const notice = allowanceNoticeFree(deps.config);
+  const look = (tx: Tx) => lookFor(deps, tx, key, [notice], monthStart);
   const first = await input.scope.run(look);
   if (first === "not_owed") {
     return;
@@ -307,7 +309,7 @@ async function noticeOnce(deps: AllowanceDeps, input: GateInput, monthStart: Dat
     if (again !== "owed") {
       return again === "not_owed" ? undefined : again;
     }
-    return recordFixed(deps, tx, input, key, ALLOWANCE_NOTICE_FREE, { [PLAN_LINK]: sealed });
+    return recordFixed(deps, tx, input, key, notice, { [PLAN_LINK]: sealed });
   });
   if (action) {
     await deps.outbox.dispatch(input.scope, action.id);

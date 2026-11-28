@@ -16,12 +16,12 @@ import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
 import type { FakePayments } from "../src/billing/payments.js";
 import type { PlanLinks } from "../src/billing/types.js";
 import {
-  ALLOWANCE_NOTICE_FREE,
+  allowanceNoticeFree,
   MANAGE_PLAN_TEXT,
   PAST_GRACE_FREE,
   PAST_GRACE_NO_LINK,
   PAST_GRACE_PLUS,
-  UPGRADE_TEXT,
+  upgradeText,
 } from "../src/billing/wording.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
@@ -112,7 +112,10 @@ describe("the allowance on the free plan, as the contract sets it", () => {
     await texts(h, phone, numbered(1, 29));
     expect(h.messaging.bodies(phone)).toEqual(Array(29).fill("ok"));
     await texts(h, phone, ["text 30"]);
-    expect(h.messaging.bodies(phone).slice(29)).toEqual([withLink(h, ALLOWANCE_NOTICE_FREE), "ok"]);
+    expect(h.messaging.bodies(phone).slice(29)).toEqual([
+      withLink(h, allowanceNoticeFree(h.ambaron.config)),
+      "ok",
+    ]);
     await texts(h, phone, ["text 31", "text 32"]);
     expect(h.messaging.bodies(phone).slice(31)).toEqual(["ok", "ok"]);
     expect(fake(h).checkouts).toHaveLength(1);
@@ -125,7 +128,7 @@ describe("the allowance, its grace and past it", () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const phone = newPhone();
     await texts(h, phone, numbered(1, 5));
-    const notice = withLink(h, ALLOWANCE_NOTICE_FREE);
+    const notice = withLink(h, allowanceNoticeFree(h.ambaron.config));
     expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", notice, "ok", "ok", "ok"]);
     const asked = h.model.requests.length;
     const ran = await runCount(h, phone);
@@ -167,7 +170,7 @@ describe("the allowance, its grace and past it", () => {
     const stored = await scope.run((tx) =>
       tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "out")),
     );
-    expect(stored.map((row) => row.body)).toContain(ALLOWANCE_NOTICE_FREE);
+    expect(stored.map((row) => row.body)).toContain(allowanceNoticeFree(h.ambaron.config));
     expect(stored.map((row) => row.body)).toContain(PAST_GRACE_FREE);
     expect(JSON.stringify(stored)).not.toContain(host);
     const steps = await scope.run((tx) => tx.select().from(runSteps));
@@ -227,9 +230,13 @@ describe("the allowance, its grace and past it", () => {
     expect(fake(h).checkouts).toHaveLength(checkouts);
 
     await texts(h, phone, ["  PLUS "]);
-    expect(h.messaging.bodies(phone).slice(sent)).toEqual([withLink(h, UPGRADE_TEXT)]);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual([
+      withLink(h, upgradeText(h.ambaron.config)),
+    ]);
     await texts(h, phone, ["Upgrade"]);
-    expect(h.messaging.bodies(phone).slice(sent + 1)).toEqual([withLink(h, UPGRADE_TEXT)]);
+    expect(h.messaging.bodies(phone).slice(sent + 1)).toEqual([
+      withLink(h, upgradeText(h.ambaron.config)),
+    ]);
     expect(fake(h).checkouts).toHaveLength(checkouts + 2);
     expect(h.model.requests).toHaveLength(asked);
   });
@@ -351,14 +358,16 @@ describe("the allowance, its grace and past it", () => {
     expect(h.messaging.bodies(phone)).toEqual([
       "ok",
       "ok",
-      withLink(h, ALLOWANCE_NOTICE_FREE, 0),
+      withLink(h, allowanceNoticeFree(h.ambaron.config), 0),
       "ok",
       "ok",
       "ok",
       withLink(h, PAST_GRACE_FREE, 1),
     ]);
     await texts(h, phone, ["plus"]);
-    expect(h.messaging.bodies(phone).slice(7)).toEqual([withLink(h, UPGRADE_TEXT)]);
+    expect(h.messaging.bodies(phone).slice(7)).toEqual([
+      withLink(h, upgradeText(h.ambaron.config)),
+    ]);
     // One checkout for each text with a link, however often the gate was asked.
     expect(fake(h).checkouts).toHaveLength(3);
   });
@@ -373,7 +382,7 @@ describe("the allowance, its grace and past it", () => {
     fake(h).failing = false;
     await texts(h, phone, ["text 4", "text 5"]);
     expect(h.messaging.bodies(phone).slice(3)).toEqual([
-      withLink(h, ALLOWANCE_NOTICE_FREE),
+      withLink(h, allowanceNoticeFree(h.ambaron.config)),
       "ok",
       "ok",
     ]);
@@ -400,7 +409,11 @@ describe("the allowance, its grace and past it", () => {
           throw new Error("no app yet");
         }
         const commands = new WholeMessageCommands();
-        registerPlanCommands(commands, { outbox: h.ambaron.outbox, plans: off });
+        registerPlanCommands(commands, {
+          outbox: h.ambaron.outbox,
+          plans: off,
+          config: h.ambaron.config,
+        });
         return allowanceGate({
           outbox: h.ambaron.outbox,
           clock: h.clock,

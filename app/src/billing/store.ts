@@ -12,9 +12,10 @@ import { lockCustomer, lockKey } from "../db/queries.js";
 import { billingAccounts, customers, type Plan } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import type { BillingChanged } from "../events/types.js";
+import type { PlanSettings } from "./entitlements.js";
 import type { PresentState } from "./payments.js";
 import type { BillingBuyer, BillingClaim } from "./types.js";
-import { BACK_TO_FREE_TEXT, NOW_PLUS_TEXT } from "./wording.js";
+import { backToFreeText, nowPlusText } from "./wording.js";
 
 /** Subscription states the provider never leaves. A late word that one is active again is stale. */
 const ENDED_STATES = new Set(["canceled", "incomplete_expired"]);
@@ -45,6 +46,8 @@ export async function applyPlanChange(
     present?: PresentState | undefined;
     /** The buyer's thread, found in their own scope. */
     conversationId: string;
+    /** What the plans allow, for the text that tells the buyer. */
+    settings: PlanSettings;
     now: Date;
   },
 ): Promise<ActionRow | undefined> {
@@ -132,7 +135,7 @@ export async function applyPlanChange(
       idempotencyKey: key,
       payload: {
         conversationId: input.conversationId,
-        body: target.plan === "plus" ? NOW_PLUS_TEXT : BACK_TO_FREE_TEXT,
+        body: target.plan === "plus" ? nowPlusText(input.settings) : backToFreeText(input.settings),
         notice: true,
       },
       status: "approved",

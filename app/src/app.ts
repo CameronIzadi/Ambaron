@@ -284,9 +284,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   if (fakePayments && config.AMBARON_ENV === "production") {
     throw new SettingsError("production needs PAYMENTS to be stripe or unset");
   }
-  const billing = new Billing({ db, outbox, vault, clock, payments });
+  const billing = new Billing({ db, outbox, vault, clock, payments, settings: config });
   const commands = new WholeMessageCommands();
-  registerPlanCommands(commands, { outbox, plans: billing });
+  registerPlanCommands(commands, { outbox, plans: billing, config });
   // "pause", "resume" and "end my search" past the allowance (docs/billing.md, rule 4).
   registerSearchCommands(commands, { outbox, clock, config });
   // In this order: a buyer must always be able to stop, so the opt-out words are read before

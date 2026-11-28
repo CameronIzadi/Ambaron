@@ -7,11 +7,17 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FakePayments } from "../src/billing/payments.js";
 import { CUSTOMER_METADATA_KEY } from "../src/billing/stripe.js";
-import { BACK_TO_FREE_TEXT, NOW_PLUS_TEXT } from "../src/billing/wording.js";
+import { backToFreeText, nowPlusText } from "../src/billing/wording.js";
+import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { billingAccounts, customers, events } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
+
+/** The fixed texts about a change of plan, under the default settings every harness here has. */
+const DEFAULTS = loadConfig({} as NodeJS.ProcessEnv);
+const NOW_PLUS_TEXT = nowPlusText(DEFAULTS);
+const BACK_TO_FREE_TEXT = backToFreeText(DEFAULTS);
 
 let database: Database;
 beforeAll(async () => {

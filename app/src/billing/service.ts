@@ -9,6 +9,7 @@ import type { Db } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
 import type { BillingChanged } from "../events/types.js";
 import type { Vault } from "../secrets/vault.js";
+import type { PlanSettings } from "./entitlements.js";
 import { type PaymentsAdapter, PaymentsError, type PresentState } from "./payments.js";
 import { applyPlanChange, buyerForClaim, providerCustomerOf } from "./store.js";
 import type {
@@ -26,6 +27,8 @@ export interface BillingDeps {
   clock: Clock;
   /** The payment provider. Left out when payments are off: then no link is ever made. */
   payments?: PaymentsAdapter | undefined;
+  /** What the plans allow, for the texts that tell the buyer of a change of plan. */
+  settings: PlanSettings;
 }
 
 export class Billing implements BillingEvents, PlanLinks {
@@ -57,6 +60,7 @@ export class Billing implements BillingEvents, PlanLinks {
       change: input.event,
       present,
       conversationId,
+      settings: this.deps.settings,
       now: this.deps.clock.now(),
     });
     if (!text) {

@@ -283,6 +283,12 @@ const Env = z.object({
     .string()
     .regex(/^[A-Za-z0-9_]{1,200}$/)
     .optional(),
+  /**
+   * The price of Plus a month, in whole dollars, as the texts about the plan state it. What is
+   * really charged is the provider's price object (STRIPE_PRICE_PLUS): the two are kept the
+   * same by hand, and nothing checks one against the other.
+   */
+  PLUS_PRICE_DOLLARS: wholeNumber(1, 10_000, 20),
   /** Texts a month the buyer's own messages may start a model run for, on each plan. */
   TEXTS_PER_MONTH_FREE: wholeNumber(1, 100_000, 30),
   TEXTS_PER_MONTH_PLUS: wholeNumber(1, 100_000, 150),

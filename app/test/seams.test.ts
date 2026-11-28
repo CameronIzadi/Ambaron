@@ -14,7 +14,7 @@ import { Alerts } from "../src/alerts/runner.js";
 import { ALERTS_OFF_TEXT } from "../src/alerts/wording.js";
 import { allowanceGate, WholeMessageCommands } from "../src/billing/allowance.js";
 import { Billing } from "../src/billing/service.js";
-import { NOW_PLUS_TEXT } from "../src/billing/wording.js";
+import { nowPlusText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
@@ -261,7 +261,7 @@ describe("a billing.changed event", () => {
     expect(applied).toHaveBeenCalledTimes(1);
     expect(h.model.requests).toHaveLength(asked);
     expect(h.messaging.sent).toHaveLength(texts + 1);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(NOW_PLUS_TEXT);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(nowPlusText(h.ambaron.config));
     const [row] = await systemRun(h.ambaron.db, (tx) =>
       tx.select({ plan: customers.plan }).from(customers).where(eq(customers.id, customerId)),
     );
