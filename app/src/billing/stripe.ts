@@ -3,10 +3,11 @@
  *
  * NEVER RUN AGAINST THE LIVE SERVICE. Everything here is written from Stripe's published API
  * reference and its guide to checking webhook signatures, read from memory on 2026-11-27 and
- * not compared with the live pages: making a Checkout Session (with an existing customer
- * too), making a Billing Portal session, listing a customer's subscriptions, the shape of an
- * error answer, the Stripe-Signature header, and the three events read below. No request has
- * been sent to Stripe and no delivery from Stripe has been checked.
+ * not compared with the live pages: making a Customer (and that an Idempotency-Key is kept for
+ * about a day), making a Checkout Session for an existing customer, making a Billing Portal
+ * session, listing a customer's subscriptions and the price on each one's items, the shape of
+ * an error answer, the Stripe-Signature header, and the three events read below. No request
+ * has been sent to Stripe and no delivery from Stripe has been checked.
  * Its tests pass their own fetch and sign their own deliveries.
  */
 
