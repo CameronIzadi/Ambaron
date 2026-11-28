@@ -120,8 +120,9 @@ export class StripePayments implements PaymentsAdapter {
 
   /**
    * Lists the customer's subscriptions (`GET /v1/subscriptions` with `customer` and
-   * `status=all`, which Stripe needs to include the ended ones) and reads the plan from them.
-   * One page of 100, the most Stripe gives in one: a buyer has one subscription at a time,
+   * `status=all`, which Stripe needs to include the ended ones) and reads the plan from those
+   * that hold the Plus price (`STRIPE_PRICE_PLUS`), by the price id on their items; any other
+   * subscription is left out, whatever its state. One page of 100, the most Stripe gives in one: a buyer has one subscription at a time,
    * and a customer with more than a page of them is refused rather than half read.
    */
   async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
@@ -140,8 +141,13 @@ export class StripePayments implements PaymentsAdapter {
         status: 200,
       });
     }
+    // Only a subscription to the Plus price is Plus. A customer of ours may hold another
+    // subscription made at the provider for something else, and that one gives nothing here.
+    const plusOnly = read.data.data.filter((subscription) =>
+      (subscription.items?.data ?? []).some((item) => item.price === this.options.pricePlus),
+    );
     // The newest first, so that of two that give Plus, or of none, the latest is the one kept.
-    const newest = [...read.data.data].sort((a, b) => b.created - a.created);
+    const newest = plusOnly.sort((a, b) => b.created - a.created);
     const giving = newest.find((subscription) => PLUS_STATES.has(subscription.status));
     const shown = giving ?? newest[0];
     return {
@@ -330,6 +336,16 @@ const SubscriptionList = z.object({
         status: z.string().regex(/^[a-z_]{1,60}$/),
         /** Unix seconds. */
         created: z.number().int(),
+        /**
+         * What the subscription is for: each item's price, an expanded object in Stripe's
+         * answers (its id read here). A subscription with none read is for nothing we sell.
+         */
+        items: z
+          .object({
+            data: z.array(z.object({ price: IdOrObject }).loose()).max(100),
+          })
+          .loose()
+          .nullish(),
       }),
     )
     .max(100),

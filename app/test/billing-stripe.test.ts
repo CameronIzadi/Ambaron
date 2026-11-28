@@ -315,12 +315,13 @@ describe("the Stripe adapter", () => {
   it("reads a customer's present plan from all their subscriptions, newest first", async () => {
     const sent: Sent[] = [];
     const list = (data: unknown[], has_more = false) => ({ object: "list", data, has_more });
-    const sub = (id: string, status: string, created: number) => ({
+    const sub = (id: string, status: string, created: number, price = "price_Plus1") => ({
       id,
       object: "subscription",
       status,
       created,
       customer: "cus_1",
+      items: { object: "list", data: [{ id: `si_${id}`, price: { id: price, object: "price" } }] },
     });
     const present = (body: unknown) =>
       adapter(answering(200, body, sent)).presentState({ providerCustomerId: "cus_1" });
@@ -355,6 +356,27 @@ describe("the Stripe adapter", () => {
       providerSubscriptionId: null,
       status: "none",
     });
+    // Only the Plus price counts: an active subscription to another price, beside a cancelled
+    // Plus one, is the free plan.
+    expect(
+      await present(
+        list([sub("sub_other", "active", 300, "price_Other9"), sub("sub_plus", "canceled", 200)]),
+      ),
+    ).toEqual({ plan: "free", providerSubscriptionId: "sub_plus", status: "canceled" });
+    expect(
+      await present(
+        list([
+          sub("sub_other", "active", 300, "price_Other9"),
+          { ...sub("sub_bare", "active", 400), items: undefined },
+        ]),
+      ),
+    ).toEqual({ plan: "free", providerSubscriptionId: null, status: "none" });
+    // A price given by its id alone counts the same.
+    expect(
+      await present(
+        list([{ ...sub("sub_ids", "active", 100), items: { data: [{ price: "price_Plus1" }] } }]),
+      ),
+    ).toEqual({ plan: "plus", providerSubscriptionId: "sub_ids", status: "active" });
     for (const unreadable of [
       list([sub("sub_a", "active", 1)], true),
       list([{ id: "sub a", status: "active", created: 1 }]),
