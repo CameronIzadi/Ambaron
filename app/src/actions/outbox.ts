@@ -31,6 +31,7 @@ import { cardText, goneCardText } from "../listings/wording.js";
 import { activateReadBack } from "../searches/store.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
+import { DEFAULT_TIMEZONE, isQuiet, type TimerSettings } from "../timers/settings.js";
 import { ContactCardPayload, MessagePayload, PaymentPayload, SignInPayload } from "./payloads.js";
 
 export type ActionRow = typeof actions.$inferSelect;
@@ -66,7 +67,23 @@ export interface OutboxDeps {
    * out or false, no card is ever shared.
    */
   contactCard?: boolean | undefined;
+  /**
+   * The buyer's quiet hours (QUIET_HOURS_START and QUIET_HOURS_END), read when a text tagged
+   * `unasked` is claimed for sending. Required, so that no outbox can be built that skips
+   * the check.
+   */
+  quietHours: Pick<TimerSettings, "quietStartHour" | "quietEndHour">;
 }
+
+/**
+ * Why a text tagged `unasked` was ended unsent when its turn came to be sent (docs/alerts.md,
+ * rule 6; docs/timers.md). Fixed words, stored as the action's error; a timer's outcome is
+ * read back from them.
+ */
+export const UNASKED_HELD = {
+  off: "unasked texts were turned off before it was sent",
+  quiet: "it was the buyer's quiet hours when it was to be sent",
+} as const;
 
 /** The one line sent after the contact card has been shared. Fixed, written by code. */
 export const CONTACT_CARD_LINE =
@@ -245,11 +262,22 @@ export class Outbox {
    *
    * An action that has been approved for too long is not sent, whoever asks: a late queue,
    * a retry or housekeeping. It is marked failed and the buyer is told.
+   *
+   * A text tagged `unasked` is not sent, whoever asks, when the buyer has turned unasked
+   * texts off or it is their quiet hours at this moment. It is marked failed with a fixed
+   * reason (UNASKED_HELD), raises no notice, and settles nothing: whatever it carried waits
+   * for the next check or timer.
    */
   async dispatch(scope: Scope, actionId: string): Promise<DispatchResult> {
     const now = this.deps.clock.now();
     const tooOld = new Date(now.getTime() - STALE_APPROVED_MS);
     const claim = await scope.run(async (tx) => {
+      // Here, in the one step that claims an action, so that no path can send around it: a
+      // direct send, the sweep of approved actions and a retry all come through.
+      const held = await this.holdUnasked(tx, scope.customerId, actionId, now);
+      if (held) {
+        return { held };
+      }
       const [fresh] = await tx
         .update(actions)
         .set({ status: "sending", updatedAt: now })
@@ -278,6 +306,9 @@ export class Outbox {
     });
     if (!claim) {
       return { status: "skipped" };
+    }
+    if (claim.held !== undefined) {
+      return { status: "failed", error: claim.held };
     }
     if ("expired" in claim) {
       const told = claim.notice ? await this.dispatch(scope, claim.notice.id) : undefined;
@@ -478,6 +509,49 @@ export class Outbox {
       }
     }
     return handled;
+  }
+
+  /**
+   * Ends an approved text tagged `unasked` unsent when it may not go now, and says why. Read
+   * under the buyer's lock, so that a STOP that has been recorded is seen, and on the clock at
+   * this moment: the ten minutes' margin before quiet hours is for recording a text, not for
+   * sending one. Any other action, and a text that may go, is left as it is.
+   */
+  private async holdUnasked(
+    tx: Tx,
+    customerId: string,
+    actionId: string,
+    now: Date,
+  ): Promise<string | undefined> {
+    const [row] = await tx
+      .select({ kind: actions.kind, payload: actions.payload })
+      .from(actions)
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .limit(1);
+    if (row?.kind !== "message.send" || row.payload.unasked !== true) {
+      return undefined;
+    }
+    await lockCustomer(tx, customerId);
+    const [buyer] = await tx
+      .select({ unaskedOffAt: customers.unaskedOffAt, timezone: customers.timezone })
+      .from(customers)
+      .where(eq(customers.id, customerId))
+      .limit(1);
+    const reason =
+      !buyer || buyer.unaskedOffAt
+        ? UNASKED_HELD.off
+        : isQuiet(now, buyer.timezone ?? DEFAULT_TIMEZONE, this.deps.quietHours)
+          ? UNASKED_HELD.quiet
+          : undefined;
+    if (!reason) {
+      return undefined;
+    }
+    const [ended] = await tx
+      .update(actions)
+      .set({ status: "failed", error: reason, updatedAt: now })
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .returning({ id: actions.id });
+    return ended ? reason : undefined;
   }
 
   /**

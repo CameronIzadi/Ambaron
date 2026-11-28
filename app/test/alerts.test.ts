@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UNASKED_HELD } from "../src/actions/outbox.js";
 import type { ModelRequest, ModelResponse } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowAlert } from "../src/agent/policy.js";
@@ -754,6 +755,132 @@ describe("the limits on an alert", () => {
     expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(before);
     await h.text(phone, "hi");
     expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(before + 1);
+  });
+});
+
+/** The alert text recorded for the latest search.found event, as the owner reads it. */
+async function latestAlert(h: Harness) {
+  const found = await systemRun(h.ambaron.db, (tx) =>
+    tx.select().from(events).where(eq(events.type, "search.found")).orderBy(events.arrival),
+  );
+  const event = found.at(-1);
+  const [row] = await systemRun(h.ambaron.db, (tx) =>
+    tx
+      .select()
+      .from(actions)
+      .where(eq(actions.idempotencyKey, alertTextKey(event?.id ?? ""))),
+  );
+  return { event, alert: row };
+}
+
+const actionRow = async (h: Harness, id: string) =>
+  (await systemRun(h.ambaron.db, (tx) => tx.select().from(actions).where(eq(actions.id, id))))[0];
+
+/**
+ * Runs a check whose alert is recorded and, as after a crash between the record and the send,
+ * not sent: it is left approved, for the sweep of approved actions.
+ */
+async function recordedNotSent(h: Harness, searchId: string) {
+  vi.spyOn(h.ambaron.outbox, "dispatch").mockImplementationOnce(async () => ({
+    status: "skipped",
+  }));
+  expect(await checkNow(h, searchId)).toMatchObject({ found: 1 });
+  const { event, alert } = await latestAlert(h);
+  expect(alert).toMatchObject({ status: "approved", payload: { unasked: true } });
+  expect(event?.status).toBe("done");
+  return alert as NonNullable<typeof alert>;
+}
+
+describe("an alert checked again when it is sent", () => {
+  it("is not sent by the sweep after the buyer texts STOP, leaves its cars unsettled, and they are offered after START", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    const alert = await recordedNotSent(h, id);
+    await h.text(phone, "stop");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_OFF_TEXT);
+    const texts = h.messaging.bodies(phone).length;
+    const recorded = (await systemRun(h.ambaron.db, (tx) => tx.select().from(actions))).length;
+
+    h.clock.advanceMinutes(3);
+    await h.ambaron.outbox.sweepApproved();
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect(await actionRow(h, alert.id)).toMatchObject({
+      status: "failed",
+      error: UNASKED_HELD.off,
+    });
+    // No notice was written about it.
+    expect(await systemRun(h.ambaron.db, (tx) => tx.select().from(actions))).toHaveLength(recorded);
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
+
+    await h.text(phone, "start");
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect((await carsOf(h, id))[0]?.status).toBe("shown");
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 2);
+  });
+
+  it("is not sent by the sweep once the buyer's quiet hours have begun, and the morning's check offers its cars", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    // 8:00 PM in New York: the alert is recorded and not sent.
+    advanceTo(h, "2026-11-14T01:00:00.000Z");
+    const alert = await recordedNotSent(h, id);
+    const texts = h.messaging.bodies(phone).length;
+    // 9:05 PM: the sweep finds it approved.
+    advanceTo(h, "2026-11-14T02:05:00.000Z");
+    await h.ambaron.outbox.sweepApproved();
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect(await actionRow(h, alert.id)).toMatchObject({
+      status: "failed",
+      error: UNASKED_HELD.quiet,
+    });
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
+
+    advanceTo(h, "2026-11-14T14:00:00.000Z");
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect((await carsOf(h, id))[0]?.status).toBe("shown");
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+  });
+
+  it("is not sent by the alert runner's retry of its event once the buyer has turned alerts off", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    // The first try records the alert and dies before it is sent.
+    vi.spyOn(h.ambaron.outbox, "dispatch").mockRejectedValueOnce(new Error("the process died"));
+    const texts = h.messaging.bodies(phone).length;
+    await checkNow(h, id);
+    const { event, alert } = await latestAlert(h);
+    expect(alert?.status).toBe("approved");
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(customers)
+        .set({ unaskedOffAt: h.clock.now() })
+        .where(eq(customers.id, scope.customerId)),
+    );
+    const asked = alertRequests(h).length;
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(events)
+        .set({ status: "failed", claimedAt: new Date(0) })
+        .where(eq(events.id, event?.id ?? "")),
+    );
+    expect(await h.ambaron.runner.processEvent(event?.id ?? "")).toMatchObject({
+      status: "done",
+      replied: false,
+    });
+    expect(alertRequests(h)).toHaveLength(asked);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect(await actionRow(h, alert?.id ?? "")).toMatchObject({
+      status: "failed",
+      error: UNASKED_HELD.off,
+    });
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
   });
 });
 

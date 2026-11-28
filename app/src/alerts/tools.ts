@@ -135,6 +135,9 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
             conversationId: ctx.conversationId,
             body: message.body,
             notice: true,
+            // The buyer did not ask for it: the outbox checks the limits again when it sends,
+            // and the day's cap counts it.
+            unasked: true,
             // The cars by their stored rows, in the model's order. Code writes their cards
             // when the text is sent, and settles them in the step that records it as sent.
             cars: {

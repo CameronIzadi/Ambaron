@@ -72,7 +72,11 @@ export function localHour(at: Date, timezone: string): number {
  * end hour. The stretch usually runs over midnight (21 to 8). A start equal to the end
  * means there are no quiet hours.
  */
-export function isQuiet(at: Date, timezone: string, settings: TimerSettings): boolean {
+export function isQuiet(
+  at: Date,
+  timezone: string,
+  settings: Pick<TimerSettings, "quietStartHour" | "quietEndHour">,
+): boolean {
   const { quietStartHour: start, quietEndHour: end } = settings;
   if (start === end) {
     return false;

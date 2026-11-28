@@ -34,8 +34,12 @@ const DAY_MS = 86_400_000;
 const IDLE_BUYERS_PER_PASS = 200;
 /** The most tries at one step of a quiet stretch, a day apart, before it is left. */
 const IDLE_TRIES = 14;
-/** How a timer ended when the limits on texting held it back, so that it is planned again. */
-const HELD_BACK = ["skipped: quiet hours", "skipped: daily cap"];
+/**
+ * How a timer ended when the limits on texting held it back, when it was handled or when its
+ * text was to be sent, so that it is planned again. Unasked texts that are off plan nothing
+ * until the buyer texts START, and then the step is tried again.
+ */
+const HELD_BACK = ["skipped: quiet hours", "skipped: daily cap", "skipped: unasked texts are off"];
 
 /** IDLE_ASK_DAYS and IDLE_PAUSE_DAYS (docs/searches.md, rule 9). */
 export interface IdleSettings {

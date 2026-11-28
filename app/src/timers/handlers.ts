@@ -3,7 +3,7 @@
 
 import { and, eq, inArray, isNotNull, isNull, max } from "drizzle-orm";
 import { z } from "zod";
-import type { Outbox } from "../actions/outbox.js";
+import { type Outbox, UNASKED_HELD } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import type { Clock } from "../core/clock.js";
 import type { Tx } from "../db/client.js";
@@ -98,6 +98,9 @@ export async function sendTimerText(
         body: verdict.body,
         // A text of code's own. If it fails, no second text about that is raised.
         notice: true,
+        // The buyer did not ask for it: the outbox checks the limits again when it sends,
+        // and the day's cap counts it.
+        unasked: true,
       },
       status: "approved",
       grant: allowMessageToCustomer(`a reminder from timer ${timer.id}`),
@@ -121,17 +124,31 @@ export async function dispatchTimerText(
 ): Promise<string> {
   const result = await deps.outbox.dispatch(scope, actionId);
   let status: string = result.status;
+  let error = "error" in result ? result.error : null;
   if (result.status === "skipped") {
     // An earlier try already dealt with this text. What became of it is on its record.
     const [action] = await scope.run((tx) =>
-      tx.select({ status: actions.status }).from(actions).where(eq(actions.id, actionId)).limit(1),
+      tx
+        .select({ status: actions.status, error: actions.error })
+        .from(actions)
+        .where(eq(actions.id, actionId))
+        .limit(1),
     );
     status = action?.status ?? "unknown";
+    error = action?.error ?? null;
   }
   if (status === "sent") {
     return "sent";
   }
   if (status === "failed") {
+    // Held when it was to be sent: the timer ends as one held back when it was handled, so
+    // its step is planned again.
+    if (error === UNASKED_HELD.quiet) {
+      return "skipped: quiet hours";
+    }
+    if (error === UNASKED_HELD.off) {
+      return "skipped: unasked texts are off";
+    }
     return "not sent: the text failed";
   }
   // Unknown, or still marked as being sent by a try that died. Neither is tried again.
