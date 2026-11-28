@@ -152,15 +152,18 @@ export function isStockPhoto(address: string): boolean {
 
 /**
  * How many photos a car has for rule 10: the distinct addresses among the first
- * PHOTOS_COUNTED that pass rule 5. The same picture listed four times, or three good
- * addresses beside one that is refused, is not four photos.
+ * PHOTOS_COUNTED that pass rule 5, compared without their fragment. The same picture listed
+ * four times, or with four different endings after a "#" (which the server never sees), or
+ * three good addresses beside one that is refused, is not four photos.
  */
 export function countPhotos(photos: readonly unknown[]): number {
   const distinct = new Set<string>();
   for (const raw of photos.slice(0, PHOTOS_COUNTED)) {
     const address = cleanListingAddress(raw);
     if (address !== null) {
-      distinct.add(address);
+      const url = new URL(address);
+      url.hash = "";
+      distinct.add(url.href);
     }
   }
   return distinct.size;

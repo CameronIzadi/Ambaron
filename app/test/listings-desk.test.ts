@@ -315,6 +315,12 @@ describe("the photo (rule 10)", () => {
       cleanListing(visorRow({ photo_urls: [...realPhotos(3), ...refused] }), CONTEXT)?.photoUrl,
     ).toBeNull();
     expect(countPhotos([...realPhotos(4), 42, null])).toBe(4);
+    // Four addresses that differ only after a "#" are one picture.
+    const endings = ["#1", "#2", "#a", "#"].map((ending) => `${one}${ending}`);
+    expect(endings.every((address) => cleanListingAddress(address) === address)).toBe(true);
+    expect(countPhotos(endings)).toBe(1);
+    expect(countPhotos([one, ...endings])).toBe(1);
+    expect(cleanListing(visorRow({ photo_urls: endings }), CONTEXT)?.photoUrl).toBeNull();
   });
 
   it.each([
