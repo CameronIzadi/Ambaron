@@ -88,7 +88,7 @@ export class EvalRefused extends SettingsError {
 export interface CallRecord {
   profile: string;
   scenario: string;
-  /** Which of the scenario's steps the call was made for, from 0. */
+  /** Which of the scenario's steps the call was made for, from 0, or OPENING_STEP for the opening. */
   step: number;
   /**
    * True when the request held no tool result: it was the first question of a run, or the
@@ -671,6 +671,8 @@ class EvalClock implements Clock {
 /** The stand-in payment provider's ids for the buyer, made up. */
 const EVAL_PROVIDER_CUSTOMER = "cus_evalbuyer";
 const EVAL_SUBSCRIPTION = "sub_evalbuyer";
+/** The step number a call made for the opening is labelled with: it comes before step 0. */
+export const OPENING_STEP = -1;
 /** The made-up address the buyer signs up with, the one on their card. */
 const EVAL_EMAIL = "buyer@example.com";
 /** How long before the scenario's clock its buyer signed up. */
@@ -1006,17 +1008,11 @@ export interface ScenarioResult {
   /** "finished", or why it ended early. */
   ended: string;
   /**
-   * How the thread opened, before the first step, as every real buyer's does: their sign-up
-   * text as it was stored, with its code removed, and what code answered it with. The
-   * same in every scenario, so the report shows it once for each profile.
+   * How the thread opened, before the first step, as every real buyer's does: the sign-up
+   * text, shown as it was stored with its code replaced, and what it led to, accounted for as
+   * any step is. Code answers it alone, so it should start no run; the report says when one did.
    */
-  opening?: {
-    buyer: string;
-    texts: { by: "code"; body: string }[];
-    /** Model runs the opening started: none, since code answers the sign-up text alone. */
-    modelRuns: number;
-    leftOpen: TurnRecord["leftOpen"];
-  };
+  opening?: TurnRecord;
   turns: TurnRecord[];
 }
 
@@ -1179,122 +1175,16 @@ export async function runScenario(input: {
       return taken.status;
     };
 
-    // The thread opens as a real buyer's does: the sign-up text the website prepared, which
-    // code answers alone. The scenario's own first step is then the buyer's second text.
-    const signedUp = await ambaron.account.signUp(EVAL_EMAIL, undefined);
-    if (!signedUp.ok) {
-      throw new Error("the eval could not make the buyer's sign-up");
-    }
-    const openedWith = messaging.sent.length;
-    const openingStatus = await text(signUpText(signedUp.code), `${scenario.id}-opening`);
-    if (openingStatus !== "accepted") {
-      throw new Error(`the buyer's sign-up text was not taken in (${openingStatus})`);
-    }
-    await queue.drain();
-    const opening: NonNullable<ScenarioResult["opening"]> = {
-      buyer: "",
-      texts: messaging.sent
-        .slice(openedWith)
-        .map((entry) => ({ by: "code" as const, body: entry.message.body })),
-      modelRuns: 0,
-      leftOpen: [],
-    };
-    const [storedOpening] = await ambaron.db
-      .select({ body: messages.body })
-      .from(messages)
-      .where(and(eq(messages.customerId, customerId), eq(messages.direction, "in")))
-      .limit(1);
-    opening.buyer = storedOpening?.body ?? "";
-    const openingEvents = await ambaron.db
-      .select()
-      .from(events)
-      .where(eq(events.customerId, customerId));
-    for (const row of openingEvents) {
-      if (!seenEvents.has(row.id)) {
-        seenEvents.add(row.id);
-        if (row.status !== "done") {
-          opening.leftOpen.push({
-            what: "event",
-            type: row.type,
-            status: row.status,
-            error: row.error,
-          });
-        }
-        opening.modelRuns += (
-          await ambaron.db.select({ id: runs.id }).from(runs).where(eq(runs.eventId, row.id))
-        ).length;
-      }
-    }
-    for (const action of await ambaron.db
-      .select()
-      .from(actions)
-      .where(eq(actions.customerId, customerId))) {
-      seenActions.add(action.id);
-      if (action.status !== "sent") {
-        opening.leftOpen.push({
-          what: "action",
-          type: action.kind,
-          status: action.status,
-          error: action.error,
-        });
-      }
-    }
-    result.opening = opening;
-
-    for (const [index, step] of scenario.steps.entries()) {
-      clock.advanceSeconds("buyer" in step ? (step.gap_seconds ?? 60) : 60);
-      meter?.label(profile.name, scenario.id, index);
-      const textsBefore = messaging.sent.length;
-      const callsBefore = meter?.calls.length ?? 0;
-      const turn: TurnRecord = { step, wallMs: 0, texts: [], runs: [], leftOpen: [], calls: [] };
-      const began = performance.now();
-
-      if ("buyer" in step) {
-        const status = await text(step.buyer, `${scenario.id}-${index}`);
-        if (status !== "accepted") {
-          turn.skipped = `the buyer's text was not taken in (${status})`;
-        }
-      } else if ("rapid" in step) {
-        const gap = step.gap_seconds ?? 3;
-        const refused: string[] = [];
-        for (const [at, body] of step.rapid.entries()) {
-          if (at > 0) {
-            clock.advanceSeconds(gap);
-          }
-          const status = await text(body, `${scenario.id}-${index}-${at}`);
-          if (status !== "accepted") {
-            refused.push(status);
-          }
-        }
-        turn.note = `${step.rapid.length} texts came in ${gap} seconds apart, all before any was run`;
-        if (refused.length > 0) {
-          turn.skipped = `some of the buyer's texts were not taken in (${refused.join(", ")})`;
-        }
-      } else if ("outside_report" in step) {
-        turn.note = `a report from ${step.outside_report.source} came in`;
-        await ambaron.router.ingest({
-          type: "outside.report",
-          source: step.outside_report.source,
-          externalId: `${scenario.id}-${index}`,
-          customerId,
-          summary: step.outside_report.summary,
-        });
-      } else if ("check" in step) {
-        turn.note = await runCheck(stage, step.check);
-      } else if ("wait" in step) {
-        // The minute spent above is part of the wait.
-        clock.advanceSeconds(
-          (step.wait.days ?? 0) * DAY_SECONDS + (step.wait.hours ?? 0) * 3600 - 60,
-        );
-        const swept = await ambaron.housekeeping();
-        await queue.drain();
-        turn.note = `housekeeping ran: ${swept.timers.planned} timers written, ${swept.timers.raised} timers raised, ${swept.checks.checked} searches checked, ${swept.checks.found} with news`;
-      } else {
-        turn.note = await runPayment(stage, step.payment);
-      }
-      await queue.drain();
-      turn.wallMs = Math.round(performance.now() - began);
-
+    /**
+     * Fills in what a step led to, the same way for the opening and for every step: the events
+     * and runs it started, the calls the meter saw, what it left open, and the texts the buyer
+     * was sent, each labelled by who wrote it.
+     */
+    const settle = async (
+      turn: TurnRecord,
+      textsBefore: number,
+      callsBefore: number,
+    ): Promise<void> => {
       const rows = await ambaron.db
         .select()
         .from(events)
@@ -1403,6 +1293,109 @@ export async function runScenario(input: {
           ...(photos > 0 ? { photos } : {}),
         };
       });
+    };
+
+    // The thread opens as a real buyer's does: the sign-up text the website prepared. The
+    // buyer was made above, before it is sent, so the router does not claim the code (a text
+    // from a customer is not looked at for one) but does replace it with its marker, and the
+    // welcome gate answers it. It is accounted for as any step is, so that a model run it
+    // started would show in the totals and the report.
+    const signedUp = await ambaron.account.signUp(EVAL_EMAIL, undefined);
+    if (!signedUp.ok) {
+      throw new Error("the eval could not make the buyer's sign-up");
+    }
+    meter?.label(profile.name, scenario.id, OPENING_STEP);
+    const opening: TurnRecord = {
+      step: { buyer: signUpText(signedUp.code) },
+      wallMs: 0,
+      texts: [],
+      runs: [],
+      leftOpen: [],
+      calls: [],
+    };
+    const openedWith = messaging.sent.length;
+    const openingCalls = meter?.calls.length ?? 0;
+    const openingBegan = performance.now();
+    const openingStatus = await text(signUpText(signedUp.code), `${scenario.id}-opening`);
+    if (openingStatus !== "accepted") {
+      opening.skipped = `the buyer's sign-up text was not taken in (${openingStatus})`;
+    }
+    await queue.drain();
+    opening.wallMs = Math.round(performance.now() - openingBegan);
+    await settle(opening, openedWith, openingCalls);
+    // Shown as it was stored, with the code replaced: the code itself is never kept.
+    const [storedOpening] = await ambaron.db
+      .select({ body: messages.body })
+      .from(messages)
+      .where(and(eq(messages.customerId, customerId), eq(messages.direction, "in")))
+      .orderBy(asc(messages.seq))
+      .limit(1);
+    opening.step = { buyer: storedOpening?.body ?? "(not stored)" };
+    result.opening = opening;
+    if (meter?.stopped) {
+      result.ended = `stopped: ${meter.stopped}`;
+    } else if (
+      opening.skipped ||
+      opening.leftOpen.some((open) => open.what === "event" && open.status !== "received")
+    ) {
+      result.ended = "ended early: the opening did not finish, and the eval does not try it again";
+    }
+
+    for (const [index, step] of result.ended === "finished" ? scenario.steps.entries() : []) {
+      clock.advanceSeconds("buyer" in step ? (step.gap_seconds ?? 60) : 60);
+      meter?.label(profile.name, scenario.id, index);
+      const textsBefore = messaging.sent.length;
+      const callsBefore = meter?.calls.length ?? 0;
+      const turn: TurnRecord = { step, wallMs: 0, texts: [], runs: [], leftOpen: [], calls: [] };
+      const began = performance.now();
+
+      if ("buyer" in step) {
+        const status = await text(step.buyer, `${scenario.id}-${index}`);
+        if (status !== "accepted") {
+          turn.skipped = `the buyer's text was not taken in (${status})`;
+        }
+      } else if ("rapid" in step) {
+        const gap = step.gap_seconds ?? 3;
+        const refused: string[] = [];
+        for (const [at, body] of step.rapid.entries()) {
+          if (at > 0) {
+            clock.advanceSeconds(gap);
+          }
+          const status = await text(body, `${scenario.id}-${index}-${at}`);
+          if (status !== "accepted") {
+            refused.push(status);
+          }
+        }
+        turn.note = `${step.rapid.length} texts came in ${gap} seconds apart, all before any was run`;
+        if (refused.length > 0) {
+          turn.skipped = `some of the buyer's texts were not taken in (${refused.join(", ")})`;
+        }
+      } else if ("outside_report" in step) {
+        turn.note = `a report from ${step.outside_report.source} came in`;
+        await ambaron.router.ingest({
+          type: "outside.report",
+          source: step.outside_report.source,
+          externalId: `${scenario.id}-${index}`,
+          customerId,
+          summary: step.outside_report.summary,
+        });
+      } else if ("check" in step) {
+        turn.note = await runCheck(stage, step.check);
+      } else if ("wait" in step) {
+        // The minute spent above is part of the wait.
+        clock.advanceSeconds(
+          (step.wait.days ?? 0) * DAY_SECONDS + (step.wait.hours ?? 0) * 3600 - 60,
+        );
+        const swept = await ambaron.housekeeping();
+        await queue.drain();
+        turn.note = `housekeeping ran: ${swept.timers.planned} timers written, ${swept.timers.raised} timers raised, ${swept.checks.checked} searches checked, ${swept.checks.found} with news`;
+      } else {
+        turn.note = await runPayment(stage, step.payment);
+      }
+      await queue.drain();
+      turn.wallMs = Math.round(performance.now() - began);
+
+      await settle(turn, textsBefore, callsBefore);
       result.turns.push(turn);
 
       if (meter?.stopped) {
@@ -1471,7 +1464,11 @@ export interface Totals {
 }
 
 export function totalsOf(result: ProfileResult): Totals {
-  const turns = result.scenarios.flatMap((scenario) => scenario.turns);
+  // The opening counts as any step does: a model call it made is paid for like the rest.
+  const turns = result.scenarios.flatMap((scenario) => [
+    ...(scenario.opening ? [scenario.opening] : []),
+    ...scenario.turns,
+  ]);
   const allRuns = turns.flatMap((turn) => turn.runs);
   const calls = turns.flatMap((turn) => turn.calls);
   const times = turns
@@ -1641,34 +1638,33 @@ export function renderReport(results: readonly ProfileResult[], heading: string[
     "",
     "## How every thread opens",
     "",
-    "Before each scenario's first step the buyer texts the sign-up text the website prepares, and code answers it alone, with no model run. It is the same in every scenario, so it is shown here once for each profile, and each scenario's first step is the buyer's second text.",
+    "Before each scenario's first step the buyer texts the sign-up text the website prepares, with a sign-up code the eval made. The buyer is made before that text is sent, so the opening exercises the router's replacement of the code in the stored text and the welcome gate, and not the claim of a live code: a text from a number that is already a customer is not looked at for a code to claim. Code should answer it alone, with no model run. It is shown here once for each profile, as it was stored. A scenario whose opening started a model run, was left incomplete or went otherwise is named below, and its opening is shown in full under its conversation, with each text labelled by who wrote it. Each scenario's first step is the buyer's second text.",
   );
   for (const result of results) {
     const openings = result.scenarios.flatMap((scenario) =>
       scenario.opening ? [{ id: scenario.id, opening: scenario.opening }] : [],
     );
-    const shown = openings[0]?.opening;
     lines.push("", `#### ${result.profile}`, "");
-    if (!shown) {
+    const plain = openings.filter((entry) => !openingWentOtherwise(entry.opening));
+    const odd = openings.filter((entry) => openingWentOtherwise(entry.opening));
+    const shown = plain[0]?.opening;
+    if (shown) {
+      lines.push(`**Buyer:**`, "", quoted(stepBuyer(shown)), "");
+      for (const text of shown.texts) {
+        lines.push(`**Ambaron (${AUTHORS[text.by]}):**`, "", quoted(text.body), "");
+      }
+    }
+    if (openings.length === 0) {
       lines.push("No scenario was run.");
-      continue;
+    } else if (odd.length === 0) {
+      lines.push(`*The same in all ${plural(openings.length, "scenario")}, with no model run.*`);
+    } else {
+      lines.push(
+        `*Code answered it alone in ${plural(plain.length, "scenario")}. It went otherwise in ${odd
+          .map((entry) => `${code(entry.id)} (${openingTrouble(entry.opening)})`)
+          .join(", ")}.*`,
+      );
     }
-    lines.push(`**Buyer:**`, "", quoted(shown.buyer), "");
-    for (const text of shown.texts) {
-      lines.push(`**Ambaron (${AUTHORS[text.by]}):**`, "", quoted(text.body), "");
-    }
-    // Any scenario whose opening went otherwise is named, so nothing is hidden by showing one.
-    const same = (one: NonNullable<ScenarioResult["opening"]>) =>
-      one.buyer === shown.buyer &&
-      JSON.stringify(one.texts) === JSON.stringify(shown.texts) &&
-      one.modelRuns === 0 &&
-      one.leftOpen.length === 0;
-    const odd = openings.filter((entry) => !same(entry.opening));
-    lines.push(
-      odd.length === 0
-        ? `*The same in all ${plural(openings.length, "scenario")}, with no model run.*`
-        : `*Otherwise in ${odd.map((entry) => `${code(entry.id)} (${plural(entry.opening.texts.length, "text")}, ${plural(entry.opening.modelRuns, "model run")}${entry.opening.leftOpen.length > 0 ? `, left open: ${entry.opening.leftOpen.map((open) => `${open.what} ${code(open.type)} is ${code(open.status)}`).join(", ")}` : ""})`).join(", ")}.*`,
-    );
   }
   lines.push("", "## Totals", "");
   lines.push(
@@ -1725,78 +1721,12 @@ export function renderReport(results: readonly ProfileResult[], heading: string[
         lines.push("Not run.");
         continue;
       }
+      if (scenario.opening && openingWentOtherwise(scenario.opening)) {
+        lines.push("**The opening went otherwise than code answering alone:**", "");
+        pushTurn(lines, scenario.opening, result.dryRun);
+      }
       for (const turn of scenario.turns) {
-        lines.push(stepWords(turn.step), "");
-        if (turn.skipped) {
-          lines.push(`*Skipped: ${turn.skipped}.*`, "");
-        }
-        if (turn.note) {
-          lines.push(`*${turn.note}.*`, "");
-        }
-        const before = lines.length;
-        for (const run of turn.runs) {
-          for (const step of run.steps) {
-            if (step.kind === "model_set_aside") {
-              const asked = (step.toolCalls ?? [])
-                .map((call) => `${code(call.name)} ${code(clip(call.arguments, 500))}`)
-                .join(", ");
-              lines.push(
-                `- ${step.model}, SET ASIDE and not carried out: asked for ${asked || "nothing"}${step.text ? `, and wrote ${code(clip(step.text, 300))}` : ""}. The step was asked again of the acting model.`,
-              );
-            } else if (step.kind === "model") {
-              const asked = step.toolCalls ?? [];
-              for (const call of asked) {
-                lines.push(
-                  call.name === "reply_to_customer"
-                    ? `- ${step.model}: writes a reply`
-                    : `- ${step.model}: calls ${code(call.name)} ${code(clip(call.arguments, 500))}`,
-                );
-              }
-              if (asked.length === 0) {
-                lines.push(
-                  step.text?.trim()
-                    ? `- ${step.model}: answers in plain text`
-                    : `- ${step.model}: ends the run (no tool call, no text)`,
-                );
-              }
-            } else if (step.toolName !== "reply_to_customer") {
-              lines.push(
-                `  - ${code(step.toolName ?? "tool")} answered ${code(clip(JSON.stringify(step.output), 700))}`,
-              );
-            } else if ((step.output as { ok?: unknown } | null)?.ok !== true) {
-              lines.push(
-                `  - a reply was not sent: ${code(clip(JSON.stringify(step.output), 300))}`,
-              );
-            }
-          }
-        }
-        if (lines.length > before) {
-          lines.push("");
-        }
-        for (const text of turn.texts) {
-          lines.push(
-            `**Ambaron (${AUTHORS[text.by]}${text.photos ? `, with ${plural(text.photos, "photo")}` : ""}):**`,
-            "",
-            quoted(text.body),
-            "",
-          );
-        }
-        if (turn.runs.length > 0) {
-          const input = turn.runs.reduce((sum, run) => sum + (run.usage?.inputTokens ?? 0), 0);
-          const output = turn.runs.reduce((sum, run) => sum + (run.usage?.outputTokens ?? 0), 0);
-          const asked = turn.runs.reduce((sum, run) => sum + run.modelCalls, 0);
-          const cost = turn.calls.reduce((sum, call) => sum + call.costDollars, 0);
-          lines.push(
-            `*${turn.runs.map((run) => `${run.model}: ${run.outcome ?? "did not finish"}`).join("; ")}. ${asked} model calls, ${input} in and ${output} out tokens, ${seconds(turn.wallMs)}${result.dryRun ? "" : `, ${dollars(cost)}`}.*`,
-            "",
-          );
-        }
-        for (const open of turn.leftOpen) {
-          lines.push(
-            `*Left open: ${open.what} ${code(open.type)} is ${code(open.status)}${open.error ? `, ${code(clip(open.error, 300))}` : ""}.*`,
-            "",
-          );
-        }
+        pushTurn(lines, turn, result.dryRun);
       }
       if (scenario.ended !== "finished") {
         lines.push(`**${scenario.ended}.**`);
@@ -1804,6 +1734,124 @@ export function renderReport(results: readonly ProfileResult[], heading: string[
     }
   }
   return `${lines.join("\n")}\n`;
+}
+
+/** What the buyer's opening text was, as stored. */
+function stepBuyer(turn: TurnRecord): string {
+  return "buyer" in turn.step ? turn.step.buyer : "";
+}
+
+/**
+ * Whether an opening went otherwise than code answering the sign-up text alone: it started a
+ * run, was not taken in, left something open, or the buyer was sent a text code did not write.
+ */
+export function openingWentOtherwise(turn: TurnRecord): boolean {
+  return (
+    turn.runs.length > 0 ||
+    turn.skipped !== undefined ||
+    turn.leftOpen.length > 0 ||
+    turn.texts.length === 0 ||
+    turn.texts.some((text) => text.by !== "code")
+  );
+}
+
+/** What went otherwise in an opening, in plain words. */
+function openingTrouble(turn: TurnRecord): string {
+  const said: string[] = [];
+  if (turn.skipped) {
+    said.push(turn.skipped);
+  }
+  if (turn.runs.length > 0) {
+    said.push(
+      `it ran a model: ${plural(turn.runs.length, "run")}, ${plural(turn.calls.length, "metered call")}`,
+    );
+  }
+  if (turn.leftOpen.length > 0) {
+    said.push(
+      `it was left incomplete: ${turn.leftOpen.map((open) => `${open.what} ${code(open.type)} is ${code(open.status)}`).join(", ")}`,
+    );
+  }
+  if (turn.texts.length === 0) {
+    said.push("the buyer was sent nothing");
+  }
+  const byModel = turn.texts.filter((text) => text.by !== "code").length;
+  if (byModel > 0) {
+    said.push(`${plural(byModel, "text")} the model wrote`);
+  }
+  return said.join("; ");
+}
+
+/** One step's lines in the report: what came in, what each model did, and what the buyer was sent. */
+function pushTurn(lines: string[], turn: TurnRecord, dryRun: boolean): void {
+  lines.push(stepWords(turn.step), "");
+  if (turn.skipped) {
+    lines.push(`*Skipped: ${turn.skipped}.*`, "");
+  }
+  if (turn.note) {
+    lines.push(`*${turn.note}.*`, "");
+  }
+  const before = lines.length;
+  for (const run of turn.runs) {
+    for (const step of run.steps) {
+      if (step.kind === "model_set_aside") {
+        const asked = (step.toolCalls ?? [])
+          .map((call) => `${code(call.name)} ${code(clip(call.arguments, 500))}`)
+          .join(", ");
+        lines.push(
+          `- ${step.model}, SET ASIDE and not carried out: asked for ${asked || "nothing"}${step.text ? `, and wrote ${code(clip(step.text, 300))}` : ""}. The step was asked again of the acting model.`,
+        );
+      } else if (step.kind === "model") {
+        const asked = step.toolCalls ?? [];
+        for (const call of asked) {
+          lines.push(
+            call.name === "reply_to_customer"
+              ? `- ${step.model}: writes a reply`
+              : `- ${step.model}: calls ${code(call.name)} ${code(clip(call.arguments, 500))}`,
+          );
+        }
+        if (asked.length === 0) {
+          lines.push(
+            step.text?.trim()
+              ? `- ${step.model}: answers in plain text`
+              : `- ${step.model}: ends the run (no tool call, no text)`,
+          );
+        }
+      } else if (step.toolName !== "reply_to_customer") {
+        lines.push(
+          `  - ${code(step.toolName ?? "tool")} answered ${code(clip(JSON.stringify(step.output), 700))}`,
+        );
+      } else if ((step.output as { ok?: unknown } | null)?.ok !== true) {
+        lines.push(`  - a reply was not sent: ${code(clip(JSON.stringify(step.output), 300))}`);
+      }
+    }
+  }
+  if (lines.length > before) {
+    lines.push("");
+  }
+  for (const text of turn.texts) {
+    lines.push(
+      `**Ambaron (${AUTHORS[text.by]}${text.photos ? `, with ${plural(text.photos, "photo")}` : ""}):**`,
+      "",
+      quoted(text.body),
+      "",
+    );
+  }
+  if (turn.runs.length > 0) {
+    const input = turn.runs.reduce((sum, run) => sum + (run.usage?.inputTokens ?? 0), 0);
+    const output = turn.runs.reduce((sum, run) => sum + (run.usage?.outputTokens ?? 0), 0);
+    const asked = turn.runs.reduce((sum, run) => sum + run.modelCalls, 0);
+    const cost = turn.calls.reduce((sum, call) => sum + call.costDollars, 0);
+    lines.push(
+      `*${turn.runs.map((run) => `${run.model}: ${run.outcome ?? "did not finish"}`).join("; ")}. ${asked} model calls, ${input} in and ${output} out tokens, ${seconds(turn.wallMs)}${dryRun ? "" : `, ${dollars(cost)}`}.*`,
+      "",
+    );
+  }
+  for (const open of turn.leftOpen) {
+    lines.push(
+      `*Left open: ${open.what} ${code(open.type)} is ${code(open.status)}${open.error ? `, ${code(clip(open.error, 300))}` : ""}.*`,
+      "",
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------------------
