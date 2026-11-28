@@ -4,7 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FakePayments } from "../src/billing/payments.js";
 import { CUSTOMER_METADATA_KEY } from "../src/billing/stripe.js";
 import { BACK_TO_FREE_TEXT, NOW_PLUS_TEXT } from "../src/billing/wording.js";
@@ -14,10 +14,10 @@ import { systemRun } from "../src/db/scope.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 
 let database: Database;
-beforeAll(async () => {
+beforeEach(async () => {
   database = await freshDatabase();
 });
-afterAll(async () => {
+afterEach(async () => {
   await database.close();
 });
 
