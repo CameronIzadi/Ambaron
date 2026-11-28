@@ -5,6 +5,7 @@
 
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { OpenAIModel } from "../src/agent/models/openai.js";
 import { executeTool, keyMaker, type ToolContext, toolsFor } from "../src/agent/tools.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
@@ -243,6 +244,38 @@ describe("save_search", () => {
       /\. This is not a failure, and it is not something to tell the buyer\.$/,
     );
     expect(await searchesOf(h, await h.scopeFor(phone))).toEqual([]);
+  });
+
+  it("tells the model to give a price or mileage limit as the round figure the buyer said", async () => {
+    // Told "the most the buyer will pay", models saved "under $32,000" as 31999.
+    let body: { tools: { name: string; parameters: unknown }[] } | undefined;
+    const model = new OpenAIModel({
+      apiKey: "test-key-not-real",
+      fetch: (async (_url: unknown, init?: RequestInit) => {
+        body = JSON.parse(String(init?.body));
+        return new Response(JSON.stringify({ status: "completed", output: [] }), { status: 200 });
+      }) as typeof fetch,
+    });
+    await model.respond({
+      model: "gpt-6.1-terra",
+      system: "",
+      messages: [],
+      tools: toolsFor("customer"),
+    });
+    for (const name of ["save_search", "change_search"]) {
+      const parameters = body?.tools.find((tool) => tool.name === name)?.parameters as
+        | { properties: Record<string, { description?: string }> }
+        | undefined;
+      const properties = parameters?.properties ?? {};
+      expect(properties.price_max?.description, name).toContain(
+        '30000 for "under $30,000" and for "up to $30,000"',
+      );
+      expect(properties.miles_max?.description, name).toContain('60000 for "under 60,000 miles"');
+      for (const field of ["price_max", "miles_max"]) {
+        expect(properties[field]?.description, `${name} ${field}`).toContain("the round figure");
+        expect(properties[field]?.description, `${name} ${field}`).not.toMatch(/\bThe most\b/);
+      }
+    }
   });
 
   it("sets the buyer's clock from the ZIP code, and leaves it when the lookup does not know the code", async () => {

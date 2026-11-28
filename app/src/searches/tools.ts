@@ -69,16 +69,22 @@ const FIELD_ARGS = {
   drivetrains: list("Drivetrains, such as AWD or 4WD."),
   fuel_types: list("Fuel types, such as Hybrid or Electric."),
   transmissions: list("Transmissions, such as Automatic or Manual."),
+  // Each carries a round figure as its example: told "the most the buyer will pay", models
+  // saved "under $32,000" as 31999, and the read-back then said "Under $31,999".
   price_max: z
     .number()
     .int()
     .optional()
-    .describe("The most the buyer will pay, in whole dollars. Null when the buyer gave no price."),
+    .describe(
+      'The price limit the buyer gave, in whole dollars, as the round figure they said: 30000 for "under $30,000" and for "up to $30,000". Null when the buyer gave no price.',
+    ),
   miles_max: z
     .number()
     .int()
     .optional()
-    .describe("The most miles the car may have. Null when the buyer gave no limit."),
+    .describe(
+      'The mileage limit the buyer gave, as the round figure they said: 60000 for "under 60,000 miles". Null when the buyer gave no limit.',
+    ),
   colors: list("Colours the buyer wants, such as Gray or Blue."),
   exclude_colors: list("Colours the buyer does not want, such as White."),
   features: list("Features the car must have, such as apple_carplay."),
