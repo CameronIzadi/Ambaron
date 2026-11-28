@@ -1,0 +1,345 @@
+<style>
+/* Why (proof): a full-width statement that reads from ink to grey and fills with ink as it scrolls (Baseten),
+   a wide photograph directly under it (Anthropic's order, Abridge's caption over the lower left),
+   then the figures row (Baseten, Abridge). */
+.kt-proof {
+  /* Unread words while the scroll fill is running: lighter than --ink-3, still above 3:1 at this size */
+  --kt-proof-dim: color-mix(in srgb, var(--ink-3) 78%, var(--bg));
+}
+
+/* Statement */
+.kt-proof .kt-proof__text {
+  font: 400 clamp(28px, 4vw, 58px)/1.14 var(--serif);
+  letter-spacing: -.018em;
+  color: var(--ink-3);
+  text-wrap: pretty;
+  font-feature-settings: "pnum" on, "lnum" on, "liga" on;
+}
+.kt-proof .kt-proof__lead { color: var(--ink) }
+.kt-proof.kt-proof--fill .kt-proof__w {
+  color: var(--kt-proof-dim);
+  transition: color .28s ease-out;
+}
+.kt-proof.kt-proof--fill .kt-proof__w.is-on { color: var(--ink) }
+
+/* Photograph */
+.kt-proof .kt-proof__photo {
+  position: relative;
+  margin-top: clamp(40px, 4.4vw, 64px);
+  aspect-ratio: 4 / 3;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--night-2);
+  isolation: isolate;
+}
+@media (min-width: 760px) {
+  .kt-proof .kt-proof__photo { aspect-ratio: 21 / 9 }
+}
+/* Below 380px the caption at 4:3 was taller than the photograph and shaded all of it */
+@media (max-width: 379px) {
+  .kt-proof .kt-proof__photo { aspect-ratio: 1 / 1 }
+}
+.kt-proof .kt-proof__photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  object-position: 54% 50%;
+}
+@media (min-width: 760px) {
+  .kt-proof .kt-proof__photo img { object-position: 50% 50% }
+}
+.kt-proof .kt-proof__cap {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: clamp(72px, 11vw, 176px) clamp(20px, 3.6vw, 48px) clamp(20px, 3.4vw, 44px);
+  background:
+    linear-gradient(to top, rgba(15, 14, 13, .82) 0%, rgba(15, 14, 13, .62) 40%, rgba(15, 14, 13, 0) 100%);
+  color: var(--on-night);
+}
+@media (min-width: 760px) {
+  /* Weight the shade toward the lower left, where the words sit, and keep the car clear */
+  .kt-proof .kt-proof__cap {
+    background:
+      linear-gradient(to top, rgba(15, 14, 13, .78) 0%, rgba(15, 14, 13, .5) 42%, rgba(15, 14, 13, 0) 100%),
+      linear-gradient(to right, rgba(15, 14, 13, .32) 0%, rgba(15, 14, 13, 0) 60%);
+  }
+  /* One line each, so the words sit on the driveway below the car */
+  .kt-proof .kt-proof__cap .kt-proof__cap-line { max-width: none }
+  .kt-proof .kt-proof__cap .kt-proof__cap-note { max-width: 64ch }
+}
+.kt-proof .kt-proof__cap-line {
+  max-width: 22ch;
+  font: 400 clamp(22px, 2.4vw, 34px)/1.12 var(--serif);
+  letter-spacing: -.014em;
+  color: var(--on-night);
+  text-wrap: balance;
+}
+.kt-proof .kt-proof__cap-note {
+  max-width: 44ch;
+  margin-top: 8px;
+  font-size: 15px;
+  line-height: 1.45;
+  color: rgba(250, 250, 248, .85);
+  text-wrap: pretty;
+}
+
+/* Figures row, with its own heading (after Abridge's and Baseten's figure rows) */
+.kt-proof .kt-proof__figs {
+  margin-top: clamp(56px, 7vw, 96px);
+}
+.kt-proof .kt-proof__figs-h {
+  margin-bottom: clamp(20px, 2.2vw, 32px);
+  font: 400 clamp(26px, 2.2vw, 32px)/1.15 var(--serif);
+  letter-spacing: -.014em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.kt-proof .kt-proof__stats {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 44px 28px;
+  container-type: inline-size;
+  --kt-proof-cols: 1;
+}
+@media (min-width: 600px) {
+  .kt-proof .kt-proof__stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    --kt-proof-cols: 2;
+  }
+}
+@media (min-width: 1024px) {
+  .kt-proof .kt-proof__stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    --kt-proof-cols: 4;
+  }
+}
+.kt-proof .kt-proof__stat {
+  position: relative;
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
+  row-gap: 8px;
+  min-width: 0;
+  padding-top: 20px;
+  border-top: 1.5px solid var(--ink);
+}
+/* One column: nothing to align across, so each figure is a plain stack (a subgrid here stretched one-line labels) */
+@media (max-width: 599px) {
+  .kt-proof .kt-proof__stat { grid-template-rows: none; grid-row: auto }
+}
+/* Top rule draws in when the column scrolls into view */
+.kt-proof.js .kt-proof__stat {
+  border-top-color: var(--line);
+}
+.kt-proof.js .kt-proof__stat::before {
+  content: "";
+  position: absolute;
+  top: -1.5px;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  background: var(--ink);
+  transform-origin: left center;
+  transform: scaleX(1);
+  transition: transform .75s var(--ease);
+  transition-delay: calc(var(--d, 0) * 80ms);
+}
+.kt-proof.js .kt-proof__stat.is-pending::before {
+  transform: scaleX(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .kt-proof.js .kt-proof__stat.is-pending::before {
+    transform: scaleX(1);
+  }
+}
+.kt-proof .kt-proof__val {
+  min-width: 0;
+  margin-bottom: 4px;
+  font: 400 clamp(28px, min(2.4vw, calc((100cqi - (var(--kt-proof-cols) - 1) * 28px) / var(--kt-proof-cols) * .124)), 40px)/1.1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.03em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.kt-proof .kt-proof__sep {
+  color: var(--ink-3);
+}
+/* The last figure is ours, not a study: the answer to the three market facts before it */
+.kt-proof .kt-proof__stat--ours .kt-proof__val {
+  color: var(--accent);
+}
+.kt-proof .kt-proof__desc {
+  max-width: 30ch;
+  font-size: 16px;
+  line-height: 1.48;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+/* Sources start on one line across the row; a longer source wraps downward */
+.kt-proof .kt-proof__src {
+  align-self: start;
+}
+@media print {
+  .kt-proof.kt-proof--fill .kt-proof__w { color: var(--ink-3) }
+  .kt-proof.js .kt-proof__stat {
+    border-top-color: var(--ink);
+  }
+  .kt-proof.js .kt-proof__stat::before {
+    display: none;
+  }
+}
+</style>
+
+<section class="sec kt-proof" id="why" aria-labelledby="why-h">
+  <div class="wrap">
+    <h2 class="sr" id="why-h">Why Ambaron</h2>
+
+    <p class="kt-proof__text"><span class="kt-proof__lead">Buy your next car on your terms, with intelligence on your side:</span> <span class="kt-proof__rest"><span class="kt-proof__w">a</span> <span class="kt-proof__w">limit</span> <span class="kt-proof__w">you</span> <span class="kt-proof__w">set,</span> <span class="kt-proof__w">written</span> <span class="kt-proof__w">quotes</span> <span class="kt-proof__w">you</span> <span class="kt-proof__w">can</span> <span class="kt-proof__w">read</span> <span class="kt-proof__w">line</span> <span class="kt-proof__w">by</span> <span class="kt-proof__w">line,</span> <span class="kt-proof__w">and</span> <span class="kt-proof__w">a</span> <span class="kt-proof__w">yes</span> <span class="kt-proof__w">that</span> <span class="kt-proof__w">is</span> <span class="kt-proof__w">always</span> <span class="kt-proof__w">yours</span> <span class="kt-proof__w">to</span> <span class="kt-proof__w">give.</span> <span class="kt-proof__w">Built</span> <span class="kt-proof__w">to</span> <span class="kt-proof__w">be</span> <span class="kt-proof__w">always</span> <span class="kt-proof__w">on,</span> <span class="kt-proof__w">exact</span> <span class="kt-proof__w">with</span> <span class="kt-proof__w">every</span> <span class="kt-proof__w">number,</span> <span class="kt-proof__w">and</span> <span class="kt-proof__w">answerable</span> <span class="kt-proof__w">only</span> <span class="kt-proof__w">to</span> <span class="kt-proof__w">you.</span></span></p>
+
+    <figure class="kt-proof__photo rv" style="--d:1">
+      <img src="@@p-03@@" width="1536" height="658" alt="A blue SUV delivered to a suburban driveway on a clear morning, its key resting on the hood" decoding="async">
+      <figcaption class="kt-proof__cap">
+        <p class="kt-proof__cap-line">Saturday, 10:00 AM. In your driveway.</p>
+        <p class="kt-proof__cap-note">Ambaron books the delivery once the paperwork has been checked line by line.</p>
+      </figcaption>
+    </figure>
+
+    <div class="kt-proof__figs">
+      <h3 class="kt-proof__figs-h rv" id="why-figs-h">Time and money back.</h3>
+      <ul class="kt-proof__stats" role="list" aria-labelledby="why-figs-h">
+        <li class="kt-proof__stat rv" style="--d:1">
+          <p class="kt-proof__val num">~14 hrs</p>
+          <p class="kt-proof__desc">of car buying you hand off</p>
+        </li>
+        <li class="kt-proof__stat rv" style="--d:2">
+          <p class="kt-proof__val num">$1,250<span class="kt-proof__sep">–</span>$2,750</p>
+          <p class="kt-proof__desc">of dealer profit to negotiate, per car</p>
+        </li>
+        <li class="kt-proof__stat rv" style="--d:3">
+          <p class="kt-proof__val num">$1,153</p>
+          <p class="kt-proof__desc">average saved</p>
+        </li>
+        <li class="kt-proof__stat kt-proof__stat--ours rv" style="--d:4">
+          <p class="kt-proof__val num">$601</p>
+          <p class="kt-proof__desc">less than a human negotiator's $1,000 fee</p>
+        </li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<script>
+(function () {
+  var sec = document.getElementById('why');
+  if (!sec) return;
+  sec.classList.add('js');
+
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) return;
+
+  /* Statement: the grey words turn to ink, one after another, as the statement travels up the viewport.
+     Read from the scroll position only (passive listener + rAF); the page's scrolling is never touched.
+     The scroll listener is attached only while the statement is near the viewport; resize, web fonts
+     and the first paint set the right state wherever the page opens. */
+  var text = sec.querySelector('.kt-proof__text');
+  var words = [].slice.call(sec.querySelectorAll('.kt-proof__w'));
+  var START = 0.85, END = 0.40;
+  var lit = -1;
+  var queued = false;
+  var listening = false;
+
+  function paint() {
+    queued = false;
+    var vh = window.innerHeight || document.documentElement.clientHeight;
+    var top = text.getBoundingClientRect().top;
+    var p = (START * vh - top) / ((START - END) * vh);
+    p = p < 0 ? 0 : p > 1 ? 1 : p;
+    var n = Math.round(p * words.length);
+    if (n === lit) return;
+    for (var i = 0; i < words.length; i++) {
+      words[i].classList.toggle('is-on', i < n);
+    }
+    lit = n;
+  }
+  function queue() {
+    if (!queued) {
+      queued = true;
+      window.requestAnimationFrame(paint);
+    }
+  }
+  function listen(on) {
+    if (on === listening) return;
+    listening = on;
+    if (on) window.addEventListener('scroll', queue, { passive: true });
+    else window.removeEventListener('scroll', queue);
+  }
+  if (text && words.length) {
+    sec.classList.add('kt-proof--fill');
+    paint();
+    window.addEventListener('resize', queue, { passive: true });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(queue);
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver(function (entries) {
+        var near = entries[entries.length - 1].isIntersecting;
+        listen(near);
+        // Settle the final state on the way in and out, so a fast jump never leaves it half-filled.
+        queue();
+      }, { rootMargin: '50% 0px 50% 0px' }).observe(text);
+    } else {
+      listen(true);
+    }
+  }
+
+  /* Figures: the top rule of each column settles as it scrolls in */
+  if (!('IntersectionObserver' in window)) return;
+
+  var stats = [].slice.call(sec.querySelectorAll('.kt-proof__stat'));
+  var vh0 = window.innerHeight || document.documentElement.clientHeight;
+  var pending = stats.filter(function (stat) {
+    return stat.getBoundingClientRect().top > vh0;
+  });
+  if (!pending.length) return;
+
+  pending.forEach(function (stat) {
+    stat.classList.add('is-pending');
+  });
+
+  var io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (!entry.isIntersecting) return;
+      var stat = entry.target;
+      io.unobserve(stat);
+      stat.classList.remove('is-pending');
+    });
+  }, { threshold: 0.25 });
+
+  pending.forEach(function (stat) {
+    io.observe(stat);
+  });
+
+  // Settle any rule skipped by an anchor jump or restored scroll position.
+  var ticking = false;
+  function sweep() {
+    ticking = false;
+    pending = pending.filter(function (stat) {
+      if (!stat.classList.contains('is-pending')) return false;
+      if (stat.getBoundingClientRect().bottom < 0) {
+        io.unobserve(stat);
+        stat.classList.remove('is-pending');
+        return false;
+      }
+      return true;
+    });
+    if (!pending.length) window.removeEventListener('scroll', onScroll);
+  }
+  function onScroll() {
+    if (!ticking) {
+      ticking = true;
+      window.requestAnimationFrame(sweep);
+    }
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+})();
+</script>

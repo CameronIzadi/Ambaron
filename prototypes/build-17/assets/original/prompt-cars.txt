@@ -1,0 +1,15 @@
+Generate four photographs with the image generation tool and save them in the current folder as p-01.png, p-02a.png, p-02b.png and p-03.png. Landscape, 1536x1024, or the nearest supported landscape size. Do not create any other files. Use the newest image model the tool offers.
+
+These are photographs of used cars for a car-shopping page. Apply all of this to all four:
+- Photorealistic, like a real photograph taken with a good camera, not a render. Natural reflections in the paint and glass, real tyre and asphalt texture, slight depth of field.
+- Bright, clean daylight with soft shadows. True-to-life colour. No sunset, no golden hour, no lens flare, no dramatic sky, no orange-and-teal grading, no HDR look.
+- No people. No text, no signage, no watermarks, no dealer banners, no price stickers. The licence plate area is a blank plate with nothing on it.
+- The whole car is in frame with some room around it, and it is the clear subject.
+
+p-01.png: A dark metallic grey 2022 Honda CR-V EX parked on a car dealership lot, seen from the front three-quarter on the driver's side at eye level. Other parked cars and a low showroom building softly out of focus behind it. Clean and plain, the kind of photo a dealer posts on a listing.
+
+p-02a.png: The same dark metallic grey 2022 Honda CR-V EX on the same dealership lot, seen from the rear three-quarter on the passenger's side. Other parked cars softly out of focus behind it.
+
+p-02b.png: A deep blue 2022 Toyota RAV4 XLE parked on a different car dealership lot, seen from the front three-quarter on the passenger's side at eye level. A row of parked cars softly out of focus behind it.
+
+p-03.png: The same deep blue 2022 Toyota RAV4 XLE, now parked in the driveway of an ordinary suburban house on a bright, clear morning. Wide composition: the car sits in the right half of the frame, seen from the front three-quarter, with the driveway and a strip of lawn filling the lower left of the frame and the garage door and front of the house behind the car. A car key fob rests on the hood. The car, the driveway and the house all sit in the middle band of the frame, because the picture will be cropped to a wide strip.

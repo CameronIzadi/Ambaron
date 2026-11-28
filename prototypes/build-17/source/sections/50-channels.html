@@ -1,0 +1,287 @@
+<style>
+/* Reach (channels): Decagon's "Build once. Deploy everywhere." block. Text in columns 1 to 5 with three
+   very large stacked channel words acting as vertical tabs; one near-square photograph in columns 7 to 12
+   with a Dawn wash over its lower left and nothing set over it, as on Decagon's. */
+.kt-reach { background: var(--bg) }
+.kt-reach .kt-reach__grid { align-items: center }
+
+/* Text column */
+.kt-reach .kt-reach__h { font-size: clamp(32px, 2.8vw, 40px); line-height: 1.12 }
+.kt-reach .kt-reach__h span { display: block }
+.kt-reach .kt-reach__lead { margin-top: 20px; max-width: 40ch; font-size: clamp(16px, 1.2vw, 17px); line-height: 1.5 }
+.kt-reach .kt-reach__chan { margin-top: 40px }
+
+.kt-reach .kt-reach__word {
+  display: block; width: fit-content; max-width: 100%;
+  margin: 0; padding: 4px 0;
+  font: 400 clamp(36px, 4.4vw, 62px)/1.2 var(--serif); letter-spacing: -.02em;
+  color: var(--ink); text-align: left;
+}
+.kt-reach .kt-reach__desc {
+  max-width: 44ch; font-size: 16px; line-height: 1.55; color: var(--ink-2); text-wrap: pretty;
+}
+
+/* Without JavaScript: each word followed by its description */
+.kt-reach .kt-reach__item + .kt-reach__item { margin-top: 24px }
+.kt-reach .kt-reach__item .kt-reach__word { font-size: clamp(32px, 3vw, 44px) }
+.kt-reach .kt-reach__item .kt-reach__desc { margin-top: 4px }
+
+/* With JavaScript: the words become a vertical tab list, descriptions share one panel slot */
+.kt-reach .kt-reach__words { display: grid; justify-items: start }
+.kt-reach button.kt-reach__word {
+  border: 0; background: none; cursor: pointer; border-radius: 6px;
+  color: #918D85;
+  transition: color .3s ease;
+}
+/* Hovering with a mouse selects after a short intent delay (script); the in-between colour shows only
+   for that delay, and only on devices with a real hover so it cannot stick after a tap */
+@media (hover: hover) and (pointer: fine) {
+  .kt-reach button.kt-reach__word:not([aria-selected="true"]):hover { color: var(--ink-3) }
+}
+.kt-reach button.kt-reach__word[aria-selected="true"] { color: var(--ink); cursor: default }
+.kt-reach button.kt-reach__word:focus-visible { outline-offset: 2px }
+.kt-reach .kt-reach__panels {
+  display: grid; margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--line);
+}
+.kt-reach .kt-reach__panels .kt-reach__desc {
+  grid-area: 1 / 1; margin: 0;
+  opacity: 0; visibility: hidden;
+  /* gone before the next one starts to appear (.12s), so two descriptions never show at once */
+  transition: opacity .12s ease, visibility 0s linear .12s;
+}
+.kt-reach .kt-reach__panels .kt-reach__desc.is-on {
+  opacity: 1; visibility: visible;
+  transition: opacity .45s ease .12s, visibility 0s;
+}
+.kt-reach .kt-reach__panels .kt-reach__desc:focus-visible { outline-offset: 4px }
+
+/* Photograph */
+.kt-reach .kt-reach__fig {
+  width: 100%; max-width: 520px; margin-inline: auto;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+}
+.kt-reach .kt-reach__img {
+  display: block; width: 100%; height: auto; aspect-ratio: 20 / 21; object-fit: cover; border-radius: 12px;
+}
+/* With JavaScript: one photograph at a time, stacked in a single rounded frame */
+.kt-reach.js .kt-reach__fig {
+  position: relative; display: block;
+  aspect-ratio: 20 / 21; border-radius: 20px; overflow: hidden;
+  background: var(--bg-2); isolation: isolate;
+}
+.kt-reach.js .kt-reach__img {
+  position: absolute; inset: 0; height: 100%; border-radius: 0;
+  opacity: 0; transition: opacity .5s ease;
+}
+.kt-reach.js .kt-reach__img.is-on { opacity: 1 }
+/* Dawn wash: warm light rising from the lower left. A screened layer lifts the photo into the light,
+   a plain layer on top gives it Decagon's visible colour, both gone by the middle of the picture. */
+.kt-reach.js .kt-reach__fig::before {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: radial-gradient(110% 90% at 0% 100%,
+    rgba(255, 178, 124, .7) 0%, rgba(255, 208, 162, .3) 36%, rgba(255, 208, 162, 0) 62%);
+  mix-blend-mode: screen;
+}
+.kt-reach.js .kt-reach__fig::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: radial-gradient(105% 85% at 0% 100%,
+    rgba(255, 178, 124, .62) 0%, rgba(255, 178, 124, .3) 30%, rgba(255, 208, 162, .08) 46%, rgba(255, 208, 162, 0) 58%);
+}
+
+@media (min-width: 960px) {
+  .kt-reach .kt-reach__text { grid-column: 1 / span 5 }
+  .kt-reach .kt-reach__media { grid-column: 7 / span 6 }
+  .kt-reach .kt-reach__fig { max-width: 560px; margin-inline: auto 0 }
+}
+</style>
+
+<section class="sec kt-reach" id="reach" aria-labelledby="reach-h">
+  <script>/* before the photographs can paint: stack them in one frame (without scripting they sit side by side) */
+  document.getElementById('reach').classList.add('js');</script>
+  <div class="wrap">
+    <div class="grid kt-reach__grid">
+      <div class="kt-reach__text rv">
+        <h2 class="h2 kt-reach__h" id="reach-h"><span>Text it once.</span> <span>It reaches the dealers.</span></h2>
+        <p class="lead kt-reach__lead">Ambaron unifies text, email and chat in one intelligent thread, ensuring each dealer conversation stays consistent and on record.</p>
+        <div class="kt-reach__chan">
+          <div class="kt-reach__item">
+            <h3 class="kt-reach__word">Text</h3>
+            <p class="kt-reach__desc" id="reach-d-0">Fast, intelligent texting that keeps each dealer conversation moving and on your terms.</p>
+          </div>
+          <div class="kt-reach__item">
+            <h3 class="kt-reach__word">Email</h3>
+            <p class="kt-reach__desc" id="reach-d-1">Reliable, itemized email that puts each quote and counter in writing, clearly and accurately.</p>
+          </div>
+          <div class="kt-reach__item">
+            <h3 class="kt-reach__word">Chat</h3>
+            <p class="kt-reach__desc" id="reach-d-2">Always-on, personalized chat that takes your search to dealers day and night, and brings each answer back to your thread.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="kt-reach__media rv" style="--d:1">
+        <figure class="kt-reach__fig">
+          <img class="kt-reach__img is-on" src="@@c-01@@" width="900" height="945" alt="A man in a cream sweater by a window, smiling as he types on his phone">
+          <img class="kt-reach__img" src="@@c-02@@" width="900" height="945" alt="A woman on a cream sofa, smiling at the laptop on her knees">
+          <img class="kt-reach__img" src="@@c-03@@" width="900" height="945" alt="A woman outdoors under a pale blue sky, smiling at her phone, a car beside her">
+        </figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+(function () {
+  var sec = document.getElementById('reach');
+  if (!sec) return;
+  var chan = sec.querySelector('.kt-reach__chan');
+  var items = [].slice.call(sec.querySelectorAll('.kt-reach__item'));
+  var imgs = [].slice.call(sec.querySelectorAll('.kt-reach__img'));
+  var whole = items.every(function (it) { return it.querySelector('.kt-reach__word') && it.querySelector('.kt-reach__desc'); });
+  if (!chan || items.length !== 3 || imgs.length !== 3 || !whole) return;
+
+  /* Upgrade the static word + description pairs into a vertical tab list and one panel slot */
+  var list = document.createElement('div');
+  list.className = 'kt-reach__words';
+  list.setAttribute('role', 'tablist');
+  list.setAttribute('aria-orientation', 'vertical');
+  list.setAttribute('aria-label', 'Channels');
+  var panels = document.createElement('div');
+  panels.className = 'kt-reach__panels';
+  var tabs = [], descs = [];
+  items.forEach(function (it, i) {
+    var word = it.querySelector('.kt-reach__word');
+    var desc = it.querySelector('.kt-reach__desc');
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'kt-reach__word';
+    b.id = 'reach-tab-' + i;
+    b.textContent = word.textContent;
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-controls', desc.id);
+    desc.setAttribute('role', 'tabpanel');
+    desc.setAttribute('aria-labelledby', b.id);
+    desc.tabIndex = 0;
+    list.appendChild(b);
+    panels.appendChild(desc);
+    tabs.push(b);
+    descs.push(desc);
+  });
+  chan.textContent = '';
+  chan.appendChild(list);
+  chan.appendChild(panels);
+  sec.classList.add('js');
+
+  var cur = 0;
+  function show(i) {
+    cur = i;
+    for (var j = 0; j < 3; j++) {
+      var on = j === i;
+      tabs[j].setAttribute('aria-selected', on ? 'true' : 'false');
+      tabs[j].tabIndex = on ? 0 : -1;
+      [descs[j], imgs[j]].forEach(function (el) { el.classList.toggle('is-on', on); });
+      descs[j].inert = !on;
+      if (on) imgs[j].removeAttribute('aria-hidden');
+      else imgs[j].setAttribute('aria-hidden', 'true');
+    }
+  }
+  show(0);
+
+  /* Auto-advance: one pass (Text, Email, Chat, back to Text), only while 40% visible,
+     paused on hover and focus, stopped for good by the first user selection or any touch in the
+     section, never under reduced motion */
+  var stopped = false, timer = null, steps = 0, visible = false, hover = false, focus = false, io = null;
+  function stop() {
+    stopped = true; clearTimeout(timer); timer = null;
+    if (io) { io.disconnect(); io = null; }
+  }
+  function schedule() {
+    clearTimeout(timer); timer = null;
+    if (stopped || !visible || hover || focus) return;
+    timer = setTimeout(function () {
+      timer = null;
+      steps++;
+      show((cur + 1) % 3);
+      if (steps >= 3) { stop(); return; }
+      schedule();
+    }, 5000);
+  }
+
+  /* Mouse hover selects, as on Decagon's channel words: real mouse movement over a word arms a 70ms
+     intent delay (cancelled if the pointer leaves first, so a quick sweep does not flash the word in
+     between) and the word stays lit when the pointer leaves. The first hover that takes effect stops the
+     automatic pass. Hover does nothing while keyboard focus is inside the section, so the focused word
+     and the selected word cannot disagree. */
+  var intent = null, intentFor = -1, lastX = null, lastY = null;
+  function cancelIntent() { clearTimeout(intent); intent = null; intentFor = -1; }
+  function keyboardFocusInside() {
+    var a = document.activeElement;
+    if (!a || !sec.contains(a)) return false;
+    try { return a.matches(':focus-visible'); } catch (err) { return false; }
+  }
+  /* Only movement of the pointer itself counts: a word scrolling under a parked pointer does not */
+  function moved(e) {
+    var m = lastX === null || e.screenX !== lastX || e.screenY !== lastY;
+    lastX = e.screenX; lastY = e.screenY;
+    return m;
+  }
+  window.addEventListener('pointermove', function (e) {
+    if (e.pointerType === 'mouse' && tabs.indexOf(e.target) < 0) moved(e);
+  }, true);
+  window.addEventListener('blur', cancelIntent);
+  window.addEventListener('pointerdown', function (e) { if (e.pointerType !== 'mouse') cancelIntent(); }, true);
+  sec.addEventListener('focusin', function () { if (keyboardFocusInside()) cancelIntent(); });
+  tabs.forEach(function (b, i) {
+    b.addEventListener('click', function () { cancelIntent(); stop(); show(i); });
+    b.addEventListener('pointermove', function (e) {
+      if (e.pointerType !== 'mouse') return;
+      if (!moved(e)) return;
+      if (i === cur || keyboardFocusInside()) { cancelIntent(); return; }
+      if (intentFor === i) return;
+      cancelIntent();
+      intentFor = i;
+      intent = setTimeout(function () {
+        intent = null; intentFor = -1;
+        if (keyboardFocusInside()) return;
+        stop(); show(i);
+      }, 70);
+    });
+    b.addEventListener('pointerleave', function (e) {
+      if (e.pointerType === 'mouse' && intentFor === i) cancelIntent();
+    });
+  });
+  list.addEventListener('keydown', function (e) {
+    var n = null;
+    var from = tabs.indexOf(e.target);
+    if (from < 0) from = cur;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') n = (from + 1) % 3;
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') n = (from + 2) % 3;
+    else if (e.key === 'Home') n = 0;
+    else if (e.key === 'End') n = 2;
+    if (n === null) return;
+    e.preventDefault();
+    cancelIntent();
+    stop();
+    show(n);
+    tabs[n].focus();
+  });
+
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce || !('IntersectionObserver' in window)) { stopped = true; return; }
+  var grid = sec.querySelector('.kt-reach__grid');
+  grid.addEventListener('mouseenter', function () { hover = true; schedule(); });
+  grid.addEventListener('mouseleave', function () { hover = false; schedule(); });
+  sec.addEventListener('focusin', function () { focus = true; schedule(); });
+  sec.addEventListener('focusout', function (e) {
+    if (e.relatedTarget && sec.contains(e.relatedTarget)) return;
+    focus = false; schedule();
+  });
+  sec.addEventListener('pointerdown', function (e) { if (e.pointerType !== 'mouse') stop(); });
+  io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (en) { visible = en.isIntersecting && en.intersectionRatio >= 0.4; });
+    if (stopped) return;
+    schedule();
+  }, { threshold: [0, 0.2, 0.4, 0.6] });
+  io.observe(grid);
+})();
+</script>

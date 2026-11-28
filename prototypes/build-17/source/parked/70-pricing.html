@@ -1,0 +1,81 @@
+<style>
+/* Pricing: the usual two-plan layout above one fee banner. No reference site has a pricing block on its home page. */
+.kt-price__plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 20px }
+.kt-price__plan {
+  min-width: 0; display: flex; flex-direction: column; gap: 28px;
+  padding: clamp(24px, 3vw, 40px); border-radius: 16px;
+  background: var(--card); box-shadow: 0 0 0 1px var(--line);
+}
+.kt-price__plan--plus { background: var(--bg-2); box-shadow: none }
+.kt-price__top { display: grid; gap: 14px }
+.kt-price__amt { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; color: var(--ink-2) }
+.kt-price__amt b { font: 400 clamp(52px, 5.2vw, 68px)/1 var(--serif); letter-spacing: -.02em; color: var(--ink); font-variant-numeric: tabular-nums }
+.kt-price__desc { color: var(--ink-2); text-wrap: pretty }
+.kt-price__plan ul { display: grid; border-bottom: 1px solid var(--line) }
+.kt-price__plan li { display: flex; align-items: flex-start; gap: 12px; padding: 13px 0; border-top: 1px solid var(--line); color: var(--ink) }
+.kt-price__plan--plus ul, .kt-price__plan--plus li { border-color: var(--line-2) }
+.kt-price__plan li svg { flex: none; margin-top: 4px; color: var(--accent) }
+.kt-price__plan .btn { margin-top: auto; align-self: flex-start }
+
+.kt-price__fee {
+  position: relative; overflow: hidden;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px 40px; align-items: center;
+  margin-top: 20px; padding: clamp(24px, 3vw, 36px) clamp(24px, 3vw, 40px) clamp(24px, 3vw, 36px) clamp(28px, 3.2vw, 44px);
+  border-radius: 16px; background: var(--card);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 28%, var(--line)), 0 14px 36px -26px rgba(30, 91, 60, .2);
+}
+.kt-price__fee::before {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--accent);
+}
+.kt-price__fee .label { color: var(--accent) }
+.kt-price__fee .kt-price__amt b { font-size: clamp(44px, 4.2vw, 56px) }
+.kt-price__fee-copy { color: var(--ink-2); text-wrap: pretty; max-width: 52ch }
+</style>
+
+<section class="sec kt-price" id="pricing" aria-labelledby="pricing-h">
+  <div class="wrap">
+    <div class="head rv">
+      <h2 class="h2" id="pricing-h">Free to start. One flat fee when you buy.</h2>
+      <p class="lead">Paid by you, never by dealers.</p>
+    </div>
+
+    <div class="kt-price__plans">
+      <div class="kt-price__plan rv">
+        <div class="kt-price__top">
+          <p class="label">Free</p>
+          <p class="kt-price__amt"><b>$0</b> <span>with usage limits</span></p>
+          <p class="kt-price__desc">The full agent, start to finish.</p>
+        </div>
+        <ul>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.4l3.2 3.2L13 4.6" fill="none"/></svg><span>One active search</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.4l3.2 3.2L13 4.6" fill="none"/></svg><span>Daily digest of matches</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.4l3.2 3.2L13 4.6" fill="none"/></svg><span>A few dealers negotiated at a time</span></li>
+        </ul>
+        <a class="btn btn--line" href="#start">Start free</a>
+      </div>
+
+      <div class="kt-price__plan kt-price__plan--plus rv" style="--d:1">
+        <div class="kt-price__top">
+          <p class="label">Plus</p>
+          <p class="kt-price__amt"><b>$20</b> <span>/ month</span></p>
+          <p class="kt-price__desc">The same agent with room for many searches, plus the ownership watch.</p>
+        </div>
+        <ul>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.4l3.2 3.2L13 4.6" fill="none"/></svg><span>Many searches at once</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.4l3.2 3.2L13 4.6" fill="none"/></svg><span>Match alerts within minutes</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.4l3.2 3.2L13 4.6" fill="none"/></svg><span>Any number of dealers and dealer AIs at once</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.4l3.2 3.2L13 4.6" fill="none"/></svg><span>Ownership watch for value, loans, and insurance</span></li>
+        </ul>
+        <a class="btn btn--accent" href="#start">Start with Plus</a>
+      </div>
+    </div>
+
+    <div class="kt-price__fee rv" style="--d:2">
+      <div class="kt-price__top">
+        <p class="label">On either plan, only when you buy</p>
+        <p class="kt-price__amt"><b>$399</b> <span>per car bought</span></p>
+      </div>
+      <p class="kt-price__fee-copy">Charged only when you buy a car through Ambaron. Covers deal-sheet audit, loan comparison, paperwork review, delivery booking, and plates follow-up.</p>
+    </div>
+  </div>
+</section>

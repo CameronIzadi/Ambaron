@@ -1,0 +1,111 @@
+<style>
+/* Questions: Anthropic's 12-column ruled accordion. Closing: generous dark ink CTA and quiet footer. */
+.kt-faq__list { border-bottom: 1px solid var(--line) }
+@media (min-width: 960px) {
+  .kt-faq .head { grid-column: 1 / span 5; margin-bottom: 0; position: sticky; top: 120px; align-self: start }
+  .kt-faq__list { grid-column: 7 / span 6 }
+}
+.kt-faq details { border-top: 1px solid var(--line) }
+.kt-faq summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  min-height: 72px; padding: 14px 0;
+  font-size: clamp(18px, 1.5vw, 20px); font-weight: 500; letter-spacing: -.012em;
+  cursor: pointer; list-style: none;
+}
+.kt-faq summary::-webkit-details-marker { display: none }
+.kt-faq summary svg { flex: none; color: var(--ink-2); transition: rotate .4s var(--ease), color .2s ease }
+.kt-faq summary:hover svg { color: var(--ink) }
+.kt-faq details[open] summary svg { rotate: 45deg }
+.kt-faq details p { padding: 0 36px 26px 0; max-width: 58ch; color: var(--ink-2); text-wrap: pretty }
+.kt-faq details::details-content { block-size: 0; overflow: clip; transition: block-size .45s var(--ease), content-visibility .45s allow-discrete }
+.kt-faq details[open]::details-content { block-size: auto }
+@media (prefers-reduced-motion: reduce) { .kt-faq details::details-content { transition: none } }
+
+.kt-close__in { display: grid; justify-items: center; gap: 26px; text-align: center; padding-block: clamp(92px, 11vw, 168px) }
+.kt-close h2 { font: 400 clamp(44px, 5vw, 72px)/1.08 var(--serif); letter-spacing: -.02em; max-width: 14ch; text-wrap: balance }
+.kt-close__sub { color: var(--on-night-2) }
+.kt-close__foot { display: grid; gap: 28px; padding-block: 40px 56px; border-top: 1px solid var(--night-line) }
+.kt-close__row { display: flex; align-items: center; justify-content: space-between; gap: 16px 40px; flex-wrap: wrap }
+.kt-close__brand { display: inline-flex; align-items: center; min-height: 44px; font: 500 26px/1 var(--serif); letter-spacing: -.02em; text-decoration: none; color: var(--on-night) }
+.kt-close nav { display: flex; flex-wrap: wrap; gap: 0 28px; font-size: 15px }
+.kt-close nav a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; color: var(--on-night-2); transition: color .2s ease }
+.kt-close nav a:hover { color: var(--on-night) }
+.kt-close__legal { max-width: 88ch; font-size: 13.5px; line-height: 1.55; color: var(--on-night-2); text-wrap: pretty }
+</style>
+
+<section class="sec kt-faq" id="questions" aria-labelledby="faq-h">
+  <div class="wrap grid">
+    <div class="head rv">
+      <h2 class="h2" id="faq-h">What buyers ask first.</h2>
+    </div>
+    <div class="kt-faq__list rv" style="--d:1">
+      <details>
+        <summary>Will it spend my money without asking?<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M9 3v12M3 9h12" fill="none"/></svg></summary>
+        <p>No. It requests quotes freely and asks for a yes before committing to a deal or a deposit. Deposits go through an agent wallet, inside the spending limit you set.</p>
+      </details>
+      <details>
+        <summary>Who does it work for?<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M9 3v12M3 9h12" fill="none"/></svg></summary>
+        <p>You. You pay for the software, and Ambaron takes no money from dealers. If you choose a lender, insurer or transport company through Ambaron, that partner may pay us a referral fee.</p>
+      </details>
+      <details>
+        <summary>Do I need to install an app?<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M9 3v12M3 9h12" fill="none"/></svg></summary>
+        <p>No. The whole purchase runs in one text thread on your phone, with optional ChatGPT and MCP handoffs if you prefer.</p>
+      </details>
+      <details>
+        <summary>Can I see what it said to the dealer?<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M9 3v12M3 9h12" fill="none"/></svg></summary>
+        <p>Yes. Every message, quote, and document is logged so you can see exactly what was said.</p>
+      </details>
+      <details>
+        <summary>What does it cost?<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M9 3v12M3 9h12" fill="none"/></svg></summary>
+        <p>It is free to start, with sensible usage limits. Plus is $20 a month. On either plan, there is a $399 flat fee only when you buy a car through Ambaron.</p>
+      </details>
+      <details>
+        <summary>Where is it available?<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M9 3v12M3 9h12" fill="none"/></svg></summary>
+        <p>We are launching one metro at a time and adding cities as each one is running well.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="night kt-close" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="kt-close__in">
+      <h2 id="close-h">Text it the car you want.</h2>
+      <a class="btn btn--light" href="#start">Start a search</a>
+      <p class="label kt-close__sub">Free to start · $399 only when you buy</p>
+    </div>
+    <div class="kt-close__foot">
+      <div class="kt-close__row">
+        <a class="kt-close__brand" href="#top" aria-label="Ambaron home">Ambaron</a>
+        <nav aria-label="Footer">
+          <a href="#how">How it works</a>
+          <a href="#sheet">Deal sheet</a>
+          <a href="#after">After you buy</a>
+          <a href="#pricing">Pricing</a>
+          <a href="#questions">Questions</a>
+        </nav>
+      </div>
+      <p class="kt-close__legal">© 2026 Ambaron. In states requiring a buyer's-agent or auto-broker license, Ambaron operates under the applicable license. All vehicle listings, quotes, deal sheets, and ownership figures shown on this page are illustrative examples. Free plan limits may evolve.</p>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  /* shared: content is visible at rest and plays its entrance as it scrolls into view */
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!('IntersectionObserver' in window)) return;
+  document.querySelectorAll('.rv').forEach(function (el) {
+    if (el.getBoundingClientRect().top <= window.innerHeight) return;
+    var io = new IntersectionObserver(function (entries) {
+      if (entries.some(function (e) { return e.isIntersecting; })) {
+        io.disconnect();
+        el.classList.add('rv-in');
+      }
+    }, { rootMargin: '0px 0px 40px 0px' });
+    io.observe(el);
+  });
+})();
+</script>

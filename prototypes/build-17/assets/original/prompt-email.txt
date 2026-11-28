@@ -1,0 +1,22 @@
+Generate three photographs with the image generation tool and save them in the current folder as e-01.png, e-02.png and e-03.png. Square, 1536x1536, or the nearest supported square size. Do not create any other files.
+
+Model: use GPT Image 2.6 for these if the tool lets you choose the image model. In your final message, state exactly which image model generated the files, or say plainly that the tool does not report it.
+
+All three are the same picture with a different person: someone sitting on a pale cream sofa with a slim laptop on their lap, typing an email, pleased with what they are reading. They are for the home page of a design-led consumer app, in the manner of a contemporary brand campaign shot with real people.
+
+Apply all of this to all three:
+- The most important point: this must be a real photograph of a real, ordinary person. The face must not look generated, retouched or filtered. No airbrushed or smoothed skin, no beauty-filter glow, no perfectly symmetrical features, no enlarged eyes, no glossy lips, no heavy or flawless makeup, no model looks. Natural skin with visible pores and texture, faint lines at the corner of the eye when smiling, slightly uneven eyebrows, a few stray hairs, ordinary proportions. A pleasant, normal-looking person you might know.
+- Expression: at ease and content, a slight closed-mouth smile with relaxed eyes, as if reading good news. Not a posed grin, not blank, not tired.
+- Side profile or just past it: the camera is at about 70 to 90 degrees to the face. They look down at the laptop screen and never at the camera.
+- Seen from further back than a portrait: framed from the knees up, sitting, so the head is only about one sixth of the height of the frame. The person sits off-centre with empty wall on the side they are facing.
+- Light: bright, soft, airy daylight from a large window out of frame. High-key exposure, open shadows, true-to-life skin tones. Nothing dark, grey or muddy anywhere in the frame. No orange-and-teal grading, no glow, no haze, no lens flare, no HDR.
+- Shot on a 50mm lens at f/2.8 from about two metres: natural perspective, fine film grain, slightly soft away from the face, the wall behind softly out of focus.
+- Setting: a pale cream fabric sofa against a plain warm cream wall. Clean and uncluttered, with a large area of empty wall. At most one plain cushion.
+- Clothes: simple, well-fitting, solid muted colours, no patterns, no jewellery beyond something very small.
+- No text, no logos, no watermarks. The laptop is plain with no logo, and its screen is not visible.
+
+e-01.png: A woman of about thirty-five with shoulder-length light brown wavy hair tucked behind one ear, wearing an oatmeal fine-knit sweater and light trousers. She faces right.
+
+e-02.png: A Black woman of about thirty with short natural curls, wearing a soft sage-green long-sleeve top and cream trousers. She faces right.
+
+e-03.png: A man of about thirty-five with short sandy-brown hair and light stubble, wearing a pale blue cotton shirt with the sleeves rolled to the forearm. He faces left.

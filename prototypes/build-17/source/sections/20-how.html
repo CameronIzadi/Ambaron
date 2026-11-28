@@ -1,0 +1,726 @@
+<style>
+/* How it works: a ruled step list (one description open at a time, auto-advancing with a progress
+   line on the open item's rule) beside a large panel on its own warm ground with a dotted grid.
+   Each panel holds a layered composition: a main object and a front card that carries the moment.
+   Without JS every step shows its text with its own panel beside or under it. */
+.kt-how .kt-how__stage { align-items: start }
+
+/* Step list */
+.kt-how .kt-how__list { border-bottom: 1px solid var(--line) }
+.kt-how .kt-how__item { position: relative; min-width: 0; border-top: 1px solid var(--line) }
+.kt-how .kt-how__tab {
+  position: relative; display: block; width: 100%; min-height: 44px;
+  padding: 28px 0; border: 0; background: transparent; text-align: left;
+}
+.kt-how button.kt-how__tab { cursor: pointer }
+.kt-how .kt-how__ttl {
+  display: block; font: 500 clamp(20px, 1.7vw, 24px)/1.25 var(--sans); letter-spacing: -.022em;
+  color: var(--ink); transition: color .25s ease;
+}
+.kt-how .kt-how__desc {
+  display: grid; grid-template-rows: 1fr;
+  transition: grid-template-rows .5s var(--ease), visibility 0s;
+}
+.kt-how .kt-how__desc > span {
+  display: block; min-height: 0; overflow: hidden;
+  font-size: 15.5px; line-height: 1.5; color: var(--ink-2); text-wrap: pretty;
+  transition: opacity .35s ease;
+}
+.kt-how .kt-how__desc > span > span { display: block; max-width: 34ch; padding-top: 12px }
+.kt-how .kt-how__prog { display: none }
+
+/* With JS: closed items are a single grey title */
+.kt-how.js .kt-how__tab[aria-selected="false"] .kt-how__ttl { color: var(--ink-3) }
+.kt-how.js .kt-how__tab[aria-selected="false"]:hover .kt-how__ttl { color: var(--ink-2) }
+.kt-how.js .kt-how__tab[aria-selected="false"] .kt-how__desc {
+  grid-template-rows: 0fr; visibility: hidden;
+  transition: grid-template-rows .5s var(--ease), visibility 0s .5s;
+}
+.kt-how.js .kt-how__tab[aria-selected="false"] .kt-how__desc > span { opacity: 0 }
+.kt-how.js .kt-how__prog {
+  display: block; position: absolute; left: 0; right: 0; top: -1px; height: 2px;
+  background: var(--ink); transform: scaleX(0); transform-origin: 0 50%; pointer-events: none;
+}
+.kt-how.js .kt-how__tab[aria-selected="true"] .kt-how__prog { transform: scaleX(1) }
+@keyframes kt-how-prog { from { transform: scaleX(0) } to { transform: scaleX(1) } }
+.kt-how.is-auto .kt-how__tab[aria-selected="true"] .kt-how__prog { animation: kt-how-prog 7s linear both }
+.kt-how.is-auto.is-held .kt-how__tab[aria-selected="true"] .kt-how__prog { animation-play-state: paused }
+
+/* Panel: warm ground with a Dawn glow in one corner and a faint dotted grid */
+.kt-how .kt-how__panels { display: grid; min-width: 0 }
+.kt-how .kt-how__panel {
+  grid-area: 1 / 1; position: relative; min-width: 0; overflow: hidden;
+  padding: 16px; border-radius: 20px;
+  background:
+    radial-gradient(circle at 11px 11px, rgba(20, 20, 18, .09) 0 1px, transparent 1.5px) 0 0 / 22px 22px,
+    radial-gradient(90% 80% at 100% 0%, color-mix(in srgb, var(--dawn-sun-3) 55%, transparent), transparent 70%),
+    var(--bg-2);
+  box-shadow: inset 0 0 0 1px rgba(20, 20, 18, .04);
+}
+.kt-how .kt-how__panel:focus-visible { border-radius: 20px; outline-offset: 4px }
+.kt-how .kt-how__comp { position: relative; min-width: 0; display: grid; gap: 12px }
+.kt-how .kt-how__comp > * { min-width: 0 }
+.kt-how .kt-how__comp .win {
+  container-type: inline-size;
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, .06), 0 2px 4px rgba(20, 20, 18, .03), 0 28px 56px -28px rgba(20, 20, 18, .26);
+}
+/* Front objects: one card style for all four steps */
+.kt-how .kt-how__card {
+  position: relative; z-index: 2; background: var(--card); border-radius: 18px;
+  box-shadow: 0 0 0 1px var(--line), 0 2px 6px rgba(20, 20, 18, .05), 0 32px 64px -24px rgba(20, 20, 18, .34);
+}
+/* Layers rise in when a step opens: main first, the front card 120ms later (translate only) */
+@keyframes kt-how-rise { from { translate: 0 18px } }
+.kt-how.js .kt-how__panel.is-anim .kt-how__l1 { animation: kt-how-rise .6s var(--ease) both }
+.kt-how.js .kt-how__panel.is-anim .kt-how__l2 { animation: kt-how-rise .6s var(--ease) .12s both }
+
+/* Shared window parts */
+.kt-how .kt-how__bar { padding: 14px 18px }
+.kt-how .kt-how__bartitle { display: inline-flex; align-items: center; gap: 10px; font: 500 15px/1.3 var(--sans); letter-spacing: -.012em; color: var(--ink) }
+.kt-how .kt-how__barmeta { flex: none; font: 500 12.5px/1.2 var(--mono); color: var(--ink-3); white-space: nowrap }
+@container (max-width: 380px) {
+  .kt-how .kt-how__bar { flex-wrap: wrap; row-gap: 4px }
+}
+.kt-how .kt-how__av {
+  display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--ink); color: #FFFFFF; font: 600 13px/1 var(--sans); letter-spacing: 0;
+}
+.kt-how .kt-how__av--grey { background: var(--bg-3); color: var(--ink-2) }
+
+/* 1. Watch: listing radar + match notification */
+.kt-how .kt-how__chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--bg) }
+.kt-how .kt-how__chip {
+  display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px;
+  background: var(--card); box-shadow: inset 0 0 0 1px var(--line); font-size: 12.5px; line-height: 1.3; color: var(--ink-2); white-space: nowrap;
+}
+.kt-how .kt-how__car {
+  display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px 14px;
+  align-items: center; padding: 16px 18px; border-bottom: 1px solid var(--line);
+}
+.kt-how .kt-how__car:last-child { border-bottom: 0 }
+.kt-how .kt-how__thumb { width: 72px; height: 54px; border-radius: 8px; border: 0 }
+.kt-how .kt-how__thumb > img { width: 100%; height: 100%; object-fit: cover; display: block }
+.kt-how .kt-how__carinfo { min-width: 0; display: grid; gap: 4px; justify-items: start }
+.kt-how .kt-how__carname { font: 500 15px/1.3 var(--sans); letter-spacing: -.012em; color: var(--ink) }
+.kt-how .kt-how__carmeta { font: 400 12.5px/1.35 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-3) }
+.kt-how .kt-how__carprice { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.kt-how .kt-how__priceval { font: 500 15.5px/1.2 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink) }
+/* Fair-price mark: a track, a tick at market price, a dot for this car */
+.kt-how .kt-how__fair { position: relative; display: block; width: 136px; height: 12px; margin-top: 4px }
+.kt-how .kt-how__fair::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 5px; height: 2px; border-radius: 2px; background: var(--line-2);
+}
+.kt-how .kt-how__fair::after {
+  content: ""; position: absolute; left: calc(50% - .75px); top: 0; width: 1.5px; height: 12px; border-radius: 1px; background: var(--ink-3);
+}
+.kt-how .kt-how__fair > i {
+  position: absolute; left: var(--at); right: 50%; top: 5px; height: 2px; background: var(--accent);
+}
+.kt-how .kt-how__fair > b {
+  position: absolute; z-index: 1; left: calc(var(--at) - 4.5px); top: 1.5px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--card);
+}
+.kt-how .kt-how__fair--mkt > b { background: var(--ink-2) }
+.kt-how .kt-how__radar .win__foot { padding: 12px 18px; font-size: 13.5px; line-height: 1.45; text-wrap: pretty }
+@container (min-width: 440px) {
+  .kt-how .kt-how__car { grid-template-columns: 80px minmax(0, 1fr) auto; gap: 16px }
+  .kt-how .kt-how__thumb { width: 80px; height: 60px }
+  .kt-how .kt-how__carprice { grid-column: auto; flex-direction: column; align-items: flex-end; gap: 6px }
+}
+.kt-how .kt-how__note { padding: 14px 16px 16px; display: grid; gap: 8px }
+.kt-how .kt-how__notehead { display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 1.2 }
+.kt-how .kt-how__notehead b { font-weight: 600; color: var(--ink) }
+.kt-how .kt-how__when { margin-left: auto; font-size: 13px; color: var(--ink-3) }
+.kt-how .kt-how__nw { white-space: nowrap }
+.kt-how .kt-how__notetext { font-size: 14.5px; line-height: 1.42; color: var(--ink); text-wrap: pretty }
+
+/* 2. Quote: three written quote sheets */
+.kt-how .kt-how__qnote { font-size: 14.5px; line-height: 1.45; color: var(--ink-2); max-width: 52ch; text-wrap: pretty }
+.kt-how .kt-how__sheetsc { position: relative; padding-bottom: 8px }
+.kt-how .kt-how__sheets { display: flex; gap: 12px; padding: 4px 2px 20px }
+.kt-how .kt-how__sheet {
+  flex: none; width: 220px; position: relative; display: flex; flex-direction: column;
+  padding: 18px 18px 16px; border-radius: 8px; background: var(--card);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, .07), 0 1px 2px rgba(20, 20, 18, .04), 0 24px 44px -24px rgba(20, 20, 18, .30);
+}
+.kt-how .kt-how__shead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font: 500 12px/1.3 var(--mono); color: var(--ink-3) }
+.kt-how .kt-how__scar { margin-top: 8px; font: 500 15px/1.3 var(--sans); letter-spacing: -.012em; color: var(--ink); min-height: 2.6em }
+.kt-how .kt-how__slines { margin: 14px 0 0; padding-top: 6px; border-top: 1px dashed var(--line-2); display: grid }
+.kt-how .kt-how__slines > div {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+  padding: 10px 6px; margin-inline: -6px; border-radius: 6px; border-bottom: 1px solid var(--line);
+}
+.kt-how .kt-how__slines > div:last-child { border-bottom: 0 }
+.kt-how .kt-how__slines dt { font-size: 13px; line-height: 1.3; color: var(--ink-2) }
+.kt-how .kt-how__slines dd { margin: 0; font: 400 13.5px/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap }
+.kt-how .kt-how__slines .is-addon { background: color-mix(in srgb, var(--minus-on-night) 20%, transparent); border-bottom-color: transparent }
+.kt-how .kt-how__stotal { margin-top: auto; padding-top: 12px; border-top: 1px dashed var(--line-2); display: grid; gap: 2px }
+.kt-how .kt-how__stotal span { font: 500 12px/1.3 var(--mono); color: var(--ink-3) }
+.kt-how .kt-how__stotal b { font: 500 26px/1.15 var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.02em; color: var(--ink) }
+.kt-how .kt-how__sheet--best { box-shadow: 0 0 0 1.5px var(--accent), 0 1px 2px rgba(20, 20, 18, .04), 0 28px 52px -24px rgba(20, 20, 18, .34) }
+.kt-how .kt-how__sheet--best .kt-how__stotal b { color: var(--accent) }
+.kt-how .kt-how__best {
+  justify-self: start; margin-top: 6px; padding: 3px 9px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent); font: 500 12px/1.3 var(--sans);
+}
+
+/* 3. Negotiate: thread with Dealer B + result card */
+.kt-how .kt-how__thread { display: flex; flex-direction: column }
+.kt-how .kt-how__msgs { display: grid; gap: 8px; padding: 14px 16px 18px; align-content: start }
+.kt-how .kt-how__m { display: flex; align-items: flex-end; justify-content: flex-end; gap: 8px }
+.kt-how .kt-how__m--d { flex-direction: row-reverse }
+.kt-how .kt-how__mt { flex: none; padding-bottom: 8px; font: 400 11.5px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-3) }
+.kt-how .kt-how__bub {
+  max-width: 74%; padding: 8px 13px; border-radius: 18px; font-size: 14.5px; line-height: 1.38; text-wrap: pretty;
+  background: #E9E9EB; color: var(--ink);
+}
+.kt-how .kt-how__m--k .kt-how__bub { background: var(--ink); color: #FFFFFF }
+.kt-how .kt-how__m--d .kt-how__bub { border-bottom-left-radius: 6px }
+.kt-how .kt-how__m--k .kt-how__bub { border-bottom-right-radius: 6px }
+.kt-how .kt-how__result { padding: 16px 18px 18px; display: grid; gap: 10px }
+.kt-how .kt-how__rhead { display: flex; justify-content: space-between; gap: 12px; font: 500 12px/1.3 var(--mono); color: var(--ink-3) }
+.kt-how .kt-how__rlines { margin: 0; display: grid }
+.kt-how .kt-how__rlines > div {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 12px;
+  padding: 6px 0; border-bottom: 1px solid var(--line);
+}
+.kt-how .kt-how__rlines dt { font-size: 14px; color: var(--ink-2) }
+.kt-how .kt-how__rlines dd { margin: 0; display: inline-flex; align-items: baseline; gap: 8px; font: 400 14px/1.3 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap }
+.kt-how .kt-how__rlines s { color: var(--ink-3); text-decoration-thickness: 1px }
+.kt-how .kt-how__rlines dd b { font-weight: 500; color: var(--ink) }
+.kt-how .kt-how__rlines .is-total dt { color: var(--ink); font-weight: 500 }
+.kt-how .kt-how__rlines .is-total dd b { color: var(--accent); font-size: 17px }
+.kt-how .kt-how__rarrow { width: 12px; height: 8px; color: var(--ink-3); align-self: center }
+.kt-how .kt-how__rtext { font-size: 14px; line-height: 1.42; color: var(--accent-deep); text-wrap: pretty }
+.kt-how .kt-how__lockpill {
+  justify-self: start; display: inline-flex; align-items: center; padding: 9px 16px; border-radius: 999px;
+  background: var(--accent); color: #FFFFFF; font: 500 13.5px/1.2 var(--sans); white-space: nowrap;
+}
+
+/* 4. Close: checklist + delivery card */
+.kt-how .kt-how__check {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 12px;
+  align-items: start; padding: 15px 18px; border-bottom: 1px solid var(--line);
+}
+.kt-how .kt-how__check:last-child { border-bottom: 0 }
+.kt-how .kt-how__chkicon { width: 20px; height: 20px; color: var(--accent); margin-top: 1px }
+.kt-how .kt-how__check--track .kt-how__chkicon { color: var(--ink-3) }
+.kt-how .kt-how__chkcopy { min-width: 0; display: grid; gap: 3px }
+.kt-how .kt-how__chktop { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px }
+.kt-how .kt-how__chktitle { font: 500 15px/1.3 var(--sans); letter-spacing: -.012em; color: var(--ink) }
+.kt-how .kt-how__chktop .tagc { font-size: 12px; padding: 2px 8px }
+.kt-how .kt-how__chksub { font-size: 13.5px; line-height: 1.35; color: var(--ink-3) }
+.kt-how .kt-how__deliv { overflow: hidden }
+.kt-how .kt-how__dimg { aspect-ratio: 16 / 10; background: var(--bg-3) }
+.kt-how .kt-how__dimg img { width: 100%; height: 100%; object-fit: cover; display: block }
+.kt-how .kt-how__dbody { padding: 14px 16px 16px; display: grid; gap: 2px }
+.kt-how .kt-how__dwhen { font: 500 17px/1.3 var(--sans); letter-spacing: -.015em; color: var(--ink) }
+.kt-how .kt-how__dwhere { font-size: 14px; line-height: 1.4; color: var(--ink-3) }
+
+/* Below 960: stacked, small or no overlap; front cards sit under their main object */
+@media (max-width: 959px) {
+  .kt-how .kt-how__comp .kt-how__card { justify-self: end; width: min(calc(100% - 20px), 340px); margin-top: -22px }
+  .kt-how .kt-how__sheetsc { margin-inline: -16px; padding-inline: 16px }
+  /* Size the row to its sheets so the scroller's end padding counts: swiped to the end, the last
+     sheet's outline used to sit flush against the panel's clipped edge */
+  .kt-how .kt-how__sheets { width: max-content }
+  .kt-how:not(.js) .kt-how__item > .kt-how__panel { margin-bottom: 28px }
+  /* The note overlaps the radar by 22px: keep that overlap on the foot's padding, not its last line */
+  .kt-how .kt-how__radar .win__foot { padding-bottom: 34px }
+  /* Result card: on a narrow card the figures took the row and crushed the label into one word per
+     line (and over the struck price below 375px). Figures drop under the label, right-aligned, only
+     when a row cannot hold both. */
+  .kt-how .kt-how__rlines > div { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 12px; row-gap: 2px }
+  .kt-how .kt-how__rlines dd { margin-left: auto }
+  .kt-how .kt-how__rhead { text-wrap: balance }
+}
+/* Radar rows on a phone-width window: a smaller thumbnail leaves the name and meta room to wrap cleanly */
+@container (max-width: 300px) {
+  .kt-how .kt-how__car { grid-template-columns: 56px minmax(0, 1fr); gap: 8px 12px; padding-inline: 14px }
+  .kt-how .kt-how__thumb { width: 56px; height: 42px }
+}
+
+/* From 960: list beside a fixed stage (540px from 1280, 660px below); each composition fills it
+   and runs off an edge. Front cards are anchored to the edge of what they overlap, so they cover
+   only empty space or a foot, never a figure. */
+@media (min-width: 960px) {
+  .kt-how .kt-how__list { grid-column: 1 / span 4 }
+  .kt-how .kt-how__panels { grid-column: 6 / span 7 }
+  .kt-how .kt-how__panel { height: 540px; padding: 28px }
+  .kt-how .kt-how__comp { display: block; height: 100% }
+  .kt-how .kt-how__comp .kt-how__card { position: absolute }
+  /* No JS: each step is a row, text in columns 1-4, its panel in 6-12 */
+  .kt-how:not(.js) .kt-how__list { grid-column: 1 / -1 }
+  .kt-how:not(.js) .kt-how__item {
+    display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; align-items: start;
+  }
+  .kt-how:not(.js) .kt-how__tab { grid-column: 1 / span 4 }
+  .kt-how:not(.js) .kt-how__item > .kt-how__panel { grid-column: 6 / span 7; margin-block: 28px }
+
+  /* Watch: radar on the left; the note starts at the top of the radar's foot (the 72px middle row)
+     and hangs below it, over the radar's lower right corner and off the right edge */
+  .kt-how .kt-how__comp--watch {
+    display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 72px auto; align-content: start; height: auto;
+  }
+  .kt-how .kt-how__radar { grid-area: 1 / 1 / 3 / 2; align-self: start; width: 93% }
+  .kt-how .kt-how__car { padding-block: 14px }
+  .kt-how .kt-how__radar .win__foot { min-height: 72px; padding-right: calc(40% + 16px) }
+  .kt-how .kt-how__comp .kt-how__note {
+    position: relative; grid-area: 2 / 1 / 4 / 2; align-self: start; justify-self: end;
+    width: 56%; margin-right: -11%; padding: 12px calc(11% + 16px) 14px 16px;
+  }
+
+  /* Quote: the sheets fan across the full ground and off both side edges */
+  .kt-how .kt-how__comp--quote { display: flex; flex-direction: column; gap: 22px }
+  .kt-how .kt-how__sheetsc { overflow: visible; margin-inline: -40px; padding: 0 }
+  .kt-how .kt-how__sheets { gap: 0; padding: 0 }
+  .kt-how .kt-how__sheet { flex: 1 1 0; width: auto; min-width: 0; min-height: 388px }
+  .kt-how .kt-how__sheet + .kt-how__sheet { margin-left: -12px }
+  .kt-how .kt-how__sheet--a { padding-left: 30px; transform: translateY(14px) rotate(-1.6deg) }
+  .kt-how .kt-how__sheet--b { z-index: 1 }
+  .kt-how .kt-how__sheet--c { z-index: 2; padding-right: 30px; transform: translateY(6px) rotate(1.4deg) }
+
+  /* Negotiate: the thread's long empty tail runs off the bottom edge. The result card follows the
+     last message in flow, then is pulled up beside the dealer's short last reply (--beside), so it
+     never covers a bubble or its time */
+  .kt-how .kt-how__comp--neg { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; height: auto; --tail: 600px; --beside: 60px }
+  /* no size containment here: Chrome then sizes the grid row from the padding alone */
+  .kt-how .kt-how__comp .kt-how__thread { container-type: normal; align-self: start; width: 80%; padding-bottom: var(--tail) }
+  .kt-how .kt-how__bub { max-width: 82%; padding-block: 7px }
+  .kt-how .kt-how__msgs { gap: 6px; padding-top: 10px }
+  .kt-how .kt-how__comp .kt-how__result { padding: 14px 18px 16px; gap: 8px }
+  .kt-how .kt-how__rlines > div { padding-block: 5px }
+  .kt-how .kt-how__comp .kt-how__result {
+    position: relative; align-self: start; justify-self: end; width: 58%; margin-top: calc(8px - var(--tail) - var(--beside));
+  }
+
+  /* Close: checklist on the left, delivery card over its lower right, off the right edge */
+  .kt-how .kt-how__checklist { width: 80% }
+  .kt-how .kt-how__deliv { right: -12%; bottom: 0; width: 54% }
+  .kt-how .kt-how__deliv .kt-how__dbody { padding-right: calc(22% + 16px) }
+  .kt-how .kt-how__checklist .kt-how__check { padding-block: 17px }
+
+  /* 960 to 1279: a taller stage; the result card sits under the thread, the delivery card under
+     the checklist (overlapping only its bottom padding) */
+  @media (max-width: 1279px) {
+    .kt-how .kt-how__panel { height: 660px }
+    .kt-how .kt-how__panel .kt-how__sheet { min-height: 480px }
+    .kt-how .kt-how__comp--neg { --beside: 0px }
+    .kt-how .kt-how__comp .kt-how__result { width: max(60%, 340px) }
+    .kt-how .kt-how__comp--close {
+      display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 10px auto; align-content: start; height: auto;
+    }
+    .kt-how .kt-how__checklist { grid-area: 1 / 1 / 3 / 2; align-self: start }
+    .kt-how .kt-how__checklist .kt-how__check { padding-block: 13px }
+    .kt-how .kt-how__comp .kt-how__deliv { position: relative; grid-area: 2 / 1 / 4 / 2; align-self: start; justify-self: end; right: auto; bottom: auto; width: 46%; margin-right: -8% }
+    .kt-how .kt-how__deliv .kt-how__dbody { padding-right: calc(17% + 16px) }
+  }
+  /* 960 to 1099: the radar's rows wrap, so the stage grows again */
+  @media (max-width: 1099px) {
+    .kt-how .kt-how__panel { height: 700px }
+    .kt-how .kt-how__panel .kt-how__sheet { min-height: 520px }
+    .kt-how .kt-how__comp .kt-how__deliv { width: 56% }
+    .kt-how .kt-how__deliv .kt-how__dbody { padding-right: calc(14% + 16px) }
+  }
+}
+</style>
+
+<section class="sec kt-how" id="how" aria-labelledby="how-h">
+  <div class="wrap">
+    <div class="head rv">
+      <h2 class="h2" id="how-h">From the first listing to the keys.</h2>
+      <p class="lead">Ambaron reliably handles everything in between. You make the big decisions with a <span class="kt-how__nw">one-word</span> reply.</p>
+    </div>
+
+    <div class="grid kt-how__stage rv" style="--d:1">
+      <div class="kt-how__list">
+        <!-- Step: Watch -->
+        <div class="kt-how__item">
+          <div class="kt-how__tab">
+            <h3 class="kt-how__ttl">Watch</h3>
+            <p class="kt-how__desc"><span><span>Always-on, intelligent search across marketplaces and dealer sites, with a <span class="kt-how__nw">fair-price</span> read on each car and a text when one fits.</span></span></p>
+          </div>
+          <div class="kt-how__panel">
+            <div class="kt-how__comp kt-how__comp--watch">
+              <div class="win kt-how__radar kt-how__l1">
+                <div class="win__bar kt-how__bar">
+                  <span class="kt-how__bartitle">Listing radar</span>
+                  <span class="kt-how__barmeta">3 matches</span>
+                </div>
+                <ul class="kt-how__chips" aria-label="Your search">
+                  <li class="kt-how__chip">Compact SUV</li>
+                  <li class="kt-how__chip">2022 or newer</li>
+                  <li class="kt-how__chip">Under $28,000 out the door</li>
+                  <li class="kt-how__chip">Not white</li>
+                </ul>
+                <ul class="kt-how__cars">
+                  <li class="kt-how__car">
+                    <div class="slot kt-how__thumb"><img src="@@p-02a@@" alt="Grey 2022 Honda CR-V EX" width="240" height="180" loading="lazy" decoding="async"></div>
+                    <div class="kt-how__carinfo">
+                      <span class="kt-how__carname">2022 Honda <span class="kt-how__nw">CR-V EX</span></span>
+                      <span class="kt-how__carmeta">Dealer A&nbsp;&middot; <span class="kt-how__nw">31,204 mi</span>&nbsp;&middot; <span class="kt-how__nw">9m ago</span></span>
+                      <span class="kt-how__fair" style="--at:12.5%" aria-hidden="true"><i></i><b></b></span>
+                    </div>
+                    <div class="kt-how__carprice">
+                      <span class="kt-how__priceval">$25,480</span>
+                      <span class="tagc tagc--good">About $900 under</span>
+                    </div>
+                  </li>
+                  <li class="kt-how__car">
+                    <div class="slot kt-how__thumb"><img src="@@p-02b@@" alt="Blue 2022 Toyota RAV4 XLE" width="240" height="180" loading="lazy" decoding="async"></div>
+                    <div class="kt-how__carinfo">
+                      <span class="kt-how__carname">2022 Toyota <span class="kt-how__nw">RAV4 XLE</span></span>
+                      <span class="kt-how__carmeta">Dealer B&nbsp;&middot; <span class="kt-how__nw">38,410 mi</span>&nbsp;&middot; <span class="kt-how__nw">2h ago</span></span>
+                      <span class="kt-how__fair" style="--at:33.3%" aria-hidden="true"><i></i><b></b></span>
+                    </div>
+                    <div class="kt-how__carprice">
+                      <span class="kt-how__priceval">$24,990</span>
+                      <span class="tagc tagc--good">About $400 under</span>
+                    </div>
+                  </li>
+                  <li class="kt-how__car">
+                    <div class="slot kt-how__thumb"><img src="@@p-02c@@" alt="Red 2023 Mazda CX-5 Select" width="240" height="180" loading="lazy" decoding="async"></div>
+                    <div class="kt-how__carinfo">
+                      <span class="kt-how__carname">2023 Mazda <span class="kt-how__nw">CX-5 Select</span></span>
+                      <span class="kt-how__carmeta">Dealer C&nbsp;&middot; <span class="kt-how__nw">22,870 mi</span>&nbsp;&middot; <span class="kt-how__nw">5h ago</span></span>
+                      <span class="kt-how__fair kt-how__fair--mkt" style="--at:50%" aria-hidden="true"><i></i><b></b></span>
+                    </div>
+                    <div class="kt-how__carprice">
+                      <span class="kt-how__priceval">$25,150</span>
+                      <span class="tagc">At market</span>
+                    </div>
+                  </li>
+                </ul>
+                <div class="win__foot">Marketplaces and dealer websites, matched by VIN so each car shows once.</div>
+              </div>
+              <div class="kt-how__card kt-how__note kt-how__l2">
+                <div class="kt-how__notehead"><span class="kt-how__av" aria-hidden="true">A</span><b>Ambaron</b><span class="kt-how__when">now</span></div>
+                <p class="kt-how__notetext">Match, listed 9 min ago. 2022 <span class="kt-how__nw">CR-V</span> EX, $25,480, about $900 under market.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step: Quote -->
+        <div class="kt-how__item">
+          <div class="kt-how__tab">
+            <h3 class="kt-how__ttl">Quote</h3>
+            <p class="kt-how__desc"><span><span>Transparent, itemized out-the-door quotes from several dealers at once, in writing and lined up fee by fee, so the comparison stays consistent.</span></span></p>
+          </div>
+          <div class="kt-how__panel">
+            <div class="kt-how__comp kt-how__comp--quote">
+              <p class="kt-how__qnote kt-how__l2">Dealer B has the lowest sticker. Dealer C is lowest out the door, until Dealer B's add-on comes off.</p>
+              <div class="scroller kt-how__sheetsc kt-how__l1" tabindex="0" role="region" aria-label="Written out-the-door quotes">
+                <div class="sr"><table>
+                  <caption>Itemized out-the-door quotes from three dealers, in writing</caption>
+                  <thead>
+                    <tr><th scope="col">Line item</th><th scope="col">Dealer A, 2022 Honda CR-V EX</th><th scope="col">Dealer B, 2022 Toyota RAV4 XLE</th><th scope="col">Dealer C, 2023 Mazda CX-5 Select</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><th scope="row">Miles, listed</th><td>31,204</td><td>38,410</td><td>22,870</td></tr>
+                    <tr><th scope="row">Vehicle price</th><td>$25,480</td><td>$24,990</td><td>$25,150</td></tr>
+                    <tr><th scope="row">Doc fee</th><td>$799</td><td>$499</td><td>$699</td></tr>
+                    <tr><th scope="row">Add-ons</th><td>$1,295</td><td>$895</td><td>$0</td></tr>
+                    <tr><th scope="row">Tax, title, registration</th><td>$1,912</td><td>$1,874</td><td>$1,886</td></tr>
+                    <tr><th scope="row">Out the door</th><td>$29,486</td><td>$28,258</td><td>$27,735, lowest</td></tr>
+                  </tbody>
+                </table></div>
+                <div class="kt-how__sheets" aria-hidden="true">
+                  <div class="kt-how__sheet kt-how__sheet--a">
+                    <p class="kt-how__shead"><span>Dealer A</span><span>31,204 mi</span></p>
+                    <p class="kt-how__scar">2022 Honda <span class="kt-how__nw">CR-V EX</span></p>
+                    <dl class="kt-how__slines">
+                      <div><dt>Vehicle price</dt><dd>$25,480</dd></div>
+                      <div><dt>Doc fee</dt><dd>$799</dd></div>
+                      <div class="is-addon"><dt>Add-ons</dt><dd>$1,295</dd></div>
+                      <div><dt>Tax, title, registration</dt><dd>$1,912</dd></div>
+                    </dl>
+                    <p class="kt-how__stotal"><span>Out the door</span><b>$29,486</b></p>
+                  </div>
+                  <div class="kt-how__sheet kt-how__sheet--b">
+                    <p class="kt-how__shead"><span>Dealer B</span><span>38,410 mi</span></p>
+                    <p class="kt-how__scar">2022 Toyota <span class="kt-how__nw">RAV4 XLE</span></p>
+                    <dl class="kt-how__slines">
+                      <div><dt>Vehicle price</dt><dd>$24,990</dd></div>
+                      <div><dt>Doc fee</dt><dd>$499</dd></div>
+                      <div class="is-addon"><dt>Add-ons</dt><dd>$895</dd></div>
+                      <div><dt>Tax, title, registration</dt><dd>$1,874</dd></div>
+                    </dl>
+                    <p class="kt-how__stotal"><span>Out the door</span><b>$28,258</b></p>
+                  </div>
+                  <div class="kt-how__sheet kt-how__sheet--c kt-how__sheet--best">
+                    <p class="kt-how__shead"><span>Dealer C</span><span>22,870 mi</span></p>
+                    <p class="kt-how__scar">2023 Mazda <span class="kt-how__nw">CX-5 Select</span></p>
+                    <dl class="kt-how__slines">
+                      <div><dt>Vehicle price</dt><dd>$25,150</dd></div>
+                      <div><dt>Doc fee</dt><dd>$699</dd></div>
+                      <div><dt>Add-ons</dt><dd>$0</dd></div>
+                      <div><dt>Tax, title, registration</dt><dd>$1,886</dd></div>
+                    </dl>
+                    <p class="kt-how__stotal"><span>Out the door</span><b>$27,735</b><em class="kt-how__best">Lowest out the door</em></p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step: Negotiate -->
+        <div class="kt-how__item">
+          <div class="kt-how__tab">
+            <h3 class="kt-how__ttl">Negotiate</h3>
+            <p class="kt-how__desc"><span><span>Precise, data-backed negotiation that questions each add-on and counters with comparable listings to bring the written total inside your limit.</span></span></p>
+          </div>
+          <div class="kt-how__panel">
+            <div class="kt-how__comp kt-how__comp--neg">
+              <div class="win kt-how__thread kt-how__l1">
+                <div class="win__bar kt-how__bar">
+                  <span class="kt-how__bartitle"><span class="kt-how__av kt-how__av--grey" aria-hidden="true">B</span>Dealer B</span>
+                  <span class="kt-how__barmeta">Text &amp; email</span>
+                </div>
+                <ol class="kt-how__msgs">
+                  <li class="kt-how__m kt-how__m--k"><span class="kt-how__mt">10:02</span><p class="kt-how__bub"><span class="sr">Ambaron: </span>Please remove the $895 protection package.</p></li>
+                  <li class="kt-how__m kt-how__m--d"><span class="kt-how__mt">10:09</span><p class="kt-how__bub"><span class="sr">Dealer B: </span>Removed.</p></li>
+                  <li class="kt-how__m kt-how__m--k"><span class="kt-how__mt">10:15</span><p class="kt-how__bub"><span class="sr">Ambaron: </span>Counter: $24,600. Three comparable listings attached.</p></li>
+                  <li class="kt-how__m kt-how__m--d"><span class="kt-how__mt">10:31</span><p class="kt-how__bub"><span class="sr">Dealer B: </span>$24,750, in writing.</p></li>
+                </ol>
+              </div>
+              <div class="kt-how__card kt-how__result kt-how__l2">
+                <p class="kt-how__rhead">Dealer B, first sheet to final</p>
+                <dl class="kt-how__rlines">
+                  <div><dt>Vehicle price</dt><dd><span class="sr">was </span><s>$24,990</s><svg class="kt-how__rarrow" viewBox="0 0 12 8" aria-hidden="true"><path d="M0 4h10.5M7.5 1l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr">, now </span><b>$24,750</b></dd></div>
+                  <div><dt>Protection package</dt><dd><span class="sr">was </span><s>$895</s><svg class="kt-how__rarrow" viewBox="0 0 12 8" aria-hidden="true"><path d="M0 4h10.5M7.5 1l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr">, now </span><b>$0</b></dd></div>
+                  <div><dt>Tax, title, registration</dt><dd><span class="sr">was </span><s>$1,874</s><svg class="kt-how__rarrow" viewBox="0 0 12 8" aria-hidden="true"><path d="M0 4h10.5M7.5 1l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr">, now </span><b>$1,856</b></dd></div>
+                  <div class="is-total"><dt>Out the door</dt><dd><span class="sr">was </span><s>$28,258</s><svg class="kt-how__rarrow" viewBox="0 0 12 8" aria-hidden="true"><path d="M0 4h10.5M7.5 1l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr">, now </span><b>$27,105</b></dd></div>
+                </dl>
+                <p class="kt-how__rtext">$1,153 under the first quote, inside your $28,000 limit</p>
+                <span class="kt-how__lockpill">Reply YES to lock it in</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step: Close -->
+        <div class="kt-how__item">
+          <div class="kt-how__tab">
+            <h3 class="kt-how__ttl">Close</h3>
+            <p class="kt-how__desc"><span><span>A faster, calmer close: loan offers compared in advance, paperwork checked line by line, and delivery or one short visit to sign.</span></span></p>
+          </div>
+          <div class="kt-how__panel">
+            <div class="kt-how__comp kt-how__comp--close">
+              <div class="win kt-how__checklist kt-how__l1">
+                <div class="win__bar kt-how__bar">
+                  <span class="kt-how__bartitle">Closing checklist</span>
+                  <span class="kt-how__barmeta">Dealer B &middot; $27,105 OTD</span>
+                </div>
+                <ul class="kt-how__checks">
+                  <li class="kt-how__check">
+                    <svg class="kt-how__chkicon" viewBox="0 0 18 18" aria-hidden="true" fill="none"><circle cx="9" cy="9" r="7.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.75 9.25 7.9 11.4 12.4 6.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <div class="kt-how__chkcopy">
+                      <span class="kt-how__chktop"><span class="kt-how__chktitle">Loan offers compared</span><span class="tagc tagc--good">Done</span></span>
+                      <span class="kt-how__chksub">Three lenders ranked by APR</span>
+                    </div>
+                  </li>
+                  <li class="kt-how__check">
+                    <svg class="kt-how__chkicon" viewBox="0 0 18 18" aria-hidden="true" fill="none"><circle cx="9" cy="9" r="7.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.75 9.25 7.9 11.4 12.4 6.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <div class="kt-how__chkcopy">
+                      <span class="kt-how__chktop"><span class="kt-how__chktitle">Fees &amp; add-ons audited</span><span class="tagc tagc--good">Done</span></span>
+                      <span class="kt-how__chksub">$895 package removed, $499 doc fee verified</span>
+                    </div>
+                  </li>
+                  <li class="kt-how__check">
+                    <svg class="kt-how__chkicon" viewBox="0 0 18 18" aria-hidden="true" fill="none"><circle cx="9" cy="9" r="7.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.75 9.25 7.9 11.4 12.4 6.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <div class="kt-how__chkcopy">
+                      <span class="kt-how__chktop"><span class="kt-how__chktitle">Paperwork checked line by line</span><span class="tagc tagc--good">Done</span></span>
+                      <span class="kt-how__chksub">E-signature packet ready</span>
+                    </div>
+                  </li>
+                  <li class="kt-how__check">
+                    <svg class="kt-how__chkicon" viewBox="0 0 18 18" aria-hidden="true" fill="none"><circle cx="9" cy="9" r="7.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.75 9.25 7.9 11.4 12.4 6.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <div class="kt-how__chkcopy">
+                      <span class="kt-how__chktop"><span class="kt-how__chktitle">Delivery scheduled</span><span class="tagc tagc--good">Done</span></span>
+                      <span class="kt-how__chksub">Saturday, 10:00 AM to your driveway</span>
+                    </div>
+                  </li>
+                  <li class="kt-how__check kt-how__check--track">
+                    <svg class="kt-how__chkicon" viewBox="0 0 18 18" aria-hidden="true" fill="none"><circle cx="9" cy="9" r="7.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.5 2.5"/><path d="M9 5.5V9l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <div class="kt-how__chkcopy">
+                      <span class="kt-how__chktop"><span class="kt-how__chktitle">Plates &amp; registration</span><span class="tagc">Tracking</span></span>
+                      <span class="kt-how__chksub">Following up with dealer</span>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+              <div class="kt-how__card kt-how__deliv kt-how__l2">
+                <div class="kt-how__dimg"><img src="@@p-03@@" width="1536" height="658" alt="" loading="lazy" decoding="async"></div>
+                <div class="kt-how__dbody">
+                  <p class="kt-how__dwhen">Saturday, 10:00 AM</p>
+                  <p class="kt-how__dwhere">Delivery to your driveway</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+(function () {
+  var sec = document.getElementById('how');
+  if (!sec) return;
+  var stage = sec.querySelector('.kt-how__stage');
+  var list = sec.querySelector('.kt-how__list');
+  var items = Array.prototype.slice.call(sec.querySelectorAll('.kt-how__item'));
+  var heads = items.map(function (it) { return it.querySelector('.kt-how__tab'); });
+  var panels = items.map(function (it) { return it.querySelector('.kt-how__panel'); });
+  if (!stage || !list || !items.length || heads.indexOf(null) >= 0 || panels.indexOf(null) >= 0) return;
+  for (var k = 0; k < heads.length; k++) {
+    if (!heads[k].querySelector('.kt-how__ttl') || !heads[k].querySelector('.kt-how__desc')) return;
+  }
+
+  // Upgrade the static step text (heading + paragraph) into real tab buttons: the title names the
+  // tab, the description describes it once.
+  var tabs = heads.map(function (head, i) {
+    var h = head.querySelector('.kt-how__ttl'), p = head.querySelector('.kt-how__desc');
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'kt-how__tab';
+    btn.id = 'kt-how-tab-' + i;
+    var prog = document.createElement('span');
+    prog.className = 'kt-how__prog';
+    prog.setAttribute('aria-hidden', 'true');
+    var ttl = document.createElement('span');
+    ttl.className = 'kt-how__ttl';
+    ttl.id = 'kt-how-ttl-' + i;
+    ttl.textContent = h.textContent;
+    var desc = document.createElement('span');
+    desc.className = 'kt-how__desc';
+    desc.id = 'kt-how-desc-' + i;
+    while (p.firstChild) desc.appendChild(p.firstChild);
+    btn.appendChild(prog); btn.appendChild(ttl); btn.appendChild(desc);
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-labelledby', ttl.id);
+    btn.setAttribute('aria-describedby', desc.id);
+    btn.setAttribute('aria-controls', 'kt-how-panel-' + i);
+    head.replaceWith(btn);
+    return btn;
+  });
+
+  // Move the panels out of the list into one panel column beside it.
+  var wrapEl = document.createElement('div');
+  wrapEl.className = 'kt-how__panels';
+  panels.forEach(function (p) { wrapEl.appendChild(p); });
+  stage.appendChild(wrapEl);
+
+  sec.classList.add('js');
+  list.setAttribute('role', 'tablist');
+  list.setAttribute('aria-label', 'How Ambaron works');
+  list.setAttribute('aria-orientation', 'vertical');
+
+  items.forEach(function (item, i) {
+    item.setAttribute('role', 'none');
+    panels[i].id = 'kt-how-panel-' + i;
+    panels[i].setAttribute('role', 'tabpanel');
+    panels[i].setAttribute('aria-labelledby', 'kt-how-ttl-' + i);
+    panels[i].tabIndex = 0;
+  });
+
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var active = 0;
+
+  function show(idx, animate, focus) {
+    active = (idx + tabs.length) % tabs.length;
+    tabs.forEach(function (tab, i) {
+      var on = i === active;
+      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      tab.tabIndex = on ? 0 : -1;
+      panels[i].hidden = !on;
+      panels[i].classList.remove('is-anim');
+      if (on && animate && !reduce) {
+        void panels[i].offsetWidth;
+        panels[i].classList.add('is-anim');
+      }
+    });
+    if (focus) tabs[active].focus();
+  }
+
+  // Auto-advance: one pass through the four steps, ending back on the first.
+  // The cycle runs only while at least VISIBLE of the stage is in view. It has no timers of its own:
+  // the progress line is a CSS animation, and its animationend opens the next step.
+  var VISIBLE = 0.35;
+  var auto = false, advanced = 0, hover = false, focusIn = false, onScreen = false, io = null;
+  function hold() { sec.classList.toggle('is-held', hover || focusIn || !onScreen); }
+  function onIO(entries) {
+    var en = entries[entries.length - 1];
+    onScreen = en.isIntersecting && en.intersectionRatio >= VISIBLE;
+    hold();
+  }
+  function onEnd(e) {
+    if (e.animationName !== 'kt-how-prog') return;
+    advanced += 1;
+    show(active + 1, true, false);
+    if (advanced >= tabs.length) stopAuto();
+  }
+  function onEnter() { hover = true; hold(); }
+  function onLeave() { hover = false; hold(); }
+  function onFocusIn() { focusIn = true; hold(); }
+  function onFocusOut(e) { if (!stage.contains(e.relatedTarget)) { focusIn = false; hold(); } }
+  function stopAuto() {
+    if (!auto) return;
+    auto = false;
+    if (io) { io.disconnect(); io = null; }
+    list.removeEventListener('animationend', onEnd);
+    stage.removeEventListener('mouseenter', onEnter);
+    stage.removeEventListener('mouseleave', onLeave);
+    stage.removeEventListener('focusin', onFocusIn);
+    stage.removeEventListener('focusout', onFocusOut);
+    sec.classList.remove('is-auto', 'is-held');
+  }
+
+  // Only where the steps sit beside a stage of fixed height (960px and up). Below that the panels are
+  // stacked and each is a different height, so advancing by itself would move the page under the reader.
+  var beside = window.matchMedia('(min-width: 960px)');
+  if (beside.addEventListener) beside.addEventListener('change', function (e) { if (!e.matches) stopAuto(); });
+  if (!reduce && beside.matches && 'IntersectionObserver' in window) {
+    auto = true;
+    sec.classList.add('is-auto');
+    hold();
+    // Thresholds below and above the cutoff, so a stage leaving view is always reported.
+    io = new IntersectionObserver(onIO, { threshold: [0, 0.1, 0.2, VISIBLE, 0.5, 0.75, 1] });
+    io.observe(stage);
+    list.addEventListener('animationend', onEnd);
+    stage.addEventListener('mouseenter', onEnter);
+    stage.addEventListener('mouseleave', onLeave);
+    stage.addEventListener('focusin', onFocusIn);
+    stage.addEventListener('focusout', onFocusOut);
+  }
+
+  list.addEventListener('click', function (e) {
+    var btn = e.target.closest('.kt-how__tab');
+    var idx = tabs.indexOf(btn);
+    if (idx < 0) return;
+    stopAuto();
+    if (idx !== active) show(idx, true, false);
+  });
+
+  list.addEventListener('keydown', function (e) {
+    var from = tabs.indexOf(document.activeElement);
+    if (from < 0) from = active;
+    var map = { ArrowDown: from + 1, ArrowUp: from - 1, Home: 0, End: tabs.length - 1 };
+    if (!(e.key in map)) return;
+    e.preventDefault();
+    stopAuto();
+    show(map[e.key], true, true);
+  });
+
+  // The quote sheets scroll sideways only below 960px; drop their extra tab stop where they do not.
+  var sheetsc = sec.querySelector('.kt-how__sheetsc');
+  var wide = window.matchMedia && window.matchMedia('(min-width: 960px)');
+  function syncScroller() { if (sheetsc && wide) sheetsc.tabIndex = wide.matches ? -1 : 0; }
+  if (wide) { syncScroller(); if (wide.addEventListener) wide.addEventListener('change', syncScroller); }
+
+  show(0, false, false);
+})();
+</script>

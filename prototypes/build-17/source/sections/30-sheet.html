@@ -1,0 +1,317 @@
+<style>
+/* Deal sheet audit: an inset dark card (after Lovable and Decagon) lit from inside by a green glow
+   behind the diff window, with a short ruled list beside it. */
+.kt-sheet { padding-block: clamp(24px, 3vw, 40px) }
+.kt-sheet .kt-sheet__card {
+  position: relative; isolation: isolate; overflow: hidden;
+  margin-inline: 10px; border-radius: 28px; background: var(--night);
+  padding-block: clamp(64px, 8vw, 120px);
+}
+@media (max-width: 640px) {
+  .kt-sheet .kt-sheet__card { margin-inline: 6px; border-radius: 22px }
+}
+
+/* Very faint dotted grid, strongest behind the window and fading out toward the copy */
+.kt-sheet .kt-sheet__card::before {
+  content: ""; position: absolute; inset: 0; z-index: -2; pointer-events: none;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--on-night) 6%, transparent) 1px, transparent 1.5px);
+  background-size: 24px 24px; background-position: 12px 12px;
+  -webkit-mask-image: radial-gradient(ellipse 60% 75% at 72% 50%, #000 0%, rgba(0, 0, 0, .55) 55%, transparent 100%);
+  mask-image: radial-gradient(ellipse 60% 75% at 72% 50%, #000 0%, rgba(0, 0, 0, .55) 55%, transparent 100%);
+}
+@media (max-width: 959px) {
+  .kt-sheet .kt-sheet__card::before {
+    -webkit-mask-image: radial-gradient(ellipse 90% 55% at 50% 72%, #000 0%, transparent 100%);
+    mask-image: radial-gradient(ellipse 90% 55% at 50% 72%, #000 0%, transparent 100%);
+  }
+}
+
+.kt-sheet .kt-sheet__grid { align-items: start; row-gap: clamp(48px, 7vw, 64px) }
+.kt-sheet .kt-sheet__copy { display: grid; gap: 20px; align-content: start }
+/* Two short sentences, one per line: the break always falls between them */
+.kt-sheet .kt-sheet__copy .h2 { max-width: none }
+.kt-sheet .kt-sheet__hl { display: block }
+/* From 960px the copy column is five of twelve; "Every total recomputed." must hold one line there */
+@media (min-width: 960px) {
+  .kt-sheet .kt-sheet__copy .h2 { font-size: clamp(34px, 3.1vw, 44px) }
+}
+.kt-sheet .kt-sheet__copy .lead { max-width: 36ch }
+@media (min-width: 960px) {
+  .kt-sheet .kt-sheet__grid { align-items: center }
+  .kt-sheet .kt-sheet__copy { grid-column: 1 / span 5 }
+  /* The panel takes the empty column 6 as well so the window can reach about 620px at 1440 */
+  .kt-sheet .kt-sheet__panel { grid-column: 6 / span 7 }
+  .kt-sheet .kt-sheet__rows { max-width: 26rem }
+}
+@media (min-width: 960px) and (max-width: 1199px) {
+  .kt-sheet .kt-sheet__panel { padding-left: 32px }
+}
+
+/* Two ruled rows: label over one sentence */
+.kt-sheet .kt-sheet__rows { margin-top: clamp(16px, 2.4vw, 32px); border-bottom: 1px solid var(--night-line) }
+.kt-sheet .kt-sheet__row {
+  display: grid; gap: 6px; padding-block: 20px;
+  border-top: 1px solid var(--night-line);
+}
+.kt-sheet .kt-sheet__row > * { min-width: 0 }
+.kt-sheet .kt-sheet__row dt {
+  font: 500 16px/1.35 var(--sans); letter-spacing: -.012em; color: var(--on-night);
+}
+.kt-sheet .kt-sheet__row dd {
+  max-width: 44ch; font-size: 15.5px; line-height: 1.5; color: var(--on-night-2); text-wrap: pretty;
+}
+
+/* The window sits on the glow */
+.kt-sheet .kt-sheet__panel { position: relative; display: grid; justify-items: center }
+@media (min-width: 960px) { .kt-sheet .kt-sheet__panel { justify-items: end } }
+.kt-sheet .kt-sheet__glow {
+  position: absolute; z-index: -1; left: 50%; top: 50%; pointer-events: none;
+  width: min(960px, 230vw); height: 820px; transform: translate(-50%, -50%);
+  background:
+    radial-gradient(closest-side, color-mix(in srgb, var(--accent-on-night) 18%, transparent) 0%,
+      color-mix(in srgb, var(--accent-on-night) 13%, transparent) 48%,
+      color-mix(in srgb, var(--accent-on-night) 6%, transparent) 72%,
+      color-mix(in srgb, var(--accent-on-night) 2%, transparent) 88%, transparent 100%);
+}
+@media (max-width: 959px) { .kt-sheet .kt-sheet__glow { height: 720px } }
+.kt-sheet.js .kt-sheet__glow {
+  opacity: .5; transform: translate(-50%, -50%) scale(.9);
+  transition: opacity 1.6s var(--ease), transform 1.6s var(--ease);
+}
+.kt-sheet.js .kt-sheet__glow.kt-lit { opacity: 1; transform: translate(-50%, -50%) scale(1) }
+
+/* Cursor-style dark diff window */
+.kt-sheet .kt-sheet__win {
+  width: 100%; max-width: 620px; min-width: 0;
+  background: color-mix(in srgb, var(--night-2) 92%, transparent); border-radius: 14px; overflow: hidden;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent-on-night) 14%, var(--night-line)),
+    inset 0 1px 0 color-mix(in srgb, var(--on-night) 8%, transparent),
+    0 0 96px -24px color-mix(in srgb, var(--accent-on-night) 22%, transparent),
+    0 40px 80px -40px rgba(0, 0, 0, .8);
+}
+.kt-sheet .kt-sheet__bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  padding: 16px 20px; border-bottom: 1px solid var(--night-line);
+}
+.kt-sheet .kt-sheet__bar .label { font-size: 13px }
+.kt-sheet .kt-sheet__delta {
+  font: 500 14px/1.2 var(--mono); font-variant-numeric: tabular-nums;
+  color: var(--accent-on-night); white-space: nowrap;
+}
+
+.kt-sheet .kt-sheet__file {
+  display: flex; align-items: center; gap: 8px; padding: 12px 16px;
+  border-bottom: 1px solid var(--night-line); background: var(--night-3);
+  font: 400 13px/1.4 var(--mono); color: var(--on-night);
+}
+.kt-sheet .kt-sheet__file svg { flex: none; width: 14px; height: 14px; color: var(--on-night-2) }
+.kt-sheet .kt-sheet__path { flex: 1; min-width: 0; overflow-wrap: anywhere }
+/* On a phone the path wraps: keep the car's name on one line rather than "2022 / RAV4 XLE" */
+.kt-sheet .kt-sheet__nw { white-space: nowrap }
+.kt-sheet .kt-sheet__cnt {
+  flex: none; display: inline-flex; gap: 8px; font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.kt-sheet .kt-sheet__p { color: var(--accent-on-night) }
+.kt-sheet .kt-sheet__m { color: var(--minus-on-night) }
+
+/* Diff lines: always visible and legible at rest; a quick sweep on scroll-in */
+.kt-sheet .kt-sheet__lines { padding-block: 12px }
+.kt-sheet .kt-sheet__ln {
+  display: grid; grid-template-columns: 2ch 1.2ch minmax(0, 1fr) auto;
+  column-gap: 8px; row-gap: 2px; align-items: baseline; padding: 7px 12px;
+  font: 400 13px/1.5 var(--mono); font-variant-numeric: tabular-nums; color: var(--on-night-2);
+}
+.kt-sheet .kt-sheet__ln > span { min-width: 0 }
+.kt-sheet .kt-sheet__no { text-align: right; color: var(--on-night-2) }
+.kt-sheet .kt-sheet__sg { text-align: center }
+.kt-sheet .kt-sheet__lb { color: var(--on-night) }
+.kt-sheet .kt-sheet__amt { text-align: right; white-space: nowrap; color: var(--on-night) }
+.kt-sheet .kt-sheet__nt {
+  grid-column: 3 / 5; font-size: 12px; color: var(--on-night-2);
+}
+.kt-sheet .kt-sheet__nt:empty { display: none }
+
+.kt-sheet .kt-sheet__ln--rm {
+  background: color-mix(in srgb, var(--minus-on-night) 9%, transparent);
+}
+.kt-sheet .kt-sheet__ln--rm .kt-sheet__sg { color: var(--minus-on-night) }
+.kt-sheet .kt-sheet__ln--rm .kt-sheet__amt {
+  color: var(--minus-on-night); text-decoration: line-through;
+  text-decoration-thickness: 1px; text-decoration-color: currentColor;
+}
+.kt-sheet .kt-sheet__ln--add {
+  background: color-mix(in srgb, var(--accent-on-night) 10%, transparent);
+}
+.kt-sheet .kt-sheet__ln--add .kt-sheet__sg,
+.kt-sheet .kt-sheet__ln--add .kt-sheet__amt { color: var(--accent-on-night) }
+.kt-sheet .kt-sheet__ln--total { margin-top: 8px; border-top: 1px solid var(--night-line) }
+.kt-sheet .kt-sheet__ln--total .kt-sheet__lb,
+.kt-sheet .kt-sheet__ln--total .kt-sheet__amt,
+.kt-sheet .kt-sheet__ln--total-add .kt-sheet__lb,
+.kt-sheet .kt-sheet__ln--total-add .kt-sheet__amt { font-weight: 500 }
+
+@media (min-width: 560px) {
+  .kt-sheet .kt-sheet__ln {
+    grid-template-columns: 2.2ch 1.2ch minmax(0, 1fr) auto 11ch;
+    column-gap: 12px; padding: 5px 18px; font-size: 13.5px; line-height: 25px;
+  }
+  .kt-sheet .kt-sheet__nt { grid-column: auto; font-size: 12px; text-align: right }
+  .kt-sheet .kt-sheet__nt:empty { display: block }
+}
+@media (min-width: 1200px) {
+  .kt-sheet .kt-sheet__ln { font-size: 14px }
+}
+
+@keyframes kt-sheet-sweep {
+  from { opacity: .45; background-color: transparent }
+}
+.kt-sheet .kt-sheet__win.kt-play .kt-sheet__ln--rm,
+.kt-sheet .kt-sheet__win.kt-play .kt-sheet__ln--add {
+  animation: kt-sheet-sweep .36s var(--ease) both;
+  animation-delay: calc(.15s + var(--i) * .14s);
+}
+
+/* Summary row inside the window */
+.kt-sheet .kt-sheet__summary {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px;
+  padding: 18px 20px; border-top: 1px solid var(--night-line); background: var(--night-3);
+}
+.kt-sheet .kt-sheet__sumlabel {
+  font: 500 14.5px/1.3 var(--sans); color: var(--on-night-2);
+}
+.kt-sheet .kt-sheet__sumright {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 12px;
+}
+.kt-sheet .kt-sheet__total {
+  font: 500 18px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--on-night);
+}
+.kt-sheet .kt-sheet__badge {
+  display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-on-night) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-on-night) 28%, transparent);
+  font: 500 12px/1.2 var(--mono); letter-spacing: .01em; color: var(--accent-on-night);
+  white-space: nowrap;
+}
+</style>
+
+<section class="kt-sheet" id="sheet" aria-labelledby="sheet-h">
+  <div class="kt-sheet__card night">
+    <div class="wrap">
+      <div class="grid kt-sheet__grid">
+        <div class="kt-sheet__copy rv">
+          <h2 class="h2" id="sheet-h"><span class="kt-sheet__hl">Every line verified.</span> <span class="kt-sheet__hl">Every total recomputed.</span></h2>
+          <p class="lead">Ambaron flags fees and add-ons before you sign and recomputes the total from the lines themselves, so the number you approve is one you can trust.</p>
+
+          <dl class="kt-sheet__rows">
+            <div class="kt-sheet__row">
+              <dt>Verified in code</dt>
+              <dd>Each fee, add-on and tax line is added again in code before a quote reaches you.</dd>
+            </div>
+            <div class="kt-sheet__row">
+              <dt>Negotiated in writing</dt>
+              <dd>Counters cite comparable listings, and each dealer reply is kept on record.</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="kt-sheet__panel rv" style="--d:1">
+          <span class="kt-sheet__glow" aria-hidden="true"></span>
+          <figure class="kt-sheet__win" aria-labelledby="kt-sheet-path">
+            <div class="kt-sheet__bar">
+              <span class="label">Deal sheet audit</span>
+              <span class="kt-sheet__delta"><span aria-hidden="true">&minus;$1,153 out the door</span><span class="sr">down $1,153 out the door</span></span>
+            </div>
+
+            <div class="kt-sheet__file">
+              <svg viewBox="0 0 14 14" aria-hidden="true" fill="none"><path d="M3.5 1.75h4.4l2.6 2.6v7.9h-7z" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><path d="M7.75 1.75v2.75h2.75" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/></svg>
+              <span class="kt-sheet__path" id="kt-sheet-path">deal-sheet &middot; Dealer B &middot; <span class="kt-sheet__nw">2022 RAV4 XLE</span></span>
+              <span class="kt-sheet__cnt" aria-hidden="true"><span class="kt-sheet__p">+4</span><span class="kt-sheet__m">&minus;4</span></span>
+              <span class="sr">, 4 lines changed</span>
+            </div>
+
+            <div class="kt-sheet__lines" aria-hidden="true">
+              <div class="kt-sheet__ln kt-sheet__ln--rm" style="--i:0"><span class="kt-sheet__no">1</span><span class="kt-sheet__sg">&minus;</span><span class="kt-sheet__lb">Vehicle price</span><span class="kt-sheet__amt">$24,990</span><span class="kt-sheet__nt"></span></div>
+              <div class="kt-sheet__ln kt-sheet__ln--add" style="--i:0"><span class="kt-sheet__no">1</span><span class="kt-sheet__sg">+</span><span class="kt-sheet__lb">Vehicle price</span><span class="kt-sheet__amt">$24,750</span><span class="kt-sheet__nt">countered</span></div>
+              <div class="kt-sheet__ln"><span class="kt-sheet__no">2</span><span class="kt-sheet__sg"></span><span class="kt-sheet__lb">Doc fee</span><span class="kt-sheet__amt">$499</span><span class="kt-sheet__nt">verified</span></div>
+              <div class="kt-sheet__ln kt-sheet__ln--rm" style="--i:1"><span class="kt-sheet__no">3</span><span class="kt-sheet__sg">&minus;</span><span class="kt-sheet__lb">Protection package</span><span class="kt-sheet__amt">$895</span><span class="kt-sheet__nt"></span></div>
+              <div class="kt-sheet__ln kt-sheet__ln--add" style="--i:1"><span class="kt-sheet__no">3</span><span class="kt-sheet__sg">+</span><span class="kt-sheet__lb">Protection package</span><span class="kt-sheet__amt">$0</span><span class="kt-sheet__nt">removed</span></div>
+              <div class="kt-sheet__ln kt-sheet__ln--rm" style="--i:2"><span class="kt-sheet__no">4</span><span class="kt-sheet__sg">&minus;</span><span class="kt-sheet__lb">Tax, title, registration</span><span class="kt-sheet__amt">$1,874</span><span class="kt-sheet__nt"></span></div>
+              <div class="kt-sheet__ln kt-sheet__ln--add" style="--i:2"><span class="kt-sheet__no">4</span><span class="kt-sheet__sg">+</span><span class="kt-sheet__lb">Tax, title, registration</span><span class="kt-sheet__amt">$1,856</span><span class="kt-sheet__nt">recomputed</span></div>
+              <div class="kt-sheet__ln kt-sheet__ln--rm kt-sheet__ln--total" style="--i:3"><span class="kt-sheet__no">5</span><span class="kt-sheet__sg">&minus;</span><span class="kt-sheet__lb">Out the door</span><span class="kt-sheet__amt">$28,258</span><span class="kt-sheet__nt"></span></div>
+              <div class="kt-sheet__ln kt-sheet__ln--add kt-sheet__ln--total-add" style="--i:3"><span class="kt-sheet__no">5</span><span class="kt-sheet__sg">+</span><span class="kt-sheet__lb">Out the door</span><span class="kt-sheet__amt">$27,105</span><span class="kt-sheet__nt">recomputed</span></div>
+            </div>
+
+            <div class="sr">
+              <table>
+                <caption>Audited deal sheet from Dealer B, each line before and after negotiation</caption>
+                <thead><tr><th scope="col">Line</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Status</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row">Vehicle price</th><td>$24,990</td><td>$24,750</td><td>countered</td></tr>
+                  <tr><th scope="row">Doc fee</th><td>$499</td><td>$499</td><td>verified</td></tr>
+                  <tr><th scope="row">Protection package</th><td>$895</td><td>$0</td><td>removed</td></tr>
+                  <tr><th scope="row">Tax, title, registration</th><td>$1,874</td><td>$1,856</td><td>recomputed</td></tr>
+                  <tr><th scope="row">Out the door</th><td>$28,258</td><td>$27,105</td><td>recomputed</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <figcaption class="kt-sheet__summary">
+              <span class="kt-sheet__sumlabel">Verified out-the-door total</span>
+              <span class="kt-sheet__sumright">
+                <span class="kt-sheet__total">$27,105</span>
+                <span class="kt-sheet__badge">Under $28k limit</span>
+              </span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+(function () {
+  var sec = document.getElementById('sheet');
+  if (!sec) return;
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) return;
+  var panel = sec.querySelector('.kt-sheet__panel');
+  var win = sec.querySelector('.kt-sheet__win');
+  var glow = sec.querySelector('.kt-sheet__glow');
+  if (!panel || !win) return;
+  sec.classList.add('js');
+
+  var played = false;
+  var mo = null;
+  var io = null;
+  function play() {
+    if (played) return;
+    played = true;
+    win.classList.add('kt-play');
+    if (glow) glow.classList.add('kt-lit');
+    /* whichever trigger fired, both stop watching */
+    if (mo) mo.disconnect();
+    if (io) io.disconnect();
+  }
+
+  if (!('IntersectionObserver' in window)) { play(); return; }
+
+  if (panel.classList.contains('rv-in')) {
+    play();
+    return;
+  }
+
+  if ('MutationObserver' in window) {
+    mo = new MutationObserver(function () {
+      if (panel.classList.contains('rv-in')) play();
+    });
+    mo.observe(panel, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  io = new IntersectionObserver(function (entries) {
+    if (entries[0] && entries[0].isIntersecting) play();
+  }, { threshold: 0.25 });
+  io.observe(win);
+})();
+</script>
