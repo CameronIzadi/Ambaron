@@ -75,11 +75,9 @@ function billingChanged(
     source: "billing" as const,
     externalId,
     customerId,
-    plan: "plus" as const,
     provider: "stand-in",
     providerCustomerId,
     providerSubscriptionId: null,
-    status: "active",
   };
 }
 

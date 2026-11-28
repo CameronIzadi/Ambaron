@@ -508,11 +508,9 @@ describe("the way to the page that cancels Plus", () => {
       source: "billing",
       externalId: `evt_${tail}`,
       customerId,
-      plan: "plus",
       provider: "stand-in",
       providerCustomerId,
       providerSubscriptionId: `sub_${tail}`,
-      status: "active",
     });
   }
 

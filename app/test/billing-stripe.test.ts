@@ -130,20 +130,58 @@ describe("what a Stripe event means for a plan", () => {
     metadata: { [CUSTOMER_METADATA_KEY]: CUSTOMER },
   });
 
-  it("turns a paid subscription checkout into a word of Plus, with the provider's ids and the event's id, and no buyer", () => {
-    expect(readStripeEvent(event("checkout.session.completed", paidCheckout))).toEqual({
-      kind: "change",
-      change: {
-        type: "billing.changed",
-        source: "billing",
-        externalId: "evt_1Abc",
-        plan: "plus",
-        provider: "stripe",
-        providerCustomerId: "cus_1",
-        providerSubscriptionId: "sub_1",
-        status: "active",
-      },
-    });
+  const prompt = {
+    kind: "change",
+    change: {
+      type: "billing.changed",
+      source: "billing",
+      externalId: "evt_1Abc",
+      provider: "stripe",
+      providerCustomerId: "cus_1",
+      providerSubscriptionId: "sub_1",
+    },
+  };
+
+  it("turns a completed checkout into a prompt to ask, with the provider's ids and the event's id, and no buyer", () => {
+    expect(readStripeEvent(event("checkout.session.completed", paidCheckout))).toEqual(prompt);
+  });
+
+  it("reads every delivery that may follow a payment or its end the same way, whatever it says of the plan", () => {
+    const checkouts = [
+      "checkout.session.completed",
+      "checkout.session.async_payment_succeeded",
+      "checkout.session.async_payment_failed",
+    ];
+    // Not yet paid, paid by a delayed method, or not a subscription at all: each a prompt.
+    for (const type of checkouts) {
+      for (const object of [
+        paidCheckout,
+        { ...paidCheckout, payment_status: "unpaid" },
+        { ...paidCheckout, payment_status: "no_payment_required" },
+        { customer: "cus_1", subscription: "sub_1" },
+      ]) {
+        expect(readStripeEvent(event(type, object)), type).toEqual(prompt);
+      }
+    }
+    for (const type of [
+      "customer.subscription.created",
+      "customer.subscription.updated",
+      "customer.subscription.deleted",
+    ]) {
+      for (const status of ["active", "trialing", "past_due", "canceled", "incomplete"]) {
+        expect(readStripeEvent(event(type, subscription(status))), type).toEqual(prompt);
+      }
+    }
+    for (const type of ["invoice.paid", "invoice.payment_failed"]) {
+      expect(
+        readStripeEvent(event(type, { id: "in_1", customer: "cus_1", subscription: "sub_1" })),
+        type,
+      ).toEqual(prompt);
+      // An invoice for no subscription still names its customer.
+      const bare = readStripeEvent(event(type, { id: "in_2", customer: "cus_1" }));
+      expect(bare.kind === "change" && bare.change.providerCustomerId).toBe("cus_1");
+      expect(bare.kind === "change" && bare.change.providerSubscriptionId).toBeNull();
+    }
   });
 
   it("reads an expanded customer or subscription by its id", () => {
@@ -156,15 +194,6 @@ describe("what a Stripe event means for a plan", () => {
     );
     expect(read.kind === "change" && read.change.providerCustomerId).toBe("cus_9");
     expect(read.kind === "change" && read.change.providerSubscriptionId).toBe("sub_9");
-  });
-
-  it("ignores a checkout that is not a paid subscription", () => {
-    for (const object of [
-      { ...paidCheckout, payment_status: "unpaid" },
-      { ...paidCheckout, mode: "payment" },
-    ]) {
-      expect(readStripeEvent(event("checkout.session.completed", object)).kind).toBe("ignored");
-    }
   });
 
   it("reads nothing of the client reference or the metadata, and passes on the adapter's name", () => {
@@ -180,12 +209,10 @@ describe("what a Stripe event means for a plan", () => {
     expect(plain).toMatchObject({ provider: "stand-in" });
     expect(Object.keys(plain).sort()).toEqual([
       "externalId",
-      "plan",
       "provider",
       "providerCustomerId",
       "providerSubscriptionId",
       "source",
-      "status",
       "type",
     ]);
     const update = "customer.subscription.updated";
@@ -197,37 +224,42 @@ describe("what a Stripe event means for a plan", () => {
     ).toEqual(readOf({ ...subscription("active"), metadata: {} }, update));
   });
 
-  it("turns an active or trialing subscription into Plus and every other state into free", () => {
-    const plan = (type: string, status: string) => {
-      const read = readStripeEvent(event(type, subscription(status)));
-      return read.kind === "change" ? read.change.plan : read.kind;
-    };
-    expect(plan("customer.subscription.updated", "active")).toBe("plus");
-    expect(plan("customer.subscription.updated", "trialing")).toBe("plus");
-    for (const status of ["past_due", "unpaid", "canceled", "incomplete", "paused"]) {
-      expect(plan("customer.subscription.updated", status), status).toBe("free");
-    }
-    expect(plan("customer.subscription.deleted", "canceled")).toBe("free");
-    // A deletion is the end whatever state it reports.
-    expect(plan("customer.subscription.deleted", "active")).toBe("free");
-  });
-
   it("reads a subscription with no id of ours on it, and ignores every other kind of event", () => {
     const bare = readStripeEvent(
       event("customer.subscription.updated", { ...subscription("active"), metadata: {} }),
     );
     expect(bare.kind).toBe("change");
-    for (const type of ["invoice.paid", "customer.created", "charge.refunded"]) {
+    for (const type of [
+      "customer.created",
+      "charge.refunded",
+      "invoice.created",
+      "checkout.session.expired",
+      "customer.subscription.paused",
+    ]) {
       expect(readStripeEvent(event(type, {})).kind, type).toBe("ignored");
+    }
+  });
+
+  it("passes on a customer it cannot take as Stripe's id as none, so the delivery is about nobody", () => {
+    for (const customer of [null, "cus 1", { id: "cus;1" }]) {
+      const read = readStripeEvent(event("invoice.paid", { customer, subscription: "sub_1" }));
+      expect(read.kind === "change" && read.change.providerCustomerId).toBeNull();
     }
   });
 
   it("calls a delivery it cannot read unreadable, so Stripe sends it again", () => {
     expect(readStripeEvent({ hello: "there" }).kind).toBe("unreadable");
+    // A checkout, an invoice or a subscription with no customer field is not the object it claims.
     expect(readStripeEvent(event("checkout.session.completed", { mode: 3 })).kind).toBe(
       "unreadable",
     );
+    expect(readStripeEvent(event("invoice.payment_failed", { id: "in_1" })).kind).toBe(
+      "unreadable",
+    );
     expect(readStripeEvent(event("customer.subscription.updated", { id: "sub 1" })).kind).toBe(
+      "unreadable",
+    );
+    expect(readStripeEvent(event("customer.subscription.created", { id: "sub_1" })).kind).toBe(
       "unreadable",
     );
     expect(readStripeEvent({ ...event("invoice.paid", {}), id: "evt 1; drop" }).kind).toBe(

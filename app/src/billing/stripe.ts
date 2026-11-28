@@ -348,18 +348,41 @@ const IdOrObject = z
     return id !== undefined && STRIPE_ID.test(id) ? id : null;
   });
 
-const CheckoutSession = z.object({
-  mode: z.string(),
-  payment_status: z.string(),
-  customer: IdOrObject,
-  subscription: IdOrObject,
-});
+/**
+ * The customer an event's object names: its id, an expanded object with one, or null. Every
+ * object read here carries the field, so one without it is not the object it claims to be.
+ */
+const CustomerField = z
+  .union([z.string(), z.object({ id: z.string() }).loose(), z.null()])
+  .transform((value) => {
+    const id = typeof value === "string" ? value : value?.id;
+    return id !== undefined && STRIPE_ID.test(id) ? id : null;
+  });
+
+/** A Checkout Session, and an Invoice: each names its customer and, when it has one, a subscription. */
+const NamesCustomer = z.object({ customer: CustomerField, subscription: IdOrObject });
 
 const Subscription = z.object({
   id: z.string().regex(STRIPE_ID),
-  status: z.string().regex(/^[a-z_]{1,60}$/),
-  customer: IdOrObject,
+  customer: CustomerField,
 });
+
+/**
+ * The deliveries that are a prompt to ask Stripe for the customer's plan (docs/billing.md,
+ * "The webhook"), and the kind of object each carries. Which one arrived decides nothing: a
+ * checkout not yet paid, a delayed payment that settled or failed, a subscription made,
+ * changed or ended, and an invoice paid or not are all read the same way.
+ */
+const PROMPTS: Record<string, "names_customer" | "subscription"> = {
+  "checkout.session.completed": "names_customer",
+  "checkout.session.async_payment_succeeded": "names_customer",
+  "checkout.session.async_payment_failed": "names_customer",
+  "customer.subscription.created": "subscription",
+  "customer.subscription.updated": "subscription",
+  "customer.subscription.deleted": "subscription",
+  "invoice.paid": "names_customer",
+  "invoice.payment_failed": "names_customer",
+};
 
 /** The subscription states in which the buyer has Plus. Any other state is the free plan. */
 const PLUS_STATES = new Set(["active", "trialing"]);
@@ -390,13 +413,15 @@ const SubscriptionList = z.object({
 });
 
 /**
- * What a verified delivery says of a plan (docs/billing.md, "The webhook"). Which buyer it is
- * about is not settled here: the provider's customer id decides that from the stored binding,
- * and nothing else in the delivery is read as naming a buyer, not the client reference nor the
- * metadata, which we set only for a person reading Stripe's dashboard. The event's id becomes
- * the id of our event, so a repeat delivery is dropped by the router.
- * `provider` is the name of the adapter whose ids these are: "stripe", or the stand-in's,
- * which signs its deliveries as Stripe does.
+ * Which provider customer a verified delivery is a prompt to ask about (docs/billing.md, "The
+ * webhook"). Only the customer's id is read, and the subscription's where the object has one,
+ * for the record: the plan comes from what Stripe says when asked (rule 12), never from the
+ * event, so nothing else in it is read. Which buyer it is about is not settled here either:
+ * the provider's customer id decides that from the stored binding, and nothing else in the
+ * delivery is read as naming a buyer, not the client reference nor the metadata, which we set
+ * only for a person reading Stripe's dashboard. The event's id becomes the id of our event, so
+ * a repeat delivery is dropped by the router. `provider` is the name of the adapter whose ids
+ * these are: "stripe", or the stand-in's, which signs its deliveries as Stripe does.
  */
 export function readStripeEvent(payload: unknown, provider = "stripe"): StripeEvent {
   const envelope = Envelope.safeParse(payload);
@@ -404,52 +429,40 @@ export function readStripeEvent(payload: unknown, provider = "stripe"): StripeEv
     return { kind: "unreadable", reason: "the delivery is not a Stripe event" };
   }
   const { id, type, data } = envelope.data;
+  const shape = PROMPTS[type];
+  if (!shape) {
+    return { kind: "ignored", reason: "an event that is no prompt to ask for a plan" };
+  }
   const base = {
     type: "billing.changed" as const,
     source: "billing" as const,
     externalId: id,
     provider,
   };
-  switch (type) {
-    case "checkout.session.completed": {
-      const session = CheckoutSession.safeParse(data.object);
-      if (!session.success) {
-        return { kind: "unreadable", reason: "a completed checkout could not be read" };
-      }
-      if (session.data.mode !== "subscription" || session.data.payment_status !== "paid") {
-        return { kind: "ignored", reason: "a checkout that is not a paid subscription" };
-      }
-      return {
-        kind: "change",
-        change: {
-          ...base,
-          plan: "plus",
-          providerCustomerId: session.data.customer,
-          providerSubscriptionId: session.data.subscription,
-          status: "active",
-        },
-      };
+  if (shape === "subscription") {
+    const subscription = Subscription.safeParse(data.object);
+    if (!subscription.success) {
+      return { kind: "unreadable", reason: "a subscription could not be read" };
     }
-    case "customer.subscription.updated":
-    case "customer.subscription.deleted": {
-      const subscription = Subscription.safeParse(data.object);
-      if (!subscription.success) {
-        return { kind: "unreadable", reason: "a subscription could not be read" };
-      }
-      const plus =
-        type === "customer.subscription.updated" && PLUS_STATES.has(subscription.data.status);
-      return {
-        kind: "change",
-        change: {
-          ...base,
-          plan: plus ? "plus" : "free",
-          providerCustomerId: subscription.data.customer,
-          providerSubscriptionId: subscription.data.id,
-          status: subscription.data.status,
-        },
-      };
-    }
-    default:
-      return { kind: "ignored", reason: "an event that does not change a plan" };
+    return {
+      kind: "change",
+      change: {
+        ...base,
+        providerCustomerId: subscription.data.customer,
+        providerSubscriptionId: subscription.data.id,
+      },
+    };
   }
+  const object = NamesCustomer.safeParse(data.object);
+  if (!object.success) {
+    return { kind: "unreadable", reason: "a checkout or an invoice could not be read" };
+  }
+  return {
+    kind: "change",
+    change: {
+      ...base,
+      providerCustomerId: object.data.customer,
+      providerSubscriptionId: object.data.subscription,
+    },
+  };
 }

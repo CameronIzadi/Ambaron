@@ -221,6 +221,47 @@ describe("a verified delivery that changes a plan", () => {
     expect((await account(h, customerId)).plan).toBe("plus");
   });
 
+  it("asks for a checkout not yet paid and for a delayed payment that settles later, so a buyer who paid is not left on free", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId } = await buyer(h);
+    const ids = await boundIds(h, customerId);
+    const present = fake(h).present;
+    // A delayed payment method: the checkout completes unpaid, and the provider says so.
+    present.set(ids.cus, { plan: "free", providerSubscriptionId: ids.sub, status: "incomplete" });
+    const unpaid = paidCheckout(customerId, ids);
+    unpaid.data.object.payment_status = "unpaid";
+    expect(await (await deliver(h, unpaid)).json()).toEqual({ status: "received" });
+    expect(fake(h).presentAsked).toEqual([ids.cus]);
+    expect((await account(h, customerId)).plan).toBe("free");
+    // It settles.
+    present.set(ids.cus, plus(ids.sub));
+    const settled = {
+      id: eventId(),
+      type: "checkout.session.async_payment_succeeded",
+      data: { object: { ...unpaid.data.object, payment_status: "paid" } },
+    };
+    expect(await (await deliver(h, settled)).json()).toEqual({ status: "received" });
+    expect((await account(h, customerId)).plan).toBe("plus");
+    // An invoice paid, and one that failed, are prompts as well; the provider's answer decides.
+    present.set(ids.cus, free(ids.sub, "past_due"));
+    const invoice = (type: string) => ({
+      id: eventId(),
+      type,
+      data: { object: { id: "in_test1", customer: ids.cus, subscription: ids.sub } },
+    });
+    await deliver(h, invoice("invoice.payment_failed"));
+    expect((await account(h, customerId)).plan).toBe("free");
+    present.set(ids.cus, plus(ids.sub));
+    await deliver(h, invoice("invoice.paid"));
+    expect((await account(h, customerId)).plan).toBe("plus");
+    expect(h.messaging.bodies(phone)).toEqual([
+      "hi",
+      NOW_PLUS_TEXT,
+      BACK_TO_FREE_TEXT,
+      NOW_PLUS_TEXT,
+    ]);
+  });
+
   it("moves a Plus buyer back to free when the subscription ends or stops being paid, and texts each change once", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
@@ -916,11 +957,9 @@ describe("which buyer a delivery is about", () => {
       source: "billing" as const,
       externalId: eventId(),
       customerId: b.customerId,
-      plan: "plus" as const,
       provider: "stand-in",
       providerCustomerId: ids.cus,
       providerSubscriptionId: ids.sub,
-      status: "active",
     });
     expect(await account(h, b.customerId)).toMatchObject({ plan: "free", ids: undefined });
     expect((await account(h, a.customerId)).plan).toBe("free");
@@ -1012,7 +1051,11 @@ describe("a delivery that fails a check", () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { customerId } = await buyer(h);
     const ingest = vi.spyOn(h.ambaron.router, "ingest");
-    const other = await deliver(h, { id: "evt_x1", type: "invoice.paid", data: { object: {} } });
+    const other = await deliver(h, {
+      id: "evt_x1",
+      type: "charge.refunded",
+      data: { object: {} },
+    });
     expect(other.status).toBe(200);
     expect(await other.json()).toEqual({ status: "ignored" });
     const odd = await deliver(h, {

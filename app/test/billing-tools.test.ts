@@ -205,11 +205,9 @@ describe("manage_plan", () => {
       source: "billing",
       externalId: `evt_${randomUUID()}`,
       customerId,
-      plan: "plus",
       provider: "stand-in",
       providerCustomerId,
       providerSubscriptionId: "sub_Fake1",
-      status: "active",
     });
     await h.text(phone, "cancel my plan");
     expect(fake(h).portals).toHaveLength(1);
