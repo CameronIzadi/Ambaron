@@ -7,11 +7,17 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FakePayments } from "../src/billing/payments.js";
 import { CUSTOMER_METADATA_KEY } from "../src/billing/stripe.js";
-import { backToFreeText, nowPlusText } from "../src/billing/wording.js";
+import {
+  backToFreeText,
+  MANAGE_PLAN_TEXT,
+  nowPlusText,
+  PLAN_LINK,
+} from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { billingAccounts, customers, events } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { secretPlaceholder } from "../src/secrets/vault.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 
 /** The fixed texts about a change of plan, under the default settings every harness here has. */
@@ -479,6 +485,24 @@ describe("which buyer a delivery is about", () => {
       /^billing: a plan event was refused: its provider customer is bound to another buyer \(event [0-9a-f-]{36}\)$/,
     );
     warned.mockRestore();
+  });
+
+  it("records the name of the adapter that verified the delivery, so a buyer who paid through the stand-in is sent the plan page", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId } = await buyer(h);
+    const ids = stripeIds();
+    await deliver(h, paidCheckout(customerId, ids));
+    expect((await account(h, customerId)).ids).toMatchObject({
+      provider: fake(h).name,
+      providerCustomerId: ids.cus,
+    });
+    await h.text(phone, "manage plan");
+    const portal = fake(h).portals.at(-1);
+    expect(portal?.providerCustomerId).toBe(ids.cus);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(
+      MANAGE_PLAN_TEXT.replace(secretPlaceholder(PLAN_LINK), portal?.url ?? "no portal"),
+    );
+    expect(await h.ambaron.billing.sealedPortal(customerId)).toBeDefined();
   });
 
   it("makes a returning buyer's checkout for the provider customer they are bound to", async () => {
