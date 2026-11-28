@@ -34,11 +34,19 @@ const IDLE_BUYERS_PER_PASS = 200;
 /** The most tries at one step of a quiet stretch, a day apart, before it is left. */
 const IDLE_TRIES = 14;
 /**
- * How a timer ended when the limits on texting held it back, when it was handled or when its
- * text was to be sent, so that it is planned again. Unasked texts that are off plan nothing
- * until the buyer texts START, and then the step is tried again.
+ * How a timer ended when its text did not reach the buyer and never will, so that its step is
+ * planned again a day later: held back by the limits on texting, when it was handled or when
+ * its text was to be sent, or a text that definitely failed (a provider down for an hour must
+ * not leave the search never asked about). Unasked texts that are off plan nothing until the
+ * buyer texts START, and then the step is tried again. A text that could not be confirmed is
+ * not among them: it may have reached the buyer.
  */
-const HELD_BACK = ["skipped: quiet hours", "skipped: daily cap", "skipped: unasked texts are off"];
+const TRY_AGAIN = [
+  "skipped: quiet hours",
+  "skipped: daily cap",
+  "skipped: unasked texts are off",
+  "not sent: the text failed",
+];
 
 /** IDLE_ASK_DAYS and IDLE_PAUSE_DAYS (docs/searches.md, rule 9). */
 export interface IdleSettings {
@@ -163,6 +171,14 @@ export class TimerSweep {
           .where(and(eq(searches.customerId, buyer.customerId), isNotNull(searches.idleAskedAt)));
         return 0;
       }
+      if (await this.questionUndelivered(tx, buyer.customerId, askedAt)) {
+        // The report came after the clock had started. The buyer was not asked after all.
+        await tx
+          .update(searches)
+          .set({ idleAskedAt: null })
+          .where(and(eq(searches.customerId, buyer.customerId), isNotNull(searches.idleAskedAt)));
+        return 0;
+      }
       if (buyer.unaskedOffAt || now.getTime() < askedAt.getTime() + idle.pauseDays * DAY_MS) {
         return 0;
       }
@@ -192,6 +208,8 @@ export class TimerSweep {
         ),
       );
     for (const ask of asks) {
+      // A question the provider later reported as not delivered never reached the buyer, so
+      // the pause clock does not start from it.
       const [text] = await tx
         .select({ sentAt: actions.sentAt })
         .from(actions)
@@ -200,6 +218,7 @@ export class TimerSweep {
             eq(actions.customerId, buyer.customerId),
             eq(actions.idempotencyKey, timerTextKey(ask.id)),
             eq(actions.status, "sent"),
+            isNull(actions.undeliveredAt),
           ),
         )
         .limit(1);
@@ -227,10 +246,63 @@ export class TimerSweep {
   }
 
   /**
+   * Whether the question the searches count as asked from was later reported as not
+   * delivered: an ask's text, sent at that moment, that carries the provider's report.
+   */
+  private async questionUndelivered(tx: Tx, customerId: string, askedAt: Date) {
+    const asks = await tx
+      .select({ id: timers.id })
+      .from(timers)
+      .where(
+        and(
+          eq(timers.customerId, customerId),
+          eq(timers.kind, "still_looking"),
+          eq(timers.outcome, "sent"),
+          sql`${timers.data}->>'step' = 'ask'`,
+        ),
+      );
+    if (asks.length === 0) {
+      return false;
+    }
+    const [text] = await tx
+      .select({ id: actions.id })
+      .from(actions)
+      .where(
+        and(
+          eq(actions.customerId, customerId),
+          inArray(
+            actions.idempotencyKey,
+            asks.map((ask) => timerTextKey(ask.id)),
+          ),
+          eq(actions.sentAt, askedAt),
+          isNotNull(actions.undeliveredAt),
+        ),
+      )
+      .limit(1);
+    return text !== undefined;
+  }
+
+  /** Whether the provider reported, after taking it, that a timer's text was not delivered. */
+  private async reportedUndelivered(tx: Tx, customerId: string, timerId: string) {
+    const [text] = await tx
+      .select({ id: actions.id })
+      .from(actions)
+      .where(
+        and(
+          eq(actions.customerId, customerId),
+          eq(actions.idempotencyKey, timerTextKey(timerId)),
+          isNotNull(actions.undeliveredAt),
+        ),
+      )
+      .limit(1);
+    return text !== undefined;
+  }
+
+  /**
    * Writes the timer for one step of a quiet stretch, if one is owed: when there is none yet,
-   * or the last one was held back by quiet hours or the daily cap, in which case the next is
-   * due a day after it. A step whose timer is still waiting, or that ended any other way, gets
-   * none.
+   * or the last one's text did not reach the buyer (TRY_AGAIN, or a text the provider took and
+   * later reported as not delivered), in which case the next is due a day after it, up to
+   * IDLE_TRIES. A step whose timer is still waiting, or that ended any other way, gets none.
    */
   private async planStep(
     tx: Tx,
@@ -241,7 +313,7 @@ export class TimerSweep {
     now: Date,
   ): Promise<number> {
     const earlier = await tx
-      .select({ dueAt: timers.dueAt, outcome: timers.outcome })
+      .select({ id: timers.id, dueAt: timers.dueAt, outcome: timers.outcome })
       .from(timers)
       .where(
         and(
@@ -253,8 +325,17 @@ export class TimerSweep {
       )
       .orderBy(desc(timers.dueAt));
     const last = earlier[0];
-    if ((last && !HELD_BACK.includes(last.outcome ?? "")) || earlier.length >= IDLE_TRIES) {
+    if (earlier.length >= IDLE_TRIES) {
       return 0;
+    }
+    if (last) {
+      const owed =
+        TRY_AGAIN.includes(last.outcome ?? "") ||
+        (last.outcome === "sent" &&
+          (await this.reportedUndelivered(tx, buyer.customerId, last.id)));
+      if (!owed) {
+        return 0;
+      }
     }
     const from = last ? new Date(Math.max(now.getTime(), last.dueAt.getTime() + DAY_MS)) : now;
     const data: StillLookingData = { step, searchIds: searchIds.slice(0, 50) };

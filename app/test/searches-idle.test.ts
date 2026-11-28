@@ -8,8 +8,9 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
-import { customers, searches, timers } from "../src/db/schema.js";
+import { actions, customers, searches, timers } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
+import { timerTextKey } from "../src/timers/unasked.js";
 import { STILL_LOOKING_PAUSED_TEXT, STILL_LOOKING_TEXT } from "../src/timers/wording.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
 import { greetedBuyer, reply, runningSearch, says, searchScript } from "./search-helpers.js";
@@ -96,19 +97,66 @@ describe("the idle question", () => {
     expect(questions(h, phone)).toHaveLength(1);
   });
 
-  it("never pauses a buyer whose question did not reach them", async () => {
+  it("asks again the next day when the question definitely failed, and pauses only from one that went", async () => {
     const { h, phone, searchId } = await setup();
     h.messaging.mode = "refuse";
     await passAt(h, at(21, 1));
     h.messaging.mode = "ok";
-    for (const day of [22, 28, 29, 35]) {
-      await passAt(h, at(day));
-    }
-    expect(await searchOf(h, searchId)).toMatchObject({ status: "active", idleAskedAt: null });
-    expect(h.messaging.bodies(phone)).not.toContain(STILL_LOOKING_PAUSED_TEXT);
     const [question] = await allTimers(h);
     expect(question?.outcome).toBe("not sent: the text failed");
+    expect(await searchOf(h, searchId)).toMatchObject({ status: "active", idleAskedAt: null });
+    // The next pass plans the question again, a day after the first.
+    await passAt(h, at(22));
+    const planned = await allTimers(h);
+    expect(planned).toHaveLength(2);
+    expect(planned[1]?.dueAt).toEqual(at(22, 1));
+    expect(questions(h, phone)).toEqual([]);
+    await passAt(h, at(22, 1));
+    expect(questions(h, phone)).toEqual([STILL_LOOKING_TEXT]);
+    await passAt(h, at(22, 2));
+    expect((await searchOf(h, searchId))?.idleAskedAt).toEqual(at(22, 1));
+    // Seven days after the first try is not seven days after the one that went.
+    await passAt(h, at(28, 2));
+    expect((await searchOf(h, searchId))?.status).toBe("active");
+    await passAt(h, at(29, 2));
+    expect((await searchOf(h, searchId))?.status).toBe("paused");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(STILL_LOOKING_PAUSED_TEXT);
   });
+
+  for (const when of ["before", "after"] as const) {
+    it(`does not start the pause clock from a question reported as not delivered ${when} the next pass`, async () => {
+      const { h, phone, searchId } = await setup();
+      await passAt(h, at(21, 1));
+      expect(questions(h, phone)).toEqual([STILL_LOOKING_TEXT]);
+      if (when === "after") {
+        await passAt(h, at(21, 2));
+        expect((await searchOf(h, searchId))?.idleAskedAt).toEqual(at(21, 1));
+      }
+      // The provider took the question and then reported that it did not reach the buyer.
+      const [question] = await allTimers(h);
+      const [sent] = await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .select()
+          .from(actions)
+          .where(eq(actions.idempotencyKey, timerTextKey(question?.id ?? ""))),
+      );
+      expect(
+        await h.ambaron.outbox.markUndelivered(h.messaging.name, sent?.providerRef ?? ""),
+      ).toBe(true);
+
+      await passAt(h, at(21, 3));
+      expect((await searchOf(h, searchId))?.idleAskedAt).toBeNull();
+      await passAt(h, at(21, 4));
+      // Asked again a day after the first, and paused only seven days after that one.
+      expect((await allTimers(h)).map((timer) => timer.dueAt)).toEqual([at(21, 1), at(22, 1)]);
+      await passAt(h, at(22, 1));
+      expect(questions(h, phone)).toHaveLength(2);
+      await passAt(h, at(28, 3));
+      expect((await searchOf(h, searchId))?.status).toBe("active");
+      await passAt(h, at(29, 2));
+      expect((await searchOf(h, searchId))?.status).toBe("paused");
+    });
+  }
 
   it("is planned again for the next day when its timer was held back by quiet hours", async () => {
     const { h, phone } = await setup("manual");
