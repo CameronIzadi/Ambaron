@@ -14,7 +14,7 @@ import {
 } from "../src/agent/tools.js";
 import { createAmbaron } from "../src/app.js";
 import type { FakePayments } from "../src/billing/payments.js";
-import { MANAGE_PLAN_TEXT, upgradeText } from "../src/billing/wording.js";
+import { MANAGE_PLAN_TEXT, NO_PLAN_TO_MANAGE_TEXT, upgradeText } from "../src/billing/wording.js";
 import { FakeMessaging } from "../src/channels/fake.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
@@ -52,7 +52,8 @@ const planScript = byBuyerText(
   {
     "I want Plus": (_request, outputs) =>
       outputs.length === 0 ? [call("upgrade_to_plus", {})] : undefined,
-    "cancel my plan": (_request, outputs) =>
+    // Not one of the whole messages code acts on alone (rule 11), so the model is asked.
+    "please cancel Plus for me": (_request, outputs) =>
       outputs.length === 0 ? [call("manage_plan", {})] : undefined,
   },
   (_request, outputs) =>
@@ -205,13 +206,11 @@ describe("manage_plan", () => {
       source: "billing",
       externalId: `evt_${randomUUID()}`,
       customerId,
-      plan: "plus",
       provider: "stand-in",
       providerCustomerId,
       providerSubscriptionId: "sub_Fake1",
-      status: "active",
     });
-    await h.text(phone, "cancel my plan");
+    await h.text(phone, "please cancel Plus for me");
     expect(fake(h).portals).toHaveLength(1);
     expect(fake(h).portals[0]?.providerCustomerId).toBe(providerCustomerId);
     expect(h.messaging.bodies(phone).at(-1)).toBe(
@@ -220,25 +219,42 @@ describe("manage_plan", () => {
     expect(everythingTheModelSaw(h.model)).not.toContain(fake(h).host);
   });
 
-  it("refuses a free buyer, and a Plus buyer with no payment account on record", async () => {
+  it("texts the page to a buyer stored as free who has a provider customer on record", async () => {
     const h = harness(database, { script: planScript });
     const phone = newPhone();
     await h.text(phone, "hello");
-    await h.text(phone, "cancel my plan");
-    expect(planOutputs(h)).toContainEqual({
-      ok: false,
-      error:
-        "the buyer is on the free plan, so there is no plan to change. If they want Plus, use upgrade_to_plus.",
-    });
+    const { customerId } = await h.scopeFor(phone);
+    // As when the stored plan is wrongly free while the provider still charges.
+    const providerCustomerId = await h.ambaron.billing.providerCustomerFor(customerId);
+    await h.text(phone, "please cancel Plus for me");
+    expect(fake(h).portals.map((portal) => portal.providerCustomerId)).toEqual([
+      providerCustomerId,
+    ]);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(
+      MANAGE_PLAN_TEXT.replace(LINK, fake(h).portals[0]?.url ?? ""),
+    );
+  });
+
+  it("tells a buyer with no payment account on record, free or Plus, in fixed words that there is no paid plan to manage", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    await h.text(phone, "please cancel Plus for me");
+    const told = {
+      ok: true,
+      status: "sent",
+      note: "Code has texted the buyer that there is no paid plan on their account to change or cancel. Do not repeat it.",
+    };
+    expect(planOutputs(h)).toContainEqual(told);
     await setPlan(h, phone, "plus");
-    await h.text(phone, "cancel my plan");
-    expect(planOutputs(h)).toContainEqual({
-      ok: false,
-      error:
-        "no payment account is on record for the buyer, so the page cannot be made. Tell the buyer.",
-    });
+    await h.text(phone, "please cancel Plus for me");
+    expect(planOutputs(h).filter((output) => output.note === told.note)).toHaveLength(2);
     expect(fake(h).portals).toEqual([]);
-    expect(h.messaging.bodies(phone)).toEqual(["hi"]);
+    expect(h.messaging.bodies(phone)).toEqual([
+      "hi",
+      NO_PLAN_TO_MANAGE_TEXT,
+      NO_PLAN_TO_MANAGE_TEXT,
+    ]);
   });
 });
 

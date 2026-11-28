@@ -15,10 +15,10 @@ import {
   applyPlanChange,
   bindProviderCustomer,
   buyerForChange,
-  claimReconcile,
-  markReconcileDue,
+  claimLookup,
   providerCustomerOf,
   reconcileDue,
+  startLookup,
 } from "./store.js";
 import type {
   BillingBuyer,
@@ -29,14 +29,18 @@ import type {
 } from "./types.js";
 
 /**
- * How long after the provider could not be asked, while an event was handled, the buyer's
- * plan is asked for again: soon, since the buyer may have just paid.
+ * How soon housekeeping asks for a buyer's plan itself, from the moment a delivery about them
+ * arrives or an event starts to ask, unless that ask's answer is applied first: soon, since
+ * the buyer may have just paid.
  */
 export const RECONCILE_FIRST_MINUTES = 5;
 /** How long a failed ask again is put off. A fixed interval: Stripe's outages are short. */
 export const RECONCILE_AGAIN_MINUTES = 15;
-/** The most buyers asked for again in one housekeeping pass, so one pass stays short. */
-export const RECONCILE_BATCH = 20;
+/**
+ * The most buyers asked for again in one housekeeping pass. Each ask may wait on the provider
+ * for its ten seconds, so one pass stays under a minute; the rest wait for the next pass.
+ */
+export const RECONCILE_BATCH = 5;
 
 /** What one pass of asking again did. */
 export interface ReconcilePass {
@@ -96,18 +100,30 @@ export class Billing implements BillingEvents, PlanLinks {
     const conversationId = await scope.run((tx) =>
       ensureCustomerConversation(tx, scope.customerId),
     );
+    // Started before the provider is asked: from here housekeeping is owed an ask unless this
+    // one's answer is applied, so a failure anywhere after this, or an event dropped after
+    // three of them, still leaves the plan to be put right.
+    const lookupSeq = await startLookup(this.deps.db, {
+      customerId: scope.customerId,
+      provider: payments.name,
+      providerCustomerId,
+      due: minutesFrom(this.deps.clock.now(), RECONCILE_FIRST_MINUTES),
+    });
+    if (lookupSeq === undefined) {
+      // The route matched the event to its buyer from the stored binding. Asked again here:
+      // an event raised by other means, or one stored before a binding was replaced, must not
+      // change a buyer whose binding is not the event's.
+      console.warn(
+        `billing: a plan event was refused: its provider customer is not the one bound to the buyer (event ${input.eventId})`,
+      );
+      return { replied: false };
+    }
     // Asked outside any transaction: a slow provider must not hold the buyer's lock.
     const present = await this.askPresent(providerCustomerId);
     if (!present) {
       // The event's own word is never applied in the provider's place: a late "active" for
       // a replaced subscription, or a late "past_due" for one that recovered, would win. The
-      // plan stays as it is and housekeeping asks again.
-      await markReconcileDue(this.deps.db, {
-        customerId: scope.customerId,
-        provider: payments.name,
-        providerCustomerId,
-        at: minutesFrom(this.deps.clock.now(), RECONCILE_FIRST_MINUTES),
-      });
+      // plan stays as it is, and the ask started above is still owed to housekeeping.
       console.warn(
         "billing: the provider's present state could not be read, so the buyer's plan is to be asked for again",
       );
@@ -118,6 +134,7 @@ export class Billing implements BillingEvents, PlanLinks {
       provider: payments.name,
       providerCustomerId,
       present,
+      lookupSeq,
       eventId: input.eventId,
       conversationId,
       settings: this.deps.settings,
@@ -132,12 +149,13 @@ export class Billing implements BillingEvents, PlanLinks {
   }
 
   /**
-   * The housekeeping pass that asks the provider again for the plan of each buyer it could
-   * not be asked for while an event was handled (docs/billing.md, rule 12). At most
-   * RECONCILE_BATCH a pass, the longest due first. Each is claimed before the provider is
-   * asked, outside any transaction, by moving its time out by RECONCILE_AGAIN_MINUTES: an
-   * answer is applied exactly as an event's is and ends the ask; a failure leaves it put off
-   * by that much. Nothing about the plan changes without an answer.
+   * The housekeeping pass that asks the provider for the plan of each buyer an ask is owed
+   * for (docs/billing.md, rule 12): a delivery arrived, or an ask started, and no answer was
+   * applied since. At most RECONCILE_BATCH a pass, the longest due first. Each ask is started
+   * as an event's is, with the time moved out by RECONCILE_AGAIN_MINUTES, before the provider
+   * is asked outside any transaction: an answer is applied exactly as an event's is, and only
+   * while no later ask has started; a failure leaves the ask put off by that much. Nothing
+   * about the plan changes without an answer.
    */
   async reconcile(): Promise<ReconcilePass> {
     const done: ReconcilePass = { asked: 0, applied: 0, postponed: 0 };
@@ -151,12 +169,15 @@ export class Billing implements BillingEvents, PlanLinks {
       limit: RECONCILE_BATCH,
     });
     for (const row of due) {
-      const claim = await claimReconcile(this.deps.db, {
+      const now = this.deps.clock.now();
+      const lookupSeq = await claimLookup(this.deps.db, {
         customerId: row.customerId,
-        dueAt: row.dueAt,
-        until: minutesFrom(this.deps.clock.now(), RECONCILE_AGAIN_MINUTES),
+        provider: payments.name,
+        providerCustomerId: row.providerCustomerId,
+        now,
+        until: minutesFrom(now, RECONCILE_AGAIN_MINUTES),
       });
-      if (!claim) {
+      if (lookupSeq === undefined) {
         continue;
       }
       done.asked += 1;
@@ -178,7 +199,7 @@ export class Billing implements BillingEvents, PlanLinks {
           provider: payments.name,
           providerCustomerId: row.providerCustomerId,
           present,
-          reconcileClaim: claim,
+          lookupSeq,
           conversationId,
           settings: this.deps.settings,
           now: this.deps.clock.now(),
@@ -194,7 +215,7 @@ export class Billing implements BillingEvents, PlanLinks {
           await this.deps.outbox.dispatch(scope, result.text.id);
         }
       } catch {
-        // The claim has put the ask off already, so the next pass after that tries again.
+        // Starting the ask has put it off already, so the next pass after that tries again.
         done.postponed += 1;
         console.warn(
           `billing: a buyer's plan could not be asked for again, so it is asked again later (customer ${row.customerId})`,
@@ -240,14 +261,32 @@ export class Billing implements BillingEvents, PlanLinks {
     });
   }
 
-  /** Which buyer a verified delivery is about, asked by the webhook route before it raises the event. */
+  /**
+   * Which buyer a verified delivery is about, asked by the webhook route before it raises the
+   * event. A buyer found is owed an ask from this moment (docs/billing.md, rule 12), so even a
+   * delivery whose event is later dropped is put right by housekeeping.
+   */
   buyerFor(change: ProviderChange): Promise<BillingBuyer> {
-    return buyerForChange(this.deps.db, change);
+    return buyerForChange(
+      this.deps.db,
+      change,
+      minutesFrom(this.deps.clock.now(), RECONCILE_FIRST_MINUTES),
+    );
   }
 
   /** The name of the payment provider whose ids the webhook's events carry, when payments are on. */
   get providerName(): string | undefined {
     return this.deps.payments?.name;
+  }
+
+  async hasProviderCustomer(customerId: string): Promise<boolean> {
+    const payments = this.deps.payments;
+    if (!payments) {
+      return false;
+    }
+    // Ids from another provider mean nothing to this one: no page can be made from them.
+    const account = await providerCustomerOf(this.deps.db, customerId);
+    return account?.provider === payments.name;
   }
 
   async sealedPortal(customerId: string): Promise<string | undefined> {

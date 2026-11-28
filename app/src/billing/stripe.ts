@@ -5,9 +5,11 @@
  * reference and its guide to checking webhook signatures, read from memory on 2026-11-27 and
  * not compared with the live pages: making a Customer (and that an Idempotency-Key is kept for
  * about a day), making a Checkout Session for an existing customer, making a Billing Portal
- * session, listing a customer's subscriptions and the price on each one's items, the shape of
- * an error answer, the Stripe-Signature header, and the three events read below. No request
- * has been sent to Stripe and no delivery from Stripe has been checked.
+ * session, listing a customer's subscriptions to one price (the `price` filter with
+ * `status=all`, and the next page by `starting_after`), the shape of an error answer, the
+ * Stripe-Signature header, and the eight events read below with the `customer` and
+ * `subscription` fields of their objects (an invoice's subscription read from its top-level
+ * field only). No request has been sent to Stripe and no delivery from Stripe has been checked.
  * Its tests pass their own fetch and sign their own deliveries.
  */
 
@@ -144,42 +146,59 @@ export class StripePayments implements PaymentsAdapter {
   }
 
   /**
-   * Lists the customer's subscriptions (`GET /v1/subscriptions` with `customer` and
-   * `status=all`, which Stripe needs to include the ended ones) and reads the plan from those
-   * that hold the Plus price (`STRIPE_PRICE_PLUS`), by the price id on their items; any other
-   * subscription is left out, whatever its state. One page of 100, the most Stripe gives in one: a buyer has one subscription at a time,
-   * and a customer with more than a page of them is refused rather than half read.
+   * Lists this customer's subscriptions to the Plus price (`GET /v1/subscriptions` with
+   * `customer`, `price` set to `STRIPE_PRICE_PLUS`, and `status=all`, which Stripe needs to
+   * include the ended ones), so a subscription to anything else is never in the answer and no
+   * item needs reading. Plus when any is `active` or `trialing`. When none on a page is and
+   * there are more, the next page is asked for (`starting_after` the last one's id), up to
+   * SUBSCRIPTION_PAGES pages; a customer with more than that is refused rather than answered
+   * Free on half a list, so the ask fails and is made again later.
    */
   async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
     if (!STRIPE_ID.test(input.providerCustomerId)) {
       throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
     }
-    const query = new URLSearchParams({
-      customer: input.providerCustomerId,
-      status: "all",
-      limit: "100",
-    });
-    const answer = await this.request("GET", `/v1/subscriptions?${query.toString()}`);
-    const read = SubscriptionList.safeParse(answer);
-    if (!read.success || read.data.has_more) {
-      throw new PaymentsError("Stripe's list of subscriptions could not be read", {
-        status: 200,
+    const seen: { id: string; status: string; created: number }[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < SUBSCRIPTION_PAGES; page += 1) {
+      const query = new URLSearchParams({
+        customer: input.providerCustomerId,
+        price: this.options.pricePlus,
+        status: "all",
+        limit: String(SUBSCRIPTION_PAGE_SIZE),
+        ...(after ? { starting_after: after } : {}),
       });
+      const answer = await this.request("GET", `/v1/subscriptions?${query.toString()}`);
+      const read = SubscriptionList.safeParse(answer);
+      if (!read.success) {
+        throw new PaymentsError("Stripe's list of subscriptions could not be read", {
+          status: 200,
+        });
+      }
+      seen.push(...read.data.data);
+      // The newest first, so that of two that give Plus, the latest is the one named.
+      const giving = [...seen]
+        .sort((a, b) => b.created - a.created)
+        .find((subscription) => PLUS_STATES.has(subscription.status));
+      if (giving) {
+        return { plan: "plus", providerSubscriptionId: giving.id, status: giving.status };
+      }
+      const last = read.data.data.at(-1);
+      if (!read.data.has_more) {
+        const newest = [...seen].sort((a, b) => b.created - a.created)[0];
+        return {
+          plan: "free",
+          providerSubscriptionId: newest?.id ?? null,
+          status: newest?.status ?? "none",
+        };
+      }
+      if (!last) {
+        // More pages and nothing to start the next one after: an answer that cannot be followed.
+        break;
+      }
+      after = last.id;
     }
-    // Only a subscription to the Plus price is Plus. A customer of ours may hold another
-    // subscription made at the provider for something else, and that one gives nothing here.
-    const plusOnly = read.data.data.filter((subscription) =>
-      (subscription.items?.data ?? []).some((item) => item.price === this.options.pricePlus),
-    );
-    // The newest first, so that of two that give Plus, or of none, the latest is the one kept.
-    const newest = plusOnly.sort((a, b) => b.created - a.created);
-    const giving = newest.find((subscription) => PLUS_STATES.has(subscription.status));
-    const shown = giving ?? newest[0];
-    return {
-      plan: giving ? "plus" : "free",
-      providerSubscriptionId: shown?.id ?? null,
-      status: shown?.status ?? "none",
-    };
+    throw new PaymentsError("Stripe's list of subscriptions could not be read", { status: 200 });
   }
 
   private post(path: string, form: URLSearchParams, idempotencyKey?: string): Promise<unknown> {
@@ -348,21 +367,52 @@ const IdOrObject = z
     return id !== undefined && STRIPE_ID.test(id) ? id : null;
   });
 
-const CheckoutSession = z.object({
-  mode: z.string(),
-  payment_status: z.string(),
-  customer: IdOrObject,
-  subscription: IdOrObject,
-});
+/**
+ * The customer an event's object names: its id, an expanded object with one, or null. Every
+ * object read here carries the field, so one without it is not the object it claims to be.
+ */
+const CustomerField = z
+  .union([z.string(), z.object({ id: z.string() }).loose(), z.null()])
+  .transform((value) => {
+    const id = typeof value === "string" ? value : value?.id;
+    return id !== undefined && STRIPE_ID.test(id) ? id : null;
+  });
+
+/** A Checkout Session, and an Invoice: each names its customer and, when it has one, a subscription. */
+const NamesCustomer = z.object({ customer: CustomerField, subscription: IdOrObject });
 
 const Subscription = z.object({
   id: z.string().regex(STRIPE_ID),
-  status: z.string().regex(/^[a-z_]{1,60}$/),
-  customer: IdOrObject,
+  customer: CustomerField,
 });
+
+/**
+ * The deliveries that are a prompt to ask Stripe for the customer's plan (docs/billing.md,
+ * "The webhook"), and the kind of object each carries. Which one arrived decides nothing: a
+ * checkout not yet paid, a delayed payment that settled or failed, a subscription made,
+ * changed or ended, and an invoice paid or not are all read the same way.
+ */
+const PROMPTS: Record<string, "names_customer" | "subscription"> = {
+  "checkout.session.completed": "names_customer",
+  "checkout.session.async_payment_succeeded": "names_customer",
+  "checkout.session.async_payment_failed": "names_customer",
+  "customer.subscription.created": "subscription",
+  "customer.subscription.updated": "subscription",
+  "customer.subscription.deleted": "subscription",
+  "invoice.paid": "names_customer",
+  "invoice.payment_failed": "names_customer",
+};
 
 /** The subscription states in which the buyer has Plus. Any other state is the free plan. */
 const PLUS_STATES = new Set(["active", "trialing"]);
+
+/** How many subscriptions one page of the list asks for: the most Stripe gives in one. */
+const SUBSCRIPTION_PAGE_SIZE = 100;
+/**
+ * The most pages of a customer's Plus subscriptions read for one answer. A buyer has one at a
+ * time; five hundred is a history no buyer of ours can have, so more is refused.
+ */
+const SUBSCRIPTION_PAGES = 5;
 
 /** A page of a customer's subscriptions, as `GET /v1/subscriptions` answers. */
 const SubscriptionList = z.object({
@@ -373,30 +423,22 @@ const SubscriptionList = z.object({
         status: z.string().regex(/^[a-z_]{1,60}$/),
         /** Unix seconds. */
         created: z.number().int(),
-        /**
-         * What the subscription is for: each item's price, an expanded object in Stripe's
-         * answers (its id read here). A subscription with none read is for nothing we sell.
-         */
-        items: z
-          .object({
-            data: z.array(z.object({ price: IdOrObject }).loose()).max(100),
-          })
-          .loose()
-          .nullish(),
       }),
     )
-    .max(100),
+    .max(SUBSCRIPTION_PAGE_SIZE),
   has_more: z.boolean(),
 });
 
 /**
- * What a verified delivery says of a plan (docs/billing.md, "The webhook"). Which buyer it is
- * about is not settled here: the provider's customer id decides that from the stored binding,
- * and nothing else in the delivery is read as naming a buyer, not the client reference nor the
- * metadata, which we set only for a person reading Stripe's dashboard. The event's id becomes
- * the id of our event, so a repeat delivery is dropped by the router.
- * `provider` is the name of the adapter whose ids these are: "stripe", or the stand-in's,
- * which signs its deliveries as Stripe does.
+ * Which provider customer a verified delivery is a prompt to ask about (docs/billing.md, "The
+ * webhook"). Only the customer's id is read, and the subscription's where the object has one,
+ * for the record: the plan comes from what Stripe says when asked (rule 12), never from the
+ * event, so nothing else in it is read. Which buyer it is about is not settled here either:
+ * the provider's customer id decides that from the stored binding, and nothing else in the
+ * delivery is read as naming a buyer, not the client reference nor the metadata, which we set
+ * only for a person reading Stripe's dashboard. The event's id becomes the id of our event, so
+ * a repeat delivery is dropped by the router. `provider` is the name of the adapter whose ids
+ * these are: "stripe", or the stand-in's, which signs its deliveries as Stripe does.
  */
 export function readStripeEvent(payload: unknown, provider = "stripe"): StripeEvent {
   const envelope = Envelope.safeParse(payload);
@@ -404,52 +446,40 @@ export function readStripeEvent(payload: unknown, provider = "stripe"): StripeEv
     return { kind: "unreadable", reason: "the delivery is not a Stripe event" };
   }
   const { id, type, data } = envelope.data;
+  const shape = PROMPTS[type];
+  if (!shape) {
+    return { kind: "ignored", reason: "an event that is no prompt to ask for a plan" };
+  }
   const base = {
     type: "billing.changed" as const,
     source: "billing" as const,
     externalId: id,
     provider,
   };
-  switch (type) {
-    case "checkout.session.completed": {
-      const session = CheckoutSession.safeParse(data.object);
-      if (!session.success) {
-        return { kind: "unreadable", reason: "a completed checkout could not be read" };
-      }
-      if (session.data.mode !== "subscription" || session.data.payment_status !== "paid") {
-        return { kind: "ignored", reason: "a checkout that is not a paid subscription" };
-      }
-      return {
-        kind: "change",
-        change: {
-          ...base,
-          plan: "plus",
-          providerCustomerId: session.data.customer,
-          providerSubscriptionId: session.data.subscription,
-          status: "active",
-        },
-      };
+  if (shape === "subscription") {
+    const subscription = Subscription.safeParse(data.object);
+    if (!subscription.success) {
+      return { kind: "unreadable", reason: "a subscription could not be read" };
     }
-    case "customer.subscription.updated":
-    case "customer.subscription.deleted": {
-      const subscription = Subscription.safeParse(data.object);
-      if (!subscription.success) {
-        return { kind: "unreadable", reason: "a subscription could not be read" };
-      }
-      const plus =
-        type === "customer.subscription.updated" && PLUS_STATES.has(subscription.data.status);
-      return {
-        kind: "change",
-        change: {
-          ...base,
-          plan: plus ? "plus" : "free",
-          providerCustomerId: subscription.data.customer,
-          providerSubscriptionId: subscription.data.id,
-          status: subscription.data.status,
-        },
-      };
-    }
-    default:
-      return { kind: "ignored", reason: "an event that does not change a plan" };
+    return {
+      kind: "change",
+      change: {
+        ...base,
+        providerCustomerId: subscription.data.customer,
+        providerSubscriptionId: subscription.data.id,
+      },
+    };
   }
+  const object = NamesCustomer.safeParse(data.object);
+  if (!object.success) {
+    return { kind: "unreadable", reason: "a checkout or an invoice could not be read" };
+  }
+  return {
+    kind: "change",
+    change: {
+      ...base,
+      providerCustomerId: object.data.customer,
+      providerSubscriptionId: object.data.subscription,
+    },
+  };
 }

@@ -84,23 +84,24 @@ export const SearchFound = z.object({
 export type SearchFound = z.infer<typeof SearchFound>;
 
 /**
- * The payment provider changed what a buyer pays for (docs/billing.md). Raised by our own
- * code from a delivery whose signature was checked first, so it is not an ExternalEvent. The
- * id is the provider's id for its event, so that a repeat delivery is dropped. It starts no
- * model run: code changes the plan and sends fixed wording.
+ * The payment provider sent word about a buyer's customer of theirs (docs/billing.md). Raised
+ * by our own code from a delivery whose signature was checked first, so it is not an
+ * ExternalEvent. The id is the provider's id for its event, so that a repeat delivery is
+ * dropped. It is only a prompt: code asks the provider for the buyer's plan now, applies that,
+ * and sends fixed wording, with no model run. What the delivery itself said of a plan or a
+ * state is not carried: nothing could rightly read it (rule 12 there). An event stored before
+ * that has those fields still parses, and they are dropped.
  */
 export const BillingChanged = z.object({
   type: z.literal("billing.changed"),
   source: z.literal("billing"),
   externalId: z.string().min(1).max(200),
   customerId: z.uuid(),
-  plan: z.enum(["free", "plus"]),
   /** Which payment provider, such as "stripe". */
   provider: z.string().min(1).max(40),
   providerCustomerId: z.string().min(1).max(200).nullable(),
+  /** For the record only: the plan's subscription is the one the provider names when asked. */
   providerSubscriptionId: z.string().min(1).max(200).nullable(),
-  /** The provider's word for the subscription's state. */
-  status: z.string().min(1).max(60),
 });
 export type BillingChanged = z.infer<typeof BillingChanged>;
 

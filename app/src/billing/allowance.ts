@@ -23,6 +23,7 @@ import type { PlanLinks } from "./types.js";
 import {
   allowanceNoticeFree,
   MANAGE_PLAN_TEXT,
+  NO_PLAN_TO_MANAGE_TEXT,
   PAST_GRACE_FREE,
   PAST_GRACE_LINES,
   PAST_GRACE_NO_LINK,
@@ -154,8 +155,8 @@ export function allowanceGate(deps: AllowanceDeps): MessageGate {
 export const UPGRADE_WORDS = ["plus", "upgrade"] as const;
 
 /**
- * The whole messages that text a Plus buyer the provider's own page for cancelling or
- * changing the card, at every point in the month. A bare "cancel" is not one: it is an
+ * The whole messages that text a buyer the provider's own page for cancelling or changing
+ * the card, at every point in the month. A bare "cancel" is not one: it is an
  * opt-out word (docs/alerts.md, rule 11) and turns unasked texts off.
  */
 export const MANAGE_PLAN_WORDS = [
@@ -172,15 +173,17 @@ export const MANAGE_PLAN_WORDS = [
  * Registers the plan's commands. "plus" and "upgrade": past the grace, either as a whole
  * message does what upgrade_to_plus does. A Plus buyer, or a buyer for whom no link can be
  * made, gets the past-the-grace line instead. "manage plan" and the rest of
- * MANAGE_PLAN_WORDS: at any point in the month, they do what manage_plan does for a Plus
- * buyer with a provider customer on record; for anyone else they are any other text.
+ * MANAGE_PLAN_WORDS: at any point in the month, and whatever the stored plan, they text the
+ * provider's own page to a buyer with a provider customer on record, and fixed words that
+ * there is no paid plan to manage to one with none. While payments are off, or before the
+ * thread has a text of ours that a link may follow, they are any other text.
  */
 export function registerPlanCommands(
   commands: WholeMessageCommands,
   deps: Pick<AllowanceDeps, "outbox" | "plans" | "config">,
 ): void {
   const manage: WholeMessageCommand = async (input) => {
-    if (input.plan !== "plus" || !deps.plans.connected) {
+    if (!deps.plans.connected) {
       return "not_for_this_buyer";
     }
     const key = idempotencyKey("manage-command", input.eventId);
@@ -192,20 +195,26 @@ export function registerPlanCommands(
       await deps.outbox.dispatch(input.scope, earlier.action.id);
       return "done";
     }
+    const sendFixed = async (body: string, sealed?: Record<string, string>) => {
+      const action = await input.scope.run((tx) => recordFixed(deps, tx, input, key, body, sealed));
+      await deps.outbox.dispatch(input.scope, action.id);
+      return "done" as const;
+    };
+    // Whatever the stored plan says: were it wrongly free while the provider still charges,
+    // the buyer must still reach the page that cancels (docs/billing.md, rule 11).
+    if (!(await deps.plans.hasProviderCustomer(input.scope.customerId))) {
+      // No payment was ever taken for a buyer with no provider customer on record.
+      return sendFixed(NO_PLAN_TO_MANAGE_TEXT);
+    }
     if (!earlier.linkable) {
       return "not_for_this_buyer";
     }
     // If the provider fails, this throws and the event is tried again, as for "plus".
     const sealed = await deps.plans.sealedPortal(input.scope.customerId);
     if (!sealed) {
-      // No provider customer on record: there is no page to send.
-      return "not_for_this_buyer";
+      return sendFixed(NO_PLAN_TO_MANAGE_TEXT);
     }
-    const action = await input.scope.run((tx) =>
-      recordFixed(deps, tx, input, key, MANAGE_PLAN_TEXT, { [PLAN_LINK]: sealed }),
-    );
-    await deps.outbox.dispatch(input.scope, action.id);
-    return "done";
+    return sendFixed(MANAGE_PLAN_TEXT, { [PLAN_LINK]: sealed });
   };
   for (const words of MANAGE_PLAN_WORDS) {
     commands.register(words, manage, { anyTime: true });

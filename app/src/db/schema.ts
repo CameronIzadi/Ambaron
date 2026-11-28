@@ -672,6 +672,12 @@ export const billingAccounts = pgTable(
      * delivery's own word is never applied in its place (docs/billing.md).
      */
     reconcileDueAt: ts("reconcile_due_at"),
+    /**
+     * Moved on by one each time anything starts to ask the provider for this buyer's plan.
+     * An answer is applied only while the number is still the one its ask started with, so
+     * the latest ask wins whatever order the answers come back in (docs/billing.md, rule 12).
+     */
+    lookupSeq: integer("lookup_seq").notNull().default(0),
   },
   // One buyer for each of the provider's customers and subscriptions. The billing code holds
   // this under a lock; these are the database's backstop for it.

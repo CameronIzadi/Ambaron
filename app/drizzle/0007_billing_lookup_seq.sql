@@ -1,0 +1,1 @@
+ALTER TABLE "billing_accounts" ADD COLUMN "lookup_seq" integer DEFAULT 0 NOT NULL;

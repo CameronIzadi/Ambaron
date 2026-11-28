@@ -3,11 +3,15 @@
 // through the same route and checks as Stripe's would.
 
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakePayments } from "../src/billing/payments.js";
-import { RECONCILE_AGAIN_MINUTES, RECONCILE_FIRST_MINUTES } from "../src/billing/service.js";
-import { planTextKey } from "../src/billing/store.js";
+import {
+  RECONCILE_AGAIN_MINUTES,
+  RECONCILE_BATCH,
+  RECONCILE_FIRST_MINUTES,
+} from "../src/billing/service.js";
+import { applyPlanChange, planTextKey, startLookup } from "../src/billing/store.js";
 import { CUSTOMER_METADATA_KEY } from "../src/billing/stripe.js";
 import {
   backToFreeText,
@@ -17,8 +21,10 @@ import {
 } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
 import { actions, billingAccounts, customers, events } from "../src/db/schema.js";
-import { systemRun } from "../src/db/scope.js";
+import { customerScope, systemRun } from "../src/db/scope.js";
+import { STALE_CLAIM_MINUTES } from "../src/events/router.js";
 import { secretPlaceholder } from "../src/secrets/vault.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 
@@ -217,6 +223,47 @@ describe("a verified delivery that changes a plan", () => {
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
     expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
     expect((await account(h, customerId)).plan).toBe("plus");
+  });
+
+  it("asks for a checkout not yet paid and for a delayed payment that settles later, so a buyer who paid is not left on free", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId } = await buyer(h);
+    const ids = await boundIds(h, customerId);
+    const present = fake(h).present;
+    // A delayed payment method: the checkout completes unpaid, and the provider says so.
+    present.set(ids.cus, { plan: "free", providerSubscriptionId: ids.sub, status: "incomplete" });
+    const unpaid = paidCheckout(customerId, ids);
+    unpaid.data.object.payment_status = "unpaid";
+    expect(await (await deliver(h, unpaid)).json()).toEqual({ status: "received" });
+    expect(fake(h).presentAsked).toEqual([ids.cus]);
+    expect((await account(h, customerId)).plan).toBe("free");
+    // It settles.
+    present.set(ids.cus, plus(ids.sub));
+    const settled = {
+      id: eventId(),
+      type: "checkout.session.async_payment_succeeded",
+      data: { object: { ...unpaid.data.object, payment_status: "paid" } },
+    };
+    expect(await (await deliver(h, settled)).json()).toEqual({ status: "received" });
+    expect((await account(h, customerId)).plan).toBe("plus");
+    // An invoice paid, and one that failed, are prompts as well; the provider's answer decides.
+    present.set(ids.cus, free(ids.sub, "past_due"));
+    const invoice = (type: string) => ({
+      id: eventId(),
+      type,
+      data: { object: { id: "in_test1", customer: ids.cus, subscription: ids.sub } },
+    });
+    await deliver(h, invoice("invoice.payment_failed"));
+    expect((await account(h, customerId)).plan).toBe("free");
+    present.set(ids.cus, plus(ids.sub));
+    await deliver(h, invoice("invoice.paid"));
+    expect((await account(h, customerId)).plan).toBe("plus");
+    expect(h.messaging.bodies(phone)).toEqual([
+      "hi",
+      NOW_PLUS_TEXT,
+      BACK_TO_FREE_TEXT,
+      NOW_PLUS_TEXT,
+    ]);
   });
 
   it("moves a Plus buyer back to free when the subscription ends or stops being paid, and texts each change once", async () => {
@@ -496,6 +543,50 @@ describe("when the provider cannot be asked", () => {
     expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
   });
 
+  it("runs last in housekeeping, at most five buyers a pass, and a pass that fails is run again by the next", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const owed: string[] = [];
+    for (let at = 0; at < RECONCILE_BATCH + 1; at += 1) {
+      const { customerId } = await buyer(h);
+      const ids = await boundIds(h, customerId);
+      fake(h).present.set(ids.cus, plus(ids.sub));
+      fake(h).failing = true;
+      await deliver(h, paidCheckout(customerId, ids));
+      fake(h).failing = false;
+      owed.push(customerId);
+    }
+    h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
+
+    // The first pass fails outright: the rest of housekeeping is done, and nothing changed.
+    const reconcile = vi.spyOn(h.ambaron.billing, "reconcile");
+    reconcile.mockRejectedValueOnce(new Error("the pass failed"));
+    const requeue = vi.spyOn(h.ambaron.router, "requeueStale");
+    const sweep = vi.spyOn(h.ambaron.outbox, "sweepApproved");
+    const listings = vi.spyOn(h.ambaron.listingSweep, "run");
+    const failed = vi.spyOn(console, "error");
+    expect((await h.ambaron.housekeeping()).plans).toEqual({ asked: 0, applied: 0, postponed: 0 });
+    expect(failed).toHaveBeenCalledWith(
+      "billing: the pass that asks the payment provider again failed, and the next housekeeping runs it again (Error)",
+    );
+    failed.mockRestore();
+    // After the sweeps, the requeue and the rest: last.
+    const last = reconcile.mock.invocationCallOrder[0] ?? 0;
+    for (const before of [requeue, sweep, listings]) {
+      expect(before.mock.invocationCallOrder[0]).toBeLessThan(last);
+    }
+
+    // The next housekeeping runs it again: five buyers, then the one left.
+    expect((await h.ambaron.housekeeping()).plans).toEqual({
+      asked: RECONCILE_BATCH,
+      applied: RECONCILE_BATCH,
+      postponed: 0,
+    });
+    expect((await h.ambaron.housekeeping()).plans).toEqual({ asked: 1, applied: 1, postponed: 0 });
+    for (const customerId of owed) {
+      expect((await account(h, customerId)).plan).toBe("plus");
+    }
+  });
+
   it("does not drop a paying buyer to free on a late 'past_due' for a subscription that recovered", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId } = await buyer(h);
@@ -518,6 +609,242 @@ describe("when the provider cannot be asked", () => {
       plan: "plus",
       ids: { status: "active", reconcileDueAt: null },
     });
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+  });
+});
+
+describe("one rule for every ask: the latest ask wins, and an ask that did not finish is owed", () => {
+  /**
+   * The next ask of the stand-in reads what it says at that moment and then waits, until the
+   * test lets it answer. Later asks answer at once.
+   */
+  function holdNextAsk(h: Harness): { inside: Promise<void>; release: () => void } {
+    const payments = fake(h);
+    const real = payments.presentState.bind(payments);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered: () => void = () => {};
+    const inside = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    vi.spyOn(payments, "presentState").mockImplementationOnce(async (input) => {
+      const answer = await real(input);
+      entered();
+      await gate;
+      return answer;
+    });
+    return { inside, release };
+  }
+
+  async function eventIdOf(h: Harness, externalId: string): Promise<string> {
+    const [row] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ id: events.id })
+        .from(events)
+        .where(eq(sql`${events.payload}->>'externalId'`, externalId)),
+    );
+    if (!row) {
+      throw new Error("the delivery should have stored an event");
+    }
+    return row.id;
+  }
+
+  async function eventStatus(h: Harness, id: string): Promise<string | undefined> {
+    const [row] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select({ status: events.status }).from(events).where(eq(events.id, id)),
+    );
+    return row?.status;
+  }
+
+  /** Tries the buyer's waiting event again until the runner gives up on it. */
+  async function failUntilDropped(h: Harness, customerId: string, id: string): Promise<void> {
+    for (let tries = 0; tries < 5 && (await eventStatus(h, id)) !== "dropped"; tries += 1) {
+      h.clock.advanceMinutes(1);
+      await h.ambaron.runner.processWaiting(customerId).catch(() => undefined);
+    }
+    expect(await eventStatus(h, id)).toBe("dropped");
+  }
+
+  it("drops the older answer of a worker that stalled past its hold, and ends on what the provider says last", async () => {
+    const h = harness(database, { script: replyOnce("hi"), queueMode: "manual" });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    await h.ambaron.inlineQueue?.drain();
+    const { customerId } = await h.scopeFor(phone);
+    const ids = await boundIds(h, customerId);
+    const present = fake(h).present;
+    present.set(ids.cus, plus(ids.sub));
+    await deliver(h, paidCheckout(customerId, ids));
+    await h.ambaron.inlineQueue?.drain();
+    expect((await account(h, customerId)).plan).toBe("plus");
+
+    // The cancellation's first worker reads "plus" just before the provider changes, and stalls.
+    const cancel = subscriptionEvent(customerId, "customer.subscription.deleted", "canceled", ids);
+    await deliver(h, cancel);
+    const id = await eventIdOf(h, cancel.id);
+    const held = holdNextAsk(h);
+    const first = h.ambaron.runner.processEvent(id);
+    await held.inside;
+    // Past its hold, a second worker takes the event over and reads the cancellation.
+    h.clock.advanceMinutes(STALE_CLAIM_MINUTES + 1);
+    present.set(ids.cus, free(ids.sub, "canceled"));
+    await h.ambaron.runner.processEvent(id);
+    expect((await account(h, customerId)).plan).toBe("free");
+    // The first resumes with its older "plus": dropped, and the event stays the second's.
+    held.release();
+    await first;
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "free",
+      ids: { status: "canceled", reconcileDueAt: null },
+    });
+    expect(await eventStatus(h, id)).toBe("done");
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
+  });
+
+  it("drops a webhook's older answer when housekeeping asked later, and leaves nothing it should not", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId } = await buyer(h);
+    const ids = await boundIds(h, customerId);
+    const present = fake(h).present;
+    present.set(ids.cus, plus(ids.sub));
+    await deliver(h, paidCheckout(customerId, ids));
+
+    // The webhook's ask reads "plus" and pauses; meanwhile the pass reads the cancellation.
+    const held = holdNextAsk(h);
+    const delivered = deliver(
+      h,
+      subscriptionEvent(customerId, "customer.subscription.updated", "active", ids),
+    );
+    await held.inside;
+    h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
+    present.set(ids.cus, free(ids.sub, "canceled"));
+    expect(await h.ambaron.billing.reconcile()).toEqual({ asked: 1, applied: 1, postponed: 0 });
+    held.release();
+    expect(await (await delivered).json()).toEqual({ status: "received" });
+
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "free",
+      ids: { status: "canceled", reconcileDueAt: null },
+    });
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT, BACK_TO_FREE_TEXT]);
+    h.clock.advanceMinutes(RECONCILE_AGAIN_MINUTES);
+    expect(await h.ambaron.billing.reconcile()).toEqual({ asked: 0, applied: 0, postponed: 0 });
+  });
+
+  it("leaves the later ask's answer when the pass and an event ask together", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId } = await buyer(h);
+    const ids = await boundIds(h, customerId);
+    const present = fake(h).present;
+    present.set(ids.cus, { plan: "free", providerSubscriptionId: null, status: "none" });
+    fake(h).failing = true;
+    await deliver(h, paidCheckout(customerId, ids));
+    fake(h).failing = false;
+    h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
+
+    // The pass asks first and reads "free"; the payment lands, and its event asks after.
+    const held = holdNextAsk(h);
+    const pass = h.ambaron.billing.reconcile();
+    await held.inside;
+    present.set(ids.cus, plus(ids.sub));
+    await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
+    expect((await account(h, customerId)).plan).toBe("plus");
+    held.release();
+    expect(await pass).toEqual({ asked: 1, applied: 0, postponed: 0 });
+
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "plus",
+      ids: { status: "active", reconcileDueAt: null },
+    });
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+  });
+
+  it("applies nothing and clears nothing for an answer whose ask has been passed by a later one", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId } = await buyer(h);
+    const ids = await boundIds(h, customerId);
+    const target = { customerId, provider: fake(h).name, providerCustomerId: ids.cus };
+    const due = new Date(h.clock.now().getTime() + RECONCILE_FIRST_MINUTES * 60_000);
+    const older = await startLookup(h.ambaron.db, { ...target, due });
+    const later = await startLookup(h.ambaron.db, { ...target, due });
+    expect(older).toBeDefined();
+    expect(later).toBe((older ?? 0) + 1);
+    const conversationId = await customerScope(h.ambaron.db, customerId).run((tx) =>
+      ensureCustomerConversation(tx, customerId),
+    );
+    const answer = (lookupSeq: number) =>
+      applyPlanChange(h.ambaron.db, h.ambaron.outbox, {
+        ...target,
+        present: plus(ids.sub),
+        lookupSeq,
+        conversationId,
+        settings: DEFAULTS,
+        now: h.clock.now(),
+      });
+
+    expect(await answer(older ?? 0)).toEqual({ applied: false, text: undefined });
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "free",
+      ids: { providerSubscriptionId: null, status: "none", reconcileDueAt: due },
+    });
+    expect((await answer(later ?? 0)).applied).toBe(true);
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "plus",
+      ids: { providerSubscriptionId: ids.sub, reconcileDueAt: null },
+    });
+    // An ask for a provider customer the buyer is not bound to is never started.
+    expect(
+      await startLookup(h.ambaron.db, { ...target, providerCustomerId: "cus_someoneElse1", due }),
+    ).toBeUndefined();
+  });
+
+  it("puts right a delivery whose event failed every time after the provider was answered", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId } = await buyer(h);
+    const ids = await boundIds(h, customerId);
+    fake(h).present.set(ids.cus, plus(ids.sub));
+    // The plan-and-notice transaction fails on every try.
+    const record = vi
+      .spyOn(h.ambaron.outbox, "record")
+      .mockRejectedValue(new Error("the plan's write failed"));
+    const event = paidCheckout(customerId, ids);
+    expect(await (await deliver(h, event)).json()).toEqual({ status: "received" });
+    await failUntilDropped(h, customerId, await eventIdOf(h, event.id));
+    record.mockRestore();
+    expect(fake(h).presentAsked.length).toBeGreaterThanOrEqual(3);
+    expect((await account(h, customerId)).plan).toBe("free");
+
+    h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
+    expect(await h.ambaron.billing.reconcile()).toEqual({ asked: 1, applied: 1, postponed: 0 });
+    expect(await account(h, customerId)).toMatchObject({
+      plan: "plus",
+      ids: { status: "active", reconcileDueAt: null },
+    });
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+  });
+
+  it("puts right a delivery whose event failed before it could ask, from the mark the webhook left", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId } = await buyer(h);
+    const ids = await boundIds(h, customerId);
+    fake(h).present.set(ids.cus, plus(ids.sub));
+    const apply = vi
+      .spyOn(h.ambaron.billing, "apply")
+      .mockRejectedValue(new Error("the conversation could not be prepared"));
+    const event = paidCheckout(customerId, ids);
+    expect(await (await deliver(h, event)).json()).toEqual({ status: "received" });
+    // Owed from the moment the delivery was matched to its buyer.
+    const owed = new Date(h.clock.now().getTime() + RECONCILE_FIRST_MINUTES * 60_000);
+    expect((await account(h, customerId)).ids?.reconcileDueAt).toEqual(owed);
+    await failUntilDropped(h, customerId, await eventIdOf(h, event.id));
+    apply.mockRestore();
+    expect(fake(h).presentAsked).toEqual([]);
+
+    h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
+    expect(await h.ambaron.billing.reconcile()).toEqual({ asked: 1, applied: 1, postponed: 0 });
+    expect((await account(h, customerId)).plan).toBe("plus");
     expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
   });
 });
@@ -678,22 +1005,23 @@ describe("which buyer a delivery is about", () => {
       source: "billing" as const,
       externalId: eventId(),
       customerId: b.customerId,
-      plan: "plus" as const,
       provider: "stand-in",
       providerCustomerId: ids.cus,
       providerSubscriptionId: ids.sub,
-      status: "active",
     });
     expect(await account(h, b.customerId)).toMatchObject({ plan: "free", ids: undefined });
     expect((await account(h, a.customerId)).plan).toBe("free");
     expect(h.messaging.bodies(b.phone)).toEqual(["hi"]);
     const line = warned.mock.calls
       .map((call) => String(call[0]))
-      .find((said) => said.startsWith("billing: a plan answer was refused"));
+      .find((said) => said.startsWith("billing: a plan event was refused"));
     expect(line).toMatch(
-      /^billing: a plan answer was refused: its provider customer is not the one bound to the buyer \(event [0-9a-f-]{36}\)$/,
+      /^billing: a plan event was refused: its provider customer is not the one bound to the buyer \(event [0-9a-f-]{36}\)$/,
     );
     warned.mockRestore();
+    // Refused before the provider is asked, and nothing is owed for either buyer.
+    expect(fake(h).presentAsked).toEqual([]);
+    expect((await account(h, a.customerId)).ids).toMatchObject({ reconcileDueAt: null });
   });
 
   it("records the name of the adapter in use with the binding, so a buyer who paid through the stand-in is sent the plan page", async () => {
@@ -771,7 +1099,11 @@ describe("a delivery that fails a check", () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { customerId } = await buyer(h);
     const ingest = vi.spyOn(h.ambaron.router, "ingest");
-    const other = await deliver(h, { id: "evt_x1", type: "invoice.paid", data: { object: {} } });
+    const other = await deliver(h, {
+      id: "evt_x1",
+      type: "charge.refunded",
+      data: { object: {} },
+    });
     expect(other.status).toBe(200);
     expect(await other.json()).toEqual({ status: "ignored" });
     const odd = await deliver(h, {

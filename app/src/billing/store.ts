@@ -28,18 +28,93 @@ export function planTextKey(customerId: string, from: Plan, since: Date | null):
 
 /** What applying the provider's answer did. */
 export interface PlanApplied {
-  /** False when nothing was written: the binding was not the one asked about, or it was overtaken. */
+  /**
+   * False when nothing was written: the binding was not the one asked about, or a later ask
+   * has started since this one did.
+   */
   applied: boolean;
   /** The text that tells the buyer, when the plan changed. */
   text: ActionRow | undefined;
 }
 
+/** The binding an ask is about: the buyer, and the provider customer they are bound to. */
+export interface LookupTarget {
+  customerId: string;
+  provider: string;
+  providerCustomerId: string;
+}
+
+/** Only the row of this buyer, and only while it is still bound to this provider customer. */
+function boundRow(target: LookupTarget) {
+  return and(
+    eq(billingAccounts.customerId, target.customerId),
+    eq(billingAccounts.provider, target.provider),
+    eq(billingAccounts.providerCustomerId, target.providerCustomerId),
+  );
+}
+
+/** `reconcile_due_at` set to `at`, or kept when it is already set earlier. */
+function dueBy(at: Date) {
+  const time = sql`${at.toISOString()}::timestamptz`;
+  return sql`least(coalesce(${billingAccounts.reconcileDueAt}, ${time}), ${time})`;
+}
+
+/**
+ * Starts one ask of the provider for a buyer's plan (docs/billing.md, rule 12), as the owner
+ * role under the buyer's lock, before the provider is asked: moves `lookup_seq` on by one and
+ * makes sure an ask again is owed by `due` at the latest. Returns the new number, which the
+ * answer must still find to be applied, or undefined when the buyer is not bound to this
+ * provider customer. From here, unless this ask's answer is applied, housekeeping asks again.
+ */
+export async function startLookup(
+  db: Db,
+  input: LookupTarget & { due: Date },
+): Promise<number | undefined> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const [row] = await tx
+      .update(billingAccounts)
+      .set({
+        lookupSeq: sql`${billingAccounts.lookupSeq} + 1`,
+        reconcileDueAt: dueBy(input.due),
+      })
+      .where(boundRow(input))
+      .returning({ lookupSeq: billingAccounts.lookupSeq });
+    return row?.lookupSeq;
+  });
+}
+
+/**
+ * Starts the ask of the housekeeping pass for a buyer whose ask again is due: as
+ * `startLookup`, but only while it is still due at `now`, and with the time moved out to
+ * `until` rather than kept, so two passes cannot both ask and a failed ask is already put
+ * off. Returns the new number, or undefined when it is no longer due (an ask meanwhile
+ * answered) or the binding has changed.
+ */
+export async function claimLookup(
+  db: Db,
+  input: LookupTarget & { now: Date; until: Date },
+): Promise<number | undefined> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const [row] = await tx
+      .update(billingAccounts)
+      .set({ lookupSeq: sql`${billingAccounts.lookupSeq} + 1`, reconcileDueAt: input.until })
+      .where(and(boundRow(input), lte(billingAccounts.reconcileDueAt, input.now)))
+      .returning({ lookupSeq: billingAccounts.lookupSeq });
+    return row?.lookupSeq;
+  });
+}
+
 /**
  * Applies what the provider says of a buyer now (docs/billing.md, rule 12), as the owner role,
  * in one transaction: the provider ids, the plan, the end of any pending ask again, and the
- * text that tells the buyer, all or none. A text is written only when the plan really
- * changed, so two answers that both say "plus" send one, and an event and a later pass that
- * apply the same change send one between them (`planTextKey`).
+ * text that tells the buyer, all or none. Only the answer of the latest ask started is
+ * applied: when `lookup_seq` has moved on since this ask started, the answer is dropped and
+ * nothing is cleared, since the later ask applies its own or leaves its own obligation. A
+ * text is written only when the plan really changed, so two answers that both say "plus"
+ * send one, and an event and a later pass that apply the same change send one between them
+ * (`planTextKey`).
  */
 export async function applyPlanChange(
   db: Db,
@@ -52,10 +127,10 @@ export async function applyPlanChange(
     /** What the provider said of that customer just now, asked outside this transaction. */
     present: PresentState;
     /**
-     * Set by the pass that asks again: the time it claimed the ask at. The answer is applied
-     * only while that claim stands, so an event that answered, or failed, meanwhile wins.
+     * The number `startLookup` or `claimLookup` gave this ask before the provider was asked.
+     * The answer is applied only while the stored number is still this one.
      */
-    reconcileClaim?: Date | undefined;
+    lookupSeq: number;
     /** Said in the log when the answer is refused: our event's id, or nothing for the pass. */
     eventId?: string | undefined;
     /** The buyer's thread, found in their own scope. */
@@ -98,12 +173,13 @@ export async function applyPlanChange(
     ) {
       return refused("its provider customer is not the one bound to the buyer");
     }
-    if (
-      input.reconcileClaim &&
-      account.reconcileDueAt?.getTime() !== input.reconcileClaim.getTime()
-    ) {
-      // An event asked the provider since this pass claimed the ask: its answer stands, or
-      // it set a new time to ask again.
+    if (account.lookupSeq !== input.lookupSeq) {
+      // A later ask has started since this one did, so this answer may be older than the
+      // provider's state now. The later ask applies its own answer or, if it fails, leaves
+      // the ask again it set; clearing that here would leave nothing to ask again.
+      console.info(
+        `billing: a plan answer was dropped because a later ask has started${input.eventId ? ` (event ${input.eventId})` : ` (customer ${customerId})`}`,
+      );
       return { applied: false, text: undefined };
     }
     const ids = {
@@ -157,38 +233,10 @@ export async function applyPlanChange(
   });
 }
 
-/**
- * Marks a buyer's plan to be asked for again at `at` (docs/billing.md, rule 12), when the
- * provider could not be asked while an event was handled. Only for the binding the event was
- * about. An earlier time already set is kept, so a second failure never puts the ask off.
- */
-export async function markReconcileDue(
-  db: Db,
-  input: { customerId: string; provider: string; providerCustomerId: string; at: Date },
-): Promise<void> {
-  const at = sql`${input.at.toISOString()}::timestamptz`;
-  await systemRun(db, (tx) =>
-    tx
-      .update(billingAccounts)
-      .set({
-        reconcileDueAt: sql`least(coalesce(${billingAccounts.reconcileDueAt}, ${at}), ${at})`,
-      })
-      .where(
-        and(
-          eq(billingAccounts.customerId, input.customerId),
-          eq(billingAccounts.provider, input.provider),
-          eq(billingAccounts.providerCustomerId, input.providerCustomerId),
-        ),
-      ),
-  );
-}
-
 /** A buyer whose plan is due to be asked for again. */
 export interface ReconcileDue {
   customerId: string;
   providerCustomerId: string;
-  /** The time it was due at, which the claim compares against. */
-  dueAt: Date;
 }
 
 /** Up to `limit` buyers of this provider whose plan is due to be asked for again, the longest due first. */
@@ -201,7 +249,6 @@ export async function reconcileDue(
       .select({
         customerId: billingAccounts.customerId,
         providerCustomerId: billingAccounts.providerCustomerId,
-        dueAt: billingAccounts.reconcileDueAt,
       })
       .from(billingAccounts)
       .where(
@@ -215,40 +262,10 @@ export async function reconcileDue(
       .limit(input.limit),
   );
   return rows.flatMap((row) =>
-    row.providerCustomerId && row.dueAt
-      ? [
-          {
-            customerId: row.customerId,
-            providerCustomerId: row.providerCustomerId,
-            dueAt: row.dueAt,
-          },
-        ]
+    row.providerCustomerId
+      ? [{ customerId: row.customerId, providerCustomerId: row.providerCustomerId }]
       : [],
   );
-}
-
-/**
- * Claims one ask again before the provider is asked, by moving its time out to `until`, so two
- * passes cannot both ask, and a failed ask is already put off. Returns the claim, or undefined
- * when the time is no longer the one read (an event answered or failed meanwhile).
- */
-export async function claimReconcile(
-  db: Db,
-  input: { customerId: string; dueAt: Date; until: Date },
-): Promise<Date | undefined> {
-  const [row] = await systemRun(db, (tx) =>
-    tx
-      .update(billingAccounts)
-      .set({ reconcileDueAt: input.until })
-      .where(
-        and(
-          eq(billingAccounts.customerId, input.customerId),
-          eq(billingAccounts.reconcileDueAt, input.dueAt),
-        ),
-      )
-      .returning({ dueAt: billingAccounts.reconcileDueAt }),
-  );
-  return row?.dueAt ?? undefined;
 }
 
 /** The name of the lock on one provider customer, so that binding it takes turns. */
@@ -294,8 +311,18 @@ async function subscriptionHeldByAnother(
  * is raised, so that the event the router stores names that buyer. The stored binding of its
  * provider customer decides it, and nothing else: a delivery for a provider customer bound to
  * nobody is about nobody, whatever its client reference or metadata say.
+ *
+ * In the same step, under the buyer's lock, the buyer is owed an ask of the provider by
+ * `owedBy` at the latest, and `lookup_seq` moves on (docs/billing.md, rule 12). So a delivery
+ * that is acknowledged and then never handled (its event dropped after three failures) still
+ * leaves housekeeping an ask to make; and an ask that started before this delivery arrived,
+ * whose answer may be older than what the delivery is about, is not applied.
  */
-export async function buyerForChange(db: Db, change: ProviderChange): Promise<BillingBuyer> {
+export async function buyerForChange(
+  db: Db,
+  change: ProviderChange,
+  owedBy: Date,
+): Promise<BillingBuyer> {
   const providerCustomerId = change.providerCustomerId;
   if (!providerCustomerId) {
     return { kind: "unknown", reason: "an event that names no provider customer" };
@@ -306,6 +333,22 @@ export async function buyerForChange(db: Db, change: ProviderChange): Promise<Bi
       return { kind: "refused", reason: "its provider customer is on record for two buyers" };
     }
     if (!holder) {
+      return {
+        kind: "unknown",
+        reason: "an event for a provider customer that no buyer of ours is bound to",
+      };
+    }
+    await lockCustomer(tx, holder.customerId);
+    // Asked again under the lock, in the update itself: a binding replaced since the read
+    // above is not this delivery's buyer.
+    const [owed] = await tx
+      .update(billingAccounts)
+      .set({ lookupSeq: sql`${billingAccounts.lookupSeq} + 1`, reconcileDueAt: dueBy(owedBy) })
+      .where(
+        boundRow({ customerId: holder.customerId, provider: change.provider, providerCustomerId }),
+      )
+      .returning({ customerId: billingAccounts.customerId });
+    if (!owed) {
       return {
         kind: "unknown",
         reason: "an event for a provider customer that no buyer of ours is bound to",

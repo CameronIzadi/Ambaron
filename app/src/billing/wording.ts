@@ -80,6 +80,13 @@ export const PAST_GRACE_PLUS = `${PAST_GRACE_NO_LINK} To change or cancel Plus, 
  */
 export const MANAGE_PLAN_TEXT = `You can change your card or cancel Plus here: ${LINK}`;
 
+/**
+ * What manage_plan and the words of rule 11 send a buyer with no customer of the payment
+ * provider on record: no payment of theirs has ever been taken, so there is no page to send.
+ */
+export const NO_PLAN_TO_MANAGE_TEXT =
+  "There's no paid plan on your account, so there's nothing to change or cancel.";
+
 /** Every past-the-grace line, so that "at most once in 24 hours" counts all of them as one. */
 export const PAST_GRACE_LINES = [PAST_GRACE_FREE, PAST_GRACE_PLUS, PAST_GRACE_NO_LINK] as const;
 

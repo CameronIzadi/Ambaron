@@ -19,6 +19,7 @@ import type { PlanLinks } from "../src/billing/types.js";
 import {
   allowanceNoticeFree,
   MANAGE_PLAN_TEXT,
+  NO_PLAN_TO_MANAGE_TEXT,
   PAST_GRACE_FREE,
   PAST_GRACE_NO_LINK,
   PAST_GRACE_PLUS,
@@ -455,6 +456,7 @@ describe("the allowance, its grace and past it", () => {
       sealedCheckout: async () => {
         throw new Error("payments are off");
       },
+      hasProviderCustomer: async () => false,
       sealedPortal: async () => {
         throw new Error("payments are off");
       },
@@ -508,11 +510,9 @@ describe("the way to the page that cancels Plus", () => {
       source: "billing",
       externalId: `evt_${tail}`,
       customerId,
-      plan: "plus",
       provider: "stand-in",
       providerCustomerId,
       providerSubscriptionId: `sub_${tail}`,
-      status: "active",
     });
   }
 
@@ -556,20 +556,38 @@ describe("the way to the page that cancels Plus", () => {
     expect(fake(h).portals).toHaveLength(7);
   });
 
-  it("is any other text for a free buyer, and for a Plus buyer with no provider customer on record", async () => {
+  it("is texted to a buyer stored as free who has a provider customer on record, as when the stored plan is wrong while the provider still charges", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const phone = newPhone();
+    await texts(h, phone, ["hello"]);
+    const { customerId } = await h.scopeFor(phone);
+    const providerCustomerId = await h.ambaron.billing.providerCustomerFor(customerId);
+    const asked = h.model.requests.length;
+    await texts(h, phone, ["cancel my plus"]);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", withPortal(h)]);
+    expect(fake(h).portals.map((portal) => portal.providerCustomerId)).toEqual([
+      providerCustomerId,
+    ]);
+    expect(h.model.requests).toHaveLength(asked);
+  });
+
+  it("tells a buyer with no provider customer on record, free or Plus, in fixed words that there is no paid plan to manage", async () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const free = newPhone();
-    await texts(h, free, ["hello", "billing"]);
-    expect(h.messaging.bodies(free)).toEqual(["ok", "ok"]);
+    await texts(h, free, ["hello"]);
+    const asked = h.model.requests.length;
+    await texts(h, free, ["billing"]);
+    expect(h.messaging.bodies(free)).toEqual(["ok", NO_PLAN_TO_MANAGE_TEXT]);
     const unrecorded = newPhone();
     await texts(h, unrecorded, ["hello"]);
     await setPlus(h, unrecorded);
     await texts(h, unrecorded, ["manage plan"]);
-    expect(h.messaging.bodies(unrecorded)).toEqual(["ok", "ok"]);
+    expect(h.messaging.bodies(unrecorded)).toEqual(["ok", NO_PLAN_TO_MANAGE_TEXT]);
+    expect(h.model.requests).toHaveLength(asked + 1);
     expect(fake(h).portals).toEqual([]);
     // A bare "cancel" is still the opt-out word, not the way to the page.
     await texts(h, unrecorded, ["cancel"]);
-    expect(h.messaging.bodies(unrecorded).at(-1)).not.toBe("ok");
+    expect(h.messaging.bodies(unrecorded).at(-1)).not.toBe(NO_PLAN_TO_MANAGE_TEXT);
     expect(fake(h).portals).toEqual([]);
   });
 
