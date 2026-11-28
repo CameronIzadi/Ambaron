@@ -571,19 +571,20 @@ describe("the way to the page that cancels Plus", () => {
     expect(h.model.requests).toHaveLength(asked);
   });
 
-  it("tells a buyer with no provider customer on record, free or Plus, in fixed words that there is no paid plan to manage", async () => {
+  it("lets the words of a buyer with no provider customer on record, free or Plus, through to the model: they are a command only for a buyer who has paid", async () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const free = newPhone();
     await texts(h, free, ["hello"]);
     const asked = h.model.requests.length;
     await texts(h, free, ["billing"]);
-    expect(h.messaging.bodies(free)).toEqual(["ok", NO_PLAN_TO_MANAGE_TEXT]);
+    expect(h.messaging.bodies(free)).toEqual(["ok", "ok"]);
+    expect(h.model.requests).toHaveLength(asked + 1);
     const unrecorded = newPhone();
     await texts(h, unrecorded, ["hello"]);
     await setPlus(h, unrecorded);
     await texts(h, unrecorded, ["manage plan"]);
-    expect(h.messaging.bodies(unrecorded)).toEqual(["ok", NO_PLAN_TO_MANAGE_TEXT]);
-    expect(h.model.requests).toHaveLength(asked + 1);
+    expect(h.messaging.bodies(unrecorded)).toEqual(["ok", "ok"]);
+    expect(h.model.requests).toHaveLength(asked + 3);
     expect(fake(h).portals).toEqual([]);
     // A bare "cancel" is still the opt-out word, not the way to the page.
     await texts(h, unrecorded, ["cancel"]);

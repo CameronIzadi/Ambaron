@@ -203,8 +203,10 @@ export function registerPlanCommands(
     // Whatever the stored plan says: were it wrongly free while the provider still charges,
     // the buyer must still reach the page that cancels (docs/billing.md, rule 11).
     if (!(await deps.plans.hasProviderCustomer(input.scope.customerId))) {
-      // No payment was ever taken for a buyer with no provider customer on record.
-      return sendFixed(NO_PLAN_TO_MANAGE_TEXT);
+      // No payment was ever taken for a buyer with no provider customer on record, so these
+      // words are not a command for them: "billing" from a free buyer is a question, and the
+      // model answers it (or, past the grace, the allowance's own line does).
+      return "not_for_this_buyer";
     }
     if (!earlier.linkable) {
       return "not_for_this_buyer";
