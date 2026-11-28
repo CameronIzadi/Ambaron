@@ -1,0 +1,1117 @@
+// Alerts and the opt-out words (docs/alerts.md): a check reports, a model run at the alert
+// level picks cars by id and writes a short message or sends nothing, code writes every fact
+// and holds every limit, and a row's state moves only when its alert is settled. The check
+// looks across customers, so each test has a database of its own.
+
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ModelRequest, ModelResponse } from "../src/agent/model.js";
+import { call } from "../src/agent/models/scripted.js";
+import { allowAlert } from "../src/agent/policy.js";
+import {
+  executeTool,
+  type ToolContext,
+  toolEndsRun,
+  toolMarks,
+  toolsFor,
+} from "../src/agent/tools.js";
+import { optOutGate, readOptOut } from "../src/alerts/opt-out.js";
+import { ALERT_NOTE_HEAD } from "../src/alerts/runner.js";
+import {
+  ALERTS_OFF_TEXT,
+  ALERTS_ON_TEXT,
+  alertMessage,
+  OPT_IN_WORDS,
+  OPT_OUT_WORDS,
+  REPLACEMENT_LINES,
+} from "../src/alerts/wording.js";
+import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
+import type { Database } from "../src/db/client.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
+import {
+  actions,
+  customers,
+  events,
+  listings,
+  messages,
+  runSteps,
+  runs,
+  searches,
+  timers,
+} from "../src/db/schema.js";
+import { type Scope, systemRun } from "../src/db/scope.js";
+import { cardText, dollars, dropLine } from "../src/listings/wording.js";
+import { alertTextKey, timerTextKey } from "../src/timers/unasked.js";
+import { freshDatabase, type Harness, harness, toolOutputs } from "./helpers.js";
+import { listingQuery } from "./listing-fixtures.js";
+import {
+  alertsHandled,
+  carsOf,
+  checkFor,
+  fakeListings,
+  greetedBuyer,
+  runningSearch,
+  searchScript,
+  setPlan,
+} from "./search-helpers.js";
+import { advanceTo, DAY } from "./timer-helpers.js";
+
+let database: Database;
+beforeEach(async () => {
+  database = await freshDatabase();
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await database.close();
+});
+
+/** What the alerts model answers on one turn of an alert run. */
+type AlertAnswer = (
+  request: ModelRequest,
+  outputs: Record<string, unknown>[],
+) => ModelResponse | Promise<ModelResponse>;
+
+/** Whether a request is an alert run's: it is offered the alert tools. */
+const isAlertRun = (request: ModelRequest) =>
+  request.tools.some((tool) => tool.name === "send_alert");
+
+/** The cars in the note code wrote for an alert run, as the model reads them. */
+function noteCars(request: ModelRequest): { listing_id: string; kind: string; price: number }[] {
+  const note = request.messages.find(
+    (message) => message.role === "user" && message.content.startsWith(ALERT_NOTE_HEAD),
+  );
+  if (note?.role !== "user") {
+    throw new Error("the alert run was given no note");
+  }
+  const marker = "within each kind of news:\n";
+  return JSON.parse(note.content.slice(note.content.indexOf(marker) + marker.length));
+}
+
+/** Sends the first three cars of the note with these words, once, and then says nothing. */
+const sendCars =
+  (message = "These look like a good fit for you.", pick?: (ids: string[]) => string[]) =>
+  (request: ModelRequest, outputs: Record<string, unknown>[]): ModelResponse => {
+    if (outputs.length > 0) {
+      return { toolCalls: [] };
+    }
+    const ids = noteCars(request).map((car) => car.listing_id);
+    return {
+      toolCalls: [
+        call("send_alert", { listing_ids: (pick ?? ((all) => all))(ids).slice(0, 3), message }),
+      ],
+    };
+  };
+
+/** Sends nothing, once. */
+const nothing =
+  (reason = "None of these fit what the buyer asked for.") =>
+  (_request: ModelRequest, outputs: Record<string, unknown>[]): ModelResponse =>
+    outputs.length > 0 ? { toolCalls: [] } : { toolCalls: [call("send_nothing", { reason })] };
+
+interface Setup {
+  h: Harness;
+  phone: string;
+  scope: Scope;
+  /** What the alerts model answers. Set by each test; says nothing at first. */
+  answer: { now: AlertAnswer };
+}
+
+async function setup(options: { settings?: Record<string, string> } = {}): Promise<Setup> {
+  const answer: { now: AlertAnswer } = { now: () => ({ toolCalls: [] }) };
+  const talk = searchScript({}) as (request: ModelRequest, turn: number) => ModelResponse;
+  const h = harness(database, {
+    ...(options.settings ? { settings: options.settings } : {}),
+    script: (request, turn) =>
+      isAlertRun(request) ? answer.now(request, toolOutputs(request)) : talk(request, turn),
+  });
+  const buyer = await greetedBuyer(h);
+  // The stand-in lists its own made-up cars at the moment it is made. Two hours on, none of
+  // them is new to a search made now, so each test adds the cars it means.
+  h.clock.advanceMinutes(120);
+  return { h, ...buyer, answer };
+}
+
+/** A new car for the stand-in to list now, of the search's make and model. */
+const newCar = (h: Harness, over: Record<string, unknown> = {}) =>
+  fakeListings(h).add({ make: "Honda", model: "CR-V", ...over });
+
+/**
+ * Makes searches due a minute on and runs one pass of the check. A check never runs in the
+ * moment its search was made: the first check time is set after it.
+ */
+async function checkNow(h: Harness, ...ids: string[]) {
+  h.clock.advanceMinutes(1);
+  for (const id of ids) {
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(searches).set({ nextCheckAt: h.clock.now() }).where(eq(searches.id, id)),
+    );
+  }
+  return checkFor(h).run();
+}
+
+/** A car stored for a search as shown at a price, as an earlier text left it. */
+async function shownCar(h: Harness, scope: Scope, searchId: string, price = 25_000) {
+  const car = newCar(h, { year: 2023, inventory_type: "used", price, price_with_fees: price });
+  const found = await h.ambaron.listings.search(listingQuery({ vins: [car.vin], limit: 1 }));
+  const { storeListings, markListingsShown } = await import("../src/listings/store.js");
+  const [row] = await scope.run((tx) =>
+    storeListings(tx, scope.customerId, searchId, found.listings, h.clock.now()),
+  );
+  await scope.run((tx) =>
+    markListingsShown(tx, [{ id: row?.id ?? "", price, seq: 1 }], h.clock.now()),
+  );
+  return { vin: car.vin, id: row?.id ?? "" };
+}
+
+const rowOf = async (h: Harness, id: string) =>
+  (await systemRun(h.ambaron.db, (tx) => tx.select().from(listings).where(eq(listings.id, id))))[0];
+
+const alertRequests = (h: Harness) => h.model.requests.filter(isAlertRun);
+
+const searchRow = async (h: Harness, id: string) =>
+  (await systemRun(h.ambaron.db, (tx) => tx.select().from(searches).where(eq(searches.id, id))))[0];
+
+/** The outputs the alert tools gave in the last alert run, oldest first. */
+function lastAlertOutputs(h: Harness): Record<string, unknown>[] {
+  const last = alertRequests(h).at(-1);
+  return last ? toolOutputs(last) : [];
+}
+
+describe("an alert run", () => {
+  it("is offered send_alert and send_nothing and nothing else, and its text is the cards then the message", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    const car = newCar(h);
+    answer.now = sendCars("This one matches what you asked for.");
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+
+    const [request] = alertRequests(h);
+    expect(request?.tools.map((tool) => tool.name).sort()).toEqual(["send_alert", "send_nothing"]);
+    const [row] = await carsOf(h, id);
+    expect(row).toMatchObject({ vin: car.vin, status: "shown" });
+    // The card is the stored row's, every figure on it; then the model's words.
+    const body = h.messaging.bodies(phone).at(-1);
+    expect(body).toBe(
+      `${cardText(row as never, { now: h.clock.now(), timezone: "America/New_York", withAddress: false })}\n\nThis one matches what you asked for.`,
+    );
+    expect(body).toContain(dollars(row?.price ?? 0));
+    // The photo, when the car has one, went before its card.
+    expect(h.messaging.partsSent(phone).at(-1)?.[0]).toMatchObject(
+      row?.photoUrl ? { type: "media", url: row.photoUrl } : { type: "text" },
+    );
+    // It counts toward no monthly allowance: it is not one of the buyer's texts.
+    const since = monthStartOnClock(h.clock.now(), "America/New_York");
+    const kept = await scope.run((tx) => tx.select({ trust: runs.trust }).from(runs));
+    expect(kept.map((entry) => entry.trust)).toContain("alert");
+    expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(1);
+  });
+
+  it("is given the alert rules, the same words for every buyer, and the cars as data in a note of code's", async () => {
+    const { h, scope, answer } = await setup();
+    const other = await greetedBuyer(h);
+    const one = await runningSearch(h, scope, { wishes: "no sunroof" });
+    const two = await runningSearch(h, other.scope);
+    newCar(h);
+    answer.now = nothing();
+    await checkNow(h, one, two);
+    const [first, second] = alertRequests(h);
+    expect(first?.system).toBe(second?.system);
+    const rules = first?.system ?? "";
+    expect(rules).toContain("End the run with exactly one tool call: send_alert or send_nothing.");
+    expect(rules).toContain("Prefer send_nothing when no car clearly fits");
+    expect(rules).toContain("This run: This run was started by a check of car listings");
+    // Not the rules of a buyer's run, which say to speak through reply_to_customer.
+    expect(rules).not.toContain("reply_to_customer");
+    expect(rules).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    // The note comes after the conversation and before the state note, which is last.
+    const roles = first?.messages.map((message) => message.role) ?? [];
+    expect(roles.at(-1)).toBe("state");
+    expect(roles.at(-2)).toBe("user");
+    const note = first?.messages.at(-2);
+    expect(note?.role === "user" && note.content.startsWith(ALERT_NOTE_HEAD)).toBe(true);
+    // Each run's note holds its own search, wishes and all.
+    const notes = [first, second].map((request) => {
+      const own = request?.messages.at(-2);
+      return own?.role === "user" ? own.content : "";
+    });
+    expect(notes.filter((text) => text.includes('"wishes": "no sunroof"'))).toHaveLength(1);
+    expect(noteCars(first as ModelRequest)[0]).toMatchObject({ kind: "new", make: "Honda" });
+  });
+
+  it("refuses an id that is not one of the check's cars, and goes on", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    const texts = h.messaging.bodies(phone).length;
+    answer.now = (request, outputs) =>
+      outputs.length === 0
+        ? {
+            toolCalls: [
+              call("send_alert", { listing_ids: [randomUUID()], message: "Look at this one." }),
+            ],
+          }
+        : outputs.length === 1
+          ? {
+              toolCalls: [
+                call("send_alert", {
+                  listing_ids: [noteCars(request)[0]?.listing_id],
+                  message: "Look at this one.",
+                }),
+              ],
+            }
+          : { toolCalls: [] };
+    await checkNow(h, id);
+    // The refusal was shown to the model, which was asked again and sent a real one.
+    expect(lastAlertOutputs(h)).toEqual([
+      {
+        ok: false,
+        error:
+          "a listing id is not one of the cars of this check. Use only the listing ids in this check's note.",
+      },
+    ]);
+    expect(alertRequests(h)).toHaveLength(2);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+  });
+
+  it("replaces a message with a figure, a dollar sign or a web address with the fixed line, and the cards still go out", async () => {
+    for (const written of [
+      "Only 2 of these left!",
+      "A steal at $ off.",
+      "See more at example.com",
+      "Check www.dealer.test now",
+      "Price is \u0661\u0662 lower",
+    ]) {
+      expect(alertMessage(written, ["new"]), written).toEqual({
+        body: REPLACEMENT_LINES.new,
+        replaced: true,
+      });
+    }
+    expect(alertMessage("One drop, one gone.", ["price_drop", "gone"])).toEqual({
+      body: "One drop, one gone.",
+      replaced: false,
+    });
+    expect(alertMessage("A {{secret:approval_link}} here", ["gone"]).body).toBe(
+      "A secret:approval_link here",
+    );
+    expect(alertMessage("Nice, see 1", ["price_drop", "gone"]).body).toBe(REPLACEMENT_LINES.mixed);
+
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h, { price: 21_000, price_with_fees: 21_000 });
+    // The model writes a price of its own. The card still carries the stored one.
+    answer.now = sendCars("Just $19,999 today!");
+    await checkNow(h, id);
+    const [row] = await carsOf(h, id);
+    const body = h.messaging.bodies(phone).at(-1) ?? "";
+    expect(body.endsWith(`\n\n${REPLACEMENT_LINES.new}`)).toBe(true);
+    expect(body).toContain("$21,000");
+    expect(body).not.toContain("19,999");
+    expect(row?.status).toBe("shown");
+    // The trace records that it was replaced.
+    const steps = await scope.run((tx) =>
+      tx.select().from(runSteps).where(eq(runSteps.kind, "tool_result")),
+    );
+    expect(JSON.stringify(steps.map((step) => step.content))).toContain("message_replaced");
+  });
+
+  it("sends one alert for one check: a second send_alert in the same answer is not carried out", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    newCar(h);
+    const texts = h.messaging.bodies(phone).length;
+    answer.now = (request, outputs) => {
+      if (outputs.length > 0) {
+        return { toolCalls: [] };
+      }
+      const [a, b] = noteCars(request).map((car) => car.listing_id);
+      return {
+        toolCalls: [
+          call("send_alert", { listing_ids: [a], message: "The first." }),
+          call("send_alert", { listing_ids: [b], message: "The second." }),
+          call("send_nothing", { reason: "changed my mind" }),
+        ],
+      };
+    };
+    await checkNow(h, id);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+    const outputs = lastAlertOutputs(h);
+    // The run ended on the first: the model was not asked again.
+    expect(outputs).toEqual([]);
+    expect(alertRequests(h)).toHaveLength(1);
+    const statuses = (await carsOf(h, id)).map((row) => row.status).sort();
+    // The one the model left out of the alert it sent is settled as passed.
+    expect(statuses).toEqual(["passed", "shown"]);
+  });
+
+  it("refuses a second alert once one is recorded for the event, whatever the tool is asked", async () => {
+    const { h, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    await checkNow(h, id);
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.type, "search.found")),
+    );
+    const [row] = await carsOf(h, id);
+    const ctx = alertContext(h, scope, event?.id ?? "", {
+      searchId: id,
+      items: [{ listingId: row?.id ?? "", kind: "new" }],
+    });
+    for (const [name, args] of [
+      ["send_alert", { listing_ids: [row?.id], message: "Again." }],
+      ["send_nothing", { reason: "again" }],
+    ] as const) {
+      expect(await executeTool(ctx, name, JSON.stringify(args))).toEqual({
+        ok: false,
+        error: "this check's alert has already been decided. Nothing more is done for it.",
+      });
+    }
+    expect((await rowOf(h, row?.id ?? ""))?.status).toBe("shown");
+  });
+
+  it("sends nothing on send_nothing and marks the cars passed, and a passed car is not offered again", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    newCar(h);
+    const texts = h.messaging.bodies(phone).length;
+    answer.now = nothing("Both are over the buyer's budget.");
+    await checkNow(h, id);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect((await carsOf(h, id)).map((row) => row.status)).toEqual(["passed", "passed"]);
+    expect(lastAlertOutputs(h)).toEqual([]);
+    const steps = await scope.run((tx) =>
+      tx.select().from(runSteps).where(eq(runSteps.kind, "tool_result")),
+    );
+    expect(JSON.stringify(steps.map((step) => step.content))).toContain(
+      "Both are over the buyer's budget.",
+    );
+
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ checked: 1, found: 0 });
+    expect(await alertsHandled(h)).toHaveLength(1);
+  });
+
+  it("leaves the cars unsettled and sends nothing when the model answers in plain text", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    const texts = h.messaging.bodies(phone).length;
+    answer.now = () => ({ toolCalls: [], text: "Here is a great CR-V for you!" });
+    await checkNow(h, id);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect((await carsOf(h, id)).map((row) => row.status)).toEqual(["considered"]);
+    // The event finished: a model call is not tried again for the same answer.
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.type, "search.found")),
+    );
+    expect(event?.status).toBe("done");
+    expect(alertRequests(h)).toHaveLength(1);
+
+    // The next check offers the same car again, and this time the model sends it.
+    answer.now = sendCars();
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    const offered = (await alertsHandled(h)).at(-1);
+    expect(offered?.items).toEqual([{ listingId: (await carsOf(h, id))[0]?.id, kind: "new" }]);
+    expect((await carsOf(h, id))[0]?.status).toBe("shown");
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+  });
+
+  it("leaves the cars considered when the send fails, and the next check offers them again", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    h.messaging.mode = "refuse";
+    await checkNow(h, id);
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
+    expect(lastAlertOutputs(h)).toEqual([]);
+    h.messaging.mode = "ok";
+    const texts = h.messaging.bodies(phone).length;
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect((await carsOf(h, id))[0]?.status).toBe("shown");
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+  });
+
+  it("asks no model when a retried event has its alert recorded, and only sends it", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    // The first try records the alert and dies before it is sent.
+    const dispatch = h.ambaron.outbox.dispatch.bind(h.ambaron.outbox);
+    let failed = false;
+    vi.spyOn(h.ambaron.outbox, "dispatch").mockImplementation(async (s, actionId) => {
+      if (!failed) {
+        failed = true;
+        throw new Error("the process died");
+      }
+      return dispatch(s, actionId);
+    });
+    const texts = h.messaging.bodies(phone).length;
+    await checkNow(h, id);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    const asked = alertRequests(h).length;
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.type, "search.found")),
+    );
+    const [recorded] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(eq(actions.idempotencyKey, alertTextKey(event?.id ?? ""))),
+    );
+    expect(recorded?.status).toBe("approved");
+    // Run the event again, as a retry would.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(events)
+        .set({ status: "failed", claimedAt: new Date(0) })
+        .where(eq(events.id, event?.id ?? "")),
+    );
+    await h.ambaron.runner.processEvent(event?.id ?? "");
+    expect(alertRequests(h)).toHaveLength(asked);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+    expect((await carsOf(h, id))[0]?.status).toBe("shown");
+  });
+});
+
+/** A tool context for an alert run, for calling the alert tools directly. */
+function alertContext(
+  h: Harness,
+  scope: Scope,
+  eventId: string,
+  facts: { searchId: string; items: { listingId: string; kind: "new" | "price_drop" | "gone" }[] },
+  trust: ToolContext["trust"] = "alert",
+): ToolContext {
+  return {
+    scope,
+    trust,
+    runId: randomUUID(),
+    eventId,
+    conversationId: randomUUID(),
+    clock: h.clock,
+    outbox: h.ambaron.outbox,
+    approvals: h.ambaron.approvals,
+    buyerWords: [],
+    nextKey: (label) => `${eventId}:${label}`,
+    replied: false,
+    textsTried: 0,
+    textUnconfirmed: false,
+    approvalsAsked: 0,
+    toolErrors: [],
+    alert: {
+      ...facts,
+      limits: {
+        quietStartHour: 21,
+        quietEndHour: 8,
+        unaskedPerDay: 3,
+        PRICE_DROP_MIN_DOLLARS: 250,
+        PRICE_DROP_MIN_PERCENT: 1,
+      },
+    },
+  };
+}
+
+describe("what an event is trusted for", () => {
+  it("starts no run for a listing of another buyer's, or of the same buyer's other search", async () => {
+    const { h, scope, answer } = await setup({ settings: {} });
+    await setPlan(h, scope, "plus");
+    const mine = await runningSearch(h, scope);
+    const myOther = await runningSearch(h, scope, { models: ["Civic"] });
+    const stranger = await greetedBuyer(h);
+    const theirs = await runningSearch(h, stranger.scope);
+    const { storeListings } = await import("../src/listings/store.js");
+    const store = async (who: Scope, searchId: string) => {
+      const car = newCar(h);
+      const found = await h.ambaron.listings.search(listingQuery({ vins: [car.vin], limit: 1 }));
+      // Stored a minute after the search was made, as a check would.
+      h.clock.advanceMinutes(1);
+      const [row] = await who.run((tx) =>
+        storeListings(tx, who.customerId, searchId, found.listings, h.clock.now()),
+      );
+      return row?.id ?? "";
+    };
+    const strangers = await store(stranger.scope, theirs);
+    const otherSearch = await store(scope, myOther);
+    const good = await store(scope, mine);
+    answer.now = sendCars();
+    const raise = (items: { listingId: string; kind: "new" }[]) =>
+      h.ambaron.router.ingest({
+        type: "search.found",
+        source: "check",
+        externalId: `test-${randomUUID()}`,
+        customerId: scope.customerId,
+        searchId: mine,
+        checkCount: 1,
+        items,
+      });
+    await raise([
+      { listingId: strangers, kind: "new" },
+      { listingId: otherSearch, kind: "new" },
+    ]);
+    expect(alertRequests(h)).toEqual([]);
+    // Beside a car that stands, only that one is in the note, and the others are refused.
+    answer.now = (request, outputs) =>
+      outputs.length === 0
+        ? {
+            toolCalls: [
+              call("send_alert", { listing_ids: [strangers], message: "Look." }),
+              call("send_alert", { listing_ids: [otherSearch], message: "Look." }),
+            ],
+          }
+        : outputs.length === 2
+          ? {
+              toolCalls: [
+                call("send_alert", {
+                  listing_ids: noteCars(request).map((car) => car.listing_id),
+                  message: "Look.",
+                }),
+              ],
+            }
+          : { toolCalls: [] };
+    await raise([
+      { listingId: strangers, kind: "new" },
+      { listingId: good, kind: "new" },
+      { listingId: otherSearch, kind: "new" },
+    ]);
+    const [request] = alertRequests(h);
+    expect(noteCars(request as ModelRequest).map((car) => car.listing_id)).toEqual([good]);
+    expect(lastAlertOutputs(h).slice(0, 2)).toEqual([
+      expect.objectContaining({ ok: false }),
+      expect.objectContaining({ ok: false }),
+    ]);
+    expect((await rowOf(h, good))?.status).toBe("shown");
+    expect((await rowOf(h, strangers))?.status).toBe("considered");
+    expect((await rowOf(h, otherSearch))?.status).toBe("considered");
+  });
+
+  it("starts no run for a search that is not active, or a buyer who turned alerts off", async () => {
+    const { h, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    // The check finds the car; the event is run after the search was paused.
+    const ingest = h.ambaron.router.ingest.bind(h.ambaron.router);
+    vi.spyOn(h.ambaron.router, "ingest").mockImplementationOnce(async (event) => {
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.update(searches).set({ status: "paused" }).where(eq(searches.id, id)),
+      );
+      return ingest(event);
+    });
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect(alertRequests(h)).toEqual([]);
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
+  });
+});
+
+describe("the limits on an alert", () => {
+  it("holds an alert in quiet hours with no model run and no row changed, and the next check offers the cars again", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    // 8:45 PM in New York: the check runs, and the queue holds its event past 9 PM.
+    advanceTo(h, "2026-11-14T01:45:00.000Z");
+    let held: unknown;
+    const ingest = h.ambaron.router.ingest.bind(h.ambaron.router);
+    vi.spyOn(h.ambaron.router, "ingest").mockImplementationOnce(async (event) => {
+      advanceTo(h, "2026-11-14T02:05:00.000Z");
+      held = await ingest(event);
+      return held as never;
+    });
+    const texts = h.messaging.bodies(phone).length;
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect(held).toMatchObject({ status: "accepted" });
+    expect(alertRequests(h)).toEqual([]);
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+
+    // A check in quiet hours does not run at all: no provider call.
+    const asked = fakeListings(h).queries.length;
+    expect(await checkNow(h, id)).toMatchObject({ held: 1, checked: 0 });
+    expect(fakeListings(h).queries).toHaveLength(asked);
+
+    // 9:00 AM: the morning's check offers the same car again, and it goes.
+    advanceTo(h, "2026-11-14T14:00:00.000Z");
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect((await carsOf(h, id))[0]?.status).toBe("shown");
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+  });
+
+  it("drops a held car that is gone by morning: it is passed and not offered", async () => {
+    const { h, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    const car = newCar(h);
+    answer.now = () => ({ toolCalls: [] });
+    await checkNow(h, id);
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
+    fakeListings(h).remove(car.vin);
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ checked: 1, found: 0 });
+    expect((await carsOf(h, id))[0]?.status).toBe("passed");
+  });
+
+  it("holds the cap across two searches of one buyer checked in the same pass, with no provider call for the second", async () => {
+    const { h, phone, scope, answer } = await setup({
+      settings: { UNASKED_TEXTS_PER_DAY: "1" },
+    });
+    await setPlan(h, scope, "plus");
+    const one = await runningSearch(h, scope);
+    const two = await runningSearch(h, scope, { models: ["RAV4"], makes: ["Toyota"] });
+    newCar(h);
+    fakeListings(h).add({ make: "Toyota", model: "RAV4" });
+    answer.now = sendCars();
+    const texts = h.messaging.bodies(phone).length;
+    const newest = () =>
+      fakeListings(h).queries.filter(
+        (entry) => entry.kind === "search" && entry.query.vins.length === 0,
+      ).length;
+    const asked = newest();
+    expect(await checkNow(h, one, two)).toMatchObject({ checked: 1, found: 1, held: 1 });
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+    // One check asked the provider for its newest cars, the other asked nothing.
+    expect(newest() - asked).toBe(1);
+    const rows = [await searchRow(h, one), await searchRow(h, two)];
+    expect(rows.filter((row) => row?.lastCheckedAt === null)).toHaveLength(1);
+    expect(rows.every((row) => row?.checkCount === 1)).toBe(true);
+
+    // The next day the held one runs, from where it last checked, and finds its car.
+    advanceTo(h, new Date(h.clock.now().getTime() + DAY));
+    expect(await checkNow(h, one, two)).toMatchObject({ found: 1 });
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 2);
+  });
+
+  it("holds an alert at the cap when the tool is called, with no text and no row changed", async () => {
+    const { h, phone, scope, answer } = await setup({ settings: { UNASKED_TEXTS_PER_DAY: "1" } });
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    // While the model decides, another unasked text goes out to the buyer: a timer's.
+    answer.now = async (request, outputs) => {
+      if (outputs.length > 0) {
+        return { toolCalls: [] };
+      }
+      await systemRun(h.ambaron.db, async (tx) => {
+        const [timer] = await tx
+          .insert(timers)
+          .values({
+            customerId: scope.customerId,
+            kind: "still_looking",
+            dueAt: h.clock.now(),
+            dedupeKey: `test-${randomUUID()}`,
+            raisedAt: h.clock.now(),
+            handledAt: h.clock.now(),
+            outcome: "sent",
+          })
+          .returning({ id: timers.id });
+        await tx.insert(actions).values({
+          customerId: scope.customerId,
+          kind: "message.send",
+          idempotencyKey: timerTextKey(timer?.id ?? ""),
+          payload: { conversationId, body: "A timer's text." },
+          status: "sent",
+          policyReason: "a timer's text a test records as sent",
+          createdAt: h.clock.now(),
+        });
+      });
+      return {
+        toolCalls: [
+          call("send_alert", {
+            listing_ids: [noteCars(request)[0]?.listing_id],
+            message: "Have a look.",
+          }),
+        ],
+      };
+    };
+    const texts = h.messaging.bodies(phone).length;
+    await checkNow(h, id);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
+    const steps = await scope.run((tx) =>
+      tx.select().from(runSteps).where(eq(runSteps.kind, "tool_result")),
+    );
+    expect(JSON.stringify(steps.map((step) => step.content))).toContain('"status":"held"');
+    // The held answer ended the run: the model was asked once.
+    expect(alertRequests(h)).toHaveLength(1);
+  });
+
+  it("does not count an alert against the buyer's monthly texts, and the buyer's reply does count", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    const since = monthStartOnClock(h.clock.now(), "America/New_York");
+    const before = await scope.run((tx) => textsRunSince(tx, { since }));
+    await checkNow(h, id);
+    expect(alertRequests(h)).toHaveLength(1);
+    expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(before);
+    await h.text(phone, "hi");
+    expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(before + 1);
+  });
+});
+
+describe("news a check reports until its alert settles it", () => {
+  it("reports a gone car whose alert was held again, and one sent or passed no more", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    const sent = await shownCar(h, scope, id);
+    fakeListings(h).remove(sent.vin);
+    answer.now = () => ({ toolCalls: [] });
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect((await rowOf(h, sent.id))?.status).toBe("shown");
+
+    answer.now = sendCars("That one has sold.");
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect((await rowOf(h, sent.id))?.status).toBe("gone");
+    const body = h.messaging.bodies(phone).at(-1) ?? "";
+    expect(body).toMatch(/is no longer listed\.\n\nThat one has sold\.$/);
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ checked: 1, found: 0 });
+
+    // One the alert left out is settled as gone too.
+    const passed = await shownCar(h, scope, id);
+    fakeListings(h).remove(passed.vin);
+    answer.now = nothing();
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect((await rowOf(h, passed.id))?.status).toBe("gone");
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ checked: 1, found: 0 });
+  });
+
+  it("puts the drop under the price on its card, from the stored row, and measures the next from the new price", async () => {
+    expect(dropLine(24_880, 25_480)).toBe("Down $600 from $25,480");
+    expect(dropLine(25_480, 25_480)).toBeNull();
+    expect(dropLine(25_600, 25_480)).toBeNull();
+    expect(dropLine(null, 25_480)).toBeNull();
+    expect(dropLine(24_880, null)).toBeNull();
+
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    const car = await shownCar(h, scope, id, 25_480);
+    fakeListings(h).setPrice(car.vin, 24_880);
+    answer.now = sendCars("The price came down on this one.");
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect((await alertsHandled(h)).at(-1)?.items).toEqual([
+      { listingId: car.id, kind: "price_drop" },
+    ]);
+    const lines = (h.messaging.bodies(phone).at(-1) ?? "").split("\n");
+    const priceLine = lines.findIndex((line) => line.startsWith("$24,880"));
+    expect(priceLine).toBeGreaterThan(0);
+    expect(lines[priceLine + 1]).toBe("Down $600 from $25,480");
+    expect(await rowOf(h, car.id)).toMatchObject({
+      status: "shown",
+      price: 24_880,
+      shownPrice: 24_880,
+    });
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ checked: 1, found: 0 });
+  });
+
+  it("does not offer a passed drop again until the price falls by enough from the passed price", async () => {
+    const { h, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    const car = await shownCar(h, scope, id, 25_000);
+    fakeListings(h).setPrice(car.vin, 24_700);
+    answer.now = nothing("Still over budget.");
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect(await rowOf(h, car.id)).toMatchObject({ status: "shown", shownPrice: 24_700 });
+    // $100 less than the passed price is not enough.
+    fakeListings(h).setPrice(car.vin, 24_600);
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ checked: 1, found: 0 });
+    // $300 less is.
+    fakeListings(h).setPrice(car.vin, 24_400);
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect((await alertsHandled(h)).at(-1)?.items).toEqual([
+      { listingId: car.id, kind: "price_drop" },
+    ]);
+  });
+
+  it("offers the cars of earlier checks before fresh ones, and never a search's first results", async () => {
+    const { h, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    // The search's first results, stored by the tool that saved it at the moment it was made.
+    const first = newCar(h);
+    const found = await h.ambaron.listings.search(listingQuery({ vins: [first.vin], limit: 1 }));
+    const search = await searchRow(h, id);
+    const { storeListings } = await import("../src/listings/store.js");
+    await scope.run((tx) =>
+      storeListings(tx, scope.customerId, id, found.listings, search?.createdAt ?? new Date()),
+    );
+    h.clock.advanceMinutes(30);
+    const earlier = newCar(h);
+    answer.now = () => ({ toolCalls: [] });
+    await checkNow(h, id);
+    const cars = await carsOf(h, id);
+    const earlierRow = cars.find((row) => row.vin === earlier.vin);
+    const firstRow = cars.find((row) => row.vin === first.vin);
+    expect((await alertsHandled(h)).at(-1)?.items).toEqual([
+      { listingId: earlierRow?.id, kind: "new" },
+    ]);
+
+    h.clock.advanceMinutes(60);
+    const fresh = newCar(h);
+    await checkNow(h, id);
+    const freshRow = (await carsOf(h, id)).find((row) => row.vin === fresh.vin);
+    expect((await alertsHandled(h)).at(-1)?.items).toEqual([
+      { listingId: earlierRow?.id, kind: "new" },
+      { listingId: freshRow?.id, kind: "new" },
+    ]);
+    // The first result is neither offered nor passed: it is the buyer's to ask for.
+    expect((await rowOf(h, firstRow?.id ?? ""))?.status).toBe("considered");
+    const rechecks = fakeListings(h).queries.filter((entry) => entry.query.vins.length > 0);
+    expect(rechecks.at(-1)?.query.vins).toEqual([earlier.vin]);
+  });
+});
+
+describe("the alert tools", () => {
+  it("are reachable at the alert level only, and no other tool is reachable there", async () => {
+    const offered = (trust: ToolContext["trust"]) => toolsFor(trust).map((tool) => tool.name);
+    for (const trust of ["customer", "third_party", "system"] as const) {
+      expect(offered(trust)).not.toContain("send_alert");
+      expect(offered(trust)).not.toContain("send_nothing");
+    }
+    expect(offered("alert").sort()).toEqual(["send_alert", "send_nothing"]);
+    const { h, scope } = await setup();
+    for (const trust of ["customer", "third_party", "system"] as const) {
+      const ctx = alertContext(
+        h,
+        scope,
+        randomUUID(),
+        { searchId: randomUUID(), items: [] },
+        trust,
+      );
+      for (const [name, args] of [
+        ["send_alert", { listing_ids: [randomUUID()], message: "Hi." }],
+        ["send_nothing", { reason: "none" }],
+      ] as const) {
+        expect(await executeTool(ctx, name, JSON.stringify(args)), `${trust} ${name}`).toEqual({
+          ok: false,
+          error: `the tool "${name}" is not available in this run`,
+        });
+      }
+    }
+    expect(allowAlert("customer")).toBeUndefined();
+    expect(allowAlert("alert")?.reason).toBeTruthy();
+  });
+
+  it("are the only tools that end a run, by their own declaration", () => {
+    for (const { name } of toolMarks()) {
+      expect(toolEndsRun(name), name).toBe(name === "send_alert" || name === "send_nothing");
+    }
+    expect(toolEndsRun("a_tool_the_model_made_up")).toBe(false);
+  });
+
+  it("take what the real model sends, and refuse the all-zeros id among the listing ids", async () => {
+    const { h, scope } = await setup();
+    const ctx = alertContext(h, scope, randomUUID(), { searchId: randomUUID(), items: [] });
+    const zero = "00000000-0000-0000-0000-000000000000";
+    expect(
+      await executeTool(
+        ctx,
+        "send_alert",
+        JSON.stringify({ listing_ids: [zero], message: "A good one." }),
+      ),
+    ).toEqual({
+      ok: false,
+      error:
+        "listing_ids was the all-zeros placeholder, which is never a real id. Give an id from what you know or from a tool's answer, or do not use this tool.",
+    });
+    for (const wrong of [
+      { listing_ids: [], message: "A good one." },
+      { listing_ids: [randomUUID(), randomUUID(), randomUUID(), randomUUID()], message: "Four." },
+      { listing_ids: [randomUUID()], message: "x".repeat(321) },
+      { listing_ids: [randomUUID()], message: "   " },
+    ]) {
+      expect(String((await executeTool(ctx, "send_alert", JSON.stringify(wrong))).error)).toMatch(
+        /^invalid arguments: /,
+      );
+    }
+    expect(
+      String(
+        (await executeTool(ctx, "send_nothing", JSON.stringify({ reason: "x".repeat(201) }))).error,
+      ),
+    ).toMatch(/^invalid arguments: /);
+    // A real model's call with an id of this check's: it is checked against the event's items.
+    const same = randomUUID();
+    expect(
+      await executeTool(
+        ctx,
+        "send_alert",
+        JSON.stringify({ listing_ids: [same, same], message: "Twice." }),
+      ),
+    ).toEqual({ ok: false, error: "name each car once." });
+  });
+});
+
+describe("the opt-out words", () => {
+  it("read a whole message only, trimmed and in any case", () => {
+    for (const word of OPT_OUT_WORDS) {
+      expect(readOptOut(word), word).toBe("off");
+      expect(readOptOut(`  ${word.toUpperCase()} `), word).toBe("off");
+    }
+    for (const word of OPT_IN_WORDS) {
+      expect(readOptOut(word), word).toBe("on");
+      expect(readOptOut(` ${word.toUpperCase()}\n`), word).toBe("on");
+    }
+    expect([...OPT_OUT_WORDS].sort()).toEqual(
+      ["cancel", "end", "quit", "stop", "stop all", "stopall", "unsubscribe"].sort(),
+    );
+    for (const words of [
+      "stop sending me white cars",
+      "please stop",
+      "stop!",
+      "start a new search",
+      "end my search",
+      "cancel my plan",
+      "",
+    ]) {
+      expect(readOptOut(words), words).toBeUndefined();
+    }
+  });
+
+  it("turn alerts off with no model run and one fixed text, keep the searches, and the check and the idle question skip the buyer", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    answer.now = sendCars();
+    const asked = h.model.requests.length;
+    await h.text(phone, "  Stop ");
+    expect(h.model.requests).toHaveLength(asked);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_OFF_TEXT);
+    const [buyer] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(customers).where(eq(customers.id, scope.customerId)),
+    );
+    expect(buyer?.unaskedOffAt).toEqual(h.clock.now());
+    // The searches are kept as they were.
+    expect((await searchRow(h, id))?.status).toBe("active");
+    // No check runs for the buyer, so no event is raised.
+    newCar(h);
+    const queries = fakeListings(h).queries.length;
+    expect(await checkNow(h, id)).toMatchObject({ checked: 0, found: 0, held: 0 });
+    expect(fakeListings(h).queries).toHaveLength(queries);
+    expect(await alertsHandled(h)).toEqual([]);
+    // Nor is the idle question planned, however long the buyer is quiet.
+    h.clock.advanceMinutes(60 * 24 * 30);
+    expect(await h.ambaron.timerSweep.plan()).toBe(0);
+    // The conversation model is told, in the state note, that alerts are off.
+    await h.text(phone, "hi");
+    const note = JSON.stringify(h.model.requests.at(-1)?.messages.at(-1));
+    expect(note).toContain("Alerts are off");
+    expect(h.model.requests.at(-1)?.system).toContain("texting START turns them back on");
+
+    // "start" turns them back on, and the check runs again from where it left off.
+    await h.text(phone, "START");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_ON_TEXT);
+    const [after] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(customers).where(eq(customers.id, scope.customerId)),
+    );
+    expect(after?.unaskedOffAt).toBeNull();
+    await h.text(phone, "hi again");
+    expect(JSON.stringify(h.model.requests.at(-1)?.messages.at(-1))).not.toContain(
+      "Alerts are off",
+    );
+  });
+
+  it("reads cancel and end as opt-out words before any other reader, and an ordinary message as one", async () => {
+    const { h, phone } = await setup();
+    for (const word of ["cancel", "END", "quit"]) {
+      const asked = h.model.requests.length;
+      await h.text(phone, word);
+      expect(h.model.requests, word).toHaveLength(asked);
+      expect(h.messaging.bodies(phone).at(-1), word).toBe(ALERTS_OFF_TEXT);
+    }
+    const asked = h.model.requests.length;
+    await h.text(phone, "stop sending me white cars");
+    expect(h.model.requests.length).toBeGreaterThan(asked);
+  });
+
+  it("give the same answer and change nothing twice when the event is run again", async () => {
+    const { h, phone, scope } = await setup();
+    const gate = optOutGate({
+      outbox: h.ambaron.outbox,
+      clock: h.clock,
+      config: h.ambaron.config,
+      db: h.ambaron.db,
+    });
+    const [message] = await scope.run((tx) =>
+      tx.select().from(messages).where(eq(messages.direction, "in")).limit(1),
+    );
+    const input = {
+      scope,
+      eventId: randomUUID(),
+      message: {
+        id: message?.id ?? "",
+        conversationId: message?.conversationId ?? "",
+        channel: "imessage" as const,
+        body: "stop",
+        createdAt: h.clock.now(),
+      },
+    };
+    const texts = h.messaging.bodies(phone).length;
+    expect(await gate.check(input)).toBe("handled");
+    const first = (
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.select().from(customers).where(eq(customers.id, scope.customerId)),
+      )
+    )[0]?.unaskedOffAt;
+    h.clock.advanceMinutes(5);
+    expect(await gate.check(input)).toBe("handled");
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+    const again = (
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.select().from(customers).where(eq(customers.id, scope.customerId)),
+      )
+    )[0]?.unaskedOffAt;
+    expect(again).toEqual(first);
+    // A second "stop" keeps the first moment, and still says so.
+    expect(await gate.check({ ...input, eventId: randomUUID() })).toBe("handled");
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 2);
+    const kept = (
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.select().from(customers).where(eq(customers.id, scope.customerId)),
+      )
+    )[0]?.unaskedOffAt;
+    expect(kept).toEqual(first);
+    expect(await gate.check({ ...input, message: { ...input.message, body: "hello" } })).toBe(
+      "go_on",
+    );
+  });
+
+  it("starts no alert run for a buyer who turned alerts off after the check", async () => {
+    const { h, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    const ingest = h.ambaron.router.ingest.bind(h.ambaron.router);
+    vi.spyOn(h.ambaron.router, "ingest").mockImplementationOnce(async (event) => {
+      await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .update(customers)
+          .set({ unaskedOffAt: h.clock.now() })
+          .where(eq(customers.id, scope.customerId)),
+      );
+      return ingest(event);
+    });
+    await checkNow(h, id);
+    expect(alertRequests(h)).toEqual([]);
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
+    const alerts = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ id: actions.id })
+        .from(actions)
+        .innerJoin(runs, eq(runs.id, actions.runId))
+        .where(and(eq(actions.customerId, scope.customerId), eq(runs.trust, "alert"))),
+    );
+    expect(alerts).toEqual([]);
+  });
+});

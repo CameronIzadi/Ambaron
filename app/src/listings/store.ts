@@ -5,7 +5,7 @@
 // scheduled check writes besides (a car's refreshed facts, when it was last seen, when it ends
 // and the figure against similar cars) needs the owner role, which the check runs as.
 
-import { and, desc, eq, gt, inArray, isNotNull, max } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, lt, max, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { type ListingStatus, listings } from "../db/schema.js";
 import type { CleanListing } from "./types.js";
@@ -241,4 +241,42 @@ export async function markListingsPassed(tx: Tx, ids: readonly string[]): Promis
     .update(listings)
     .set({ status: "passed" })
     .where(and(inArray(listings.id, [...ids]), eq(listings.status, "considered")));
+}
+
+/**
+ * Settles price drops an alert left out (docs/alerts.md, rule 7): the price the buyer was last
+ * told of moves to the price now, so the next drop is measured from there and this one is
+ * not offered again. Only a shown car whose price is below the one it was shown at moves.
+ * Run role or owner.
+ */
+export async function markDropsPassed(tx: Tx, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) {
+    return;
+  }
+  await tx
+    .update(listings)
+    .set({ shownPrice: sql`${listings.price}` })
+    .where(
+      and(
+        inArray(listings.id, [...ids]),
+        eq(listings.status, "shown"),
+        isNotNull(listings.price),
+        lt(listings.price, listings.shownPrice),
+      ),
+    );
+}
+
+/**
+ * Marks shown cars that a check reported as no longer listed as `gone`: in the step that
+ * records the alert that told the buyer as sent, or when the alert left them out. Until then
+ * they stay shown, and each check reports them again. Run role or owner.
+ */
+export async function markListingsGone(tx: Tx, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) {
+    return;
+  }
+  await tx
+    .update(listings)
+    .set({ status: "gone" })
+    .where(and(inArray(listings.id, [...ids]), eq(listings.status, "shown")));
 }

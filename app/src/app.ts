@@ -7,7 +7,7 @@ import { DemoModel } from "./agent/models/demo.js";
 import { OpenAIModel } from "./agent/models/openai.js";
 import { Runner } from "./agent/runner.js";
 import { optOutGate } from "./alerts/opt-out.js";
-import { StandInAlerts } from "./alerts/stand-in.js";
+import { Alerts } from "./alerts/runner.js";
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
@@ -81,7 +81,7 @@ export interface Ambaron {
   /** Sign-ups, sign-in links and sessions for the website. Never reachable from a run. */
   account: Account;
   vault: Vault;
-  /** What a search.found event does. A stand-in until the alerts slice is built. */
+  /** What a search.found event does (docs/alerts.md). */
   alerts: AlertRunner;
   /** What a billing.changed event does, and the maker of the buyer's plan links. */
   billing: Billing;
@@ -251,9 +251,17 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   const account = new Account({ db, clock, vault, outbox, baseUrl: config.PUBLIC_BASE_URL });
   const timerSettings = timerSettingsFrom(config);
-  // A stand-in until the alerts slice builds its own: it notes the event it was handed and
-  // does nothing.
-  const alerts: AlertRunner = new StandInAlerts();
+  // What a search.found event does: code checks the event and the limits, and the alerts
+  // model may send one alert or nothing.
+  const alerts: AlertRunner = new Alerts({
+    outbox,
+    clock,
+    limits: {
+      ...timerSettings,
+      PRICE_DROP_MIN_DOLLARS: config.PRICE_DROP_MIN_DOLLARS,
+      PRICE_DROP_MIN_PERCENT: config.PRICE_DROP_MIN_PERCENT,
+    },
+  });
 
   // How Ambaron is paid for Plus. Not PAY_ON_BEHALF, which is the agent paying for the buyer.
   const paymentsMode = paymentsFrom(config);
@@ -284,7 +292,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // the allowance can hold a text back (docs/billing.md, rule 4).
   const gateDeps = { outbox, clock, config };
   const gates: readonly MessageGate[] = overrides.gates ?? [
-    optOutGate(gateDeps),
+    optOutGate({ ...gateDeps, db }),
     allowanceGate({ ...gateDeps, plans: billing, commands }),
   ];
   const runner = new Runner({

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { MessagePayload, PaymentPayload } from "../actions/payloads.js";
 import { alertTools } from "../alerts/tools.js";
+import type { AlertFacts } from "../alerts/types.js";
 import type { ApprovalSummary, Approvals } from "../approvals/service.js";
 import type { PlanSettings } from "../billing/entitlements.js";
 import { billingTools } from "../billing/tools.js";
@@ -98,6 +99,12 @@ export interface ToolContext {
    * Left out or false, it is neither offered nor run.
    */
   payOnBehalf?: boolean | undefined;
+  /**
+   * In an alert run only: the search and the items of the search.found event, as the alert
+   * runner checked them against the buyer's stored rows. The alert tools take listing ids
+   * from the model and accept only these. Nothing a model says sets it.
+   */
+  alert?: AlertFacts | undefined;
 }
 
 /** The most replies one run may try to send the customer. Interrupt rarely. */
@@ -128,6 +135,13 @@ export interface ToolDef<Args> {
    * model nor the run can turn it on: the runner reads it from the settings.
    */
   onlyWith?: "payOnBehalf";
+  /**
+   * True for a tool whose call, when it answers ok, is the last thing the run does: the
+   * runner carries out no later call and asks the model nothing more. Read from this
+   * declaration only, never from anything the model wrote. A call that was refused does not
+   * end the run.
+   */
+  endsRun?: true;
   run(ctx: ToolContext, args: Args): Promise<ToolOutput>;
 }
 
@@ -1022,6 +1036,11 @@ export function mustBeActing(ctx: Pick<ToolContext, "actingTool">): void {
  */
 export function toolActs(name: string): boolean {
   return ALL_TOOLS.some((def) => def.name === name && def.acts === true);
+}
+
+/** Whether a call to this tool ends the run once it answers ok. Asked of the tool's own declaration. */
+export function toolEndsRun(name: string): boolean {
+  return ALL_TOOLS.some((def) => def.name === name && def.endsRun === true);
 }
 
 /** Every tool's name and whether it is marked as acting, for the test that checks the marks. */

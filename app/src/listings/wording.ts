@@ -32,6 +32,12 @@ export interface CardOptions {
   withAddress: boolean;
   /** The car's number in a list, when the card is one of a list. */
   number?: number | undefined;
+  /**
+   * The price the buyer was last shown, on the card of a price drop (docs/alerts.md). The
+   * line under the price says how far it came down, and is left out unless the price now is
+   * lower.
+   */
+  dropFrom?: number | null | undefined;
 }
 
 /** The comparison is shown only over at least this many similar cars (rule 7). */
@@ -118,6 +124,20 @@ function distanceWords(miles: number): string {
   return whole < 1 ? "under a mile away" : `${count(whole, "mile", "miles")} away`;
 }
 
+/**
+ * "Down $600 from $25,480", or null when there is no drop to tell: no price, no earlier price,
+ * or a price that is not lower than it was.
+ */
+export function dropLine(
+  price: number | null,
+  shownPrice: number | null | undefined,
+): string | null {
+  if (price === null || shownPrice === null || shownPrice === undefined || !(price < shownPrice)) {
+    return null;
+  }
+  return `Down ${dollars(shownPrice - price)} from ${dollars(shownPrice)}`;
+}
+
 /** One car's card, as the words that follow its photo. Lines with nothing to say are left out. */
 export function cardText(row: CardFacts, options: CardOptions): string {
   const lines: string[] = [];
@@ -130,6 +150,10 @@ export function cardText(row: CardFacts, options: CardOptions): string {
   ].filter((part): part is string => part !== null);
   if (priceAndMiles.length > 0) {
     lines.push(priceAndMiles.join(DOT));
+  }
+  const drop = dropLine(row.price, options.dropFrom);
+  if (drop) {
+    lines.push(drop);
   }
   if (row.price !== null && row.priceWithFees !== null && row.priceWithFees > row.price) {
     lines.push(`${dollars(row.priceWithFees)} with dealer fees`);

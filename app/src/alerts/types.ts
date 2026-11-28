@@ -6,6 +6,31 @@ import type { RunSummary } from "../agent/runner.js";
 import type { Scope } from "../db/scope.js";
 import type { SearchFound } from "../events/types.js";
 
+/** One car of a search.found event, as the event names it. */
+export type AlertItem = SearchFound["items"][number];
+
+/**
+ * What an alert run's tools are told about its event: the search and the items that still
+ * stand, as code checked them against the buyer's stored rows before the model was asked.
+ * The tools take listing ids from the model and accept only these, so the model never names
+ * a search, a customer or a car the check did not report.
+ */
+export interface AlertFacts {
+  searchId: string;
+  items: readonly AlertItem[];
+  /** The limits code holds an alert to, from the settings. */
+  limits: AlertLimits;
+}
+
+/** The settings an alert is checked against when it is decided and again when it is recorded. */
+export interface AlertLimits {
+  quietStartHour: number;
+  quietEndHour: number;
+  unaskedPerDay: number;
+  PRICE_DROP_MIN_DOLLARS: number;
+  PRICE_DROP_MIN_PERCENT: number;
+}
+
 export interface AlertRunInput {
   /** The buyer's scope, holding the event's claim: every transaction renews it. */
   scope: Scope;
@@ -16,10 +41,15 @@ export interface AlertRunInput {
    * Starts this event's model run, as the runner runs every other: trust "alert", the model
    * MODEL_ALERTS names, the tools toolsFor("alert") offers, the trace and the runner's limits.
    * The note is written by code and goes after the conversation, before the state note
-   * (buildContext). It sends no fixed line when the run says nothing, and shares no contact
-   * card. Call it at most once: an alert run that is not worth a model call is not made.
+   * (buildContext). `alert` reaches the run's tools through their context. It sends no fixed
+   * line when the run says nothing, and shares no contact card. Call it at most once: an
+   * alert run that is not worth a model call is not made.
    */
-  runModel(input: { conversationId: string; eventNote: string }): Promise<RunSummary>;
+  runModel(input: {
+    conversationId: string;
+    eventNote: string;
+    alert: AlertFacts;
+  }): Promise<RunSummary>;
 }
 
 /** What a search.found event does. */

@@ -12,12 +12,9 @@ import {
   inArray,
   isNotNull,
   isNull,
-  like,
   lte,
   max,
-  not,
   notInArray,
-  or,
   sql,
 } from "drizzle-orm";
 import type { Clock } from "../core/clock.js";
@@ -30,6 +27,7 @@ import type { IngestResult } from "../events/router.js";
 import type { InboundEvent } from "../events/types.js";
 import { StillLookingData } from "./handlers.js";
 import { mustWait, TIMER_LIMITS, type TimerSettings } from "./settings.js";
+import { unaskedTextsToday } from "./unasked.js";
 
 const DAY_MS = 86_400_000;
 /** The most quiet buyers one pass looks at. The rest wait for the next. */
@@ -274,32 +272,33 @@ export class TimerSweep {
   }
 
   /**
-   * How many timers were raised for each of these customers in the last 24 hours and sent
-   * the buyer a text, or may have, or have not been handled yet: the count the daily cap is
-   * checked against. A timer whose run found nothing to say is left out, so that it does
-   * not use up a place a real text could have had.
+   * The count the daily cap is checked against for each of these customers: their unasked
+   * texts today (unaskedTextsToday), and the timers raised in the last day whose run has not
+   * yet ended. A raised timer's text is not written until its run, which a slow queue can
+   * hold, so without those a pass could raise more than the cap before any of them is
+   * handled. The run checks the cap again, under the buyer's lock, before it writes a word.
    */
-  private async raisedLately(
+  private async countedToday(
     tx: Tx,
-    customerIds: readonly string[],
+    waiting: readonly { customerId: string; timezone: string }[],
     now: Date,
   ): Promise<Map<string, number>> {
-    const who = [...new Set(customerIds)];
-    if (who.length === 0) {
-      return new Map();
+    const counts = new Map<string, number>();
+    for (const buyer of waiting) {
+      const sent = await unaskedTextsToday(tx, { ...buyer, now });
+      const [inFlight] = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(timers)
+        .where(
+          and(
+            eq(timers.customerId, buyer.customerId),
+            gt(timers.raisedAt, new Date(now.getTime() - DAY_MS)),
+            isNull(timers.handledAt),
+          ),
+        );
+      counts.set(buyer.customerId, sent + (inFlight?.count ?? 0));
     }
-    const recent = await tx
-      .select({ customerId: timers.customerId, count: sql<number>`count(*)::int` })
-      .from(timers)
-      .where(
-        and(
-          inArray(timers.customerId, who),
-          gt(timers.raisedAt, new Date(now.getTime() - DAY_MS)),
-          or(isNull(timers.outcome), not(like(timers.outcome, "skipped:%"))),
-        ),
-      )
-      .groupBy(timers.customerId);
-    return new Map(recent.map((row) => [row.customerId, row.count]));
+    return counts;
   }
 
   /**
@@ -324,13 +323,12 @@ export class TimerSweep {
         .orderBy(sql`min(${timers.dueAt})`, asc(timers.customerId))
         .limit(TIMER_LIMITS.customersPerPass);
       // Quiet hours hold everything of the buyer's. A timer stays due.
-      const awake = waiting
-        .filter((row) => !mustWait(now, row.timezone, this.deps.settings))
-        .map((row) => row.customerId);
+      const awakeBuyers = waiting.filter((row) => !mustWait(now, row.timezone, this.deps.settings));
+      const awake = awakeBuyers.map((row) => row.customerId);
       if (awake.length === 0) {
         return { due: [], counts: new Map<string, number>() };
       }
-      const lately = await this.raisedLately(tx, awake, now);
+      const lately = await this.countedToday(tx, awakeBuyers, now);
       const capped = awake.filter((customerId) => (lately.get(customerId) ?? 0) >= cap);
       const rows = await tx
         .select({ id: timers.id, customerId: timers.customerId, kind: timers.kind })

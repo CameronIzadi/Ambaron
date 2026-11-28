@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import type { Outbox } from "../actions/outbox.js";
-import type { AlertRunner } from "../alerts/types.js";
+import type { AlertFacts, AlertRunner } from "../alerts/types.js";
 import type { Approvals } from "../approvals/service.js";
 import type { PlanSettings } from "../billing/entitlements.js";
 import type { BillingEvents, PlanLinks } from "../billing/types.js";
@@ -43,6 +43,7 @@ import {
   keyMaker,
   type ToolContext,
   toolActs,
+  toolEndsRun,
   toolsFor,
 } from "./tools.js";
 import { Trace } from "./trace.js";
@@ -501,6 +502,7 @@ export class Runner {
               effort: this.deps.efforts?.alerts,
               eventNote: input.eventNote,
               buyerWords: [],
+              alert: input.alert,
             }),
         });
       }
@@ -534,6 +536,8 @@ export class Runner {
       firstMessage?: boolean | undefined;
       /** True when the buyer's own text started this run, so it must not end with nothing said. */
       buyerText?: boolean | undefined;
+      /** In an alert run, its event's checked items, for the alert tools (src/alerts/types.ts). */
+      alert?: AlertFacts | undefined;
     },
   ): Promise<RunSummary> {
     const { clock } = this.deps;
@@ -588,6 +592,7 @@ export class Runner {
       textUnconfirmed: false,
       approvalsAsked: 0,
       toolErrors: [],
+      ...(input.alert ? { alert: input.alert } : {}),
     };
     const context = await buildContext(scope, {
       trust: input.trust,
@@ -696,12 +701,19 @@ export class Runner {
       transcript.push({ role: "assistant_tool_calls", calls: response.toolCalls });
       // Whether this answer was nothing but replies, and every one of them went.
       let onlySentReplies = true;
+      // Set once a call to a tool declared to end the run has answered ok (toolEndsRun). The
+      // calls after it in the same answer are not carried out.
+      let ended = false;
       toolContext.replyFinished = undefined;
       for (const toolCall of response.toolCalls) {
-        const output =
-          toolsUsed.length >= maxToolCalls
+        const output = ended
+          ? { ok: false, error: "the run ended with an earlier call. Nothing more is done." }
+          : toolsUsed.length >= maxToolCalls
             ? { ok: false, error: "this run has used all its tool calls. Stop here." }
             : await executeTool(toolContext, toolCall.name, toolCall.arguments);
+        if (!ended && output.ok === true && toolEndsRun(toolCall.name)) {
+          ended = true;
+        }
         if (toolsUsed.length < maxToolCalls) {
           toolsUsed.push(toolCall.name);
         }
@@ -731,6 +743,10 @@ export class Runner {
       // reach policy, and it changes nothing about what is sent, the cap on texts, the
       // fixed lines for a run that said nothing, the contact card or which model answers.
       if (onlySentReplies && toolContext.replyFinished === true) {
+        break;
+      }
+      // An alert run ends on the one call that settled its event (send_alert or send_nothing).
+      if (ended) {
         break;
       }
     }

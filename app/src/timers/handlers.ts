@@ -1,21 +1,19 @@
 // What a timer.fired event does. No model is asked: code reads the timer and what it is
 // about again, in the buyer's scope, and sends one text in fixed words or none. See docs/timers.md.
 
-import { and, eq, gt, inArray, isNotNull, isNull, max, ne, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, max } from "drizzle-orm";
 import { z } from "zod";
 import type { Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import type { Clock } from "../core/clock.js";
-import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { ensureCustomerConversation, lockCustomer } from "../db/queries.js";
 import { actions, customers, messages, searches, type TimerKind, timers } from "../db/schema.js";
 import type { Scope } from "../db/scope.js";
 import type { TimerFired } from "../events/types.js";
 import { DEFAULT_TIMEZONE, mustWait, type TimerSettings } from "./settings.js";
+import { timerTextKey, unaskedTextsToday } from "./unasked.js";
 import { STILL_LOOKING_PAUSED_TEXT, STILL_LOOKING_TEXT } from "./wording.js";
-
-const DAY_MS = 86_400_000;
 
 export type TimerRow = typeof timers.$inferSelect;
 
@@ -38,44 +36,6 @@ export interface TimerHandlersDeps extends TimerSendDeps {
 export type TimerVerdict = { body: string } | { skip: string };
 
 /**
- * How many unasked texts the buyer has had in the last 24 hours: texts recorded for their other
- * timers that went out, may have, or are on their way. A text that failed, and a timer that
- * said nothing, are not counted. Read under the buyer's lock, so two timers handled together
- * cannot both find room for one more.
- */
-async function unaskedLately(tx: Tx, timer: TimerRow, now: Date): Promise<number> {
-  const since = new Date(now.getTime() - DAY_MS);
-  const others = await tx
-    .select({ id: timers.id })
-    .from(timers)
-    .where(
-      and(
-        ne(timers.id, timer.id),
-        isNotNull(timers.raisedAt),
-        or(isNull(timers.handledAt), gt(timers.handledAt, since)),
-      ),
-    );
-  if (others.length === 0) {
-    return 0;
-  }
-  const texts = await tx
-    .select({ id: actions.id })
-    .from(actions)
-    .where(
-      and(
-        eq(actions.kind, "message.send"),
-        inArray(
-          actions.idempotencyKey,
-          others.map((other) => idempotencyKey("timer", other.id)),
-        ),
-        gt(actions.createdAt, since),
-        inArray(actions.status, ["approved", "sending", "sent", "unknown"]),
-      ),
-    );
-  return texts.length;
-}
-
-/**
  * Why a timer handled now may not text the buyer, if it may not. The limits are checked here,
  * when the text would be written, and not only when the timer was raised: a queue can hold a
  * raised timer past the start of the buyer's quiet hours, or until other timers have used up
@@ -88,7 +48,12 @@ async function heldBack(tx: Tx, deps: TimerSendDeps, timer: TimerRow): Promise<s
   if (mustWait(now, customer?.timezone ?? DEFAULT_TIMEZONE, deps.settings)) {
     return "quiet hours";
   }
-  if ((await unaskedLately(tx, timer, now)) >= deps.settings.unaskedPerDay) {
+  const today = await unaskedTextsToday(tx, {
+    customerId: timer.customerId,
+    timezone: customer?.timezone ?? DEFAULT_TIMEZONE,
+    now,
+  });
+  if (today >= deps.settings.unaskedPerDay) {
     return "daily cap";
   }
   return undefined;
@@ -112,7 +77,7 @@ export async function sendTimerText(
     await lockCustomer(tx, scope.customerId);
     // A text an earlier try wrote down stands, whatever the rows say by now: housekeeping
     // would send it in any case, and the outcome must say what really happened to it.
-    const before = await deps.outbox.findByKey(tx, idempotencyKey("timer", timer.id));
+    const before = await deps.outbox.findByKey(tx, timerTextKey(timer.id));
     if (before) {
       return { actionId: before.id };
     }
@@ -127,7 +92,7 @@ export async function sendTimerText(
     const { action } = await deps.outbox.record(tx, {
       customerId: scope.customerId,
       kind: "message.send",
-      idempotencyKey: idempotencyKey("timer", timer.id),
+      idempotencyKey: timerTextKey(timer.id),
       payload: {
         conversationId: await ensureCustomerConversation(tx, scope.customerId),
         body: verdict.body,

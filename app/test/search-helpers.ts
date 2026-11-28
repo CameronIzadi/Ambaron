@@ -2,15 +2,14 @@
 // question look across customers, so the tests of those have a database of their own each.
 
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import type { ModelRequest } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
-import type { StandInAlerts } from "../src/alerts/stand-in.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { actions, customers, listings, searches } from "../src/db/schema.js";
+import { actions, customers, events, listings, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
-import type { SearchFound } from "../src/events/types.js";
+import { SearchFound } from "../src/events/types.js";
 import type { FakeListings } from "../src/listings/fake.js";
 import { type PaceClock, RequestPace, SearchCheck } from "../src/searches/check.js";
 import { byBuyerText, type Harness, newPhone, type Turn, toolOutputs } from "./helpers.js";
@@ -82,9 +81,16 @@ export function fakeListings(h: Harness): FakeListings {
   return h.ambaron.fakeListings;
 }
 
-/** The search.found events the stand-in for alerts was handed, oldest first. */
-export function alertsHandled(h: Harness): SearchFound[] {
-  return (h.ambaron.alerts as StandInAlerts).handled;
+/** The search.found events the checks raised, oldest first, as they were stored. */
+export async function alertsHandled(h: Harness): Promise<SearchFound[]> {
+  const rows = await systemRun(h.ambaron.db, (tx) =>
+    tx
+      .select({ payload: events.payload })
+      .from(events)
+      .where(eq(events.type, "search.found"))
+      .orderBy(asc(events.arrival)),
+  );
+  return rows.map((row) => SearchFound.parse(row.payload));
 }
 
 /** A clock for the pace of requests that moves only when a check waits, and notes each wait. */

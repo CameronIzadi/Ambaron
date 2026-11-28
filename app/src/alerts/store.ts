@@ -1,0 +1,68 @@
+// The one file in src/alerts/ that uses the owner role (docs/alerts.md, rule 11). The run role
+// has no right to write customers.unasked_off_at, so turning unasked texts off and on happens
+// here and nowhere else, and never from a tool. The customer is the scope's, never anything
+// read from the buyer's words. Every query names the customer itself: row security does not
+// apply to the owner.
+
+import { eq } from "drizzle-orm";
+import type { ActionRow, Outbox } from "../actions/outbox.js";
+import { allowMessageToCustomer } from "../agent/policy.js";
+import { idempotencyKey } from "../core/ids.js";
+import type { Db } from "../db/client.js";
+import { lockCustomer } from "../db/queries.js";
+import { customers } from "../db/schema.js";
+import { systemRun } from "../db/scope.js";
+import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT } from "./wording.js";
+
+/** The key of the one confirmation an opt-out word's event may send. */
+export function optOutTextKey(eventId: string): string {
+  return idempotencyKey("opt-out", eventId);
+}
+
+/**
+ * Turns the buyer's unasked texts off or on and writes down the one fixed text that says so,
+ * in one transaction under their lock. Asked again for the same event, it finds that text by
+ * its key and changes nothing more. Turned off twice, the first moment stays on record.
+ * Returns the text to send.
+ */
+export async function setUnaskedTexts(
+  db: Db,
+  outbox: Outbox,
+  input: { customerId: string; eventId: string; conversationId: string; on: boolean; now: Date },
+): Promise<ActionRow | undefined> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const key = optOutTextKey(input.eventId);
+    const done = await outbox.findByKey(tx, key);
+    if (done) {
+      return done;
+    }
+    const [buyer] = await tx
+      .select({ offAt: customers.unaskedOffAt })
+      .from(customers)
+      .where(eq(customers.id, input.customerId))
+      .limit(1);
+    if (!buyer) {
+      return undefined;
+    }
+    await tx
+      .update(customers)
+      .set({ unaskedOffAt: input.on ? null : (buyer.offAt ?? input.now) })
+      .where(eq(customers.id, input.customerId));
+    const { action } = await outbox.record(tx, {
+      customerId: input.customerId,
+      kind: "message.send",
+      idempotencyKey: key,
+      payload: {
+        conversationId: input.conversationId,
+        body: input.on ? ALERTS_ON_TEXT : ALERTS_OFF_TEXT,
+        // The texting provider may block a number that sent an opt-out word, so this text
+        // may fail. A failure raises no second text.
+        notice: true,
+      },
+      status: "approved",
+      grant: allowMessageToCustomer("the fixed text that confirms the buyer's opt-out word"),
+    });
+    return action;
+  });
+}

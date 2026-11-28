@@ -36,7 +36,8 @@ import {
 } from "./helpers.js";
 
 const ZERO = "00000000-0000-0000-0000-000000000000";
-const TRUSTS: Trust[] = ["customer", "third_party", "system"];
+// "alert" is among them, so the two tools of an alert run are walked like every other.
+const TRUSTS: Trust[] = ["customer", "third_party", "system", "alert"];
 /** The payment tool is offered only with PAY_ON_BEHALF on, and it is checked here too. */
 const ON = { payOnBehalf: true };
 
@@ -77,6 +78,8 @@ describe("how an optional argument is declared to the model", () => {
       "reply_to_customer",
       "resume_search",
       "save_search",
+      "send_alert",
+      "send_nothing",
       "show_matches",
       "show_products",
       "update_card",
@@ -904,7 +907,7 @@ describe("ids inside a list", () => {
         (property) => property.type === "array",
       ),
     ).map((spec) => spec.name);
-    expect(names.sort()).toEqual(["change_search", "save_search", "show_products"]);
+    expect(names.sort()).toEqual(["change_search", "save_search", "send_alert", "show_products"]);
     // And the two tools of products are among the tools every check above walks.
     for (const name of ["find_products", "show_products"]) {
       expect(ALL.map((spec) => spec.name)).toContain(name);
@@ -920,6 +923,22 @@ describe("ids inside a list", () => {
         await executeTool(ctx, "show_products", JSON.stringify({ product_ids: ids })),
         JSON.stringify(ids),
       ).toEqual(refused("product_ids"));
+    }
+  });
+
+  it("refuses the all-zeros id among the listing ids of send_alert, before the tool runs", async () => {
+    // As above: no scope, so a lookup would answer "the tool failed" instead.
+    const ctx = contextFor("send_alert");
+    expect(ctx.trust).toBe("alert");
+    for (const ids of [[ZERO], [REAL, ZERO]]) {
+      expect(
+        await executeTool(
+          ctx,
+          "send_alert",
+          JSON.stringify({ listing_ids: ids, message: "Worth a look." }),
+        ),
+        JSON.stringify(ids),
+      ).toEqual(refused("listing_ids"));
     }
   });
 

@@ -19,6 +19,7 @@ import { customerScope, type Scope, systemRun } from "../db/scope.js";
 import {
   type ListingRow,
   loadListings,
+  markListingsGone,
   markListingsShown,
   nextListNumber,
 } from "../listings/store.js";
@@ -86,6 +87,8 @@ interface ResolvedCars {
   cards: { photo: string | null; text: string }[];
   /** The cars to mark shown once the text is recorded as sent, with what their cards said. */
   shown: { id: string; price: number | null; seq: number | null }[];
+  /** The cars the text says are no longer listed, marked gone once it is recorded as sent. */
+  gone: string[];
 }
 
 /** Linq takes at most this many parts in one message. */
@@ -716,6 +719,7 @@ export class Outbox {
           ...new Set([...(payload.shows ?? []), ...target.carried.map((entry) => entry.id)]),
         ],
         shownCars: cars?.shown ?? [],
+        goneCars: cars?.gone ?? [],
         // What the thread keeps: the cards and the words with their placeholders.
         stored: cars
           ? [...cars.cards.map((card) => card.text), payload.body].join("\n\n")
@@ -746,6 +750,8 @@ export class Outbox {
         // Only now has the buyer been shown these products, and these cars at these prices.
         await markProductsShown(tx, outgoing.shownProducts, now);
         await markListingsShown(tx, outgoing.shownCars, now);
+        // And only now has the buyer been told these cars are no longer listed.
+        await markListingsGone(tx, outgoing.goneCars);
         // Only now has the buyer read the search back, so only now does it count.
         if (payload.readBack) {
           await activateReadBack(tx, action.id, payload.readBack, now);
@@ -817,10 +823,12 @@ export class Outbox {
     let number = named.numbered ? await nextListNumber(tx, now) : undefined;
     const cards: ResolvedCars["cards"] = [];
     const shown: ResolvedCars["shown"] = [];
+    const gone: string[] = [];
     named.items.forEach((item, at) => {
       const row = rows[at] as ListingRow;
       if (item.gone) {
         cards.push({ photo: null, text: goneCardText(row) });
+        gone.push(row.id);
         return;
       }
       if (row.status === "gone") {
@@ -829,12 +837,19 @@ export class Outbox {
       const seq = number ?? null;
       cards.push({
         photo: row.photoUrl,
-        text: cardText(row, { now, timezone, withAddress: named.addresses === true, number }),
+        text: cardText(row, {
+          now,
+          timezone,
+          withAddress: named.addresses === true,
+          number,
+          // Both figures of the drop are the stored row's, read at this moment.
+          dropFrom: item.drop ? row.shownPrice : undefined,
+        }),
       });
       shown.push({ id: row.id, price: row.price, seq });
       number = number === undefined ? undefined : number + 1;
     });
-    return { cards, shown };
+    return { cards, shown, gone };
   }
 
   /**

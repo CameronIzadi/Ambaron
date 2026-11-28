@@ -123,6 +123,7 @@ describe("boundaries in the code", () => {
       "src/account/service.ts", // the website: a sign-in link or a session is found by its hash before any customer is known, and its tables have no grant for the run role
       "src/actions/outbox.ts", // the sweeps, which look across customers for stuck work
       "src/agent/runner.ts", // claiming an event, before its customer's scope is opened
+      "src/alerts/store.ts", // turning the buyer's unasked texts off and on: the run role cannot write unasked_off_at
       "src/approvals/service.ts", // finding an approval by its token
       "src/billing/store.ts", // changing a buyer's plan and reading their provider ids: the run role can write neither the plan nor billing_accounts
       "src/db/scope.ts", // where it is defined

@@ -57,6 +57,18 @@ export function allowContactCard(trust: Trust): Grant | undefined {
 }
 
 /**
+ * The grant for one alert: a text the buyer did not ask for, carrying cars a check found
+ * (docs/alerts.md). Only a run started by a check of car listings gets one. Every other kind
+ * of run gets none, so no tool of a buyer's run, a report or a timer can record an alert. The
+ * limits on an unasked text are code's, checked when the alert is recorded.
+ */
+export function allowAlert(trust: Trust): Grant | undefined {
+  return trust === "alert"
+    ? grant("an alert about the cars a scheduled check found, inside the limits on unasked texts")
+    : undefined;
+}
+
+/**
  * The text with a sign-in link, asked for on the website by someone who typed the buyer's number.
  * It goes only to the buyer's own number, and the website's code limits how many go out.
  */

@@ -80,6 +80,16 @@ function dayOnClock(at: Date, timezone: string): { year: number; month: number; 
 }
 
 /**
+ * The instant the current calendar day began on a clock in this timezone: midnight there. A
+ * timezone the runtime cannot read is taken as the default, as the timers do. On a day whose
+ * midnight the clock skips, it is the first moment the clock shows that day.
+ */
+export function dayStartOnClock(at: Date, timezone: string): Date {
+  const zone = readableZone(timezone);
+  return instantOnClock(dayOnClock(at, zone), { hour: 0, minute: 0 }, zone);
+}
+
+/**
  * The first check time after `after`: the plan's times of day on the buyer's clock, each moved
  * on by the search's spread. Asked of the plan and the timezone as they are at the moment it
  * is worked out, so a change of plan or of clock counts from the next check on.

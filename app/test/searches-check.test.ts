@@ -9,7 +9,12 @@ import type { Database } from "../src/db/client.js";
 import { customers, events, listingCalls, listings, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { visorTime } from "../src/listings/fake.js";
-import { markListingsShown, storeListings } from "../src/listings/store.js";
+import {
+  markDropsPassed,
+  markListingsGone,
+  markListingsShown,
+  storeListings,
+} from "../src/listings/store.js";
 import { FAILING_LINE, STATS_CALLS_MAX } from "../src/searches/check.js";
 import { nextCheckAt } from "../src/searches/schedule.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
@@ -116,7 +121,7 @@ describe("a check", () => {
     expect((one?.found ?? 0) + (two?.found ?? 0)).toBe(1);
     expect(newestAsked(h)).toHaveLength(1);
     expect((await searchRow(h, id))?.checkCount).toBe(1);
-    expect(alertsHandled(h)).toHaveLength(1);
+    expect(await alertsHandled(h)).toHaveLength(1);
   });
 
   it("writes no event, and starts nothing, when it finds nothing new", async () => {
@@ -130,7 +135,7 @@ describe("a check", () => {
       tx.select().from(events).where(eq(events.type, "search.found")),
     );
     expect(found).toEqual([]);
-    expect(alertsHandled(h)).toEqual([]);
+    expect(await alertsHandled(h)).toEqual([]);
     expect(h.messaging.bodies(phone)).toHaveLength(texts);
     expect(h.model.requests).toHaveLength(asked);
     expect(await searchRow(h, id)).toMatchObject({ checkCount: 1, failedChecks: 0 });
@@ -155,7 +160,7 @@ describe("a check", () => {
     const fresh = fakeListings(h).add({ make: "Honda", model: "CR-V" });
     await makeDue(h, id);
     expect(await checkFor(h).run()).toMatchObject({ found: 1 });
-    const [event] = alertsHandled(h);
+    const [event] = await alertsHandled(h);
     const cars = await carsOf(h, id);
     const freshRow = cars.find((car) => car.vin === fresh.vin);
     expect(event).toMatchObject({
@@ -227,7 +232,7 @@ describe("a check", () => {
       expect(entry.query.models).toHaveLength(1);
       expect(entry.query.years).toHaveLength(1);
     }
-    const [event] = alertsHandled(h);
+    const [event] = await alertsHandled(h);
     expect(event?.items).toHaveLength(8);
     const cars = await carsOf(h, id);
     expect(cars).toHaveLength(8);
@@ -246,7 +251,7 @@ describe("a check", () => {
     ]);
   });
 
-  it("reports a price lower by $300 as a drop, once, and one lower by $100 as nothing", async () => {
+  it("reports a price lower by $300 as a drop until an alert settles it, and one lower by $100 as nothing", async () => {
     const { h, scope } = await setup();
     const id = await runningSearch(h, scope);
     const car = await shownCar(h, scope, id, 25_000);
@@ -261,15 +266,28 @@ describe("a check", () => {
     fakeListings(h).setPrice(car.vin, 24_700);
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ found: 1 });
-    expect(alertsHandled(h).at(-1)?.items).toEqual([{ listingId: car.id, kind: "price_drop" }]);
+    expect((await alertsHandled(h)).at(-1)?.items).toEqual([
+      { listingId: car.id, kind: "price_drop" },
+    ]);
 
+    // The alert run said nothing (the scripted model has no answer for it), so the drop is
+    // still unsettled and the next check reports it again.
+    h.clock.advanceMinutes(60);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ found: 1 });
+    expect(await alertsHandled(h)).toHaveLength(2);
+    expect((await carsOf(h, id))[0]).toMatchObject({ price: 24_700, shownPrice: 25_000 });
+
+    // An alert that left it out moves the shown price to the price now: then it is not
+    // reported again until the price falls by enough from there.
+    await scope.run((tx) => markDropsPassed(tx, [car.id]));
     h.clock.advanceMinutes(60);
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
-    expect(alertsHandled(h)).toHaveLength(1);
+    expect(await alertsHandled(h)).toHaveLength(2);
   });
 
-  it("reports a shown car missing from the recheck as gone, once, and marks it so", async () => {
+  it("reports a shown car missing from the recheck as gone, and leaves it shown until an alert settles it", async () => {
     const { h, scope } = await setup();
     const id = await runningSearch(h, scope);
     const car = await shownCar(h, scope, id);
@@ -277,15 +295,24 @@ describe("a check", () => {
     fakeListings(h).remove(car.vin);
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ found: 1 });
-    expect(alertsHandled(h).at(-1)?.items).toEqual([{ listingId: car.id, kind: "gone" }]);
-    expect((await carsOf(h, id))[0]?.status).toBe("gone");
+    expect((await alertsHandled(h)).at(-1)?.items).toEqual([{ listingId: car.id, kind: "gone" }]);
+    expect((await carsOf(h, id))[0]?.status).toBe("shown");
     const rechecks = fakeListings(h).queries.filter((entry) => entry.query.vins.length > 0);
     expect(rechecks.at(-1)?.query.vins).toEqual([car.vin]);
 
+    // No alert settled it, so the next check reports it again.
+    h.clock.advanceMinutes(60);
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ found: 1 });
+    expect(await alertsHandled(h)).toHaveLength(2);
+
+    // Once it is settled as gone, it is not reported again.
+    await scope.run((tx) => markListingsGone(tx, [car.id]));
     h.clock.advanceMinutes(60);
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
-    expect(alertsHandled(h)).toHaveLength(1);
+    expect(await alertsHandled(h)).toHaveLength(2);
+    expect((await carsOf(h, id))[0]?.status).toBe("gone");
   });
 
   it("reports a car the recheck finds no longer for sale as gone", async () => {
@@ -299,7 +326,7 @@ describe("a check", () => {
     fakeListings(h).add({ ...held, vin: shown.vin, inventory_status: "sold" });
     await makeDue(h, id);
     await checkFor(h).run();
-    expect(alertsHandled(h).at(-1)?.items).toEqual([{ listingId: shown.id, kind: "gone" }]);
+    expect((await alertsHandled(h)).at(-1)?.items).toEqual([{ listingId: shown.id, kind: "gone" }]);
   });
 
   it("changes nothing stored but its count when the provider fails, and logs the third failure in a row once", async () => {
@@ -318,7 +345,7 @@ describe("a check", () => {
     }
     expect(logged).toEqual([FAILING_LINE]);
     expect(await carsOf(h, id)).toEqual(before);
-    expect(alertsHandled(h)).toEqual([]);
+    expect(await alertsHandled(h)).toEqual([]);
     fakeListings(h).mode = "ok";
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ checked: 1 });
@@ -345,7 +372,7 @@ describe("a check", () => {
     expect(fakeListings(h).queries.length).toBe(asked);
     expect((await searchRow(h, paused))?.checkCount).toBe(0);
     expect((await searchRow(h, off))?.checkCount).toBe(0);
-    expect(alertsHandled(h)).toEqual([]);
+    expect(await alertsHandled(h)).toEqual([]);
   });
 
   it("holds a free buyer to one checked search, and checks a second on Plus", async () => {
@@ -447,7 +474,7 @@ describe("a check", () => {
     };
     await checkFor(h).run();
     expect(await carsOf(h, id)).toEqual([]);
-    expect(alertsHandled(h)).toEqual([]);
+    expect(await alertsHandled(h)).toEqual([]);
     const shown = await systemRun(h.ambaron.db, (tx) =>
       tx
         .select()

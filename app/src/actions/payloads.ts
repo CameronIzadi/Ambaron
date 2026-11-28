@@ -37,14 +37,22 @@ export const MessagePayload = z.object({
    * (docs/listings.md, rule 3). Never an address, a price or a mileage. Code resolves each row
    * when the text is sent: for each car in this order its photo, when rule 10 gave it one,
    * then its card, and after the cars the text's own words. A car marked `gone` gets the
-   * one-line card of a car no longer listed and no photo. A text whose cars cannot all be
-   * resolved is not sent. The cars count as shown, at the prices on their cards, only once
-   * this text is recorded as sent.
+   * one-line card of a car no longer listed and no photo, and it is marked gone once this text
+   * is recorded as sent. A car marked `drop` is a price drop (docs/alerts.md): its card has one
+   * more line under the price, how far the stored price is below the price it was last shown
+   * at, when it still is. A text whose cars cannot all be resolved is not sent. The cars count
+   * as shown, at the prices on their cards, only once this text is recorded as sent.
    */
   cars: z
     .object({
       items: z
-        .array(z.object({ listing: z.uuid(), gone: z.boolean().optional() }))
+        .array(
+          z.object({
+            listing: z.uuid(),
+            gone: z.boolean().optional(),
+            drop: z.boolean().optional(),
+          }),
+        )
         .min(1)
         .max(10)
         .refine((items) => new Set(items.map((item) => item.listing)).size === items.length, {

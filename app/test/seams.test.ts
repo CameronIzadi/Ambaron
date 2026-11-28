@@ -10,7 +10,8 @@ import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { executeTool, type ToolContext, toolMarks, toolsFor } from "../src/agent/tools.js";
 import { optOutGate } from "../src/alerts/opt-out.js";
-import { StandInAlerts } from "../src/alerts/stand-in.js";
+import { Alerts } from "../src/alerts/runner.js";
+import { ALERTS_OFF_TEXT } from "../src/alerts/wording.js";
 import { allowanceGate, WholeMessageCommands } from "../src/billing/allowance.js";
 import { Billing } from "../src/billing/service.js";
 import { NOW_PLUS_TEXT } from "../src/billing/wording.js";
@@ -27,6 +28,15 @@ import {
   replyOnce,
   toolOutputs,
 } from "./helpers.js";
+
+/** The limits an alert is held to, as the default settings give them. */
+const LIMITS = {
+  quietStartHour: 21,
+  quietEndHour: 8,
+  unaskedPerDay: 3,
+  PRICE_DROP_MIN_DOLLARS: 250,
+  PRICE_DROP_MIN_PERCENT: 1,
+};
 
 let database: Database;
 beforeAll(async () => {
@@ -87,6 +97,7 @@ describe("a check's search.found event", () => {
     const texts = h.messaging.sent.length;
     const event = searchFound(customerId);
     const billing = vi.spyOn(h.ambaron.billing, "apply");
+    const handled = vi.spyOn(h.ambaron.alerts, "handle");
 
     const first = await h.ambaron.router.ingest(event);
     if (first.status !== "accepted") {
@@ -97,12 +108,14 @@ describe("a check's search.found event", () => {
       trust: "alert",
       attempts: 1,
     });
-    expect(h.ambaron.alerts).toBeInstanceOf(StandInAlerts);
-    expect((h.ambaron.alerts as StandInAlerts).handled).toEqual([event]);
+    expect(h.ambaron.alerts).toBeInstanceOf(Alerts);
+    expect(handled).toHaveBeenCalledTimes(1);
+    expect(handled.mock.calls[0]?.[0].event).toEqual(event);
 
-    // The same check handed over again is dropped by its id.
+    // The same check handed over again is dropped by its id. Its listing is no row of the
+    // buyer's, so the alert runner asked no model either.
     expect(await h.ambaron.router.ingest(event)).toEqual({ status: "duplicate" });
-    expect((h.ambaron.alerts as StandInAlerts).handled).toHaveLength(1);
+    expect(handled).toHaveBeenCalledTimes(1);
     expect(h.model.requests).toHaveLength(asked);
     expect(h.messaging.sent).toHaveLength(texts);
     expect(billing).not.toHaveBeenCalled();
@@ -110,6 +123,7 @@ describe("a check's search.found event", () => {
 
   it("is dropped when it names nobody, and refused when its items are not 1 to 8", async () => {
     const h = harness(database);
+    const handled = vi.spyOn(h.ambaron.alerts, "handle");
     expect(await h.ambaron.router.ingest(searchFound(randomUUID()))).toEqual({
       status: "dropped",
       reason: "no customer matched this event",
@@ -129,7 +143,7 @@ describe("a check's search.found event", () => {
       }
       expect((await storedEvent(h, stored.eventId))?.status).toBe("failed");
     }
-    expect((h.ambaron.alerts as StandInAlerts).handled).toEqual([]);
+    expect(handled).not.toHaveBeenCalled();
   });
 
   it("is dropped in silence after three failed tries: an unasked text has no apology", async () => {
@@ -190,6 +204,7 @@ describe("a check's search.found event", () => {
       return input.runModel({
         conversationId,
         eventNote: "[The cars a check found, written by code.]",
+        alert: { searchId: input.event.searchId, items: [], limits: LIMITS },
       });
     });
 
@@ -199,7 +214,7 @@ describe("a check's search.found event", () => {
     expect(alertRequests.length).toBeGreaterThan(0);
     for (const request of alertRequests) {
       expect(request.effort).toBe("low");
-      expect(request.tools).toEqual([]);
+      expect(request.tools.map((tool) => tool.name).sort()).toEqual(["send_alert", "send_nothing"]);
       expect(request.system).toContain("This run was started by a check of car listings");
       expect(JSON.stringify(request.messages)).toContain(
         "[The cars a check found, written by code.]",
@@ -227,6 +242,7 @@ describe("a billing.changed event", () => {
     const texts = h.messaging.sent.length;
     const event = billingChanged(customerId);
     const applied = vi.spyOn(h.ambaron.billing, "apply");
+    const handled = vi.spyOn(h.ambaron.alerts, "handle");
 
     const first = await h.ambaron.router.ingest(event);
     if (first.status !== "accepted") {
@@ -250,12 +266,13 @@ describe("a billing.changed event", () => {
       tx.select({ plan: customers.plan }).from(customers).where(eq(customers.id, customerId)),
     );
     expect(row?.plan).toBe("plus");
-    expect((h.ambaron.alerts as StandInAlerts).handled).toEqual([]);
+    expect(handled).not.toHaveBeenCalled();
   });
 
   it("is dropped when it names nobody, and is never one a webhook may deliver", async () => {
     const h = harness(database);
     const applied = vi.spyOn(h.ambaron.billing, "apply");
+    const handled = vi.spyOn(h.ambaron.alerts, "handle");
     expect(await h.ambaron.router.ingest(billingChanged(randomUUID()))).toEqual({
       status: "dropped",
       reason: "no customer matched this event",
@@ -268,17 +285,21 @@ describe("a billing.changed event", () => {
       });
     }
     expect(applied).not.toHaveBeenCalled();
-    expect((h.ambaron.alerts as StandInAlerts).handled).toEqual([]);
+    expect(handled).not.toHaveBeenCalled();
   });
 });
 
 describe("the tools an alert run is offered", () => {
-  it("are only those that name the alert level: none yet", () => {
-    expect(toolsFor("alert")).toEqual([]);
-    expect(toolsFor("alert", { payOnBehalf: true })).toEqual([]);
+  it("are only those that name the alert level: send_alert and send_nothing", () => {
+    const names = (on: { payOnBehalf?: boolean }) =>
+      toolsFor("alert", on)
+        .map((tool) => tool.name)
+        .sort();
+    expect(names({})).toEqual(["send_alert", "send_nothing"]);
+    expect(names({ payOnBehalf: true })).toEqual(["send_alert", "send_nothing"]);
   });
 
-  it("refuses every tool there is to an alert run, before anything happens", async () => {
+  it("refuses every other tool there is to an alert run, before anything happens", async () => {
     let opened = 0;
     const ctx = {
       trust: "alert",
@@ -293,7 +314,9 @@ describe("the tools an alert run is offered", () => {
         },
       },
     } as unknown as ToolContext;
-    const names = toolMarks().map((tool) => tool.name);
+    const names = toolMarks()
+      .map((tool) => tool.name)
+      .filter((name) => name !== "send_alert" && name !== "send_nothing");
     expect(names).toContain("reply_to_customer");
     expect(names).toContain("propose_payment");
     for (const name of names) {
@@ -434,21 +457,26 @@ describe("the gates before a buyer's text starts a model run", () => {
     expect(h.messaging.bodies(phone)).toEqual(["A fixed line."]);
   });
 
-  it("wires the opt-out gate, which says go on for now, and then the allowance gate", async () => {
+  it("wires the opt-out gate first, and then the allowance gate", async () => {
     const config = loadConfig({} as NodeJS.ProcessEnv);
     const h = harness(database, { script: replyOnce("hi") });
-    const deps = { outbox: h.ambaron.outbox, clock: h.clock, config };
-    const input = {} as GateInput;
+    const deps = { outbox: h.ambaron.outbox, clock: h.clock, config, db: h.ambaron.db };
+    const input = { message: { body: "is the CR-V still there?" } } as GateInput;
     expect(optOutGate(deps).name).toBe("opt-out");
     expect(
       allowanceGate({ ...deps, plans: h.ambaron.billing, commands: new WholeMessageCommands() })
         .name,
     ).toBe("allowance");
     expect(await optOutGate(deps).check(input)).toBe("go_on");
-    // With the app's own gates, a text well inside the allowance is answered by the model as
-    // before. The allowance gate's own tests are in test/billing-allowance.test.ts.
+    // With the app's own gates, an ordinary text is answered by the model as before, and
+    // "stop" is settled by the opt-out gate with no model asked. The gate's own tests are in
+    // test/alerts.test.ts, and the allowance gate's in test/billing-allowance.test.ts.
     const phone = newPhone();
-    await h.text(phone, "stop");
+    await h.text(phone, "hello");
     expect(h.messaging.bodies(phone)).toEqual(["hi"]);
+    const asked = h.model.requests.length;
+    await h.text(phone, "stop");
+    expect(h.messaging.bodies(phone)).toEqual(["hi", ALERTS_OFF_TEXT]);
+    expect(h.model.requests).toHaveLength(asked);
   });
 });

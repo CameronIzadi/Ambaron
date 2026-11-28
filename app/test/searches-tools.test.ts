@@ -429,7 +429,8 @@ describe("pause_search, resume_search and end_search", () => {
       script: searchScript({
         pause: onceWith("pause_search", () => ({ search_id: SEARCH_ID.value })),
         resume: onceWith("resume_search", () => ({ search_id: SEARCH_ID.value })),
-        end: onceWith("end_search", () => ({ search_id: SEARCH_ID.value })),
+        // Not "end" alone: that whole message is an opt-out word, settled before any model.
+        "end it": onceWith("end_search", () => ({ search_id: SEARCH_ID.value })),
       }),
     });
     const { phone, scope } = await greetedBuyer(h);
@@ -448,7 +449,7 @@ describe("pause_search, resume_search and end_search", () => {
     await says(h, phone, "resume");
     expect(await status()).toBe("active");
     expect(h.messaging.bodies(phone).at(-1)).toBe(resumedText(fields, 1));
-    await says(h, phone, "end");
+    await says(h, phone, "end it");
     expect(await status()).toBe("ended");
     expect(h.messaging.bodies(phone).at(-1)).toBe(endedText(fields));
     await says(h, phone, "resume");

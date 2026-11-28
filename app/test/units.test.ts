@@ -1226,6 +1226,14 @@ describe("tools offered by kind of run", () => {
       "reply_to_customer",
     ]);
     expect(names("system")).toEqual(names("third_party"));
+    // An alert run is offered its two tools and nothing else, with or without payments.
+    for (const on of [{}, { payOnBehalf: true }]) {
+      expect(
+        toolsFor("alert", on)
+          .map((tool) => tool.name)
+          .sort(),
+      ).toEqual(["send_alert", "send_nothing"]);
+    }
   });
 });
 

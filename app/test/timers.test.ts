@@ -3,6 +3,7 @@
 // kind of timer left is still_looking. Every timer here is written by the test as the owner
 // role; how the pass plans one is tested in test/searches-idle.test.ts.
 
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ScriptedModel } from "../src/agent/models/scripted.js";
@@ -10,10 +11,12 @@ import { createAmbaron } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
-import { customerIdentities, customers, events, timers } from "../src/db/schema.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
+import { actions, customerIdentities, customers, events, timers } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
 import { sendTimerText, TimerHandlers } from "../src/timers/handlers.js";
 import { DEFAULT_TIMER_SETTINGS, isQuiet, mustWait } from "../src/timers/settings.js";
+import { alertTextKey } from "../src/timers/unasked.js";
 import { EVENT_RECEIVED } from "../src/workflows/inngest.js";
 import { freshDatabase, harness, newPhone, refusal } from "./helpers.js";
 import {
@@ -294,7 +297,7 @@ describe("quiet hours", () => {
 });
 
 describe("the daily cap", () => {
-  it("sends three of four timers that are due at once, and the fourth once a day has passed", async () => {
+  it("sends three of four timers that are due at once, and the fourth on the buyer's next day", async () => {
     const h = harness(database);
     const { phone, scope } = await newCustomer(h);
     for (let i = 0; i < 4; i += 1) {
@@ -305,14 +308,42 @@ describe("the daily cap", () => {
     expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING, STILL_LOOKING, STILL_LOOKING]);
 
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(0);
-    advanceTo(h, new Date(START.getTime() + DAY - MINUTE));
+    // 8:49 PM on Friday in New York: the last moment of the buyer's day a timer may be raised.
+    advanceTo(h, "2026-11-14T01:49:00.000Z");
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(0);
     expect(h.messaging.bodies(phone)).toHaveLength(3);
     expect((await allTimers(h)).filter((timer) => timer.raisedAt === null)).toHaveLength(1);
 
-    advanceTo(h, new Date(START.getTime() + DAY));
+    // 8:00 AM on Saturday: a new day on the buyer's clock, less than 24 hours after the
+    // first three. The cap counts the buyer's calendar day, not the last 24 hours.
+    advanceTo(h, "2026-11-14T13:00:00.000Z");
+    expect(h.clock.now().getTime() - START.getTime()).toBeLessThan(DAY);
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(1);
     expect(h.messaging.bodies(phone)).toHaveLength(4);
+  });
+
+  it("counts the day on the buyer's own clock, wherever they are", async () => {
+    const h = harness(database, { settings: { UNASKED_TEXTS_PER_DAY: "1" } });
+    const { phone, scope } = await newCustomer(h);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(customers)
+        .set({ timezone: "America/Los_Angeles" })
+        .where(eq(customers.id, scope.customerId)),
+    );
+    // 9:00 AM on Friday in Los Angeles: one text uses up the day.
+    advanceTo(h, "2026-11-13T17:00:00.000Z");
+    await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
+    expect((await h.ambaron.housekeeping()).timers.raised).toBe(1);
+    expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING]);
+    // 8:30 PM in Los Angeles is already Saturday in UTC, and still Friday for the buyer.
+    advanceTo(h, "2026-11-14T04:30:00.000Z");
+    await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
+    expect((await h.ambaron.housekeeping()).timers.raised).toBe(0);
+    // 8:00 AM on Saturday in Los Angeles.
+    advanceTo(h, "2026-11-14T16:00:00.000Z");
+    expect((await h.ambaron.housekeeping()).timers.raised).toBe(1);
+    expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING, STILL_LOOKING]);
   });
 });
 
@@ -719,24 +750,47 @@ describe("checked again when it is handled", () => {
     expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING]);
   });
 
-  it("holds a second timer to the daily cap when it is handled, though both were raised under it", async () => {
+  it("holds a raised timer to the daily cap when it is handled, counting an alert sent in between", async () => {
     const h = harness(database, { queueMode: "manual", settings: { UNASKED_TEXTS_PER_DAY: "1" } });
     const { phone, scope } = await newCustomer(h);
-    await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
+    const timerId = await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(1);
-    // The queue holds the first for an hour before it is sent.
+    // A second pass while the queue still holds it raises nothing more: the timer in flight
+    // counts toward the day.
+    await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
+    expect((await h.ambaron.housekeeping()).timers.raised).toBe(0);
+
+    // Before the queue runs the timer, a check's alert goes out to the buyer.
+    const found = await h.ambaron.router.ingest({
+      type: "search.found",
+      source: "check",
+      externalId: `check-${timerId}`,
+      customerId: scope.customerId,
+      searchId: randomUUID(),
+      checkCount: 1,
+      items: [{ listingId: randomUUID(), kind: "new" }],
+    });
+    if (found.status !== "accepted") {
+      throw new Error("the event was not stored");
+    }
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.insert(actions).values({
+        customerId: scope.customerId,
+        kind: "message.send",
+        idempotencyKey: alertTextKey(found.eventId),
+        payload: { conversationId, body: "An alert." },
+        status: "sent",
+        policyReason: "an alert a test records as sent",
+        createdAt: h.clock.now(),
+      }),
+    );
     h.clock.advanceMinutes(60);
     await h.ambaron.inlineQueue?.drain();
-    expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING]);
-
-    // A day and a minute after the first was raised, so the pass finds room for one more.
-    // But the first text went out less than 24 hours ago.
-    advanceTo(h, new Date(START.getTime() + DAY + MINUTE));
-    const second = await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
-    expect((await h.ambaron.housekeeping()).timers.raised).toBe(1);
-    await h.ambaron.inlineQueue?.drain();
-    expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING]);
-    expect((await allTimers(h)).find((timer) => timer.id === second)?.outcome).toBe(
+    expect(h.messaging.bodies(phone)).toEqual([]);
+    expect((await allTimers(h)).find((timer) => timer.id === timerId)?.outcome).toBe(
       "skipped: daily cap",
     );
   });

@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { MessageGate } from "../src/agent/gates.js";
-import { StandInAlerts } from "../src/alerts/stand-in.js";
+import { Alerts } from "../src/alerts/runner.js";
+import type { AlertLimits } from "../src/alerts/types.js";
 import {
   allowanceGate,
   registerPlanCommands,
@@ -38,6 +39,15 @@ import {
   newPhone,
   replyOnce,
 } from "./helpers.js";
+
+/** The limits an alert is held to, as the default settings give them. */
+const ALERT_LIMITS: AlertLimits = {
+  quietStartHour: 21,
+  quietEndHour: 8,
+  unaskedPerDay: 3,
+  PRICE_DROP_MIN_DOLLARS: 250,
+  PRICE_DROP_MIN_PERCENT: 1,
+};
 
 let database: Database;
 beforeAll(async () => {
@@ -178,7 +188,11 @@ describe("the allowance, its grace and past it", () => {
       const conversationId = await input.scope.run((tx) =>
         ensureCustomerConversation(tx, input.scope.customerId),
       );
-      return input.runModel({ conversationId, eventNote: "[Cars a check found.]" });
+      return input.runModel({
+        conversationId,
+        eventNote: "[Cars a check found.]",
+        alert: { searchId: input.event.searchId, items: [], limits: ALERT_LIMITS },
+      });
     });
     const found = await h.ambaron.router.ingest({
       type: "search.found",
@@ -194,7 +208,7 @@ describe("the allowance, its grace and past it", () => {
     const kinds = await scope.run((tx) => tx.select({ trust: runs.trust }).from(runs));
     expect(kinds.filter((row) => row.trust === "alert")).toHaveLength(1);
     expect(await scope.run((tx) => textsRunSince(tx, { since }))).toBe(5);
-    expect(h.ambaron.alerts).toBeInstanceOf(StandInAlerts);
+    expect(h.ambaron.alerts).toBeInstanceOf(Alerts);
   });
 
   it("acts by itself on plus or upgrade as the whole message past the grace, and not on a longer message", async () => {

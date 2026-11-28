@@ -74,7 +74,8 @@ export function customerScope(db: Db, customerId: string, claim?: Claim): Scope 
  * claim of an event, the housekeeping sweeps of timers (src/timers/sweep.ts) and of stored
  * cars (src/listings/sweep.ts), the scheduled check of searches (src/searches/check.ts), the
  * ledger of what listings calls cost
- * (src/listings/calls.ts), the website's account service, and the development pages for
+ * (src/listings/calls.ts), the buyer's switch for unasked texts (src/alerts/store.ts), whose
+ * column the run role cannot write, the website's account service, and the development pages for
  * reading conversations. Never pass it to a tool. test/architecture.test.ts holds the list of files
  * that may use it, and fails when another file does.
  */

@@ -20,9 +20,17 @@ const MAX_MESSAGES = 500;
 const MAX_RUNS = 500;
 const MAX_STEPS = 5000;
 
-export type RunLabel = "searching" | "shopping" | "plan" | "tracking" | "remembering" | "talk only";
+export type RunLabel =
+  | "alerting"
+  | "searching"
+  | "shopping"
+  | "plan"
+  | "tracking"
+  | "remembering"
+  | "talk only";
 
 const LABEL_TOOLS: [RunLabel, readonly string[]][] = [
+  ["alerting", ["send_alert", "send_nothing"]],
   [
     "searching",
     [

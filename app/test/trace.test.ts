@@ -465,6 +465,12 @@ describe("what a run was for", () => {
         expect(runLabel([name]), name).not.toBe("talk only");
       }
     }
+    // And the two tools of an alert run.
+    const alerting = toolsFor("alert").map((tool) => tool.name);
+    expect(alerting.sort()).toEqual(["send_alert", "send_nothing"]);
+    for (const name of alerting) {
+      expect(runLabel([name]), name).toBe("alerting");
+    }
   });
 
   it("falls back to the run's own record when it has no steps", () => {
