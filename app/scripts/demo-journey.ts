@@ -399,7 +399,7 @@ async function journey(
     throw new Error("the demo expected a checkout to have been made");
   }
   later(5);
-  await deliverPaid(ambaron, payments, checkout.customerRef, clock.now());
+  await deliverPaid(ambaron, payments, checkout.providerCustomerId, clock.now());
   note("the stand-in payment provider reports the payment, signed as Stripe signs a delivery");
   showSent();
   const [plan] = await buyer().run((tx) => tx.select({ plan: customers.plan }).from(customers));
@@ -452,13 +452,22 @@ async function journey(
   return { parts, modelAnswers: answersSince(0) };
 }
 
-/** A paid checkout, delivered to the webhook route as Stripe would deliver it. */
+/**
+ * A paid checkout, delivered to the webhook route as Stripe would deliver it, for the provider
+ * customer the checkout was made for. The stand-in is told first that the customer now has
+ * Plus, as Stripe would say when asked.
+ */
 async function deliverPaid(
   ambaron: Ambaron,
   payments: FakePayments,
-  customerRef: string,
+  providerCustomerId: string,
   at: Date,
 ): Promise<void> {
+  payments.present.set(providerCustomerId, {
+    plan: "plus",
+    providerSubscriptionId: "sub_demo",
+    status: "active",
+  });
   const event = {
     id: "evt_demo_plus",
     type: "checkout.session.completed",
@@ -466,8 +475,7 @@ async function deliverPaid(
       object: {
         mode: "subscription",
         payment_status: "paid",
-        client_reference_id: customerRef,
-        customer: "cus_demo",
+        customer: providerCustomerId,
         subscription: "sub_demo",
       },
     },

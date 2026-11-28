@@ -311,6 +311,8 @@ describe("the allowance, its grace and past it", () => {
     expect(h.ambaron.commands.words()).toEqual([
       "billing",
       "cancel my plan",
+      "cancel my plus",
+      "cancel my plus subscription",
       "cancel my subscription",
       "cancel plus",
       "end my search",
@@ -494,6 +496,13 @@ describe("the way to the page that cancels Plus", () => {
   async function plusOnRecord(h: Harness, phone: string): Promise<void> {
     const { customerId } = await h.scopeFor(phone);
     const tail = randomUUID().replaceAll("-", "").slice(0, 16);
+    // Bound as before a checkout link, and Plus by the provider's present word.
+    const providerCustomerId = await h.ambaron.billing.providerCustomerFor(customerId);
+    fake(h).present.set(providerCustomerId, {
+      plan: "plus",
+      providerSubscriptionId: `sub_${tail}`,
+      status: "active",
+    });
     await h.ambaron.router.ingest({
       type: "billing.changed",
       source: "billing",
@@ -501,7 +510,7 @@ describe("the way to the page that cancels Plus", () => {
       customerId,
       plan: "plus",
       provider: "stand-in",
-      providerCustomerId: `cus_${tail}`,
+      providerCustomerId,
       providerSubscriptionId: `sub_${tail}`,
       status: "active",
     });
@@ -533,11 +542,18 @@ describe("the way to the page that cancels Plus", () => {
     await texts(h, phone, ["text 3", "text 4", "text 5"]);
     expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PLUS);
     expect(PAST_GRACE_PLUS).toContain('To change or cancel Plus, text "manage plan".');
-    for (const words of ["MANAGE PLAN", "cancel plus", "cancel my plan", "billing"]) {
+    for (const words of [
+      "MANAGE PLAN",
+      "cancel plus",
+      "Cancel my Plus",
+      "cancel my plus subscription ",
+      "cancel my plan",
+      "billing",
+    ]) {
       await texts(h, phone, [words]);
       expect(h.messaging.bodies(phone).at(-1), words).toBe(withPortal(h));
     }
-    expect(fake(h).portals).toHaveLength(5);
+    expect(fake(h).portals).toHaveLength(7);
   });
 
   it("is any other text for a free buyer, and for a Plus buyer with no provider customer on record", async () => {
