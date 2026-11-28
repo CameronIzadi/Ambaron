@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { welcomeKey } from "../account/welcome.js";
 import type { Outbox } from "../actions/outbox.js";
 import type { AlertFacts, AlertRunner } from "../alerts/types.js";
 import type { Approvals } from "../approvals/service.js";
@@ -9,6 +10,7 @@ import { idempotencyKey } from "../core/ids.js";
 import type { Db } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
 import {
+  type ActionStatus,
   actions,
   conversations,
   customers,
@@ -442,6 +444,11 @@ export class Runner {
             return { status: "done", steps: 0, toolsUsed: [], replied: false };
           }
         }
+        // This event's own welcome, if code sent one: the first-message note says the model was
+        // already introduced only when that welcome may have reached the buyer.
+        const welcome = await scope.run((tx) =>
+          this.deps.outbox.findByKey(tx, welcomeKey(event.id)),
+        );
         const summary = await this.runModel(scope, {
           eventId: event.id,
           trust: event.trust,
@@ -453,7 +460,9 @@ export class Runner {
             ? {}
             : { actor: { model: this.deps.models.act, effort: this.deps.efforts?.act } }),
           buyerWords: thread.buyerWords,
-          firstMessage: thread.first,
+          // An event with its welcome on record is the buyer's first text, whatever came after.
+          firstMessage: thread.first || welcome !== undefined,
+          welcome: welcome?.status,
           buyerText: true,
         });
         // After the run, so the reply to the buyer's text has gone first: the provider shares a
@@ -555,6 +564,8 @@ export class Runner {
       eventNote?: string | undefined;
       /** True when this is the first text the buyer has ever sent. */
       firstMessage?: boolean | undefined;
+      /** What became of code's welcome to this text, when it has one. */
+      welcome?: ActionStatus | undefined;
       /** True when the buyer's own text started this run, so it must not end with nothing said. */
       buyerText?: boolean | undefined;
       /** In an alert run, its event's checked items, for the alert tools (src/alerts/types.ts). */
@@ -622,6 +633,7 @@ export class Runner {
       conversationId: input.conversationId,
       eventNote: input.eventNote,
       firstMessage: input.firstMessage,
+      welcome: input.welcome,
       planSettings: this.deps.planSettings,
     });
 

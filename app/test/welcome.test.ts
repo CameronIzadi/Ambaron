@@ -24,8 +24,16 @@ import { textsRunSince } from "../src/billing/meter.js";
 import { idempotencyKey } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { actions, customerIdentities, events, messages, runs } from "../src/db/schema.js";
-import { systemRun } from "../src/db/scope.js";
+import {
+  actions,
+  conversations,
+  customerIdentities,
+  customers,
+  events,
+  messages,
+  runs,
+} from "../src/db/schema.js";
+import { customerScope, systemRun } from "../src/db/scope.js";
 import { SIGNUP_CODE_REMOVED, TURNED_AWAY_TEXT } from "../src/events/router.js";
 import {
   byBuyerText,
@@ -183,6 +191,42 @@ describe("the welcome to the buyer's first text", () => {
     h.messaging.mode = "ok";
     await h.text(phone, "hello?", { chatId: CHAT });
     expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT, "Hi!", CONTACT_CARD_LINE]);
+  });
+
+  it("chooses the first-message note from this event's welcome, not from any text of ours in the thread", async () => {
+    const h = harness(database, { script: replyOnce("Hi!"), welcome: true });
+    const phone = newPhone();
+    // A buyer whose thread already holds a sent text of ours, and none of theirs yet.
+    await systemRun(h.ambaron.db, async (tx) => {
+      const [customer] = await tx.insert(customers).values({}).returning({ id: customers.id });
+      if (!customer) {
+        throw new Error("no customer was made");
+      }
+      await tx
+        .insert(customerIdentities)
+        .values({ customerId: customer.id, kind: "phone", value: phone, verifiedAt: new Date() });
+      // Written directly: outside a customer's scope the helper's lookups are not theirs alone.
+      const [conversation] = await tx
+        .insert(conversations)
+        .values({ customerId: customer.id, channel: "imessage" })
+        .returning({ id: conversations.id });
+      await tx.insert(messages).values({
+        customerId: customer.id,
+        conversationId: conversation?.id ?? "",
+        direction: "out",
+        senderKind: "ambaron",
+        body: "An earlier text of ours.",
+      });
+    });
+    h.messaging.whileSending = async (message) => {
+      h.messaging.mode = message.body === WELCOME_TEXT ? "refuse" : "ok";
+    };
+    await h.text(phone, "hi there");
+    const [welcome] = await welcomes(h, phone);
+    expect(welcome?.status).toBe("failed");
+    const note = stateNoteOf(h.model.requests[0] ?? { messages: [] });
+    expect(note).toContain(FIRST_MESSAGE_NOTE);
+    expect(note).not.toContain(WELCOMED_FIRST_MESSAGE_NOTE);
   });
 
   it("gives a second text no welcome", async () => {
@@ -345,6 +389,10 @@ describe("the welcome to the buyer's first text", () => {
     };
     await h.text(other, `${signUpText(await signUp(h))} and a CR-V please`, { chatId: CHAT });
     expect(h.model.requests).toHaveLength(1);
+    // The buyer may have the welcome, and a second introduction is worse than none.
+    expect(stateNoteOf(h.model.requests[0] ?? { messages: [] })).toContain(
+      WELCOMED_FIRST_MESSAGE_NOTE,
+    );
     expect(h.messaging.bodies(other)).toEqual(["Hi!", CONTACT_CARD_LINE]);
   });
 
@@ -362,8 +410,10 @@ describe("the welcome to the buyer's first text", () => {
       throw new Error("the sign-up text was not taken in");
     }
     // As a crash leaves it: the welcome recorded, and housekeeping's sweep at the provider.
+    const conversationId = await customerScope(h.ambaron.db, taken.customerId).run((tx) =>
+      ensureCustomerConversation(tx, taken.customerId, "imessage"),
+    );
     const welcomeId = await systemRun(h.ambaron.db, async (tx) => {
-      const conversationId = await ensureCustomerConversation(tx, taken.customerId, "imessage");
       const { action } = await h.ambaron.outbox.record(tx, {
         customerId: taken.customerId,
         kind: "message.send",

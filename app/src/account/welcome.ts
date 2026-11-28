@@ -23,6 +23,11 @@ import { signUpText } from "./signups.js";
 export const WELCOME_TEXT =
   "Hi! I'm Ambaron, the AI advocate for car buyers. Tell me the car you want, your budget and your ZIP code, and I'll watch the listings and text you the matches.";
 
+/** The key of the welcome to one event's text. The runner reads it to choose the first-message note. */
+export function welcomeKey(eventId: string): string {
+  return idempotencyKey("welcome", eventId);
+}
+
 /**
  * Whether a stored message is the sign-up text and nothing more, with its code already
  * replaced by the router's marker. The whole message, trimmed and lower-cased: nothing is parsed.
@@ -36,7 +41,7 @@ export function welcomeGate(deps: GateDeps): MessageGate {
   return {
     name: "welcome",
     async check(input): Promise<GateAnswer> {
-      const key = idempotencyKey("welcome", input.eventId);
+      const key = welcomeKey(input.eventId);
       const welcome = await input.scope.run(async (tx) => {
         // Locked before anything is read, so two texts that arrive together cannot both be
         // taken for the first.

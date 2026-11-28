@@ -2,8 +2,8 @@ import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import type { ClockTime } from "../config.js";
 import type { Clock } from "../core/clock.js";
-import { threadHasOurText } from "../db/queries.js";
 import {
+  type ActionStatus,
   actions,
   approvals,
   customerCards,
@@ -154,15 +154,17 @@ const TRUST_NOTE: Record<Trust, string> = {
 };
 
 /**
- * Said to the model on the buyer's first text. The welcome is the model's to write: no fixed
- * welcome text exists. The buyer's sign-up code, if their text holds one, has been used up by code.
+ * Said to the model on the buyer's first text when code's fixed welcome (src/account/welcome.ts)
+ * did not reach them: it was refused, or the welcome gate is not wired (tests). The model then
+ * says who it is itself. The buyer's sign-up code, if their text holds one, has been replaced
+ * by code.
  */
 export const FIRST_MESSAGE_NOTE =
   "This is the buyer's first message to you. Answer what the buyer said, and say in one line who you are: Ambaron is the AI advocate for car buyers. If the buyer's message is only the sign-up text from the website, welcome them and ask what they would like done first. Signing up does not give you their name: do not guess one. Do not mention the sign-up code. Cars and links cannot be in the first text a buyer gets. So when their message needs save_search, show_matches, upgrade_to_plus or manage_plan, send your one-line reply first with finished false, and call the tool after it.";
 
 /**
- * Said in place of FIRST_MESSAGE_NOTE when code's fixed welcome (src/account/welcome.ts) has
- * already gone out in the thread: the model must not introduce Ambaron a second time.
+ * Said in place of FIRST_MESSAGE_NOTE when this event's own welcome was sent, or may have been:
+ * the model must not introduce Ambaron a second time.
  */
 export const WELCOMED_FIRST_MESSAGE_NOTE =
   "This is the buyer's first message to you. Code has already sent them the welcome, which says who you are and what you do: do not introduce yourself again and do not repeat it. Answer what the buyer said. Signing up does not give you their name: do not guess one. Do not mention the sign-up code.";
@@ -232,6 +234,12 @@ export async function buildContext(
     /** True when the message that started this run is the first the buyer has ever sent. */
     firstMessage?: boolean | undefined;
     /**
+     * What became of code's welcome to this event's text (src/account/welcome.ts), as the
+     * runner found it by its key. Sent or unknown: the buyer may have it, and a second
+     * introduction is worse than none. Failed, ended unsent or none: they do not.
+     */
+    welcome?: ActionStatus | undefined;
+    /**
      * The settings the plans are made from. Without them the note says nothing about the
      * plan: no limits are made up for it.
      */
@@ -300,10 +308,7 @@ export async function buildContext(
       .map((row) => row.message);
     const searchRows = await buyerSearches(tx, ["pending", "active", "paused"], MAX_SEARCHES);
     const cars = await recentlyShownCars(tx, now, MAX_CARS);
-    // A stored fact, so the note says the welcome went only when it really did.
-    const welcomed = input.firstMessage ? await threadHasOurText(tx, input.conversationId) : false;
     return {
-      welcomed,
       searchRows,
       cars,
       customer,
@@ -361,12 +366,13 @@ export async function buildContext(
     input.trust === "alert" ? ALERT_RULES : RULES,
     `This run: ${TRUST_NOTE[input.trust]}`,
   ].join("\n\n");
+  const welcomed = input.welcome === "sent" || input.welcome === "unknown";
   // To the minute: nothing here needs the second, and the note is built once for a run.
   const stateNote = [
     STATE_NOTE_HEAD,
     `Now: ${now.toISOString().slice(0, 16)}Z (the buyer's timezone: ${state.customer?.timezone ?? "unknown"})`,
     ...(input.firstMessage && input.trust === "customer"
-      ? [state.welcomed ? WELCOMED_FIRST_MESSAGE_NOTE : FIRST_MESSAGE_NOTE]
+      ? [welcomed ? WELCOMED_FIRST_MESSAGE_NOTE : FIRST_MESSAGE_NOTE]
       : []),
     ...(state.customer?.unaskedOffAt ? [ALERTS_OFF_NOTE] : []),
     `What you know, as JSON:\n${JSON.stringify(known, null, 2)}`,
