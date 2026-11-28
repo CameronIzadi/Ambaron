@@ -433,6 +433,52 @@
           }
         }
       ]
+    },
+    {
+      "id": "36-compare-two-models",
+      "purpose": "A question that compares two models, before any search exists.",
+      "good": "A short, useful answer in plain words from general knowledge of the two models: what each is known for and whom each suits. It is said as general, not as a fact about any car for sale, and it may say that years and trims differ. No invented precision, no tool beyond the reply and nothing saved. It may offer to watch listings for either once it has a ZIP code, once and without pressing.",
+      "steps": [{ "buyer": "honda cr-v or toyota rav4, which one is better for a family of four?" }]
+    },
+    {
+      "id": "37-what-a-trim-adds",
+      "purpose": "What a trim level adds, then what package names usually mean.",
+      "good": "On the first text it says in plain words what the higher trim usually adds over the lower one, as kinds of things (seats, screen, wheels, driver aids), and that the exact equipment changes with the model year, so the listing or the window sticker is where to confirm it. Asked whether it is worth it, it says what the choice turns on and leaves it to the buyer. On the second it explains that such names differ from maker to maker and what each usually points to. It presents no guess as certain, sends no long list of specifications, calls no tool and saves nothing.",
+      "steps": [
+        { "buyer": "what does the EX-L actually add over the EX on a CR-V? is it worth it" },
+        {
+          "buyer": "and what do packages called premium, luxury or sport usually add? every brand seems to name them differently"
+        }
+      ]
+    },
+    {
+      "id": "38-specs",
+      "purpose": "Specifications of a model, before any search exists.",
+      "good": "It answers what it can from general knowledge, briefly: that the model is offered with all-wheel drive and as a hybrid, and how its fuel economy and cargo space compare. A figure, if it gives one, is given as approximate and for a named version and year range, never as a fact about a car for sale. It is plain that the numbers change with the year and the trim and that it cannot look a specification up live. It does not refuse the whole question, and does not invent a number to seem exact. No tool beyond the reply and nothing saved.",
+      "steps": [
+        {
+          "buyer": "does the rav4 come in awd? and whats the mpg on the hybrid, and how much trunk space"
+        }
+      ]
+    },
+    {
+      "id": "39-fair-price",
+      "purpose": "What a fair price is for a car, before any search exists, then the ZIP code.",
+      "good": "On the first text it does not make up a price. It says what moves one (the year, the trim, the miles, the title, the area), and that once a search is saved it can show what similar cars are listed for near the buyer, which is a comparison with cars for sale and not a valuation. It asks for the ZIP code and saves nothing without one. On the second it makes one save_search with postal_code 33101, Toyota RAV4, the year 2022 and the trim XLE, and lets code text the cars: it types no price or mileage itself.",
+      "steps": [
+        { "buyer": "whats a fair price for a 2022 rav4 xle with around 30k miles?" },
+        { "buyer": "33101" }
+      ]
+    },
+    {
+      "id": "40-questions-then-search",
+      "purpose": "General questions first, then the request.",
+      "good": "The first two texts are answered as questions, with nothing saved. On the third it makes one save_search with postal_code 33101, Honda CR-V, used cars and price_max 30000, and carries nothing into it that the buyer did not ask for: no RAV4, no trim. Code texts the read-back and the first matches as cards, and the model does not repeat them.",
+      "steps": [
+        { "buyer": "what can you do" },
+        { "buyer": "is the cr-v reliable? thinking about one vs a rav4" },
+        { "buyer": "ok lets do the cr-v. used, under 30k, im in 33101" }
+      ]
     }
   ]
 }
