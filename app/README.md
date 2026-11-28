@@ -74,7 +74,7 @@ text / check / timer / tap / payment delivery
 1. **The rules.** The same words for every buyer and every run of one kind: the fixed rules (`RULES`, or `ALERT_RULES` for an alert run) and one sentence on what started the run. No time, no name, no id and none of the buyer's state.
 2. **The conversation:** between 30 and 39 of its newest messages, as stored, with a line in front of each of the buyer's that says when they sent it on their own clock. The window starts only at a multiple of ten messages, so its first message stays the same for ten messages running.
 3. **The event's note,** for a report from outside or an alert run: for an alert, the search and each car the check found, with its listing id and stored facts.
-4. **One note that code writes,** last: the time, the buyer's timezone, a line on their first message (one of two, by whether code's welcome has gone) or on alerts being off, and everything known as JSON (their card, their plan with its limits and its check times on the buyer's clock, their searches, the cars shown in the last two weeks, open tasks, what waits for approval, texts that did not go through, and `from_others`).
+4. **One note that code writes,** last: the time, the buyer's timezone, a line on their first message (one of two, chosen by that event's welcome: a sent welcome and one whose send is unknown select the same note, which tells the model not to introduce itself again; a refused one or none selects the other) or on alerts being off, and everything known as JSON (their card, their plan with its limits and its check times on the buyer's clock, their searches, the cars shown in the last two weeks, open tasks, what waits for approval, texts that did not go through, and `from_others`).
 
 The order is for the provider's prompt cache, which matches a request only from its start: with the time and the state last, everything before them reads the same in the buyer's next run. No caching parameter is sent. **None of this layout has met the live API.**
 
@@ -194,6 +194,8 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 - **If the development server is put behind a tunnel,** `/dev/outside-report` and `/dev/outbox` are reachable through it as well. Tunnel only `/webhooks/linq`.
 - **A crash after Linq shared the contact card and before the database recorded it** leaves the share as unknown and the line after it unrecorded, so the buyer has the card with no line. An unknown share is never tried again. An older limit, noticed in review on 2026-11-28 and not caused by the welcome.
 - **A welcome still being sent when its event is tried again** fails that try, and counts towards the event's three. If housekeeping has not settled the send by the third try, the event is given up on with the fixed apology, after the welcome may have reached the buyer.
+- **A reply that a housekeeping sweep is still sending when the run ends** can be recorded as sent after the runner's one check for the contact card, so the card waits for a later reply.
+- **When code's welcome was refused, each retry of the event asks the model again,** and a tool that needs a text of ours first can answer "reply first" more than once before the run's limits end it.
 
 **The website**
 
@@ -204,6 +206,11 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 - **A card share that was recorded is sent after a restart even if `CONTACT_CARD` was switched off in between.**
 - **The filters for pasted links are narrow.** `/a/` and 20 or more address-safe characters is taken for an approval link in any address; a sign-in link with a letter or digit straight after its token is not removed.
 - **A sign-up code is taken out of a stored text only where it stands as a word of its own,** and what is stored can show a customer whether a code-shaped word they sent is a real code. A code works once, for a day, and gives only an unverified email on a card. Up to twenty code-shaped words in one text are each looked up in turn.
+
+**The eval**
+
+- **Who wrote an opening's text is worked out by comparing it with what the model wrote,** so a model that echoed code's welcome word for word would be labelled wrongly.
+- **A charged request that failed before the app stored its usage** is in the cost and the call count, and not in the token totals.
 
 ## Settings
 
