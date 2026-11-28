@@ -14,8 +14,14 @@ const SIGNIN_LINK = /\/sign-in-link\/[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
 // pasted back into the chat is not kept. The whole address goes, from the host to the first
 // space, quote or bracket, with or without its scheme, in any case. A full stop or a comma at
 // its end is the sentence's, and stays.
-const PAYMENT_LINK =
-  /(?:https?:\/\/)?(?:checkout|billing)\.stripe\.com\/[^\s<>"'()[\]]*[^\s<>"'()[\].,;:!?]/gi;
+//
+// The hosts are one list, shared with the payment adapter, which refuses a page on any other:
+// so every plan link Ambaron sends is one this removes.
+export const PAYMENT_PAGE_HOSTS: readonly string[] = ["checkout.stripe.com", "billing.stripe.com"];
+const PAYMENT_LINK = new RegExp(
+  `(?:https?:\\/\\/)?(?:${PAYMENT_PAGE_HOSTS.map((host) => host.replaceAll(".", "\\.")).join("|")})\\/[^\\s<>"'()[\\]]*[^\\s<>"'()[\\].,;:!?]`,
+  "gi",
+);
 // A checkout session's id by itself, which is what makes a checkout link one buyer's.
 const CHECKOUT_SESSION = /(?<![A-Za-z0-9_])cs_(?:live|test)_[A-Za-z0-9]{10,}/g;
 // Shorter than the shortest text either pattern takes (18 characters), so that removing one

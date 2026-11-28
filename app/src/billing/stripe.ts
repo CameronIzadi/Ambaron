@@ -12,6 +12,7 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { PAYMENT_PAGE_HOSTS } from "../secrets/redact.js";
 import { type PaymentsAdapter, PaymentsError, type PresentState } from "./payments.js";
 import type { BillingClaim } from "./types.js";
 
@@ -85,8 +86,13 @@ export class StripePayments implements PaymentsAdapter {
     }
     const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
     const read = z.object({ id: z.string().regex(STRIPE_ID), url: z.string() }).safeParse(answer);
-    if (!read.success || !isHttpsAddress(read.data.url)) {
+    if (!read.success) {
       throw new PaymentsError("Stripe's checkout answer could not be read", { status: 200 });
+    }
+    if (!isPaymentPage(read.data.url)) {
+      throw new PaymentsError("Stripe's checkout answer named a page not on its own hosts", {
+        status: 200,
+      });
     }
     return { url: read.data.url, sessionId: read.data.id };
   }
@@ -101,8 +107,13 @@ export class StripePayments implements PaymentsAdapter {
     });
     const answer = await this.post("/v1/billing_portal/sessions", form);
     const read = z.object({ url: z.string() }).safeParse(answer);
-    if (!read.success || !isHttpsAddress(read.data.url)) {
+    if (!read.success) {
       throw new PaymentsError("Stripe's portal answer could not be read", { status: 200 });
+    }
+    if (!isPaymentPage(read.data.url)) {
+      throw new PaymentsError("Stripe's portal answer named a page not on its own hosts", {
+        status: 200,
+      });
     }
     return { url: read.data.url };
   }
@@ -185,12 +196,24 @@ export class StripePayments implements PaymentsAdapter {
   }
 }
 
-function isHttpsAddress(value: string): boolean {
+/**
+ * Whether an address Stripe answered is one of its own payment pages: https, on one of the
+ * hosts that inbound redaction removes (src/secrets/redact.ts), and on no other port. A link
+ * on any other host would go out, and come back pasted, with nothing to take it out again.
+ */
+function isPaymentPage(value: string): boolean {
   if (value.length > 2048 || /\s/.test(value)) {
     return false;
   }
   try {
-    return new URL(value).protocol === "https:";
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" &&
+      url.port === "" &&
+      url.username === "" &&
+      url.password === "" &&
+      PAYMENT_PAGE_HOSTS.includes(url.hostname.toLowerCase())
+    );
   } catch {
     return false;
   }

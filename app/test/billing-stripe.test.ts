@@ -12,6 +12,7 @@ import {
   StripePayments,
   verifyStripeSignature,
 } from "../src/billing/stripe.js";
+import { PAYMENT_PAGE_HOSTS, redactInbound } from "../src/secrets/redact.js";
 
 const SECRET = "whsec_test_secret_for_signatures";
 const NOW = new Date("2026-11-27T12:00:00.000Z");
@@ -399,11 +400,52 @@ describe("the Stripe adapter", () => {
     expect(notJson.message).toBe("Stripe's answer was not JSON");
     expect(notJson.details).toEqual({ status: 502 });
     const plain = adapter(
-      answering(200, { id: "cs_test_abc", url: "http://checkout.example" }, []),
+      answering(200, { id: "cs_test_abc", url: "http://checkout.stripe.com/c/pay/x" }, []),
     );
     await expect(
       plain.createCheckout({ customerRef: CUSTOMER, idempotencyKey: "k" }),
-    ).rejects.toThrow("Stripe's checkout answer could not be read");
+    ).rejects.toThrow("Stripe's checkout answer named a page not on its own hosts");
+  });
+
+  it("takes a returned page only on a host that inbound redaction removes, and on no other port", async () => {
+    expect(PAYMENT_PAGE_HOSTS).toEqual(["checkout.stripe.com", "billing.stripe.com"]);
+    for (const host of PAYMENT_PAGE_HOSTS) {
+      // Every page the adapter takes is removed when it is pasted back.
+      expect(redactInbound(`here https://${host}/p/session/test_A1b2C3d4 ok`)).toBe(
+        "here [link removed] ok",
+      );
+    }
+    const refusedPage = async (url: string, kind: "checkout" | "portal") => {
+      const stripe = adapter(answering(200, { id: "cs_test_abc", url }, []));
+      const made =
+        kind === "checkout"
+          ? stripe.createCheckout({ customerRef: CUSTOMER, idempotencyKey: "k" })
+          : stripe.createPortal({ providerCustomerId: "cus_1" });
+      return made.then(
+        () => "taken",
+        (error: unknown) => (error as Error).message,
+      );
+    };
+    for (const url of [
+      "https://pay.example/c/pay/cs_test_abc",
+      "https://checkout.stripe.com.pay.example/c/pay/cs_test_abc",
+      "https://stripe.com/c/pay/cs_test_abc",
+      "https://checkout.stripe.com:8443/c/pay/cs_test_abc",
+      "https://someone@checkout.stripe.com/c/pay/cs_test_abc",
+    ]) {
+      expect(await refusedPage(url, "checkout"), url).toBe(
+        "Stripe's checkout answer named a page not on its own hosts",
+      );
+      expect(await refusedPage(url.replace("checkout.", "billing."), "portal"), url).toBe(
+        "Stripe's portal answer named a page not on its own hosts",
+      );
+    }
+    expect(await refusedPage("https://CHECKOUT.stripe.com/c/pay/cs_test_abc", "checkout")).toBe(
+      "taken",
+    );
+    expect(await refusedPage("https://billing.stripe.com/p/session/test_abc", "portal")).toBe(
+      "taken",
+    );
   });
 
   it("says at its top that it has never met the live service", () => {
