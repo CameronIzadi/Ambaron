@@ -2,7 +2,7 @@
 
 What a free buyer and a Plus buyer may use, how use is counted, and how a buyer pays. The code is in `src/billing/`. The payment provider is Stripe, behind an interface with a stand-in, like every other provider. **None of it has met the live service.**
 
-This build charges the buyer for Plus. It does not pay anyone on the buyer's behalf, and it does not charge the $199 purchase fee, which waits for the build in which the agent is part of the deal.
+This build charges the buyer for Plus. It does not pay anyone on the buyer's behalf, and it does not sell the $199 Buying Pass, which waits for the build that contacts dealers. The pass is one payment the buyer makes when they ask Ambaron to contact dealers, not a fee on a car bought, and it needs three things this contract does not have: a one-time payment, a pass with an end date, and refunds.
 
 ## Rules
 

@@ -2,7 +2,7 @@
 
 An always-on agent that a car buyer texts. The buyer says what car they want. Ambaron saves it as a search, reads it back, texts the best matches as photo cards, checks the listings once or twice a day, and texts the buyer when a new car, a price drop or a car that is gone is worth a look. The free plan has one check a day and 30 texts a month; Plus is $20 a month through Stripe Checkout, with two checks a day and about 150 texts. The code began as a fork of an earlier always-on texting agent, with its booking features taken out.
 
-This is the first build: it runs on one machine, with a stand-in for every provider. With no settings at all nothing here can text, charge or look up anyone. What has met a live service, and what has not, is under "What is not built or not yet run". Dealer quotes, negotiation and the $199 purchase fee are the next build.
+This is the first build: it runs on one machine, with a stand-in for every provider. With no settings at all nothing here can text, charge or look up anyone. What has met a live service, and what has not, is under "What is not built or not yet run". Dealer quotes, negotiation and the $199 Buying Pass, which the buyer pays once when they ask Ambaron to contact dealers, are the next build.
 
 ## Try it
 
@@ -263,4 +263,4 @@ A dry run uses a scripted model and costs nothing. A real run does not start wit
 - **A throwaway probe on 2026-11-27,** not this code's adapters, sent one text with a photo part through Linq and made a handful of read-only calls to the listings provider (`docs/listings.md`, "What the probe showed").
 - **No rule or tool added since the fork has met a real model:** searches, matches, alerts, the opt-out, the allowance and the plan tools have run only with scripted models.
 - **The migrations as they are now** have run on PGlite only.
-- **Not built:** dealer quotes and negotiation, the purchase fee, an email channel, deployment, a verified email, per-buyer quiet hours or timezone, a real payment for the buyer, standing permissions, a page for the buyer's searches, deleting the buyer's data from the website, and a privacy policy and terms.
+- **Not built:** dealer quotes and negotiation, the $199 Buying Pass, the out-the-door estimate, the Plus checks for listing red flags and dealer fees, comparisons as a Plus-only feature, a launch limited to Florida, an email channel, deployment, a verified email, per-buyer quiet hours or timezone, a real payment for the buyer, standing permissions, a page for the buyer's searches, deleting the buyer's data from the website, and a privacy policy and terms.
