@@ -153,6 +153,8 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 - **A check offers at most eight items.** Cars it found and did not offer wait as a backlog for the next check, until they expire.
 - **A check reads at most 140 new cars,** in three pages. Past that the oldest are not read and one fixed line is logged.
 - **A shown car that vanishes from the provider with no status is told gone only after 36 hours unseen:** on the free plan, at the second check that misses it.
+- **An approved alert left unsent by a crash is sent by recovery** after only the opt-out and quiet hours are checked again, not whether its search is still active or its cars still stand.
+- **The monthly allowance is counted when the gate is asked,** so an event first answered past the grace just before the month turns, and retried just after, reaches the model.
 - **An alert's message is the model's own words.** Code replaces one that holds a figure, an amount in words or an address, and cannot tell whether a plain sentence states something the card does not. The alert run's rules forbid it, and the eval is where it is measured.
 - **A car whose alert could not be confirmed is offered again by the next check,** so the buyer may hear about it twice.
 - **The buyer's clock is New York's until they save a search** whose ZIP code the lookup knows. A ZIP it does not know leaves the timezone as it was. Quiet hours and the daily cap are read on it.
