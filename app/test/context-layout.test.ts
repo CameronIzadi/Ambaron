@@ -432,10 +432,16 @@ describe("the buyer's plan in the note", () => {
     // The rules claim no more than code does: a check runs some minutes after its time, and a
     // text of code's is true of the moment it was sent, not of now.
     expect(forFree?.system).toContain(
-      'A check runs within about twenty minutes after each of those times, so say "around".',
+      'A check is due within about twenty minutes after each of those times, so say "around".',
     );
-    expect(forFree?.system).toContain("A search beyond the plan's limit is not checked.");
+    expect(forFree?.system).toContain(
+      "A search beyond the plan's limit is not checked, and none is while alerts are off.",
+    );
     expect(forFree?.system).toContain("Each says what code did at the time it was sent.");
+    expect(forFree?.system).toContain("Never disown one or say it was sent by mistake.");
+    expect(forFree?.system).toContain(
+      "If one shows that a search was saved with something wrong, fix the search with the tools.",
+    );
     expect(forFree?.system).toContain(
       "For what is true now, such as the plan or a search, go by the note.",
     );
