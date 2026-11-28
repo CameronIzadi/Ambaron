@@ -29,8 +29,22 @@ const WHOLE_MAX = 2_000_000;
 const DAYS_MAX = 100_000;
 const DISTANCE_MAX = 20_000;
 const ADDRESS_MAX = 500;
-/** How many of a car's photo addresses are looked at, however many it has. */
+/** How many of a car's photo addresses are looked at for the one sent, however many it has. */
 const PHOTOS_READ = 5;
+/** How many of a car's photo addresses are counted for rule 10's least number. */
+const PHOTOS_COUNTED = 100;
+/**
+ * Name endings that mean something only inside a network, by standard or by common use. An
+ * address under one of them is not a dealer's photo or page on the public web.
+ */
+const PRIVATE_NAME_ENDINGS: readonly string[] = [
+  ".local",
+  ".localhost",
+  ".internal",
+  ".lan",
+  ".home",
+  ".corp",
+];
 /** A call whose cost cannot be read is counted at the dearest cost Visor documents. */
 const COST_IF_UNREADABLE = 3_000;
 const COST_MAX = 1_000_000_000;
@@ -74,8 +88,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * A photo or page address from a listing, or null when it may not be used (rule 5). Dealer
  * hosts cannot be listed in advance, so instead of a list of hosts it must be a string of
  * at most 500 characters with no white space, control character or brace; parse; be https
- * with no user name, password or port; and be written exactly as the parser writes it, so
- * that whoever fetches it next reads the same address.
+ * with no user name, password or port; name a public host (isPublicHost); and be written
+ * exactly as the parser writes it, so that whoever fetches it next reads the same address.
  *
  * The brace is refused because a text's words may hold "{{secret:name}}" placeholders that
  * code fills at send time: an address must not be able to look like one.
@@ -96,17 +110,40 @@ export function cleanListingAddress(value: unknown): string | null {
   if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.port !== "") {
     return null;
   }
-  if (url.hostname === "" || url.href !== value) {
+  if (url.hostname === "" || url.href !== value || !isPublicHost(url.hostname)) {
     return null;
   }
   return value;
 }
 
-/** Whether a photo address looks like a stock picture or a placeholder. */
+/**
+ * Whether a host, as the parser writes it, names a machine on the public web. An address is
+ * fetched by the texting provider and the buyer's phone, so one that points at a machine by
+ * its number, or at a name that only means something inside a network, is refused: no
+ * dealer's photo lives there, and such an address is a way to reach what should not be
+ * reached. The parser writes every form of an IPv4 number as four decimal parts and an IPv6
+ * one in brackets.
+ */
+function isPublicHost(hostname: string): boolean {
+  if (hostname.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(hostname)) {
+    return false;
+  }
+  // A trailing dot is another way to write a single-label name such as "localhost.".
+  if (hostname.endsWith(".") || !hostname.includes(".")) {
+    return false;
+  }
+  return !PRIVATE_NAME_ENDINGS.some((ending) => hostname.endsWith(ending));
+}
+
+/**
+ * Whether a photo address looks like a stock picture or a placeholder. The markers are looked
+ * for in the decoded path, so "%73tock" reads as "stock"; a path that cannot be decoded is
+ * taken for a marked one.
+ */
 export function isStockPhoto(address: string): boolean {
   let path: string;
   try {
-    path = new URL(address).pathname.toLowerCase();
+    path = decodeURIComponent(new URL(address).pathname).toLowerCase();
   } catch {
     return true;
   }
@@ -114,16 +151,29 @@ export function isStockPhoto(address: string): boolean {
 }
 
 /**
- * The photo that goes out with a car's card, or null (rule 10). Code decides from the
- * listing, never a model: the car must have at least `minForReal` photos, and the photo is
- * the first of its first five whose address passes rule 5 and holds no stock marker.
+ * How many photos a car has for rule 10: the distinct addresses among the first
+ * PHOTOS_COUNTED that pass rule 5. The same picture listed four times, or three good
+ * addresses beside one that is refused, is not four photos.
  */
-export function choosePhoto(
-  photos: readonly unknown[],
-  photoCount: number,
-  minForReal: number,
-): string | null {
-  if (photoCount < minForReal) {
+export function countPhotos(photos: readonly unknown[]): number {
+  const distinct = new Set<string>();
+  for (const raw of photos.slice(0, PHOTOS_COUNTED)) {
+    const address = cleanListingAddress(raw);
+    if (address !== null) {
+      distinct.add(address);
+    }
+  }
+  return distinct.size;
+}
+
+/**
+ * The photo that goes out with a car's card, or null (rule 10). Code decides from the
+ * listing, never a model: the car must have at least `minForReal` photos (countPhotos), and
+ * the photo is the first of its first five whose address passes rule 5 and holds no stock
+ * marker.
+ */
+export function choosePhoto(photos: readonly unknown[], minForReal: number): string | null {
+  if (countPhotos(photos) < minForReal) {
     return null;
   }
   for (const raw of photos.slice(0, PHOTOS_READ)) {
@@ -249,7 +299,7 @@ export function cleanListing(
     previousUse: name(raw.previous_use),
     inventoryStatus: name(raw.inventory_status),
     pageUrl: cleanListingAddress(raw.vdp_url),
-    photoUrl: choosePhoto(photos, photos.length, context.photosMinForReal),
+    photoUrl: choosePhoto(photos, context.photosMinForReal),
     photoCount: photos.length,
     dealerRef: cleanRef(raw.dealer_id, 100) ?? null,
     dealerName: name(raw.dealer_name, DEALER_NAME_MAX),

@@ -7,6 +7,7 @@ import {
   choosePhoto,
   cleanListing,
   cleanListingAddress,
+  countPhotos,
   isStockPhoto,
   ListingDesk,
   readListedAt,
@@ -225,6 +226,20 @@ describe("addresses (rule 5)", () => {
     ["a brace", "https://content.example-cdn.test/a.jpg?x={{secret:card}}"],
     ["no scheme", "content.example-cdn.test/a.jpg"],
     ["a data address", "data:image/png;base64,AAAA"],
+    ["an IPv4 host", "https://192.0.2.10/a.jpg"],
+    ["a loopback IPv4 host", "https://127.0.0.1/a.jpg"],
+    ["an IPv6 host", "https://[2001:db8::1]/a.jpg"],
+    ["a loopback IPv6 host", "https://[::1]/a.jpg"],
+    ["localhost", "https://localhost/a.jpg"],
+    ["localhost with a trailing dot", "https://localhost./a.jpg"],
+    ["a single-label host", "https://photos/a.jpg"],
+    ["a .local host", "https://printer.local/a.jpg"],
+    ["a .localhost host", "https://app.localhost/a.jpg"],
+    ["a .internal host", "https://metadata.google.internal/a.jpg"],
+    ["a .lan host", "https://nas.lan/a.jpg"],
+    ["a .home host", "https://router.home/a.jpg"],
+    ["a .corp host", "https://files.example.corp/a.jpg"],
+    ["a host with a trailing dot", "https://content.example-cdn.test./a.jpg"],
   ])("drops a photo and a page address with %s", (_what, address) => {
     expect(cleanListingAddress(address)).toBeNull();
     const car = cleanListing(
@@ -277,6 +292,31 @@ describe("the photo (rule 10)", () => {
     expect(isStockPhoto("https://stock.example-cdn.test/cars/1.jpg")).toBe(false);
   });
 
+  it("reads the markers in the decoded path, and takes a path that cannot be decoded for a marked one", () => {
+    expect(isStockPhoto("https://content.example-cdn.test/%73tock_images/cx5.jpg")).toBe(true);
+    expect(isStockPhoto("https://content.example-cdn.test/coming%5Fsoon.png")).toBe(true);
+    expect(isStockPhoto("https://content.example-cdn.test/cars/%E0%A4%A/1.jpg")).toBe(true);
+    expect(isStockPhoto("https://content.example-cdn.test/cars/caf%C3%A9/1.jpg")).toBe(false);
+    const encoded = ["https://content.example-cdn.test/%73tock_images/1.jpg", ...realPhotos(4)];
+    expect(cleanListing(visorRow({ photo_urls: encoded }), CONTEXT)?.photoUrl).toBe(
+      realPhotos(4)[0],
+    );
+  });
+
+  it("counts a car's photos as the distinct addresses that pass the checks", () => {
+    const one = realPhotos(1)[0] as string;
+    expect(countPhotos([one, one, one, one])).toBe(1);
+    expect(cleanListing(visorRow({ photo_urls: [one, one, one, one] }), CONTEXT)?.photoUrl).toBe(
+      null,
+    );
+    const refused = ["http://content.example-cdn.test/a.jpg", "https://127.0.0.1/b.jpg"];
+    expect(countPhotos([...realPhotos(3), ...refused])).toBe(3);
+    expect(
+      cleanListing(visorRow({ photo_urls: [...realPhotos(3), ...refused] }), CONTEXT)?.photoUrl,
+    ).toBeNull();
+    expect(countPhotos([...realPhotos(4), 42, null])).toBe(4);
+  });
+
   it.each([
     ["stock_images", "https://content.example-cdn.test/stock_images/cx5.jpg"],
     ["a coming-soon placeholder", "https://content.example-cdn.test/assets/img/coming_soon.png"],
@@ -295,8 +335,8 @@ describe("the photo (rule 10)", () => {
   });
 
   it("sends no photo for a car with fewer than PHOTOS_MIN_FOR_REAL photos", () => {
-    expect(choosePhoto(realPhotos(3), 3, 4)).toBeNull();
-    expect(choosePhoto(realPhotos(4), 4, 4)).toBe(realPhotos(4)[0]);
+    expect(choosePhoto(realPhotos(3), 4)).toBeNull();
+    expect(choosePhoto(realPhotos(4), 4)).toBe(realPhotos(4)[0]);
     expect(cleanListing(visorRow({ photo_urls: realPhotos(3) }), CONTEXT)?.photoUrl).toBeNull();
     // The setting is read, not a fixed four.
     expect(
