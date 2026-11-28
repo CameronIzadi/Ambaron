@@ -10,13 +10,14 @@ import { optOutGate } from "./alerts/opt-out.js";
 import { StandInAlerts } from "./alerts/stand-in.js";
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
-import { allowanceGate } from "./billing/allowance.js";
-import { StandInBilling } from "./billing/stand-in.js";
-import type { BillingEvents } from "./billing/types.js";
+import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
+import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
+import { Billing } from "./billing/service.js";
+import { StripePayments } from "./billing/stripe.js";
 import { FakeMessaging } from "./channels/fake.js";
 import { LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
-import { type Config, SettingsError } from "./config.js";
+import { type Config, paymentsFrom, SettingsError } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import { Router } from "./events/router.js";
@@ -69,8 +70,15 @@ export interface Ambaron {
   vault: Vault;
   /** What a search.found event does. A stand-in until the alerts slice is built. */
   alerts: AlertRunner;
-  /** What a billing.changed event does. A stand-in until the billing slice is built. */
-  billing: BillingEvents;
+  /** What a billing.changed event does, and the maker of the buyer's plan links. */
+  billing: Billing;
+  /**
+   * The whole messages code acts on by itself past the allowance's grace. A later slice
+   * registers its own words here (docs/billing.md, rule 4).
+   */
+  commands: WholeMessageCommands;
+  /** The stand-in payment provider, when PAYMENTS is the stand-in. Never in production. */
+  fakePayments: FakePayments | undefined;
   /** The stand-in product catalogue, when no real one is wired in. Never in production. */
   fakeCatalogue: FakeCatalogue | undefined;
   /** The in-process queue, when one is in use. */
@@ -179,16 +187,39 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   const account = new Account({ db, clock, vault, outbox, baseUrl: config.PUBLIC_BASE_URL });
   const timerSettings = timerSettingsFrom(config);
-  // Stand-ins until the alerts and billing slices build theirs: each notes the event it was
-  // handed and does nothing.
+  // A stand-in until the alerts slice builds its own: it notes the event it was handed and
+  // does nothing.
   const alerts: AlertRunner = new StandInAlerts();
-  const billing: BillingEvents = new StandInBilling();
+
+  // How Ambaron is paid for Plus. Not PAY_ON_BEHALF, which is the agent paying for the buyer.
+  const paymentsMode = paymentsFrom(config);
+  const fakePayments = paymentsMode === "stand-in" ? new FakePayments() : undefined;
+  let payments: PaymentsAdapter | undefined = fakePayments;
+  if (paymentsMode === "stripe") {
+    // loadConfig lets PAYMENTS=stripe through only with all three Stripe settings.
+    if (!config.STRIPE_SECRET_KEY || !config.STRIPE_PRICE_PLUS || !config.STRIPE_WEBHOOK_SECRET) {
+      throw new SettingsError("PAYMENTS=stripe needs all of the STRIPE_ settings");
+    }
+    payments = new StripePayments({
+      secretKey: config.STRIPE_SECRET_KEY,
+      pricePlus: config.STRIPE_PRICE_PLUS,
+      returnUrl: config.PUBLIC_BASE_URL,
+      ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+    });
+  }
+  // A made-up checkout would take a buyer's word for a payment that never happened.
+  if (fakePayments && config.AMBARON_ENV === "production") {
+    throw new SettingsError("production needs PAYMENTS to be stripe or unset");
+  }
+  const billing = new Billing({ db, outbox, vault, clock, payments });
+  const commands = new WholeMessageCommands();
+  registerPlanCommands(commands, { outbox, plans: billing });
   // In this order: a buyer must always be able to stop, so the opt-out words are read before
   // the allowance can hold a text back (docs/billing.md, rule 4).
   const gateDeps = { outbox, clock, config };
   const gates: readonly MessageGate[] = overrides.gates ?? [
     optOutGate(gateDeps),
-    allowanceGate(gateDeps),
+    allowanceGate({ ...gateDeps, plans: billing, commands }),
   ];
   const runner = new Runner({
     db,
@@ -212,6 +243,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
     alerts,
     billing,
+    plans: billing,
     gates,
     clock,
     ...(overrides.nothingSaidLine === false ? { nothingSaidLine: false } : {}),
@@ -291,6 +323,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // server listens on localhost in development and nowhere else is this registered.
     devViewer: config.AMBARON_ENV === "development" ? { db } : undefined,
     linq: linq ? { webhookSecret: linq.webhookSecret, ourNumber: linq.fromNumber } : undefined,
+    // The stand-in signs its deliveries with a secret of its own, so a test goes through the
+    // same checks as a delivery from Stripe.
+    stripe:
+      paymentsMode === "stripe" && config.STRIPE_WEBHOOK_SECRET
+        ? { webhookSecret: config.STRIPE_WEBHOOK_SECRET }
+        : fakePayments
+          ? { webhookSecret: fakePayments.webhookSecret }
+          : undefined,
     account: {
       account,
       baseUrl: config.PUBLIC_BASE_URL,
@@ -315,6 +355,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     vault,
     alerts,
     billing,
+    commands,
+    fakePayments,
     fakeCatalogue,
     inlineQueue,
     fakes,

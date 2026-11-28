@@ -1,17 +1,329 @@
-// The monthly allowance of texts (docs/billing.md, rule 4): past the allowance and its grace,
-// a buyer's text starts no model run, and code answers a short fixed list of whole messages
-// by itself.
+// The monthly allowance of texts (docs/billing.md, rule 4). The limit is soft: the text that
+// reaches the allowance is answered and code adds one fixed notice with the Plus link, once a
+// month; the texts of the grace are answered; past the grace a buyer's text starts no model
+// run, and code answers alone. A short fixed list of whole messages is acted on by code there,
+// so that a buyer can always stop, leave or pay; anything else gets one fixed line, at most
+// once in 24 hours, and nothing more inside that window.
 //
-// NOT BUILT YET: this gate answers "go_on" to every text. The billing slice fills it in.
+// A gate is asked again when its event is retried, so every text it records is keyed from the
+// event's id: a second try finds the first record and only sends it.
 
-import type { GateDeps, MessageGate } from "../agent/gates.js";
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import type { ActionRow } from "../actions/outbox.js";
+import type { GateAnswer, GateDeps, GateInput, MessageGate } from "../agent/gates.js";
+import { allowMessageToCustomer } from "../agent/policy.js";
+import { idempotencyKey } from "../core/ids.js";
+import type { Tx } from "../db/client.js";
+import { lockCustomer } from "../db/queries.js";
+import { actions, customers, type Plan } from "../db/schema.js";
+import { threadHasOurText } from "../products/store.js";
+import { DEFAULT_TIMEZONE } from "../timers/settings.js";
+import { entitlementsFor } from "./entitlements.js";
+import { monthStartOnClock, textsRunSince } from "./meter.js";
+import type { PlanLinks } from "./types.js";
+import {
+  ALLOWANCE_NOTICE_FREE,
+  PAST_GRACE_FREE,
+  PAST_GRACE_LINES,
+  PAST_GRACE_PLUS,
+  PLAN_LINK,
+  UPGRADE_TEXT,
+} from "./wording.js";
+
+/** The past-the-grace line goes to a buyer at most once in this long. */
+export const PAST_GRACE_EVERY_MS = 24 * 60 * 60_000;
+
+/** What a whole-message command is handed: the gate's input and the buyer's plan. */
+export interface CommandInput extends GateInput {
+  plan: Plan;
+}
+
+/**
+ * What a command does with a buyer's text past the grace. It records, through the outbox and
+ * keyed from the event's id, whatever text it owes. "not_for_this_buyer" hands the text back,
+ * and the buyer gets the past-the-grace line as for any other text.
+ */
+export type WholeMessageCommand = (input: CommandInput) => Promise<"done" | "not_for_this_buyer">;
+
+/** How a message is compared with a command: the whole of it, trimmed and lower-cased. */
+export function wholeMessage(body: string): string {
+  return body.trim().toLowerCase();
+}
+
+/**
+ * The whole messages that code acts on by itself past the grace. Built in src/app.ts and
+ * handed to the gate. This slice registers "plus" and "upgrade"; the slice that builds pause,
+ * resume and ending a search registers its own words here. Nothing is matched but a whole
+ * message: "pause please, and also find me a truck" is not "pause".
+ */
+export class WholeMessageCommands {
+  private readonly handlers = new Map<string, WholeMessageCommand>();
+
+  register(words: string, handler: WholeMessageCommand): void {
+    const key = wholeMessage(words);
+    if (!key) {
+      throw new Error("a command needs words");
+    }
+    if (this.handlers.has(key)) {
+      throw new Error(`the command "${key}" is registered already`);
+    }
+    this.handlers.set(key, handler);
+  }
+
+  /** The command this whole message is, if it is one. */
+  find(body: string): WholeMessageCommand | undefined {
+    return this.handlers.get(wholeMessage(body));
+  }
+
+  /** Every registered command's words, sorted. */
+  words(): string[] {
+    return [...this.handlers.keys()].sort();
+  }
+}
+
+/** What the allowance gate is built with. */
+export interface AllowanceDeps extends GateDeps {
+  plans: PlanLinks;
+  commands: WholeMessageCommands;
+}
 
 /** The gate that holds the buyer to their plan's texts. Asked after the opt-out gate. */
-export function allowanceGate(_deps: GateDeps): MessageGate {
+export function allowanceGate(deps: AllowanceDeps): MessageGate {
   return {
     name: "allowance",
-    async check() {
-      return "go_on";
+    async check(input): Promise<GateAnswer> {
+      const now = deps.clock.now();
+      const seen = await input.scope.run(async (tx) => {
+        const [customer] = await tx
+          .select({ plan: customers.plan, timezone: customers.timezone })
+          .from(customers)
+          .limit(1);
+        const monthStart = monthStartOnClock(now, customer?.timezone ?? DEFAULT_TIMEZONE);
+        // The earlier tries of this same text are left out: it is the text being decided.
+        const counted = await textsRunSince(tx, { since: monthStart, leavingOut: input.eventId });
+        return { plan: customer?.plan ?? "free", monthStart, counted };
+      });
+      const allowed = entitlementsFor(seen.plan, deps.config);
+      // Where this text stands in the month's count, if a model is asked for it.
+      const place = seen.counted + 1;
+      if (place < allowed.textsPerMonth) {
+        return "go_on";
+      }
+      if (place <= allowed.textsPerMonth + allowed.textsGrace) {
+        // From the text that reaches the allowance, until the notice has been written down
+        // once this month. It is the text that reaches it unless a link could not be made
+        // then, or the buyer came into the month's count past it by a change of plan.
+        // A Plus buyer's allowance has no notice: the contract gives Plus no words for it.
+        if (seen.plan !== "plus") {
+          await noticeOnce(deps, input, seen.monthStart);
+        }
+        return "go_on";
+      }
+      const command = deps.commands.find(input.message.body);
+      if (command && (await command({ ...input, plan: seen.plan })) === "done") {
+        return "handled";
+      }
+      await pastGraceLine(deps, input, seen.plan, now);
+      return "handled";
     },
   };
+}
+
+/**
+ * Registers "plus" and "upgrade": past the grace, either as a whole message does what
+ * upgrade_to_plus does. A Plus buyer, or a buyer for whom no link can be made, gets the
+ * past-the-grace line instead.
+ */
+export function registerPlanCommands(
+  commands: WholeMessageCommands,
+  deps: Pick<AllowanceDeps, "outbox" | "plans">,
+): void {
+  const upgrade: WholeMessageCommand = async (input) => {
+    if (input.plan === "plus" || !deps.plans.connected) {
+      return "not_for_this_buyer";
+    }
+    const key = idempotencyKey("plus-command", input.eventId);
+    const earlier = await input.scope.run(async (tx) => ({
+      action: await deps.outbox.findByKey(tx, key),
+      linkable: await threadHasOurText(tx, input.message.conversationId),
+    }));
+    if (earlier.action) {
+      await deps.outbox.dispatch(input.scope, earlier.action.id);
+      return "done";
+    }
+    if (!earlier.linkable) {
+      // A link is never the first text of a thread: the texting provider refuses it.
+      return "not_for_this_buyer";
+    }
+    // If the provider fails, this throws and the event is tried again, as any failed run is.
+    const sealed = await deps.plans.sealedCheckout(input.scope.customerId, key);
+    const action = await input.scope.run((tx) =>
+      recordFixed(deps, tx, input, key, UPGRADE_TEXT, { [PLAN_LINK]: sealed }),
+    );
+    await deps.outbox.dispatch(input.scope, action.id);
+    return "done";
+  };
+  commands.register("plus", upgrade);
+  commands.register("upgrade", upgrade);
+}
+
+/** Writes down one fixed text for the buyer, approved by policy. Call under the buyer's lock. */
+async function recordFixed(
+  deps: Pick<GateDeps, "outbox">,
+  tx: Tx,
+  input: GateInput,
+  key: string,
+  body: string,
+  sealed?: Record<string, string>,
+): Promise<ActionRow> {
+  const { action } = await deps.outbox.record(tx, {
+    customerId: input.scope.customerId,
+    kind: "message.send",
+    idempotencyKey: key,
+    payload: {
+      conversationId: input.message.conversationId,
+      body,
+      ...(sealed ? { sealed } : {}),
+      notice: true,
+    },
+    status: "approved",
+    grant: allowMessageToCustomer("a fixed text about the buyer's monthly messages"),
+  });
+  return action;
+}
+
+/**
+ * Whether one of these fixed texts was written down for the buyer since a moment. The stored
+ * body keeps its placeholder, so a fixed text is always stored in the same words.
+ */
+async function recordedSince(tx: Tx, bodies: readonly string[], since: Date): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: actions.id })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.kind, "message.send"),
+        inArray(sql<string>`${actions.payload}->>'body'`, [...bodies]),
+        gte(actions.createdAt, since),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+/** The free plan's notice with the Plus link, at most once in the buyer's calendar month. */
+async function noticeOnce(deps: AllowanceDeps, input: GateInput, monthStart: Date): Promise<void> {
+  const key = idempotencyKey("allowance-notice", input.eventId);
+  const look = (tx: Tx) => lookFor(deps, tx, key, [ALLOWANCE_NOTICE_FREE], monthStart);
+  const first = await input.scope.run(look);
+  if (first === "not_owed") {
+    return;
+  }
+  if (first !== "owed") {
+    await deps.outbox.dispatch(input.scope, first.id);
+    return;
+  }
+  // The notice is a link or nothing. The next text of the month asks again.
+  const sealed = await sealedLinkOrNothing(deps, input);
+  if (!sealed) {
+    return;
+  }
+  const action = await input.scope.run(async (tx) => {
+    await lockCustomer(tx, input.scope.customerId);
+    const again = await look(tx);
+    if (again !== "owed") {
+      return again === "not_owed" ? undefined : again;
+    }
+    return recordFixed(deps, tx, input, key, ALLOWANCE_NOTICE_FREE, { [PLAN_LINK]: sealed });
+  });
+  if (action) {
+    await deps.outbox.dispatch(input.scope, action.id);
+  }
+}
+
+/** The past-the-grace line, at most once in 24 hours, and nothing for the texts in between. */
+async function pastGraceLine(
+  deps: AllowanceDeps,
+  input: GateInput,
+  plan: Plan,
+  now: Date,
+): Promise<void> {
+  const key = idempotencyKey("past-grace", input.eventId);
+  const since = new Date(now.getTime() - PAST_GRACE_EVERY_MS);
+  const look = (tx: Tx) => lookFor(deps, tx, key, PAST_GRACE_LINES, since);
+  const first = await input.scope.run(look);
+  if (first === "not_owed") {
+    return;
+  }
+  if (first !== "owed") {
+    await deps.outbox.dispatch(input.scope, first.id);
+    return;
+  }
+  // A free buyer is offered Plus. When no link can be made, the line without one is true for
+  // them too.
+  const sealed = plan === "plus" ? undefined : await sealedLinkOrNothing(deps, input);
+  const action = await input.scope.run(async (tx) => {
+    await lockCustomer(tx, input.scope.customerId);
+    const again = await look(tx);
+    if (again !== "owed") {
+      return again === "not_owed" ? undefined : again;
+    }
+    return sealed
+      ? recordFixed(deps, tx, input, key, PAST_GRACE_FREE, { [PLAN_LINK]: sealed })
+      : recordFixed(deps, tx, input, key, PAST_GRACE_PLUS);
+  });
+  if (action) {
+    await deps.outbox.dispatch(input.scope, action.id);
+  }
+}
+
+/**
+ * Whether a fixed text is owed for this event: its own record from an earlier try, which
+ * only needs sending; "not_owed" when one of these texts was written down inside the window;
+ * or "owed".
+ */
+async function lookFor(
+  deps: Pick<GateDeps, "outbox">,
+  tx: Tx,
+  key: string,
+  bodies: readonly string[],
+  since: Date,
+): Promise<ActionRow | "owed" | "not_owed"> {
+  const mine = await deps.outbox.findByKey(tx, key);
+  if (mine) {
+    return mine;
+  }
+  return (await recordedSince(tx, bodies, since)) ? "not_owed" : "owed";
+}
+
+/**
+ * A sealed checkout link for the buyer, or undefined when none can be made: payments are off,
+ * the thread has no text of ours yet (a link is never a thread's first text), or the provider
+ * failed. A failure is logged in fixed words and the buyer's text is still dealt with.
+ */
+async function sealedLinkOrNothing(
+  deps: AllowanceDeps,
+  input: GateInput,
+): Promise<string | undefined> {
+  if (!deps.plans.connected) {
+    return undefined;
+  }
+  const linkable = await input.scope.run((tx) =>
+    threadHasOurText(tx, input.message.conversationId),
+  );
+  if (!linkable) {
+    return undefined;
+  }
+  try {
+    return await deps.plans.sealedCheckout(
+      input.scope.customerId,
+      idempotencyKey("allowance-link", input.eventId),
+    );
+  } catch (error) {
+    const kind = error instanceof Error ? error.constructor.name : typeof error;
+    console.warn(
+      `billing: no Plus link could be made for a fixed text (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+    );
+    return undefined;
+  }
 }

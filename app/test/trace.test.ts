@@ -442,6 +442,9 @@ describe("what a run was for", () => {
     expect(runLabel(["propose_payment"])).toBe("shopping");
     expect(runLabel(["find_products"])).toBe("shopping");
     expect(runLabel(["show_products", "reply_to_customer"])).toBe("shopping");
+    expect(runLabel(["upgrade_to_plus", "reply_to_customer"])).toBe("plan");
+    expect(runLabel(["manage_plan"])).toBe("plan");
+    expect(runLabel(["create_task", "manage_plan"])).toBe("plan");
     expect(runLabel(["create_task"])).toBe("tracking");
     expect(runLabel(["create_task", "update_card"])).toBe("tracking");
     expect(runLabel(["update_card"])).toBe("remembering");
@@ -454,8 +457,9 @@ describe("what a run was for", () => {
 
   it("has a label for every tool a run can be offered, so a new one is not left as talk", () => {
     const names = toolsFor("customer", { payOnBehalf: true }).map((tool) => tool.name);
-    expect(names).toHaveLength(7);
+    expect(names).toHaveLength(9);
     expect(names).toContain("propose_payment");
+    expect(names).toContain("upgrade_to_plus");
     for (const name of names) {
       if (name !== "reply_to_customer") {
         expect(runLabel([name]), name).not.toBe("talk only");

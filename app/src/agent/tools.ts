@@ -5,6 +5,7 @@ import { MessagePayload, PaymentPayload } from "../actions/payloads.js";
 import { alertTools } from "../alerts/tools.js";
 import type { ApprovalSummary, Approvals } from "../approvals/service.js";
 import { billingTools } from "../billing/tools.js";
+import type { PlanLinks } from "../billing/types.js";
 import { cleanLabel } from "../core/clean.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -66,6 +67,11 @@ export interface ToolContext {
   products?: ProductDesk | undefined;
   /** How many times this run has searched for products. Capped: each search costs money. */
   productSearchesTried?: number;
+  /**
+   * Makes the buyer's plan links, sealed (docs/billing.md). The only way a tool reaches the
+   * payment provider. Left out, none is connected.
+   */
+  plans?: PlanLinks | undefined;
   /**
    * What the last reply_to_customer call that reached its handler gave as `finished`. The
    * runner clears it before it carries out an answer and reads it afterwards, to decide

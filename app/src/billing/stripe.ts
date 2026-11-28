@@ -1,0 +1,327 @@
+/**
+ * Stripe, for charging a buyer for Plus (docs/billing.md), called over plain HTTPS.
+ *
+ * NEVER RUN AGAINST THE LIVE SERVICE. Everything here is written from Stripe's published API
+ * reference and its guide to checking webhook signatures, read from memory on 2026-11-27 and
+ * not compared with the live pages: making a Checkout Session, making a Billing Portal
+ * session, the shape of an error answer, the Stripe-Signature header, and the three events
+ * read below. No request has been sent to Stripe and no delivery from Stripe has been checked.
+ * Its tests pass their own fetch and sign their own deliveries.
+ */
+
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import type { BillingChanged } from "../events/types.js";
+import { type PaymentsAdapter, PaymentsError } from "./payments.js";
+
+export const STRIPE_DEFAULT_BASE_URL = "https://api.stripe.com";
+/** How far a delivery's timestamp may be from our clock, either way (docs/billing.md, rule 6). */
+export const STRIPE_TIMESTAMP_TOLERANCE_SECONDS = 300;
+/** The largest delivery that is read at all. */
+export const STRIPE_MAX_BODY_BYTES = 1024 * 1024;
+/** How long one request to Stripe may take. */
+const TIMEOUT_MS = 10_000;
+/** The most v1 signatures read from one header. Stripe sends more than one while a secret is rolled. */
+const MAX_SIGNATURES = 10;
+/** Where a subscription carries our own id for the buyer, set when its checkout was made. */
+export const CUSTOMER_METADATA_KEY = "ambaron_customer";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Stripe's ids are letters, digits and underscores. Nothing else is stored as one. */
+const STRIPE_ID = /^[A-Za-z0-9_]{1,200}$/;
+
+/**
+ * Our own numbers for the kinds of error Stripe names in an error answer. An error carries
+ * the number and never Stripe's words, which can repeat what was sent.
+ */
+const ERROR_TYPE_CODES: Record<string, number> = {
+  api_error: 1,
+  card_error: 2,
+  idempotency_error: 3,
+  invalid_request_error: 4,
+};
+
+export interface StripePaymentsOptions {
+  secretKey: string;
+  /** The id of the Plus price. */
+  pricePlus: string;
+  /** Where the buyer is sent back to after the checkout or the portal: the website. */
+  returnUrl: string;
+  /** Defaults to https://api.stripe.com */
+  baseUrl?: string;
+  /** What requests are sent with. Tests pass their own, so nothing reaches the network. */
+  fetch?: typeof fetch;
+}
+
+export class StripePayments implements PaymentsAdapter {
+  readonly name = "stripe";
+
+  constructor(private readonly options: StripePaymentsOptions) {}
+
+  async createCheckout(input: {
+    customerRef: string;
+    idempotencyKey: string;
+  }): Promise<{ url: string; sessionId: string }> {
+    const form = new URLSearchParams({
+      mode: "subscription",
+      "line_items[0][price]": this.options.pricePlus,
+      "line_items[0][quantity]": "1",
+      // How the delivery that says it was paid names the buyer: our own id, never anything typed.
+      client_reference_id: input.customerRef,
+      // A later change to the subscription carries no client reference, so the id goes on
+      // the subscription as well.
+      [`subscription_data[metadata][${CUSTOMER_METADATA_KEY}]`]: input.customerRef,
+      success_url: this.options.returnUrl,
+      cancel_url: this.options.returnUrl,
+    });
+    const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
+    const read = z.object({ id: z.string().regex(STRIPE_ID), url: z.string() }).safeParse(answer);
+    if (!read.success || !isHttpsAddress(read.data.url)) {
+      throw new PaymentsError("Stripe's checkout answer could not be read", { status: 200 });
+    }
+    return { url: read.data.url, sessionId: read.data.id };
+  }
+
+  async createPortal(input: { providerCustomerId: string }): Promise<{ url: string }> {
+    if (!STRIPE_ID.test(input.providerCustomerId)) {
+      throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
+    }
+    const form = new URLSearchParams({
+      customer: input.providerCustomerId,
+      return_url: this.options.returnUrl,
+    });
+    const answer = await this.post("/v1/billing_portal/sessions", form);
+    const read = z.object({ url: z.string() }).safeParse(answer);
+    if (!read.success || !isHttpsAddress(read.data.url)) {
+      throw new PaymentsError("Stripe's portal answer could not be read", { status: 200 });
+    }
+    return { url: read.data.url };
+  }
+
+  private async post(
+    path: string,
+    form: URLSearchParams,
+    idempotencyKey?: string,
+  ): Promise<unknown> {
+    const send = this.options.fetch ?? globalThis.fetch;
+    const base = (this.options.baseUrl ?? STRIPE_DEFAULT_BASE_URL).replace(/\/$/, "");
+    let response: Response;
+    try {
+      response = await send(`${base}${path}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.options.secretKey}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+          // Stripe answers a repeat of the same key with the first answer, so a retry of the
+          // same event never makes a second checkout.
+          ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+        },
+        body: form.toString(),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch {
+      // The runtime's words can quote the address or the reason, so none of them is kept.
+      throw new PaymentsError("Stripe could not be reached or did not answer in time");
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      throw new PaymentsError("Stripe's answer was not JSON", { status: response.status });
+    }
+    if (!response.ok) {
+      const type = z.object({ error: z.object({ type: z.string() }) }).safeParse(body);
+      const code = type.success ? ERROR_TYPE_CODES[type.data.error.type] : undefined;
+      throw new PaymentsError("Stripe refused the request", { status: response.status, code });
+    }
+    return body;
+  }
+}
+
+function isHttpsAddress(value: string): boolean {
+  if (value.length > 2048 || /\s/.test(value)) {
+    return false;
+  }
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export interface StripeSignatureInput {
+  secret: string;
+  /** The Stripe-Signature header. */
+  header: string | undefined;
+  /** The body exactly as received. */
+  body: Uint8Array;
+  now: Date;
+}
+
+/**
+ * Checks a delivery against the endpoint's signing secret: an HMAC-SHA256, under the secret,
+ * of the timestamp, a dot and the raw body, compared in constant time with each v1 signature
+ * in the header. Nothing in the body is read before this passes.
+ */
+export function verifyStripeSignature(
+  input: StripeSignatureInput,
+): { ok: true } | { ok: false; reason: string } {
+  if (!input.header) {
+    return { ok: false, reason: "the signature header is missing" };
+  }
+  let timestamp: string | undefined;
+  const signatures: string[] = [];
+  for (const part of input.header.split(",").slice(0, MAX_SIGNATURES * 3)) {
+    const at = part.indexOf("=");
+    const key = part.slice(0, at).trim();
+    const value = part.slice(at + 1).trim();
+    if (at <= 0) {
+      continue;
+    }
+    if (key === "t" && timestamp === undefined) {
+      timestamp = value;
+    } else if (key === "v1" && signatures.length < MAX_SIGNATURES) {
+      signatures.push(value);
+    }
+  }
+  if (timestamp === undefined || signatures.length === 0) {
+    return { ok: false, reason: "the signature header has no timestamp or no v1 signature" };
+  }
+  if (!/^[0-9]{1,12}$/.test(timestamp)) {
+    return { ok: false, reason: "the timestamp is not unix seconds" };
+  }
+  // Refused by the same margin from the future, so a captured delivery cannot be given a
+  // longer life.
+  const apart = Math.abs(input.now.getTime() / 1000 - Number(timestamp));
+  if (!(apart <= STRIPE_TIMESTAMP_TOLERANCE_SECONDS)) {
+    return { ok: false, reason: "the timestamp is too far from now" };
+  }
+  // Over the bytes as they arrived. Decoding the body to text and back could change them.
+  const expected = createHmac("sha256", input.secret)
+    .update(Buffer.from(`${timestamp}.`, "utf8"))
+    .update(input.body)
+    .digest();
+  for (const signature of signatures) {
+    if (!/^[0-9a-f]{64}$/.test(signature)) {
+      continue;
+    }
+    const given = Buffer.from(signature, "hex");
+    if (given.length === expected.length && timingSafeEqual(given, expected)) {
+      return { ok: true };
+    }
+  }
+  return { ok: false, reason: "no signature matched" };
+}
+
+export type StripeEvent =
+  | { kind: "change"; event: BillingChanged }
+  | { kind: "ignored"; reason: string }
+  | { kind: "unreadable"; reason: string };
+
+const Envelope = z.object({
+  id: z.string().regex(STRIPE_ID),
+  type: z.string().max(100),
+  data: z.object({ object: z.unknown() }),
+});
+
+/** A field that is Stripe's id for something, or an expanded object with one. */
+const IdOrObject = z
+  .union([z.string(), z.object({ id: z.string() }).loose()])
+  .nullish()
+  .transform((value) => {
+    const id = typeof value === "string" ? value : value?.id;
+    return id !== undefined && STRIPE_ID.test(id) ? id : null;
+  });
+
+const CheckoutSession = z.object({
+  mode: z.string(),
+  payment_status: z.string(),
+  client_reference_id: z.string().nullish(),
+  customer: IdOrObject,
+  subscription: IdOrObject,
+});
+
+const Subscription = z.object({
+  id: z.string().regex(STRIPE_ID),
+  status: z.string().regex(/^[a-z_]{1,60}$/),
+  customer: IdOrObject,
+  metadata: z.record(z.string(), z.string()).nullish(),
+});
+
+/** The subscription states in which the buyer has Plus. Any other state is the free plan. */
+const PLUS_STATES = new Set(["active", "trialing"]);
+
+/**
+ * What a verified delivery means for a buyer's plan (docs/billing.md, "The webhook"). The
+ * event's id becomes the id of our event, so a repeat delivery is dropped by the router.
+ */
+export function readStripeEvent(payload: unknown): StripeEvent {
+  const envelope = Envelope.safeParse(payload);
+  if (!envelope.success) {
+    return { kind: "unreadable", reason: "the delivery is not a Stripe event" };
+  }
+  const { id, type, data } = envelope.data;
+  const base = {
+    type: "billing.changed" as const,
+    source: "billing" as const,
+    externalId: id,
+    provider: "stripe",
+  };
+  switch (type) {
+    case "checkout.session.completed": {
+      const session = CheckoutSession.safeParse(data.object);
+      if (!session.success) {
+        return { kind: "unreadable", reason: "a completed checkout could not be read" };
+      }
+      if (session.data.mode !== "subscription" || session.data.payment_status !== "paid") {
+        return { kind: "ignored", reason: "a checkout that is not a paid subscription" };
+      }
+      const customerId = ourCustomer(session.data.client_reference_id);
+      if (!customerId) {
+        return { kind: "ignored", reason: "a checkout that names no customer of ours" };
+      }
+      return {
+        kind: "change",
+        event: {
+          ...base,
+          customerId,
+          plan: "plus",
+          providerCustomerId: session.data.customer,
+          providerSubscriptionId: session.data.subscription,
+          status: "active",
+        },
+      };
+    }
+    case "customer.subscription.updated":
+    case "customer.subscription.deleted": {
+      const subscription = Subscription.safeParse(data.object);
+      if (!subscription.success) {
+        return { kind: "unreadable", reason: "a subscription could not be read" };
+      }
+      const customerId = ourCustomer(subscription.data.metadata?.[CUSTOMER_METADATA_KEY]);
+      if (!customerId) {
+        return { kind: "ignored", reason: "a subscription that names no customer of ours" };
+      }
+      const plus =
+        type === "customer.subscription.updated" && PLUS_STATES.has(subscription.data.status);
+      return {
+        kind: "change",
+        event: {
+          ...base,
+          customerId,
+          plan: plus ? "plus" : "free",
+          providerCustomerId: subscription.data.customer,
+          providerSubscriptionId: subscription.data.id,
+          status: subscription.data.status,
+        },
+      };
+    }
+    default:
+      return { kind: "ignored", reason: "an event that does not change a plan" };
+  }
+}
+
+/** Our own id for the buyer, when the value is in its shape. */
+function ourCustomer(value: string | null | undefined): string | undefined {
+  return value && UUID.test(value) ? value.toLowerCase() : undefined;
+}

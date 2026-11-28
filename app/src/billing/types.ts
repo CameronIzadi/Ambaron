@@ -1,5 +1,6 @@
-// The seam between the runner and billing (docs/billing.md). The runner hands a
+// The seams between billing and the rest (docs/billing.md). The runner hands a
 // billing.changed event to BillingEvents and does nothing else with it: no model is asked.
+// The plan tools and the allowance gate reach the payment provider only through PlanLinks.
 
 import type { Scope } from "../db/scope.js";
 import type { BillingChanged } from "../events/types.js";
@@ -20,4 +21,24 @@ export interface BillingEvents {
    * to have the event tried again. `replied` says whether a text was sent.
    */
   apply(input: BillingEventInput): Promise<{ replied: boolean }>;
+}
+
+/**
+ * Plan links, made by code and handed back sealed. Neither the tools nor the gate ever hold
+ * an address in the clear, so none can reach a tool's output, the trace or the model.
+ */
+export interface PlanLinks {
+  /** False when payments are off: no link can be made, and nothing here reaches a provider. */
+  readonly connected: boolean;
+  /**
+   * A sealed checkout address for this buyer. The same key gives the same checkout at the
+   * provider. Throws when the provider fails, and when payments are off.
+   */
+  sealedCheckout(customerId: string, key: string): Promise<string>;
+  /**
+   * A sealed address of the provider's own page for this buyer's plan, or undefined when no
+   * provider customer is on record for them. Throws when the provider fails, and when
+   * payments are off.
+   */
+  sealedPortal(customerId: string): Promise<string | undefined>;
 }
