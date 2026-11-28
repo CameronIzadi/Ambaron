@@ -413,9 +413,10 @@ export class Runner {
             first: fromBuyer.length <= 1,
           };
         });
-        // Code may settle the text by itself: the opt-out words, or a buyer past their plan's
-        // texts. The first gate that does ends the event here, with no model asked, no fixed
-        // line and no contact card: the gate wrote whatever text was owed.
+        // Code may settle the text by itself: the opt-out words, the sign-up text (after code's
+        // welcome, which the welcome gate sends to every first text), or a buyer past their
+        // plan's texts. The first gate that does ends the event here, with no model asked, no
+        // fixed line and no contact card from here: the gate wrote whatever text was owed.
         for (const gate of this.deps.gates ?? []) {
           const answer = await gate.check({ scope, eventId: event.id, message: thread.stored });
           if (answer === "handled") {

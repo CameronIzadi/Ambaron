@@ -103,7 +103,7 @@ export interface AllowanceDeps extends GateDeps {
   commands: WholeMessageCommands;
 }
 
-/** The gate that holds the buyer to their plan's texts. Asked after the opt-out gate. */
+/** The gate that holds the buyer to their plan's texts. Asked after the opt-out and welcome gates. */
 export function allowanceGate(deps: AllowanceDeps): MessageGate {
   return {
     name: "allowance",
