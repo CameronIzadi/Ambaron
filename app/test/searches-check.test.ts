@@ -3,7 +3,7 @@
 // asked, and reporting only what stored rows decide, each thing once. The check looks across
 // customers, so each test has a database of its own.
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
 import { customers, events, listingCalls, listings, searches } from "../src/db/schema.js";
@@ -477,6 +477,84 @@ describe("a check", () => {
       h.clock.now().getTime() - 24 * HOUR - HOUR,
     );
     expect(MINUTE).toBe(60_000);
+  });
+
+  it("reads the plan and the switch for unasked texts when it claims, not when the pass began", async () => {
+    const { h, scope } = await setup();
+    await setPlan(h, scope, "plus");
+    const first = await runningSearch(h, scope);
+    h.clock.advanceMinutes(1);
+    const second = await runningSearch(h, scope, { models: ["Civic"] });
+    await makeDue(h, first);
+    await makeDue(h, second);
+    fakeListings(h).add({ make: "Honda", model: "Civic" });
+    // While the first is asked about, the buyer goes back to free: one search is checked.
+    const fake = fakeListings(h);
+    const search = fake.search.bind(fake);
+    fake.search = async (query) => {
+      if (query.vins.length === 0) {
+        await setPlan(h, scope, "free");
+      }
+      return search(query);
+    };
+    expect(await checkFor(h).run()).toMatchObject({ checked: 1, held: 1 });
+    expect(newestAsked(h).map((entry) => entry.query.models)).toEqual([["CR-V"]]);
+    expect((await searchRow(h, second))?.lastCheckedAt).toBeNull();
+
+    // And once the buyer texts stop while the first is asked about, the second is not asked.
+    await setPlan(h, scope, "plus");
+    fake.search = async (query) => {
+      if (query.vins.length === 0) {
+        await systemRun(h.ambaron.db, (tx) =>
+          tx
+            .update(customers)
+            .set({ unaskedOffAt: h.clock.now() })
+            .where(eq(customers.id, scope.customerId)),
+        );
+      }
+      return search(query);
+    };
+    h.clock.advanceMinutes(60);
+    await makeDue(h, first);
+    await makeDue(h, second);
+    expect(await checkFor(h).run()).toMatchObject({ checked: 1, held: 1, found: 0 });
+    expect(newestAsked(h)).toHaveLength(2);
+    expect(await alertsHandled(h)).toEqual([]);
+  });
+
+  it("writes nothing for a check another pass claimed while the provider was asked", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    await makeDue(h, id);
+    fakeListings(h).add({ make: "Honda", model: "CR-V" });
+    const fake = fakeListings(h);
+    const search = fake.search.bind(fake);
+    // Another pass moves check_count on, as its claim would.
+    const overtake = () =>
+      systemRun(h.ambaron.db, (tx) =>
+        tx
+          .update(searches)
+          .set({ checkCount: sql`${searches.checkCount} + 1` })
+          .where(eq(searches.id, id)),
+      );
+    fake.search = async (query) => {
+      await overtake();
+      return search(query);
+    };
+    await checkFor(h).run();
+    expect(await carsOf(h, id)).toEqual([]);
+    expect(await alertsHandled(h)).toEqual([]);
+    expect(await searchRow(h, id)).toMatchObject({ lastCheckedAt: null, failedChecks: 0 });
+
+    // Nor does a failed check that was overtaken count a failure.
+    fake.mode = "fail";
+    fake.search = async (query) => {
+      await overtake();
+      return search(query);
+    };
+    await makeDue(h, id);
+    expect(await checkFor(h).run()).toMatchObject({ failed: 1 });
+    expect(await searchRow(h, id)).toMatchObject({ lastCheckedAt: null, failedChecks: 0 });
   });
 
   it("stores nothing and reports nothing for a search ended while the provider was asked", async () => {

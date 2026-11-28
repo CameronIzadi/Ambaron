@@ -141,8 +141,6 @@ type Outcome = "checked" | "found" | "failed" | "held" | "lost";
 
 interface DueSearch {
   row: SearchRow;
-  plan: Plan;
-  timezone: string;
 }
 
 /** What the provider said for one check, before anything is written. */
@@ -306,7 +304,7 @@ export class SearchCheck {
     const now = this.deps.clock.now();
     const rows = await systemRun(this.deps.db, (tx) =>
       tx
-        .select({ search: searches, plan: customers.plan, timezone: customers.timezone })
+        .select({ search: searches })
         .from(searches)
         .innerJoin(customers, eq(customers.id, searches.customerId))
         .where(
@@ -319,7 +317,7 @@ export class SearchCheck {
         .orderBy(asc(searches.nextCheckAt), asc(searches.id))
         .limit(CHECKS_PER_PASS),
     );
-    return rows.map((row) => ({ row: row.search, plan: row.plan, timezone: row.timezone }));
+    return rows.map((row) => ({ row: row.search }));
   }
 
   /** One check, start to end. */
@@ -365,19 +363,35 @@ export class SearchCheck {
    * run the same check. If the process stops after this, the next check simply runs at its
    * time. A search past the buyer's plan's limit of active searches, oldest first, is moved on
    * here and not checked (rule 10). So is a check whose news could not be sent now: in the
-   * buyer's quiet hours, or once they have had the day's unasked texts. It asks the provider
-   * nothing and leaves last_checked_at where it was, so the next check that runs asks from
-   * there and nothing listed in between is missed.
+   * buyer's quiet hours, once they have had the day's unasked texts, or once they turned
+   * unasked texts off. It asks the provider nothing and leaves last_checked_at where it was,
+   * so the next check that runs asks from there and nothing listed in between is missed.
+   *
+   * The plan, the clock and the switch are read here, in the claim's own transaction, and not
+   * taken from the list of due searches: a pass checks one search after another, and the
+   * buyer may have changed plan, moved or texted stop while an earlier one was asked about.
    */
   private async claim(due: DueSearch): Promise<{ row: SearchRow; held: boolean } | "lost"> {
     const now = this.deps.clock.now();
-    const allowed = this.allowed(due.plan);
-    const next = nextCheckAt(now, {
-      times: allowed.checkTimes,
-      timezone: due.timezone,
-      searchId: due.row.id,
-    });
     return systemRun(this.deps.db, async (tx) => {
+      const [buyer] = await tx
+        .select({
+          plan: customers.plan,
+          timezone: customers.timezone,
+          unaskedOffAt: customers.unaskedOffAt,
+        })
+        .from(customers)
+        .where(eq(customers.id, due.row.customerId))
+        .limit(1);
+      if (!buyer) {
+        return "lost";
+      }
+      const allowed = this.allowed(buyer.plan);
+      const next = nextCheckAt(now, {
+        times: allowed.checkTimes,
+        timezone: buyer.timezone,
+        searchId: due.row.id,
+      });
       const [row] = await tx
         .update(searches)
         .set({ checkCount: due.row.checkCount + 1, nextCheckAt: next })
@@ -392,6 +406,9 @@ export class SearchCheck {
       if (!row) {
         return "lost";
       }
+      if (buyer.unaskedOffAt) {
+        return { row, held: true };
+      }
       const running = await tx
         .select({ id: searches.id })
         .from(searches)
@@ -401,12 +418,12 @@ export class SearchCheck {
       if (place < 0 || place >= allowed.searchesMax) {
         return { row, held: true };
       }
-      if (mustWait(now, due.timezone, timerSettingsFrom(this.deps.settings))) {
+      if (mustWait(now, buyer.timezone, timerSettingsFrom(this.deps.settings))) {
         return { row, held: true };
       }
       const today = await unaskedTextsToday(tx, {
         customerId: row.customerId,
-        timezone: due.timezone,
+        timezone: buyer.timezone,
         now,
       });
       return { row, held: today >= this.deps.settings.UNASKED_TEXTS_PER_DAY };
@@ -493,13 +510,17 @@ export class SearchCheck {
     return { newest, recheck, rechecked, carried, similar, offered: ranked };
   }
 
-  /** A failed check changes nothing stored but its count of failures. The third in a row is logged once. */
+  /**
+   * A failed check changes nothing stored but its count of failures. The third in a row is
+   * logged once. A check that another pass has since overtaken notes nothing: its count is
+   * that pass's to keep.
+   */
   private async noteFailure(search: SearchRow): Promise<void> {
     const [noted] = await systemRun(this.deps.db, (tx) =>
       tx
         .update(searches)
         .set({ failedChecks: sql`${searches.failedChecks} + 1` })
-        .where(eq(searches.id, search.id))
+        .where(and(eq(searches.id, search.id), eq(searches.checkCount, search.checkCount)))
         .returning({ failedChecks: searches.failedChecks }),
     );
     if (noted?.failedChecks === FAILURES_LOGGED_AT) {
@@ -522,18 +543,30 @@ export class SearchCheck {
     const now = this.deps.clock.now();
     return systemRun(this.deps.db, async (tx) => {
       await lockCustomer(tx, search.customerId);
+      // The search's row is locked too: a claim does not take the buyer's lock, and one that
+      // moves check_count on while this is written must wait for it, or be seen here.
       const [current] = await tx
-        .select({ status: searches.status, unaskedOffAt: customers.unaskedOffAt })
+        .select({ status: searches.status, checkCount: searches.checkCount })
         .from(searches)
-        .innerJoin(customers, eq(customers.id, searches.customerId))
         .where(eq(searches.id, search.id))
+        .limit(1)
+        .for("update");
+      if (current?.checkCount !== search.checkCount) {
+        // Another pass has claimed this search since: what this check learned is that pass's
+        // to find again, and nothing of it is written.
+        return [];
+      }
+      const [buyer] = await tx
+        .select({ unaskedOffAt: customers.unaskedOffAt })
+        .from(customers)
+        .where(eq(customers.id, search.customerId))
         .limit(1);
       const done = () =>
         tx
           .update(searches)
           .set({ lastCheckedAt: now, failedChecks: 0 })
-          .where(eq(searches.id, search.id));
-      if (current?.status !== "active" || current.unaskedOffAt) {
+          .where(and(eq(searches.id, search.id), eq(searches.checkCount, search.checkCount)));
+      if (current.status !== "active" || buyer?.unaskedOffAt) {
         // Ended, paused or switched off while the provider was asked: nothing is kept or told.
         await done();
         return [];
