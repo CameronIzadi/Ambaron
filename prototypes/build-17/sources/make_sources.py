@@ -14,7 +14,8 @@ IMG = HERE / "img"
 PAGES = [
     ("Pricing page", [
         ("The head and the two plans",
-         ["Built against Granola's pricing page: a centred serif head with one line under it, then plan cards that each give the plan's name and who it is for, a hairline, the price, a full-width pill button and a checklist with a round tick per line. The second plan's list opens with \"Everything in Free, plus\", as Granola's does.",
+         ["How the plans state what you get follows the reference sites that are products you talk to: Claude, Cursor and Mistral say \"limited\" and a multiple (\"5x Pro usage\", \"4x Plus\") and print no message count, where the sites that sell metered credits (Lovable, Clay, ElevenLabs) print the number. So texts are \"Limited\" on Free and \"5x the texts of Free\" on Plus, with the counts only in the questions. Searches and checks a day are plan features and stay as numbers.",
+          "Built against Granola's pricing page: a centred serif head with one line under it, then plan cards that each give the plan's name and who it is for, a hairline, the price, a full-width pill button and a checklist with a round tick per line. The second plan's list opens with \"Everything in Free, plus\", as Granola's does.",
           "Ours has two cards, not three: the Buying Pass is bought once on either plan, so it is not a third tier (your choice). Both buttons lead to the email field at the foot of the page, because an account starts on Free and Plus is bought from the thread. The line under the cards says so."],
          (["", "Granola (measured from the screenshot)", "Ambaron, build 17"], [
              ("Head", "serif, about 72px, centred, one grey line under it", "serif, 72px, centred, one line under it"),
@@ -41,7 +42,7 @@ PAGES = [
     ("Sign-in pages", [
         ("The form",
          ["Built against Claude's sign-in page: a serif heading, one line, one white rounded panel holding the field and a dark full-width button, and a rounded picture card on the right. The right side takes Lovable's idea: its own product on its own colour ground. Ours is the iPhone from the home page on the Dawn ground, showing what the sign-in text looks like.",
-          "One field, the phone number, and no password, as the server works. A phone gets the form alone."],
+          "The panel opens with \"Continue with Google\" and \"or\", as Claude's and Lovable's do, above the server's own way in: the phone number, a texted link and no password. A phone gets the form alone."],
          (["", "Claude (measured from the screenshot)", "Ambaron, build 17"], [
              ("Left column", "about 450px wide, centred in its half", "420px wide, centred in its half, text aligned left as on Lovable's"),
              ("Panel", "white, about 24px corners, a 1px edge, a soft shadow", "white, 24px corners, a 1px edge, a soft shadow, 28px padding"),
@@ -59,6 +60,11 @@ PAGES = [
           "A used, expired or unknown link gets the one page, which does not say which it was."],
          None,
          [("r-harvey-signin", "Harvey: one field, one button", "ref"), ("ours-signin-link", "Ambaron, build 17: the texted link", "ours"), ("ours-signin-link-phone", "The texted link on a phone", "phone"), ("ours-signin-expired-phone", "A link that no longer works", "phone")]),
+        ("Get started",
+         ["Built against the same two sign-in pages, for the buyer who has no account: \"Continue with Google\", \"or\", one email field and one button. Seven of the eleven sign-in pages captured offer Google.",
+          "No phone number is typed. After Google or the email field comes \"One step left\", where the buyer's first text supplies the number, so nobody can attach another person's number to an account and Ambaron never texts a number that has not texted it. The home page keeps its one email field."],
+         None,
+         [("ours-signin-join", "Ambaron, build 17", "ours"), ("ours-signin-join-phone", "On a phone", "phone")]),
         ("One step left",
          ["Not traced: none of the fourteen sites has a page that hands a visitor to a text message. It takes the sign-in form's layout, and its content is the server's own page: a QR code that opens the buyer's messages with the first text ready, a button that does the same on a phone, and the number and text written out for a phone that opens neither.",
           "The QR code is a real one, drawn with the package the server uses at the server's settings. It holds a made-up number and the example code from the server's notes. A wide screen gets the QR code first and a phone gets the button first, as the server does."],

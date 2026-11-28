@@ -12,6 +12,8 @@ img/ours-pricing-questions.jpg
 img/ours-signin-expired-phone.jpg
 img/ours-signin-form.jpg
 img/ours-signin-form-phone.jpg
+img/ours-signin-join.jpg
+img/ours-signin-join-phone.jpg
 img/ours-signin-link.jpg
 img/ours-signin-link-phone.jpg
 img/ours-signin-sent.jpg

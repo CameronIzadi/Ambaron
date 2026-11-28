@@ -63,11 +63,11 @@ with sync_playwright() as p:
     ctx.close()
 
     # sign in
-    for state, name in (("", "ours-signin-form"), ("sent", "ours-signin-sent"), ("start", "ours-signin-start"), ("link", "ours-signin-link")):
+    for state, name in (("", "ours-signin-form"), ("sent", "ours-signin-sent"), ("join", "ours-signin-join"), ("start", "ours-signin-start"), ("link", "ours-signin-link")):
         ctx, pg = page(br, "signin.html", state, h=880)
         save(pg.screenshot(), name)
         ctx.close()
-    for state, name in (("", "ours-signin-form-phone"), ("link", "ours-signin-link-phone"), ("expired", "ours-signin-expired-phone"), ("start", "ours-signin-start-phone")):
+    for state, name in (("", "ours-signin-form-phone"), ("join", "ours-signin-join-phone"), ("link", "ours-signin-link-phone"), ("expired", "ours-signin-expired-phone"), ("start", "ours-signin-start-phone")):
         ctx, pg = page(br, "signin.html", state, phone=True)
         save(pg.screenshot(full_page=(state == "start")), name, maxw=600)
         ctx.close()
