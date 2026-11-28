@@ -99,7 +99,7 @@ async function shownCar(h: Harness, scope: Scope, searchId: string, price = 25_0
 }
 
 /**
- * A check with no quiet hours, so that checks 36 hours apart can run: with quiet hours of 21
+ * A check with no quiet hours, so that checks 20 hours apart can run: with quiet hours of 21
  * to 8 one of any two such times falls inside them.
  */
 function checkAllDay(h: Harness) {
@@ -530,7 +530,7 @@ describe("a check", () => {
     expect(await alertsHandled(h)).toHaveLength(2);
   });
 
-  it("reports a shown car missing from the recheck as gone once it has stayed missing for 36 hours, and leaves it shown until an alert settles it", async () => {
+  it("reports a shown car missing from the recheck as gone once it has stayed missing for 20 hours, and leaves it shown until an alert settles it", async () => {
     const { h, scope } = await setup();
     const id = await runningSearch(h, scope);
     const car = await shownCar(h, scope, id);
@@ -542,12 +542,12 @@ describe("a check", () => {
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
     expect((await carsOf(h, id))[0]).toMatchObject({ status: "shown", missingSince: missedAt });
-    // Missing again a minute short of 36 hours on: not yet gone, and the clock is not moved.
-    h.clock.advanceMinutes(36 * 60 - 1);
+    // Missing again a minute short of 20 hours on: not yet gone, and the clock is not moved.
+    h.clock.advanceMinutes(20 * 60 - 1);
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
     expect((await carsOf(h, id))[0]?.missingSince).toEqual(missedAt);
-    // At 36 hours: gone.
+    // At 20 hours: gone.
     h.clock.advanceMinutes(1);
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ found: 1 });
@@ -600,19 +600,19 @@ describe("a check", () => {
     expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
     expect((await carsOf(h, id))[0]?.missingSince).toBeNull();
 
-    // Missing again: a new clock, and gone only 36 hours after it started.
+    // Missing again: a new clock, and gone only 20 hours after it started.
     hidden.add(car.vin);
     h.clock.advanceMinutes(60);
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
-    h.clock.advanceMinutes(36 * 60);
+    h.clock.advanceMinutes(20 * 60);
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ found: 1 });
     expect(await alertsHandled(h)).toHaveLength(1);
     expect((await alertsHandled(h)).at(-1)?.items).toEqual([{ listingId: car.id, kind: "gone" }]);
   });
 
-  it("reports every shown car of a search when two rechecks 36 hours apart both return nothing", async () => {
+  it("reports every shown car of a search when two rechecks 20 hours apart both return nothing", async () => {
     const { h, scope } = await setup();
     const id = await runningSearch(h, scope);
     const cars = [
@@ -630,7 +630,7 @@ describe("a check", () => {
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
     expect((await carsOf(h, id)).every((row) => row.missingSince !== null)).toBe(true);
-    h.clock.advanceMinutes(36 * 60);
+    h.clock.advanceMinutes(20 * 60);
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ found: 1 });
     const items = (await alertsHandled(h)).at(-1)?.items ?? [];
@@ -666,12 +666,12 @@ describe("a check", () => {
     expect((await alertsHandled(h)).at(-1)?.items).toEqual([{ listingId: row?.id, kind: "new" }]);
     expect((await carsOf(h, id))[0]).toMatchObject({ status: "considered", missingSince: null });
 
-    // Missing from two rechecks 36 hours apart, it is passed.
+    // Missing from two rechecks 20 hours apart, it is passed.
     hidden.add(car.vin);
     h.clock.advanceMinutes(60);
     await makeDue(h, id);
     await check.run();
-    h.clock.advanceMinutes(36 * 60);
+    h.clock.advanceMinutes(20 * 60);
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
     expect((await carsOf(h, id))[0]?.status).toBe("passed");

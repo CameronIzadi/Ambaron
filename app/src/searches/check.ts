@@ -62,9 +62,11 @@ const OVERLAP_MS = HOUR_MS;
 const GONE_REPORTED_WITHIN_MS = 14 * DAY_MS;
 /**
  * A car the recheck asked for and did not get back has left only once it has stayed missing
- * this long: from the first recheck that missed it to one that still misses it.
+ * this long: from the first recheck that missed it to one that still misses it. Twenty hours,
+ * so that it is the next day's check at the same time on either plan (24 hours on), and never
+ * the evening check of the same day (9 hours on) or the morning after an evening miss (15).
  */
-export const GONE_AFTER_MISSING_MS = 36 * HOUR_MS;
+export const GONE_AFTER_MISSING_MS = 20 * HOUR_MS;
 /** At most this many provider requests in any REQUEST_WINDOW_MS, across all searches. */
 export const REQUESTS_PER_WINDOW = 8;
 export const REQUEST_WINDOW_MS = 10_000;
