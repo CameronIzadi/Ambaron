@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { WELCOME_TEXT } from "../src/account/welcome.js";
 import { createAmbaron } from "../src/app.js";
 import { FakeMessaging } from "../src/channels/fake.js";
 import { loadConfig } from "../src/config.js";
@@ -48,7 +49,9 @@ describe("web server", () => {
       texts: { to: string; body: string }[];
     };
     expect(Object.keys(outbox)).toEqual(["texts"]);
+    // Code's welcome opens the thread, and the demo model answers what the buyer said.
     expect(outbox.texts).toEqual([
+      { to: phone, channel: "imessage", body: WELCOME_TEXT },
       { to: phone, channel: "imessage", body: "Nice to meet you, Maya. What can I do for you?" },
     ]);
 

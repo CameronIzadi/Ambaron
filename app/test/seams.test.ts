@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { WELCOME_TEXT } from "../src/account/welcome.js";
 import type { GateInput, MessageGate } from "../src/agent/gates.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
@@ -466,7 +467,7 @@ describe("the gates before a buyer's text starts a model run", () => {
     expect(h.messaging.bodies(phone)).toEqual(["A fixed line."]);
   });
 
-  it("wires the opt-out gate first, and then the allowance gate", async () => {
+  it("wires the opt-out gate first, then the welcome gate, and then the allowance gate", async () => {
     const config = loadConfig({} as NodeJS.ProcessEnv);
     const h = harness(database, { script: replyOnce("hi") });
     const deps = { outbox: h.ambaron.outbox, clock: h.clock, config, db: h.ambaron.db };
@@ -487,5 +488,16 @@ describe("the gates before a buyer's text starts a model run", () => {
     await h.text(phone, "stop");
     expect(h.messaging.bodies(phone)).toEqual(["hi", ALERTS_OFF_TEXT]);
     expect(h.model.requests).toHaveLength(asked);
+
+    // The welcome gate stands between them in the app: a first text is welcomed and then
+    // answered, and a first "stop" is settled before any welcome. Its own tests are in
+    // test/welcome.test.ts.
+    const welcomed = harness(database, { script: replyOnce("hi"), welcome: true });
+    const first = newPhone();
+    await welcomed.text(first, "hello");
+    expect(welcomed.messaging.bodies(first)).toEqual([WELCOME_TEXT, "hi"]);
+    const stopped = newPhone();
+    await welcomed.text(stopped, "stop");
+    expect(welcomed.messaging.bodies(stopped)).toEqual([ALERTS_OFF_TEXT]);
   });
 });

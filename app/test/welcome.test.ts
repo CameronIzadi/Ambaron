@@ -1,0 +1,252 @@
+// The welcome gate (docs/account.md, "Signing up, and the buyer's first text"): code answers
+// the buyer's first text with one fixed welcome before any model is asked, and answers the
+// sign-up text alone, with the contact card after the welcome.
+
+import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { signUpText } from "../src/account/signups.js";
+import { isSignUpTextOnly, WELCOME_TEXT, welcomeGate } from "../src/account/welcome.js";
+import { CONTACT_CARD_LINE } from "../src/actions/outbox.js";
+import type { StoredMessage } from "../src/agent/gates.js";
+import { call, type Script } from "../src/agent/models/scripted.js";
+import { ALERTS_OFF_TEXT } from "../src/alerts/wording.js";
+import { textsRunSince } from "../src/billing/meter.js";
+import type { Database } from "../src/db/client.js";
+import { actions, customerIdentities, events, messages, runs } from "../src/db/schema.js";
+import { systemRun } from "../src/db/scope.js";
+import { SIGNUP_CODE_REMOVED, TURNED_AWAY_TEXT } from "../src/events/router.js";
+import {
+  byBuyerText,
+  freshDatabase,
+  type Harness,
+  harness,
+  newPhone,
+  replyOnce,
+} from "./helpers.js";
+import { CRV } from "./search-helpers.js";
+
+let database: Database;
+beforeAll(async () => {
+  database = await freshDatabase();
+});
+afterAll(async () => {
+  await database.close();
+});
+
+const CHAT = "8f392755-6865-4b18-880a-227f9d8b458f";
+
+/** The app as it is wired for real: sign-up required, a contact card, and the welcome gate. */
+function welcoming(options: { script?: Script } = {}): Harness {
+  return harness(database, {
+    script: options.script ?? replyOnce("Hi!"),
+    signUpRequired: true,
+    contactCard: true,
+    welcome: true,
+  });
+}
+
+/** A sign-up as the website makes one. Returns its code. */
+async function signUp(h: Harness): Promise<string> {
+  const result = await h.ambaron.account.signUp("maya@example.com", undefined);
+  if (!result.ok) {
+    throw new Error("the sign-up was refused");
+  }
+  return result.code;
+}
+
+/** The texts recorded for the buyer in the welcome's words. */
+async function welcomes(h: Harness, phone: string) {
+  const scope = await h.scopeFor(phone);
+  return scope.run((tx) =>
+    tx.select().from(actions).where(sql`${actions.payload}->>'body' = ${WELCOME_TEXT}`),
+  );
+}
+
+/** How many welcomes the app has sent, to anyone. */
+async function welcomesAnywhere(h: Harness): Promise<number> {
+  return h.messaging.bodies().filter((body) => body === WELCOME_TEXT).length;
+}
+
+async function runsOf(h: Harness, phone: string) {
+  const scope = await h.scopeFor(phone);
+  return scope.run((tx) => tx.select().from(runs));
+}
+
+describe("the welcome to the buyer's first text", () => {
+  it("answers the sign-up text alone: the welcome, then the card and its line, with no model run and nothing counted", async () => {
+    const h = welcoming();
+    const phone = newPhone();
+    const order: [string, number][] = [];
+    h.messaging.whileSending = async (message) => {
+      order.push([message.body, h.messaging.cardsShared.length]);
+    };
+    await h.text(phone, signUpText(await signUp(h)), { chatId: CHAT });
+
+    expect(order).toEqual([
+      [WELCOME_TEXT, 0],
+      [CONTACT_CARD_LINE, 1],
+    ]);
+    expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT, CONTACT_CARD_LINE]);
+    expect(h.messaging.cardsShared).toEqual([CHAT]);
+    expect(h.model.requests).toHaveLength(0);
+    expect(await runsOf(h, phone)).toEqual([]);
+    const scope = await h.scopeFor(phone);
+    expect(await scope.run((tx) => textsRunSince(tx, { since: new Date(0) }))).toBe(0);
+    const [welcome] = await welcomes(h, phone);
+    expect(welcome?.status).toBe("sent");
+    expect(welcome?.payload).toMatchObject({ body: WELCOME_TEXT });
+  });
+
+  it("reads the sign-up text as a whole message, trimmed and in any case, and parses nothing", () => {
+    const marked = signUpText(SIGNUP_CODE_REMOVED);
+    expect(isSignUpTextOnly(marked)).toBe(true);
+    expect(isSignUpTextOnly(`  ${marked.toUpperCase()}\n`)).toBe(true);
+    expect(isSignUpTextOnly(`${marked} and find me a CR-V`)).toBe(false);
+    expect(isSignUpTextOnly(signUpText("ABCD-EFGH"))).toBe(false);
+    expect(isSignUpTextOnly("Hi Ambaron!")).toBe(false);
+  });
+
+  it("welcomes a first text that says more, and then the model answers it and the card follows", async () => {
+    const h = welcoming();
+    const phone = newPhone();
+    const code = await signUp(h);
+    await h.text(phone, `${signUpText(code)} I want a CR-V near 33101`, { chatId: CHAT });
+    expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT, "Hi!", CONTACT_CARD_LINE]);
+    expect(h.model.requests).toHaveLength(1);
+    expect(await runsOf(h, phone)).toHaveLength(1);
+  });
+
+  it("gives a second text no welcome", async () => {
+    const h = welcoming();
+    const phone = newPhone();
+    await h.text(phone, signUpText(await signUp(h)), { chatId: CHAT });
+    await h.text(phone, "thanks", { chatId: CHAT });
+    await h.text(phone, signUpText(SIGNUP_CODE_REMOVED), { chatId: CHAT });
+    expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT, CONTACT_CARD_LINE, "Hi!", "Hi!"]);
+    expect(await welcomes(h, phone)).toHaveLength(1);
+    expect(h.model.requests).toHaveLength(2);
+  });
+
+  it("sends the welcome once when its event is run again", async () => {
+    let tries = 0;
+    const h = welcoming({
+      script: () => {
+        tries += 1;
+        if (tries === 1) {
+          throw new Error("the model is down");
+        }
+        return { toolCalls: [call("reply_to_customer", { text: "Hi!", finished: true })] };
+      },
+    });
+    const phone = newPhone();
+    const code = await signUp(h);
+    await h.text(phone, `${signUpText(code)} hello`, { chatId: CHAT }).catch(() => undefined);
+    expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT]);
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select({ id: events.id }).from(events).where(sql`${events.payload}->>'from' = ${phone}`),
+    );
+    for (let again = 0; again < 3 && !h.messaging.bodies(phone).includes("Hi!"); again += 1) {
+      h.clock.advanceMinutes(30);
+      await h.ambaron.runner.processEvent(event?.id ?? "").catch(() => undefined);
+    }
+    expect(h.messaging.bodies(phone)).toEqual([WELCOME_TEXT, "Hi!", CONTACT_CARD_LINE]);
+    expect(await welcomes(h, phone)).toHaveLength(1);
+  });
+
+  it("asked twice about one event, records and sends one welcome and answers the same", async () => {
+    // A first text stored with the gate left out, so this test asks the gate by hand.
+    const plain = harness(database, { script: replyOnce("Hi!") });
+    const gate = welcomeGate({
+      outbox: plain.ambaron.outbox,
+      clock: plain.clock,
+      config: plain.ambaron.config,
+    });
+    for (const [body, answer] of [
+      [signUpText(SIGNUP_CODE_REMOVED), "handled"],
+      ["hello there", "go_on"],
+    ] as const) {
+      const phone = newPhone();
+      await plain.text(phone, body);
+      const scope = await plain.scopeFor(phone);
+      const [stored] = await scope.run((tx) =>
+        tx.select().from(messages).where(eq(messages.direction, "in")),
+      );
+      if (!stored) {
+        throw new Error("the first text was not stored");
+      }
+      const message: StoredMessage = { ...stored, channel: "imessage" };
+      const eventId = randomUUID();
+      expect(await gate.check({ scope, eventId, message })).toBe(answer);
+      expect(await gate.check({ scope, eventId, message })).toBe(answer);
+      expect(await welcomes(plain, phone)).toHaveLength(1);
+      expect(plain.messaging.bodies(phone).filter((text) => text === WELCOME_TEXT)).toHaveLength(1);
+    }
+  });
+
+  it("leaves an opt-out word as a first text to the opt-out gate, with no welcome", async () => {
+    // While sign-up is required a first text holds a code, so it is never the bare word: this
+    // buyer is made by their first text with the rule off.
+    const h = harness(database, { script: replyOnce("Hi!"), welcome: true, contactCard: true });
+    const phone = newPhone();
+    await h.text(phone, "STOP", { chatId: CHAT });
+    expect(h.messaging.bodies(phone)).toEqual([ALERTS_OFF_TEXT]);
+    expect(await welcomes(h, phone)).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it("shares no card when the welcome does not go out, and still ends the event", async () => {
+    for (const mode of ["refuse", "unknown"] as const) {
+      const h = welcoming();
+      const phone = newPhone();
+      h.messaging.mode = mode;
+      const taken = await h.text(phone, signUpText(await signUp(h)), { chatId: CHAT });
+      expect(h.messaging.cardAttempts).toBe(0);
+      expect(h.model.requests).toHaveLength(0);
+      const eventId = "eventId" in taken ? taken.eventId : "";
+      expect(await h.eventStatus(eventId)).toBe("done");
+      const [welcome] = await welcomes(h, phone);
+      expect(welcome?.status).toBe(mode === "refuse" ? "failed" : "unknown");
+    }
+  });
+
+  it("opens the thread, so the next text's search and Plus link are not refused", async () => {
+    const h = welcoming({
+      script: byBuyerText({
+        "find me a cr-v": (_request, outputs) =>
+          outputs.length === 0 ? [call("save_search", CRV)] : undefined,
+        "I want Plus": (_request, outputs) =>
+          outputs.length === 0 ? [call("upgrade_to_plus", {})] : undefined,
+      }),
+    });
+    const phone = newPhone();
+    await h.text(phone, signUpText(await signUp(h)), { chatId: CHAT });
+    await h.text(phone, "find me a cr-v", { chatId: CHAT });
+    await h.text(phone, "I want Plus", { chatId: CHAT });
+    const outputs = h.model.requests.flatMap((request) =>
+      request.messages.flatMap((message) =>
+        message.role === "tool" ? [JSON.parse(message.content) as Record<string, unknown>] : [],
+      ),
+    );
+    expect(outputs).toContainEqual(expect.objectContaining({ ok: true, status: "saved" }));
+    expect(outputs).toContainEqual(expect.objectContaining({ ok: true, status: "sent" }));
+    expect(outputs.filter((output) => output.ok === false)).toEqual([]);
+  });
+
+  it("leaves a number that has not signed up turned away, with nothing stored", async () => {
+    const h = welcoming();
+    const phone = newPhone();
+    await h.text(phone, "hello", { chatId: CHAT });
+    expect(h.messaging.bodies(phone)).toEqual([TURNED_AWAY_TEXT]);
+    const known = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(customerIdentities).where(eq(customerIdentities.value, phone)),
+    );
+    expect(known).toEqual([]);
+    const stored = await systemRun(h.ambaron.db, (tx) =>
+      tx.$count(events, sql`${events.payload}->>'from' = ${phone}`),
+    );
+    expect(stored).toBe(0);
+    expect(await welcomesAnywhere(h)).toBe(0);
+    expect(h.model.requests).toHaveLength(0);
+  });
+});

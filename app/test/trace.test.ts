@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { asc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { WELCOME_TEXT } from "../src/account/welcome.js";
 import type { ModelRequest, ModelResponse } from "../src/agent/model.js";
 import { call, ScriptedModel } from "../src/agent/models/scripted.js";
 import { toolsFor } from "../src/agent/tools.js";
@@ -812,6 +813,7 @@ describe("an answer that was set aside", () => {
         .where(eq(actions.customerId, identity?.customerId ?? "")),
     );
     expect(payments.filter((action) => action.kind === "payment.make")).toEqual([]);
-    expect(ambaron.fakes?.messaging.bodies()).toEqual(["Which day suits you?"]);
+    // Code's welcome to the first text, then the reply of the model that kept the run.
+    expect(ambaron.fakes?.messaging.bodies()).toEqual([WELCOME_TEXT, "Which day suits you?"]);
   });
 });
