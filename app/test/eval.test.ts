@@ -1189,4 +1189,32 @@ describe("the eval's steps", () => {
       );
     }
   }, 120_000);
+
+  it("wait: moves the clock by hours or days and runs housekeeping, which asks an idle buyer once", async () => {
+    const { outcome, scenario } = await dryRun([
+      SEARCH,
+      { wait: { hours: 3 } },
+      { wait: { days: 22 } },
+    ]);
+    expect(outcome.exitCode).toBe(0);
+    const [, hours, days] = scenario?.turns ?? [];
+    // Three hours on, nothing is due: the first check is tomorrow morning.
+    expect(hours?.note).toBe(
+      "housekeeping ran: 0 timers written, 0 timers raised, 0 searches checked, 0 with news",
+    );
+    expect(hours?.texts).toEqual([]);
+    // Twenty-two days on, the search is checked and the buyer, quiet for longer than the
+    // setting's three weeks, gets code's fixed question.
+    expect(days?.note).toBe(
+      "housekeeping ran: 1 timers written, 1 timers raised, 1 searches checked, 0 with news",
+    );
+    expect(days?.texts.map((text) => text.by)).toEqual(["code"]);
+    expect(days?.runs).toEqual([]);
+    const report = readFileSync(join(outcome.outDir ?? "", "report.md"), "utf8");
+    expect(report).toContain("**[The clock moves on 3 hours, then housekeeping runs]**");
+    expect(report).toContain("**[The clock moves on 22 days, then housekeeping runs]**");
+    // A wait of neither is refused.
+    const { outcome: refused } = await dryRun([{ wait: {} }]);
+    expect(refused.exitCode).toBe(2);
+  }, 120_000);
 });
