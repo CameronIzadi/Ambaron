@@ -48,7 +48,7 @@ function migrationsAsOneText(): string {
   return names
     .map((name) => {
       const text = readFileSync(join(root, "drizzle", name), "utf8");
-      const roles = new Set(text.toLowerCase().match(/\b[a-z0-9]+_app\b/g) ?? []);
+      const roles = new Set(text.toLowerCase().match(/\b[a-z0-9_]+_app\b/g) ?? []);
       expect(
         [...roles].filter((role) => role !== RUN_ROLE),
         name,
