@@ -14,7 +14,7 @@ import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { customerIdentities, events, messages, runs } from "../src/db/schema.js";
+import { customerIdentities, events, messages, runs, searches } from "../src/db/schema.js";
 import type { Scope } from "../src/db/scope.js";
 import { systemRun } from "../src/db/scope.js";
 import { STATE_LABEL } from "../src/http/dev-viewer.js";
@@ -254,6 +254,44 @@ describe("the note code writes", () => {
       "assistant_tool_calls",
       "tool",
     ]);
+  });
+
+  it("gives a run a report from outside started the buyer's searches without their wishes, and every other run with them", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const phone = newPhone();
+    await h.text(phone, "hi");
+    const scope = await h.scopeFor(phone);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    const [search] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .insert(searches)
+        .values({
+          customerId: scope.customerId,
+          status: "active",
+          makes: ["Honda"],
+          postalCode: "33101",
+          wishes: "room for a large dog",
+        })
+        .returning({ id: searches.id }),
+    );
+    const searchesShown = async (trust: "customer" | "third_party" | "alert") => {
+      const built = await buildContext(scope, { trust, clock: h.clock, conversationId });
+      const note = stateNoteOf(built);
+      const json = note.slice(note.indexOf("{", note.indexOf("What you know, as JSON:")));
+      return (JSON.parse(json) as { buyer_searches: Json[] }).buyer_searches;
+    };
+    const outside = await searchesShown("third_party");
+    expect(outside).toHaveLength(1);
+    expect(outside[0]).toMatchObject({ search_id: search?.id, makes: ["Honda"] });
+    expect(outside[0]).not.toHaveProperty("wishes");
+    for (const trust of ["customer", "alert"] as const) {
+      expect((await searchesShown(trust))[0]).toMatchObject({
+        search_id: search?.id,
+        wishes: "room for a large dog",
+      });
+    }
   });
 
   it("is recorded in the trace as the model was given it, and the development page sets it apart from the buyer's messages", async () => {
