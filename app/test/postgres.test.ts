@@ -398,6 +398,19 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
     expect(forced).toEqual([]);
   });
 
+  it("takes a Date written straight into a query, with no column to say what it is", async () => {
+    // Drizzle writes a column's date as text itself and switches the driver's own writer
+    // off, so a Date in a sql`` fragment reached the driver as an object and every such
+    // query failed here while passing on PGlite: the day's count of unasked texts, the due
+    // rows of the check and of the timer pass, the limit on sign-ups (src/db/client.ts).
+    const at = new Date("2026-03-04T05:06:07.891Z");
+    const [compared] = await rows<{ later: boolean; same: boolean }>(sql`
+      select coalesce(e.claimed_at, e.received_at) >= ${new Date(0)} as later,
+             ${at}::timestamptz = '2026-03-04 05:06:07.891+00'::timestamptz as same
+        from (select null::timestamptz as claimed_at, now() as received_at) e`);
+    expect(compared).toEqual({ later: true, same: true });
+  });
+
   it("gets dates, JSON and message numbers back from the driver in the shapes the code expects", async () => {
     const h = harness(database, { script: replyOnce("Hi.") });
     const phone = newPhone();
