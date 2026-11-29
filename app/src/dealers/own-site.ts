@@ -195,7 +195,14 @@ export class OwnSiteReader implements DealerSiteReader {
   }
 
   /** For Visit: one request, through the checks, with redirects followed by hand. */
-  async get(url: URL, accept: string, maxBytes: number, first: boolean): Promise<Got | Stop> {
+  async get(
+    url: URL,
+    accept: string,
+    maxBytes: number,
+    first: boolean,
+    /** Asked before a redirect is followed: the robots rules of where it leads. */
+    mayFollow: (next: URL) => Promise<Stop | undefined> = async () => undefined,
+  ): Promise<Got | Stop> {
     let at = url;
     for (let redirects = 0; ; redirects += 1) {
       if (!first || redirects > 0) {
@@ -234,6 +241,11 @@ export class OwnSiteReader implements DealerSiteReader {
           return { state: "unreadable", reason: SITE_REASONS.redirectAway };
         }
         next.hash = "";
+        // The page it leads to is read only when that host's robots rules allow it too.
+        const held = await mayFollow(next);
+        if (held) {
+          return held;
+        }
         at = next;
         continue;
       }
@@ -347,11 +359,26 @@ class Visit {
         : stop.reason;
   }
 
-  private async get(url: URL, accept: string, maxBytes: number): Promise<Got | Stop> {
+  private async get(
+    url: URL,
+    accept: string,
+    maxBytes: number,
+    mayFollow?: (next: URL) => Promise<Stop | undefined>,
+  ): Promise<Got | Stop> {
     const first = this.requests === 0;
     this.requests += 1;
-    return this.reader.get(url, accept, maxBytes, first);
+    return this.reader.get(url, accept, maxBytes, first, mayFollow);
   }
+
+  /** A redirect of a page is followed only where the robots rules of its host allow it. */
+  private readonly mayFollow = async (next: URL): Promise<Stop | undefined> => {
+    const may = await this.allowed(next);
+    return may === true
+      ? undefined
+      : may === false
+        ? { state: "refused", reason: SITE_REASONS.robotsForbids }
+        : may;
+  };
 
   /** The robots rules for a host, read once: null means none (a 404), a Stop means do not read. */
   private async robotsFor(host: string): Promise<Rules | null | Stop> {
@@ -439,7 +466,7 @@ class Visit {
   private async page(url: URL, kind: string): Promise<Page | "refused" | undefined> {
     const step: SiteStep = kind === "home" ? "home" : "later_page";
     const { maxBytes } = this.reader.agent;
-    const got = await this.get(url, "text/html", maxBytes);
+    const got = await this.get(url, "text/html", maxBytes, this.mayFollow);
     if ("state" in got) {
       if (got.state === "refused" || step === "home") {
         this.stop(step, got);

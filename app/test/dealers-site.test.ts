@@ -732,6 +732,7 @@ describe("the public web, before every request and after every redirect", () => 
       [
         redirect("https://www.northside-motors.example/a"),
         {
+          "https://www.northside-motors.example/robots.txt": robots(),
           "https://www.northside-motors.example/a": redirect("/b"),
           "https://www.northside-motors.example/b": redirect("/c"),
         },
@@ -750,12 +751,31 @@ describe("the public web, before every request and after every redirect", () => 
     const web = heldWeb({
       [`${SITE}/robots.txt`]: robots(),
       [`${SITE}/`]: redirect("https://www.northside-motors.example/"),
+      "https://www.northside-motors.example/robots.txt": robots(),
       "https://www.northside-motors.example/": { body: html("Northside", "<p>Hi</p>") },
     });
     const reading = await reader(web).read({ website: SITE });
     expect(reading.state).toBe("read");
     expect(reading.pages).toEqual(["https://www.northside-motors.example/"]);
+    expect(web.requests.map((request) => request.url)).toEqual([
+      `${SITE}/robots.txt`,
+      `${SITE}/`,
+      "https://www.northside-motors.example/robots.txt",
+      "https://www.northside-motors.example/",
+    ]);
     expect(web.unexpected).toEqual([]);
+    // And not followed when that host's rules forbid the page.
+    const forbidden = heldWeb({
+      [`${SITE}/robots.txt`]: robots(),
+      [`${SITE}/`]: redirect("https://www.northside-motors.example/"),
+      "https://www.northside-motors.example/robots.txt": robots("User-agent: *\nDisallow: /\n"),
+    });
+    expect(await reader(forbidden).read({ website: SITE })).toMatchObject({
+      state: "refused",
+      stoppedAt: "home",
+      reason: SITE_REASONS.robotsForbids,
+    });
+    expect(forbidden.unexpected).toEqual([]);
   });
 });
 
