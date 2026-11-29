@@ -6,6 +6,8 @@ import { alertTools } from "../alerts/tools.js";
 import type { AlertFacts } from "../alerts/types.js";
 import type { ApprovalSummary, Approvals } from "../approvals/service.js";
 import type { PlanSettings } from "../billing/entitlements.js";
+import type { PassLinks } from "../billing/pass-service.js";
+import { passTools } from "../billing/pass-tools.js";
 import { billingTools } from "../billing/tools.js";
 import type { PlanLinks } from "../billing/types.js";
 import { cleanLabel } from "../core/clean.js";
@@ -78,6 +80,11 @@ export interface ToolContext {
    * payment provider. Left out, none is connected.
    */
   plans?: PlanLinks | undefined;
+  /**
+   * The Buying Pass's checkouts, made by code and sealed (docs/pass.md). The only way a tool
+   * reaches a pass. Left out, none can be bought.
+   */
+  passes?: PassLinks | undefined;
   /**
    * The one caller of the listings provider (docs/listings.md). The only way a tool reaches
    * car listings. Left out, none is connected.
@@ -1006,6 +1013,8 @@ const ALL_TOOLS: ToolDef<any>[] = [
   // tools of an alert run (docs/alerts.md). Each folder owns its own list.
   ...searchTools(KIT),
   ...billingTools(KIT),
+  // The Buying Pass's purchase (docs/pass.md).
+  ...passTools(KIT),
   ...alertTools(KIT),
   // The out-the-door estimate and the plan's features built on it, and the dealer channel
   // with the Buying Pass. Both lists are empty until those parts add their tools.

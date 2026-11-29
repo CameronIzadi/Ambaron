@@ -4,7 +4,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
 import { customerCards, customerIdentities, events, messages } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
-import { NOT_TAKEN_IN_REASON } from "../src/events/router.js";
 import type { InboundEvent } from "../src/events/types.js";
 import {
   everythingTheModelSaw,
@@ -323,6 +322,17 @@ describe("event router", () => {
         providerCustomerId: null,
         providerSubscriptionId: null,
       },
+      // The Buying Pass's event names a customer too, and has been taken in since its payment
+      // was built (docs/pass.md): stored under the same lock as the rest.
+      {
+        type: "pass.changed",
+        source: "pass",
+        externalId: `lock-${id}`,
+        customerId,
+        provider: "stripe",
+        providerCustomerId: null,
+        providerPaymentId: null,
+      },
     ];
     const arrivals: number[] = [];
     for (const event of naming(text.customerId, "known")) {
@@ -360,18 +370,6 @@ describe("event router", () => {
     for (const row of dropped) {
       expect(row).toMatchObject({ status: "dropped", error: "no customer matched this event" });
     }
-    // A Buying Pass event names a customer too, and is still turned back before the lock.
-    expect(
-      await h.ambaron.router.ingest({
-        type: "pass.changed",
-        source: "pass",
-        externalId: "lock-pass",
-        customerId: text.customerId,
-        provider: "stripe",
-        providerCustomerId: null,
-        providerPaymentId: null,
-      }),
-    ).toEqual({ status: "dropped", reason: NOT_TAKEN_IN_REASON });
   });
 
   it("hands out arrival numbers one at a time, with none set aside for a connection", async () => {

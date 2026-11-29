@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { failureText } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/client.js";
 import { RunRoleRefused } from "../src/db/run-role.js";
+import { passes } from "../src/db/schema/pass.js";
 import {
   type ActionKind,
   actions,
@@ -140,6 +141,7 @@ const SCOPED_TABLES = [
   "listings",
   "messages",
   "observations",
+  "passes",
   "run_steps",
   "runs",
   "searches",
@@ -1251,6 +1253,128 @@ describe("the run role's rights on what listings, searches and plans need", () =
     ];
     for (const attempt of attempts) {
       expect(await refusal(attempt())).toContain("permission denied");
+    }
+  });
+
+  it("lets a run read what a pass is and nothing of the provider's, and write no pass at all", async () => {
+    const rights = await rightsOf("ambaron_app");
+    expect(
+      rights
+        .filter((line) => line.startsWith("table passes ") || line.startsWith("column passes."))
+        .sort(),
+    ).toEqual(
+      ["customer_id", "end_reason", "ended_at", "ends_at", "id", "starts_at", "status"]
+        .map((column) => `column passes.${column} SELECT`)
+        .sort(),
+    );
+    expect(rights).toContain("policy passes.customer_scope ALL {ambaron_app}");
+
+    const scope = await newScope();
+    const other = await newScope();
+    const passFor = (customerId: string) => ({
+      customerId,
+      provider: "stand-in",
+      providerSessionId: unique("cs_test"),
+      providerPaymentId: "pi_test_1",
+      offeredAt: new Date(),
+      status: "live" as const,
+      boughtAt: new Date(),
+      startsAt: new Date(),
+      endsAt: new Date(Date.now() + 86_400_000),
+      promotionCode: "FRIEND50",
+      amountPaidCents: 14_900,
+    });
+    await systemRun(database.db, (tx) =>
+      tx.insert(passes).values([passFor(scope.customerId), passFor(other.customerId)]),
+    );
+    // What a run may read: its own buyer's pass, and only the columns that say what it is.
+    const seen = await scope.run((tx) =>
+      tx
+        .select({
+          id: passes.id,
+          customerId: passes.customerId,
+          status: passes.status,
+          endReason: passes.endReason,
+          startsAt: passes.startsAt,
+          endsAt: passes.endsAt,
+          endedAt: passes.endedAt,
+        })
+        .from(passes),
+    );
+    expect(seen.map((row) => [row.customerId, row.status])).toEqual([[scope.customerId, "live"]]);
+    const attempts = [
+      () => scope.run((tx) => tx.select().from(passes)),
+      () => scope.run((tx) => tx.select({ id: passes.providerSessionId }).from(passes)),
+      () => scope.run((tx) => tx.select({ id: passes.providerPaymentId }).from(passes)),
+      () => scope.run((tx) => tx.select({ code: passes.promotionCode }).from(passes)),
+      () => scope.run((tx) => tx.select({ paid: passes.amountPaidCents }).from(passes)),
+      () => scope.run((tx) => tx.select({ due: passes.reconcileDueAt }).from(passes)),
+      () => scope.run((tx) => tx.insert(passes).values(passFor(scope.customerId))),
+      () => scope.run((tx) => tx.update(passes).set({ status: "ended" })),
+      () => scope.run((tx) => tx.update(passes).set({ endsAt: new Date(Date.now() + 1e12) })),
+      () => scope.run((tx) => tx.delete(passes)),
+    ];
+    for (const attempt of attempts) {
+      expect(await refusal(attempt())).toContain("permission denied");
+    }
+  });
+
+  it("holds a pass to its words, a reason exactly when it ended, a live pass to its times, and one live pass and one open checkout a buyer", async () => {
+    const scope = await newScope();
+    const base = () => ({
+      customerId: scope.customerId,
+      provider: "stand-in",
+      providerSessionId: unique("cs_test"),
+      offeredAt: new Date(),
+    });
+    const live = () => ({
+      ...base(),
+      status: "live" as const,
+      boughtAt: new Date(),
+      startsAt: new Date(),
+      endsAt: new Date(Date.now() + 86_400_000),
+    });
+    const insert = (row: Record<string, unknown>) =>
+      systemRun(database.db, (tx) => tx.insert(passes).values(row as typeof passes.$inferInsert));
+    const refused: [Record<string, unknown>, string][] = [
+      [{ ...base(), status: "gold" }, "passes_status_check"],
+      [
+        { ...base(), status: "ended", endReason: "lost", endedAt: new Date() },
+        "passes_end_reason_check",
+      ],
+      [{ ...base(), status: "ended" }, "passes_ended_with_reason"],
+      [
+        { ...base(), endReason: "checkout_expired", endedAt: new Date() },
+        "passes_ended_with_reason",
+      ],
+      // Each of the two alone, on a pass that has ended and on one that has not.
+      [{ ...base(), status: "ended", endReason: "checkout_expired" }, "passes_ended_with_reason"],
+      [{ ...base(), status: "ended", endedAt: new Date() }, "passes_ended_with_reason"],
+      [{ ...base(), endReason: "checkout_expired" }, "passes_ended_with_reason"],
+      [{ ...base(), endedAt: new Date() }, "passes_ended_with_reason"],
+      [{ ...live(), endReason: "expired" }, "passes_ended_with_reason"],
+      [{ ...live(), endedAt: new Date() }, "passes_ended_with_reason"],
+      [{ ...base(), status: "live" }, "passes_live_has_times"],
+      [{ ...live(), endsAt: new Date(0) }, "passes_live_has_times"],
+      [{ ...base(), amountPaidCents: -1 }, "passes_amount_check"],
+      [{ ...base(), promotionCode: "" }, "passes_promotion_code_check"],
+      [{ ...base(), promotionCode: "x".repeat(61) }, "passes_promotion_code_check"],
+    ];
+    for (const [row, check] of refused) {
+      expect(await refusal(insert(row)), check).toContain(check);
+    }
+    await insert(live());
+    expect(await refusal(insert(live()))).toContain("passes_one_live");
+    await insert(base());
+    expect(await refusal(insert(base()))).toContain("passes_one_offered");
+    const session = base();
+    await insert({ ...session, customerId: (await newScope()).customerId });
+    expect(
+      await refusal(insert({ ...session, customerId: (await newScope()).customerId })),
+    ).toContain("passes_provider_session");
+    // Every reason the next piece writes is one the database takes.
+    for (const reason of ["expired", "purchased", "refunded", "disputed", "checkout_expired"]) {
+      await insert({ ...base(), status: "ended", endReason: reason, endedAt: new Date() });
     }
   });
 

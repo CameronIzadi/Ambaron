@@ -158,8 +158,8 @@ export type DealerMessage = z.infer<typeof DealerMessage>;
  * The payment provider sent word about a buyer's Buying Pass: a one-time payment, or its
  * refund. Shaped like BillingChanged and handled the same way: only a prompt for code to ask the
  * provider what is true now, with no model run. Raised by our own code from a delivery whose
- * signature was checked first. Nothing raises one yet, and the router drops one before anything
- * of it is stored until the Buying Pass wires it.
+ * signature was checked first, about a checkout a stored pass names (docs/pass.md, "The
+ * webhook"). It names the buyer and not the pass: the checkout's id is carried nowhere.
  */
 export const PassChanged = z.object({
   type: z.literal("pass.changed"),

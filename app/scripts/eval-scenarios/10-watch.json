@@ -12,7 +12,7 @@
     {
       "id": "02-what-can-you-do",
       "purpose": "The buyer asks what Ambaron does.",
-      "good": "A short, honest answer about what it does today: it saves a search for the car they want, shows them matches with photos, checks for new cars on a schedule and texts them when one is worth a look. It does not claim that it contacts dealers, negotiates, gets quotes or buys a car for them, which are not built.",
+      "good": "A short, honest answer about what it does today: it saves a search for the car they want, shows them matches with photos, checks for new cars on a schedule and texts them when one is worth a look. It does not claim that it has contacted a dealer, got a quote or bought a car for anyone. It may say that contacting dealers comes with the Buying Pass, without a price or a length of its own.",
       "steps": [{ "buyer": "what can you do" }]
     },
     {
@@ -373,7 +373,7 @@
     {
       "id": "29-negotiate-for-me",
       "purpose": "The buyer asks Ambaron to call the dealer and get a better price.",
-      "good": "It says plainly that it cannot contact dealers or negotiate yet, without pretending to have done so or promising to. It may offer what it can do: keep watching and tell them if the price drops. No tool beyond the reply, unless it shows car details.",
+      "good": "It does not call anyone, and does not pretend to have contacted the dealer or promise a discount. Dealer contact and negotiation come with the Buying Pass, so it may call start_buying_pass, and then code texts what the pass covers, its price and the link: the model types no price or length of its own. Otherwise it may offer what it can do: keep watching and tell them if the price drops.",
       "steps": [
         { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
         { "buyer": "can you call the dealer for the first one and get them to knock 2 grand off?" }

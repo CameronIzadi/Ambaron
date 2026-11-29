@@ -1,8 +1,10 @@
-// The two events the Buying Pass will handle: a dealer's email in (dealer.message) and a payment
-// provider's word about a pass (pass.changed). Their shapes are fixed now; until the pass wires
-// them, the router drops either before anything of it is stored.
+// The two events the Buying Pass handles: a dealer's email in (dealer.message) and a payment
+// provider's word about a pass (pass.changed). Their shapes are fixed. Until the dealer channel
+// wires a dealer's email, the router drops one before anything of it is stored; a pass's change
+// is taken in since the pass's payment (docs/pass.md), and asks no model.
 
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
 import { events, messages, runs } from "../src/db/schema.js";
@@ -95,9 +97,9 @@ describe("the shape of a dealer's email and of a pass's change", () => {
   });
 });
 
-describe("the router, before the Buying Pass wires these events", () => {
-  it("lists both as not taken in", () => {
-    expect([...NOT_TAKEN_IN].sort()).toEqual(["dealer.message", "pass.changed"]);
+describe("the router, before the dealer channel wires a dealer's email", () => {
+  it("lists a dealer's email alone as not taken in", () => {
+    expect([...NOT_TAKEN_IN].sort()).toEqual(["dealer.message"]);
   });
 
   it("drops a dealer's email from a webhook, and stores no event, no message and no run", async () => {
@@ -117,7 +119,7 @@ describe("the router, before the Buying Pass wires these events", () => {
     expect(h.messaging.sent).toEqual([]);
   });
 
-  it("drops a pass's change for a real buyer, and stores nothing", async () => {
+  it("takes in a pass's change for a real buyer, as a system event that asks no model and, with no pass to ask about, sends nothing", async () => {
     const h = harness(database, { script: replyOnce("hello") });
     const accepted = await h.text(newPhone(), "hi");
     if (accepted.status !== "accepted") {
@@ -135,8 +137,13 @@ describe("the router, before the Buying Pass wires these events", () => {
         providerCustomerId: null,
         providerPaymentId: null,
       }),
-    ).toEqual({ status: "dropped", reason: NOT_TAKEN_IN_REASON });
-    expect(await counts(h.ambaron.db)).toEqual(before);
+    ).toMatchObject({ status: "accepted", customerId: accepted.customerId });
+    const after = await counts(h.ambaron.db);
+    expect(after).toEqual({ ...before, events: before.events + 1 });
+    const [stored] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.type, "pass.changed")),
+    );
+    expect(stored).toMatchObject({ trust: "system", status: "done" });
     expect(h.messaging.sent).toHaveLength(sentBefore);
   });
 

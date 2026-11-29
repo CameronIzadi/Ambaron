@@ -30,12 +30,33 @@
  * registered endpoint (only the listener's), a subscription ending, a failed or asynchronous
  * payment, a repeat of the same delivery, and anything in live mode. Keep this notice true as
  * more is run.
+ *
+ * THE BUYING PASS'S CALLS HAVE MET NO LIVE SERVICE: `createPassCheckout`, `expireCheckout`,
+ * `presentPass` (with its lookup of a promotion code) and `readPassPrompt` were written on
+ * 2026-11-29 from Stripe's API reference as read that day on docs.stripe.com: "Create a
+ * Checkout Session" (`mode=payment`, `customer`, `line_items`, `allow_promotion_codes`,
+ * `allowed_payment_method_types`, `payment_intent_data[metadata]`, and that a session expires 24
+ * hours after it is made unless told otherwise; the session it answers with carries
+ * `amount_subtotal` and `currency`), "The Checkout Session object" (`status` open, complete or expired;
+ * `payment_status` paid, unpaid or no_payment_required; `mode`, `customer`, `payment_intent`,
+ * `amount_total`, and `total_details.breakdown`, returned only when expanded, with each
+ * discount's `promotion_code` id), "Expire a Checkout Session" (`POST
+ * /v1/checkout/sessions/{id}/expire`, for an open session only, and an error otherwise), "The
+ * Promotion Code object" (`code`: letters, digits and dashes) and "Expanding responses" (at most
+ * four levels deep, which is why a code's words are asked for in a second request). Only the
+ * tests' own fetch has answered them.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { PAYMENT_PAGE_HOSTS, redactInbound } from "../secrets/redact.js";
-import { type PaymentsAdapter, PaymentsError, type PresentState } from "./payments.js";
+import {
+  type PassCheckout,
+  type PassPresent,
+  type PaymentsAdapter,
+  PaymentsError,
+  type PresentState,
+} from "./payments.js";
 import type { ProviderChange } from "./types.js";
 
 export const STRIPE_DEFAULT_BASE_URL = "https://api.stripe.com";
@@ -72,6 +93,8 @@ export interface StripePaymentsOptions {
   secretKey: string;
   /** The id of the Plus price. */
   pricePlus: string;
+  /** The id of the Buying Pass's one-time price. Left out, no pass checkout can be made. */
+  pricePass?: string | undefined;
   /** Where the buyer is sent back to after the checkout or the portal: the website. */
   returnUrl: string;
   /** Defaults to https://api.stripe.com */
@@ -212,6 +235,128 @@ export class StripePayments implements PaymentsAdapter {
       after = last.id;
     }
     throw new PaymentsError("Stripe's list of subscriptions could not be read");
+  }
+
+  /**
+   * A one-time checkout for the Buying Pass (`POST /v1/checkout/sessions` with `mode=payment`),
+   * for the buyer's bound customer and the pass's price, with Stripe's own field for a promotion
+   * code on its page (`allow_promotion_codes`). The idempotency key makes a second try of the
+   * same text get the same checkout back.
+   */
+  async createPassCheckout(input: {
+    customerRef: string;
+    idempotencyKey: string;
+    providerCustomerId: string;
+  }): Promise<PassCheckout> {
+    if (!STRIPE_ID.test(input.providerCustomerId)) {
+      throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
+    }
+    if (!this.options.pricePass) {
+      throw new PaymentsError("the Buying Pass's price is not set");
+    }
+    const form = new URLSearchParams({
+      mode: "payment",
+      // Always the buyer's own customer, as for Plus: the payment must land on the one provider
+      // customer a stored row names (docs/billing.md, rule 8).
+      customer: input.providerCustomerId,
+      "line_items[0][price]": this.options.pricePass,
+      "line_items[0][quantity]": "1",
+      // Codes are made by hand in Stripe's dashboard. Which one was used is read back from
+      // Stripe's answer about the session, never from a delivery (docs/pass.md).
+      allow_promotion_codes: "true",
+      // Cards only (wallets that pay by card among them), so no payment method that settles
+      // days later can be chosen: one that then failed would leave the session complete and
+      // unpaid for good, and the buyer with no way to a second link (docs/pass.md, rule 3).
+      // `allowed_payment_method_types`, a filter on what the account would otherwise offer, is
+      // the parameter Stripe's reference of 2026-11-29 gives for this; it lists no
+      // `payment_method_types` parameter for a new session.
+      "allowed_payment_method_types[0]": "card",
+      // For a person reading Stripe's dashboard. Nothing of ours reads these back.
+      client_reference_id: input.customerRef,
+      [`metadata[${CUSTOMER_METADATA_KEY}]`]: input.customerRef,
+      [`payment_intent_data[metadata][${CUSTOMER_METADATA_KEY}]`]: input.customerRef,
+      success_url: this.options.returnUrl,
+      cancel_url: this.options.returnUrl,
+    });
+    const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
+    const read = MadePassCheckout.safeParse(answer);
+    if (!read.success) {
+      throw new PaymentsError("Stripe's checkout answer could not be read");
+    }
+    const url = paymentPage(read.data.url);
+    if (!url) {
+      throw new PaymentsError("Stripe's checkout answer named a page not on its own hosts");
+    }
+    // What the session is, as Stripe made it, for the billing code to check before the link is
+    // texted: whose it is, its mode, and its price before any code (docs/pass.md, rule 6).
+    return {
+      url,
+      sessionId: read.data.id,
+      providerCustomerId: read.data.customer,
+      mode: read.data.mode,
+      amountSubtotalCents: read.data.amount_subtotal ?? null,
+      currency: read.data.currency ?? null,
+    };
+  }
+
+  /**
+   * Expires one open checkout (`POST /v1/checkout/sessions/{id}/expire`) and reads Stripe's
+   * answer, the session after it, by the same rules as `presentPass`. Stripe refuses a session
+   * that is not open, and that refusal is thrown.
+   */
+  async expireCheckout(input: {
+    providerCustomerId: string;
+    sessionId: string;
+  }): Promise<PassPresent> {
+    checkIds(input);
+    const answer = await this.post(
+      `/v1/checkout/sessions/${input.sessionId}/expire`,
+      new URLSearchParams(),
+    );
+    const state = readPassSession(answer, input);
+    if (state.kind !== "expired") {
+      throw new PaymentsError("Stripe's checkout answer could not be read");
+    }
+    return state;
+  }
+
+  /**
+   * One pass checkout's present state (`GET /v1/checkout/sessions/{id}` with
+   * `total_details.breakdown` expanded, so its discounts and their promotion codes come back).
+   * When a promotion code was used, its words are asked for too (`GET /v1/promotion_codes/{id}`):
+   * the session names the code only by its id, and Stripe expands no deeper than four levels.
+   * A code whose words cannot be read never holds back a payment Stripe has confirmed: the
+   * answer is paid all the same, with Stripe's own id for the code in place of its words, so the
+   * sale can still be attributed by hand in Stripe's dashboard (docs/pass.md, rule 2).
+   */
+  async presentPass(input: {
+    providerCustomerId: string;
+    sessionId: string;
+  }): Promise<PassPresent> {
+    checkIds(input);
+    const query = new URLSearchParams({ "expand[]": "total_details.breakdown" });
+    const answer = await this.request(
+      "GET",
+      `/v1/checkout/sessions/${input.sessionId}?${query.toString()}`,
+    );
+    const state = readPassSession(answer, input);
+    if (state.kind !== "paid" || state.promotionCode === null) {
+      return state;
+    }
+    // Here the code is still Stripe's id for it, which readPassSession held to Stripe's shape.
+    const promotionId = state.promotionCode;
+    let code: unknown;
+    try {
+      code = await this.request("GET", `/v1/promotion_codes/${promotionId}`);
+    } catch {
+      // A restricted key without that permission would fail here every time: the payment is
+      // applied with the code's id rather than held back for ever.
+      return state;
+    }
+    const read = z
+      .object({ id: z.literal(promotionId), code: z.string().regex(PROMOTION_CODE) })
+      .safeParse(code);
+    return read.success ? { ...state, promotionCode: read.data.code } : state;
   }
 
   private post(path: string, form: URLSearchParams, idempotencyKey?: string): Promise<unknown> {
@@ -495,4 +640,142 @@ export function readStripeEvent(payload: unknown, provider = "stripe"): StripeEv
       providerSubscriptionId: object.data.subscription,
     },
   };
+}
+
+/** Stripe's answer to making a pass checkout: the fields checked before its link is texted. */
+const MadePassCheckout = z.object({
+  id: z.string().regex(STRIPE_ID),
+  url: z.string(),
+  customer: CustomerField,
+  mode: z.string().max(40),
+  amount_subtotal: z.number().int().nonnegative().nullish(),
+  currency: z
+    .string()
+    .regex(/^[a-z]{3}$/)
+    .nullish(),
+});
+
+/** A promotion code's words, as Stripe's reference says they may be written. */
+const PROMOTION_CODE = /^[A-Za-z0-9-]{1,200}$/;
+
+/** Both ids go into a path, so each must be in Stripe's shape before anything is sent. */
+function checkIds(input: { providerCustomerId: string; sessionId: string }): void {
+  if (!STRIPE_ID.test(input.providerCustomerId)) {
+    throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
+  }
+  if (!STRIPE_ID.test(input.sessionId)) {
+    throw new PaymentsError("the Stripe checkout id is not in Stripe's shape");
+  }
+}
+
+/** The fields of a Checkout Session that say what became of a pass's checkout, and no others. */
+const PassSession = z.object({
+  id: z.string().regex(STRIPE_ID),
+  mode: z.string().max(40),
+  status: z.enum(["open", "complete", "expired"]).nullable(),
+  payment_status: z.string().max(40),
+  customer: CustomerField,
+  payment_intent: IdOrObject,
+  amount_total: z.number().int().nonnegative().nullable(),
+  total_details: z
+    .object({
+      breakdown: z
+        .object({
+          discounts: z
+            .array(z.object({ discount: z.object({ promotion_code: IdOrObject }).loose() }).loose())
+            .max(20),
+        })
+        .loose()
+        .nullish(),
+    })
+    .loose()
+    .nullish(),
+});
+
+/**
+ * What a Checkout Session says of a pass (docs/pass.md, "The provider calls"). Refused, never
+ * answered: a session that is not the one asked about, one whose customer is not the buyer's
+ * bound customer, and one that is not a one-time payment, each in fixed words. Paid is a
+ * complete session whose `payment_status` is `paid`, or `no_payment_required` when a promotion
+ * code made it free (the lead's decision of 2026-11-29: Cameron makes the codes, so a free pass
+ * is a pass bought); the amount is Stripe's `amount_total`. A complete session not yet paid is
+ * processing. In a paid answer from here, `promotionCode` is still Stripe's id for the code.
+ */
+function readPassSession(
+  answer: unknown,
+  input: { providerCustomerId: string; sessionId: string },
+): PassPresent {
+  const read = PassSession.safeParse(answer);
+  if (!read.success || read.data.id !== input.sessionId) {
+    throw new PaymentsError("Stripe's checkout answer could not be read");
+  }
+  const session = read.data;
+  if (session.customer !== input.providerCustomerId) {
+    throw new PaymentsError("the checkout is not for the buyer's provider customer");
+  }
+  if (session.mode !== "payment") {
+    throw new PaymentsError("the checkout is not a one-time payment");
+  }
+  if (session.status === "open") {
+    return { kind: "open" };
+  }
+  if (session.status === "expired") {
+    return { kind: "expired" };
+  }
+  if (session.status !== "complete") {
+    throw new PaymentsError("Stripe's checkout answer could not be read");
+  }
+  if (session.payment_status === "unpaid") {
+    return { kind: "processing" };
+  }
+  if (
+    (session.payment_status !== "paid" && session.payment_status !== "no_payment_required") ||
+    session.amount_total === null
+  ) {
+    throw new PaymentsError("Stripe's checkout answer could not be read");
+  }
+  // Needing no payment is a pass bought only when nothing was due: a code made it free.
+  if (session.payment_status === "no_payment_required" && session.amount_total !== 0) {
+    throw new PaymentsError("Stripe's checkout answer could not be read");
+  }
+  const codes = (session.total_details?.breakdown?.discounts ?? []).flatMap((entry) =>
+    entry.discount.promotion_code ? [entry.discount.promotion_code] : [],
+  );
+  return {
+    kind: "paid",
+    providerPaymentId: session.payment_intent,
+    amountPaidCents: session.amount_total,
+    promotionCode: codes[0] ?? null,
+  };
+}
+
+/**
+ * The deliveries about a checkout that may be a pass's (docs/pass.md, "The webhook"). Whether a
+ * stored pass names the session decides what happens to one: one that is no pass's goes on to
+ * `readStripeEvent`, as it always did.
+ */
+const PASS_PROMPTS = new Set([
+  "checkout.session.completed",
+  "checkout.session.async_payment_succeeded",
+  "checkout.session.async_payment_failed",
+  "checkout.session.expired",
+]);
+
+/**
+ * The provider's id for its event and the checkout a verified delivery is about, when it is one
+ * of the four kinds a pass may be prompted by; undefined otherwise. Nothing else in the delivery
+ * is read: not whether it was paid, not its customer, its metadata or its client reference. What
+ * the pass is comes from asking Stripe (`presentPass`).
+ */
+export function readPassPrompt(
+  payload: unknown,
+): { eventId: string; sessionId: string } | undefined {
+  const envelope = Envelope.safeParse(payload);
+  if (!envelope.success || !PASS_PROMPTS.has(envelope.data.type)) {
+    return undefined;
+  }
+  const session = z
+    .object({ id: z.string().regex(STRIPE_ID) })
+    .safeParse(envelope.data.data.object);
+  return session.success ? { eventId: envelope.data.id, sessionId: session.data.id } : undefined;
 }

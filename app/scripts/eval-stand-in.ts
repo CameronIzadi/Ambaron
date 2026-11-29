@@ -134,6 +134,17 @@ export class EvalStandIn implements ModelClient {
         toolCalls: [say("Here is how to get Plus.", false), toolCall("upgrade_to_plus", {})],
       };
     }
+    if (
+      /\b(dealers?|quotes?|negotiate|buying pass)\b/i.test(text) &&
+      offered.has("start_buying_pass")
+    ) {
+      return {
+        toolCalls: [
+          say("Here is how the Buying Pass works.", false),
+          toolCall("start_buying_pass", {}),
+        ],
+      };
+    }
     if (/\bcancel\b/i.test(text) && offered.has("manage_plan")) {
       return { toolCalls: [say("Here is your plan's page.", false), toolCall("manage_plan", {})] };
     }
