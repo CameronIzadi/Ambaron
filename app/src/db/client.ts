@@ -8,7 +8,7 @@ import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
-import { PREPARE_RUN_ROLE } from "./run-role.js";
+import { prepareRunRole } from "./run-role.js";
 import * as features from "./schema/features.js";
 import * as live from "./schema/live.js";
 import * as pass from "./schema/pass.js";
@@ -102,7 +102,7 @@ export function createDatabase(options: DatabaseOptions = {}): Database {
     return {
       db: db as unknown as Db,
       migrate: async () => {
-        await client.unsafe(PREPARE_RUN_ROLE);
+        await prepareRunRole((statement) => client.unsafe(statement));
         await migratePostgres(db, { migrationsFolder: MIGRATIONS_FOLDER });
       },
       close: () => client.end({ timeout: 5 }),
@@ -118,7 +118,7 @@ export function createDatabase(options: DatabaseOptions = {}): Database {
   return {
     db: db as unknown as Db,
     migrate: async () => {
-      await client.exec(PREPARE_RUN_ROLE);
+      await prepareRunRole((statement) => client.exec(statement));
       await migratePglite(db, { migrationsFolder: MIGRATIONS_FOLDER });
     },
     close: () => client.close(),

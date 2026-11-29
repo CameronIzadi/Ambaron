@@ -6,7 +6,9 @@ import { eq, type SQL, sql } from "drizzle-orm";
 import type { PgliteDatabase } from "drizzle-orm/pglite";
 import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { failureText } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/client.js";
+import { RunRoleRefused } from "../src/db/run-role.js";
 import {
   type ActionKind,
   actions,
@@ -435,6 +437,42 @@ describe("the migrations, run by a database owner that is not a superuser", () =
     const local = await asHostedOwner(["create role ambaron_app nologin"]);
     try {
       expect(await refusal(local.migrate())).toContain(CANNOT_ENTER);
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("migrates when the owner may not grant the role and can enter it through a group", async () => {
+    // Someone else made the role and gave this owner a membership that cannot SET it, and a
+    // way in through a group. Entering the role is what counts, not who may grant it.
+    const local = await asHostedOwner([
+      "create role ambaron_app nologin",
+      "create role deploy_group nologin",
+      "grant ambaron_app to deploy_group with set true, inherit false",
+      "grant deploy_group to hosted_owner with set true, inherit false",
+      "grant ambaron_app to hosted_owner with set false, inherit false",
+    ]);
+    try {
+      await local.migrate();
+      expect(await enterScope(local)).toEqual({ name: "ambaron_app", ok: true });
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("says which refusal it was in words an entry point may print", async () => {
+    // The database gives every RAISE the same code, so the code alone would not tell the
+    // person migrating what to put right.
+    const local = await asHostedOwner(["create role ambaron_app nologin"]);
+    try {
+      const error = await local.migrate().then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      );
+      expect(error).toBeInstanceOf(RunRoleRefused);
+      expect((error as Error).message).toBe(CANNOT_ENTER);
+      expect((error as Error).cause).toBeUndefined();
+      expect(failureText(error)).toBe(CANNOT_ENTER);
     } finally {
       await local.close();
     }

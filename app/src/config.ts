@@ -4,6 +4,7 @@ import { parseEnv } from "node:util";
 import { z } from "zod";
 import type { ReasoningEffort } from "./agent/model.js";
 import { decodeLinqSecret, LINQ_DEFAULT_BASE_URL } from "./channels/linq.js";
+import { RunRoleRefused } from "./db/run-role.js";
 
 /** Every effort the Responses API reference lists. A given model accepts only some. */
 const REASONING_EFFORTS = [
@@ -371,7 +372,7 @@ export class SettingsError extends Error {
 
 /**
  * What may be printed about an error that stopped the server or a script. A settings
- * problem is shown in its own words. Anything else is shown as its class, plus a code when
+ * problem is shown in its own words, and so is a refusal of the run role before a migration. Anything else is shown as its class, plus a code when
  * it has one of two fixed kinds: the database's five characters (42501 is "permission
  * denied") or the system's own name for what went wrong (EADDRINUSE, ECONNREFUSED). Never
  * its message, its stack or its cause: a driver's error can quote the whole connection
@@ -382,7 +383,9 @@ export class SettingsError extends Error {
  */
 export function failureText(error: unknown): string {
   try {
-    if (error instanceof SettingsError) {
+    // The second is the refusal of the step before the migrations: one of four fixed
+    // sentences of ours about the run role (src/db/run-role.ts), with no value in it.
+    if (error instanceof SettingsError || error instanceof RunRoleRefused) {
       return String(error.message);
     }
     const kind = error instanceof Error ? error.constructor.name : typeof error;
