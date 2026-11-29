@@ -10,7 +10,8 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { ActionRow } from "../actions/outbox.js";
-import type { TextStatus, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
+import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
+import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { searches } from "../db/schema.js";
@@ -77,6 +78,41 @@ function whatWentOut(estimate: OutTheDoorEstimate): ToolOutput {
   };
 }
 
+/**
+ * The key of a car's breakdown in one event: the event and the car alone, as an alert's text is
+ * keyed from its event (alertTextKey), so it is the same for every call and every try of the
+ * event, and for any plate.
+ */
+export function breakdownKey(eventId: string, listingId: string): string {
+  return idempotencyKey("out_the_door", eventId, listingId);
+}
+
+/**
+ * What the model is told when this car's breakdown is already recorded for the event. It names
+ * no kind and no assumption: the text was worked out by an earlier call or try, perhaps with
+ * another plate or from a row that has since run out, and only the stored text says what it holds.
+ */
+const ALREADY_TEXTED: ToolOutput = {
+  status: "already_texted",
+  note: "Code has already texted the buyer this car's estimate in this turn. Do not repeat it, do not type any figure of it yourself, and do not call out_the_door again for this car now.",
+};
+
+/** Makes sure a breakdown already recorded is sent, as a retry does, and tells the model so. */
+async function alreadyTexted(
+  ctx: ToolContext,
+  kit: ToolKit,
+  earlier: ActionRow,
+): Promise<ToolOutput> {
+  if (earlier.status === "sent") {
+    // Nothing is left to send, so the run's count of texts is not touched.
+    return { ok: true, ...ALREADY_TEXTED };
+  }
+  if (!kit.mayText(ctx)) {
+    return NO_TEXTS_LEFT;
+  }
+  return reported(await kit.dispatchText(ctx, earlier), ALREADY_TEXTED);
+}
+
 function reported(status: TextStatus, sent: ToolOutput): ToolOutput {
   switch (status) {
     case "sent":
@@ -113,33 +149,42 @@ export function estimateTools(kit: ToolKit): ToolDef<any>[] {
     trust: ["customer"],
     label: "estimating",
     async run(ctx, args) {
+      // One breakdown per car per event, whatever the call's place in the run and whatever the
+      // plate: a second call, or a replay of the event with another plate, finds the text by this
+      // key and claims nothing about it.
+      const key = breakdownKey(ctx.eventId, args.listing_id);
+      const early = await ctx.scope.run(async (tx) => {
+        const earlier = await ctx.outbox.findByKey(tx, key);
+        return earlier
+          ? { earlier }
+          : { car: await carAndZip(tx, args.listing_id, ctx.clock.now()) };
+      });
+      if ("earlier" in early && early.earlier) {
+        return alreadyTexted(ctx, kit, early.earlier);
+      }
       if (!kit.mayText(ctx)) {
         return NO_TEXTS_LEFT;
       }
-      const early = await ctx.scope.run((tx) => carAndZip(tx, args.listing_id, ctx.clock.now()));
-      if (!early) {
+      if (!("car" in early) || !early.car) {
         return NOT_THE_BUYERS;
       }
-      if (early.row.status === "gone") {
+      if (early.car.row.status === "gone") {
         return NO_LONGER_LISTED;
       }
-      const key = ctx.nextKey("out_the_door");
-      // Under the buyer's lock, as every tool that reads earlier rows before it writes a text: a
-      // second try of the event finds its text by the key and only sends it.
+      // Under the buyer's lock, as every tool that reads earlier rows before it writes a text.
       const done = await ctx.scope.run(
-        async (tx): Promise<{ action: ActionRow; told: ToolOutput } | { refused: ToolOutput }> => {
+        async (
+          tx,
+        ): Promise<
+          { action: ActionRow; told: ToolOutput } | { earlier: ActionRow } | { refused: ToolOutput }
+        > => {
           await lockCustomer(tx, ctx.scope.customerId);
-          const now = ctx.clock.now();
           const earlier = await ctx.outbox.findByKey(tx, key);
-          const found = await carAndZip(tx, args.listing_id, now);
           if (earlier) {
-            // What went out is the stored text, whatever the row says now. Its kind is told from
-            // the row as it is, when it is still kept.
-            const told = found
-              ? whatWentOut(storedCarEstimate(found.row, found.zip, now, args.plate))
-              : { note: `Code has texted the buyer the estimate. ${NOT_A_FIGURE}` };
-            return { action: earlier, told };
+            return { earlier };
           }
+          const now = ctx.clock.now();
+          const found = await carAndZip(tx, args.listing_id, now);
           if (!found) {
             return { refused: NOT_THE_BUYERS };
           }
@@ -158,6 +203,9 @@ export function estimateTools(kit: ToolKit): ToolDef<any>[] {
       );
       if ("refused" in done) {
         return done.refused;
+      }
+      if ("earlier" in done) {
+        return alreadyTexted(ctx, kit, done.earlier);
       }
       return reported(await kit.dispatchText(ctx, done.action), done.told);
     },

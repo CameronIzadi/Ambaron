@@ -2,6 +2,7 @@
 // items behind a card's line, in fixed words worked out from the stored row, and the model is
 // handed no amount at all. The figures below were worked by hand.
 
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
@@ -10,6 +11,7 @@ import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { actions, listings, runs, searches } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { breakdownKey } from "../src/estimate/tools.js";
 import {
   FULL_LEAVES_OUT,
   FULL_NOT_A_QUOTE,
@@ -42,8 +44,13 @@ const ZERO = "00000000-0000-0000-0000-000000000000";
 const CAR_NAME = "2025 Mazda CX-5 2.5 S Select";
 const CAR = { price: 30_000, price_with_fees: 30_000, fee_disclosure: "not_disclosed" };
 
-/** A greeted buyer with one running search from this ZIP code and one stored car. */
-async function buyerWithCar(h: Harness, postalCode: string, over: Record<string, unknown> = {}) {
+/** A greeted buyer with one running search from this ZIP code and one stored car, or more. */
+async function buyerWithCar(
+  h: Harness,
+  postalCode: string,
+  over: Record<string, unknown> = {},
+  others: Record<string, unknown>[] = [],
+) {
   const phone = newPhone();
   await h.text(phone, "hi");
   const scope = await h.scopeFor(phone);
@@ -55,37 +62,52 @@ async function buyerWithCar(h: Harness, postalCode: string, over: Record<string,
       .returning({ id: searches.id }),
   );
   const now = h.clock.now();
-  const car = cleanListing(visorRow({ ...CAR, ...over }), {
-    provider: "visor",
-    now,
-    photosMinForReal: 4,
+  const cars = [over, ...others].map((fields) => {
+    const car = cleanListing(visorRow({ ...CAR, ...fields }), {
+      provider: "visor",
+      now,
+      photosMinForReal: 4,
+    });
+    if (!car) {
+      throw new Error("the fixture did not clean");
+    }
+    return car;
   });
-  if (!car) {
-    throw new Error("the fixture did not clean");
-  }
-  const [row] = await scope.run((tx) =>
-    storeListings(tx, scope.customerId, search?.id ?? "", [car], now),
+  const [row, ...rest] = await scope.run((tx) =>
+    storeListings(tx, scope.customerId, search?.id ?? "", cars, now),
   );
   const [run] = await scope.run((tx) => tx.select().from(runs).limit(1));
   if (!run || !row) {
     throw new Error("the buyer should have a run and a car");
   }
-  return { phone, scope, conversationId, run, listingId: row.id };
+  return { phone, scope, conversationId, run, listingId: row.id, otherIds: rest.map((r) => r.id) };
+}
+
+/** The breakdowns recorded for the buyer, whatever run or event recorded them. */
+async function breakdownsOf(buyer: Buyer) {
+  const recorded = await buyer.scope.run((tx) => tx.select().from(actions));
+  return recorded.filter((action) =>
+    String((action.payload as { body?: string }).body).startsWith("What the "),
+  );
 }
 
 type Buyer = Awaited<ReturnType<typeof buyerWithCar>>;
 
-/** A tool context for the buyer's first run, as the runner builds one. A new one is a new try. */
+/**
+ * A tool context for the buyer's first run, as the runner builds one. A new one is a new try of
+ * the same event; one with another event id stands for a later event, whose breakdown is its own.
+ */
 function contextFor(
   h: Harness,
   buyer: Buyer,
   trust: ToolContext["trust"] = "customer",
+  eventId = buyer.run.eventId,
 ): ToolContext {
   return {
     scope: buyer.scope,
     trust,
     runId: buyer.run.id,
-    eventId: buyer.run.eventId,
+    eventId,
     conversationId: buyer.conversationId,
     clock: h.clock,
     outbox: h.ambaron.outbox,
@@ -237,7 +259,10 @@ describe("the items behind a card's line", () => {
       const h = harness(database, { script: replyOnce("Hello.") });
       const buyer = await buyerWithCar(h, zip, over);
       for (const plate of [null, "moved", "none"]) {
-        const answer = await outTheDoor(h, buyer, { plate }, contextFor(h, buyer));
+        // Each as an event of its own, so that each plate is worked out and texted.
+        const ctx = contextFor(h, buyer, "customer", randomUUID());
+        const answer = await outTheDoor(h, buyer, { plate }, ctx);
+        expect(answer, `${zip} ${plate}`).toMatchObject({ ok: true, status: "texted" });
         expect(JSON.stringify(answer), `${zip} ${plate}`).not.toMatch(/\d/);
       }
     }
@@ -304,9 +329,12 @@ describe("what the tool refuses", () => {
       ok: true,
       coverage: "full",
     });
-    // A blank plate is no plate said, as any optional argument left empty is.
-    expect(await outTheDoor(h, buyer, { plate: "" }, contextFor(h, buyer))).toMatchObject({
+    // A blank plate is no plate said, as any optional argument left empty is. A later event, so
+    // that the breakdown is worked out again.
+    const later = contextFor(h, buyer, "customer", randomUUID());
+    expect(await outTheDoor(h, buyer, { plate: "" }, later)).toMatchObject({
       ok: true,
+      status: "texted",
       assumptions: ["dealer_fee_typical", "plate_unknown"],
     });
     expect(await outTheDoor(h, buyer, { listing_id: ZERO })).toEqual({
@@ -320,24 +348,138 @@ describe("what the tool refuses", () => {
   });
 });
 
-describe("a second try of the event", () => {
-  it("finds the text by its key and sends nothing twice", async () => {
+/** What the model is told when the car's breakdown is already recorded for the event. */
+const ALREADY = {
+  ok: true,
+  status: "already_texted",
+  note: "Code has already texted the buyer this car's estimate in this turn. Do not repeat it, do not type any figure of it yourself, and do not call out_the_door again for this car now.",
+};
+
+describe("one breakdown per car per event", () => {
+  it("is keyed from the event and the car alone", () => {
+    const [event, car, other] = [randomUUID(), randomUUID(), randomUUID()];
+    expect(breakdownKey(event, car)).toBe(breakdownKey(event, car));
+    expect(breakdownKey(event, car)).toMatch(/^[0-9a-f]{40}$/);
+    expect(breakdownKey(event, other)).not.toBe(breakdownKey(event, car));
+    expect(breakdownKey(randomUUID(), car)).not.toBe(breakdownKey(event, car));
+  });
+
+  it("sends one text when the model calls the tool four times for one car in one run", async () => {
+    const ask = "what would it cost out the door?";
+    let listingId = "";
+    const h = harness(database, {
+      script: byBuyerText(
+        {
+          [ask]: (_request, outputs) =>
+            outputs.length === 0
+              ? Array.from({ length: 4 }, () =>
+                  call("out_the_door", { listing_id: listingId, plate: null }),
+                )
+              : undefined,
+        },
+        (_request, outputs) =>
+          outputs.length === 0
+            ? [call("reply_to_customer", { text: "Hello.", finished: true })]
+            : undefined,
+      ),
+    });
+    const buyer = await buyerWithCar(h, "33101");
+    listingId = buyer.listingId;
+    const before = h.messaging.bodies(buyer.phone).length;
+    await h.text(buyer.phone, ask);
+    expect(h.messaging.bodies(buyer.phone).length - before).toBe(1);
+    expect(await breakdownsOf(buyer)).toHaveLength(1);
+    const outputs = toolOutputs(h.model.requests.at(-1) as never);
+    expect(outputs).toHaveLength(4);
+    expect(outputs[0]).toMatchObject({ ok: true, status: "texted", coverage: "full" });
+    for (const output of outputs.slice(1)) {
+      expect(output).toEqual(ALREADY);
+    }
+  });
+
+  it("sends one text for each of two cars in one run", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCar(h, "33101", {}, [{ price: 28_000, price_with_fees: 28_000 }]);
+    const [other = ""] = buyer.otherIds;
+    const ctx = contextFor(h, buyer);
+    const before = h.messaging.bodies(buyer.phone).length;
+    expect(await outTheDoor(h, buyer, {}, ctx)).toMatchObject({ status: "texted" });
+    expect(await outTheDoor(h, buyer, { listing_id: other }, ctx)).toMatchObject({
+      status: "texted",
+    });
+    expect(await outTheDoor(h, buyer, {}, ctx)).toEqual(ALREADY);
+    expect(h.messaging.bodies(buyer.phone).length - before).toBe(2);
+  });
+
+  it("sends nothing and claims nothing of the plate when the event is replayed with another", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCar(h, "33101");
-    const first = await outTheDoor(h, buyer);
+    expect(await outTheDoor(h, buyer, { plate: null })).toMatchObject({
+      assumptions: ["dealer_fee_typical", "plate_unknown"],
+    });
     const texts = h.messaging.bodies(buyer.phone).length;
-    // The same event tried again: its keys start over, so the tool's key is the same.
-    const again = await outTheDoor(h, buyer, {}, contextFor(h, buyer));
-    expect(again).toEqual(first);
+    // The same event tried again, this time with a plate: the text sent covers both plates,
+    // and the answer says nothing of either.
+    const again = await outTheDoor(h, buyer, { plate: "moved" }, contextFor(h, buyer));
+    expect(again).toEqual(ALREADY);
     expect(h.messaging.bodies(buyer.phone)).toHaveLength(texts);
-    const recorded = await buyer.scope.run((tx) =>
-      tx.select().from(actions).where(eq(actions.runId, buyer.run.id)),
+    expect(await breakdownsOf(buyer)).toHaveLength(1);
+  });
+
+  it("is not refused when the event is replayed after the row ran out", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCar(h, "33101");
+    await outTheDoor(h, buyer);
+    const texts = h.messaging.bodies(buyer.phone).length;
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(listings)
+        .set({ expiresAt: new Date(h.clock.now().getTime() - 1_000) })
+        .where(eq(listings.id, buyer.listingId)),
     );
-    expect(
-      recorded.filter((action) =>
-        String((action.payload as { body?: string }).body).startsWith("What the "),
+    expect(await outTheDoor(h, buyer, {}, contextFor(h, buyer))).toEqual(ALREADY);
+    expect(h.messaging.bodies(buyer.phone)).toHaveLength(texts);
+  });
+
+  it("reports a breakdown that failed, on a replay, as not sent, and sends nothing", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCar(h, "33101");
+    h.messaging.mode = "refuse";
+    expect(await outTheDoor(h, buyer)).toMatchObject({ ok: false, status: "not_sent" });
+    h.messaging.mode = "ok";
+    const texts = h.messaging.bodies(buyer.phone).length;
+    expect(await outTheDoor(h, buyer, {}, contextFor(h, buyer))).toMatchObject({
+      ok: false,
+      status: "not_sent",
+    });
+    expect(h.messaging.bodies(buyer.phone)).toHaveLength(texts);
+  });
+
+  it("sends the breakdown again for the same car in a new event", async () => {
+    const ask = "what would it cost out the door?";
+    let listingId = "";
+    const h = harness(database, {
+      script: byBuyerText(
+        {
+          [ask]: (_request, outputs) =>
+            outputs.length === 0
+              ? [call("out_the_door", { listing_id: listingId, plate: null })]
+              : undefined,
+        },
+        (_request, outputs) =>
+          outputs.length === 0
+            ? [call("reply_to_customer", { text: "Hello.", finished: true })]
+            : undefined,
       ),
-    ).toHaveLength(1);
+    });
+    const buyer = await buyerWithCar(h, "33101");
+    listingId = buyer.listingId;
+    const before = h.messaging.bodies(buyer.phone).length;
+    await h.text(buyer.phone, ask);
+    h.clock.advanceMinutes(5);
+    await h.text(buyer.phone, ask);
+    expect(h.messaging.bodies(buyer.phone).length - before).toBe(2);
+    expect(await breakdownsOf(buyer)).toHaveLength(2);
   });
 });
 
