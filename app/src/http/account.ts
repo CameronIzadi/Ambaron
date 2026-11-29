@@ -67,9 +67,11 @@ export const UNREAD_ADDRESS_LINE =
 
 /**
  * The networks no visitor's own address is in: unspecified, loopback, private, shared
- * (100.64/10), link-local and unique-local. Such an address at the end of the header was
- * written by a proxy inside the host's network, not by the one that met the visitor, and
- * every visitor would share it.
+ * (100.64/10), link-local, unique-local, multicast and reserved, and the two ways of writing
+ * an IPv4 address inside IPv6 that no public source uses (the old "compatible" form and the
+ * translation prefix 64:ff9b::/96). Such an address at the end of the header was written by
+ * a proxy inside the host's network, not by the one that met the visitor, and every visitor
+ * would share it.
  */
 const NOT_A_VISITOR = (() => {
   const list = new BlockList();
@@ -80,10 +82,15 @@ const NOT_A_VISITOR = (() => {
   list.addSubnet("169.254.0.0", 16, "ipv4");
   list.addSubnet("172.16.0.0", 12, "ipv4");
   list.addSubnet("192.168.0.0", 16, "ipv4");
+  list.addSubnet("224.0.0.0", 4, "ipv4");
+  list.addSubnet("240.0.0.0", 4, "ipv4");
   list.addAddress("::", "ipv6");
   list.addAddress("::1", "ipv6");
   list.addSubnet("fc00::", 7, "ipv6");
   list.addSubnet("fe80::", 10, "ipv6");
+  list.addSubnet("ff00::", 8, "ipv6");
+  list.addSubnet("::", 96, "ipv6");
+  list.addSubnet("64:ff9b::", 96, "ipv6");
   return list;
 })();
 

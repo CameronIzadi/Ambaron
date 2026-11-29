@@ -775,6 +775,11 @@ describe("the visitor's address behind the host's proxy (rule 18)", () => {
       "::ffff:10.0.0.1",
       "::ffff:7f00:1",
       "::FFFF:192.168.0.1",
+      "224.0.0.1",
+      "255.255.255.255",
+      "ff02::1",
+      "::a00:1",
+      "64:ff9b::a00:1",
       "x".repeat(500),
     ];
     const before = await heldForNone(h);
