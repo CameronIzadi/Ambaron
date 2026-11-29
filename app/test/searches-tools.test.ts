@@ -702,10 +702,10 @@ describe("what the model is shown of searches and cars", () => {
     );
     expect(request?.system).not.toContain(search?.id ?? "missing");
     expect(request?.system).toContain("call save_search");
-    // The ban is on the figures of the cars code texts, not on every figure about cars: told
+    // The ban is on the figures of one particular car, not on every figure about cars: told
     // "any other figure about a car", real models refused a model line's fuel economy.
     expect(request?.system).toContain(
-      "never type the price, the mileage or any other figure of a car in the buyer's lists",
+      "never type the price, the mileage or any other figure of one particular car yourself, whether it is in the buyer's lists or a car they tell you about",
     );
     expect(request?.system).toContain("The buyer may ask general questions about cars at any time");
     expect(request?.system).toContain(
