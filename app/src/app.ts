@@ -23,9 +23,12 @@ import { type Config, listingsFrom, paymentsFrom, SettingsError } from "./config
 import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
+import { FakeSiteReader } from "./dealers/fake-site.js";
 import { type DealerOutreach, noOutreach } from "./dealers/outreach.js";
+import { OwnSiteReader } from "./dealers/own-site.js";
 import { S3MailStore, SesDealerEmail } from "./dealers/ses.js";
 import type { SesInboundOptions } from "./dealers/ses-inbound.js";
+import type { DealerSiteReader } from "./dealers/site.js";
 import { SnsVerifier } from "./dealers/sns.js";
 import { Router } from "./events/router.js";
 import type { InboundEvent } from "./events/types.js";
@@ -126,6 +129,11 @@ export interface Ambaron {
   fakes: { messaging: FakeMessaging } | undefined;
   /** The dealer channel's stand-in, when DEALER_EMAIL is "stand-in". Never in production. */
   fakeDealerEmail: FakeDealerEmail | undefined;
+  /**
+   * The reader of a dealer's own site, when DEALER_SITE_READER names one (docs/dealers.md,
+   * "Reading a dealer's own site"). Nothing calls it yet: the piece that stores readings will.
+   */
+  siteReader: DealerSiteReader | undefined;
   /**
    * Recovers what a crash left half done: actions stuck mid-send, actions approved but
    * never sent, and events that never finished. Safe to run at any time, and often.
@@ -551,12 +559,38 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     inlineQueue,
     fakes,
     fakeDealerEmail,
+    siteReader: siteReaderFrom(config),
     housekeeping,
     timerSweep,
     searchCheck,
     migrate: () => database.migrate(),
     close: () => database.close(),
   };
+}
+
+/**
+ * The reader of dealers' sites DEALER_SITE_READER names, from settings loadConfig has checked.
+ * The real one reaches the network through its own pinned fetch and Node's lookup, so nothing
+ * here gives it a test's fetch: its tests build it themselves.
+ */
+function siteReaderFrom(config: Config): DealerSiteReader | undefined {
+  if (config.DEALER_SITE_READER === "stand-in") {
+    if (config.AMBARON_ENV === "production") {
+      throw new SettingsError("production needs DEALER_SITE_READER to be off or own-site");
+    }
+    return new FakeSiteReader();
+  }
+  if (config.DEALER_SITE_READER === "own-site") {
+    if (!config.DEALER_SITE_USER_AGENT) {
+      throw new SettingsError("DEALER_SITE_READER=own-site needs DEALER_SITE_USER_AGENT");
+    }
+    return new OwnSiteReader({
+      userAgent: config.DEALER_SITE_USER_AGENT,
+      pageMaxBytes: config.DEALER_SITE_PAGE_MAX_BYTES,
+      pauseMs: config.DEALER_SITE_PAUSE_MS,
+    });
+  }
+  return undefined;
 }
 
 /**
