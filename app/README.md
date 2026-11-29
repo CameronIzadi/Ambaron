@@ -163,7 +163,7 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 **Listings**
 
 - **Listing photos.** The provider's terms on texting a dealer's photo by its address are not settled. If they bar it, the fallback is the listing's link, which is not built.
-- **A car whose dealer serves only `.webp` or `.avif` photos is shown without one,** or any photo whose address does not end in a type Linq lists (`src/channels/pictures.ts`), when none of its first five does. Of the 16 cars one live search stored on 2026-11-29, 5 had a `.webp` photo and 1 an `.avif`. The card then ends "No photos from the dealer yet", which is not quite true for such a car (`docs/listings.md`).
+- **A car whose dealer serves only `.webp` or `.avif` photos is shown without one,** or any photo whose address does not end in a type Linq lists (`src/channels/pictures.ts`), when none of its first five does. Of the 16 cars one live search stored on 2026-11-29, 5 had a `.webp` photo and 1 an `.avif`. When the dealer has at least `PHOTOS_MIN_FOR_REAL` photos, the card then ends with no line about photos at all, since "No photos from the dealer yet" would be untrue (`docs/listings.md`, "The card").
 - **A car's page address is put in the buyer's text,** by `show_matches`, and so reaches the model through the message history. `car_details` gives it to the model as well.
 - **Names from a listing are cleaned as any outside name is,** so a real name can lose a word: a word with a dot inside it, such as "J.Crew", reads as a link and is dropped. A bare numeric address such as "192.0.2.1/pay" has none of the marks the cleaner looks for and stays.
 

@@ -105,6 +105,38 @@ describe("a car's card", () => {
     expect(card(crv())).not.toContain(NO_PHOTOS_LINE);
   });
 
+  it("says the dealer has no photos only when the dealer has fewer than PHOTOS_MIN_FOR_REAL", () => {
+    const withThreshold = (row: CardFacts) =>
+      cardText(row, { now: NOW, timezone: ZONE, withAddress: false, photosMinForReal: 4 });
+    // A real set, none of it in a type that can be sent: no line, and nothing in its place.
+    const realSet = withThreshold(crv({ photoUrl: null, photoCount: 12 }));
+    expect(realSet).not.toContain(NO_PHOTOS_LINE);
+    expect(realSet.split("\n").at(-1)).toBe(`12 miles away${DOT}listed 2 days ago`);
+    expect(withThreshold(crv({ photoUrl: null, photoCount: 4 }))).not.toContain(NO_PHOTOS_LINE);
+    // Under the threshold the line is there, as it always was.
+    expect(
+      withThreshold(crv({ photoUrl: null, photoCount: 1 }))
+        .split("\n")
+        .at(-1),
+    ).toBe(NO_PHOTOS_LINE);
+    expect(
+      withThreshold(crv({ photoUrl: null, photoCount: 3 }))
+        .split("\n")
+        .at(-1),
+    ).toBe(NO_PHOTOS_LINE);
+    // A caller that gives neither the count nor the threshold gets what it always got.
+    expect(
+      card(crv({ photoUrl: null, photoCount: 12 }))
+        .split("\n")
+        .at(-1),
+    ).toBe(NO_PHOTOS_LINE);
+    expect(
+      withThreshold(crv({ photoUrl: null }))
+        .split("\n")
+        .at(-1),
+    ).toBe(NO_PHOTOS_LINE);
+  });
+
   it("puts the page address on a line of its own only when asked", () => {
     const row = crv();
     expect(card(row, true).split("\n")).toContain(row.pageUrl);

@@ -74,6 +74,11 @@ export interface OutboxDeps {
    * the check.
    */
   quietHours: Pick<TimerSettings, "quietStartHour" | "quietEndHour">;
+  /**
+   * PHOTOS_MIN_FOR_REAL, the desk's own threshold, so a card says the dealer has no photos only
+   * of a car that has fewer than that (docs/listings.md, "The card").
+   */
+  photosMinForReal: number;
 }
 
 /**
@@ -896,7 +901,8 @@ export class Outbox {
       const seq = number ?? null;
       // A row stored before the desk held photos to the types the texting provider lists can
       // hold one it does not, such as .webp. The card is then written as one with no photo,
-      // so its words and its parts agree.
+      // so its words and its parts agree; with the stored count, a car whose dealer has a real
+      // set is not said to have none.
       const photo = sendablePhoto(row.photoUrl);
       cards.push({
         photo,
@@ -909,6 +915,7 @@ export class Outbox {
             number,
             // Both figures of the drop are the stored row's, read at this moment.
             dropFrom: item.drop ? row.shownPrice : undefined,
+            photosMinForReal: this.deps.photosMinForReal,
           },
         ),
       });

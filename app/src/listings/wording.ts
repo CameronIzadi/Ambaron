@@ -21,6 +21,8 @@ export interface CardFacts {
   distanceMiles: number | null;
   listedAt: Date | null;
   photoUrl: string | null;
+  /** How many photos the dealer has for the car (rule 10's count). Read with photosMinForReal. */
+  photoCount?: number | undefined;
   pageUrl: string | null;
 }
 
@@ -38,6 +40,13 @@ export interface CardOptions {
    * lower.
    */
   dropFrom?: number | null | undefined;
+  /**
+   * PHOTOS_MIN_FOR_REAL. Given with the row's `photoCount`, a car with no photo to send whose
+   * dealer has at least this many photos (in a type the texting provider cannot take, say) gets
+   * no NO_PHOTOS_LINE, which would be untrue of it. Left out, the line follows every car with no
+   * photo, as it always did.
+   */
+  photosMinForReal?: number | undefined;
 }
 
 /** The comparison is shown only over at least this many similar cars (rule 7). */
@@ -47,7 +56,11 @@ const IN_LINE_DOLLARS = 200;
 const DOT = " \u00b7 ";
 const FALLBACK_TIMEZONE = "America/New_York";
 
-/** The last line of a card whose car has no photo that is likely to be of it (rule 10). */
+/**
+ * The last line of a card whose car has no photo that is likely to be of it (rule 10), when the
+ * dealer has fewer than PHOTOS_MIN_FOR_REAL photos. A car with a real set and none that can be
+ * sent ends without it, and with no other line in its place.
+ */
 export const NO_PHOTOS_LINE = "No photos from the dealer yet";
 
 /** Whole dollars the way the buyer reads them: "$25,480". */
@@ -179,7 +192,11 @@ export function cardText(row: CardFacts, options: CardOptions): string {
   if (options.withAddress && row.pageUrl !== null) {
     lines.push(row.pageUrl);
   }
-  if (row.photoUrl === null) {
+  const hasRealSet =
+    row.photoCount !== undefined &&
+    options.photosMinForReal !== undefined &&
+    row.photoCount >= options.photosMinForReal;
+  if (row.photoUrl === null && !hasRealSet) {
     lines.push(NO_PHOTOS_LINE);
   }
   return lines.join("\n");

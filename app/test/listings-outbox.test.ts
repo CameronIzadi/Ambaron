@@ -238,7 +238,7 @@ describe("a text that carries cars", () => {
     expect(one && two && three).toBeTruthy();
   });
 
-  it("sends no picture for a stored .webp or .avif photo, and its card says it has none", async () => {
+  it("sends no picture for a stored .webp or .avif photo, and says it has none only under the threshold", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const { phone, scope, conversationId, rows } = await buyerWithCars(h, [
       { photo_urls: realPhotos(6, "crv") },
@@ -252,11 +252,13 @@ describe("a text that carries cars", () => {
         .update(listings)
         .set({ photoUrl: "https://content.example-cdn.test/1/2/0x0/crv-1.webp" })
         .where(eq(listings.id, one?.id ?? ""));
+      // A row whose dealer had a single photo, of a type that cannot be sent.
       await tx
         .update(listings)
-        .set({ photoUrl: "https://content.example-cdn.test/1/2/0x0/cx5-1.AVIF" })
+        .set({ photoUrl: "https://content.example-cdn.test/1/2/0x0/cx5-1.AVIF", photoCount: 1 })
         .where(eq(listings.id, three?.id ?? ""));
     });
+    expect(one?.photoCount).toBe(6);
     const { result } = await sendCars(h, scope, conversationId, {
       items: rows.map((row) => ({ listing: row.id })),
     });
@@ -265,9 +267,12 @@ describe("a text that carries cars", () => {
     expect(parts.map((part) => part.type)).toEqual(["text", "media", "text"]);
     expect(parts[1]).toEqual({ type: "media", url: two?.photoUrl });
     const cards = parts.flatMap((part) => (part.type === "text" ? [part.value] : []));
-    // The first car's card stands alone before the second's photo, and says it has none.
-    expect(cards[0]?.split("\n").at(-1)).toBe(NO_PHOTOS_LINE);
+    // The first car's dealer has six photos, none that can be sent: its card stands alone
+    // before the second's photo, and does not say the dealer has none.
+    expect(cards[0]).not.toContain(NO_PHOTOS_LINE);
+    expect(cards[0]?.split("\n")[0]).toMatch(/^2025 Mazda CX-5/);
     expect(cards[1]?.split("\n\n")[0]).not.toContain(NO_PHOTOS_LINE);
+    // The third's dealer has one photo: under the threshold, the line is there.
     expect(cards[1]?.split("\n\n")[1]?.split("\n").at(-1)).toBe(NO_PHOTOS_LINE);
     expect(JSON.stringify(parts)).not.toMatch(/webp|avif/i);
   });
