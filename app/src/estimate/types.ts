@@ -1,0 +1,200 @@
+// The seam to the out-the-door estimate: the list price of a car plus what the buyer would
+// pay on top of it, worked out without contacting a dealer. It is read by the line on every
+// card (the plan's features), by long distance, which adds the cost of shipping as a line of
+// its own, and by the Buying Pass, which holds a dealer's written quote against what the tax
+// should be.
+//
+// Only types, and the check every estimate must pass, live here. The real table of
+// Florida's figures and the real arithmetic are the plan's features' to write, in a file of
+// their own beside this one. The stand-in is fake.ts.
+//
+// Every amount is in whole dollars, as listings store a price. A rate is in basis points
+// (hundredths of a percent: 600 is 6%), so that no rate is a binary fraction.
+
+/** Where one figure of a table came from. */
+export interface FigureSource {
+  /** What was read, in plain words: a statute and its section, a department's page, a study. */
+  citation: string;
+  /** The day it was read, as YYYY-MM-DD. */
+  readOn: string;
+}
+
+/** A figure together with where it came from. */
+export interface Sourced<T> {
+  value: T;
+  source: FigureSource;
+}
+
+/** Two amounts in whole dollars, the low one first. Equal when the amount is known. */
+export interface DollarRange {
+  low: number;
+  high: number;
+}
+
+/** Two rates in basis points, the low one first. Equal when the rate is known. */
+export interface RateRange {
+  low: number;
+  high: number;
+}
+
+/**
+ * The figures for one state and one year. Each carries its source and the day it was read,
+ * so that a figure on a buyer's card can always be traced back.
+ */
+export interface FeeTable {
+  /** The dealer's state, as its two-letter postal code. Only Florida's table is built. */
+  state: string;
+  /** The year the figures are in force. */
+  year: number;
+  /** The state's sales tax rate, in basis points. */
+  salesTaxRate: Sourced<number>;
+  /**
+   * The county surtax, by the buyer's ZIP code. A ZIP can cross counties, so each ZIP answers
+   * with a low and a high rate (equal when it lies in one county). A ZIP that is not a key is
+   * not known, and the estimate is then unavailable.
+   */
+  surtaxByZip: Sourced<Readonly<Record<string, RateRange>>>;
+  /** The part of the price the surtax applies to, in whole dollars: the first $5,000 in Florida. */
+  surtaxCapDollars: Sourced<number>;
+  /**
+   * The state's title and registration fees, for the two cases: the buyer moves a plate they
+   * already have, or they have none, when a first-registration fee ($225 in Florida) is part of
+   * the range. State fees are not taxed.
+   */
+  stateFees: {
+    plateMoved: Sourced<DollarRange>;
+    noPlate: Sourced<DollarRange>;
+  };
+  /** What dealers in the state typically charge as their own fee, used when a dealer gives none. */
+  typicalDealerFee: Sourced<DollarRange>;
+}
+
+/** What is known of the dealer's own fee (a "doc fee" or the like). */
+export type DealerFee =
+  /** The dealer states it, in whole dollars. */
+  | { kind: "disclosed"; dollars: number }
+  /** The dealer says nothing of it: the typical range is used, and the estimate says so. */
+  | { kind: "not_disclosed" }
+  /** The dealer states that it charges none. */
+  | { kind: "none" };
+
+/**
+ * A line the caller adds beside the ones the estimate works out. Long distance adds the cost
+ * of shipping as one. Add a kind to this union when another is needed.
+ */
+export interface ExtraLine {
+  kind: "shipping";
+  low: number;
+  high: number;
+  /** Whether sales tax and the surtax apply to it. The caller decides, from the rules of the case. */
+  taxed: boolean;
+}
+
+export interface OutTheDoorInput {
+  /** The car's list price in whole dollars, as the listing stores it. Null when it has none. */
+  priceDollars: number | null;
+  /** The buyer's five-digit ZIP code: the tax follows the buyer's home. */
+  buyerZip: string;
+  /** The dealer's state, as its two-letter postal code: the dealer's fee follows the dealer's state. */
+  dealerState: string;
+  dealerFee: DealerFee;
+  /**
+   * Whether the buyer has a plate to move. Left out, it is not known, and the state fees span
+   * both cases.
+   */
+  plate?: "moved" | "none" | undefined;
+  extras?: readonly ExtraLine[] | undefined;
+}
+
+/** Why no estimate could be made. Fixed reasons, for fixed wording. */
+export type UnavailableReason =
+  /** The dealer is not in a state whose table is built. */
+  | "not_florida"
+  /** The listing has no price. */
+  | "no_price"
+  /** The buyer's ZIP code is not in the table. */
+  | "unknown_zip";
+
+export type EstimateLineKind =
+  | "price"
+  | "dealer_fee"
+  | "sales_tax"
+  | "county_surtax"
+  | "state_fees"
+  | ExtraLine["kind"];
+
+/** Where a line's amount came from. */
+export type LineSource =
+  /** A figure of the table, with its source. */
+  | { from: "table"; source: FigureSource }
+  /** The listing or the dealer: the price, a disclosed fee. */
+  | { from: "listing" }
+  /** A line the caller added. */
+  | { from: "input" };
+
+export interface EstimateLine {
+  kind: EstimateLineKind;
+  low: number;
+  high: number;
+  source: LineSource;
+}
+
+/** What the estimate took to be so. Fixed codes, for fixed wording. */
+export type Assumption =
+  /** The dealer gave no fee, so the typical range is in the estimate. */
+  | "dealer_fee_typical"
+  /** Whether the buyer has a plate is not known, so the state fees span both cases. */
+  | "plate_unknown"
+  /** The buyer's ZIP code crosses counties, so the surtax is a range. */
+  | "zip_crosses_counties";
+
+export type OutTheDoorEstimate =
+  | { available: false; reason: UnavailableReason }
+  | {
+      available: true;
+      /** The total at the low end, in whole dollars: the sum of every line's low. */
+      low: number;
+      /** The total at the high end: the sum of every line's high. */
+      high: number;
+      /** In the order they are worked out: the price first. */
+      lines: readonly EstimateLine[];
+      assumptions: readonly Assumption[];
+    };
+
+/** Works out one estimate. Code alone: no provider is asked and no model. */
+export interface Estimator {
+  estimate(input: OutTheDoorInput): OutTheDoorEstimate;
+}
+
+/**
+ * What must be true of every estimate an Estimator returns, real or stand-in: whole dollars
+ * that are not negative, low at most high on every line and in the totals, exactly one price
+ * line and it first, and totals that are the sums of the lines. Returns the first thing that
+ * does not hold, in fixed words, or undefined when all of it does.
+ */
+export function estimateFault(estimate: OutTheDoorEstimate): string | undefined {
+  if (!estimate.available) {
+    return undefined;
+  }
+  const whole = (amount: number) => Number.isSafeInteger(amount) && amount >= 0;
+  if (!whole(estimate.low) || !whole(estimate.high) || estimate.low > estimate.high) {
+    return "the totals are not two whole amounts, low first";
+  }
+  if (estimate.lines[0]?.kind !== "price") {
+    return "the first line is not the price";
+  }
+  if (estimate.lines.filter((line) => line.kind === "price").length !== 1) {
+    return "there is not exactly one price line";
+  }
+  for (const line of estimate.lines) {
+    if (!whole(line.low) || !whole(line.high) || line.low > line.high) {
+      return "a line is not two whole amounts, low first";
+    }
+  }
+  const lows = estimate.lines.reduce((sum, line) => sum + line.low, 0);
+  const highs = estimate.lines.reduce((sum, line) => sum + line.high, 0);
+  if (lows !== estimate.low || highs !== estimate.high) {
+    return "the totals are not the sums of the lines";
+  }
+  return undefined;
+}
