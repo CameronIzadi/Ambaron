@@ -29,6 +29,7 @@ import {
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
 import { dealerEmailFor } from "../dealers/outgoing.js";
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
+import { threadById } from "../dealers/threads.js";
 import {
   type ListingRow,
   loadListings,
@@ -118,6 +119,7 @@ export const UNASKED_HELD = {
 export const DEALER_EMAIL_HELD = {
   outreach: "the Buying Pass did not allow dealer outreach when it was to be sent",
   off: "the dealer channel is off, so the email was not sent",
+  closed: "the email's thread was closed, or is not the buyer's, when it was to be sent",
 } as const;
 
 /** The one line sent after the contact card has been shared. Fixed, written by code. */
@@ -338,8 +340,6 @@ export class Outbox {
    * for the next check or timer.
    */
   async dispatch(scope: Scope, actionId: string): Promise<DispatchResult> {
-    const now = this.deps.clock.now();
-    const tooOld = new Date(now.getTime() - STALE_APPROVED_MS);
     const claim = await scope.run(async (tx) => {
       // Here, in the one step that claims an action, so that no path can send around it: a
       // direct send, the sweep of approved actions and a retry all come through.
@@ -351,6 +351,10 @@ export class Outbox {
       if (heldEmail) {
         return { held: heldEmail };
       }
+      // Read now, after the holds above have taken the buyer's lock where they needed it: a
+      // dispatch that waited for the lock must not judge the six hours by when it began.
+      const now = this.deps.clock.now();
+      const tooOld = new Date(now.getTime() - STALE_APPROVED_MS);
       const [fresh] = await tx
         .update(actions)
         .set({ status: "sending", updatedAt: now })
@@ -677,7 +681,7 @@ export class Outbox {
     actionId: string,
   ): Promise<string | undefined> {
     const [row] = await tx
-      .select({ kind: actions.kind })
+      .select({ kind: actions.kind, payload: actions.payload })
       .from(actions)
       .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
       .limit(1);
@@ -685,11 +689,17 @@ export class Outbox {
       return undefined;
     }
     await lockCustomer(tx, customerId);
+    // The thread is read here too, in the claim's own transaction: the claim is the cutoff
+    // (docs/dealers.md, rule 3), and a thread closed before it holds the email.
+    const payload = DealerEmailPayload.safeParse(row.payload);
+    const thread = payload.success ? await threadById(tx, payload.data.threadId) : undefined;
     const reason = !this.deps.adapters.dealerEmail
       ? DEALER_EMAIL_HELD.off
-      : !(await (this.deps.dealerOutreach ?? noOutreach).mayContact(tx, customerId))
-        ? DEALER_EMAIL_HELD.outreach
-        : undefined;
+      : thread?.status !== "open"
+        ? DEALER_EMAIL_HELD.closed
+        : !(await (this.deps.dealerOutreach ?? noOutreach).mayContact(tx, customerId))
+          ? DEALER_EMAIL_HELD.outreach
+          : undefined;
     if (!reason) {
       return undefined;
     }

@@ -369,8 +369,26 @@ describe("an email to a dealer, sent by the outbox", () => {
         .set({ status: "closed", closedAt: new Date() })
         .where(eq(dealerThreads.id, s.thread.id)),
     );
+    // Held in the claim itself, under the buyer's lock, with the claim's own fixed words.
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toEqual({
+      status: "failed",
+      error: DEALER_EMAIL_HELD.closed,
+    });
+    expect(s.fake.attempts).toBe(0);
+  });
+
+  it("judges the six hours by the clock once the buyer's lock is held, not when the dispatch began", async () => {
+    const s = await setUp();
+    const action = await recorded(s);
+    s.h.clock.advanceMinutes(6 * 60 - 1);
+    // The seam is asked under the lock. Time passing there stands for a wait at the lock.
+    s.seam.mayContact = async () => {
+      s.h.clock.advanceMinutes(2);
+      return true;
+    };
     expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toMatchObject({
       status: "failed",
+      error: "it waited too long to be sent",
     });
     expect(s.fake.attempts).toBe(0);
   });
