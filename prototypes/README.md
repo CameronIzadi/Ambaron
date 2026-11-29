@@ -6,7 +6,7 @@ from then on it is in git history.
 
 | Page | Complete file in `build-17/` | Published (private) |
 |---|---|---|
-| Home | `ambaron-standalone.html` | https://claude.ai/artifact/7NDmE7mbJDE9Megr2TpbNi (still build 16: replacing it waits for Cameron's word) |
+| Home | `ambaron-standalone.html` | https://claude.ai/artifact/7NDmE7mbJDE9Megr2TpbNi (build 17 since 2026-11-28, at Cameron's word) |
 | Pricing | `pricing.html` | https://claude.ai/artifact/C3wnAJ1jTiyKie9Nv3KQsr |
 | Sign-in, six states | `signin.html` | https://claude.ai/artifact/ERWaKb3A5GfDJW51ebNBjZ |
 | Account, on Free and on Plus | `account.html` | https://claude.ai/artifact/MBnYEu6SrdYDiW9igzgzFV |
