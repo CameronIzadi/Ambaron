@@ -27,7 +27,9 @@
  *   for our region, with no port, credentials, query or fragment, and a path ending in .pem.
  * - "Confirm that the certificate's chain of trust is valid": not done here. The certificate
  *   SNS serves is the leaf alone, and Node holds no intermediate to check it against. It is
- *   trusted because it came over TLS from the SNS host of our region and is inside its dates.
+ *   trusted because it came over TLS from the SNS host of our region and is inside its dates;
+ *   a forgery would need control of the response of that exact SNS origin and the private key
+ *   of the certificate it serves. The stand-in's certificate is refused by its fingerprint.
  *   Recorded as a known limit (docs/dealers.md).
  * - Retries: "The total policy retry time for an HTTP/S endpoint cannot be greater than 3,600
  *   seconds", and SNS retries only after a 5xx or a 429 (the page on message delivery retries).
@@ -36,6 +38,7 @@
  */
 
 import { createVerify, X509Certificate } from "node:crypto";
+import { STAND_IN_CERT_PEM } from "./stand-in-authority.js";
 
 /** The largest body read at all. SNS's own limit on a message is 256 KB. */
 export const SNS_MAX_BODY_BYTES = 1024 * 1024;
@@ -81,7 +84,15 @@ export interface SnsVerifierOptions {
   /** What the certificate and a confirmation are fetched with. Tests pass their own. */
   fetch?: typeof fetch;
   now?: () => Date;
+  /**
+   * True only for the stand-in's own wiring (src/app.ts): then the stand-in's certificate
+   * (stand-in-authority.ts) may check a signature. Left out, as for SES, it is refused.
+   */
+  acceptStandIn?: boolean;
 }
+
+/** The stand-in's certificate's SHA-256 fingerprint, by which every other verifier refuses it. */
+const STAND_IN_FINGERPRINT = new X509Certificate(STAND_IN_CERT_PEM).fingerprint256;
 
 /** The fields of a message, by name, that the signature covers for each type, in byte order. */
 const SIGNED_FIELDS: Readonly<Record<SnsType, readonly string[]>> = {
@@ -145,6 +156,7 @@ export class SnsVerifier {
   private readonly fetch: typeof fetch;
   private readonly now: () => Date;
   private readonly certs = new Map<string, { key: X509Certificate; until: number }>();
+  private readonly fetching = new Map<string, Promise<X509Certificate | undefined>>();
 
   constructor(private readonly options: SnsVerifierOptions) {
     this.fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
@@ -315,34 +327,20 @@ export class SnsVerifier {
     const now = this.now().getTime();
     const kept = this.certs.get(address);
     if (kept && kept.until > now) {
-      return this.inDate(kept.key, now) ? kept.key : undefined;
+      return this.usable(kept.key, now) ? kept.key : undefined;
     }
-    let pem: string;
-    try {
-      const response = await this.fetch(address, {
-        method: "GET",
-        redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-      if (response.status !== 200) {
-        await response.body?.cancel();
-        return undefined;
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.byteLength > CERT_MAX_BYTES) {
-        return undefined;
-      }
-      pem = Buffer.from(bytes).toString("utf8");
-    } catch {
-      return undefined;
+    // Two deliveries that miss the cache at once share one request.
+    const pending = this.fetching.get(address);
+    if (pending) {
+      const cert = await pending;
+      return cert && this.usable(cert, now) ? cert : undefined;
     }
-    let cert: X509Certificate;
-    try {
-      cert = new X509Certificate(pem);
-    } catch {
-      return undefined;
-    }
-    if (!this.inDate(cert, now)) {
+    const fetched = this.fetchCertificate(address).finally(() => {
+      this.fetching.delete(address);
+    });
+    this.fetching.set(address, fetched);
+    const cert = await fetched;
+    if (!cert || !this.usable(cert, now)) {
       return undefined;
     }
     if (this.certs.size >= CERTS_KEPT_MAX) {
@@ -350,6 +348,51 @@ export class SnsVerifier {
     }
     this.certs.set(address, { key: cert, until: now + CERT_KEPT_MS });
     return cert;
+  }
+
+  /** One GET of a certificate, read no further than CERT_MAX_BYTES. Never throws. */
+  private async fetchCertificate(address: string): Promise<X509Certificate | undefined> {
+    try {
+      const response = await this.fetch(address, {
+        method: "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (response.status !== 200 || !response.body) {
+        await response.body?.cancel();
+        return undefined;
+      }
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        total += value.byteLength;
+        if (total > CERT_MAX_BYTES) {
+          await reader.cancel();
+          return undefined;
+        }
+        chunks.push(value);
+      }
+      return new X509Certificate(Buffer.concat(chunks).toString("utf8"));
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Whether a certificate may check a signature: inside its dates, and not the stand-in's own
+   * unless this verifier is the stand-in's. The stand-in's key is in this repository, so its
+   * certificate is refused by its fingerprint whatever address serves it.
+   */
+  private usable(cert: X509Certificate, now: number): boolean {
+    if (cert.fingerprint256 === STAND_IN_FINGERPRINT && this.options.acceptStandIn !== true) {
+      return false;
+    }
+    return this.inDate(cert, now);
   }
 
   private inDate(cert: X509Certificate, now: number): boolean {

@@ -1,3 +1,9 @@
+// A TEST KEY FOR THE STAND-IN, NOT A SECRET. The private key below guards nothing: it signs only
+// the stand-in dealer email provider's made-up SNS deliveries, in tests and local development.
+// It opens no account, service or data anywhere. With DEALER_EMAIL=ses the SNS check
+// (src/dealers/sns.ts) refuses this certificate by its SHA-256 fingerprint, whatever address
+// serves it, and production refuses the stand-in itself, so knowing this key forges nothing.
+//
 // The stand-in SNS authority: one self-signed certificate and its private key, made with
 // OpenSSL 3.2.3 on 2026-11-29 and valid from 2020 to 2120. The stand-in dealer email provider
 // (fake.ts) signs its deliveries with this key, so that a test and local development go through

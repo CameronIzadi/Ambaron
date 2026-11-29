@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { STAND_IN_SES, signSnsMessage } from "../src/dealers/fake.js";
 import { SNS_MAX_BODY_BYTES, SnsVerifier } from "../src/dealers/sns.js";
 import { STAND_IN_CERT_PEM } from "../src/dealers/stand-in-authority.js";
+import { TEST_SNS_CERT_PEM, TEST_SNS_KEY_PEM } from "./sns-test-authority.js";
 
 const NOW = new Date("2026-11-29T15:00:00.000Z");
 const TOPIC = STAND_IN_SES.topicArn;
@@ -33,8 +34,41 @@ function certFetch(served: string = STAND_IN_CERT_PEM) {
   return { fetch, asked };
 }
 
+/** The stand-in's own verifier, which alone takes the stand-in's certificate. */
 function verifier(fetch: typeof globalThis.fetch, now = NOW) {
-  return new SnsVerifier({ region: "us-east-1", topics: [TOPIC], fetch, now: () => now });
+  return new SnsVerifier({
+    region: "us-east-1",
+    topics: [TOPIC],
+    fetch,
+    now: () => now,
+    acceptStandIn: true,
+  });
+}
+
+/** A verifier as SES's wiring makes it: the stand-in's certificate is refused. */
+function sesVerifier(fetch: typeof globalThis.fetch) {
+  return new SnsVerifier({ region: "us-east-1", topics: [TOPIC], fetch, now: () => NOW });
+}
+
+const OTHER_CERT_URL = "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-other.pem";
+
+/** A fetch that serves the test authority's certificate, and the stand-in's, each at its address. */
+function twoCerts() {
+  const asked: { address: string; redirect: string | undefined }[] = [];
+  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const address = String(input);
+    asked.push({ address, redirect: init?.redirect });
+    // A tick before answering, so that two checks that start together both miss the cache.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (address === OTHER_CERT_URL) {
+      return new Response(TEST_SNS_CERT_PEM, { status: 200 });
+    }
+    if (address === STAND_IN_SES.certUrl) {
+      return new Response(STAND_IN_CERT_PEM, { status: 200 });
+    }
+    return new Response("", { status: 404 });
+  }) as typeof globalThis.fetch;
+  return { fetch, asked };
 }
 
 const notification = (over: Record<string, string> = {}) => ({
@@ -122,6 +156,76 @@ describe("a message signed as SNS signs one", () => {
       expect((await check.check(bytes(signSnsMessage(notification())))).ok).toBe(true);
     }
     expect(asked).toEqual([STAND_IN_SES.certUrl]);
+  });
+
+  it("keeps certificates apart by address, shares one request between checks that miss together, and never follows a redirect", async () => {
+    const { fetch, asked } = twoCerts();
+    const check = sesVerifier(fetch);
+    const other = () =>
+      bytes(signSnsMessage(notification(), { key: TEST_SNS_KEY_PEM, certUrl: OTHER_CERT_URL }));
+    const results = await Promise.all([
+      check.check(other()),
+      check.check(other()),
+      check.check(other()),
+    ]);
+    expect(results.map((result) => result.ok)).toEqual([true, true, true]);
+    expect(asked).toEqual([{ address: OTHER_CERT_URL, redirect: "error" }]);
+    // Signed by the test authority but naming the stand-in's address: that address's own
+    // certificate is fetched, and the signature is not its.
+    const crossed = bytes(
+      signSnsMessage(notification(), { key: TEST_SNS_KEY_PEM, certUrl: STAND_IN_SES.certUrl }),
+    );
+    expect(await check.check(crossed)).toMatchObject({ ok: false });
+    expect(asked.map((ask) => ask.address)).toEqual([OTHER_CERT_URL, STAND_IN_SES.certUrl]);
+    // An answer that redirects is not followed, and no certificate is had from it.
+    const redirecting = (async () =>
+      new Response("", {
+        status: 301,
+        headers: { location: OTHER_CERT_URL },
+      })) as unknown as typeof globalThis.fetch;
+    expect(await sesVerifier(redirecting).check(other())).toEqual({
+      ok: false,
+      reason: "the signing certificate could not be had",
+    });
+  });
+
+  it("refuses the stand-in's certificate outside the stand-in's own wiring, whatever serves it", async () => {
+    const { fetch } = certFetch();
+    expect(await sesVerifier(fetch).check(bytes(signSnsMessage(notification())))).toEqual({
+      ok: false,
+      reason: "the signing certificate could not be had",
+    });
+    // The same certificate served at another SNS address is refused too.
+    const elsewhere = (async () =>
+      new Response(STAND_IN_CERT_PEM, { status: 200 })) as unknown as typeof globalThis.fetch;
+    expect(
+      await sesVerifier(elsewhere).check(
+        bytes(signSnsMessage(notification(), { certUrl: OTHER_CERT_URL })),
+      ),
+    ).toMatchObject({ ok: false });
+  });
+
+  it("stops reading a certificate past its byte cap", async () => {
+    let pulled = 0;
+    const endless = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              pulled += 1;
+              controller.enqueue(new Uint8Array(4096).fill(0x41));
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+        { status: 200 },
+      )) as unknown as typeof globalThis.fetch;
+    expect(await verifier(endless).check(bytes(signSnsMessage(notification())))).toEqual({
+      ok: false,
+      reason: "the signing certificate could not be had",
+    });
+    // Sixteen kilobytes and one chunk more, and no further.
+    expect(pulled).toBeLessThanOrEqual(6);
   });
 });
 

@@ -20,6 +20,7 @@ import { openThread } from "../src/dealers/threads.js";
 import { Vault } from "../src/secrets/vault.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 import { rawMail } from "./mail-fixtures.js";
+import { TEST_SNS_CERT_PEM, TEST_SNS_KEY_PEM } from "./sns-test-authority.js";
 
 const DOMAIN = "deals.example.com";
 const ROUTE = "/webhooks/dealer-email";
@@ -359,10 +360,12 @@ describe("a bounce or a complaint delivered to the webhook", () => {
 
 describe("the route with Amazon SES configured", () => {
   it("checks SNS and reads S3 through the app's fetch alone, and stores the mail in its thread", async () => {
-    // The stand-in plays SNS and S3 here, behind the fetch the app is given: its certificate at
-    // the SNS host's address, and the stored mail at the bucket's.
+    // SNS and S3 behind the fetch the app is given: a test authority's certificate at an
+    // address on the SNS host (the stand-in's own certificate is refused in ses mode), and the
+    // mail the stand-in keeps at the bucket's address.
     const amazon = new FakeDealerEmail();
     const asked: string[] = [];
+    const otherCertUrl = "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-other.pem";
     const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const address = String(input);
       asked.push(`${init?.method ?? "GET"} ${address}`);
@@ -372,8 +375,23 @@ describe("the route with Amazon SES configured", () => {
           status: 200,
         });
       }
+      if (address === otherCertUrl) {
+        return new Response(TEST_SNS_CERT_PEM, { status: 200 });
+      }
       return amazon.fetch(input, init);
     }) as typeof globalThis.fetch;
+    /** The same delivery, signed by the test authority as SNS would sign it. */
+    const resigned = (body: string) => {
+      const {
+        Signature: _signature,
+        SignatureVersion: _version,
+        SigningCertURL: _cert,
+        ...fields
+      } = JSON.parse(body) as Record<string, string>;
+      return JSON.stringify(
+        signSnsMessage(fields, { key: TEST_SNS_KEY_PEM, certUrl: otherCertUrl }),
+      );
+    };
     const clock = new ManualClock();
     const config = loadConfig({
       AMBARON_ENV: "test",
@@ -412,10 +430,15 @@ describe("the route with Amazon SES configured", () => {
       [thread.ourAddress],
       { at: clock.now() },
     );
-    const response = await app.http.request(ROUTE, { method: "POST", body });
+    // Signed by the stand-in, as the stand-in signs: refused in ses mode, with nothing read.
+    const standIn = await app.http.request(ROUTE, { method: "POST", body });
+    expect(standIn.status).toBe(400);
+    expect(asked).toEqual([`GET ${STAND_IN_SES.certUrl}`]);
+    asked.length = 0;
+    const response = await app.http.request(ROUTE, { method: "POST", body: resigned(body) });
     expect(response.status).toBe(200);
     expect(asked).toEqual([
-      `GET ${STAND_IN_SES.certUrl}`,
+      `GET ${otherCertUrl}`,
       `GET https://${STAND_IN_SES.bucket}.s3.us-east-1.amazonaws.com/${sesId}`,
     ]);
     const stored = await scope.run((tx) =>

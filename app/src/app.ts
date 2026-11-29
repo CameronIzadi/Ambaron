@@ -218,6 +218,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           verifier: new SnsVerifier({
             region: STAND_IN_SES.region,
             topics: [STAND_IN_SES.topicArn],
+            // Only here is the stand-in's own certificate taken: SES's verifier refuses it.
+            acceptStandIn: true,
             fetch: fakeDealerEmail.fetch,
             now: () => clock.now(),
           }),
