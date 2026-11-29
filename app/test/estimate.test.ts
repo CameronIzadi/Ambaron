@@ -225,6 +225,45 @@ describe("what every estimate must hold", () => {
   });
 });
 
+describe("what an estimate must hold, besides its sums", () => {
+  const good = available(estimator.estimate(input()));
+  const price = (low: number, high: number) =>
+    good.lines.map((line) => (line.kind === "price" ? { ...line, low, high } : line));
+  const totals = (lines: typeof good.lines) => ({
+    low: lines.reduce((sum, line) => sum + line.low, 0),
+    high: lines.reduce((sum, line) => sum + line.high, 0),
+  });
+
+  it("finds a price of nothing, as the stand-in itself calls no price", () => {
+    const lines = price(0, 0);
+    expect(estimateFault({ ...good, ...totals(lines), lines })).toBe("the price is not above zero");
+  });
+
+  it("finds an estimate with no sales tax line or no state fees line", () => {
+    for (const kind of ["sales_tax", "state_fees"] as const) {
+      const lines = good.lines.filter((line) => line.kind !== kind);
+      expect(estimateFault({ ...good, ...totals(lines), lines }), kind).toBe(
+        "there is no sales tax line or no state fees line",
+      );
+    }
+    const bare = good.lines.filter((line) => line.kind === "price");
+    expect(estimateFault({ ...good, ...totals(bare), lines: bare })).toBe(
+      "there is no sales tax line or no state fees line",
+    );
+  });
+
+  it("finds an unavailable estimate whose reason is none of the three", () => {
+    for (const reason of ["", "no_dealer", "toString"]) {
+      expect(estimateFault({ available: false, reason } as never), reason).toBe(
+        "the reason it is unavailable is not a known one",
+      );
+    }
+    for (const reason of ["not_florida", "no_price", "unknown_zip"] as const) {
+      expect(estimateFault({ available: false, reason })).toBeUndefined();
+    }
+  });
+});
+
 describe("where the stand-in may be used", () => {
   it("is named by no file under src/ but its own: only tests and scripts use it", () => {
     const root = fileURLToPath(new URL("..", import.meta.url));

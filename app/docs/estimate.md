@@ -14,7 +14,7 @@ This note is the start of the contract for the out-the-door estimate: the list p
 - **`OutTheDoorInput`:** the car's price in whole dollars, the buyer's ZIP code (the tax follows the buyer's home), the dealer's state (the dealer's fee follows the dealer's state; only Florida is built), the dealer's own fee as disclosed with its amount, not disclosed, or none, whether the buyer has a plate to move when that is known, and extra lines the caller adds, each with a low and a high and whether it is taxed.
 - **`OutTheDoorEstimate`:** unavailable, with a fixed reason (`not_florida`, `no_price`, `unknown_zip`, said in that order), or a low and a high total in whole dollars, its lines (each a kind, a low, a high and where the amount came from) and what it assumed, as fixed codes.
 - **`Estimator`:** one method, `estimate`. Code alone: no provider and no model is asked.
-- **`estimateFault`:** what every estimate must hold, real or stand-in: whole dollars that are not negative, low at most high on every line and in the totals, one price line and it first, and totals that are the sums of the lines.
+- **`estimateFault`:** the shape every estimate must have, real or stand-in: an unavailable one names one of the three reasons; an available one has whole dollars that are not negative, low at most high on every line and in the totals, one price line, first and above zero, a sales tax line and a state fees line, and totals that are the sums of the lines. It checks the shape, not whether the arithmetic is right.
 
 Rates are in basis points (600 is 6%) and amounts in whole dollars, as listings store a price. A dealer's fee is taxed. State fees are not.
 

@@ -166,15 +166,25 @@ export interface Estimator {
   estimate(input: OutTheDoorInput): OutTheDoorEstimate;
 }
 
+const REASONS: readonly UnavailableReason[] = ["not_florida", "no_price", "unknown_zip"];
+
 /**
- * What must be true of every estimate an Estimator returns, real or stand-in: whole dollars
- * that are not negative, low at most high on every line and in the totals, exactly one price
- * line and it first, and totals that are the sums of the lines. Returns the first thing that
- * does not hold, in fixed words, or undefined when all of it does.
+ * The shape every estimate an Estimator returns must have, real or stand-in. An unavailable one
+ * names one of the three known reasons. An available one has totals of whole dollars that are
+ * not negative, low at most high; exactly one price line, first, whose amounts are above zero;
+ * every line in whole dollars that are not negative, low at most high; at least one sales_tax
+ * line and one state_fees line; and totals that are the sums of the lines' lows and highs.
+ *
+ * It checks the shape only, not the arithmetic: it cannot tell whether a tax, a surtax or a fee
+ * is the right amount for the price, the ZIP code and the table. That is for the real
+ * estimator's own tests. Returns the first thing that does not hold, in fixed words, or
+ * undefined when all of it does.
  */
 export function estimateFault(estimate: OutTheDoorEstimate): string | undefined {
   if (!estimate.available) {
-    return undefined;
+    return REASONS.includes(estimate.reason)
+      ? undefined
+      : "the reason it is unavailable is not a known one";
   }
   const whole = (amount: number) => Number.isSafeInteger(amount) && amount >= 0;
   if (!whole(estimate.low) || !whole(estimate.high) || estimate.low > estimate.high) {
@@ -190,6 +200,13 @@ export function estimateFault(estimate: OutTheDoorEstimate): string | undefined 
     if (!whole(line.low) || !whole(line.high) || line.low > line.high) {
       return "a line is not two whole amounts, low first";
     }
+  }
+  if (estimate.lines[0].low <= 0) {
+    return "the price is not above zero";
+  }
+  const kinds = new Set(estimate.lines.map((line) => line.kind));
+  if (!kinds.has("sales_tax") || !kinds.has("state_fees")) {
+    return "there is no sales tax line or no state fees line";
   }
   const lows = estimate.lines.reduce((sum, line) => sum + line.low, 0);
   const highs = estimate.lines.reduce((sum, line) => sum + line.high, 0);
