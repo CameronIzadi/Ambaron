@@ -43,6 +43,7 @@ import {
   timers,
 } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
+import { storedCarCardLines } from "../src/estimate/listing.js";
 import { cardText, dollars, dropLine } from "../src/listings/wording.js";
 import { alertTextKey, timerTextKey } from "../src/timers/unasked.js";
 import { freshDatabase, type Harness, harness, toolOutputs } from "./helpers.js";
@@ -193,10 +194,14 @@ describe("an alert run", () => {
     expect(request?.tools.map((tool) => tool.name).sort()).toEqual(["send_alert", "send_nothing"]);
     const [row] = await carsOf(h, id);
     expect(row).toMatchObject({ vin: car.vin, status: "shown" });
-    // The card is the stored row's, every figure on it; then the model's words.
+    // The card is the stored row's, every figure on it, with the out-the-door line worked out
+    // from the row for the search's ZIP code; then the model's words.
     const body = h.messaging.bodies(phone).at(-1);
+    const estimateLines = storedCarCardLines(row as never, "33101", h.clock.now());
+    expect(estimateLines).toHaveLength(1);
+    expect(estimateLines[0]).toMatch(/^Out the door: about \$[\d,]+ to \$[\d,]+$/);
     expect(body).toBe(
-      `${cardText(row as never, { now: h.clock.now(), timezone: "America/New_York", withAddress: false })}\n\nThis one matches what you asked for.`,
+      `${cardText(row as never, { now: h.clock.now(), timezone: "America/New_York", withAddress: false, estimateLines })}\n\nThis one matches what you asked for.`,
     );
     expect(body).toContain(dollars(row?.price ?? 0));
     // The photo, when the car has one, went before its card.
