@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { type ListingQuery, ListingSearchError } from "../src/listings/types.js";
 import { VisorListings } from "../src/listings/visor.js";
 import { checkFields, queryOf } from "../src/searches/fields.js";
-import { listingQuery, visorRow } from "./listing-fixtures.js";
+import { listingQuery, stubDesk, visorRow } from "./listing-fixtures.js";
 
 type Fetch = typeof globalThis.fetch;
 
@@ -82,6 +82,14 @@ describe("the Visor adapter's notice", () => {
     expect(top).toContain("RUN AGAINST THE LIVE SERVICE BY THIS FILE ON 28 NOVEMBER 2026, IN PART");
     expect(top).toContain("NOT RUN against Visor by this file");
   });
+
+  it("says that the dealer's fee and its disclosure were added from the documentation and have not met the live service", () => {
+    const text = readFileSync(new URL("../src/listings/visor.ts", import.meta.url), "utf8");
+    const top = text.slice(0, text.indexOf("import "));
+    expect(top).toContain("TWO FIELDS NOT MET BY THE LIVE SERVICE");
+    expect(top).toContain("`estimated_dealer_fees` and `fee_disclosure`");
+    expect(top).toContain("29 November 2026 from Visor's documentation alone");
+  });
 });
 
 describe("the query the Visor adapter builds", () => {
@@ -113,6 +121,8 @@ describe("the query the Visor adapter builds", () => {
       "miles",
       "price",
       "price_with_fees",
+      "estimated_dealer_fees",
+      "fee_disclosure",
       "days_on_market",
       "listed_at",
       "inventory_type",
@@ -229,6 +239,31 @@ describe("what the Visor adapter reads back", () => {
     expect(answer.data.warnings).toEqual([]);
     expect(answer.usageClass).toBe("listing_search");
     expect(answer.costMicros).toBe(2000);
+  });
+
+  it("returns the dealer's fee and its disclosure as they came, for the desk to clean", async () => {
+    // The documented forms, and two the documentation does not give: the adapter passes every
+    // one on unchanged, and the desk keeps only the documented ones.
+    const rows = [
+      visorRow({ estimated_dealer_fees: 999, fee_disclosure: "added" }),
+      visorRow({ estimated_dealer_fees: null, fee_disclosure: "itemized" }),
+      visorRow({ estimated_dealer_fees: "1299", fee_disclosure: "Itemized" }),
+    ];
+    const { fetch, seen } = answering(200, { ...LISTINGS_ANSWER, data: rows }, LISTINGS_HEADERS);
+    const visor = adapter(fetch);
+    const answer = await visor.search(listingQuery());
+    expect(answer.data.listings).toEqual(rows);
+    const fields = seen[0]?.url.searchParams.get("fields")?.split(",") ?? [];
+    expect(fields).toEqual(expect.arrayContaining(["estimated_dealer_fees", "fee_disclosure"]));
+    const { desk } = stubDesk({ provider: visor });
+    const found = await desk.search(listingQuery());
+    expect(
+      found.listings.map((car) => [car.vin, car.estimatedDealerFees, car.feeDisclosure]),
+    ).toEqual([
+      [rows[0]?.vin, 999, "added"],
+      [rows[1]?.vin, null, "itemized"],
+      [rows[2]?.vin, null, null],
+    ]);
   });
 
   it("returns meta.warnings that are text", async () => {

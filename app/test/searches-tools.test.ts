@@ -1265,6 +1265,40 @@ describe("show_matches and car_details", () => {
     });
     expect(h.messaging.bodies(phone)).toHaveLength(texts);
   });
+
+  it("hands the model the dealer's fee and how the listing shows it, as stored", async () => {
+    const h = withSearch({
+      "tell me about it": onceWith("car_details", () => ({ listing_id: SEARCH_ID.value })),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const [search] = await searchesOf(h, scope);
+    const [car] = (await carsOf(h, search?.id ?? "")).filter((row) => row.shownSeq === 1);
+    SEARCH_ID.value = car?.id ?? "";
+    // As the check, the owner role, would refresh them from the provider.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(listings)
+        .set({ estimatedDealerFees: 1_299, feeDisclosure: "added" })
+        .where(eq(listings.id, SEARCH_ID.value)),
+    );
+    await says(h, phone, "tell me about it");
+    expect(lastOutput(h)).toMatchObject({
+      ok: true,
+      car: { listing_id: car?.id, estimated_dealer_fees: 1_299, fee_disclosure: "added" },
+    });
+    // And a car with neither gives both as null, never left out.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(listings)
+        .set({ estimatedDealerFees: null, feeDisclosure: null })
+        .where(eq(listings.id, SEARCH_ID.value)),
+    );
+    await says(h, phone, "tell me about it");
+    const output = lastOutput(h) as { car?: Record<string, unknown> };
+    expect(output.car).toHaveProperty("estimated_dealer_fees", null);
+    expect(output.car).toHaveProperty("fee_disclosure", null);
+  });
 });
 
 describe("what the model is shown of searches and cars", () => {

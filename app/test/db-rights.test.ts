@@ -928,6 +928,8 @@ describe("the run role's rights on what listings, searches and plans need", () =
       miles: 31_000,
       price: 27_100,
       priceWithFees: 28_000,
+      estimatedDealerFees: null,
+      feeDisclosure: "itemized",
       daysOnMarket: 12,
       listedAt: new Date(),
       inventoryType: "used",

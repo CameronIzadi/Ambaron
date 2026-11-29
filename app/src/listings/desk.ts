@@ -10,6 +10,7 @@ import type { Clock } from "../core/clock.js";
 import type { ListingCallKind, ListingCallLedger } from "./calls.js";
 import {
   type CleanListing,
+  isFeeDisclosure,
   type ListingProvider,
   type ListingQuery,
   ListingSearchError,
@@ -299,6 +300,10 @@ export function cleanListing(
     miles: whole(raw.miles, WHOLE_MAX),
     price: whole(raw.price, WHOLE_MAX),
     priceWithFees: whole(raw.price_with_fees, WHOLE_MAX),
+    estimatedDealerFees: whole(raw.estimated_dealer_fees, WHOLE_MAX),
+    // Held to the five documented words and never cleaned into one: a word near them, in
+    // another case or with a space, is not what Visor documents, so it is not stored.
+    feeDisclosure: isFeeDisclosure(raw.fee_disclosure) ? raw.fee_disclosure : null,
     daysOnMarket: whole(raw.days_on_market, DAYS_MAX),
     listedAt: readListedAt(raw.listed_at),
     inventoryType: name(raw.inventory_type),
