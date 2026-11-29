@@ -551,6 +551,42 @@ describe("what the run role may do in effect, not only what is granted to it by 
     expect(rows.filter((row) => row.effective !== row.direct)).toEqual([]);
   });
 
+  it("has on every column exactly what was granted to it on the column or its table", async () => {
+    // A grant on one column, to PUBLIC or to a role, does not show in the table's own rights,
+    // so each column is asked about too.
+    const rows = await rowsOf<{ column: string; right: string }>(
+      sql.raw(`
+      select c.relname || '.' || t.attname as column, r.right_name as right
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        join pg_attribute t on t.attrelid = c.oid and t.attnum > 0 and not t.attisdropped
+        cross join unnest(array['SELECT','INSERT','UPDATE','REFERENCES']) as r(right_name)
+       where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
+         and has_column_privilege('ambaron_app', c.oid, t.attnum, r.right_name)
+             is distinct from (
+               exists (select from aclexplode(c.relacl) a
+                        where a.grantee = 'ambaron_app'::regrole and a.privilege_type = r.right_name)
+               or exists (select from aclexplode(t.attacl) a
+                           where a.grantee = 'ambaron_app'::regrole and a.privilege_type = r.right_name))
+       order by 1, 2`),
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("owns nothing in the database, and not the database", async () => {
+    // An owner may do anything to what it owns, whatever was granted.
+    const owned = await rowsOf<{ what: string }>(sql`
+      select 'relation ' || c.relname as what from pg_class c
+       where c.relowner = 'ambaron_app'::regrole
+      union all
+      select 'function ' || p.proname from pg_proc p where p.proowner = 'ambaron_app'::regrole
+      union all
+      select 'schema ' || n.nspname from pg_namespace n where n.nspowner = 'ambaron_app'::regrole
+      union all
+      select 'database ' || d.datname from pg_database d
+       where d.datdba = 'ambaron_app'::regrole and d.datname = current_database()`);
+    expect(owned).toEqual([]);
+  });
+
   it("is a member of no role and has none of the rights that would skip row security", async () => {
     const [role] = await rowsOf<Record<string, boolean | number>>(sql`
       select rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication, rolcanlogin,
