@@ -311,6 +311,18 @@ describe("a subscription's confirmation", () => {
     expect(fake.confirmed).toEqual([good]);
   });
 
+  it("is answered 503, so that SNS sends it again, when SNS's own answer to the GET is a 5xx", async () => {
+    const { h, fake } = channel();
+    fake.confirmStatus = 503;
+    const good = `https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=token123`;
+    const response = await post(h, confirmation(h, good));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "the subscription could not be confirmed yet" });
+    // The next time SNS sends it, it is confirmed.
+    fake.confirmStatus = 200;
+    expect(await (await post(h, confirmation(h, good))).json()).toEqual({ status: "confirmed" });
+  });
+
   it("is not confirmed when its signature does not pass", async () => {
     const { h, fake } = channel();
     const good = `https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=t`;

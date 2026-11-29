@@ -324,8 +324,16 @@ export function createHttpApp(deps: HttpDeps): Hono {
         if (message.type === "SubscriptionConfirmation") {
           // Confirmed only now that its signature and topic have passed, and only on SNS's host.
           const confirmed = await dealer.verifier.confirm(message);
-          console.info(`dealer-email: subscription ${confirmed ? "confirmed" : "not confirmed"}`);
-          return c.json({ status: confirmed ? "confirmed" : "not_confirmed" });
+          if (confirmed === "retry") {
+            // SNS did not answer the GET in time or failed: an error answer makes it send the
+            // confirmation again.
+            console.warn("dealer-email: subscription not confirmed yet: SNS did not answer");
+            return c.json({ error: "the subscription could not be confirmed yet" }, 503);
+          }
+          console.info(
+            `dealer-email: subscription ${confirmed === "confirmed" ? "confirmed" : "not confirmed"}`,
+          );
+          return c.json({ status: confirmed === "confirmed" ? "confirmed" : "not_confirmed" });
         }
         if (message.type !== "Notification") {
           // An UnsubscribeConfirmation: nothing to do but say so.

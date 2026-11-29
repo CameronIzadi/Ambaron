@@ -92,6 +92,8 @@ export class FakeDealerEmail implements DealerEmailAdapter {
   attempts = 0;
   /** Subscription addresses the stand-in's SNS was asked to confirm, oldest first. */
   readonly confirmed: string[] = [];
+  /** What the stand-in's SNS answers a confirmation with. A test sets 503 to see a retry. */
+  confirmStatus = 200;
   private readonly attachments = new Map<string, FetchedAttachment>();
   private readonly received = new Map<string, Uint8Array>();
 
@@ -117,7 +119,7 @@ export class FakeDealerEmail implements DealerEmailAdapter {
     }
     if (address.startsWith(`https://sns.${STAND_IN_SES.region}.amazonaws.com/?`)) {
       this.confirmed.push(address);
-      return new Response("<ConfirmSubscriptionResponse/>", { status: 200 });
+      return new Response("<ConfirmSubscriptionResponse/>", { status: this.confirmStatus });
     }
     return new Response("", { status: 404 });
   }) as typeof globalThis.fetch;

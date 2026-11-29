@@ -417,7 +417,7 @@ describe("confirming a subscription", () => {
   it("asks once, only for an address on our region's SNS host", async () => {
     const { fetch, asked } = certFetch();
     const url = `https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=${TOPIC}&Token=abc`;
-    expect(await verifier(fetch).confirm(confirmation(url))).toBe(true);
+    expect(await verifier(fetch).confirm(confirmation(url))).toBe("confirmed");
     expect(asked).toEqual([url]);
     for (const other of [
       "https://evil.example/?Action=ConfirmSubscription",
@@ -425,8 +425,41 @@ describe("confirming a subscription", () => {
       "https://sns.us-east-1.amazonaws.com:444/?Action=ConfirmSubscription",
       "https://sns.eu-west-1.amazonaws.com/?Action=ConfirmSubscription",
     ]) {
-      expect(await verifier(fetch).confirm(confirmation(other)), other).toBe(false);
+      expect(await verifier(fetch).confirm(confirmation(other)), other).toBe("refused");
     }
     expect(asked).toEqual([url]);
+  });
+
+  it("says to retry when SNS does not answer, fails on the way or answers 5xx or 429, and not for another 4xx", async () => {
+    const url = "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=abc";
+    const answering = (status: number) =>
+      (async () => new Response("", { status })) as unknown as typeof globalThis.fetch;
+    for (const status of [500, 503, 429]) {
+      expect(await verifier(answering(status)).confirm(confirmation(url)), String(status)).toBe(
+        "retry",
+      );
+    }
+    expect(await verifier(answering(404)).confirm(confirmation(url))).toBe("refused");
+    const failing = (async () => {
+      throw new TypeError("fetch failed");
+    }) as unknown as typeof globalThis.fetch;
+    expect(await verifier(failing).confirm(confirmation(url))).toBe("retry");
+    let aborted = false;
+    const silent = ((_input: unknown, init?: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          aborted = true;
+          reject(init.signal?.reason);
+        });
+      })) as typeof globalThis.fetch;
+    const quick = new SnsVerifier({
+      region: "us-east-1",
+      topics: [TOPIC],
+      fetch: silent,
+      now: () => NOW,
+      timeoutMs: 20,
+    });
+    expect(await quick.confirm(confirmation(url))).toBe("retry");
+    expect(aborted).toBe(true);
   });
 });

@@ -89,6 +89,8 @@ export interface SnsVerifierOptions {
    * (stand-in-authority.ts) may check a signature. Left out, as for SES, it is refused.
    */
   acceptStandIn?: boolean;
+  /** How long one request to SNS may take. Ten seconds unless a test sets it shorter. */
+  timeoutMs?: number;
 }
 
 /** The stand-in's certificate's SHA-256 fingerprint, by which every other verifier refuses it. */
@@ -294,31 +296,38 @@ export class SnsVerifier {
 
   /**
    * Confirms a subscription whose message has passed the check: one GET of its SubscribeURL, only
-   * when that is https on the same SNS host. Says whether SNS answered 200. Never throws.
+   * when that is https on the same SNS host. Never throws. "confirmed" when SNS answered 200;
+   * "refused" when the address failed the check (no request is made) or SNS refused it with a
+   * 4xx other than 429, which a second try would not change; "retry" when the GET timed out,
+   * failed on the way, or got a 5xx or a 429, so that the route answers with an error and SNS
+   * sends the confirmation again.
    */
-  async confirm(message: SnsMessage): Promise<boolean> {
+  async confirm(message: SnsMessage): Promise<"confirmed" | "refused" | "retry"> {
     if (message.type !== "SubscriptionConfirmation") {
-      return false;
+      return "refused";
     }
     let url: URL;
     try {
       url = new URL(message.subscribeUrl);
     } catch {
-      return false;
+      return "refused";
     }
     if (!onSnsHost(url, this.options.region) || url.hash !== "") {
-      return false;
+      return "refused";
     }
     try {
       const response = await this.fetch(url.href, {
         method: "GET",
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(this.options.timeoutMs ?? TIMEOUT_MS),
       });
       await response.body?.cancel();
-      return response.status === 200;
+      if (response.status === 200) {
+        return "confirmed";
+      }
+      return response.status >= 500 || response.status === 429 ? "retry" : "refused";
     } catch {
-      return false;
+      return "retry";
     }
   }
 
@@ -356,7 +365,7 @@ export class SnsVerifier {
       const response = await this.fetch(address, {
         method: "GET",
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(this.options.timeoutMs ?? TIMEOUT_MS),
       });
       if (response.status !== 200 || !response.body) {
         await response.body?.cancel();
