@@ -1,6 +1,9 @@
 // Things that must not be stored or shown to the model even when someone types them into
 // a conversation. This is the one place where an incoming text is changed before it is kept.
 
+import { PaymentsError } from "../billing/payments.js";
+import { ListingSearchError } from "../listings/types.js";
+
 // A link that approves. Whoever holds one can use it, so one that the buyer pastes or forwards
 // into the chat is not kept.
 const APPROVAL_LINK = /\/a\/[A-Za-z0-9_-]{20,}/g;
@@ -367,11 +370,42 @@ export function scrubValues(text: string, values: string[]): string {
   return result;
 }
 
+/** The longest error text stored. */
+const ERROR_TEXT_MAX = 500;
+/** The largest number kept as an adapter's status or code: an HTTP status has three digits. */
+const DETAIL_MAX = 999;
+
 /**
  * Makes an error message safe to store. A provider's error can echo what it was sent, so
  * approval links, card numbers and the secrets used in that send are removed first.
+ *
+ * An adapter's error (`PaymentsError`, `ListingSearchError`) also keeps its HTTP status and
+ * numeric code, so a refusal can be told apart on the run's record without a second look at
+ * the provider. Both are numbers the adapter set itself, never the provider's words, and only
+ * a small whole number is written, so nothing else can ride along with them.
  */
 export function safeErrorText(error: unknown, secrets: string[] = []): string {
   const message = error instanceof Error ? error.message : String(error);
-  return scrubValues(redactInbound(message), secrets).slice(0, 500);
+  const details = adapterDetails(error);
+  // The message is cut to leave room for the numbers, so a long one never pushes them off.
+  return (
+    scrubValues(redactInbound(message), secrets).slice(0, ERROR_TEXT_MAX - details.length) + details
+  );
+}
+
+/** " (HTTP 404, code 2)", or as much of it as the error carries, or "". */
+function adapterDetails(error: unknown): string {
+  if (!(error instanceof PaymentsError || error instanceof ListingSearchError)) {
+    return "";
+  }
+  const { status, code } = error.details;
+  const parts = [
+    ...(smallWhole(status) ? [`HTTP ${status}`] : []),
+    ...(smallWhole(code) ? [`code ${code}`] : []),
+  ];
+  return parts.length > 0 ? ` (${parts.join(", ")})` : "";
+}
+
+function smallWhole(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 0 && (value as number) <= DETAIL_MAX;
 }

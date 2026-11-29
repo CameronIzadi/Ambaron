@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { toolsFor } from "../src/agent/tools.js";
+import { PaymentsError } from "../src/billing/payments.js";
 import { loadConfig } from "../src/config.js";
 import { actionDigest, idempotencyKey, newToken, stableJson } from "../src/core/ids.js";
+import { ListingSearchError } from "../src/listings/types.js";
 import { redactInbound, safeErrorText, scrubValues } from "../src/secrets/redact.js";
 import { insertSecrets, secretPlaceholder, Vault } from "../src/secrets/vault.js";
 
@@ -1167,6 +1169,55 @@ describe("removing what must not be stored", () => {
     expect(text).not.toContain("abcdefghijklmnopqrstuvwxyz");
     expect(text).not.toContain("Zq9-Wx81");
     expect(safeErrorText(new Error("x".repeat(2000))).length).toBe(500);
+  });
+
+  it("keeps a payments error's status and code after its own words", () => {
+    expect(
+      safeErrorText(new PaymentsError("Stripe refused the request", { status: 404, code: 2 })),
+    ).toBe("Stripe refused the request (HTTP 404, code 2)");
+    expect(safeErrorText(new PaymentsError("Stripe's answer was not JSON", { status: 502 }))).toBe(
+      "Stripe's answer was not JSON (HTTP 502)",
+    );
+    expect(
+      safeErrorText(new PaymentsError("Stripe could not be reached or did not answer in time")),
+    ).toBe("Stripe could not be reached or did not answer in time");
+  });
+
+  it("keeps a listings error's status and code after its own words", () => {
+    expect(
+      safeErrorText(new ListingSearchError("the listings search failed", { status: 500, code: 7 })),
+    ).toBe("the listings search failed (HTTP 500, code 7)");
+    expect(
+      safeErrorText(
+        new ListingSearchError("the listings provider refused the key", { status: 401 }),
+      ),
+    ).toBe("the listings provider refused the key (HTTP 401)");
+    expect(
+      safeErrorText(new ListingSearchError("the listings provider could not be reached")),
+    ).toBe("the listings provider could not be reached");
+  });
+
+  it("writes a status or code only when it is a small whole number, and never cuts it off", () => {
+    const odd = new PaymentsError("Stripe refused the request", {
+      status: 1.5,
+      code: 1e12,
+    });
+    expect(safeErrorText(odd)).toBe("Stripe refused the request");
+    expect(
+      safeErrorText(new PaymentsError("Stripe refused the request", { status: -1, code: 3 })),
+    ).toBe("Stripe refused the request (code 3)");
+    const long = safeErrorText(new ListingSearchError("y".repeat(2000), { status: 429 }));
+    expect(long.length).toBe(500);
+    expect(long.endsWith("y (HTTP 429)")).toBe(true);
+  });
+
+  it("adds nothing to any other kind of error, and still takes a secret out of it", () => {
+    const error = new Error("refused (HTTP 404, code 2) for sk_test_Mq7Rv2Lp9Zx4Wc8N");
+    Object.assign(error, { details: { status: 404, code: 2 }, status: 404, code: 2 });
+    expect(safeErrorText(error, ["sk_test_Mq7Rv2Lp9Zx4Wc8N"])).toBe(
+      "refused (HTTP 404, code 2) for [removed]",
+    );
+    expect(safeErrorText(new Error("plain"))).toBe("plain");
   });
 });
 
