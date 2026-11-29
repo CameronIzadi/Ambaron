@@ -91,13 +91,37 @@ CREATE POLICY customer_scope ON dealer_threads FOR ALL TO ambaron_app
 --> statement-breakpoint
 -- Emails are kept as stored, as messages are (AGENTS.md, rule 4): the run role may add one and
 -- never change or delete one. What became of an outgoing email's delivery is a provider's
--- later report, written by the owner role alone, so a run stores an email with none.
+-- later report, written by the owner role alone, so a run stores an email with none. And a
+-- stored email rests on its own link: an inbound one on a dealer.message event of the same
+-- buyer that was sent to this thread's address, an outgoing one on an email.send action of the
+-- same buyer that names this thread. The paired foreign keys hold the buyer; this holds the
+-- kind and the thread, so no email can take another event's or action's place. It reads as the
+-- run role, under row security, which sees only that buyer's rows.
 CREATE FUNCTION dealer_emails_run_stores() RETURNS trigger
   LANGUAGE plpgsql
   AS $$
+DECLARE
+  thread_address text;
 BEGIN
-  IF current_user = 'ambaron_app' AND NEW.delivery IS NOT NULL THEN
+  IF current_user <> 'ambaron_app' THEN
+    RETURN NEW;
+  END IF;
+  IF NEW.delivery IS NOT NULL THEN
     RAISE EXCEPTION 'a run stores an email with no report of its delivery';
+  END IF;
+  SELECT our_address INTO thread_address FROM dealer_threads
+    WHERE id = NEW.thread_id AND customer_id = NEW.customer_id;
+  IF NEW.direction = 'in' AND NOT EXISTS (
+       SELECT FROM events
+        WHERE id = NEW.event_id AND customer_id = NEW.customer_id AND type = 'dealer.message'
+          AND lower(payload ->> 'to') = thread_address) THEN
+    RAISE EXCEPTION 'an inbound email rests on a dealer email event sent to its thread';
+  END IF;
+  IF NEW.direction = 'out' AND NOT EXISTS (
+       SELECT FROM actions
+        WHERE id = NEW.action_id AND customer_id = NEW.customer_id AND kind = 'email.send'
+          AND payload ->> 'threadId' = NEW.thread_id::text) THEN
+    RAISE EXCEPTION 'an outgoing email rests on an email action for its thread';
   END IF;
   RETURN NEW;
 END
@@ -107,6 +131,32 @@ CREATE TRIGGER dealer_emails_run_stores BEFORE INSERT ON dealer_emails
   FOR EACH ROW EXECUTE FUNCTION dealer_emails_run_stores();
 --> statement-breakpoint
 GRANT SELECT, INSERT ON dealer_emails TO ambaron_app;
+--> statement-breakpoint
+-- The database alone gives an email its place in the order. A column grant that left seq out
+-- would refuse every insert Drizzle writes, since it names seq with DEFAULT, and DEFAULT needs
+-- the grant too. So seq is unique, and a run's email must carry the number the sequence has
+-- just given it in this session: one written with OVERRIDING SYSTEM VALUE carries another, or
+-- the same one again, and is refused. currval needs SELECT on the sequence, and nothing more.
+CREATE UNIQUE INDEX dealer_emails_seq_unique ON dealer_emails (seq);
+--> statement-breakpoint
+GRANT SELECT ON SEQUENCE dealer_emails_seq_seq TO ambaron_app;
+--> statement-breakpoint
+CREATE FUNCTION dealer_emails_seq_given() RETURNS trigger
+  LANGUAGE plpgsql
+  AS $$
+BEGIN
+  IF current_user = 'ambaron_app' AND NEW.seq IS DISTINCT FROM currval('dealer_emails_seq_seq') THEN
+    RAISE EXCEPTION 'an email''s place in the order is the database''s to give';
+  END IF;
+  RETURN NEW;
+EXCEPTION WHEN object_not_in_prerequisite_state THEN
+  -- currval before any nextval in this session: the number was not the sequence's.
+  RAISE EXCEPTION 'an email''s place in the order is the database''s to give';
+END
+$$;
+--> statement-breakpoint
+CREATE TRIGGER dealer_emails_seq_given BEFORE INSERT ON dealer_emails
+  FOR EACH ROW EXECUTE FUNCTION dealer_emails_seq_given();
 --> statement-breakpoint
 ALTER TABLE dealer_emails ENABLE ROW LEVEL SECURITY;
 --> statement-breakpoint

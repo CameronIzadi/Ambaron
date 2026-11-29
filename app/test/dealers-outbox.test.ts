@@ -125,7 +125,7 @@ async function storeInbound(s: Setup, messageId: string): Promise<string> {
         source: "test",
         dedupeKey: `test:${randomUUID()}`,
         trust: "dealer",
-        payload: {},
+        payload: { to: s.thread.ourAddress },
         status: "done",
       })
       .returning({ id: events.id }),

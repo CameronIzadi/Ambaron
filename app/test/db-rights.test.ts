@@ -1,7 +1,7 @@
 // What a migrated database itself holds to: the run role and its rights, the kinds of
 // action every part of the runtime records, and which column only the owner role may set.
 
-import { eq, type SQL, sql } from "drizzle-orm";
+import { desc, eq, type SQL, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, type Database } from "../src/db/client.js";
 import { dealerEmails, dealerThreads } from "../src/db/schema/pass.js";
@@ -938,19 +938,42 @@ describe("the dealer channel's tables", () => {
 
   /** An inbound email of the thread's, as the run of its event stores it. */
   async function addInbound(scope: Scope, threadId: string): Promise<string> {
+    const eventId = await addDealerEvent(scope, await addressOf(scope, threadId));
+    return insertInbound(scope, threadId, eventId);
+  }
+
+  async function addressOf(scope: Scope, threadId: string): Promise<string> {
+    const [thread] = await scope.run((tx) =>
+      tx.select().from(dealerThreads).where(eq(dealerThreads.id, threadId)),
+    );
+    return thread?.ourAddress ?? "";
+  }
+
+  /** A stored event of the buyer's, of a dealer's email to this address unless told otherwise. */
+  async function addDealerEvent(
+    scope: Scope,
+    to: string,
+    type = "dealer.message",
+  ): Promise<string> {
     const [event] = await systemRun(database.db, (tx) =>
       tx
         .insert(events)
         .values({
           customerId: scope.customerId,
-          type: "dealer.message",
+          type,
           source: "test",
           dedupeKey: unique("dealer-event"),
           trust: "dealer",
-          payload: {},
+          payload: { to },
         })
         .returning({ id: events.id }),
     );
+    return event?.id ?? "";
+  }
+
+  /** An inbound email as the run role stores one, resting on this event. */
+  async function insertInbound(scope: Scope, threadId: string, eventId: string): Promise<string> {
+    const event = { id: eventId };
     const [email] = await scope.run((tx) =>
       tx
         .insert(dealerEmails)
@@ -980,6 +1003,68 @@ describe("the dealer channel's tables", () => {
       );
       expect(on.sort(), table).toEqual([`table ${table} INSERT`, `table ${table} SELECT`]);
       expect(rights, table).toContain(`policy ${table}.customer_scope ALL {ambaron_app}`);
+    }
+  });
+
+  it("lets a run store an email only on its own link, and never name its place in the order", async () => {
+    const scope = await newScope();
+    const thread = await addThread(scope);
+    const other = await addThread(scope);
+    // An inbound email on an event of another kind, or one sent to another thread's address.
+    const textEvent = await addDealerEvent(scope, thread.ourAddress, "message.received");
+    expect(await refusal(insertInbound(scope, thread.id, textEvent))).toContain(
+      "an inbound email rests on a dealer email event sent to its thread",
+    );
+    const elsewhere = await addDealerEvent(scope, other.ourAddress);
+    expect(await refusal(insertInbound(scope, thread.id, elsewhere))).toContain(
+      "an inbound email rests on a dealer email event sent to its thread",
+    );
+    // An outgoing email on a text's action, or on an email for another thread.
+    const outgoing = (actionId: string) =>
+      scope.run((tx) =>
+        tx.insert(dealerEmails).values({
+          customerId: scope.customerId,
+          threadId: thread.id,
+          direction: "out",
+          fromAddress: thread.ourAddress,
+          toAddress: thread.theirAddress,
+          subject: "s",
+          text: "t",
+          actionId,
+        }),
+      );
+    for (const actionId of [
+      await addAction(scope, "message.send"),
+      await addAction(scope, "email.send", { threadId: other.id }),
+    ]) {
+      expect(await refusal(outgoing(actionId))).toContain(
+        "an outgoing email rests on an email action for its thread",
+      );
+    }
+    await outgoing(await addAction(scope, "email.send", { threadId: thread.id }));
+    // A seq of its own, even with the override, is not the run's to give: neither another
+    // number nor the one the sequence gave last.
+    const insertWithSeq = async (seq: number) => {
+      const right = await addDealerEvent(scope, thread.ourAddress);
+      return scope.run((tx) =>
+        tx.execute(sql`insert into dealer_emails (seq, customer_id, thread_id, direction,
+          from_address, to_address, subject, text, event_id, verdicts, sender_matches,
+          after_close) overriding system value values (${seq}, ${scope.customerId},
+          ${thread.id}, 'in', 'a@b.example', ${thread.ourAddress}, 's', 't', ${right}, '{}',
+          true, false)`),
+      );
+    };
+    const [last] = await scope.run((tx) =>
+      tx
+        .select({ seq: dealerEmails.seq })
+        .from(dealerEmails)
+        .orderBy(desc(dealerEmails.seq))
+        .limit(1),
+    );
+    for (const seq of [999_999, last?.seq ?? 1]) {
+      expect(await refusal(insertWithSeq(seq)), String(seq)).toMatch(
+        /database's to give|dealer_emails_seq_unique/,
+      );
     }
   });
 
@@ -1050,7 +1135,7 @@ describe("the dealer channel's tables", () => {
   it("lets only the owner record a bounce or a complaint, and a run store an email with none", async () => {
     const scope = await newScope();
     const thread = await addThread(scope);
-    const actionId = await addAction(scope, "message.send");
+    const actionId = await addAction(scope, "email.send", { threadId: thread.id });
     const outgoing = {
       customerId: scope.customerId,
       threadId: thread.id,
