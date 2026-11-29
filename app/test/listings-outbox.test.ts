@@ -10,6 +10,7 @@ import { MessagePayload } from "../src/actions/payloads.js";
 import type { ModelRequest } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
+import { LINK_REMOVED } from "../src/agent/reply-addresses.js";
 import { FIRST_TEXT_ADDRESS_ERROR, toolsFor } from "../src/agent/tools.js";
 import { readsAsWebAddress } from "../src/alerts/wording.js";
 import { WITHOUT_PICTURES_KEY_SUFFIX } from "../src/channels/pictures.js";
@@ -188,7 +189,7 @@ describe("a photo reaches the buyer only from a stored car", () => {
     }
   });
 
-  it("sends a reply that holds a photo's address as words only, with no picture", async () => {
+  it("sends no picture for a photo's address in a reply, and takes the address out", async () => {
     const words = "Here it is: https://content.example-cdn.test/photos/crv-1.jpg";
     const replyWith =
       (text: string): Turn =>
@@ -202,7 +203,8 @@ describe("a photo reaches the buyer only from a stored car", () => {
     await h.text(phone, "hi");
     await h.text(phone, "show me the car");
     const sent = h.messaging.sent.at(-1);
-    expect(sent?.message.body).toBe(words);
+    // Only a stored car's page address may stay in a reply (rule 11), and a photo's is not one.
+    expect(sent?.message.body).toBe(`Here it is: ${LINK_REMOVED}`);
     expect(sent?.message.media).toBeUndefined();
     expect(sent?.message.parts).toBeUndefined();
   });
@@ -528,19 +530,22 @@ describe("a text that carries cars", () => {
 
 describe("a reply the model writes", () => {
   it("is refused when it holds a web address and would be the first text of the thread, and goes once the thread has one of ours", async () => {
-    const withAddress = "See https://ambaron.test/cars for more.";
+    // A stored car's page address is the one address a reply may keep (rule 11), so it is the
+    // address that reaches the check on the first text: any other is taken out before it.
+    const pageUrl = "https://www.example-dealer.test/inventory/first-text-car";
+    const withAddress = `See ${pageUrl} for more.`;
     const inWords = "Hello. Tell me the car you want.";
+    const reply = (text: string) => [call("reply_to_customer", { text, finished: true })];
     const h = harness(database, {
-      script: (request) => {
-        const outputs = toolOutputs(request);
-        const text = outputs.length === 0 ? withAddress : outputs.length === 1 ? inWords : "";
-        return text
-          ? { toolCalls: [call("reply_to_customer", { text, finished: true })] }
-          : { toolCalls: [] };
-      },
+      script: byBuyerText({
+        "show me": (_request, outputs) =>
+          outputs.length === 0 ? reply(withAddress) : outputs.length === 1 ? reply(inWords) : [],
+        "show me more": (_request, outputs) => (outputs.length === 0 ? reply(withAddress) : []),
+      }),
     });
-    const phone = newPhone();
-    await h.text(phone, "hi");
+    // The buyer's first text is answered by nothing, so the thread holds no text of ours.
+    const { phone } = await buyerWithCars(h, [{ vdp_url: pageUrl }], { greeted: false });
+    await h.text(phone, "show me");
     const first = h.model.requests.at(-1) as ModelRequest;
     expect(toolOutputs(first)[0]).toEqual({ ok: false, error: FIRST_TEXT_ADDRESS_ERROR });
     expect(h.messaging.bodies(phone)).toEqual([inWords]);

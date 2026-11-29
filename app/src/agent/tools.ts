@@ -42,6 +42,7 @@ import {
   type PaymentDecision,
   payeeKey,
 } from "./policy.js";
+import { holdToStoredAddresses, linksRemovedNote, storedPageAddresses } from "./reply-addresses.js";
 
 /** What a tool gets. Note what is missing: no tool can name a customer. The scope is fixed by code. */
 export interface ToolContext {
@@ -749,20 +750,45 @@ const replyToCustomer = tool({
     if (ctx.textsTried >= MAX_TEXTS_PER_RUN) {
       return { ok: false, error: "this run has already sent the buyer enough texts. Stop here." };
     }
-    // The texting provider refuses a link in the first text of a thread, as cards and plan
-    // links already know (threadHasOurText). Read only when the reply holds an address.
-    if (
-      readsAsWebAddress(args.text) &&
-      !(await ctx.scope.run((tx) => threadHasOurText(tx, ctx.conversationId)))
-    ) {
-      return { ok: false, error: FIRST_TEXT_ADDRESS_ERROR };
+    // A reply may carry no web address but the stored page address of one of the buyer's own
+    // cars (docs/listings.md, rule 11): every other one is taken out before anything else is
+    // decided. Then the texting provider refuses a link in the first text of a thread, as cards
+    // and plan links already know (threadHasOurText), so a reply that still holds one is
+    // refused there. Both are read only when the reply holds an address, so an ordinary reply
+    // costs no query.
+    let text = args.text;
+    let removed = 0;
+    if (readsAsWebAddress(args.text)) {
+      const held = await ctx.scope.run(async (tx) => {
+        const stored = await storedPageAddresses(tx, ctx.scope.customerId, ctx.clock.now());
+        const reply = holdToStoredAddresses(args.text, stored);
+        const refused =
+          readsAsWebAddress(reply.text) && !(await threadHasOurText(tx, ctx.conversationId));
+        return { ...reply, refused };
+      });
+      if (held.refused) {
+        return { ok: false, error: FIRST_TEXT_ADDRESS_ERROR };
+      }
+      text = held.text;
+      removed = held.removed;
     }
+    // What the model is told of the addresses taken out, when there were any: the count, and
+    // the fixed note after any note the answer already has. Not for a reply an earlier run of
+    // this event sent: its words were held when it was recorded, and this call sent nothing.
+    const told = (answer: ToolOutput, delivered: boolean): ToolOutput => {
+      if (removed === 0) {
+        return answer;
+      }
+      const said = linksRemovedNote(removed, delivered);
+      const note = typeof answer.note === "string" ? `${answer.note} ${said}` : said;
+      return { ...answer, links_removed: removed, note };
+    };
     // Tries are counted, not successes, so a provider that is failing is not hammered.
-    const status = await sendToCustomer(ctx, ctx.nextKey("reply"), args.text);
+    const status = await sendToCustomer(ctx, ctx.nextKey("reply"), text);
     switch (status) {
       case "sent":
       case "in_progress":
-        return { ok: true, status: "sent" };
+        return told({ ok: true, status: "sent" }, true);
       case "already_sent":
         return {
           ok: true,
@@ -770,13 +796,16 @@ const replyToCustomer = tool({
           note: "An earlier run of this event already sent the buyer this reply. Do not repeat it.",
         };
       case "unknown":
-        return {
-          ok: false,
-          status: "unknown",
-          note: "It could not be confirmed, and the buyer may have received it. Do not send it again.",
-        };
+        return told(
+          {
+            ok: false,
+            status: "unknown",
+            note: "It could not be confirmed, and the buyer may have received it. Do not send it again.",
+          },
+          false,
+        );
       default:
-        return { ok: false, status: "failed", note: "It did not go out." };
+        return told({ ok: false, status: "failed", note: "It did not go out." }, false);
     }
   },
 });
