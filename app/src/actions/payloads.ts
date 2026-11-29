@@ -105,3 +105,20 @@ export const PaymentPayload = z.object({
   repeatAfterUnknown: z.boolean().optional(),
 });
 export type PaymentPayload = z.infer<typeof PaymentPayload>;
+
+/**
+ * An email to a dealer or a shipper, in one of the buyer's threads (docs/dealers.md). No address
+ * is here, and none may be: the object is strict, so an extra field is refused. When the outbox
+ * sends it, code reads the thread's row and writes the From and To addresses and the threading
+ * headers itself, from the thread and its stored emails.
+ */
+export const DealerEmailPayload = z.strictObject({
+  threadId: z.uuid(),
+  /** One line. */
+  subject: z.string().min(1).max(200),
+  /** Plain text. */
+  text: z.string().min(1).max(20_000),
+  /** The stored email of the same thread this one answers, when it answers one. */
+  answers: z.uuid().optional(),
+});
+export type DealerEmailPayload = z.infer<typeof DealerEmailPayload>;

@@ -2,16 +2,17 @@
 // action every part of the runtime records, and which column only the owner role may set.
 
 import { fileURLToPath } from "node:url";
-import { eq, type SQL, sql } from "drizzle-orm";
+import { desc, eq, type SQL, sql } from "drizzle-orm";
 import type { PgliteDatabase } from "drizzle-orm/pglite";
 import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { failureText } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/client.js";
 import { RunRoleRefused } from "../src/db/run-role.js";
-import { passes } from "../src/db/schema/pass.js";
+import { dealerEmails, dealerThreads, passes } from "../src/db/schema/pass.js";
 import {
   type ActionKind,
+  type ActionStatus,
   actions,
   billingAccounts,
   customers,
@@ -19,10 +20,13 @@ import {
   listingCalls,
   listings,
   observations,
+  runs,
   searches,
+  type Trust,
   tasks,
 } from "../src/db/schema.js";
 import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
+import { openThread } from "../src/dealers/threads.js";
 import { storeListings } from "../src/listings/store.js";
 import type { CleanListing } from "../src/listings/types.js";
 import { freshDatabase, refusal } from "./helpers.js";
@@ -53,6 +57,8 @@ async function addAction(
   scope: Scope,
   kind: ActionKind,
   payload: Record<string, unknown> = {},
+  // An email to a dealer is written approved and moves forward from there (0011's trigger).
+  status: ActionStatus = kind === "email.send" ? "approved" : "sent",
 ): Promise<string> {
   const [row] = await scope.run((tx) =>
     tx
@@ -62,7 +68,7 @@ async function addAction(
         kind,
         idempotencyKey: unique("key"),
         payload,
-        status: "sent",
+        status,
         policyReason: "for a test",
       })
       .returning({ id: actions.id }),
@@ -76,7 +82,13 @@ async function addAction(
 describe("the kinds of action a migrated database accepts", () => {
   it("records every kind that is left, and refuses the call, the booking kinds and an unknown one", async () => {
     const scope = await newScope();
-    for (const kind of ["message.send", "payment.make", "signin.link", "contact.share"] as const) {
+    for (const kind of [
+      "message.send",
+      "payment.make",
+      "signin.link",
+      "contact.share",
+      "email.send",
+    ] as const) {
       const actionId = await addAction(scope, kind);
       const [kept] = await scope.run((tx) =>
         tx.select().from(actions).where(eq(actions.id, actionId)),
@@ -135,6 +147,8 @@ const SCOPED_TABLES = [
   "customer_cards",
   "customer_identities",
   "customers",
+  "dealer_emails",
+  "dealer_threads",
   "events",
   "listing_calls",
   "listings",
@@ -1309,5 +1323,443 @@ describe("the trust level of an alert run", () => {
         ),
       ),
     ).toContain("observations_source_check");
+  });
+});
+
+describe("the trust of every kind of run", () => {
+  // Written out against the type, so a trust added to Trust and not here fails the typecheck.
+  const EVERY: Record<Trust, true> = {
+    customer: true,
+    third_party: true,
+    system: true,
+    alert: true,
+    dealer: true,
+  };
+
+  it("is each one the CHECKs on events.trust and runs.trust take, and they take no other", async () => {
+    const scope = await newScope();
+    const addEvent = (trust: Trust) =>
+      systemRun(database.db, (tx) =>
+        tx
+          .insert(events)
+          .values({
+            customerId: scope.customerId,
+            type: "dealer.message",
+            source: "test",
+            dedupeKey: unique(`trust-${trust}`),
+            trust,
+            payload: {},
+          })
+          .returning({ id: events.id }),
+      );
+    for (const trust of Object.keys(EVERY) as Trust[]) {
+      const [event] = await addEvent(trust);
+      const [run] = await scope.run((tx) =>
+        tx
+          .insert(runs)
+          .values({ customerId: scope.customerId, eventId: event?.id ?? "", model: "m", trust })
+          .returning({ trust: runs.trust }),
+      );
+      expect(run?.trust).toBe(trust);
+    }
+    expect(await refusal(addEvent("nobody" as Trust))).toContain("events_trust_check");
+    const [event] = await addEvent("system");
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx.insert(runs).values({
+            customerId: scope.customerId,
+            eventId: event?.id ?? "",
+            model: "m",
+            trust: "nobody" as Trust,
+          }),
+        ),
+      ),
+    ).toContain("runs_trust_check");
+  });
+});
+
+describe("the dealer channel's tables", () => {
+  /** A thread of the buyer's, opened as code opens one, in the buyer's scope. */
+  async function addThread(scope: Scope) {
+    return scope.run((tx) =>
+      openThread(tx, {
+        customerId: scope.customerId,
+        counterparty: "dealer",
+        theirAddress: "Sales@Dealer.example",
+        domain: "deals.example.org",
+      }),
+    );
+  }
+
+  /** An inbound email of the thread's, as the run of its event stores it. */
+  async function addInbound(scope: Scope, threadId: string): Promise<string> {
+    const eventId = await addDealerEvent(scope, await addressOf(scope, threadId));
+    return insertInbound(scope, threadId, eventId);
+  }
+
+  async function addressOf(scope: Scope, threadId: string): Promise<string> {
+    const [thread] = await scope.run((tx) =>
+      tx.select().from(dealerThreads).where(eq(dealerThreads.id, threadId)),
+    );
+    return thread?.ourAddress ?? "";
+  }
+
+  /** A stored event of the buyer's, of a dealer's email to this address unless told otherwise. */
+  async function addDealerEvent(
+    scope: Scope,
+    to: string,
+    type = "dealer.message",
+  ): Promise<string> {
+    const [event] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(events)
+        .values({
+          customerId: scope.customerId,
+          type,
+          source: "test",
+          dedupeKey: unique("dealer-event"),
+          trust: "dealer",
+          payload: { to },
+        })
+        .returning({ id: events.id }),
+    );
+    return event?.id ?? "";
+  }
+
+  /** An inbound email as the run role stores one, resting on this event. */
+  async function insertInbound(scope: Scope, threadId: string, eventId: string): Promise<string> {
+    const event = { id: eventId };
+    const [email] = await scope.run((tx) =>
+      tx
+        .insert(dealerEmails)
+        .values({
+          customerId: scope.customerId,
+          threadId,
+          direction: "in",
+          fromAddress: "sales@dealer.example",
+          toAddress: "q-x@deals.example.org",
+          subject: "Re: quote",
+          text: "Out the door is $27,412.",
+          eventId: event?.id ?? "",
+          verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "pass" },
+          senderMatches: true,
+          afterClose: false,
+        })
+        .returning({ id: dealerEmails.id }),
+    );
+    return email?.id ?? "";
+  }
+
+  it("gives the run role exactly a read and an add on each, and a policy", async () => {
+    const rights = await rightsOf("ambaron_app");
+    for (const table of ["dealer_threads", "dealer_emails"]) {
+      const on = rights.filter(
+        (line) => line.startsWith(`table ${table} `) || line.startsWith(`column ${table}.`),
+      );
+      expect(on.sort(), table).toEqual([`table ${table} INSERT`, `table ${table} SELECT`]);
+      expect(rights, table).toContain(`policy ${table}.customer_scope ALL {ambaron_app}`);
+    }
+  });
+
+  it("lets a run store an email only on its own link, and never name its place in the order", async () => {
+    const scope = await newScope();
+    const thread = await addThread(scope);
+    const other = await addThread(scope);
+    // An inbound email on an event of another kind, or one sent to another thread's address.
+    const textEvent = await addDealerEvent(scope, thread.ourAddress, "message.received");
+    expect(await refusal(insertInbound(scope, thread.id, textEvent))).toContain(
+      "an inbound email rests on a dealer email event sent to its thread",
+    );
+    const elsewhere = await addDealerEvent(scope, other.ourAddress);
+    expect(await refusal(insertInbound(scope, thread.id, elsewhere))).toContain(
+      "an inbound email rests on a dealer email event sent to its thread",
+    );
+    // An outgoing email on a text's action, or on an email for another thread.
+    const outgoing = (actionId: string) =>
+      scope.run((tx) =>
+        tx.insert(dealerEmails).values({
+          customerId: scope.customerId,
+          threadId: thread.id,
+          direction: "out",
+          fromAddress: thread.ourAddress,
+          toAddress: thread.theirAddress,
+          subject: "s",
+          text: "t",
+          actionId,
+        }),
+      );
+    for (const actionId of [
+      await addAction(scope, "message.send"),
+      await addAction(scope, "email.send", { threadId: other.id }),
+    ]) {
+      expect(await refusal(outgoing(actionId))).toContain(
+        "an outgoing email rests on an email action for its thread",
+      );
+    }
+    await outgoing(await addAction(scope, "email.send", { threadId: thread.id }));
+    // A seq of its own, even with the override, is not the run's to give: neither another
+    // number nor the one the sequence gave last.
+    const insertWithSeq = async (seq: number) => {
+      const right = await addDealerEvent(scope, thread.ourAddress);
+      return scope.run((tx) =>
+        tx.execute(sql`insert into dealer_emails (seq, customer_id, thread_id, direction,
+          from_address, to_address, subject, text, event_id, verdicts, sender_matches,
+          after_close) overriding system value values (${seq}, ${scope.customerId},
+          ${thread.id}, 'in', 'a@b.example', ${thread.ourAddress}, 's', 't', ${right}, '{}',
+          true, false)`),
+      );
+    };
+    const [last] = await scope.run((tx) =>
+      tx
+        .select({ seq: dealerEmails.seq })
+        .from(dealerEmails)
+        .orderBy(desc(dealerEmails.seq))
+        .limit(1),
+    );
+    for (const seq of [999_999, last?.seq ?? 1]) {
+      expect(await refusal(insertWithSeq(seq)), String(seq)).toMatch(
+        /database's to give|dealer_emails_seq_unique/,
+      );
+    }
+  });
+
+  it("lets a run add an email and never change or delete one", async () => {
+    const scope = await newScope();
+    const thread = await addThread(scope);
+    const emailId = await addInbound(scope, thread.id);
+    for (const change of [{ text: "rewritten" }, { delivery: "bounced" as const }]) {
+      expect(
+        await refusal(
+          scope.run((tx) =>
+            tx.update(dealerEmails).set(change).where(eq(dealerEmails.id, emailId)),
+          ),
+        ),
+        JSON.stringify(change),
+      ).toContain("permission denied");
+    }
+    expect(
+      await refusal(scope.run((tx) => tx.delete(dealerEmails).where(eq(dealerEmails.id, emailId)))),
+    ).toContain("permission denied");
+  });
+
+  it("lets a run open a thread and never change its status, close it or open one closed", async () => {
+    const scope = await newScope();
+    const thread = await addThread(scope);
+    expect(thread.status).toBe("open");
+    expect(thread.theirAddress).toBe("sales@dealer.example");
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx
+            .update(dealerThreads)
+            .set({ status: "closed", closedAt: new Date() })
+            .where(eq(dealerThreads.id, thread.id)),
+        ),
+      ),
+    ).toContain("permission denied");
+    expect(
+      await refusal(
+        scope.run((tx) => tx.delete(dealerThreads).where(eq(dealerThreads.id, thread.id))),
+      ),
+    ).toContain("permission denied");
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx.insert(dealerThreads).values({
+            customerId: scope.customerId,
+            counterparty: "dealer",
+            ourAddress: `${unique("q-closed")}@deals.example.org`,
+            theirAddress: "sales@dealer.example",
+            status: "closed",
+            closedAt: new Date(),
+          }),
+        ),
+      ),
+    ).toContain("a run opens a thread open");
+    // The owner closes one.
+    const [closed] = await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerThreads)
+        .set({ status: "closed", closedAt: new Date() })
+        .where(eq(dealerThreads.id, thread.id))
+        .returning({ status: dealerThreads.status }),
+    );
+    expect(closed?.status).toBe("closed");
+  });
+
+  it("lets only the owner record a bounce or a complaint, and a run store an email with none", async () => {
+    const scope = await newScope();
+    const thread = await addThread(scope);
+    const actionId = await addAction(scope, "email.send", { threadId: thread.id });
+    const outgoing = {
+      customerId: scope.customerId,
+      threadId: thread.id,
+      direction: "out" as const,
+      fromAddress: thread.ourAddress,
+      toAddress: thread.theirAddress,
+      subject: "2024 Honda CR-V",
+      text: "Hello",
+      actionId,
+    };
+    expect(
+      await refusal(
+        scope.run((tx) => tx.insert(dealerEmails).values({ ...outgoing, delivery: "bounced" })),
+      ),
+    ).toContain("a run stores an email with no report of its delivery");
+    const [stored] = await scope.run((tx) =>
+      tx.insert(dealerEmails).values(outgoing).returning({ id: dealerEmails.id }),
+    );
+    const [marked] = await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerEmails)
+        .set({ delivery: "complained" })
+        .where(eq(dealerEmails.id, stored?.id ?? ""))
+        .returning({ delivery: dealerEmails.delivery }),
+    );
+    expect(marked?.delivery).toBe("complained");
+  });
+
+  it("holds an email to what its direction carries, and to its own buyer's thread", async () => {
+    const [buyer, other] = [await newScope(), await newScope()];
+    const thread = await addThread(buyer);
+    const othersThread = await addThread(other);
+    const actionId = await addAction(buyer, "message.send");
+    const base = {
+      customerId: buyer.customerId,
+      threadId: thread.id,
+      fromAddress: thread.ourAddress,
+      toAddress: thread.theirAddress,
+      subject: "s",
+      text: "t",
+    };
+    for (const values of [
+      { ...base, direction: "out" as const },
+      { ...base, direction: "out" as const, actionId, senderMatches: true },
+      { ...base, direction: "in" as const, actionId },
+    ]) {
+      expect(
+        await refusal(systemRun(database.db, (tx) => tx.insert(dealerEmails).values(values))),
+        JSON.stringify(values).slice(-60),
+      ).toContain("dealer_emails_direction_check");
+    }
+    // Another buyer's thread, even by the owner.
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx
+            .insert(dealerEmails)
+            .values({ ...base, threadId: othersThread.id, direction: "out", actionId }),
+        ),
+      ),
+    ).toContain("dealer_emails_thread_id_same_customer");
+  });
+
+  it("refuses a thread for anything but a dealer or a shipper, and an address in upper case", async () => {
+    const scope = await newScope();
+    const thread = {
+      customerId: scope.customerId,
+      ourAddress: "q-upper@deals.example.org",
+      theirAddress: "sales@dealer.example",
+    };
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx.insert(dealerThreads).values({ ...thread, counterparty: "lender" as "dealer" }),
+        ),
+      ),
+    ).toContain("dealer_threads_counterparty_check");
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx.insert(dealerThreads).values({
+            ...thread,
+            counterparty: "dealer",
+            ourAddress: "Q-Upper@deals.example.org",
+          }),
+        ),
+      ),
+    ).toContain("dealer_threads_addresses_check");
+  });
+});
+
+describe("an email to a dealer, as the run role writes it", () => {
+  const move = (scope: Scope, id: string, status: ActionStatus) =>
+    scope.run((tx) => tx.update(actions).set({ status }).where(eq(actions.id, id)));
+
+  it("is written waiting or approved and never as already sent or ended", async () => {
+    const scope = await newScope();
+    for (const status of ["approved", "awaiting_approval"] as const) {
+      expect(await addAction(scope, "email.send", {}, status)).toBeTruthy();
+    }
+    for (const status of ["sending", "sent", "failed", "unknown", "cancelled"] as const) {
+      expect(await refusal(addAction(scope, "email.send", {}, status)), status).toContain(
+        "a run writes an email to a dealer as waiting or approved",
+      );
+    }
+  });
+
+  it("moves approved, sending, sent and stops there", async () => {
+    const scope = await newScope();
+    const id = await addAction(scope, "email.send");
+    await move(scope, id, "sending");
+    await move(scope, id, "sent");
+    const [row] = await scope.run((tx) => tx.select().from(actions).where(eq(actions.id, id)));
+    expect(row?.status).toBe("sent");
+    for (const status of ["approved", "sending", "failed", "unknown"] as const) {
+      expect(await refusal(move(scope, id, status)), status).toContain(
+        "a finished email to a dealer is not changed",
+      );
+    }
+    expect(
+      await refusal(
+        scope.run((tx) => tx.update(actions).set({ error: "x" }).where(eq(actions.id, id))),
+      ),
+    ).toContain("a finished email to a dealer is not changed");
+  });
+
+  it("never skips sending, never goes back, and never leaves an unknown or failed outcome", async () => {
+    const scope = await newScope();
+    const skipped = await addAction(scope, "email.send");
+    expect(await refusal(move(scope, skipped, "sent"))).toContain(
+      "an email to a dealer moves only forward",
+    );
+    const sending = await addAction(scope, "email.send");
+    await move(scope, sending, "sending");
+    expect(await refusal(move(scope, sending, "approved"))).toContain(
+      "an email to a dealer moves only forward",
+    );
+    await move(scope, sending, "unknown");
+    expect(await refusal(move(scope, sending, "approved"))).toContain(
+      "a finished email to a dealer is not changed",
+    );
+    const failed = await addAction(scope, "email.send");
+    await move(scope, failed, "failed");
+    expect(await refusal(move(scope, failed, "approved"))).toContain(
+      "a finished email to a dealer is not changed",
+    );
+    // A text is not held to this: its moves are the outbox's as before.
+    const text = await addAction(scope, "message.send", {}, "sent");
+    await move(scope, text, "approved");
+  });
+
+  it("keeps its kind and payload, and no other kind becomes one", async () => {
+    const scope = await newScope();
+    const id = await addAction(scope, "email.send", { threadId: "a" });
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx
+            .update(actions)
+            .set({ payload: { threadId: "b" } })
+            .where(eq(actions.id, id)),
+        ),
+      ),
+    ).toMatch(/permission denied|keeps its kind/);
+    // The owner may: the trigger is for the run role.
+    const [owned] = await systemRun(database.db, (tx) =>
+      tx.update(actions).set({ status: "approved" }).where(eq(actions.id, id)).returning(),
+    );
+    expect(owned?.status).toBe("approved");
   });
 });
