@@ -5,6 +5,7 @@ import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockKey } from "../db/queries.js";
+import { dealerThreads } from "../db/schema/pass.js";
 import {
   customerCards,
   customerIdentities,
@@ -15,6 +16,7 @@ import {
   turnedAway,
 } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
+import { comparedAddress } from "../dealers/threads.js";
 import { redactInbound } from "../secrets/redact.js";
 import type { EventQueue } from "../workflows/queue.js";
 import { ExternalEvent, type InboundEvent } from "./types.js";
@@ -113,15 +115,14 @@ const TRUST: Record<InboundEvent["type"], Trust> = {
 /**
  * Kinds of event the router does not take in yet, and drops before anything of them is
  * stored: no event, no message, no run. The Buying Pass takes each off this list when it wires
- * what handles it (and, in its first migration, allows "dealer" in the CHECK on events.trust,
- * which does not name it, and adds the CHECK runs.trust does not have).
+ * what handles it. A dealer's email was taken off by the dealer channel
+ * (drizzle/0009_dealer_channel_rights.sql allows its trust on events and runs).
  */
-export const NOT_TAKEN_IN: ReadonlySet<InboundEvent["type"]> = new Set([
-  "dealer.message",
-  "pass.changed",
-]);
+export const NOT_TAKEN_IN: ReadonlySet<InboundEvent["type"]> = new Set(["pass.changed"]);
 /** What the router answers for one of them. */
 export const NOT_TAKEN_IN_REASON = "this kind of event is not taken in yet";
+/** What the router answers for a dealer's email to an address that is no thread's. */
+export const NO_THREAD_REASON = "no thread has this address";
 
 /**
  * The front door for every event. It stores the event once, works out which customer it
@@ -165,6 +166,15 @@ export class Router {
         texter = await this.whoTexted(tx, input, now);
         if (texter === undefined) {
           return this.turnAway(tx, input, now);
+        }
+      }
+      // A dealer's email likewise: mail to an address that is no thread's leaves nothing.
+      if (input.type === "dealer.message") {
+        texter = await this.threadOwner(tx, input.to);
+        if (texter === undefined) {
+          // Fixed words: no address, no id, nothing of the mail.
+          console.info("router: a dealer email to an address that is no thread's was not kept");
+          return { status: "dropped", reason: NO_THREAD_REASON };
         }
       }
       // Cleaned before anything is written, so the stored event never holds these.
@@ -251,6 +261,19 @@ export class Router {
       data: signUp ? { email: signUp.email, email_verified: false } : {},
     });
     return customer.id;
+  }
+
+  /**
+   * The buyer whose thread, open or closed, has this address, found from the address alone,
+   * compared lower-cased and whole (docs/dealers.md). Nothing else in an email names a buyer.
+   */
+  private async threadOwner(tx: Tx, to: string): Promise<string | undefined> {
+    const [thread] = await tx
+      .select({ customerId: dealerThreads.customerId })
+      .from(dealerThreads)
+      .where(eq(dealerThreads.ourAddress, comparedAddress(to)))
+      .limit(1);
+    return thread?.customerId;
   }
 
   /** The customer whose verified phone number this is, if there is one. */
@@ -459,8 +482,7 @@ export class Router {
       return { ...event, summary: redactInbound(storable(event.summary)) };
     }
     if (event.type === "dealer.message") {
-      // Not reached while NOT_TAKEN_IN holds it. Written now so that taking it off the list
-      // cannot store a dealer's card numbers or links by forgetting this step.
+      // The reader made the words fit to store and capped them (src/dealers/ses-inbound.ts).
       return {
         ...event,
         subject: redactInbound(storable(event.subject)),
@@ -476,8 +498,7 @@ export class Router {
         // Settled by whoTexted before the event was stored.
         return undefined;
       case "dealer.message":
-        // Not reached while NOT_TAKEN_IN holds it. The buyer is to be found from the thread
-        // address it was sent to, which the Buying Pass stores; until then, nobody.
+        // Settled by threadOwner before the event was stored, from the address it was sent to.
         return undefined;
       case "pass.changed":
       case "outside.report":

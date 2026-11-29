@@ -138,7 +138,8 @@ export class FakeDealerEmail implements DealerEmailAdapter {
     // The provider's own id, which is not the one a caller might have chosen: a real provider
     // reports the Message-ID it used, and the caller must store that one.
     const result = {
-      providerRef: `email_${randomUUID()}`,
+      // In the form SES gives its ids (letters, digits and hyphens), so its reports read alike.
+      providerRef: `stand-in-${randomUUID()}`,
       messageId: `<${randomUUID()}@stand-in.invalid>`,
     };
     this.sent.push({

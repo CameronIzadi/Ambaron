@@ -22,6 +22,7 @@ import {
   type Trust,
 } from "../db/schema.js";
 import { ClaimLost, customerScope, type Scope, systemRun } from "../db/scope.js";
+import { storeInboundEmail } from "../dealers/inbound.js";
 import { MAX_ATTEMPTS, STALE_CLAIM_MINUTES } from "../events/router.js";
 import {
   ApprovalGranted,
@@ -563,6 +564,13 @@ export class Runner {
         const changed = BillingChanged.parse(payload);
         const applied = await this.deps.billing.apply({ scope, eventId: event.id, event: changed });
         return { status: "done", steps: 0, toolsUsed: [], replied: applied.replied };
+      }
+      case "dealer.message": {
+        // No model here yet: a dealer's run has no rules or tools until a later piece gives it
+        // them (buildContext refuses one). Code stores the email in its thread, once, and tells
+        // nobody anything (docs/dealers.md).
+        await storeInboundEmail(scope, { eventId: event.id, payload, clock: this.deps.clock });
+        return { status: "done", steps: 0, toolsUsed: [], replied: false };
       }
       default:
         throw new Error(`no handler for event type ${String(payload.type)}`);

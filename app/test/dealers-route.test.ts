@@ -1,0 +1,466 @@
+// The dealer channel's webhook (POST /webhooks/dealer-email) and what the router and the runner
+// do with a dealer's email: deliveries signed by the stand-in as SNS signs them, carrying mail
+// the stand-in keeps as SES's receipt rule keeps it. Nothing reaches the network.
+
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { ScriptedModel } from "../src/agent/models/scripted.js";
+import { createAmbaron } from "../src/app.js";
+import { loadConfig } from "../src/config.js";
+import { ManualClock } from "../src/core/clock.js";
+import type { Database } from "../src/db/client.js";
+import { dealerEmails, dealerThreads } from "../src/db/schema/pass.js";
+import { customers, events, messages, runs } from "../src/db/schema.js";
+import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
+import { FakeDealerEmail, STAND_IN_SES, signSnsMessage } from "../src/dealers/fake.js";
+import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing.js";
+import { SesDealerEmail } from "../src/dealers/ses.js";
+import { openThread } from "../src/dealers/threads.js";
+import { Vault } from "../src/secrets/vault.js";
+import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
+import { rawMail } from "./mail-fixtures.js";
+
+const DOMAIN = "deals.example.com";
+const ROUTE = "/webhooks/dealer-email";
+
+let database: Database;
+beforeAll(async () => {
+  database = await freshDatabase();
+});
+afterAll(async () => {
+  await database.close();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+interface Buyer {
+  scope: Scope;
+  thread: typeof dealerThreads.$inferSelect;
+}
+
+function channel(): { h: Harness; fake: FakeDealerEmail } {
+  const h = harness(database, {
+    script: replyOnce("hello"),
+    settings: { DEALER_EMAIL: "stand-in", DEALER_EMAIL_DOMAIN: DOMAIN },
+    dealerOutreach: { mayContact: async () => true },
+  });
+  const fake = h.ambaron.fakeDealerEmail;
+  if (!fake) {
+    throw new Error("the stand-in should be on");
+  }
+  return { h, fake };
+}
+
+async function buyer(h: Harness): Promise<Buyer> {
+  const phone = newPhone();
+  await h.text(phone, "hi");
+  const scope = await h.scopeFor(phone);
+  const thread = await scope.run((tx) =>
+    openThread(tx, {
+      customerId: scope.customerId,
+      counterparty: "dealer",
+      theirAddress: "sales@dealer.example",
+      domain: DOMAIN,
+    }),
+  );
+  return { scope, thread };
+}
+
+function post(h: Harness, body: string) {
+  return h.ambaron.http.request(ROUTE, {
+    method: "POST",
+    body,
+    headers: { "content-type": "text/plain; charset=UTF-8" },
+  });
+}
+
+async function counts(h: Harness) {
+  return systemRun(h.ambaron.db, async (tx) => ({
+    events: (await tx.select({ id: events.id }).from(events)).length,
+    messages: (await tx.select({ id: messages.id }).from(messages)).length,
+    runs: (await tx.select({ id: runs.id }).from(runs)).length,
+    emails: (await tx.select({ id: dealerEmails.id }).from(dealerEmails)).length,
+  }));
+}
+
+async function emailsOf(b: Buyer) {
+  return b.scope.run((tx) =>
+    tx.select().from(dealerEmails).where(eq(dealerEmails.threadId, b.thread.id)),
+  );
+}
+
+describe("mail to one of our thread addresses", () => {
+  it("is stored once in that buyer's thread at trust dealer, with no model run and no text to the buyer", async () => {
+    const { h, fake } = channel();
+    const b = await buyer(h);
+    const modelCalls = h.model.requests.length;
+    const textsBefore = h.messaging.sent.length;
+    const { body, sesId } = fake.receive(
+      rawMail({
+        to: b.thread.ourAddress,
+        text: "Out the door is $27,412.50.",
+        messageId: "<reply.1@mail.dealer.example>",
+      }),
+      [b.thread.ourAddress],
+      { at: h.clock.now(), verdicts: { dmarc: "FAIL" } },
+    );
+    const response = await post(h, body);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "received" });
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.customerId, b.scope.customerId)),
+    ).then((rows) => rows.filter((row) => row.type === "dealer.message"));
+    expect(event?.trust).toBe("dealer");
+    expect(event?.status).toBe("done");
+    const stored = await emailsOf(b);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({
+      direction: "in",
+      fromAddress: "sales@dealer.example",
+      toAddress: b.thread.ourAddress,
+      text: "Out the door is $27,412.50.",
+      messageId: "<reply.1@mail.dealer.example>",
+      senderMatches: true,
+      afterClose: false,
+      eventId: event?.id,
+      providerRef: `stand-in:${sesId}:${b.thread.ourAddress.split("@")[0]}`,
+      verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "fail" },
+    });
+    expect(h.model.requests).toHaveLength(modelCalls);
+    expect(h.messaging.sent).toHaveLength(textsBefore);
+    // The same delivery again, as SNS retries: stored once.
+    const again = await post(h, body);
+    expect(again.status).toBe(200);
+    expect(await emailsOf(b)).toHaveLength(1);
+    const dealerRuns = await b.scope.run((tx) =>
+      tx.select().from(runs).where(eq(runs.trust, "dealer")),
+    );
+    expect(dealerRuns).toEqual([]);
+  });
+
+  it("has a dealer's card number and one of our own links removed before it is stored", async () => {
+    const { h, fake } = channel();
+    const b = await buyer(h);
+    const link = `https://ambaron.test/a/${"x".repeat(43)}`;
+    const { body } = fake.receive(
+      rawMail({
+        text: `Card on file 4111 1111 1111 1111. Approve here: ${link}`,
+        subject: "Re: card 4111 1111 1111 1111",
+      }),
+      [b.thread.ourAddress],
+      { at: h.clock.now() },
+    );
+    expect((await post(h, body)).status).toBe(200);
+    const [stored] = await emailsOf(b);
+    expect(stored?.text).not.toContain("4111");
+    expect(stored?.text).not.toContain("x".repeat(43));
+    expect(stored?.subject).not.toContain("4111");
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.customerId, b.scope.customerId)),
+    ).then((rows) => rows.filter((row) => row.type === "dealer.message"));
+    expect(JSON.stringify(event?.payload)).not.toContain("4111");
+  });
+
+  it("from another sender, or after the thread closed, is stored and marked so", async () => {
+    const { h, fake } = channel();
+    const b = await buyer(h);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(dealerThreads)
+        .set({ status: "closed", closedAt: h.clock.now() })
+        .where(eq(dealerThreads.id, b.thread.id)),
+    );
+    const { body } = fake.receive(
+      rawMail({ from: "Someone <someone@elsewhere.example>", text: "Still interested?" }),
+      [b.thread.ourAddress.toUpperCase()],
+      { at: h.clock.now() },
+    );
+    expect((await post(h, body)).status).toBe(200);
+    const [stored] = await emailsOf(b);
+    expect(stored).toMatchObject({
+      fromAddress: "someone@elsewhere.example",
+      senderMatches: false,
+      afterClose: true,
+    });
+  });
+
+  it("for two buyers' addresses is stored in each buyer's own thread", async () => {
+    const { h, fake } = channel();
+    const [one, two] = [await buyer(h), await buyer(h)];
+    const { body } = fake.receive(
+      rawMail({ text: "To you both." }),
+      [one.thread.ourAddress, two.thread.ourAddress],
+      { at: h.clock.now() },
+    );
+    expect((await post(h, body)).status).toBe(200);
+    expect(await emailsOf(one)).toHaveLength(1);
+    expect(await emailsOf(two)).toHaveLength(1);
+    // Neither buyer's scope sees the other's.
+    const seen = await one.scope.run((tx) => tx.select().from(dealerEmails));
+    expect(seen.every((email) => email.customerId === one.scope.customerId)).toBe(true);
+  });
+});
+
+describe("mail that leaves nothing", () => {
+  it("to an address that is no thread's stores no event, no email and no run, with one fixed line", async () => {
+    const { h, fake } = channel();
+    await buyer(h);
+    const before = await counts(h);
+    const info = vi.spyOn(console, "info");
+    const { body } = fake.receive(rawMail({ text: "hello" }), [`q-nobodyhere23456@${DOMAIN}`], {
+      at: h.clock.now(),
+    });
+    expect((await post(h, body)).status).toBe(200);
+    expect(await counts(h)).toEqual(before);
+    const lines = info.mock.calls.map((call) => String(call[0]));
+    expect(lines).toContain(
+      "router: a dealer email to an address that is no thread's was not kept",
+    );
+    expect(lines.join("\n")).not.toContain("nobodyhere");
+  });
+
+  it("with a virus verdict that is not a pass stores nothing", async () => {
+    const { h, fake } = channel();
+    const b = await buyer(h);
+    const before = await counts(h);
+    const { body } = fake.receive(rawMail({ text: "open the file" }), [b.thread.ourAddress], {
+      at: h.clock.now(),
+      verdicts: { virus: "FAIL" },
+    });
+    const response = await post(h, body);
+    expect(response.status).toBe(200);
+    expect(await counts(h)).toEqual(before);
+  });
+
+  it("that fails the signature check gets one fixed 400 and reaches nothing", async () => {
+    const { h, fake } = channel();
+    const b = await buyer(h);
+    const before = await counts(h);
+    const { body } = fake.receive(rawMail({ text: "hello" }), [b.thread.ourAddress], {
+      at: h.clock.now(),
+    });
+    const signed = JSON.parse(body) as Record<string, string>;
+    const forged = [
+      { ...signed, Message: `${signed.Message} ` },
+      { ...signed, TopicArn: "arn:aws:sns:us-east-1:111111111111:other" },
+      { ...signed, SigningCertURL: "https://evil.example/cert.pem" },
+      // Signed rightly, but an hour and more old.
+      JSON.parse(
+        fake.receive(rawMail({ text: "old" }), [b.thread.ourAddress], {
+          at: new Date(h.clock.now().getTime() - 70 * 60_000),
+        }).body,
+      ),
+    ];
+    for (const delivery of forged) {
+      const response = await post(h, JSON.stringify(delivery));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "the delivery was refused" });
+    }
+    const huge = await post(h, "x".repeat(2 * 1024 * 1024));
+    expect(huge.status).toBe(400);
+    expect(await counts(h)).toEqual(before);
+  });
+
+  it("of an unknown kind is acknowledged and dropped", async () => {
+    const { h } = channel();
+    const before = await counts(h);
+    const body = JSON.stringify(
+      signSnsMessage({
+        Type: "Notification",
+        MessageId: randomUUID(),
+        TopicArn: STAND_IN_SES.topicArn,
+        Message: JSON.stringify({ eventType: "Open", mail: { messageId: "abc" } }),
+        Timestamp: h.clock.now().toISOString(),
+      }),
+    );
+    const response = await post(h, body);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "ignored" });
+    expect(await counts(h)).toEqual(before);
+  });
+});
+
+describe("a subscription's confirmation", () => {
+  const confirmation = (h: Harness, subscribeUrl: string) =>
+    JSON.stringify(
+      signSnsMessage({
+        Type: "SubscriptionConfirmation",
+        MessageId: randomUUID(),
+        Token: "token123",
+        TopicArn: STAND_IN_SES.topicArn,
+        Message: "You have chosen to subscribe to the topic.",
+        SubscribeURL: subscribeUrl,
+        Timestamp: h.clock.now().toISOString(),
+      }),
+    );
+
+  it("is confirmed with one GET, only when its address is on the SNS host", async () => {
+    const { h, fake } = channel();
+    const good = `https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=${STAND_IN_SES.topicArn}&Token=token123`;
+    const response = await post(h, confirmation(h, good));
+    expect(await response.json()).toEqual({ status: "confirmed" });
+    expect(fake.confirmed).toEqual([good]);
+    const elsewhere = await post(
+      h,
+      confirmation(h, "https://evil.example/?Action=ConfirmSubscription"),
+    );
+    expect(await elsewhere.json()).toEqual({ status: "not_confirmed" });
+    expect(fake.confirmed).toEqual([good]);
+  });
+
+  it("is not confirmed when its signature does not pass", async () => {
+    const { h, fake } = channel();
+    const good = `https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=t`;
+    const signed = JSON.parse(confirmation(h, good)) as Record<string, string>;
+    const response = await post(h, JSON.stringify({ ...signed, Token: "changed" }));
+    expect(response.status).toBe(400);
+    expect(fake.confirmed).toEqual([]);
+  });
+});
+
+describe("a bounce or a complaint delivered to the webhook", () => {
+  it("marks the outgoing email it is about", async () => {
+    const { h, fake } = channel();
+    for (const kind of ["Bounce", "Complaint"] as const) {
+      const b = await buyer(h);
+      const recorded = await b.scope.run((tx) =>
+        recordDealerEmail(
+          tx,
+          {
+            outbox: h.ambaron.outbox,
+            channelOn: true,
+            outreach: { mayContact: async () => true },
+          },
+          {
+            customerId: b.scope.customerId,
+            idempotencyKey: randomUUID().replaceAll("-", ""),
+            threadId: b.thread.id,
+            subject: "2024 Honda CR-V",
+            text: "Hello",
+          },
+        ),
+      );
+      if (recorded.status !== "recorded") {
+        throw new Error(`not recorded: ${recorded.status === "refused" ? recorded.reason : ""}`);
+      }
+      expect(Object.values(DEALER_EMAIL_REFUSED)).not.toContain(recorded.status);
+      await h.ambaron.outbox.dispatch(b.scope, recorded.action.id);
+      const ref = fake.sent.at(-1)?.result.providerRef ?? "";
+      const response = await post(h, fake.report(ref, kind, { at: h.clock.now() }));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ status: "received" });
+      const [stored] = await emailsOf(b);
+      expect(stored?.delivery).toBe(kind === "Bounce" ? "bounced" : "complained");
+    }
+  });
+});
+
+describe("the route with Amazon SES configured", () => {
+  it("checks SNS and reads S3 through the app's fetch alone, and stores the mail in its thread", async () => {
+    // The stand-in plays SNS and S3 here, behind the fetch the app is given: its certificate at
+    // the SNS host's address, and the stored mail at the bucket's.
+    const amazon = new FakeDealerEmail();
+    const asked: string[] = [];
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const address = String(input);
+      asked.push(`${init?.method ?? "GET"} ${address}`);
+      const s3 = `https://${STAND_IN_SES.bucket}.s3.us-east-1.amazonaws.com/`;
+      if (address.startsWith(s3)) {
+        return new Response(new Uint8Array(await amazon.store.get(address.slice(s3.length))), {
+          status: 200,
+        });
+      }
+      return amazon.fetch(input, init);
+    }) as typeof globalThis.fetch;
+    const clock = new ManualClock();
+    const config = loadConfig({
+      AMBARON_ENV: "test",
+      SIGNUP_REQUIRED: "off",
+      DEALER_EMAIL: "ses",
+      DEALER_EMAIL_DOMAIN: DOMAIN,
+      SES_REGION: "us-east-1",
+      SES_ACCESS_KEY_ID: "AKIAEXAMPLEEXAMPLE00",
+      SES_SECRET_ACCESS_KEY: "looks/like+a/secret/access/key/0000000000",
+      SES_INBOUND_BUCKET: STAND_IN_SES.bucket,
+      SES_INBOUND_TOPIC_ARN: STAND_IN_SES.topicArn,
+    } as NodeJS.ProcessEnv);
+    const app = createAmbaron(config, {
+      database,
+      model: new ScriptedModel([]),
+      clock,
+      vault: Vault.ephemeral(),
+      fetch,
+      dealerOutreach: { mayContact: async () => true },
+    });
+    expect(app.fakeDealerEmail).toBeUndefined();
+    const [customer] = await systemRun(app.db, (tx) =>
+      tx.insert(customers).values({}).returning({ id: customers.id }),
+    );
+    const scope = customerScope(app.db, customer?.id ?? "");
+    const thread = await scope.run((tx) =>
+      openThread(tx, {
+        customerId: scope.customerId,
+        counterparty: "dealer",
+        theirAddress: "sales@dealer.example",
+        domain: DOMAIN,
+      }),
+    );
+    const { body, sesId } = amazon.receive(
+      rawMail({ text: "Out the door is $27,412." }),
+      [thread.ourAddress],
+      { at: clock.now() },
+    );
+    const response = await app.http.request(ROUTE, { method: "POST", body });
+    expect(response.status).toBe(200);
+    expect(asked).toEqual([
+      `GET ${STAND_IN_SES.certUrl}`,
+      `GET https://${STAND_IN_SES.bucket}.s3.us-east-1.amazonaws.com/${sesId}`,
+    ]);
+    const stored = await scope.run((tx) =>
+      tx.select().from(dealerEmails).where(eq(dealerEmails.threadId, thread.id)),
+    );
+    expect(stored.map((email) => [email.text, email.providerRef])).toEqual([
+      ["Out the door is $27,412.", `ses:${sesId}:${thread.ourAddress.split("@")[0]}`],
+    ]);
+  });
+
+  it("wires the SES adapter as the dealer channel, with its route", async () => {
+    const config = loadConfig({
+      AMBARON_ENV: "test",
+      DEALER_EMAIL: "ses",
+      DEALER_EMAIL_DOMAIN: DOMAIN,
+      SES_REGION: "us-west-2",
+      SES_ACCESS_KEY_ID: "AKIAEXAMPLEEXAMPLE00",
+      SES_SECRET_ACCESS_KEY: "looks/like+a/secret/access/key/0000000000",
+      SES_INBOUND_BUCKET: "deals-inbound",
+      SES_INBOUND_TOPIC_ARN: "arn:aws:sns:us-west-2:123456789012:deals",
+    } as NodeJS.ProcessEnv);
+    const unreachable = (async () => {
+      throw new Error("no test reaches the network");
+    }) as unknown as typeof globalThis.fetch;
+    const app = createAmbaron(config, { database, fetch: unreachable });
+    expect(app.fakeDealerEmail).toBeUndefined();
+    // The route is there, and refuses what is not a signed SNS message without any request.
+    const response = await app.http.request(ROUTE, { method: "POST", body: "{}" });
+    expect(response.status).toBe(400);
+    expect(
+      new SesDealerEmail({
+        region: "us-west-2",
+        accessKeyId: "AKIAEXAMPLEEXAMPLE00",
+        secretAccessKey: "x",
+        fromName: "Ambaron",
+        inboundBucket: "deals-inbound",
+      }).name,
+    ).toBe("ses");
+  });
+});
+
+describe("the route", () => {
+  it("is not there while the dealer channel is off", async () => {
+    const h = harness(database);
+    const response = await h.ambaron.http.request(ROUTE, { method: "POST", body: "{}" });
+    expect(response.status).toBe(404);
+  });
+});
