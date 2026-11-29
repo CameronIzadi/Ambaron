@@ -389,21 +389,46 @@ export function safeErrorText(error: unknown, secrets: string[] = []): string {
   const details = adapterDetails(error);
   // The message is cut to leave room for the numbers, so a long one never pushes them off.
   return (
-    scrubValues(redactInbound(message), secrets).slice(0, ERROR_TEXT_MAX - details.length) + details
+    cutWhole(scrubValues(redactInbound(message), secrets), ERROR_TEXT_MAX - details.length) +
+    details
   );
 }
 
-/** " (HTTP 404, code 2)", or as much of it as the error carries, or "". */
+/**
+ * The first `max` UTF-16 units of the text, one fewer when the cut would fall inside a
+ * surrogate pair, so the stored text never ends on half a character.
+ */
+function cutWhole(text: string, max: number): string {
+  if (text.length <= max) {
+    return text;
+  }
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}
+
+/**
+ * " (HTTP 404, code 2)", or as much of it as the error carries, or "". This runs while an
+ * error is already being handled, so it never throws: details that are not an object, or
+ * that throw when read, give no suffix.
+ */
 function adapterDetails(error: unknown): string {
   if (!(error instanceof PaymentsError || error instanceof ListingSearchError)) {
     return "";
   }
-  const { status, code } = error.details;
-  const parts = [
-    ...(smallWhole(status) ? [`HTTP ${status}`] : []),
-    ...(smallWhole(code) ? [`code ${code}`] : []),
-  ];
-  return parts.length > 0 ? ` (${parts.join(", ")})` : "";
+  try {
+    const details: unknown = error.details;
+    if (typeof details !== "object" || details === null) {
+      return "";
+    }
+    const { status, code } = details as { status?: unknown; code?: unknown };
+    const parts = [
+      ...(smallWhole(status) ? [`HTTP ${status}`] : []),
+      ...(smallWhole(code) ? [`code ${code}`] : []),
+    ];
+    return parts.length > 0 ? ` (${parts.join(", ")})` : "";
+  } catch {
+    return "";
+  }
 }
 
 function smallWhole(value: unknown): value is number {

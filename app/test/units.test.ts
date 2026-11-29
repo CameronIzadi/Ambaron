@@ -1211,6 +1211,54 @@ describe("removing what must not be stored", () => {
     expect(long.endsWith("y (HTTP 429)")).toBe(true);
   });
 
+  it("writes only the numeric status when an adapter's code is not a number", () => {
+    const payments = new PaymentsError("Stripe refused the request", {
+      status: 400,
+      code: "invalid_request_error" as unknown as number,
+    });
+    expect(safeErrorText(payments)).toBe("Stripe refused the request (HTTP 400)");
+    const listings = new ListingSearchError("the listings search failed", {
+      status: 400,
+      code: "bad_query (sk_test_x)" as unknown as number,
+    });
+    expect(safeErrorText(listings)).toBe("the listings search failed (HTTP 400)");
+  });
+
+  it("never throws on an adapter's error whose details are missing, null or throw when read", () => {
+    const nulled = Object.assign(new PaymentsError("Stripe refused the request"), {
+      details: null,
+    });
+    expect(safeErrorText(nulled)).toBe("Stripe refused the request");
+    const deleted = new ListingSearchError("the listings search failed", { status: 500 });
+    Reflect.deleteProperty(deleted, "details");
+    expect(safeErrorText(deleted)).toBe("the listings search failed");
+    const throwing = new PaymentsError("Stripe refused the request", { status: 404 });
+    Object.defineProperty(throwing, "details", {
+      get() {
+        throw new Error("details could not be read");
+      },
+    });
+    expect(safeErrorText(throwing)).toBe("Stripe refused the request");
+    const throwingStatus = new ListingSearchError("the listings search failed");
+    Object.defineProperty(throwingStatus, "details", {
+      value: {
+        get status() {
+          throw new Error("status could not be read");
+        },
+      },
+    });
+    expect(safeErrorText(throwingStatus)).toBe("the listings search failed");
+  });
+
+  it("never ends the cut message on half of a surrogate pair", () => {
+    const text = safeErrorText(new PaymentsError("\u{1F600}".repeat(250), { status: 429 }));
+    expect(text.endsWith("\u{1F600} (HTTP 429)")).toBe(true);
+    expect(text).not.toMatch(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
+    );
+    expect(text.length).toBeLessThanOrEqual(500);
+  });
+
   it("adds nothing to any other kind of error, and still takes a secret out of it", () => {
     const error = new Error("refused (HTTP 404, code 2) for sk_test_Mq7Rv2Lp9Zx4Wc8N");
     Object.assign(error, { details: { status: 404, code: 2 }, status: 404, code: 2 });

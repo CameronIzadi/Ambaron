@@ -101,7 +101,7 @@ export class StripePayments implements PaymentsAdapter {
     );
     const read = z.object({ id: z.string().regex(STRIPE_ID) }).safeParse(answer);
     if (!read.success) {
-      throw new PaymentsError("Stripe's customer answer could not be read", { status: 200 });
+      throw new PaymentsError("Stripe's customer answer could not be read");
     }
     return { providerCustomerId: read.data.id };
   }
@@ -131,13 +131,11 @@ export class StripePayments implements PaymentsAdapter {
     const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
     const read = z.object({ id: z.string().regex(STRIPE_ID), url: z.string() }).safeParse(answer);
     if (!read.success) {
-      throw new PaymentsError("Stripe's checkout answer could not be read", { status: 200 });
+      throw new PaymentsError("Stripe's checkout answer could not be read");
     }
     const url = paymentPage(read.data.url);
     if (!url) {
-      throw new PaymentsError("Stripe's checkout answer named a page not on its own hosts", {
-        status: 200,
-      });
+      throw new PaymentsError("Stripe's checkout answer named a page not on its own hosts");
     }
     return { url, sessionId: read.data.id };
   }
@@ -153,13 +151,11 @@ export class StripePayments implements PaymentsAdapter {
     const answer = await this.post("/v1/billing_portal/sessions", form);
     const read = z.object({ url: z.string() }).safeParse(answer);
     if (!read.success) {
-      throw new PaymentsError("Stripe's portal answer could not be read", { status: 200 });
+      throw new PaymentsError("Stripe's portal answer could not be read");
     }
     const url = paymentPage(read.data.url);
     if (!url) {
-      throw new PaymentsError("Stripe's portal answer named a page not on its own hosts", {
-        status: 200,
-      });
+      throw new PaymentsError("Stripe's portal answer named a page not on its own hosts");
     }
     return { url };
   }
@@ -190,9 +186,7 @@ export class StripePayments implements PaymentsAdapter {
       const answer = await this.request("GET", `/v1/subscriptions?${query.toString()}`);
       const read = SubscriptionList.safeParse(answer);
       if (!read.success) {
-        throw new PaymentsError("Stripe's list of subscriptions could not be read", {
-          status: 200,
-        });
+        throw new PaymentsError("Stripe's list of subscriptions could not be read");
       }
       seen.push(...read.data.data);
       // The newest first, so that of two that give Plus, the latest is the one named.
@@ -217,7 +211,7 @@ export class StripePayments implements PaymentsAdapter {
       }
       after = last.id;
     }
-    throw new PaymentsError("Stripe's list of subscriptions could not be read", { status: 200 });
+    throw new PaymentsError("Stripe's list of subscriptions could not be read");
   }
 
   private post(path: string, form: URLSearchParams, idempotencyKey?: string): Promise<unknown> {
