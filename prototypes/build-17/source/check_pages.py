@@ -18,7 +18,9 @@ from playwright.sync_api import sync_playwright
 from assemble import BUILD, HERE, PAGES
 
 OUT = HERE / "preview" / "checks"
-STATES = {"signin": ["", "sent", "link", "expired", "start"], "account": ["", "plus"]}
+STATES = {"signin": ["", "sent", "link", "expired", "join", "start"], "account": ["", "plus"]}
+# what a page with states shows when it is opened with no state
+FIRST = {"signin": "form", "account": "free"}
 VIEWS = [("1440", 1440, 900, False), ("320", 320, 568, True), ("360", 360, 740, True), ("390", 390, 844, True),
          ("430", 430, 932, True), ("land", 844, 390, True)]
 # A control may be drawn smaller than 44px and still take a thumb: its ::after is laid over it as the area
@@ -85,10 +87,13 @@ def run(only):
                     pg.evaluate("scrollTo({top: 0, behavior: 'instant'})")
                     pg.wait_for_timeout(500)
                     info = pg.evaluate("({sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth})")
+                    shown = pg.evaluate("(document.querySelector('[data-view]') || {dataset: {}}).dataset.view || ''")
                     small = pg.evaluate(SMALL) if phone else []
                     stem = f"{name}{'-' + state if state else ''}-{label}"
                     pg.screenshot(path=str(OUT / f"{stem}.png"), full_page=True)
                     notes = []
+                    if name in STATES and shown != (state or FIRST[name]):
+                        notes.append(f"STATE asked for {state or FIRST[name]!r}, the page shows {shown!r}")
                     if info["sw"] > info["cw"]:
                         notes.append(f"OVERFLOW {info['sw']} > {info['cw']}")
                     if errors:

@@ -1,5 +1,5 @@
 <style>
-/* Sign-in: five states of one page, one shown at a time by data-view (form, sent, link, expired, start).
+/* Sign-in: six states of one page, one shown at a time by data-view (form, sent, link, expired, join, start).
    Layout A (form, sent, start) is Claude's sign-in page: the form in a white panel on the left, a rounded
    picture card on the right; the card holds our own product on its own colour ground, as Lovable's does.
    Layout B (link, expired) is Harvey's: one centred column, one button. */
@@ -11,6 +11,7 @@
 .kt-signin[data-view="form"] [data-state="form"],
 .kt-signin[data-view="sent"] [data-state="sent"],
 .kt-signin[data-view="start"] [data-state="start"],
+.kt-signin[data-view="join"] [data-state="join"],
 .kt-signin[data-view="link"] [data-state="link"],
 .kt-signin[data-view="expired"] [data-state="expired"] { display: grid }
 .kt-signin[data-view="link"] .kt-signin__a,
@@ -41,6 +42,18 @@
 }
 .kt-signin__form { display: grid; gap: 16px; margin-top: 32px; padding: 28px }
 .kt-signin__form + .kt-signin__small { margin-top: 20px }
+/* Continue with Google, as Claude's and Lovable's sign-in pages have it: a quiet full-width pill above the
+   field, then "or". Google vouches for the email address, so nothing has to be sent to check it. */
+.kt-signin .kt-signin__google { display: flex; width: 100%; gap: 10px; background: var(--bg-2); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line) }
+.kt-signin .kt-signin__google:hover { background: var(--bg-3); color: var(--ink) }
+.kt-signin__google svg { flex: none }
+.kt-signin__form > * { min-width: 0 }
+@media (max-width: 359px) {
+  .kt-signin__form { padding: 20px }
+  .kt-signin .kt-signin__google { padding-inline: 12px }
+}
+.kt-signin__or { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; font-size: 13.5px; line-height: 1; color: var(--ink-3) }
+.kt-signin__or::before, .kt-signin__or::after { content: ""; height: 1px; background: var(--line) }
 .kt-signin__lead + .kt-signin__small { margin-top: 24px }
 
 /* One step left */
@@ -93,7 +106,7 @@
      of "Check your texts" jumped 13px). The form and "Check your texts" start at the same height, so the
      heading stays put when the form is sent. */
   .kt-signin__main { align-items: start; min-height: var(--stage); padding-top: 0 }
-  .kt-signin__state { width: min(420px, 100%); padding-top: max(40px, calc((var(--stage) - 412px) / 2)) }
+  .kt-signin__state { width: min(420px, 100%); padding-top: max(40px, calc((var(--stage) - 516px) / 2)) }
   .kt-signin__state[data-state="start"] { width: min(460px, 100%); padding-block: 32px }
   /* The card keeps its own height whatever the column beside it does, and stays in view under the nav
      while a longer column ("One step left" on a short window) scrolls past it. */
@@ -156,6 +169,13 @@
 }
 .kt-signin .im--me { align-self: flex-end; background: var(--blue); color: #FFFFFF; text-wrap: balance }
 .kt-signin .im--ag { align-self: flex-start; background: var(--gray); color: #000000 }
+/* what the thread shows depends on the page: the sign-in text on the sign-in pages, the buyer's first
+   message on the page that starts an account */
+.kt-signin .ip [data-only="join"] { display: none }
+.kt-signin[data-view="join"] .ip [data-only="join"] { display: block }
+.kt-signin[data-view="join"] .ip [data-only="signin"] { display: none }
+.kt-signin .im--me.im--tail::before { content: ""; position: absolute; z-index: -1; bottom: 0; width: 18px; height: 16px; right: -5px; background: var(--blue); border-bottom-left-radius: 15px 13px }
+.kt-signin .im--me.im--tail::after { content: ""; position: absolute; z-index: -1; bottom: 0; width: 10px; height: 16px; right: -10px; background: #FFFFFF; border-bottom-left-radius: 9px }
 .kt-signin .im--ag.im--tail::before { content: ""; position: absolute; z-index: -1; bottom: 0; width: 18px; height: 16px }
 .kt-signin .im--ag.im--tail::after { content: ""; position: absolute; z-index: -1; bottom: 0; width: 10px; height: 16px; background: #FFFFFF }
 .kt-signin .im--ag.im--tail::before { left: -5px; background: var(--gray); border-bottom-right-radius: 15px 13px }
@@ -249,15 +269,32 @@
 
       <div class="kt-signin__state" data-state="form">
         <h1 class="kt-signin__h1" tabindex="-1">Welcome back.</h1>
-        <p class="kt-signin__lead">Enter the number you text Ambaron from. Ambaron texts you a link that signs you in.</p>
+        <p class="kt-signin__lead">Sign in with Google, or with a link texted to the number you text Ambaron from.</p>
         <form class="kt-signin__panel kt-signin__form" id="signin-form" method="dialog">
+          <a class="btn btn--lg kt-signin__google" href="@@href:account#plus@@"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2045c0-.6381-.0573-1.2518-.1636-1.8409H9v3.4814h4.8436c-.2086 1.125-.8427 2.0782-1.7959 2.7164v2.2581h2.9087c1.7018-1.5668 2.6836-3.874 2.6836-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.4673-.8059 5.9564-2.1805l-2.9087-2.2581c-.8059.54-1.8368.8591-3.0477.8591-2.3441 0-4.3282-1.5832-5.036-3.7105H.9574v2.3318C2.4382 15.9832 5.4818 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.71c-.18-.54-.2823-1.1168-.2823-1.71s.1023-1.17.2823-1.71V4.9582H.9574C.3477 6.1732 0 7.5477 0 9s.3477 2.8268.9574 4.0418L3.964 10.71z"/><path fill="#EA4335" d="M9 3.5795c1.3214 0 2.5077.4541 3.4405 1.346l2.5813-2.5814C13.4632.8918 11.4259 0 9 0 5.4818 0 2.4382 2.0168.9574 4.9582L3.964 7.29C4.6718 5.1627 6.6559 3.5795 9 3.5795z"/></svg>Continue with Google</a>
+          <p class="kt-signin__or">or</p>
           <div class="kt-field">
             <label for="signin-phone">Phone number</label>
             <input type="tel" id="signin-phone" name="phone" autocomplete="tel" inputmode="tel" maxlength="40" required placeholder="(305) 555-0142">
           </div>
           <button class="btn btn--lg btn--block" type="submit">Text me a link</button>
         </form>
-        <p class="kt-signin__small">No password to remember. New to Ambaron? <a class="kt-link" href="@@href:start@@">Get started</a></p>
+        <p class="kt-signin__small">No password to remember. New to Ambaron? <a class="kt-link" href="#join">Get started</a></p>
+      </div>
+
+      <div class="kt-signin__state" data-state="join">
+        <h1 class="kt-signin__h1" tabindex="-1">Get started.</h1>
+        <p class="kt-signin__lead">Continue with Google or your email. Then send Ambaron your first text.</p>
+        <form class="kt-signin__panel kt-signin__form" id="join-form" method="dialog">
+          <a class="btn btn--lg kt-signin__google" href="#start"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2045c0-.6381-.0573-1.2518-.1636-1.8409H9v3.4814h4.8436c-.2086 1.125-.8427 2.0782-1.7959 2.7164v2.2581h2.9087c1.7018-1.5668 2.6836-3.874 2.6836-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.4673-.8059 5.9564-2.1805l-2.9087-2.2581c-.8059.54-1.8368.8591-3.0477.8591-2.3441 0-4.3282-1.5832-5.036-3.7105H.9574v2.3318C2.4382 15.9832 5.4818 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.71c-.18-.54-.2823-1.1168-.2823-1.71s.1023-1.17.2823-1.71V4.9582H.9574C.3477 6.1732 0 7.5477 0 9s.3477 2.8268.9574 4.0418L3.964 10.71z"/><path fill="#EA4335" d="M9 3.5795c1.3214 0 2.5077.4541 3.4405 1.346l2.5813-2.5814C13.4632.8918 11.4259 0 9 0 5.4818 0 2.4382 2.0168.9574 4.9582L3.964 7.29C4.6718 5.1627 6.6559 3.5795 9 3.5795z"/></svg>Continue with Google</a>
+          <p class="kt-signin__or">or</p>
+          <div class="kt-field">
+            <label for="join-email">Email address</label>
+            <input type="email" id="join-email" name="email" autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254" required placeholder="name@example.com">
+          </div>
+          <button class="btn btn--lg btn--block" type="submit">Continue</button>
+        </form>
+        <p class="kt-signin__small">You do not type your phone number. Ambaron learns it from your first text. Already texting Ambaron? <a class="kt-link" href="#top">Sign in</a></p>
       </div>
 
       <div class="kt-signin__state" data-state="sent">
@@ -322,6 +359,9 @@
             <span class="ip__btn"><svg width="21" height="14" viewBox="0 0 27 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="1" y="2" width="17" height="14" rx="4" fill="none"/><path d="M18 7.5l7-4v11l-7-4z" fill="none"/></svg></span>
           </div>
           <div class="ip__thread">
+            <p class="im im--time" data-only="join"><b>Tuesday</b> 9:14 PM</p>
+            <p class="im im--me im--tail" data-only="join">2022 or newer compact SUV, under $28,000 out the door, not white</p>
+            <p class="im im--ag im--tail" data-only="join">Got it. Watching every listing within 50 miles.</p>
             <p class="im im--time"><b>Thursday</b> 6:42 AM</p>
             <div class="im im--ag im--card">
               <img class="im__photo" src="@@p-01@@" alt="Grey 2022 Honda CR-V EX on a dealer lot" width="800" height="450" decoding="async">
@@ -330,13 +370,13 @@
               <em>$25,480 · about $900 under market</em>
             </div>
             <p class="im im--ag im--tail">Listed 9 min ago. Want written quotes from three dealers?</p>
-            <p class="im im--time"><b>Today</b> 9:41 AM</p>
-            <p class="im im--ag">Your Ambaron sign-in link:</p>
-            <div class="im im--ag im--link im--next">
+            <p class="im im--time" data-only="signin"><b>Today</b> 9:41 AM</p>
+            <p class="im im--ag" data-only="signin">Your Ambaron sign-in link:</p>
+            <div class="im im--ag im--link im--next" data-only="signin">
               <span class="im__band"><span class="im__mark">A</span></span>
               <span class="im__title">Sign in to Ambaron</span>
             </div>
-            <p class="im im--ag im--tail im--next">It works once and expires in 10 minutes. If you did not ask for it, ignore this text.</p>
+            <p class="im im--ag im--tail im--next" data-only="signin">It works once and expires in 10 minutes. If you did not ask for it, ignore this text.</p>
           </div>
           <div class="ip__bar">
             <span class="ip__plus"><svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11" fill="none"/></svg></span>
@@ -407,6 +447,7 @@
     <a href="#sent">Check your texts</a>
     <a href="#link">The texted link</a>
     <a href="#expired">A link that no longer works</a>
+    <a href="#join">Get started</a>
     <a href="#start">One step left</a>
   </div>
 </div>
@@ -415,12 +456,13 @@
 (() => {
   const root = document.querySelector('section.kt-signin');
   if (!root) return;
-  const VIEWS = ['form', 'sent', 'link', 'expired', 'start'];
+  const VIEWS = ['form', 'sent', 'link', 'expired', 'join', 'start'];
   const TITLES = {
     form: 'Sign in | Ambaron',
     sent: 'Check your texts | Ambaron',
     link: 'Sign in to Ambaron',
     expired: 'This link does not work | Ambaron',
+    join: 'Sign up | Ambaron',
     start: 'Text Ambaron to start | Ambaron'
   };
   const toView = (hash) => {
@@ -431,12 +473,17 @@
 
   /* The drawn phone never moves. An example text that "arrived" around the moment the form was sent could
      be read as proof that a link went out, and the page must look the same whatever was typed. */
+  /* The thread in the drawn phone differs on the page that starts an account, so its description does too. */
+  const phone = root.querySelector('.ip[data-phone="msg"]');
+  const SIGNIN_LABEL = phone ? phone.getAttribute('aria-label') : '';
+  const JOIN_LABEL = 'Example of a text thread with Ambaron in Messages. You: 2022 or newer compact SUV, under $28,000 out the door, not white. Ambaron: Got it. Watching every listing within 50 miles. Then a photo card of a 2022 Honda CR-V EX, and: Listed 9 min ago. Want written quotes from three dealers?';
   let loaded = false;
   const apply = () => {
     const view = toView(location.hash);
     const changed = root.dataset.view !== view;
     root.dataset.view = view;
     document.title = TITLES[view];
+    if (phone) phone.setAttribute('aria-label', view === 'join' ? JOIN_LABEL : SIGNIN_LABEL);
     strip.forEach((a) => {
       if (toView(a.getAttribute('href')) === view) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
@@ -444,9 +491,14 @@
     if (!loaded) { loaded = true; return; }
     /* a hash this page does not know leaves the reader where they were */
     if (!changed) return;
-    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    /* each of these is its own page on the real site, so nothing half-typed outlives the one it was typed on */
+    root.querySelectorAll('form').forEach((f) => f.reset());
     const h = root.querySelector('[data-state="' + view + '"] h1');
     if (h) h.focus({ preventScroll: true });
+    /* again after the browser has put back the scroll position it kept for Back, so the heading is on screen */
+    const toTop = () => window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    toTop();
+    requestAnimationFrame(toTop);
   };
   apply();
   window.addEventListener('hashchange', apply);
@@ -463,6 +515,18 @@
       location.hash = 'sent';
     });
     root.querySelectorAll('[data-signin-again]').forEach((a) => a.addEventListener('click', () => { field.value = ''; }));
+  }
+
+  /* Starting an account with an email address: a well-formed one leads to "One step left". The address is
+     not kept, shown or put in the address bar. */
+  const join = root.querySelector('#join-form');
+  if (join) {
+    join.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!join.checkValidity()) { join.reportValidity(); return; }
+      join.reset();
+      location.hash = 'start';
+    });
   }
 })();
 </script>

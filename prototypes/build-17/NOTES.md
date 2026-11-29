@@ -7,12 +7,17 @@ know.
 ## State (2026-11-28)
 
 - Build 17 holds four pages, each a complete file that opens locally: `ambaron-standalone.html` (home),
-  `pricing.html`, `signin.html` (five states), `account.html` (two states).
+  `pricing.html`, `signin.html` (six states), `account.html` (two states).
 - It was copied from build 16, which is committed. Build 16 is untouched and still in the project (see
   "Things Cameron should know").
 - Checked: see "What was checked" below.
-- Reviewed once by Sol 6.2 at xhigh. What was fixed and what was left is below.
-- Committed on `agent-build` in small commits and pushed, after Cameron asked for that in this session.
+- Reviewed twice by Sol 6.2 at xhigh: the first build, then the second round of changes. What was fixed and
+  what was left is below.
+- Committed in small commits and pushed, after Cameron asked for that in this session. The first thirteen
+  commits (`b924d5f` to `af516b7`) went onto `agent-build` before the lead session asked for a branch of its
+  own. Everything since is on `website-pages`, which is cut from `af516b7`, in a worktree at
+  `.claude/worktrees/website-pages`. So the copy of build 17 in the main folder is the first round only,
+  until `website-pages` is merged.
 
 ## What Cameron chose (2026-11-28)
 
@@ -26,6 +31,9 @@ know.
 | The sign-in page on a wide screen | The form on the left and the iPhone on a Dawn card on the right. Phones get the form alone. |
 | What the account page shows besides the conversations setting, phone, email and sign-out | "Plan and usage", "Delete my data", and in his own words "Any cars they asked to look for". He did not pick the alerts switch, so there is none. |
 | Naming where Ambaron is available | Say nothing. |
+| How the plans state the text allowance (second round) | "Limited" on Free and five times that on Plus, as the products you talk to do. The counts stay in the questions. |
+| Other ways to sign up and sign in (second round) | Add "Continue with Google". No emailed link. |
+| How Ambaron learns the number of a buyer who starts with Google (second round) | From their first text, as today. No number is typed. |
 
 My reading of "Any cars they asked to look for": the buyer's searches, each shown as Ambaron read it back,
 with the cars Ambaron has shown for it so far. The group is headed "Cars you asked Ambaron to find". If he
@@ -89,6 +97,33 @@ meant only the searches, the three small car cards come out.
 17. **"One step left" has the QR block twice in its markup,** once before the button (shown above 960px) and
     once after the written-out text (shown below it), so what a screen reader reads follows what is seen.
 18. **The account page shows the masked number as the server writes it,** with asterisks: `***-***-0142`.
+19. **The second round (Cameron, 2026-11-28, after seeing the pages).** He asked two things: whether other
+    companies print how much usage each plan gets, and whether a buyer should be able to sign in and sign up
+    with email "like google account", typing their phone number at sign-up.
+    - What the captures showed: five of ten pricing pages print a number (Lovable, Clay, ElevenLabs, Modal,
+      Baseten, which sell metered credits) and five print "limited" and a multiple (Claude, Cursor, Mistral,
+      Perplexity, Granola, which are products you talk to). Seven of eleven sign-in pages offer Google.
+    - What I told him about the server: the sign-up email is unverified and nothing signs in with it; Ambaron
+      cannot send email; and a typed phone number is the risky part, because a typed number that is trusted
+      lets anyone attach another person's number to their account, and a code texted to a typed number lets
+      the form be used to text strangers.
+    - What he chose is in the table above. The typed phone number from his message is not in the design.
+20. **"5x the texts of Free"** on the Plus card and "5x Free" in the table. 150 is five times 30. The
+    counts are in the question "How many texts do I get?".
+21. **A sixth sign-in state, "Get started" (`#join`),** is the server's `GET /signup` with Google added:
+    "Continue with Google", "or", one email field. Both lead to "One step left". The sign-in form's "Get
+    started" link goes there. The home page keeps its one email field and nothing under it, which is
+    Cameron's rule for that page, so Google is not on the home page.
+22. **The drawn phone on "Get started" shows the buyer's first message and Ambaron's answer,** from the home
+    page's thread, where the sign-in pages show the sign-in text. It is one phone in the markup with parts
+    shown per page, and the script swaps its description for screen readers.
+23. **The account page's two states now also show the two kinds of email address:** typed ("Not verified", on
+    the Free state) and from Google ("Verified by Google", on the Plus state), with a "Sign-in" row that says
+    how this buyer signs in. Tying those to Free and Plus is only for the mock: the two do not go together.
+24. **The Google mark in the button is Google's own four-colour "G",** as its sign-in button is drawn
+    everywhere. It is the one third-party mark on the pages.
+25. **The reviewer's strip uses the fallback font too.** With a sixth link its last row re-wrapped when the
+    web font arrived, which the load check counted as a shift of 0.03 to 0.04 on a phone.
 
 ## Tradeoffs
 
@@ -117,9 +152,11 @@ meant only the searches, the three small car cards come out.
 
 ## What was checked
 
-- `check_pages.py`: 0 problems across 54 page, state and width combinations. No sideways overflow, no
+- `check_pages.py`: 0 problems across 60 page, state and width combinations (54 before the sixth sign-in
+  state). No sideways overflow, no
   console errors, the menu opens under 960px on every page, every link resolves.
-- `check_flows.py`: 112 steps, 0 failed, on a desktop and on a 390px touch phone. It includes: two
+- `check_flows.py`: 144 steps, 0 failed, on a desktop and on a 390px touch phone (112 before the second
+  round). It includes: two
   different phone numbers give a "Check your texts" page that is the same byte for byte; the number and the
   email address never reach the address bar; Back does not bring the address back.
 - Load shifts with fonts delayed 900 ms, at 1440 x 900, 1366 x 650, 1024 x 768 and 390 x 844, every page
@@ -151,7 +188,18 @@ storage), heading order, the table's semantics, control names, keyboard focus, r
 The fixes were not sent back for a second review. The stopping rule from the project notes was applied: fix
 a fault in what was just built, and write the rest down.
 
-Left, and why:
+**The second review (the second round's changes only).** It found the sign-in privacy rule still clean: two
+numbers give the same page and the same picture, and nothing typed reaches the address bar or storage.
+Fixed from it: a half-typed email address or number outlived the page it was typed on (the forms are now
+cleared on every change of page); "Continue with Google" on the sign-in page opened the account example
+that says "Not verified" (it opens the one whose address came from Google); focus could land off screen
+after Back on a small phone; the form's controls ran 20px past the panel's padding at 320px; the question
+about texts said "about 150" beside a card that says "5x" (it now says "about five times that, around
+150"); and the checks did not look at what was left in a field or at which page had opened. These fixes
+were not sent back for a third review. Left: on a desktop window 480px tall the form's button is below the
+first screen.
+
+Left from the first review, and why:
 - **The home page's phone menu needs script.** Under 960px the nav's links are in a menu whose button shows
   only once the script has run. That is build 16's behaviour and the home page was to stay as it was.
 - **The home page still has `mcp.ambaron.app` in its "Works wherever you start" panel** and two upper-case
@@ -204,6 +252,25 @@ Each part of the account page, as the brief asked:
 | The Buying Pass's status | Needs new server work: the pass is not built |
 | The searches and the cars shown for each | Needs new server work: `app/AGENTS.md` lists "a page that shows the buyer their searches or the cars Ambaron keeps" as not built |
 | Delete my data and its confirm step | Needs new server work: also listed as not built |
+| "Verified by Google" on the Email row, and the Sign-in row | Needs new server work: there is no Google sign-in |
+
+**Google sign-in is new server work, and it changes the contract.** `app/docs/account.md` says today that the
+email address "is not verified, and it is not an identity", that nothing signs in with it, and that it is
+never written to `customer_identities` (rules 13 to 16). With Google:
+- An address Google has vouched for is a proved identity. It can be written to `customer_identities` (kind
+  `google`, the account's stable id from Google, not the address), and a session can be started from it.
+  An address typed into the form stays as it is today: unverified, never an identity.
+- Signing up with Google still ends at "One step left". The code in the first text ties the number that
+  texted to the Google account, as it ties it to a typed address today. Rule 16 changes: the browser that
+  signed up with Google may be signed in once the text arrives, because Google has proved who is at the
+  browser. For a typed address the rule stays.
+- Signing in with Google for an account that does not exist yet should go to "One step left", not to an
+  error. Saying "there is no account for this Google account" is safe: the person has proved the account
+  is theirs.
+- It needs a Google OAuth client, its two secrets in the settings, a callback route, and a `state` value
+  tied to the browser. The redirect to Google is a server redirect, which the page's
+  Content-Security-Policy allows. Google's button art is an inline `<svg>`, which it also allows.
+- It does not need Ambaron to send email, and it does not need a phone number typed anywhere.
 
 What the port has to replace, page by page:
 
@@ -251,10 +318,15 @@ Under "Design work":
   problem. `tools/load_probe.py` samples the home page's hero only; for other pages, list the browser's
   layout shifts with fonts delayed.
 - The pricing page follows the plans of 2026-11-28 and leaves out, at Cameron's word that day: how long a
-  pass lasts, any refund, any state's name, and the ownership watch under Plus. It never says dealers do
+  pass lasts, any refund, any state's name, and the ownership watch under Plus. It states the text allowance
+  as "Limited" and "5x", as the products you talk to do (Claude, Cursor, Mistral), with the counts only in
+  the questions. Searches and checks a day are numbers. It never says dealers do
   not pay Ambaron. Its buttons lead to the email field: nothing is bought on the website.
-- The sign-in pages match `app/docs/account.md`: one phone-number field, a texted link, no password. The
-  page after the form is the same whatever was typed. Nothing on it may move or change in a way that could
+- The sign-in pages show two ways in: "Continue with Google" (Cameron, 2026-11-28; not built on the
+  server, and it changes `app/docs/account.md`, rules 13 to 16) and the server's own phone number and texted
+  link, with no password. A buyer who starts with Google still sends a first text, and that text supplies
+  their number: no phone number is typed at sign-up. The page after the phone form is the same whatever was
+  typed. Nothing on it may move or change in a way that could
   read as proof a link was sent: the drawn phone there is still.
 - The account page shows searches and never edits them (only the buyer's own text changes a search), and
   shows the email address with "Not verified".
