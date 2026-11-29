@@ -400,6 +400,27 @@ describe("a verified delivery about a pass's checkout", () => {
     expect(h.messaging.bodies(phone)).toHaveLength(texts);
   });
 
+  it("raises an event that holds none of the provider's ids, which the buyer's own run could read", async () => {
+    const h = harness(database, { script: passScript });
+    const { customerId, scope, checkout, bound } = await offered(h);
+    fake(h).passPresent.set(checkout.sessionId, paid());
+    await deliver(h, checkoutEvent("checkout.session.completed", checkout.sessionId, bound));
+    // A second, once the payment's id is on record.
+    await deliver(h, checkoutEvent("checkout.session.completed", checkout.sessionId, bound));
+    expect((await onlyPass(h, customerId)).providerPaymentId).toBe("pi_Paid1");
+    const stored = await scope.run((tx) =>
+      tx.select({ payload: events.payload }).from(events).where(eq(events.type, "pass.changed")),
+    );
+    expect(stored).toHaveLength(2);
+    for (const { payload } of stored) {
+      expect(payload).toMatchObject({ providerCustomerId: null, providerPaymentId: null });
+      const said = JSON.stringify(payload);
+      for (const id of [bound, "pi_Paid1", checkout.sessionId]) {
+        expect(said).not.toContain(id);
+      }
+    }
+  });
+
   it("ends an offered pass whose checkout Stripe says expired, and sends nothing", async () => {
     const h = harness(database, { script: passScript });
     const { phone, customerId, checkout, bound } = await offered(h);

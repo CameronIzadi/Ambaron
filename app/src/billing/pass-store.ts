@@ -99,8 +99,10 @@ function dueBy(at: Date) {
  * when no stored pass names that checkout. In the same step, under the buyer's lock, the pass is
  * owed an ask by `owedBy` at the latest and its `lookup_seq` moves on, so an ask that started
  * before this delivery arrived is not applied, and a delivery whose event is then dropped still
- * leaves housekeeping an ask to make. The event carries the buyer's bound provider customer and
- * the payment id already on record, for the record only: the session's id is carried nowhere.
+ * leaves housekeeping an ask to make. The event carries none of the provider's ids: not the
+ * session's, the provider customer's or the payment's. The run role can read its own buyer's
+ * events, which it may not do of a pass's provider ids, and the handler finds the binding and
+ * the pass itself.
  */
 export async function passForSession(
   db: Db,
@@ -122,23 +124,18 @@ export async function passForSession(
       .update(passes)
       .set({ lookupSeq: sql`${passes.lookupSeq} + 1`, reconcileDueAt: dueBy(input.owedBy) })
       .where(eq(passes.id, found.id))
-      .returning({ providerPaymentId: passes.providerPaymentId });
+      .returning({ id: passes.id });
     if (!owed) {
       return undefined;
     }
-    const [binding] = await tx
-      .select({ provider: billingAccounts.provider, id: billingAccounts.providerCustomerId })
-      .from(billingAccounts)
-      .where(eq(billingAccounts.customerId, found.customerId))
-      .limit(1);
     return {
       type: "pass.changed",
       source: "pass",
       externalId: input.eventId,
       customerId: found.customerId,
       provider: input.provider,
-      providerCustomerId: binding?.provider === input.provider ? (binding.id ?? null) : null,
-      providerPaymentId: owed.providerPaymentId,
+      providerCustomerId: null,
+      providerPaymentId: null,
     };
   });
 }
