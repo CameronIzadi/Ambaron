@@ -20,6 +20,7 @@ import type { FoundListings } from "../listings/desk.js";
 import {
   type ListingRow,
   loadListings,
+  numberStillCarries,
   searchListings,
   shownVins,
   storeListings,
@@ -239,7 +240,12 @@ async function reportSaved(
   ctx: ToolContext,
   kit: ToolKit,
   action: ActionRow,
-  extra: { cars: ListingRow[]; matchingNow: number | null; carried: number | null },
+  extra: {
+    cars: ListingRow[];
+    matchingNow: number | null;
+    carried: number | null;
+    numbersKept: boolean;
+  },
 ): Promise<ToolOutput> {
   const status = await kit.dispatchText(ctx, action);
   const searchId = readBackOf(action);
@@ -278,7 +284,7 @@ async function reportSaved(
       ok: true,
       status: "saved",
       ...facts,
-      note: `Code has texted the buyer what the search is and the newest cars, with every figure. The search is running.${kept ? " The cars the buyer was already shown keep their numbers and were not shown again." : ""} Do not repeat the read-back or the cars, and do not type any figure of those cars.`,
+      note: `Code has texted the buyer what the search is and the newest cars, with every figure. The search is running.${kept ? (extra.numbersKept ? " The cars the buyer was already shown keep their numbers and were not shown again." : " The cars the buyer was already shown were not shown again.") : ""} Do not repeat the read-back or the cars, and do not type any figure of those cars.`,
     };
   }
   if (status === "in_progress") {
@@ -353,7 +359,12 @@ async function saveSearch(
   const key = ctx.nextKey(label);
   const earlier = await ctx.scope.run((tx) => ctx.outbox.findByKey(tx, key));
   if (earlier) {
-    return reportSaved(ctx, kit, earlier, { cars: [], matchingNow: null, carried: null });
+    return reportSaved(ctx, kit, earlier, {
+      cars: [],
+      matchingNow: null,
+      carried: null,
+      numbersKept: false,
+    });
   }
 
   const now = ctx.clock.now();
@@ -376,12 +387,13 @@ async function saveSearch(
     async (
       tx,
     ): Promise<
-      { action: ActionRow; cars: ListingRow[]; carried: number | null } | { refused: ToolOutput }
+      | { action: ActionRow; cars: ListingRow[]; carried: number | null; numbersKept: boolean }
+      | { refused: ToolOutput }
     > => {
       await lockCustomer(tx, ctx.scope.customerId);
       const again = await ctx.outbox.findByKey(tx, key);
       if (again) {
-        return { action: again, cars: [] as ListingRow[], carried: null };
+        return { action: again, cars: [] as ListingRow[], carried: null, numbersKept: false };
       }
       // Asked again under the buyer's lock, where nothing can change between the check and
       // the record.
@@ -411,7 +423,9 @@ async function saveSearch(
       // A change keeps the cars the buyer was already shown: they are not shown again, and
       // they take their numbers into the new search once its read-back has gone out
       // (activateReadBack). Three quick changes once sent nine cards with one car four times.
-      const seen = replaces ? await shownVins(tx, replaces.id, now) : new Set<string>();
+      const seen = replaces
+        ? await shownVins(tx, replaces.id, now)
+        : new Map<string, Date | null>();
       const cars = await storeListings(
         tx,
         ctx.scope.customerId,
@@ -419,15 +433,22 @@ async function saveSearch(
         found.listings.slice(0, FIRST_RESULTS),
         now,
         "saved",
-        { shownLife: seen },
+        { shownLife: new Set(seen.keys()) },
       );
       const shown = cars.filter((car) => !seen.has(car.vin)).slice(0, READ_BACK_CARS);
-      const carried = cars.filter((car) => seen.has(car.vin)).length;
+      const carriedCars = cars.filter((car) => seen.has(car.vin));
+      const carried = carriedCars.length;
+      // A carried car keeps its number only while list numbers still carry on (carryShown), so
+      // the read-back says the cars keep their numbers only when one of them does.
+      const numbersKept = carriedCars.some((car) =>
+        numberStillCarries(seen.get(car.vin) ?? null, now),
+      );
       const body = readBackText(fields, {
         checksPerDay: allowed.checkTimes.length,
         cars: shown.length,
         change: replaces !== undefined,
         carriedOver: carried,
+        numbersKept,
       });
       const { action } = await kit.recordText(ctx, tx, key, body, {
         readBack: { search: searchId, ...(replaces ? { replaces: replaces.id } : {}) },
@@ -451,7 +472,7 @@ async function saveSearch(
       if (timezone) {
         await tx.update(customers).set({ timezone }).where(eq(customers.id, ctx.scope.customerId));
       }
-      return { action, cars: shown, carried };
+      return { action, cars: shown, carried, numbersKept };
     },
   );
   if ("refused" in stored) {
@@ -461,6 +482,7 @@ async function saveSearch(
     cars: stored.cars,
     matchingNow: found.total,
     carried: stored.carried,
+    numbersKept: stored.numbersKept,
   });
 }
 

@@ -225,6 +225,38 @@ describe("the read-back", () => {
         expect.stringMatching(/^Changed\. Watching for: /),
         lead,
       ]);
+      // With their numbers still carrying on, said outright too.
+      expect(
+        readBackText(fields(), {
+          checksPerDay: 1,
+          cars,
+          change: true,
+          carriedOver,
+          numbersKept: true,
+        }),
+      ).toBe(text);
+    },
+  );
+
+  it.each([
+    [3, "Here are the newest matches you have not seen yet."],
+    [2, "Here are the newest matches you have not seen yet."],
+    [1, "Here is the newest match you have not seen yet."],
+    [0, "Nothing new to show you right now: the newest matches are cars you have already seen."],
+  ])(
+    "ends a change with %i cards, whose carried cars' numbers no longer carry on, without promising numbers",
+    (cars, lead) => {
+      const text = readBackText(fields(), {
+        checksPerDay: 1,
+        cars,
+        change: true,
+        carriedOver: 2,
+        numbersKept: false,
+      });
+      expect(text.split("\n\n")).toEqual([
+        expect.stringMatching(/^Changed\. Watching for: /),
+        lead,
+      ]);
     },
   );
 

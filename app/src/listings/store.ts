@@ -256,12 +256,16 @@ export async function markListingsShown(
 }
 
 /**
- * The VINs of one search's cars the buyer has been shown that have not run out. A car told
- * gone is not among them. In the buyer's scope.
+ * The VINs of one search's cars the buyer has been shown that have not run out, each with when
+ * it was last shown. A car told gone is not among them. In the buyer's scope.
  */
-export async function shownVins(tx: Tx, searchId: string, now: Date): Promise<Set<string>> {
+export async function shownVins(
+  tx: Tx,
+  searchId: string,
+  now: Date,
+): Promise<Map<string, Date | null>> {
   const rows = await tx
-    .select({ vin: listings.vin })
+    .select({ vin: listings.vin, shownAt: listings.shownAt })
     .from(listings)
     .where(
       and(
@@ -270,16 +274,27 @@ export async function shownVins(tx: Tx, searchId: string, now: Date): Promise<Se
         gt(listings.expiresAt, now),
       ),
     );
-  return new Set(rows.map((row) => row.vin));
+  return new Map(rows.map((row) => [row.vin, row.shownAt]));
+}
+
+/**
+ * Whether a number a car was shown with still carries on at `now`: list numbers carry on for
+ * LIST_NUMBERS_CARRY_MS from when the car was last shown, and then the next list starts again
+ * at 1 (nextListNumber), so an older number could be another car's.
+ */
+export function numberStillCarries(shownAt: Date | null, now: Date): boolean {
+  return shownAt !== null && shownAt.getTime() > now.getTime() - LIST_NUMBERS_CARRY_MS;
 }
 
 /**
  * Carries the cars the buyer was shown under one search into the search that replaces it
  * (docs/searches.md, "A changed search"): each row of `to` still considered whose VIN has a
- * shown row in `from` that has not run out takes that row's status, when it was shown, its
- * number and the price it was shown at, exactly as stored. So "number 2" still names the car,
- * the next list's numbers carry on past it, and a price drop is measured from the price the
- * buyer last read. A gone row is neither read nor written: only shown rows are read and only
+ * shown row in `from` that has not run out takes that row's status, when it was shown and the
+ * price it was shown at, exactly as stored, and its number while that number still carries on
+ * (numberStillCarries), as markListingsShown keeps one. So "number 2" still names the car and
+ * the next list's numbers carry on past it; past two days the number is cleared, since the
+ * next list starts again at 1 and two shown cars would otherwise both be "1". A price drop is
+ * measured from the price last settled for the car. A gone row is neither read nor written: only shown rows are read and only
  * considered rows are written. One UPDATE ... FROM, which the run role may make, since it
  * writes only the four columns granted to it. Run role or owner.
  */
@@ -289,12 +304,13 @@ export async function carryShown(
   now: Date,
 ): Promise<number> {
   const before = alias(listings, "shown_before");
+  const carriedSince = new Date(now.getTime() - LIST_NUMBERS_CARRY_MS);
   const carried = await tx
     .update(listings)
     .set({
       status: "shown",
       shownAt: sql`${before.shownAt}`,
-      shownSeq: sql`${before.shownSeq}`,
+      shownSeq: sql`case when ${before.shownAt} > ${carriedSince.toISOString()}::timestamptz then ${before.shownSeq} else null end`,
       shownPrice: sql`${before.shownPrice}`,
     })
     .from(before)

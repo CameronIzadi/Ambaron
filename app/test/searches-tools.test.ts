@@ -927,6 +927,47 @@ describe("a changed search keeps the cars already shown", () => {
     expect(rows.some((row) => row.status === "active")).toBe(false);
   });
 
+  it("carries no number past two days, so no number names two cars, and does not say the cars keep theirs", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    SEARCH_ID.value = first?.id ?? "";
+    const before = (await carsOf(h, first?.id ?? "")).filter((car) => car.status === "shown");
+    // Three days on, past the two days that list numbers carry on for.
+    h.clock.advanceMinutes(3 * 24 * 60);
+    await says(h, phone, "any price");
+    const changed = await live(h, scope);
+    const rows = await carsOf(h, changed?.id ?? "");
+    const shown = rows.filter((row) => row.status === "shown");
+    expect(shown).toHaveLength(6);
+    const numbers = shown.flatMap((row) => (row.shownSeq === null ? [] : [row.shownSeq]));
+    expect(new Set(numbers).size).toBe(numbers.length);
+    // The read-back's cards start again at 1, and the cars shown three days ago keep their
+    // time and price but not their old numbers.
+    const cards = await carsOfText(h, changed?.readBackActionId);
+    expect(cards.map((car) => car.shownSeq)).toEqual([1, 2, 3]);
+    for (const old of before) {
+      expect(
+        rows.find((row) => row.vin === old.vin),
+        old.vin,
+      ).toMatchObject({
+        status: "shown",
+        shownSeq: null,
+        shownAt: old.shownAt,
+        shownPrice: old.shownPrice,
+      });
+    }
+    expect(h.messaging.bodies(phone).at(-1)).toMatch(
+      /\n\nHere are the newest matches you have not seen yet\.\n\n1\. /,
+    );
+    expect(lastOutput(h)).toMatchObject({ already_shown_kept: 3 });
+    expect(lastOutput(h).note).toContain(
+      "The cars the buyer was already shown were not shown again.",
+    );
+    expect(lastOutput(h).note).not.toContain("keep their numbers");
+  });
+
   it("leaves a car told gone under the old search out of the carry", async () => {
     const h = changing();
     const { phone, scope } = await greetedBuyer(h);

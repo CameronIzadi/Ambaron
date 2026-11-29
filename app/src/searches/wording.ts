@@ -134,16 +134,22 @@ const KEEP_NUMBERS = "The cars I already showed you keep their numbers.";
 
 /**
  * The last line of a read-back, which leads into its cards: how many follow, and whether a
- * change carried over cars the buyer was already shown, which are not shown again.
+ * change carried over cars the buyer was already shown, which are not shown again. It says
+ * they keep their numbers only when some of those numbers still carry on (two days from when
+ * the car was shown): past that the carry clears them.
  */
-function readBackLead(cars: number, carriedOver: number): string {
+function readBackLead(cars: number, carriedOver: number, numbersKept: boolean): string {
   if (carriedOver > 0) {
     if (cars === 0) {
-      return "Nothing new to show you right now: the newest matches are cars you have already seen. They keep their numbers.";
+      const seen =
+        "Nothing new to show you right now: the newest matches are cars you have already seen.";
+      return numbersKept ? `${seen} They keep their numbers.` : seen;
     }
-    return cars === 1
-      ? `Here is the newest match you have not seen yet. ${KEEP_NUMBERS}`
-      : `Here are the newest matches you have not seen yet. ${KEEP_NUMBERS}`;
+    const lead =
+      cars === 1
+        ? "Here is the newest match you have not seen yet."
+        : "Here are the newest matches you have not seen yet.";
+    return numbersKept ? `${lead} ${KEEP_NUMBERS}` : lead;
   }
   if (cars === 0) {
     return "Nothing matches right now, so I will keep looking.";
@@ -154,12 +160,19 @@ function readBackLead(cars: number, carriedOver: number): string {
 /**
  * The text that reads a search back (docs/searches.md, "The tools"). The buyer reads what the
  * search is before what it found, so these words come first in the text and its cards follow
- * them (MessagePayload's `wordsFirst`). `carriedOver` is how many of a changed search's first
+ * them (MessagePayload's `wordsFirst`). `numbersKept` says whether any of the cars carried over
+ * still has a number that carries on. `carriedOver` is how many of a changed search's first
  * results the buyer was already shown under the search it replaces (none for a new search).
  */
 export function readBackText(
   fields: SearchFields,
-  options: { checksPerDay: number; cars: number; change: boolean; carriedOver?: number },
+  options: {
+    checksPerDay: number;
+    cars: number;
+    change: boolean;
+    carriedOver?: number;
+    numbersKept?: boolean;
+  },
 ): string {
   const inventory = fields.inventory.map((kind) => INVENTORY_WORDS[kind] ?? kind);
   const watching = [inventory.length > 0 ? joinOr(inventory) : null, searchName(fields)]
@@ -170,7 +183,10 @@ export function readBackText(
     detailSentences(fields).join(" "),
     `I check ${checksWords(options.checksPerDay)} and text you when something is worth a look.`,
   ];
-  return [lines.join("\n"), readBackLead(options.cars, options.carriedOver ?? 0)].join("\n\n");
+  return [
+    lines.join("\n"),
+    readBackLead(options.cars, options.carriedOver ?? 0, options.numbersKept ?? true),
+  ].join("\n\n");
 }
 
 export function pausedText(fields: SearchFields): string {
