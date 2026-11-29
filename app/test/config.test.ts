@@ -9,6 +9,7 @@ import {
   loadConfig,
   loadEnvFile,
   paymentsFrom,
+  recallsFrom,
   runEntryPoint,
   SETTING_NAMES,
   SettingsError,
@@ -1128,6 +1129,59 @@ describe("the settings of the Buying Pass", () => {
         `these settings are not valid: ${name}`,
       );
     }
+  });
+});
+
+describe("the settings of safety recalls", () => {
+  it("has the defaults the contract gives, and names each in .env.example", () => {
+    const config = loadConfig(env({}));
+    expect(config.RECALLS).toBeUndefined();
+    expect(config.NHTSA_BASE_URL).toBe("https://api.nhtsa.gov");
+    expect(config.RECALLS_DAILY_MAX).toBe(300);
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    for (const name of ["RECALLS", "NHTSA_BASE_URL", "RECALLS_DAILY_MAX"]) {
+      expect(SETTING_NAMES, name).toContain(name);
+      expect(example, name).toMatch(new RegExp(`^#? ?${name}=`, "m"));
+    }
+  });
+
+  it("uses the stand-in outside production, none in production, and refuses the stand-in there", () => {
+    expect(recallsFrom(loadConfig(env({})))).toBe("stand-in");
+    expect(recallsFrom(loadConfig(env({ RECALLS: "stand-in" })))).toBe("stand-in");
+    expect(recallsFrom(loadConfig(env({ RECALLS: "nhtsa" })))).toBe("nhtsa");
+    expect(recallsFrom(loadConfig(env(PRODUCTION)))).toBe("off");
+    expect(recallsFrom(loadConfig(env({ ...PRODUCTION, RECALLS: "nhtsa" })))).toBe("nhtsa");
+    expect(() => loadConfig(env({ ...PRODUCTION, RECALLS: "stand-in" }))).toThrow(
+      new SettingsError("production needs RECALLS to be nhtsa or unset"),
+    );
+  });
+
+  it("refuses another provider, an address that is not https and a cap out of range, by name and never by value", () => {
+    for (const value of ["NHTSA", "off", "vpic", "", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ RECALLS: value })));
+      expect(said, value).toContain("these settings are not valid: RECALLS");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    for (const value of [
+      "http://api.nhtsa.gov",
+      "api.nhtsa.gov",
+      "https://",
+      `http://${LOOKS_SECRET}`,
+    ]) {
+      const said = whatItSays(() => loadConfig(env({ NHTSA_BASE_URL: value })));
+      expect(said, value).toContain("these settings are not valid: NHTSA_BASE_URL");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    for (const value of ["-1", "10001", "1.5", "abc", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ RECALLS_DAILY_MAX: value })));
+      expect(said, value).toContain("these settings are not valid: RECALLS_DAILY_MAX");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    expect(loadConfig(env({ RECALLS_DAILY_MAX: "0" })).RECALLS_DAILY_MAX).toBe(0);
+    expect(loadConfig(env({ RECALLS_DAILY_MAX: "10000" })).RECALLS_DAILY_MAX).toBe(10_000);
+    expect(loadConfig(env({ NHTSA_BASE_URL: "https://nhtsa.example" })).NHTSA_BASE_URL).toBe(
+      "https://nhtsa.example",
+    );
   });
 });
 

@@ -318,6 +318,22 @@ const Env = z.object({
 
   // --- The plan's features: Florida, the out-the-door estimate, the price against similar
   // cars, red flags and dealer fees, the comparison, the wording about the Buying Pass. ---
+  /**
+   * Where safety recalls come from (docs/recalls.md): "nhtsa", NHTSA's public recalls API, or
+   * "stand-in" for made-up answers. Unset means the stand-in outside production and no recall
+   * lookups at all in production, which refuses the stand-in.
+   */
+  RECALLS: z.enum(["nhtsa", "stand-in"]).optional(),
+  /** Where NHTSA's recalls API is reached. A lookup names a buyer's car, so it must be https. */
+  NHTSA_BASE_URL: z
+    .string()
+    .refine((value) => value.startsWith("https://") && URL.canParse(value))
+    .default("https://api.nhtsa.gov"),
+  /**
+   * The most requests to the recalls provider in a day (UTC). NHTSA charges nothing: the cap is
+   * there so that a fault cannot hammer a public service. Counted in memory, per process.
+   */
+  RECALLS_DAILY_MAX: wholeNumber(0, 10_000, 300),
 
   // --- Going live: the hosted database, the queue, the server's stop handling, hosting. ---
 
@@ -374,6 +390,14 @@ export type Config = z.infer<typeof Env>;
  */
 export function listingsFrom(config: Config): "visor" | "stand-in" | "off" {
   return config.LISTINGS ?? (config.AMBARON_ENV === "production" ? "off" : "stand-in");
+}
+
+/**
+ * Where safety recalls come from, in the same way as listings: the stand-in outside production
+ * unless set, none in production. checkFeatureSettings has refused the stand-in in production.
+ */
+export function recallsFrom(config: Config): "nhtsa" | "stand-in" | "off" {
+  return config.RECALLS ?? (config.AMBARON_ENV === "production" ? "off" : "stand-in");
 }
 
 /** How a buyer pays, in the same way: the stand-in outside production unless set, none in production. */
@@ -620,8 +644,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 }
 
 /** The checks of the plan's features' settings. Throws a SettingsError, as loadConfig does. */
-function checkFeatureSettings(_config: Config): void {
-  // None yet.
+function checkFeatureSettings(config: Config): void {
+  if (config.AMBARON_ENV === "production" && config.RECALLS === "stand-in") {
+    // Made-up recall campaigns have no place on a real buyer's card.
+    throw new SettingsError("production needs RECALLS to be nhtsa or unset");
+  }
 }
 
 /** The checks of the settings for going live. */

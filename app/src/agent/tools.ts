@@ -30,6 +30,7 @@ import { ClaimLost, type Scope } from "../db/scope.js";
 import { dealerTools } from "../dealers/tools.js";
 import { estimateTools } from "../estimate/tools.js";
 import type { ListingDesk } from "../listings/desk.js";
+import type { RecallDesk } from "../recalls/desk.js";
 import { searchTools } from "../searches/tools.js";
 import { holdsCardNumber, safeErrorText } from "../secrets/redact.js";
 import { secretPlaceholder } from "../secrets/vault.js";
@@ -90,6 +91,11 @@ export interface ToolContext {
    * car listings. Left out, none is connected.
    */
   listings?: ListingDesk | undefined;
+  /**
+   * The one caller of the recalls provider (docs/recalls.md). The only way a tool reaches
+   * safety recalls. Left out, none is connected. No tool reads it yet.
+   */
+  recalls?: RecallDesk | undefined;
   /** The settings each plan's limits are made from (docs/billing.md, rule 2). */
   planSettings?: PlanSettings | undefined;
   /**

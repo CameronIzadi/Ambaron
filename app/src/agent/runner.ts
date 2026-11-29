@@ -34,6 +34,7 @@ import {
   TimerFired,
 } from "../events/types.js";
 import type { ListingDesk } from "../listings/desk.js";
+import type { RecallDesk } from "../recalls/desk.js";
 import { safeErrorText } from "../secrets/redact.js";
 import type { TimerHandlers } from "../timers/handlers.js";
 import { buildContext } from "./context.js";
@@ -97,6 +98,8 @@ export interface RunnerDeps {
   payOnBehalf?: boolean;
   /** The one caller of the listings provider. Tools reach car listings only through it. */
   listings?: ListingDesk;
+  /** The one caller of the recalls provider. Tools reach safety recalls only through it. */
+  recalls?: RecallDesk;
   /** The settings each plan's limits are made from, for the search tools. */
   planSettings?: PlanSettings;
   /** What a timer.fired event does: fixed wording from stored rows, with no model run. */
@@ -659,6 +662,7 @@ export class Runner {
       plans: this.deps.plans,
       passes: this.deps.passes,
       listings: this.deps.listings,
+      recalls: this.deps.recalls,
       planSettings: this.deps.planSettings,
       payOnBehalf: this.deps.payOnBehalf === true,
       buyerWords: input.buyerWords,

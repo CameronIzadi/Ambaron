@@ -20,7 +20,7 @@ import type { ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
 import { LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
-import { type Config, listingsFrom, paymentsFrom, SettingsError } from "./config.js";
+import { type Config, listingsFrom, paymentsFrom, recallsFrom, SettingsError } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import { FakeDealerEmail } from "./dealers/fake.js";
@@ -33,6 +33,10 @@ import { FakeListings } from "./listings/fake.js";
 import { ListingSweep } from "./listings/sweep.js";
 import type { ListingProvider } from "./listings/types.js";
 import { VisorListings } from "./listings/visor.js";
+import { RecallDesk } from "./recalls/desk.js";
+import { FakeRecalls } from "./recalls/fake.js";
+import { NhtsaRecalls } from "./recalls/nhtsa.js";
+import type { RecallProvider } from "./recalls/types.js";
 import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./searches/check.js";
 import { registerSearchCommands } from "./searches/commands.js";
 import { Vault } from "./secrets/vault.js";
@@ -51,6 +55,10 @@ export interface Overrides {
   listingProvider?: ListingProvider;
   /** Where the listings desk's line about the spending cap goes. For tests. */
   listingsLog?: (line: string) => void;
+  /** The recalls provider, in place of the one RECALLS names. `fakeRecalls` is then undefined. */
+  recallProvider?: RecallProvider;
+  /** Where the recalls desk's line about its daily cap goes. For tests. */
+  recallsLog?: (line: string) => void;
   clock?: Clock;
   /**
    * The time the scheduled check paces its provider requests by, in place of the real one.
@@ -114,6 +122,13 @@ export interface Ambaron {
   fakeListings: FakeListings | undefined;
   /** The listings pass of housekeeping, by itself. For tests. */
   listingSweep: ListingSweep;
+  /**
+   * The one caller of the recalls provider (docs/recalls.md). Not connected when RECALLS works
+   * out as off. Handed to the tools; nothing calls it yet.
+   */
+  recalls: RecallDesk;
+  /** The stand-in recalls provider, when it is the one in use. Never in production. */
+  fakeRecalls: FakeRecalls | undefined;
   /** The in-process queue, when one is in use. */
   inlineQueue: InlineQueue | undefined;
   /** The stand-in providers, when no real ones are connected. */
@@ -252,6 +267,34 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   const listingSweep = new ListingSweep({ db, clock });
 
+  // Safety recalls, in the manner of listings: NHTSA when RECALLS says so, the stand-in's
+  // made-up answers outside production, and nothing in production unless NHTSA is named.
+  // loadConfig refuses RECALLS=stand-in in production, and this refuses it again here.
+  const recallsSource = recallsFrom(config);
+  if (
+    !overrides.recallProvider &&
+    recallsSource === "stand-in" &&
+    config.AMBARON_ENV === "production"
+  ) {
+    throw new SettingsError("production needs RECALLS to be nhtsa or unset");
+  }
+  const fakeRecalls =
+    !overrides.recallProvider && recallsSource === "stand-in" ? new FakeRecalls() : undefined;
+  const recallProvider: RecallProvider | undefined =
+    overrides.recallProvider ??
+    (recallsSource === "nhtsa"
+      ? new NhtsaRecalls({
+          baseUrl: config.NHTSA_BASE_URL,
+          ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+        })
+      : fakeRecalls);
+  const recalls = new RecallDesk({
+    provider: recallProvider,
+    clock,
+    dailyMax: config.RECALLS_DAILY_MAX,
+    ...(overrides.recallsLog ? { log: overrides.recallsLog } : {}),
+  });
+
   const timerSettings = timerSettingsFrom(config);
   const outbox = new Outbox({
     db,
@@ -341,6 +384,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     approvals,
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
     listings,
+    recalls,
     planSettings: config,
     timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
     alerts,
@@ -509,6 +553,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     listings,
     fakeListings,
     listingSweep,
+    recalls,
+    fakeRecalls,
     inlineQueue,
     fakes,
     fakeDealerEmail,
