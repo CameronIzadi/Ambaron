@@ -196,7 +196,7 @@ describe("what the desk takes from an answer", () => {
     ["upper case", "NOT_DISCLOSED"],
     ["a leading space", " included"],
     ["a trailing space", "added "],
-    ["a word with an invisible character", "itemized​"],
+    ["a word with an invisible character", `itemized${String.fromCharCode(0x200b)}`],
     ["an empty string", ""],
     ["an object", { value: "itemized" }],
     ["a list", ["itemized"]],
