@@ -298,6 +298,22 @@ const Env = z.object({
   /** How many more are answered past that before code answers alone. */
   TEXTS_GRACE_FREE: wholeNumber(0, 100_000, 5),
   TEXTS_GRACE_PLUS: wholeNumber(0, 100_000, 20),
+
+  // The rest of phase 1 is built by parallel sessions, each adding its settings in its own
+  // section below and its checks in its own function after loadConfig, so that two sessions'
+  // additions are different hunks. Every rule above holds there too: fixed words that name a
+  // setting and never print a value, a provider's settings all given or none, and production
+  // refusing every stand-in. Each new setting goes in .env.example, in the section of the
+  // same name.
+
+  // --- The plan's features: Florida, the out-the-door estimate, the price against similar
+  // cars, red flags and dealer fees, the comparison, the wording about the Buying Pass. ---
+
+  // --- Going live: the hosted database, the queue, the server's stop handling, hosting. ---
+
+  // --- The Buying Pass and the dealer channel. ---
+
+  // --- Long distance: shippers' quotes and the all-in number. ---
 });
 
 /**
@@ -555,5 +571,31 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       }
     }
   }
+  // Last, so that every check above has passed first. Each section's own, in the order the
+  // sections are declared.
+  checkFeatureSettings(config);
+  checkLiveSettings(config);
+  checkPassSettings(config);
+  checkLongDistanceSettings(config);
   return config;
+}
+
+/** The checks of the plan's features' settings. Throws a SettingsError, as loadConfig does. */
+function checkFeatureSettings(_config: Config): void {
+  // None yet.
+}
+
+/** The checks of the settings for going live. */
+function checkLiveSettings(_config: Config): void {
+  // None yet.
+}
+
+/** The checks of the Buying Pass's and the dealer channel's settings. */
+function checkPassSettings(_config: Config): void {
+  // None yet.
+}
+
+/** The checks of long distance's settings. */
+function checkLongDistanceSettings(_config: Config): void {
+  // None yet.
 }
