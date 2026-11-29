@@ -55,6 +55,10 @@ export function taxOn(amount: number, rateBp: number): number {
   if (!Number.isSafeInteger(amount) || amount < 0 || !Number.isSafeInteger(twice) || twice < 0) {
     throw new RangeError("a tax is worked out on whole dollars at a rate in half basis points");
   }
+  // Past this the product is no longer exact. No car costs that much: it is a caller's fault.
+  if (!Number.isSafeInteger(amount * twice + 10_000)) {
+    throw new RangeError("the amount is too large to work a tax out on exactly");
+  }
   return Math.floor((amount * twice + 10_000) / 20_000);
 }
 

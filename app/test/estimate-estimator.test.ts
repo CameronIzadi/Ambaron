@@ -226,6 +226,17 @@ describe("rounding", () => {
     expect(() => taxOn(-1, 600)).toThrow(RangeError);
     expect(() => taxOn(100, 600.25)).toThrow(RangeError);
   });
+
+  it("refuses an amount too large to tax exactly, and takes the largest that is", () => {
+    expect(() => taxOn(Number.MAX_SAFE_INTEGER, 600)).toThrow(RangeError);
+    expect(() => at({ priceDollars: 10 ** 13 })).toThrow(RangeError);
+    // A price of a billion dollars is still exact.
+    expect(lines(at({ priceDollars: 10 ** 9 }))[1]).toEqual([
+      "sales_tax",
+      6 * 10 ** 7,
+      6 * 10 ** 7,
+    ]);
+  });
 });
 
 describe("the change of year", () => {
