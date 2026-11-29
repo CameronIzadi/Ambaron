@@ -18,6 +18,7 @@ import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing
 import { SesDealerEmail } from "../src/dealers/ses.js";
 import { NO_THREAD_DROPPED } from "../src/dealers/ses-inbound.js";
 import { openThread } from "../src/dealers/threads.js";
+import { SIGNUP_CODE_REMOVED } from "../src/events/router.js";
 import { Vault } from "../src/secrets/vault.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 import { rawMail } from "./mail-fixtures.js";
@@ -163,6 +164,29 @@ describe("mail to one of our thread addresses", () => {
       tx.select().from(events).where(eq(events.customerId, b.scope.customerId)),
     ).then((rows) => rows.filter((row) => row.type === "dealer.message"));
     expect(JSON.stringify(event?.payload)).not.toContain("4111");
+  });
+
+  it("has a sign-up code removed from its subject and words before the event is stored", async () => {
+    const { h, fake } = channel();
+    const b = await buyer(h);
+    const signedUp = await h.ambaron.account.signUp("pat@example.com", undefined);
+    if (!signedUp.ok) {
+      throw new Error("the sign-up was refused");
+    }
+    const code = signedUp.code;
+    const { body } = fake.receive(
+      rawMail({ text: `Forwarding the code ${code} you sent.`, subject: `Code ${code}` }),
+      [b.thread.ourAddress],
+      { at: h.clock.now() },
+    );
+    expect((await post(h, body)).status).toBe(200);
+    const [stored] = await emailsOf(b);
+    expect(stored?.text).toBe(`Forwarding the code ${SIGNUP_CODE_REMOVED} you sent.`);
+    expect(stored?.subject).toBe(`Code ${SIGNUP_CODE_REMOVED}`);
+    const kept = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.customerId, b.scope.customerId)),
+    );
+    expect(JSON.stringify(kept)).not.toContain(code);
   });
 
   it("from another sender, or after the thread closed, is stored and marked so", async () => {

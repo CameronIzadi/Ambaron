@@ -179,10 +179,18 @@ export class Router {
         // The buyer is known here, before the event is inserted: the buyer's arrival lock goes here.
       }
       // Cleaned before anything is written, so the stored event never holds these.
+      // A dealer's email may hold a forwarded sign-up code: it is removed from its subject and
+      // its words as from a text (AGENTS.md, rule 4).
       const event = this.cleaned(
         input.type === "message.received"
           ? { ...input, body: await this.withoutSignUpCodes(tx, input.body) }
-          : input,
+          : input.type === "dealer.message"
+            ? {
+                ...input,
+                subject: await this.withoutSignUpCodes(tx, input.subject),
+                text: await this.withoutSignUpCodes(tx, input.text),
+              }
+            : input,
       );
       const [stored] = await tx
         .insert(events)
