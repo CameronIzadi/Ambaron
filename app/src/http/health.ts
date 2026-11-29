@@ -16,6 +16,13 @@ export const HEALTH_TIME_LIMIT_MS = 2_000;
  */
 export const HEALTH_KEEP_MS = 1_000;
 
+/**
+ * How long a query that has not come back keeps a new one from being started. Past it the
+ * old one is given up on: its connection may be dead while the others work, and the check
+ * must not stay unhealthy for that one.
+ */
+export const HEALTH_STUCK_MS = 10_000;
+
 /** While the database stays unreachable, a failure is logged at most this often. */
 export const HEALTH_LOG_EVERY_MS = 60_000;
 
@@ -55,6 +62,7 @@ export function databaseHealth(db: Pick<Db, "execute">, options: HealthOptions =
   // no second one is started beside it: on a database that does not answer, a new query
   // every second would only pile up connections.
   let unsettled: Promise<unknown> | undefined;
+  let unsettledSince = 0;
   // When a failure was last logged, while the database has not answered since.
   let loggedAt: number | undefined;
 
@@ -68,11 +76,12 @@ export function databaseHealth(db: Pick<Db, "execute">, options: HealthOptions =
   };
 
   const ask = async (): Promise<boolean> => {
-    if (unsettled) {
+    if (unsettled && now() - unsettledSince < HEALTH_STUCK_MS) {
       return failed("health: the database has not answered an earlier check");
     }
     const query = Promise.resolve().then(() => db.execute(sql`select 1`));
     unsettled = query;
+    unsettledSince = now();
     const settle = () => {
       if (unsettled === query) {
         unsettled = undefined;
@@ -116,7 +125,8 @@ export function databaseHealth(db: Pick<Db, "execute">, options: HealthOptions =
       .then((healthy) => {
         kept = { healthy, at: now() };
         answering = undefined;
-        return healthy;
+        // A stop that began while the query was out: this instance is to be sent nothing more.
+        return healthy && !options.stopping?.();
       });
     return answering;
   };

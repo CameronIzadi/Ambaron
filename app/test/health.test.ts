@@ -7,6 +7,7 @@ import {
   databaseHealth,
   HEALTH_KEEP_MS,
   HEALTH_LOG_EVERY_MS,
+  HEALTH_STUCK_MS,
   HEALTH_TIME_LIMIT_MS,
   type HealthCheck,
 } from "../src/http/health.js";
@@ -193,6 +194,43 @@ describe("the database's health", () => {
     clock.move(HEALTH_KEEP_MS);
     expect(await check()).toBe(false);
     expect(errors).toHaveBeenCalledTimes(3);
+  });
+
+  it("asks again once a query has been out too long to wait for, so one dead connection does not keep it unhealthy", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.useFakeTimers();
+    const clock = handClock();
+    let calls = 0;
+    const db = {
+      // The first query never comes back. Every later one answers.
+      execute: () => {
+        calls += 1;
+        return calls === 1 ? new Promise(() => {}) : Promise.resolve([]);
+      },
+    } as unknown as Pick<Db, "execute">;
+    const check = databaseHealth(db, { now: clock.now });
+    const first = check();
+    await vi.advanceTimersByTimeAsync(HEALTH_TIME_LIMIT_MS);
+    expect(await first).toBe(false);
+    // While the first is still out and not yet given up on, no second query is started.
+    clock.move(HEALTH_KEEP_MS);
+    expect(await check()).toBe(false);
+    expect(calls).toBe(1);
+    clock.move(HEALTH_STUCK_MS);
+    expect(await check()).toBe(true);
+    expect(calls).toBe(2);
+  });
+
+  it("is unhealthy when the stop began while its query was out", async () => {
+    let stopping = false;
+    const held = heldQuery();
+    const { db } = standIn(() => held.promise);
+    const check = databaseHealth(db, { stopping: () => stopping });
+    const asked = check();
+    stopping = true;
+    held.release();
+    expect(await asked).toBe(false);
   });
 
   it("is unhealthy while the server is stopping, and asks nothing", async () => {
