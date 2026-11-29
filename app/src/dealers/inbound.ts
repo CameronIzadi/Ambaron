@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Clock } from "../core/clock.js";
 import { dealerEmails, dealerThreads } from "../db/schema/pass.js";
+import { events } from "../db/schema.js";
 import type { Scope } from "../db/scope.js";
 import { DealerMessage } from "../events/types.js";
 import { comparedAddress } from "./threads.js";
@@ -45,6 +46,17 @@ export async function storeInboundEmail(
     if (!thread) {
       throw new Error("the dealer email's thread is not the buyer's");
     }
+    // When the mail came is when its event was stored, not when the queue reached it: mail that
+    // arrived before a thread closed is not marked as after the close for being handled late.
+    const [event] = await tx
+      .select({ receivedAt: events.receivedAt })
+      .from(events)
+      .where(eq(events.id, input.eventId))
+      .limit(1);
+    if (!event) {
+      throw new Error("the dealer email's event is not the buyer's");
+    }
+    const afterClose = thread.closedAt !== null && event.receivedAt >= thread.closedAt;
     await tx
       .insert(dealerEmails)
       .values({
@@ -61,7 +73,7 @@ export async function storeInboundEmail(
         providerRef: `${email.source}:${email.externalId}`,
         verdicts: email.verdicts ?? NO_VERDICTS,
         senderMatches: comparedAddress(email.from) === thread.theirAddress,
-        afterClose: thread.status === "closed",
+        afterClose,
         eventId: input.eventId,
         createdAt: input.clock.now(),
       })

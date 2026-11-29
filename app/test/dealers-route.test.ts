@@ -43,8 +43,12 @@ interface Buyer {
   thread: typeof dealerThreads.$inferSelect;
 }
 
-function channel(): { h: Harness; fake: FakeDealerEmail } {
+function channel(queueMode: "immediate" | "manual" = "immediate"): {
+  h: Harness;
+  fake: FakeDealerEmail;
+} {
   const h = harness(database, {
+    queueMode,
     script: replyOnce("hello"),
     settings: { DEALER_EMAIL: "stand-in", DEALER_EMAIL_DOMAIN: DOMAIN },
     dealerOutreach: { mayContact: async () => true },
@@ -210,6 +214,27 @@ describe("mail to one of our thread addresses", () => {
       senderMatches: false,
       afterClose: true,
     });
+  });
+
+  it("that arrived before its thread closed is not marked as after the close, however late it is handled", async () => {
+    const { h, fake } = channel("manual");
+    const b = await buyer(h);
+    await h.ambaron.inlineQueue?.drain();
+    const { body } = fake.receive(rawMail({ text: "Here is the price." }), [b.thread.ourAddress], {
+      at: h.clock.now(),
+    });
+    expect((await post(h, body)).status).toBe(200);
+    // The thread closes after the mail came and before the queue reaches it.
+    h.clock.advanceMinutes(5);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(dealerThreads)
+        .set({ status: "closed", closedAt: h.clock.now() })
+        .where(eq(dealerThreads.id, b.thread.id)),
+    );
+    await h.ambaron.inlineQueue?.drain();
+    const [stored] = await emailsOf(b);
+    expect(stored?.afterClose).toBe(false);
   });
 
   it("for two buyers' addresses is stored in each buyer's own thread", async () => {
