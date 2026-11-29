@@ -258,7 +258,7 @@ describe("an email to a dealer, sent by the outbox", () => {
     expect(sent?.idempotencyKey).toBe(action.idempotencyKey);
     // Again, by any path: nothing more goes out.
     expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toEqual({ status: "skipped" });
-    await s.h.ambaron.outbox.sweepApproved(0);
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toEqual({ status: "skipped" });
     expect(s.fake.attempts).toBe(1);
     // Stored in its thread with the Message-ID and the reference the provider reported.
     const [stored] = await storedEmails(s);
@@ -277,6 +277,50 @@ describe("an email to a dealer, sent by the outbox", () => {
     );
     // Nothing was texted to the buyer about it.
     expect(s.h.messaging.sent.map((text) => text.message.body)).toEqual(["hello"]);
+  });
+
+  it("is sent once when two workers dispatch it at the same moment", async () => {
+    const s = await setUp();
+    const action = await recorded(s);
+    const results = await Promise.all([
+      s.h.ambaron.outbox.dispatch(s.scope, action.id),
+      s.h.ambaron.outbox.dispatch(s.scope, action.id),
+      s.h.ambaron.outbox.dispatch(s.scope, action.id),
+    ]);
+    expect(s.fake.attempts).toBe(1);
+    expect(results.map((result) => result.status).sort()).toEqual(["sent", "skipped", "skipped"]);
+    expect(await storedEmails(s)).toHaveLength(1);
+  });
+
+  it("ends unknown, never sent again, when a crash came between the provider taking it and the record", async () => {
+    const s = await setUp();
+    const action = await recorded(s);
+    // The claim, as dispatch makes it, then the provider takes the email, then the process dies
+    // before the step that records the outcome.
+    await s.scope.run((tx) =>
+      tx
+        .update(actions)
+        .set({ status: "sending", updatedAt: s.h.clock.now() })
+        .where(eq(actions.id, action.id)),
+    );
+    await s.fake.send(
+      {
+        from: s.thread.ourAddress,
+        to: s.thread.theirAddress,
+        counterparty: "dealer",
+        subject: "s",
+        text: "t",
+      },
+      action.idempotencyKey,
+    );
+    s.h.clock.advanceMinutes(11);
+    expect(await s.h.ambaron.outbox.sweepStuck()).toBeGreaterThanOrEqual(1);
+    expect((await actionOf(s, action.id))?.status).toBe("unknown");
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toEqual({ status: "skipped" });
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toEqual({ status: "skipped" });
+    expect(s.fake.attempts).toBe(1);
+    // No text to the buyer about it.
+    expect(s.h.messaging.sent).toHaveLength(1);
   });
 
   it("is threaded by code from the thread's stored emails, oldest first", async () => {
@@ -311,7 +355,7 @@ describe("an email to a dealer, sent by the outbox", () => {
     expect(result).not.toHaveProperty("notice");
     s.fake.mode = "ok";
     expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toEqual({ status: "skipped" });
-    await s.h.ambaron.outbox.sweepApproved(0);
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toEqual({ status: "skipped" });
     await s.h.ambaron.outbox.sweepStuck(0);
     expect(s.fake.attempts).toBe(1);
     expect((await actionOf(s, action.id))?.status).toBe("unknown");

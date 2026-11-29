@@ -15,7 +15,6 @@ import { customers, events, messages, runs } from "../src/db/schema.js";
 import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import { FakeDealerEmail, STAND_IN_SES, signSnsMessage } from "../src/dealers/fake.js";
 import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing.js";
-import { SesDealerEmail } from "../src/dealers/ses.js";
 import { NO_THREAD_DROPPED } from "../src/dealers/ses-inbound.js";
 import { openThread } from "../src/dealers/threads.js";
 import { SIGNUP_CODE_REMOVED } from "../src/events/router.js";
@@ -289,6 +288,7 @@ describe("mail that leaves nothing", () => {
     const { h, fake } = channel();
     const b = await buyer(h);
     const before = await counts(h);
+    const reads = vi.spyOn(fake.store, "get");
     const { body } = fake.receive(rawMail({ text: "hello" }), [b.thread.ourAddress], {
       at: h.clock.now(),
     });
@@ -312,6 +312,8 @@ describe("mail that leaves nothing", () => {
     const huge = await post(h, "x".repeat(2 * 1024 * 1024));
     expect(huge.status).toBe(400);
     expect(await counts(h)).toEqual(before);
+    // Nothing of a refused delivery was read from the store either.
+    expect(reads).not.toHaveBeenCalled();
   });
 
   it("of an unknown kind is acknowledged and dropped", async () => {
@@ -511,34 +513,86 @@ describe("the route with Amazon SES configured", () => {
     ]);
   });
 
-  it("wires the SES adapter as the dealer channel, with its route", async () => {
+  it("sends an email through SES when the configured app's outbox dispatches it", async () => {
     const config = loadConfig({
       AMBARON_ENV: "test",
+      SIGNUP_REQUIRED: "off",
       DEALER_EMAIL: "ses",
       DEALER_EMAIL_DOMAIN: DOMAIN,
+      DEALER_EMAIL_FROM_NAME: "Ambaron",
       SES_REGION: "us-west-2",
       SES_ACCESS_KEY_ID: "AKIAEXAMPLEEXAMPLE00",
       SES_SECRET_ACCESS_KEY: "looks/like+a/secret/access/key/0000000000",
       SES_INBOUND_BUCKET: "deals-inbound",
       SES_INBOUND_TOPIC_ARN: "arn:aws:sns:us-west-2:123456789012:deals",
+      SES_CONFIGURATION_SET: "deals",
     } as NodeJS.ProcessEnv);
-    const unreachable = (async () => {
-      throw new Error("no test reaches the network");
-    }) as unknown as typeof globalThis.fetch;
-    const app = createAmbaron(config, { database, fetch: unreachable });
+    const sent: { url: string; body: string }[] = [];
+    const sesId = "010101929c4b0a3e-6b2a5f1c-1d2e-4f3a-9b8c-7d6e5f4a3b2c-000000";
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      sent.push({ url: String(input), body: String(init?.body ?? "") });
+      return new Response(JSON.stringify({ MessageId: sesId }), { status: 200 });
+    }) as typeof globalThis.fetch;
+    const app = createAmbaron(config, {
+      database,
+      model: new ScriptedModel([]),
+      clock: new ManualClock(),
+      vault: Vault.ephemeral(),
+      fetch,
+      dealerOutreach: { mayContact: async () => true },
+    });
     expect(app.fakeDealerEmail).toBeUndefined();
     // The route is there, and refuses what is not a signed SNS message without any request.
-    const response = await app.http.request(ROUTE, { method: "POST", body: "{}" });
-    expect(response.status).toBe(400);
-    expect(
-      new SesDealerEmail({
-        region: "us-west-2",
-        accessKeyId: "AKIAEXAMPLEEXAMPLE00",
-        secretAccessKey: "x",
-        fromName: "Ambaron",
-        inboundBucket: "deals-inbound",
-      }).name,
-    ).toBe("ses");
+    expect((await app.http.request(ROUTE, { method: "POST", body: "{}" })).status).toBe(400);
+    expect(sent).toEqual([]);
+    const [customer] = await systemRun(app.db, (tx) =>
+      tx.insert(customers).values({}).returning({ id: customers.id }),
+    );
+    const scope = customerScope(app.db, customer?.id ?? "");
+    const thread = await scope.run((tx) =>
+      openThread(tx, {
+        customerId: scope.customerId,
+        counterparty: "dealer",
+        theirAddress: "sales@dealer.example",
+        domain: DOMAIN,
+      }),
+    );
+    const recorded = await scope.run((tx) =>
+      recordDealerEmail(
+        tx,
+        { outbox: app.outbox, channelOn: true, outreach: { mayContact: async () => true } },
+        {
+          customerId: scope.customerId,
+          idempotencyKey: randomUUID().replaceAll("-", ""),
+          threadId: thread.id,
+          subject: "2024 Honda CR-V EX",
+          text: "Could you send an itemised out-the-door price?",
+        },
+      ),
+    );
+    if (recorded.status !== "recorded") {
+      throw new Error("the email should be recorded");
+    }
+    expect(await app.outbox.dispatch(scope, recorded.action.id)).toMatchObject({
+      status: "sent",
+      providerRef: `ses:${sesId}`,
+    });
+    expect(sent.map((request) => request.url)).toEqual([
+      "https://email.us-west-2.amazonaws.com/v2/email/outbound-emails",
+    ]);
+    expect(JSON.parse(sent[0]?.body ?? "")).toMatchObject({
+      FromEmailAddress: `"Ambaron" <${thread.ourAddress}>`,
+      Destination: { ToAddresses: ["sales@dealer.example"] },
+      ConfigurationSetName: "deals",
+    });
+    const [stored] = await scope.run((tx) =>
+      tx.select().from(dealerEmails).where(eq(dealerEmails.threadId, thread.id)),
+    );
+    expect(stored).toMatchObject({
+      direction: "out",
+      messageId: `<${sesId}@us-west-2.amazonses.com>`,
+      providerRef: `ses:${sesId}`,
+    });
   });
 });
 
