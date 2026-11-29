@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { WITHOUT_PICTURES_KEY_SUFFIX, withoutPictures } from "./pictures.js";
 import {
   DefiniteFailure,
   type MessagingAdapter,
@@ -20,7 +21,35 @@ export class FakeMessaging implements MessagingAdapter {
   /** Runs while the "provider" is still handling the request, before it answers. For tests. */
   whileSending: ((message: OutboundMessage) => Promise<void>) | undefined;
 
+  /**
+   * Set, the provider refuses every text that has a picture, as Linq refused one on 2026-11-29,
+   * with this HTTP status and code, and the stand-in then does what the Linq adapter does: one
+   * more try with the words alone, under the suffixed key, which ends as `mode` says.
+   */
+  refusePictures: { status: number; code: number } | undefined;
+  /** The texts refused for their pictures, as they were offered. */
+  readonly refusedForPictures: { message: OutboundMessage; idempotencyKey: string }[] = [];
+
   async send(message: OutboundMessage, idempotencyKey: string): Promise<SendResult> {
+    const parts = message.parts ?? [
+      { type: "text" as const, value: message.body },
+      ...(message.media ?? []).map((entry) => ({ type: "media" as const, url: entry.url })),
+    ];
+    const refusal = this.refusePictures;
+    if (refusal && parts.some((part) => part.type === "media")) {
+      this.attempts += 1;
+      this.refusedForPictures.push({ message, idempotencyKey });
+      const words = withoutPictures(parts);
+      const sent = await this.sendOne(
+        { to: message.to, channel: message.channel, body: message.body, parts: words },
+        `${idempotencyKey}${WITHOUT_PICTURES_KEY_SUFFIX}`,
+      );
+      return { ...sent, picturesLeftOut: { ...refusal } };
+    }
+    return this.sendOne(message, idempotencyKey);
+  }
+
+  private async sendOne(message: OutboundMessage, idempotencyKey: string): Promise<SendResult> {
     this.attempts += 1;
     if (this.whileSending) {
       await this.whileSending(message);

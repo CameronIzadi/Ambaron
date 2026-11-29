@@ -5,6 +5,8 @@
 // before this check, or under another provider's list, cannot put a picture in a text that
 // Linq would refuse. A change of texting provider means a change of this list.
 
+import type { OutboundPart } from "./types.js";
+
 /**
  * Linq's list of image types for a media part given by `url`, from its documentation on
  * docs.linqapp.com (the page "Create a new chat" and the guide "Attachments"), read on
@@ -43,4 +45,33 @@ export function isSendablePicture(address: string): boolean {
 /** A stored photo address as it may be sent: itself when it passes, otherwise no photo. */
 export function sendablePhoto(address: string | null): string | null {
   return address !== null && isSendablePicture(address) ? address : null;
+}
+
+/**
+ * Added to a text's own idempotency key for the second request that carries its words without
+ * its pictures, after the provider refused the first (src/channels/linq.ts). It is a different
+ * request, so it needs a key of its own. Every key the code gives an action is 40 hexadecimal
+ * characters (idempotencyKey in src/core/ids.ts), so no action's own key holds a colon and
+ * none can be another's key with this added.
+ */
+export const WITHOUT_PICTURES_KEY_SUFFIX = ":without-pictures";
+
+/**
+ * A text's parts without its pictures: the text parts alone, in order, with neighbouring text
+ * parts joined by a blank line into one, because Linq refuses two text parts in a row.
+ */
+export function withoutPictures(parts: readonly OutboundPart[]): OutboundPart[] {
+  const words: OutboundPart[] = [];
+  for (const part of parts) {
+    if (part.type !== "text") {
+      continue;
+    }
+    const last = words.at(-1);
+    if (last?.type === "text") {
+      last.value = `${last.value}\n\n${part.value}`;
+    } else {
+      words.push({ type: "text", value: part.value });
+    }
+  }
+  return words;
 }

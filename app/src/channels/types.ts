@@ -35,6 +35,13 @@ export interface OutboundMessage {
 
 export interface SendResult {
   providerRef: string;
+  /**
+   * Set when the provider definitely refused the text with its pictures, so that nothing of it
+   * was queued, and then took the text's words alone in a second request (src/channels/linq.ts).
+   * The text went out without its pictures. What the first refusal was, as two numbers: the
+   * HTTP status and the provider's own code. Never the provider's words.
+   */
+  picturesLeftOut?: { status: number; code: number } | undefined;
 }
 
 export interface MessagingAdapter {

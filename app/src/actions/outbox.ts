@@ -96,7 +96,31 @@ export const CONTACT_CARD_LINE =
  */
 interface Sent {
   providerRef: string;
+  /** Kept as the sent action's `error`: today only that its pictures were left out. */
+  note?: string | undefined;
   finalize?: (tx: Tx) => Promise<ActionRow | undefined>;
+}
+
+/**
+ * Kept on a text recorded as sent whose pictures the provider refused, so that it went out as
+ * its words alone (SendResult.picturesLeftOut): fixed words and the two numbers of the refusal,
+ * never the provider's words. The status stays "sent", which is what every reader of an
+ * action goes by; the note is for a person reading the record.
+ */
+export function picturesLeftOutNote(refusal: { status: number; code: number }): string {
+  const numbers = [
+    ...(smallWhole(refusal.status) ? [`HTTP ${refusal.status}`] : []),
+    ...(smallWhole(refusal.code) ? [`code ${refusal.code}`] : []),
+  ];
+  return `${PICTURES_LEFT_OUT}${numbers.length > 0 ? ` (${numbers.join(", ")})` : ""}`;
+}
+
+/** The fixed start of picturesLeftOutNote, and the words of its one log line. */
+export const PICTURES_LEFT_OUT =
+  "sent without its pictures, which the texting provider refused; the words went out alone";
+
+function smallWhole(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) < 1_000_000;
 }
 
 /** The cars of an outgoing text, after their stored rows have been found. */
@@ -349,10 +373,15 @@ export class Outbox {
           providerRef: sent.providerRef,
           sentAt: this.deps.clock.now(),
           updatedAt: this.deps.clock.now(),
+          ...(sent.note ? { error: sent.note } : {}),
         })
         .where(eq(actions.id, claimed.id));
       return sent.finalize?.(tx);
     });
+    if (sent.note) {
+      // The action's own id and the fixed note: nothing the provider or the buyer wrote.
+      console.warn(`outbox: text ${claimed.id} ${sent.note}`);
+    }
     // If this send does not happen now, housekeeping sends the recorded text later.
     const told = followUp ? await this.dispatch(scope, followUp.id) : undefined;
     // What became of the one text about this action.
@@ -790,11 +819,13 @@ export class Outbox {
           : payload.body,
       };
     });
-    const { providerRef } = await atProvider(outgoing.secrets, () =>
+    const { providerRef, picturesLeftOut } = await atProvider(outgoing.secrets, () =>
       this.deps.adapters.messaging.send(outgoing.message, action.idempotencyKey),
     );
     return {
       providerRef,
+      // The cars are still marked shown below: the buyer read their cards, if not their photos.
+      note: picturesLeftOut ? picturesLeftOutNote(picturesLeftOut) : undefined,
       finalize: async (tx) => {
         if (payload.approval) {
           // The provider has taken the text. The link's time is counted again from now, in

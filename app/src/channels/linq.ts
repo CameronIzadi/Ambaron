@@ -37,6 +37,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { MessageReceived } from "../events/types.js";
+import { WITHOUT_PICTURES_KEY_SUFFIX, withoutPictures } from "./pictures.js";
 import {
   DefiniteFailure,
   type MessagingAdapter,
@@ -126,6 +127,113 @@ const REFUSALS: Readonly<Record<number, readonly number[]>> = {
   ],
 };
 
+/**
+ * The refusals, all among REFUSALS under HTTP 400, that can be Linq turning down a text's
+ * pictures: the parts or a value not valid (1004, 1005), and the four about an attachment
+ * (5004 its type, 5005 its size, 5006 content that does not match its address's ending, 5007
+ * an address Linq could not fetch). Linq's documentation, as read on 2026-11-29 (the page
+ * "Create a new chat" and the guide "Attachments"), gives each as HTTP 400 in answer to the
+ * request itself, and REFUSALS takes each as proof that nothing was queued. On 2026-11-29 a
+ * text of three cards was refused whole with 1005, believed to be for its .webp photo
+ * (docs/listings.md).
+ */
+const PICTURE_REFUSALS: readonly number[] = [1004, 1005, 5004, 5005, 5006, 5007];
+
+/** A refusal that REFUSALS proves: nothing was queued. Its status and code are kept, as numbers. */
+class LinqRefusal extends DefiniteFailure {
+  constructor(
+    readonly status: number,
+    readonly code: number,
+  ) {
+    super(`Linq refused the text and nothing was queued: HTTP ${status}, Linq code ${code}`);
+  }
+}
+
+/**
+ * Refuses, in our own words, a text that Linq would refuse or that this file will not offer it.
+ * Each of these is found before anything is sent, so nothing went out.
+ */
+function refuseBeforeSending(
+  parts: readonly OutboundPart[],
+  given: boolean,
+  idempotencyKey: string,
+  to: string,
+): void {
+  const texts = parts.flatMap((part) => (part.type === "text" ? [part.value] : []));
+  const media = parts.flatMap((part) => (part.type === "media" ? [part.url] : []));
+  if (idempotencyKey.length === 0 || idempotencyKey.length > MAX_KEY_LENGTH) {
+    throw new DefiniteFailure("not sent to Linq: the idempotency key must be 1 to 255 characters");
+  }
+  if (parts.some((part) => part.type !== "text" && part.type !== "media")) {
+    throw new DefiniteFailure("not sent to Linq: a part is neither words nor a picture");
+  }
+  // Linq refuses these with 1004 or 1005, which are taken as definite only when Linq says
+  // so. Found here, nothing goes out and the refusal is in our words. Only for given parts:
+  // a text without them is one text part and its pictures, as it always was.
+  if (given) {
+    if (parts.length > MAX_PARTS) {
+      throw new DefiniteFailure("not sent to Linq: more than 100 parts");
+    }
+    if (parts.some((part, at) => part.type === "text" && parts[at - 1]?.type === "text")) {
+      throw new DefiniteFailure("not sent to Linq: two text parts in a row");
+    }
+    if (texts.some((value) => value.trim().length === 0)) {
+      throw new DefiniteFailure("not sent to Linq: a text part is empty or only white space");
+    }
+    if (media.some((url) => !isHttpsWithHost(url))) {
+      throw new DefiniteFailure(
+        "not sent to Linq: an attachment's address is not an https address with a host",
+      );
+    }
+  }
+  if (texts.length === 0 || texts.some((value) => value.length === 0)) {
+    throw new DefiniteFailure("not sent to Linq: the message has no text");
+  }
+  // The limit on length is over all the words of the text, however they are split.
+  if (texts.reduce((total, value) => total + value.length, 0) > MAX_BODY_LENGTH) {
+    throw new DefiniteFailure("not sent to Linq: the text is longer than 10,000 characters");
+  }
+  if (media.length > MAX_MEDIA) {
+    throw new DefiniteFailure("not sent to Linq: more than 40 attachments");
+  }
+  if (media.some((url) => !url.startsWith("https://"))) {
+    throw new DefiniteFailure("not sent to Linq: an attachment's address is not https");
+  }
+  if (!E164.test(to)) {
+    throw new DefiniteFailure("not sent to Linq: the recipient's number is not E.164");
+  }
+}
+
+/**
+ * The second request after a refusal of the first, or undefined when none may be made. One is
+ * made only when Linq definitely refused (a LinqRefusal, so nothing was queued) with a code of
+ * PICTURE_REFUSALS, the text had a picture, and the words alone, under the longer key, pass
+ * every check the first request passed. An unknown outcome is never a LinqRefusal.
+ */
+function wordsOnlyRetry(
+  error: unknown,
+  parts: readonly OutboundPart[],
+  idempotencyKey: string,
+  to: string,
+): { parts: OutboundPart[]; key: string; refusal: { status: number; code: number } } | undefined {
+  if (
+    !(error instanceof LinqRefusal) ||
+    !PICTURE_REFUSALS.includes(error.code) ||
+    !parts.some((part) => part.type === "media")
+  ) {
+    return undefined;
+  }
+  const words = withoutPictures(parts);
+  const key = `${idempotencyKey}${WITHOUT_PICTURES_KEY_SUFFIX}`;
+  try {
+    // The key's length among them: past 255 characters, no second request is made.
+    refuseBeforeSending(words, true, key, to);
+  } catch {
+    return undefined;
+  }
+  return { parts: words, key, refusal: { status: error.status, code: error.code } };
+}
+
 export interface LinqMessagingOptions {
   apiKey: string;
   /** Our line's number, E.164. */
@@ -164,8 +272,16 @@ export class LinqMessaging implements MessagingAdapter {
   }
 
   /**
-   * One message request and never a second. A DefiniteFailure means Linq refused, or the
-   * message was never offered to it. Any other error means the outcome is unknown.
+   * One message request, and a second only in one case: Linq definitely refused the first,
+   * so nothing of it was queued, with a code that can be a refusal of its pictures
+   * (PICTURE_REFUSALS), and the text had at least one. The second carries the text's words
+   * alone (withoutPictures) under its own key, the text's key with
+   * WITHOUT_PICTURES_KEY_SUFFIX, and its outcome is the send's: a text Linq took that way
+   * comes back with `picturesLeftOut`, and a refusal or an unknown outcome of it is reported as
+   * any other. After an unknown outcome nothing is sent again, ever (AGENTS.md, rule 3).
+   *
+   * A DefiniteFailure means Linq refused, or the message was never offered to it. Any other
+   * error means the outcome is unknown.
    *
    * No error from here carries words that Linq or anything else on the way wrote: only
    * fixed wording, the HTTP status and Linq's numeric code. An answer can repeat what it
@@ -179,56 +295,13 @@ export class LinqMessaging implements MessagingAdapter {
       { type: "text", value: message.body },
       ...(message.media ?? []).map((entry) => ({ type: "media" as const, url: entry.url })),
     ];
-    const texts = parts.flatMap((part) => (part.type === "text" ? [part.value] : []));
-    const media = parts.flatMap((part) => (part.type === "media" ? [part.url] : []));
-    // Each of these is found before anything is sent, so nothing went out.
-    if (idempotencyKey.length === 0 || idempotencyKey.length > MAX_KEY_LENGTH) {
-      throw new DefiniteFailure(
-        "not sent to Linq: the idempotency key must be 1 to 255 characters",
-      );
-    }
-    if (parts.some((part) => part.type !== "text" && part.type !== "media")) {
-      throw new DefiniteFailure("not sent to Linq: a part is neither words nor a picture");
-    }
-    // Linq refuses these with 1004 or 1005, which are taken as definite only when Linq says
-    // so. Found here, nothing goes out and the refusal is in our words. Only for given parts:
-    // a text without them is one text part and its pictures, as it always was.
-    if (message.parts) {
-      if (parts.length > MAX_PARTS) {
-        throw new DefiniteFailure("not sent to Linq: more than 100 parts");
-      }
-      if (parts.some((part, at) => part.type === "text" && parts[at - 1]?.type === "text")) {
-        throw new DefiniteFailure("not sent to Linq: two text parts in a row");
-      }
-      if (texts.some((value) => value.trim().length === 0)) {
-        throw new DefiniteFailure("not sent to Linq: a text part is empty or only white space");
-      }
-      if (media.some((url) => !isHttpsWithHost(url))) {
-        throw new DefiniteFailure(
-          "not sent to Linq: an attachment's address is not an https address with a host",
-        );
-      }
-    }
-    if (texts.length === 0 || texts.some((value) => value.length === 0)) {
-      throw new DefiniteFailure("not sent to Linq: the message has no text");
-    }
-    // The limit on length is over all the words of the text, however they are split.
-    if (texts.reduce((total, value) => total + value.length, 0) > MAX_BODY_LENGTH) {
-      throw new DefiniteFailure("not sent to Linq: the text is longer than 10,000 characters");
-    }
-    if (media.length > MAX_MEDIA) {
-      throw new DefiniteFailure("not sent to Linq: more than 40 attachments");
-    }
-    if (media.some((url) => !url.startsWith("https://"))) {
-      throw new DefiniteFailure("not sent to Linq: an attachment's address is not https");
-    }
-    if (!E164.test(message.to)) {
-      throw new DefiniteFailure("not sent to Linq: the recipient's number is not E.164");
-    }
+    refuseBeforeSending(parts, message.parts !== undefined, idempotencyKey, message.to);
 
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // Ends the wait even if the transport ignores the abort signal.
+    // Ends the wait even if the transport ignores the abort signal. One limit for the whole
+    // send, the second request included, so that nothing is still running when the outbox's
+    // own limit gives its verdict.
     const tooLong = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         abort.abort();
@@ -238,102 +311,124 @@ export class LinqMessaging implements MessagingAdapter {
     // It is raced against each request below. Between two requests nothing is listening,
     // and a rejection nobody is listening to must not count as an unhandled one.
     tooLong.catch(() => {});
+    const post = (sent: OutboundPart[], key: string) =>
+      this.post(message.to, sent, key, abort.signal, tooLong);
     try {
-      // message.channel is not sent. Linq picks iMessage, then RCS, then SMS by itself, and
-      // its preferred_service field is deprecated.
-      const request = JSON.stringify({
-        from: this.options.fromNumber,
-        to: [message.to],
-        // Each part rebuilt with only the fields Linq reads, so nothing else a caller put on
-        // one is sent.
-        message: {
-          parts: parts.map((part) =>
-            part.type === "text"
-              ? { type: "text", value: part.value }
-              : { type: "media", url: part.url },
-          ),
-          idempotency_key: idempotencyKey,
-        },
-      });
-
-      let status: number;
-      let text: string;
       try {
-        // The signal stays live until the body has been read, so the timeout covers both.
-        [status, text] = await Promise.race([
-          this.fetch(this.url, {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${this.options.apiKey}`,
-              "Content-Type": "application/json",
-            },
-            body: request,
-            redirect: "error",
-            signal: abort.signal,
-          }).then(async (response) => [response.status, await response.text()] as const),
-          tooLong,
-        ]);
-      } catch {
-        // The transport's own error is not passed on: it is not ours to vouch for. The
-        // request may have reached Linq all the same.
-        throw new Error(
-          abort.signal.aborted
-            ? "Linq did not answer in time, so it is not known whether the text went out"
-            : "the request to Linq failed on the way, so it is not known whether the text went out",
-        );
-      }
-
-      let body: unknown;
-      try {
-        body = JSON.parse(text);
-      } catch {
-        body = undefined;
-      }
-
-      if (status >= 200 && status < 300) {
-        const id = SentMessage.safeParse(body);
-        // Our own key, if it has a UUID's shape, could come back in the id's place.
-        if (
-          !id.success ||
-          id.data.chat.message.id.toLowerCase() === this.options.apiKey.toLowerCase()
-        ) {
-          throw new Error(
-            `Linq answered HTTP ${status} without a message id in the form of a UUID, so the text probably went out and cannot be matched`,
-          );
+        return { providerRef: await post(parts, idempotencyKey) };
+      } catch (error) {
+        const words = wordsOnlyRetry(error, parts, idempotencyKey, message.to);
+        // Past the limit already, a second request could not be answered, and it is not
+        // made: the first refusal stands, and nothing went out.
+        if (!words || abort.signal.aborted) {
+          throw error;
         }
-        if (isRecord(body) && (body.success === false || (body.error ?? null) !== null)) {
-          throw new Error(
-            `Linq answered HTTP ${status} with a message id and an error together, so it is not known whether the text went out`,
-          );
-        }
-        // Accepted by Linq. Whether it was delivered arrives later, by webhook.
-        return { providerRef: id.data.chat.message.id };
+        const providerRef = await post(words.parts, words.key);
+        return { providerRef, picturesLeftOut: words.refusal };
       }
-
-      const refusal = Refusal.safeParse(body);
-      // A refusal is believed only when everything about it agrees: Linq's whole error body,
-      // the same status inside it, and a code its docs give for that status.
-      if (
-        refusal.success &&
-        refusal.data.error.status === status &&
-        REFUSALS[status]?.includes(refusal.data.error.code)
-      ) {
-        throw new DefiniteFailure(
-          `Linq refused the text and nothing was queued: HTTP ${status}, Linq code ${refusal.data.error.code}`,
-        );
-      }
-      // Everything else leaves it open. 404 can be a reused key whose message was deleted,
-      // 409 a chat that a concurrent request is still creating, a 5xx a failure part-way,
-      // and a malformed or contradictory answer may not be Linq's at all.
-      const code = isRecord(body) && isRecord(body.error) ? body.error.code : undefined;
-      throw new Error(
-        `HTTP ${status} is not a clear refusal by Linq, so it is not known whether the text went out${
-          Number.isSafeInteger(code) ? ` (Linq code ${code})` : ""
-        }`,
-      );
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** One request to POST /v3/chats, and what Linq's answer means (see send). */
+  private async post(
+    to: string,
+    parts: OutboundPart[],
+    idempotencyKey: string,
+    signal: AbortSignal,
+    tooLong: Promise<never>,
+  ): Promise<string> {
+    // message.channel is not sent. Linq picks iMessage, then RCS, then SMS by itself, and
+    // its preferred_service field is deprecated.
+    const request = JSON.stringify({
+      from: this.options.fromNumber,
+      to: [to],
+      // Each part rebuilt with only the fields Linq reads, so nothing else a caller put on
+      // one is sent.
+      message: {
+        parts: parts.map((part) =>
+          part.type === "text"
+            ? { type: "text", value: part.value }
+            : { type: "media", url: part.url },
+        ),
+        idempotency_key: idempotencyKey,
+      },
+    });
+
+    let status: number;
+    let text: string;
+    try {
+      // The signal stays live until the body has been read, so the timeout covers both.
+      [status, text] = await Promise.race([
+        this.fetch(this.url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${this.options.apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: request,
+          redirect: "error",
+          signal,
+        }).then(async (response) => [response.status, await response.text()] as const),
+        tooLong,
+      ]);
+    } catch {
+      // The transport's own error is not passed on: it is not ours to vouch for. The
+      // request may have reached Linq all the same.
+      throw new Error(
+        signal.aborted
+          ? "Linq did not answer in time, so it is not known whether the text went out"
+          : "the request to Linq failed on the way, so it is not known whether the text went out",
+      );
+    }
+
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = undefined;
+    }
+
+    if (status >= 200 && status < 300) {
+      const id = SentMessage.safeParse(body);
+      // Our own key, if it has a UUID's shape, could come back in the id's place.
+      if (
+        !id.success ||
+        id.data.chat.message.id.toLowerCase() === this.options.apiKey.toLowerCase()
+      ) {
+        throw new Error(
+          `Linq answered HTTP ${status} without a message id in the form of a UUID, so the text probably went out and cannot be matched`,
+        );
+      }
+      if (isRecord(body) && (body.success === false || (body.error ?? null) !== null)) {
+        throw new Error(
+          `Linq answered HTTP ${status} with a message id and an error together, so it is not known whether the text went out`,
+        );
+      }
+      // Accepted by Linq. Whether it was delivered arrives later, by webhook.
+      return id.data.chat.message.id;
+    }
+
+    const refusal = Refusal.safeParse(body);
+    // A refusal is believed only when everything about it agrees: Linq's whole error body,
+    // the same status inside it, and a code its docs give for that status.
+    if (
+      refusal.success &&
+      refusal.data.error.status === status &&
+      REFUSALS[status]?.includes(refusal.data.error.code)
+    ) {
+      throw new LinqRefusal(status, refusal.data.error.code);
+    }
+    // Everything else leaves it open. 404 can be a reused key whose message was deleted,
+    // 409 a chat that a concurrent request is still creating, a 5xx a failure part-way,
+    // and a malformed or contradictory answer may not be Linq's at all.
+    const code = isRecord(body) && isRecord(body.error) ? body.error.code : undefined;
+    throw new Error(
+      `HTTP ${status} is not a clear refusal by Linq, so it is not known whether the text went out${
+        Number.isSafeInteger(code) ? ` (Linq code ${code})` : ""
+      }`,
+    );
   }
 
   /**

@@ -4,14 +4,15 @@
 // the text fails or cannot be confirmed.
 
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { carParts } from "../src/actions/outbox.js";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { carParts, picturesLeftOutNote } from "../src/actions/outbox.js";
 import { MessagePayload } from "../src/actions/payloads.js";
 import type { ModelRequest } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { FIRST_TEXT_ADDRESS_ERROR, toolsFor } from "../src/agent/tools.js";
 import { readsAsWebAddress } from "../src/alerts/wording.js";
+import { WITHOUT_PICTURES_KEY_SUFFIX } from "../src/channels/pictures.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { actions, listings, messages, searches } from "../src/db/schema.js";
@@ -269,6 +270,89 @@ describe("a text that carries cars", () => {
     expect(cards[1]?.split("\n\n")[0]).not.toContain(NO_PHOTOS_LINE);
     expect(cards[1]?.split("\n\n")[1]?.split("\n").at(-1)).toBe(NO_PHOTOS_LINE);
     expect(JSON.stringify(parts)).not.toMatch(/webp|avif/i);
+  });
+
+  it("records a text whose pictures the provider refused as sent, with a note of the refusal", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const { phone, scope, conversationId, rows } = await buyerWithCars(h, [
+      { photo_urls: realPhotos(6, "crv") },
+      { photo_urls: realPhotos(6, "cx5") },
+    ]);
+    h.messaging.refusePictures = { status: 400, code: 1005 };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { action, result } = await sendCars(
+        h,
+        scope,
+        conversationId,
+        { items: rows.map((row) => ({ listing: row.id })) },
+        "Want a closer look?",
+        "pictures-refused",
+      );
+      expect(result.status).toBe("sent");
+      // Offered once with its pictures, then once as its words alone under its own key.
+      expect(h.messaging.refusedForPictures.map((entry) => entry.idempotencyKey)).toEqual([
+        "pictures-refused",
+      ]);
+      const sent = h.messaging.sent.at(-1);
+      expect(sent?.idempotencyKey).toBe(`pictures-refused${WITHOUT_PICTURES_KEY_SUFFIX}`);
+      const parts = h.messaging.partsSent(phone).at(-1) ?? [];
+      expect(parts.map((part) => part.type)).toEqual(["text"]);
+      expect(parts[0]?.type === "text" ? parts[0].value : "").toMatch(
+        /^2025 Mazda CX-5[\s\S]*\n\n2025 Mazda CX-5[\s\S]*\n\nWant a closer look\?$/,
+      );
+      const [stored] = await scope.run((tx) =>
+        tx.select().from(actions).where(eq(actions.id, action.id)),
+      );
+      expect(stored?.status).toBe("sent");
+      expect(stored?.error).toBe(picturesLeftOutNote({ status: 400, code: 1005 }));
+      expect(stored?.error).toContain("(HTTP 400, code 1005)");
+      // The buyer read the cards, so the cars count as shown.
+      for (const row of rows) {
+        expect((await statusOf(scope, row.id))?.status).toBe("shown");
+      }
+      expect(warn.mock.calls.map((args) => String(args[0]))).toEqual([
+        `outbox: text ${action.id} ${picturesLeftOutNote({ status: 400, code: 1005 })}`,
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("records a text failed when its words alone are refused too, and its cars stay unshown", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const { scope, conversationId, rows } = await buyerWithCars(h, [
+      { photo_urls: realPhotos(6, "crv") },
+    ]);
+    h.messaging.refusePictures = { status: 400, code: 5007 };
+    h.messaging.mode = "refuse";
+    const { action, result } = await sendCars(h, scope, conversationId, {
+      items: [{ listing: rows[0]?.id ?? "" }],
+    });
+    expect(result.status).toBe("failed");
+    expect(h.messaging.refusedForPictures).toHaveLength(1);
+    expect(h.messaging.attempts).toBe(3); // the greeting, the text, and its words alone
+    const [stored] = await scope.run((tx) =>
+      tx.select().from(actions).where(eq(actions.id, action.id)),
+    );
+    expect(stored?.status).toBe("failed");
+    expect(stored?.error).not.toContain("without its pictures");
+    expect((await statusOf(scope, rows[0]?.id ?? ""))?.status).toBe("considered");
+  });
+
+  it("sends a text with no pictures once, and records no note, when pictures would be refused", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const { scope, conversationId, rows } = await buyerWithCars(h, [{ photo_urls: [] }]);
+    h.messaging.refusePictures = { status: 400, code: 1005 };
+    const { action, result } = await sendCars(h, scope, conversationId, {
+      items: [{ listing: rows[0]?.id ?? "" }],
+    });
+    expect(result.status).toBe("sent");
+    expect(h.messaging.refusedForPictures).toEqual([]);
+    const [stored] = await scope.run((tx) =>
+      tx.select().from(actions).where(eq(actions.id, action.id)),
+    );
+    expect(stored?.error).toBeNull();
   });
 
   it("writes every figure from the stored row, whatever the text's own words say", async () => {

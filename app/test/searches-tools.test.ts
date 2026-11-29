@@ -4,7 +4,7 @@
 // what the model is shown of searches and cars.
 
 import { eq, inArray } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { OpenAIModel } from "../src/agent/models/openai.js";
 import { executeTool, keyMaker, type ToolContext, toolsFor } from "../src/agent/tools.js";
 import type { Database } from "../src/db/client.js";
@@ -157,6 +157,42 @@ describe("save_search", () => {
     h.clock.advanceMinutes(3 * 24 * 60);
     await h.ambaron.housekeeping();
     expect((await searchesOf(h, scope))[0]).toMatchObject({ status: "pending", nextCheckAt: null });
+  });
+
+  it("reads the search back in words alone, and makes it active, when the provider refuses its photos", async () => {
+    const h = withSearch();
+    const { phone, scope } = await greetedBuyer(h);
+    h.messaging.refusePictures = { status: 400, code: 1005 };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await says(h, phone, "find me a cr-v");
+    } finally {
+      warn.mockRestore();
+    }
+    // The read-back was offered with its photos and refused, then went out as its words.
+    expect(h.messaging.refusedForPictures).toHaveLength(1);
+    const offered = h.messaging.refusedForPictures[0]?.message.parts ?? [];
+    expect(offered.some((part) => part.type === "media")).toBe(true);
+    const parts = h.messaging.partsSent(phone).at(-1) ?? [];
+    expect(parts.map((part) => part.type)).toEqual(["text"]);
+    const words = parts[0]?.type === "text" ? parts[0].value : "";
+    expect(words).toMatch(/^1\. \d{4} Honda CR-V/);
+    expect(words).toContain("\n\n3. ");
+    expect(words).toContain("Watching for: Honda CR-V.\nWithin 50 miles of 33101.\n");
+    const [search] = await searchesOf(h, scope);
+    expect(search?.status).toBe("active");
+    const [text] = await scope.run((tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(eq(actions.id, search?.readBackActionId ?? "")),
+    );
+    expect(text?.status).toBe("sent");
+    expect(text?.error).toContain("without its pictures");
+    expect(text?.error).toContain("(HTTP 400, code 1005)");
+    const cars = await carsOf(h, search?.id ?? "");
+    expect(cars.filter((car) => car.status === "shown")).toHaveLength(3);
+    expect(lastOutput(h)).toMatchObject({ ok: true, status: "saved", search_id: search?.id });
   });
 
   it("refuses a search with no ZIP code, or with no make, model or body type, and asks the provider nothing", async () => {
