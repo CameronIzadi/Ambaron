@@ -9,7 +9,7 @@ import {
   withoutSentLine,
 } from "../src/agent/model.js";
 import { call, type Script } from "../src/agent/models/scripted.js";
-import { RETRY_TOO_SOON } from "../src/agent/runner.js";
+import { NOTHING_SAID_TEXT, RETRY_TOO_SOON, readsAsStrayCall } from "../src/agent/runner.js";
 import type { Database } from "../src/db/client.js";
 import {
   actions,
@@ -76,6 +76,33 @@ describe("one run per event", () => {
     const h = harness(database, { script: [{ toolCalls: [], text: "Sure, one moment." }] });
     await h.text(newPhone(), "hello");
     expect(h.messaging.bodies()).toEqual(["Sure, one moment."]);
+  });
+
+  it("does not send plain text that reads as a tool call gone astray", async () => {
+    // What a real model answered on 2026-11-28: the reply tool's arguments as plain text, then
+    // stray words. All of it had gone to the buyer.
+    const stray =
+      '{"text":"Yes. The hybrid comes standard with AWD.","finished":true} gud\n rapts the gob yall are weird';
+    expect(readsAsStrayCall(stray)).toBe(true);
+    expect(readsAsStrayCall(`  \n${stray}`)).toBe(true);
+    expect(readsAsStrayCall("Sure, one moment.")).toBe(false);
+    expect(readsAsStrayCall("It has {quite} a lot of room.")).toBe(false);
+
+    const h = harness(database, {
+      nothingSaidLine: true,
+      script: [{ toolCalls: [], text: stray }],
+    });
+    const result = await h.text(newPhone(), "does the rav4 come in awd?");
+    if (result.status !== "accepted") {
+      throw new Error("the text was not accepted");
+    }
+    // The buyer gets the fixed line, and nothing of the stray text.
+    expect(h.messaging.bodies()).toEqual([NOTHING_SAID_TEXT]);
+    const [run] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select({ outcome: runs.outcome }).from(runs).where(eq(runs.eventId, result.eventId)),
+    );
+    expect(run?.outcome).toContain("the model's plain text read as a tool call and was not sent");
+    expect(run?.outcome).toContain("a fixed line was sent");
   });
 
   it("ends the run when a later turn has no text and no tool calls, and sends the buyer nothing more", async () => {

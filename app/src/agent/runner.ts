@@ -142,6 +142,17 @@ export const DONE_TEXT = "Got it, that is done.";
 export const NOTHING_SAID_TEXT = "Sorry, I could not do that. Could you say it again another way?";
 
 /**
+ * Whether a model's plain text reads as a tool call that went astray: it opens with a brace,
+ * as the arguments of a call do and a text to a buyer never does. On 2026-11-28 a real model
+ * answered in plain text with the reply tool's arguments followed by stray words, and the
+ * whole of it was sent to the buyer. Nothing in such a text is read or salvaged: the run is
+ * treated as having said nothing.
+ */
+export function readsAsStrayCall(text: string): boolean {
+  return text.trimStart().startsWith("{");
+}
+
+/**
  * The most events one job runs for a customer before it stops. Every event has a job of
  * its own, so whatever is left is picked up by the next one.
  */
@@ -789,8 +800,10 @@ export class Runner {
     // If the model answered in plain text and never used the reply tool, send that text.
     // This send is the runner's own, outside the limit on the model's tool calls. The
     // limits on texts still apply to it. Never in an alert run: it speaks only through its
-    // two tools, and its plain text is not a reply to anything the buyer said.
-    if (input.trust !== "alert" && finalText?.trim() && !toolContext.replied) {
+    // two tools, and its plain text is not a reply to anything the buyer said. And never a
+    // plain text that reads as a tool call gone astray: the fixed line below goes instead.
+    const strayCall = finalText !== undefined && readsAsStrayCall(finalText);
+    if (input.trust !== "alert" && finalText?.trim() && !toolContext.replied && !strayCall) {
       toolsUsed.push("reply_to_customer");
       await executeTool(
         toolContext,
@@ -816,6 +829,7 @@ export class Runner {
     const outcome = [
       toolsUsed.join(", ") || "no action",
       ...(saidNothing ? ["nothing was said to the buyer, so a fixed line was sent"] : []),
+      ...(strayCall ? ["the model's plain text read as a tool call and was not sent"] : []),
       ...toolContext.toolErrors.map((error) => `error in ${error}`),
       ...(trace.failed ? ["a step of the trace could not be stored"] : []),
     ]
