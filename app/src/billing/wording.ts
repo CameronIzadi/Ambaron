@@ -29,9 +29,15 @@ export function upgradeText(settings: PlanSettings): string {
   return `${price(settings)}${gains ? `: ${gains}.` : "."} You can start here: ${LINK}`;
 }
 
-/** After a verified delivery moved the buyer to Plus. */
+/**
+ * After a verified delivery moved the buyer to Plus. A welcome, in the owner's words of
+ * 2026-11-28: the first wording, "You're on Plus. I now check twice a day.", read as a status
+ * line to someone who had just paid. "More often" and no count, so the words stay true
+ * whatever the two plans' check times are set to, and are left out when Plus adds no check.
+ */
 export function nowPlusText(settings: PlanSettings): string {
-  return `You're on Plus. I now check ${timesADay(settings.CHECK_TIMES_PLUS.length)}.`;
+  const checksMore = settings.CHECK_TIMES_PLUS.length > settings.CHECK_TIMES_FREE.length;
+  return checksMore ? "Welcome to Plus! I now check more often." : "Welcome to Plus!";
 }
 
 /** After a verified delivery moved the buyer back to the free plan. */
