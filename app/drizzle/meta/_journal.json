@@ -57,6 +57,13 @@
       "when": 1795837852080,
       "tag": "0007_billing_lookup_seq",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795993487760,
+      "tag": "0008_events_unfinished",
+      "breakpoints": true
     }
   ]
 }
