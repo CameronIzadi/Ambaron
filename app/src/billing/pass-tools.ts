@@ -1,0 +1,165 @@
+// The tool that sells the Buying Pass: start_buying_pass. docs/pass.md is the contract.
+//
+// For a run the buyer's own message started (trust ["customer"]), and not marked `acts`: it texts
+// the buyer a link and reaches nobody else. It takes no argument, so nothing a model writes can
+// change who pays, what is paid or who may buy: code decides each from stored rows. The link is
+// made by code and sealed before this file sees it, and the outbox puts it into the text at send
+// time, so the address never reaches a tool's output, the trace or the model. Nothing here
+// imports the code of src/agent/tools.ts, only its types.
+
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import type { ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
+import { threadHasOurText } from "../db/queries.js";
+import { customers } from "../db/schema.js";
+import { isFloridaZip, passZipOf } from "./pass-florida.js";
+import { readBuyerPass } from "./pass-store.js";
+import { passEndDate } from "./pass-wording.js";
+import { LINK_REPLY_FIRST, reportSent } from "./tools.js";
+
+/** What the model is told when PASS_SALES is off or payments are not connected. */
+export const PASS_NOT_ON_SALE: ToolOutput = {
+  ok: false,
+  error:
+    "the Buying Pass is not on sale yet, so it cannot be bought and no dealer can be contacted. Tell the buyer, and do not say when it will be.",
+};
+
+/** What the model is told for a buyer with no search: no stored ZIP code says where they are. */
+export const PASS_NEEDS_SEARCH: ToolOutput = {
+  ok: false,
+  error:
+    "the buyer has no saved search, so there is no ZIP code to tell whether the Buying Pass is sold where they live. Ask for the car they want and their ZIP code, and save the search first.",
+};
+
+/**
+ * What the model is told for a buyer whose ZIP code is not in Florida. The waitlist and its words
+ * belong to the plan's features, which are not merged: until they are, nothing is recorded.
+ */
+export const PASS_NOT_IN_STATE: ToolOutput = {
+  ok: false,
+  error:
+    "the Buying Pass is sold only to buyers in Florida for now, and the buyer's ZIP code is not in Florida. Tell the buyer it is not available in their state yet.",
+};
+
+/** What the model is told while a payment for a pass is still going through. */
+export const PASS_PROCESSING: ToolOutput = {
+  ok: false,
+  error:
+    "a payment for the buyer's Buying Pass is still going through, so no new link was made. Tell the buyer it is being processed and that they will get a text once it is live.",
+};
+
+/**
+ * What the model is told when the buyer's earlier link could not be checked or closed at the
+ * payment provider: a second link must never be made while the first could still be paid.
+ */
+export const PASS_EARLIER_UNCHECKED: ToolOutput = {
+  ok: false,
+  error:
+    "the earlier link to the Buying Pass could not be checked, so no new link was made. Tell the buyer to try again later, and do not try again in this run.",
+};
+
+/** What the model is told when the buyer has a live pass and its end is known. */
+function alreadyLive(through: string | undefined): ToolOutput {
+  return {
+    ok: false,
+    error: through
+      ? `the buyer already has a live Buying Pass, through ${through}. Do not offer another.`
+      : "the buyer already has a live Buying Pass. Do not offer another.",
+  };
+}
+
+/** The tools of the Buying Pass's purchase. */
+// biome-ignore lint/suspicious/noExplicitAny: the registry holds tools with different argument types.
+export function passTools(kit: ToolKit): ToolDef<any>[] {
+  const startBuyingPass: ToolDef<Record<string, never>> = {
+    name: "start_buying_pass",
+    description:
+      "Text the buyer the link to buy the Buying Pass, with what it covers, its price and how long it lasts, in words code writes. Use when the buyer asks you to contact dealers for them, to get prices or quotes from dealers, or to negotiate, or asks how to get the pass. Code decides whether the buyer may buy one.",
+    args: z.strictObject({}),
+    trust: ["customer"],
+    label: "plan",
+    async run(ctx) {
+      const passes = ctx.passes;
+      if (!passes?.onSale) {
+        return PASS_NOT_ON_SALE;
+      }
+      if (!kit.mayText(ctx)) {
+        return { ok: false, error: "no more texts can go to the buyer in this run. Stop here." };
+      }
+      const customerId = ctx.scope.customerId;
+      // Read in the buyer's own scope: the run role may read what the pass is, the buyer's
+      // searches and their clock.
+      const state = await ctx.scope.run(async (tx) => {
+        const [buyer] = await tx
+          .select({ timezone: customers.timezone })
+          .from(customers)
+          .where(eq(customers.id, customerId))
+          .limit(1);
+        return {
+          pass: await readBuyerPass(tx, customerId),
+          timezone: buyer?.timezone ?? "",
+          zip: await passZipOf(tx, customerId),
+          linkable: await threadHasOurText(tx, ctx.conversationId),
+        };
+      });
+      if (state.pass.kind === "live") {
+        return alreadyLive(passEndDate(state.pass.endsAt, state.timezone, passes.settings));
+      }
+      if (!state.zip) {
+        return PASS_NEEDS_SEARCH;
+      }
+      if (!isFloridaZip(state.zip)) {
+        return PASS_NOT_IN_STATE;
+      }
+      if (!state.linkable) {
+        return LINK_REPLY_FIRST;
+      }
+      const key = ctx.nextKey("start_buying_pass");
+      // A second try of the event finds the text by its key and only sends it, so no second
+      // checkout is made.
+      const earlier = await ctx.scope.run((tx) => ctx.outbox.findByKey(tx, key));
+      if (earlier) {
+        return reportSent(await kit.dispatchText(ctx, earlier));
+      }
+      // One open checkout at a time (docs/pass.md, rule 2): the buyer's earlier one is asked
+      // about first, applied when it was paid and expired when it is still open.
+      const settled = await passes.settleEarlier(customerId);
+      if (settled.kind === "live") {
+        if (!settled.text) {
+          return alreadyLive(undefined);
+        }
+        const sent = reportSent(await kit.dispatchText(ctx, settled.text));
+        return sent.ok && sent.status === "sent"
+          ? {
+              ok: true,
+              status: "sent",
+              note: "The buyer's earlier link was paid: code has texted them that their Buying Pass is live. Do not offer it again, and do not repeat the text.",
+            }
+          : sent;
+      }
+      if (settled.kind === "processing") {
+        return PASS_PROCESSING;
+      }
+      if (settled.kind === "unchecked") {
+        ctx.toolErrors.push(
+          "start_buying_pass: the buyer's earlier checkout could not be asked about or expired",
+        );
+        return PASS_EARLIER_UNCHECKED;
+      }
+      const offered = await passes.offer({
+        customerId,
+        textKey: key,
+        runId: ctx.runId,
+        conversationId: ctx.conversationId,
+      });
+      if ("refused" in offered) {
+        return offered.refused === "has_live_pass"
+          ? alreadyLive(undefined)
+          : PASS_EARLIER_UNCHECKED;
+      }
+      return reportSent(await kit.dispatchText(ctx, offered.action));
+    },
+  };
+
+  return [startBuyingPass];
+}

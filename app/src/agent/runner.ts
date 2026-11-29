@@ -657,6 +657,7 @@ export class Runner {
       outbox: this.deps.outbox,
       approvals: this.deps.approvals,
       plans: this.deps.plans,
+      passes: this.deps.passes,
       listings: this.deps.listings,
       planSettings: this.deps.planSettings,
       payOnBehalf: this.deps.payOnBehalf === true,
