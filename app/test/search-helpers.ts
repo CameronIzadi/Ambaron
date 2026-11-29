@@ -11,8 +11,15 @@ import { actions, customers, events, listings, searches } from "../src/db/schema
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { SearchFound } from "../src/events/types.js";
 import type { FakeListings } from "../src/listings/fake.js";
-import { type PaceClock, RequestPace, SearchCheck } from "../src/searches/check.js";
+import { OVERLAP_MS, type PaceClock, RequestPace, SearchCheck } from "../src/searches/check.js";
 import { byBuyerText, type Harness, newPhone, type Turn, toolOutputs } from "./helpers.js";
+
+/**
+ * Minutes to move the clock on after the stand-in is made, so that none of its made-up cars
+ * (the newest listed at that moment) is new to a search made then: an hour past the check's
+ * overlap.
+ */
+export const PAST_OVERLAP_MINUTES = OVERLAP_MS / 60_000 + 60;
 
 /** A search for one model around the stand-in's ZIP code, as the model gives it. */
 export const CRV = { postal_code: "33101", makes: ["Honda"], models: ["CR-V"] };

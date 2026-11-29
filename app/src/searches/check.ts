@@ -56,8 +56,17 @@ export const NEW_CARS_MOST =
 export const RECHECK_BACKLOG_PLACES = 20;
 /** The most statistics calls one check makes (docs/listings.md, rule 7). */
 export const STATS_CALLS_MAX = 3;
-/** A check asks for cars first seen since the last check, less this, so none falls between two. */
-const OVERLAP_MS = HOUR_MS;
+/**
+ * A check asks for cars listed since the last check, less this, so none falls between two.
+ * The provider shows a car some time after its `listed_at`: on 28 November 2026 a check at
+ * 22:44 UTC saw none of six cars listed between 22:15 and 22:45, and the next, at 23:14, saw
+ * all six, so two of them appeared more than 29 minutes late and all within the hour. A car
+ * that appears later than this overlap is never found as new. Six cars is a small sample, so
+ * the overlap is three hours, three times the hour inside which all six appeared. A car read
+ * again by the overlap has a row in the search by then, so it is not stored again: the row it
+ * has is brought up to date, as for any car the answers return.
+ */
+export const OVERLAP_MS = 3 * HOUR_MS;
 /** A shown car missing from the recheck is reported gone when it was shown this recently. */
 const GONE_REPORTED_WITHIN_MS = 14 * DAY_MS;
 /**
@@ -606,7 +615,7 @@ export class SearchCheck {
   }
 
   /**
-   * The cars first seen since the last check, less an hour, newest first, a page at a time: one
+   * The cars listed since the last check, less OVERLAP_MS, newest first, a page at a time: one
    * more page while the provider says more matched, up to NEW_CARS_MOST cars. Visor pages with
    * `limit` and `offset`. Newest first, a car listed while the pages are read pushes the rest
    * down and is read twice, and each page starts PAGE_OVERLAP cars before the last one ended,
