@@ -30,6 +30,25 @@ export async function lockCustomer(tx: Tx, customerId: string): Promise<void> {
   await lockKey(tx, customerId);
 }
 
+/**
+ * Makes one buyer's events take their arrival numbers and become visible in the same order.
+ * The router takes it before an event is inserted, and it is held until that event's
+ * transaction commits. Without it, two deliveries in overlapping transactions are numbered in
+ * the order they insert while the higher number can commit first, and a run that looks in
+ * between takes the later event for the buyer's oldest (rule 7).
+ *
+ * It is a key of its own and not the buyer's ordinary lock: that one is held by runs, tools
+ * and approval taps, and the router must never wait on a transaction that could itself be
+ * waiting on the router. Only the router takes this key, and after it the router's
+ * transaction writes only its own new event row (the foreign key on that row reads the
+ * customer's row with a share lock, which no ordinary update of that row refuses).
+ */
+export async function lockArrival(tx: Tx, customerId: string): Promise<void> {
+  // One spelling for one buyer: the database reads an id in either case of letter as the
+  // same buyer, and a key spelled two ways would be two locks.
+  await lockKey(tx, `arrival:${customerId.toLowerCase()}`);
+}
+
 /** The same kind of lock on any name, held until the transaction ends. */
 export async function lockKey(tx: Tx, key: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);

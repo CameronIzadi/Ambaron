@@ -8,6 +8,7 @@ import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
+import { prepareRunRole } from "./run-role.js";
 import * as features from "./schema/features.js";
 import * as live from "./schema/live.js";
 import * as pass from "./schema/pass.js";
@@ -55,10 +56,13 @@ export type Tx = PgTransaction<PgQueryResultHKT, Schema, ExtractTablesWithRelati
 
 export interface Database {
   db: Db;
-  /** Applies the SQL migrations in ./drizzle. */
+  /** Prepares and checks the run role (src/db/run-role.ts), then applies the SQL migrations in ./drizzle. */
   migrate(): Promise<void>;
   close(): Promise<void>;
 }
+
+/** The server's numbers for timestamptz, timestamp and date: what a Date in a query can be. */
+const DATE_TYPES = [1184, 1114, 1082];
 
 const MIGRATIONS_FOLDER = fileURLToPath(new URL("../../drizzle", import.meta.url));
 
@@ -84,9 +88,23 @@ export function createDatabase(options: DatabaseOptions = {}): Database {
       },
     });
     const db = drizzlePostgres(client, { schema });
+    // Drizzle turns a column's date into text itself, and so that the driver does not do it
+    // a second time it replaces the driver's own writers for the date types with ones that
+    // pass a value through untouched. A Date written straight into a sql`` fragment, with no
+    // column to say what it is, then reaches the driver as an object and the query fails.
+    // PGlite takes one, so only a real server showed it (the day's count of unasked texts,
+    // the check's and the timer pass's due rows, the limit on sign-ups). Such a Date is
+    // written here the way Drizzle writes a column's.
+    for (const type of DATE_TYPES) {
+      client.options.serializers[type] = (value: unknown) =>
+        value instanceof Date ? value.toISOString() : value;
+    }
     return {
       db: db as unknown as Db,
-      migrate: () => migratePostgres(db, { migrationsFolder: MIGRATIONS_FOLDER }),
+      migrate: async () => {
+        await prepareRunRole((statement) => client.unsafe(statement));
+        await migratePostgres(db, { migrationsFolder: MIGRATIONS_FOLDER });
+      },
       close: () => client.end({ timeout: 5 }),
     };
   }
@@ -99,7 +117,10 @@ export function createDatabase(options: DatabaseOptions = {}): Database {
   const db = drizzlePglite(client, { schema });
   return {
     db: db as unknown as Db,
-    migrate: () => migratePglite(db, { migrationsFolder: MIGRATIONS_FOLDER }),
+    migrate: async () => {
+      await prepareRunRole((statement) => client.exec(statement));
+      await migratePglite(db, { migrationsFolder: MIGRATIONS_FOLDER });
+    },
     close: () => client.close(),
   };
 }
