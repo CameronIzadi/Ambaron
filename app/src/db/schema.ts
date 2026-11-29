@@ -595,6 +595,8 @@ export const listings = pgTable(
     /** Whole dollars. */
     price: integer("price"),
     priceWithFees: integer("price_with_fees"),
+    estimatedDealerFees: integer("estimated_dealer_fees"),
+    feeDisclosure: text("fee_disclosure"),
     daysOnMarket: integer("days_on_market"),
     listedAt: ts("listed_at"),
     inventoryType: text("inventory_type"),
