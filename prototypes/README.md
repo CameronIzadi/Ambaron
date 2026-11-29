@@ -1,14 +1,14 @@
 # Website mock
 
 `build-17/` is the newest build: the home page and three new pages (pricing, sign-in, account). `build-16/`, the
-home page alone, is still here until Cameron has looked at build 17. It is removed in the same change that points
-the project notes at build 17, and from then on it is in git history.
+home page alone, is still here. It is removed in the same change that points the project notes at build 17, and
+from then on it is in git history.
 
 | Page | Complete file in `build-17/` | Published (private) |
 |---|---|---|
 | Home | `ambaron-standalone.html` | https://claude.ai/artifact/7NDmE7mbJDE9Megr2TpbNi (still build 16: replacing it waits for Cameron's word) |
 | Pricing | `pricing.html` | https://claude.ai/artifact/C3wnAJ1jTiyKie9Nv3KQsr |
-| Sign-in, five states | `signin.html` | https://claude.ai/artifact/ERWaKb3A5GfDJW51ebNBjZ |
+| Sign-in, six states | `signin.html` | https://claude.ai/artifact/ERWaKb3A5GfDJW51ebNBjZ |
 | Account, on Free and on Plus | `account.html` | https://claude.ai/artifact/MBnYEu6SrdYDiW9igzgzFV |
 | The proof page: each new part beside its reference | `sources/index.html` | https://claude.ai/artifact/2AEhr6s4782ckwNohMujHK |
 
@@ -67,4 +67,4 @@ Builds 1 to 15 were removed from the project on 2026-11-27. What each one was:
 | 14 | The wording rewritten after reading the fourteen sites' own copy: "The AI advocate for car buyers." | Superseded by build 15. |
 | 15 | Reference nav words, three different cars, figures that say what the buyer gets back, a prompt box with a toolbar. | Superseded by build 16. |
 | 16 | The prompt box replaced by one email field, small text removed, phones audited at 320 to 430 wide. Renamed from the placeholder Keyturn to Ambaron. | Still in the project until build 17 is accepted. |
-| 17 | Three new pages on the prices decided on 2026-11-28: pricing, sign-in (five states, matching the server's texted link) and account. The nav, closing and footer became shared parts, and the home page's email field leads to the page that follows a sign-up. | Newest. Waiting for Cameron's review. |
+| 17 | Three new pages on the prices decided on 2026-11-28: pricing, sign-in (five states, matching the server's texted link) and account. The nav, closing and footer became shared parts, and the home page's email field leads to the page that follows a sign-up. | Newest. Merged to `main` on 2026-11-28 at Cameron's word. |

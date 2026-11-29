@@ -15,9 +15,10 @@ know.
   what was left is below.
 - Committed in small commits and pushed, after Cameron asked for that in this session. The first thirteen
   commits (`b924d5f` to `af516b7`) went onto `agent-build` before the lead session asked for a branch of its
-  own. Everything since is on `website-pages`, which is cut from `af516b7`, in a worktree at
-  `.claude/worktrees/website-pages`. So the copy of build 17 in the main folder is the first round only,
-  until `website-pages` is merged.
+  own. The second round is fourteen commits on `website-pages` (`920ec99` to `e9dcb45`).
+- Merged: Cameron saw the second round and said "Merge it". `website-pages` was merged into `agent-build`
+  without squashing (`750facb`), and `main` was fast-forwarded to it, both on GitHub. Further website work
+  goes on `website-pages` again, in the worktree at `.claude/worktrees/website-pages`.
 
 ## What Cameron chose (2026-11-28)
 
