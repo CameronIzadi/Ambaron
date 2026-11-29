@@ -290,6 +290,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     payments = new StripePayments({
       secretKey: config.STRIPE_SECRET_KEY,
       pricePlus: config.STRIPE_PRICE_PLUS,
+      pricePass: config.STRIPE_PRICE_PASS,
       returnUrl: config.PUBLIC_BASE_URL,
       ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
     });

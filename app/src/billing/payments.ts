@@ -36,7 +36,58 @@ export interface PaymentsAdapter {
    * a change of plan follows this answer, not the delivery that prompted it.
    */
   presentState(input: { providerCustomerId: string }): Promise<PresentState>;
+  /**
+   * A checkout page for one Buying Pass: a one-time payment of the pass's price, always for the
+   * provider customer the buyer is bound to, with the provider's own field for a promotion code
+   * (docs/pass.md). `customerRef` is our own id for the buyer, carried for a person reading the
+   * provider's dashboard: nothing of ours reads it back. The same key gives the same checkout.
+   */
+  createPassCheckout(input: {
+    customerRef: string;
+    idempotencyKey: string;
+    providerCustomerId: string;
+  }): Promise<{ url: string; sessionId: string }>;
+  /**
+   * Asks the provider to expire one open checkout of this customer's, so it can no longer be
+   * paid, and answers its state after that: "expired" when it worked. Throws when the provider
+   * refuses (a checkout already paid or expired cannot be expired) or cannot be asked, and when
+   * the checkout is not this customer's or not a payment.
+   */
+  expireCheckout(input: { providerCustomerId: string; sessionId: string }): Promise<PassPresent>;
+  /**
+   * What the provider says of one pass's checkout now (docs/pass.md, rule 2). Deliveries arrive
+   * in no promised order and are retried for days, so a pass follows this answer, never the
+   * delivery that prompted the ask. A checkout that is not this customer's, or not a one-time
+   * payment, is refused in fixed words and never answered.
+   */
+  presentPass(input: { providerCustomerId: string; sessionId: string }): Promise<PassPresent>;
 }
+
+/**
+ * A pass's checkout as the provider gives it now. Each kind is its own shape, told apart by
+ * `kind`, so that the pass's end can add a refund and a dispute as kinds of their own without
+ * changing these.
+ *
+ * - "open": not paid, and it can still be paid.
+ * - "processing": finished by the buyer, and the provider has not yet taken the money (a payment
+ *   method that settles later). Not bought, and not to be replaced by a second checkout.
+ * - "expired": it can no longer be paid, and was not.
+ * - "paid": bought. Also a checkout a promotion code made free, which the provider says needed no
+ *   payment: then the amount is 0 and there may be no payment id.
+ */
+export type PassPresent =
+  | { kind: "open" }
+  | { kind: "processing" }
+  | { kind: "expired" }
+  | {
+      kind: "paid";
+      /** The provider's id for the payment, or null when nothing was charged. */
+      providerPaymentId: string | null;
+      /** What the provider says was paid, in cents. */
+      amountPaidCents: number;
+      /** The promotion code the buyer used, as the provider names it, or null for none. */
+      promotionCode: string | null;
+    };
 
 /** A provider customer's plan as the provider gives it now. */
 export interface PresentState {
@@ -94,6 +145,23 @@ export class FakePayments implements PaymentsAdapter {
   readonly present = new Map<string, PresentState>();
   /** Every customer whose present state was asked for, oldest first. */
   readonly presentAsked: string[] = [];
+  /** Every pass checkout made, oldest first. A second ask with the same key gets the first back. */
+  readonly passCheckouts: {
+    customerRef: string;
+    idempotencyKey: string;
+    providerCustomerId: string;
+    url: string;
+    sessionId: string;
+  }[] = [];
+  /**
+   * What the stand-in says of each pass checkout now, by its session id, set by a test. A new
+   * checkout is open. One with nothing set cannot be answered for, as a provider that is down.
+   */
+  readonly passPresent = new Map<string, PassPresent>();
+  /** Every pass checkout asked about, oldest first, as [customer, session]. */
+  readonly passAsked: [string, string][] = [];
+  /** Every pass checkout asked to be expired, oldest first. */
+  readonly expired: string[] = [];
 
   constructor(options: { host?: string; webhookSecret?: string } = {}) {
     this.host = options.host ?? "payments.stand-in.test";
@@ -152,6 +220,65 @@ export class FakePayments implements PaymentsAdapter {
       throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
     }
     return { ...state };
+  }
+
+  async createPassCheckout(input: {
+    customerRef: string;
+    idempotencyKey: string;
+    providerCustomerId: string;
+  }): Promise<{ url: string; sessionId: string }> {
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider is set to fail", { status: 503 });
+    }
+    const earlier = this.passCheckouts.find(
+      (entry) => entry.idempotencyKey === input.idempotencyKey,
+    );
+    if (earlier) {
+      return { url: earlier.url, sessionId: earlier.sessionId };
+    }
+    const sessionId = `cs_test_pass_${randomBytes(16).toString("hex")}`;
+    const url = `https://${this.host}/pass/${sessionId}`;
+    this.passCheckouts.push({ ...input, url, sessionId });
+    this.passPresent.set(sessionId, { kind: "open" });
+    return { url, sessionId };
+  }
+
+  async expireCheckout(input: {
+    providerCustomerId: string;
+    sessionId: string;
+  }): Promise<PassPresent> {
+    this.expired.push(input.sessionId);
+    const state = this.ownPass(input);
+    // As Stripe: only an open checkout can be expired.
+    if (state.kind !== "open") {
+      throw new PaymentsError("Stripe refused the request", { status: 400, code: 4 });
+    }
+    this.passPresent.set(input.sessionId, { kind: "expired" });
+    return { kind: "expired" };
+  }
+
+  async presentPass(input: {
+    providerCustomerId: string;
+    sessionId: string;
+  }): Promise<PassPresent> {
+    this.passAsked.push([input.providerCustomerId, input.sessionId]);
+    return { ...this.ownPass(input) };
+  }
+
+  /**
+   * The state of a checkout the stand-in made for this customer. One made for another customer
+   * is refused, as the Stripe adapter refuses one whose customer is not the bound one.
+   */
+  private ownPass(input: { providerCustomerId: string; sessionId: string }): PassPresent {
+    const made = this.passCheckouts.find((entry) => entry.sessionId === input.sessionId);
+    const state = this.passPresent.get(input.sessionId);
+    if (this.failing || !state) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    if (made && made.providerCustomerId !== input.providerCustomerId) {
+      throw new PaymentsError("the checkout is not for the buyer's provider customer");
+    }
+    return state;
   }
 
   /** A delivery of this event, signed as Stripe signs one, at this moment. */
