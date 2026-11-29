@@ -72,11 +72,12 @@ async function searchOnce(over: Parameters<typeof listingQuery>[0] = {}) {
 }
 
 describe("the Visor adapter's notice", () => {
-  it("says at its top that it has not been run", () => {
+  it("says at its top what has met the live service and what has not", () => {
     const text = readFileSync(new URL("../src/listings/visor.ts", import.meta.url), "utf8");
     const top = text.slice(0, text.indexOf("import "));
-    expect(top).toMatch(/src\/listings\/visor\.ts HAS NOT BEEN RUN/i);
     expect(top).toContain("27 November 2026");
+    expect(top).toContain("RUN AGAINST THE LIVE SERVICE BY THIS FILE ON 28 NOVEMBER 2026, IN PART");
+    expect(top).toContain("NOT RUN against Visor by this file");
   });
 });
 

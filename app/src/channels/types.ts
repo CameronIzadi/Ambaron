@@ -1,6 +1,6 @@
 // The seam to the outside world. Each texting provider (Linq or Sendblue) gets one adapter
-// behind this interface. Linq has one, in linq.ts, which met the live service once, in
-// part, on 2026-11-15.
+// behind this interface. Linq has one, in linq.ts, which met the live service in part on
+// 2026-11-15 and 2026-11-28.
 
 /**
  * One picture on an outgoing text. Code builds every one of these from a stored row at
