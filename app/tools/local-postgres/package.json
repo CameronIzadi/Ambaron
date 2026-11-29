@@ -1,0 +1,10 @@
+{
+  "name": "ambaron-local-postgres",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A real PostgreSQL server for the app's tests on one machine. Kept apart from the app, so the app's own install never downloads a database server.",
+  "type": "module",
+  "dependencies": {
+    "embedded-postgres": "18.7.0-beta.19"
+  }
+}
