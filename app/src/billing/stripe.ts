@@ -1,16 +1,35 @@
 /**
  * Stripe, for charging a buyer for Plus (docs/billing.md), called over plain HTTPS.
  *
- * NEVER RUN AGAINST THE LIVE SERVICE. Everything here is written from Stripe's published API
- * reference and its guide to checking webhook signatures, read from memory on 2026-11-27 and
- * not compared with the live pages: making a Customer (and that an Idempotency-Key is kept for
- * about a day), making a Checkout Session for an existing customer, making a Billing Portal
- * session, listing a customer's subscriptions to one price (the `price` filter with
- * `status=all`, and the next page by `starting_after`), the shape of an error answer, the
- * Stripe-Signature header, and the eight events read below with the `customer` and
- * `subscription` fields of their objects (an invoice's subscription read from its top-level
- * field only). No request has been sent to Stripe and no delivery from Stripe has been checked.
- * Its tests pass their own fetch and sign their own deliveries.
+ * Written from Stripe's published API reference and its guide to checking webhook signatures,
+ * read from memory on 2026-11-27 and not compared with the live pages: making a Customer (and
+ * that an Idempotency-Key is kept for about a day), making a Checkout Session for an existing
+ * customer, making a Billing Portal session, listing a customer's subscriptions to one price
+ * (the `price` filter with `status=all`, and the next page by `starting_after`), the shape of
+ * an error answer, the Stripe-Signature header, and the eight events read below with the
+ * `customer` and `subscription` fields of their objects (an invoice's subscription read from
+ * its top-level field only). Its tests pass their own fetch and sign their own deliveries.
+ *
+ * RUN AGAINST STRIPE IN TEST MODE BY THIS FILE ON 2026-11-29, IN PART, between 01:16 and 01:32
+ * UTC (the evening of 28 November in Miami), on one machine with a local PGlite database, with
+ * a test secret key and texting through Linq to one real phone. A first request was refused
+ * and reported as "Stripe refused the request", because the price in STRIPE_PRICE_PLUS belonged
+ * to a different test environment of the account than the secret key; which call was refused
+ * was not recorded. With the settings corrected: `POST /v1/customers` made the buyer's
+ * customer; `POST /v1/checkout/sessions` made a checkout in subscription mode for that
+ * customer and the Plus price, and its page's address passed the check of Stripe's hosts
+ * (`paymentPage`); the buyer paid on that page with Stripe's published test card;
+ * `GET /v1/subscriptions` read the present state, and the plan became Plus; and
+ * `POST /v1/billing_portal/sessions` made a portal page. About a dozen deliveries, forwarded by
+ * Stripe's command-line tool, version 1.55.15 (`stripe listen --all-snapshot --forward-to
+ * localhost:3000/webhooks/stripe`) and signed with that listener's secret, passed
+ * `verifyStripeSignature`; `readStripeEvent` took three as prompts to ask and the rest as
+ * ignored.
+ *
+ * NOT RUN against Stripe by this file: a delivery signed by Stripe's own servers to a
+ * registered endpoint (only the listener's), a subscription ending, a failed or asynchronous
+ * payment, a repeat of the same delivery, and anything in live mode. Keep this notice true as
+ * more is run.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
