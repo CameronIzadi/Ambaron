@@ -131,7 +131,7 @@ export interface PassLinks {
     textKey: string;
     runId: string;
     conversationId: string;
-  }): Promise<{ action: ActionRow } | { refused: OfferRefused }>;
+  }): Promise<{ action: ActionRow } | { refused: OfferRefused; stored: boolean }>;
 }
 
 export interface PassesDeps {
@@ -317,7 +317,7 @@ export class Passes implements PassEvents, PassLinks {
     textKey: string;
     runId: string;
     conversationId: string;
-  }): Promise<{ action: ActionRow } | { refused: OfferRefused }> {
+  }): Promise<{ action: ActionRow } | { refused: OfferRefused; stored: boolean }> {
     const payments = this.needPayments();
     const providerCustomerId = await this.deps.billing.providerCustomerFor(input.customerId);
     // Its own key for the provider, made from the text's, so a second try of the same text gets
@@ -350,9 +350,10 @@ export class Passes implements PassEvents, PassLinks {
       askBy: minutesFrom(now, OFFER_ASK_AGAIN_MINUTES),
       now,
     });
-    if ("refused" in stored) {
-      // A pass or a checkout appeared meanwhile. This checkout's link was never texted, so it
-      // cannot be paid; it is expired at the provider as well, as far as that can be done.
+    if ("refused" in stored && !stored.stored) {
+      // A pass or a checkout appeared meanwhile, and no stored pass names this checkout, so its
+      // link was never texted and it cannot be paid; it is expired at the provider as well, as
+      // far as that can be done. One a stored pass names is that pass's, and is left alone.
       await payments.expireCheckout({ providerCustomerId, sessionId }).catch(() => undefined);
     }
     return stored;

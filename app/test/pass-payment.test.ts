@@ -206,11 +206,71 @@ describe("a pass offered by code", () => {
       runId: run?.id ?? "",
       conversationId,
     });
-    expect(again).toEqual({ refused: "has_open_checkout" });
+    expect(again).toEqual({ refused: "has_open_checkout", stored: false });
     // The checkout made for it was never texted, and is expired at the provider as well.
     const spare = fake(h).passCheckouts.at(-1)?.sessionId ?? "";
     expect(fake(h).expired).toEqual([spare]);
     expect(await passRows(h, customerId)).toHaveLength(1);
+  });
+});
+
+describe("two runs of one event offering the pass", () => {
+  it("leaves the checkout the replacement run stored and texted, when the replaced run resumes after it", async () => {
+    const h = harness(database, { script: passScript });
+    const { phone, customerId, scope } = await buyer(h);
+    const [run] = await scope.run((tx) => tx.select({ id: runs.id }).from(runs).limit(1));
+    const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
+    // Both runs of the event make the offer under the one key a retry of the event gives.
+    const input = {
+      customerId,
+      textKey: "the event's offer",
+      runId: run?.id ?? "",
+      conversationId,
+    };
+    // The first run stalls just after the provider made its checkout.
+    const make = fake(h).createPassCheckout.bind(fake(h));
+    let resume: () => void = () => {};
+    const stalled = new Promise<void>((done) => {
+      resume = done;
+    });
+    let calls = 0;
+    fake(h).createPassCheckout = async (made) => {
+      const checkout = await make(made);
+      calls += 1;
+      if (calls === 1) {
+        await stalled;
+      }
+      return checkout;
+    };
+    expect(await h.ambaron.passes.settleEarlier(customerId)).toEqual({ kind: "none" });
+    const first = h.ambaron.passes.offer(input);
+    while (calls === 0) {
+      await new Promise((tick) => setTimeout(tick, 1));
+    }
+    // The replacement makes the same checkout, stores it with its text, and sends it.
+    const second = await h.ambaron.passes.offer(input);
+    if (!("action" in second)) {
+      throw new Error("the replacement's offer was refused");
+    }
+    await h.ambaron.outbox.dispatch(scope, second.action.id);
+    // The first resumes: it finds its own offer stored, and expires nothing.
+    resume();
+    const resumed = await first;
+    expect(resumed).toEqual({ action: expect.objectContaining({ id: second.action.id }) });
+    expect(fake(h).passCheckouts).toHaveLength(1);
+    expect(fake(h).expired).toEqual([]);
+    expect(await onlyPass(h, customerId)).toMatchObject({
+      status: "offered",
+      providerSessionId: fake(h).passCheckouts[0]?.sessionId,
+    });
+    expect(h.messaging.bodies(phone)).toHaveLength(2);
+    // And the checkout that was texted can still be paid.
+    expect(
+      await fake(h).presentPass({
+        providerCustomerId: FakePayments.customerIdFor(customerId),
+        sessionId: fake(h).passCheckouts[0]?.sessionId ?? "",
+      }),
+    ).toEqual({ kind: "open" });
   });
 });
 

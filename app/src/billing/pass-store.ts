@@ -406,6 +406,12 @@ export type OfferRefused = "has_live_pass" | "has_open_checkout";
  * written or neither, so a second try of the same event finds the text by its key, and the link
  * is never sealed into a text before a stored row names its checkout. Refused, writing nothing,
  * when the buyer already has a live pass or another open checkout.
+ *
+ * A run that stalled and was replaced can reach here after its replacement: both made the
+ * checkout with the same key, so the provider gave both the same session. When an offered pass
+ * already names this very session, that is this offer, stored by the other run: its text is
+ * handed back and nothing is refused, so the caller expires nothing. `stored` on a refusal says
+ * whether a stored pass names the session, so the caller expires only a checkout none names.
  */
 export async function storeOffer(
   db: Db,
@@ -422,9 +428,23 @@ export async function storeOffer(
     askBy: Date;
     now: Date;
   },
-): Promise<{ action: ActionRow } | { refused: OfferRefused }> {
+): Promise<{ action: ActionRow } | { refused: OfferRefused; stored: boolean }> {
   return systemRun(db, async (tx) => {
     await lockCustomer(tx, input.customerId);
+    const [named] = await tx
+      .select({ status: passes.status })
+      .from(passes)
+      .where(
+        and(eq(passes.provider, input.provider), eq(passes.providerSessionId, input.sessionId)),
+      )
+      .limit(1);
+    if (named?.status === "offered") {
+      const earlier = await outbox.findByKey(tx, input.textKey);
+      if (earlier) {
+        return { action: earlier };
+      }
+    }
+    const stored = named !== undefined;
     const open = await tx
       .select({ status: passes.status })
       .from(passes)
@@ -432,10 +452,10 @@ export async function storeOffer(
         and(eq(passes.customerId, input.customerId), inArray(passes.status, ["offered", "live"])),
       );
     if (open.some((row) => row.status === "live")) {
-      return { refused: "has_live_pass" as const };
+      return { refused: "has_live_pass" as const, stored };
     }
-    if (open.length > 0) {
-      return { refused: "has_open_checkout" as const };
+    if (open.length > 0 || stored) {
+      return { refused: "has_open_checkout" as const, stored };
     }
     await tx.insert(passes).values({
       customerId: input.customerId,
