@@ -262,6 +262,9 @@ export async function applyPassAnswer(
     passId: string;
     customerId: string;
     sessionId: string;
+    /** The connected provider, and the buyer's provider customer the answer was asked about. */
+    provider: string;
+    providerCustomerId: string;
     present: PassPresent;
     lookupSeq: number;
     conversationId: string;
@@ -281,11 +284,25 @@ export async function applyPassAnswer(
         and(
           eq(passes.id, input.passId),
           eq(passes.customerId, input.customerId),
+          eq(passes.provider, input.provider),
           eq(passes.providerSessionId, input.sessionId),
         ),
       )
       .limit(1);
     if (!row) {
+      return { applied: false };
+    }
+    // Asked again under the lock, where a binding is written: an answer about the customer the
+    // buyer was bound to when the ask began is not applied once the binding has changed.
+    const [binding] = await tx
+      .select({ provider: billingAccounts.provider, id: billingAccounts.providerCustomerId })
+      .from(billingAccounts)
+      .where(eq(billingAccounts.customerId, input.customerId))
+      .limit(1);
+    if (binding?.provider !== input.provider || binding.id !== input.providerCustomerId) {
+      console.warn(
+        `pass: an answer about a pass was refused: the buyer's binding is not the one asked about (pass ${input.passId})`,
+      );
       return { applied: false };
     }
     if (row.lookupSeq !== input.lookupSeq) {

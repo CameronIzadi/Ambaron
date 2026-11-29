@@ -24,7 +24,7 @@ import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { passes } from "../src/db/schema/pass.js";
-import { actions, customers, events, runs, searches } from "../src/db/schema.js";
+import { actions, billingAccounts, customers, events, runs, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { secretPlaceholder } from "../src/secrets/vault.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
@@ -603,7 +603,7 @@ describe("a pass through the Stripe adapter, with a fetch of the test's own", ()
 describe("the latest ask about a pass", () => {
   it("wins: an answer whose ask has been passed by a later one changes nothing", async () => {
     const h = harness(database, { script: passScript });
-    const { customerId, scope, checkout } = await offered(h);
+    const { customerId, scope, checkout, bound } = await offered(h);
     const pass = await onlyPass(h, customerId);
     const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
     const due = new Date(h.clock.now().getTime() + 60_000);
@@ -617,6 +617,8 @@ describe("the latest ask about a pass", () => {
         passId: pass.id,
         customerId,
         sessionId: checkout.sessionId,
+        provider: "stand-in",
+        providerCustomerId: bound,
         present,
         lookupSeq,
         conversationId,
@@ -638,6 +640,8 @@ describe("the latest ask about a pass", () => {
         passId: pass.id,
         customerId,
         sessionId: "cs_test_other",
+        provider: "stand-in",
+        providerCustomerId: bound,
         present: paid(),
         lookupSeq: again ?? -1,
         conversationId,
@@ -646,6 +650,42 @@ describe("the latest ask about a pass", () => {
         now: h.clock.now(),
       }),
     ).toEqual({ applied: false });
+  });
+
+  it("is not applied when the pass's provider is not the connected one, or the buyer's binding changed while the provider was asked", async () => {
+    const h = harness(database, { script: passScript });
+    const { customerId, scope, checkout, bound } = await offered(h);
+    const pass = await onlyPass(h, customerId);
+    const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
+    const due = new Date(h.clock.now().getTime() + 60_000);
+    const answer = async (over: { provider?: string; providerCustomerId?: string }) => {
+      const lookupSeq = await startPassLookup(h.ambaron.db, { passId: pass.id, customerId, due });
+      return applyPassAnswer(h.ambaron.db, h.ambaron.outbox, {
+        passId: pass.id,
+        customerId,
+        sessionId: checkout.sessionId,
+        provider: "stand-in",
+        providerCustomerId: bound,
+        present: paid(),
+        lookupSeq: lookupSeq ?? -1,
+        conversationId,
+        settings: h.ambaron.config,
+        again: due,
+        now: h.clock.now(),
+        ...over,
+      });
+    };
+    expect(await answer({ provider: "stripe" })).toEqual({ applied: false });
+    expect(await answer({ providerCustomerId: "cus_EarlierBinding1" })).toEqual({ applied: false });
+    // The binding replaced between the ask and its answer, as by a move to another provider.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(billingAccounts)
+        .set({ providerCustomerId: "cus_NewBinding1" })
+        .where(eq(billingAccounts.customerId, customerId)),
+    );
+    expect(await answer({})).toEqual({ applied: false });
+    expect((await onlyPass(h, customerId)).status).toBe("offered");
   });
 
   it("leaves the pass offered and owed while the provider is down, and housekeeping applies its answer once it is back, with one text", async () => {

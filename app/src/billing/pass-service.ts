@@ -407,6 +407,8 @@ export class Passes implements PassEvents, PassLinks {
       passId: pass.id,
       customerId: pass.customerId,
       sessionId: pass.providerSessionId,
+      provider: payments.name,
+      providerCustomerId: binding.providerCustomerId,
       present,
       lookupSeq,
       conversationId,
