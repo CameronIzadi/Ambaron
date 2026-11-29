@@ -333,12 +333,13 @@ const Env = z.object({
    * The subdomain of ours that thread addresses are on and dealer mail is received for, such as
    * "deals.example.org": lower case, dotted, never ambaron.com or a name under it (that domain
    * belongs to someone else). Needed with DEALER_EMAIL=ses. The stand-in uses a name of its own
-   * under .invalid when this is unset.
+   * under .invalid when this is unset. At most 235 characters, so that a whole thread address
+   * ("q-", 16 characters and "@", src/dealers/threads.ts) always fits the 254 an address may be.
    */
   DEALER_EMAIL_DOMAIN: z
     .string()
     .regex(
-      /^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/,
+      /^(?=.{4,235}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/,
     )
     .optional(),
   /**

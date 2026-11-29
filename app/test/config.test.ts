@@ -13,6 +13,8 @@ import {
   SETTING_NAMES,
   SettingsError,
 } from "../src/config.js";
+import { threadAddress } from "../src/dealers/threads.js";
+import { emailFault } from "../src/dealers/types.js";
 import { freshDatabase, testDatabaseUrl } from "./helpers.js";
 
 // Made up for these tests. They only look like keys.
@@ -1332,6 +1334,32 @@ describe("the dealer channel's settings for Amazon SES", () => {
         domain,
       ).toBe(domain);
     }
+  });
+
+  it("takes a domain only as long as a whole thread address on it still fits 254 characters", () => {
+    // Labels of 63, 63, 63 and 44 characters: 236 in all, one too many; then 235.
+    const label = (length: number) => "a".repeat(length);
+    const tooLong = [label(63), label(63), label(63), label(44)].join(".");
+    expect(tooLong.length).toBe(236);
+    expect(
+      whatItSays(() => loadConfig(env({ ...withSes, DEALER_EMAIL_DOMAIN: tooLong }))),
+    ).toContain("these settings are not valid: DEALER_EMAIL_DOMAIN");
+    const longest = [label(63), label(63), label(63), label(43)].join(".");
+    expect(longest.length).toBe(235);
+    const domain = loadConfig(
+      env({ ...withSes, DEALER_EMAIL_DOMAIN: longest }),
+    ).DEALER_EMAIL_DOMAIN;
+    const address = threadAddress(domain ?? "");
+    expect(address.length).toBe(254);
+    expect(
+      emailFault({
+        from: address,
+        to: "sales@dealer.example",
+        counterparty: "dealer",
+        subject: "s",
+        text: "t",
+      }),
+    ).toBeUndefined();
   });
 
   it("refuses a domain, a display name or an SES value that is not in its shape, by name only", () => {
