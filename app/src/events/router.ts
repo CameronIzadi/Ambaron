@@ -113,8 +113,8 @@ const TRUST: Record<InboundEvent["type"], Trust> = {
 /**
  * Kinds of event the router does not take in yet, and drops before anything of them is
  * stored: no event, no message, no run. The Buying Pass takes each off this list when it wires
- * what handles it (and adds "dealer" to the CHECKs on events.trust and runs.trust, which do
- * not name it).
+ * what handles it (and, in its first migration, allows "dealer" in the CHECK on events.trust,
+ * which does not name it, and adds the CHECK runs.trust does not have).
  */
 export const NOT_TAKEN_IN: ReadonlySet<InboundEvent["type"]> = new Set([
   "dealer.message",

@@ -32,9 +32,10 @@ const ts = (name: string) => timestamp(name, { withTimezone: true });
  * those two tables leave it out.
  *
  * "dealer" is a run started by a dealer's email (the dealer channel, src/dealers/types.ts). It
- * is offered no tool yet, and no event of it is stored yet: the CHECKs on events.trust and
- * runs.trust do not name it, so the Buying Pass adds it to them in a migration of its own
- * when it wires the channel. It writes no task and no observation either.
+ * is offered no tool yet, and no event of it is stored yet: the one CHECK on a trust column,
+ * events_trust_check on events.trust (drizzle/0001_row_security.sql), does not name it, and
+ * runs.trust has no CHECK at all. The Buying Pass's first migration allows it on events.trust
+ * and adds the missing CHECK on runs.trust. It writes no task and no observation either.
  */
 export type Trust = "customer" | "third_party" | "system" | "alert" | "dealer";
 /**
