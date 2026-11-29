@@ -4,6 +4,9 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  AMOUNT_MAX_DOLLARS,
+  type EstimateOptions,
+  EXTRA_LINES_MAX,
   estimateOutTheDoor,
   outTheDoorEstimator,
   stateOfZip,
@@ -463,5 +466,157 @@ describe("every estimate it gives", () => {
       }
     }
     expect(count).toBeGreaterThan(30_000);
+  });
+});
+
+describe("what the estimator accepts", () => {
+  const source = { citation: "a test", readOn: "2026-11-29" };
+  const median = (low: number, high: number): EstimateOptions => ({
+    typicalDealerFee: { value: { low, high }, source },
+  });
+
+  it("refuses the two inputs the review found, which made estimates estimateFault rejects", () => {
+    // An untaxed extra line of the largest safe integer made totals that are not safe integers.
+    expect(() =>
+      at({
+        extras: [
+          {
+            kind: "shipping",
+            low: Number.MAX_SAFE_INTEGER,
+            high: Number.MAX_SAFE_INTEGER,
+            taxed: false,
+          },
+        ],
+      }),
+    ).toThrow(RangeError);
+    // A typical fee given low above high inverted the fee line and the tax line.
+    expect(() =>
+      estimateOutTheDoor(
+        input({ dealerFee: { kind: "not_disclosed" } }),
+        NOW,
+        median(1_300, 1_000),
+      ),
+    ).toThrow(RangeError);
+  });
+
+  it("holds every amount to the ceiling, and the extra lines to their number", () => {
+    expect(AMOUNT_MAX_DOLLARS).toBe(1_000_000_000);
+    const extra = (amount: number) =>
+      [{ kind: "shipping", low: 0, high: amount, taxed: true }] as const;
+    expect(made(at({ priceDollars: AMOUNT_MAX_DOLLARS })).coverage).toBe("full");
+    expect(() => at({ priceDollars: AMOUNT_MAX_DOLLARS + 1 })).toThrow(RangeError);
+    expect(() => at({ dealerFee: { kind: "disclosed", dollars: AMOUNT_MAX_DOLLARS + 1 } })).toThrow(
+      RangeError,
+    );
+    expect(made(at({ extras: extra(AMOUNT_MAX_DOLLARS) })).high).toBeGreaterThan(
+      AMOUNT_MAX_DOLLARS,
+    );
+    expect(() => at({ extras: extra(AMOUNT_MAX_DOLLARS + 1) })).toThrow(RangeError);
+    const many = (count: number) =>
+      Array.from(
+        { length: count },
+        () => ({ kind: "shipping", low: 1, high: 2, taxed: false }) as const,
+      );
+    expect(made(at({ extras: many(EXTRA_LINES_MAX) })).lines.length).toBe(4 + EXTRA_LINES_MAX);
+    expect(() => at({ extras: many(EXTRA_LINES_MAX + 1) })).toThrow(RangeError);
+    for (const [low, high] of [
+      [-1, 5],
+      [1.5, 5],
+      [0, AMOUNT_MAX_DOLLARS + 1],
+      [Number.NaN, 5],
+    ]) {
+      expect(
+        () =>
+          estimateOutTheDoor(
+            input({ dealerFee: { kind: "not_disclosed" } }),
+            NOW,
+            median(low as number, high as number),
+          ),
+        `${low} ${high}`,
+      ).toThrow(RangeError);
+    }
+    expect(
+      made(
+        estimateOutTheDoor(
+          input({ dealerFee: { kind: "not_disclosed" } }),
+          NOW,
+          median(1_299, 1_299),
+        ),
+      ).lines[1],
+    ).toMatchObject({ kind: "dealer_fee", low: 1_299, high: 1_299 });
+  });
+
+  it("gives, for every input it accepts, an estimate that passes estimateFault", () => {
+    // A seeded generator, so a failure can be run again. The amounts are drawn from edges (0, 1,
+    // the ceiling, just past it, the largest safe integer) as well as from ordinary values, and
+    // a range's ends at random, so that a low above its high comes up too.
+    let seed = 20_261_129;
+    const next = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    const pick = <T>(values: readonly T[]): T => values[Math.floor(next() * values.length)] as T;
+    const edges = [0, 1, 4_999, 5_000, 30_025, AMOUNT_MAX_DOLLARS, AMOUNT_MAX_DOLLARS + 1];
+    const amount = () =>
+      next() < 0.05
+        ? pick([Number.MAX_SAFE_INTEGER, -1, 2.5])
+        : next() < 0.5
+          ? pick(edges)
+          : Math.floor(next() * 100_000);
+    const zips = [
+      "33101",
+      "33556",
+      "32004",
+      "34102",
+      "33004",
+      "75201",
+      "55401",
+      "23219",
+      "30301",
+      "99999",
+    ];
+    let accepted = 0;
+    let refused = 0;
+    for (let round = 0; round < 6_000; round += 1) {
+      const dealerFee: DealerFee = pick([
+        { kind: "disclosed", dollars: amount() },
+        { kind: "not_disclosed" },
+        { kind: "none" },
+      ] as const);
+      const extras = Array.from(
+        { length: pick([0, 0, 1, 2, EXTRA_LINES_MAX, EXTRA_LINES_MAX + 1]) },
+        () => ({
+          kind: "shipping" as const,
+          low: amount(),
+          high: amount(),
+          taxed: next() < 0.5,
+        }),
+      );
+      const options = next() < 0.3 ? median(amount(), amount()) : {};
+      const given: OutTheDoorInput = {
+        priceDollars: next() < 0.05 ? null : amount(),
+        buyerZip: pick(zips),
+        dealerState: pick(["FL", "fl", "GA", ""]),
+        dealerFee,
+        plate: pick(["moved", "none", undefined] as const),
+        extras,
+      };
+      let estimate: OutTheDoorEstimate;
+      try {
+        estimate = estimateOutTheDoor(
+          given,
+          pick([NOW, new Date("2027-03-01T12:00:00Z")]),
+          options,
+        );
+      } catch (error) {
+        expect(error, JSON.stringify(given)).toBeInstanceOf(RangeError);
+        refused += 1;
+        continue;
+      }
+      expect(estimateFault(estimate), JSON.stringify({ given, options })).toBeUndefined();
+      accepted += 1;
+    }
+    expect(accepted).toBeGreaterThan(500);
+    expect(refused).toBeGreaterThan(500);
   });
 });

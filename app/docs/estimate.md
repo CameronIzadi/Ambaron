@@ -66,7 +66,7 @@ The watch is nationwide (the owner's decision of 29 November 2026). The buyer's 
 - **Tax only:** any other pair, an empty or unknown dealer state among them, when the buyer's state has a fair single rate ("The tax-only line" below). A Florida buyer whose dealer is elsewhere gets Florida's 6% this way.
 - **None,** with a fixed reason, checked in this order: `no_price` (the price is null or 0), `unknown_zip` (the ZIP code is not five digits, or `zipcodes` does not know it), `no_single_rate` (the buyer's state has no fair single rate). The real estimator never returns `not_florida`, which stays in the type for the stand-in.
 
-A price, a dealer's fee or an extra line that is not whole dollars, or is negative, and an extra line whose low is above its high, throw `RangeError` before anything else: they are a fault in the caller, never something the buyer did. So does an amount too large to tax exactly (past about $6 trillion).
+A price, a dealer's fee, an extra line or a typical fee given in the options (only the calculator gives one) that is not whole dollars, is negative or is above `AMOUNT_MAX_DOLLARS` ($1,000,000,000), a range whose low is above its high, and more than `EXTRA_LINES_MAX` (20) extra lines throw `RangeError` before anything else: they are a fault in the caller, never something the buyer did. The ceiling keeps every sum exact: the largest taxable amount is then $22 billion, and $22 billion times twice the highest rate is about 3 x 10^13, far inside the 2^53 up to which whole numbers are exact. So every estimate the estimator returns for an input it accepts passes `estimateFault`, which a seeded property test holds it to.
 
 ## What it includes and what it leaves out
 

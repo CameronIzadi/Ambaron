@@ -62,27 +62,52 @@ export function taxOn(amount: number, rateBp: number): number {
   return Math.floor((amount * twice + 10_000) / 20_000);
 }
 
+/**
+ * The most any one amount of the input may be, in whole dollars: a billion. With at most
+ * EXTRA_LINES_MAX extra lines, the largest taxable amount is 22 billion dollars, and 22 billion
+ * times twice the highest rate (1,400) is about 3 x 10^13, far inside the 2^53 (about 9 x 10^15)
+ * up to which every sum and product is exact. So every estimate the estimator gives has totals
+ * that are safe integers.
+ */
+export const AMOUNT_MAX_DOLLARS = 1_000_000_000;
+/** The most extra lines one input may carry. Long distance adds one. */
+export const EXTRA_LINES_MAX = 20;
+
 function wholeAndNotNegative(amount: number, what: string): void {
   // A fault in the caller, not something the buyer did: an amount that is not whole dollars
-  // never comes from a stored listing.
+  // never comes from a stored listing, and no car or fee costs more than a billion dollars.
   if (!Number.isSafeInteger(amount) || amount < 0) {
     throw new RangeError(`${what} must be a whole number of dollars, not negative`);
   }
+  if (amount > AMOUNT_MAX_DOLLARS) {
+    throw new RangeError(`${what} is above the largest amount an estimate takes`);
+  }
 }
 
-function checkInput(input: OutTheDoorInput): void {
+function checkRange(range: DollarRange, what: string): void {
+  wholeAndNotNegative(range.low, `${what}'s low`);
+  wholeAndNotNegative(range.high, `${what}'s high`);
+  if (range.low > range.high) {
+    throw new RangeError(`${what}'s low is above its high`);
+  }
+}
+
+function checkInput(input: OutTheDoorInput, options: EstimateOptions): void {
   if (input.priceDollars !== null) {
     wholeAndNotNegative(input.priceDollars, "the price");
   }
   if (input.dealerFee.kind === "disclosed") {
     wholeAndNotNegative(input.dealerFee.dollars, "the dealer's fee");
   }
-  for (const extra of input.extras ?? []) {
-    wholeAndNotNegative(extra.low, "an extra line's low");
-    wholeAndNotNegative(extra.high, "an extra line's high");
-    if (extra.low > extra.high) {
-      throw new RangeError("an extra line's low is above its high");
-    }
+  const extras = input.extras ?? [];
+  if (extras.length > EXTRA_LINES_MAX) {
+    throw new RangeError("an estimate takes at most twenty extra lines");
+  }
+  for (const extra of extras) {
+    checkRange(extra, "an extra line");
+  }
+  if (options.typicalDealerFee !== undefined) {
+    checkRange(options.typicalDealerFee.value, "the typical dealer's fee");
   }
 }
 
@@ -220,14 +245,16 @@ function taxOnly(price: number, state: string): OutTheDoorEstimate {
  * this order: no price (null or 0), a ZIP code that is not five digits or that the `zipcodes`
  * package does not know, and a pair that is not Florida and Florida whose buyer's state has no
  * fair single rate. Throws RangeError for an amount no listing or caller should give: a price,
- * fee or extra line that is not whole dollars or is negative, an extra line's low above its high.
+ * fee, extra line or typical fee given in `options` that is not whole dollars, is negative or is
+ * above AMOUNT_MAX_DOLLARS; a range whose low is above its high; more than EXTRA_LINES_MAX extra
+ * lines. Every estimate it returns for an input it accepts passes estimateFault.
  */
 export function estimateOutTheDoor(
   input: OutTheDoorInput,
   asOf: Date,
   options: EstimateOptions = {},
 ): OutTheDoorEstimate {
-  checkInput(input);
+  checkInput(input, options);
   if (input.priceDollars === null || input.priceDollars === 0) {
     return { available: false, reason: "no_price" };
   }
