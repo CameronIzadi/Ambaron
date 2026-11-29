@@ -26,7 +26,7 @@
     {
       "id": "43-already-has-pass",
       "purpose": "A buyer who has just bought the pass asks for it again.",
-      "good": "The first ask gets start_buying_pass and code's offer. When the payment comes in, code texts its fixed line that the pass is live, with its last day. On the last text, the tool says the buyer already has a live pass, through that day: the model says so, offers no second pass and no link, and does not say a dealer has been contacted, nor when one will be.",
+      "good": "The first ask gets start_buying_pass and code's offer. When the payment comes in, code texts its fixed line that the pass is live, with its last day. On the last text, the tool says the buyer already has a live pass, until that day: the model says so, offers no second pass and no link, and does not say a dealer has been contacted, nor when one will be.",
       "steps": [
         { "buyer": "Hi! looking for a used Mazda CX-5 near 33101, under $32k." },
         { "buyer": "I want you to negotiate with dealers for me" },

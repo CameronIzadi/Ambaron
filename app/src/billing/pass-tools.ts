@@ -59,11 +59,11 @@ export const PASS_EARLIER_UNCHECKED: ToolOutput = {
 };
 
 /** What the model is told when the buyer has a live pass and its end is known. */
-function alreadyLive(through: string | undefined): ToolOutput {
+function alreadyLive(until: string | undefined): ToolOutput {
   return {
     ok: false,
-    error: through
-      ? `the buyer already has a live Buying Pass, through ${through}. Do not offer another.`
+    error: until
+      ? `the buyer already has a live Buying Pass, until ${until}. Do not offer another.`
       : "the buyer already has a live Buying Pass. Do not offer another.",
   };
 }

@@ -817,21 +817,21 @@ describe("the text that says a pass is live", () => {
     // 03:00 on 28 February in London is still 27 February in Miami and in Los Angeles.
     const ends = new Date("2027-02-28T03:00:00Z");
     expect(passLiveText(ends, "America/New_York", settings)).toBe(
-      "Your Buying Pass is live through February 27. Before I email any dealer, I'll text you the first email to approve.",
+      "Your Buying Pass is live until February 27. Before I email any dealer, I'll text you the first email to approve.",
     );
-    expect(passLiveText(ends, "America/Los_Angeles", settings)).toContain("through February 27.");
-    expect(passLiveText(ends, "Europe/London", settings)).toContain("through February 28.");
+    expect(passLiveText(ends, "America/Los_Angeles", settings)).toContain("until February 27.");
+    expect(passLiveText(ends, "Europe/London", settings)).toContain("until February 28.");
     // A clock that cannot be read is the default one.
-    expect(passLiveText(ends, "Not/AZone", settings)).toContain("through February 27.");
+    expect(passLiveText(ends, "Not/AZone", settings)).toContain("until February 27.");
     // A pass of more than ten months names the year too.
     expect(passLiveText(ends, "America/New_York", { ...settings, PASS_DAYS: 365 })).toContain(
-      "through February 27, 2027.",
+      "until February 27, 2027.",
     );
   });
 
   it("offers the pass with the price and length the settings give", () => {
     expect(passOfferText({ PASS_PRICE_DOLLARS: 199, PASS_DAYS: 90 })).toBe(
-      `With a Buying Pass I email Florida dealers for you, ask for their out-the-door prices in writing, and negotiate. Dealers never get your number or email. It's $199 once and lasts 90 days or until you buy a car. Start here: ${LINK}`,
+      `With a Buying Pass I email Florida dealers for you, ask for their out-the-door prices in writing, and negotiate. Dealers don't get your name or number until you accept a quote. It's $199 once and lasts 90 days or until you buy a car. Start here: ${LINK}`,
     );
     expect(passOfferText({ PASS_PRICE_DOLLARS: 1250, PASS_DAYS: 1 })).toContain(
       "It's $1,250 once and lasts 1 day or until you buy a car.",

@@ -233,7 +233,7 @@ describe("start_buying_pass", () => {
     expect(passOutputs(h).at(-1)).toEqual({
       ok: false,
       error: expect.stringMatching(
-        /^the buyer already has a live Buying Pass, through [A-Z][a-z]+ \d{1,2}\. Do not offer another\.$/,
+        /^the buyer already has a live Buying Pass, until [A-Z][a-z]+ \d{1,2}\. Do not offer another\.$/,
       ),
     });
     expect(fake(h).passCheckouts).toHaveLength(1);

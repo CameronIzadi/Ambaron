@@ -25,26 +25,29 @@ const FALLBACK_TIMEZONE = "America/New_York";
  * The offer start_buying_pass texts, with the checkout link. What the buyer gets first, then
  * the price and how long it lasts, then the link. With the default settings: "With a Buying
  * Pass I email Florida dealers for you, ask for their out-the-door prices in writing, and
- * negotiate. Dealers never get your number or email. It's $199 once and lasts 90 days or until
- * you buy a car. Start here: {{link}}"
+ * negotiate. Dealers don't get your name or number until you accept a quote. It's $199 once and
+ * lasts 90 days or until you buy a car. Start here: {{link}}"
  *
  * Each claim is one the pass's design makes true: dealers are Florida's only, by email only,
- * and asked for a written out-the-door price; Ambaron never gives a dealer the buyer's phone
- * number or email address. "Ask for", not "get": what a dealer sends is the dealer's.
+ * and asked for a written out-the-door price; a dealer is told the buyer's name and phone only
+ * with a fresh tap when the buyer accepts a quote, and never their email (Cameron's decision of
+ * 2026-11-29). "Ask for", not "get": what a dealer sends is the dealer's. (Until 2026-11-29 the
+ * second sentence read "Dealers never get your number or email.", which that decision made false.)
  */
 export function passOfferText(settings: PassSettings): string {
-  return `With a Buying Pass I email Florida dealers for you, ask for their out-the-door prices in writing, and negotiate. Dealers never get your number or email. It's $${settings.PASS_PRICE_DOLLARS.toLocaleString("en-US")} once and lasts ${days(settings.PASS_DAYS)} or until you buy a car. Start here: ${LINK}`;
+  return `With a Buying Pass I email Florida dealers for you, ask for their out-the-door prices in writing, and negotiate. Dealers don't get your name or number until you accept a quote. It's $${settings.PASS_PRICE_DOLLARS.toLocaleString("en-US")} once and lasts ${days(settings.PASS_DAYS)} or until you buy a car. Start here: ${LINK}`;
 }
 
 /**
  * Sent once, when the provider's answer that the pass was paid is applied. The date is the
  * pass's end on the buyer's own clock. With a pass ending on 27 February: "Your Buying Pass is
- * live through February 27. Before I email any dealer, I'll text you the first email to
- * approve." The second sentence is the decision of 2026-11-29 that the buyer approves the first
+ * live until February 27. Before I email any dealer, I'll text you the first email to approve."
+ * "Until" and not "through": the pass ends on that day at the hour it began, so "through" would
+ * promise part of a day it does not have. The second sentence is the decision of 2026-11-29 that the buyer approves the first
  * email: the dealer channel that sends it is built in later pieces.
  */
 export function passLiveText(endsAt: Date, timezone: string, settings: PassSettings): string {
-  return `Your Buying Pass is live through ${passEndDate(endsAt, timezone, settings)}. Before I email any dealer, I'll text you the first email to approve.`;
+  return `Your Buying Pass is live until ${passEndDate(endsAt, timezone, settings)}. Before I email any dealer, I'll text you the first email to approve.`;
 }
 
 /**
