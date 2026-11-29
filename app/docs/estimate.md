@@ -11,13 +11,58 @@ This is the contract for the out-the-door estimate: the list price of a car plus
 
 ## The card and the tool
 
-_To be written by the lead of the plan's features when the card line and the tool are wired. Nothing in `src/listings/` or `src/agent/` calls the estimator yet, and no tool sends the breakdown._
+The owner's decision of 29 November 2026: every card, on Free and Plus alike, carries one line written by code from the stored row when the card is sent, and the items behind it go to the buyer when they ask, through a tool whose text code writes. No figure of it is typed by a model.
+
+### The line on a card
+
+The outbox works the estimate out for each car of a text when it writes the cards (`resolveCars` in `src/actions/outbox.ts`), through `storedCarCardLines` in `src/estimate/listing.ts`, and hands the lines to `cardText` (`src/listings/wording.ts`), which does not import the estimator. Where each input comes from:
+
+- **The price:** the row's stored `price`.
+- **The buyer's ZIP code:** the `postal_code` of the row's own search, read in the buyer's scope in the same transaction. Each car of a text is worked out for its own search's ZIP code.
+- **The dealer's state:** the row's stored `dealer_state`, read as below.
+- **The dealer's fee:** `dealerFeeFromListing` over the row's `price`, `price_with_fees`, `estimated_dealer_fees` and `fee_disclosure` (a stored disclosure outside the provider's five words, as `isFeeDisclosure` narrows it, counts as none given).
+- **The plate:** not known on a card, so the state fees span both cases.
+- **The instant:** the outbox's clock when the card is written.
+
+What the card carries, from `cardEstimateLines`:
+
+- **Full** (buyer and dealer both in Florida): one line, "Out the door: about $33,000 to $33,600". It is shown when the dealer's fee is not disclosed too, with the typical range, which makes it about $300 wider (the lead's decision).
+- **Tax only** (any other pair, for a buyer's state with one fair rate): two lines, "With state sales tax: about $31,800" and "Local taxes and fees not included".
+- **None:** no line, for a buyer's state with no fair single rate, a ZIP code the lookup does not know, or a car with no price.
+
+The lines go directly after the price lines (the price and miles, the drop line, the "with dealer fees" line) and before the comparison with similar cars. Every card that shows a car has them: a search's read-back, `show_matches`, an alert's new car and its price-drop card. The one-line card of a car no longer listed has none.
+
+```
+2022 Honda CR-V EX
+$25,480 · 31,204 miles
+$26,279 with dealer fees
+Out the door: about $28,000 to $28,300
+About $900 under similar cars
+Gray · North Shore Honda
+12 miles away · listed 2 days ago
+```
+
+(A Miami-Dade ZIP code, the dealer's own fee of $799, the plate not known: $25,480 + $799 + $1,577 + $50 + $80 to $391 is $27,986 to $28,297.)
+
+**Nothing of it is stored** on the row or anywhere code reads it back: the thread keeps the text as sent, as it keeps every card, and that is all. It is worked out again each time a card is written, so a card sent on 1 January 2027 uses that year's surtax, and a car whose price or fee fields change is shown at the new figures. A stored row cannot hold an amount the estimator refuses (the desk keeps whole dollars from 0 to 2,000,000); should one, the card goes without its line rather than the whole text failing.
+
+**The dealer's state as the card reads it** (`dealerStateOf`). The provider documents the field only as "Dealer state." with no format, and only the stand-in's `FL` has been seen. So the caller reads it trimmed and in any letter case: `FL` or `Florida` is Florida; anything else, or nothing, is not. A Florida buyer at a dealer whose state is missing or written another way (`Fla`, say) then gets the tax-only line, which claims less and understates nothing it claims.
+
+### The tool (`out_the_door`, `src/estimate/tools.ts`)
+
+One flat object of arguments: `listing_id`, a uuid ("The car, from cars_shown_recently or a tool's answer."), and `plate`, optional, `moved` or `none` ("moved when the buyer has said they have a licence plate to move to the car, none when they have said they have no plate. Null when they have not said."). Trust `customer` only, so a report from outside, a timer and an alert run are never offered it and `executeTool` refuses it there. Not marked `acts`: it texts the buyer and nobody else. Its label for the development pages is `estimating`.
+
+What it does: it loads the buyer's own stored row that has not run out (another buyer's car and a run-out car get the refusal `car_details` gives; a car no longer listed is refused in words of its own, and nothing is sent), reads the row's search for the ZIP code, works out the estimate with the plate if one was given, and code texts the buyer `breakdownText` with the car's name from `carName`, or the one fixed sentence for why there is none (`unavailableText`). The text is recorded under the buyer's lock with a key from the run's `nextKey`, so a second try of the event finds it by its key and only sends it. A breakdown holds no web address and no car's photo, so the first-text rule (`REPLY_FIRST`, for texts with cars or addresses) does not apply to it.
+
+What the model is told: that code has texted the buyer every item and the total (or why there is none), not to repeat it, and not to type any figure of it; the estimate's `coverage` (`full`, `tax_only`, or null when there is none); its `assumptions` as codes; or its `reason` as a code. **No amount of the estimate is in the tool's answer** (a test holds the answer to having no digit at all), so in that run the model is given no figure of the estimate to repeat or change (the state note's `cars_shown_recently` does give it each car's price and miles, as before). A later run reads the sent texts in the message history, as it reads every card ("Known limits").
+
+The buyer's rules carry one line for it (`src/agent/rules/features.ts`): what a card's estimate is for each pair of states, to call `out_the_door` when the buyer asks what a car costs out the door or with tax or what is in the estimate, to give `plate` only when the buyer has said, never to type an out-the-door figure, a tax or a fee itself, and, if asked, that it is an estimate from public tax rates and typical fees and not the dealer's quote, leaving out a trade-in, rebates, financing and add-ons. Two eval scenarios measure it (`f10` and `f11` in `scripts/eval-scenarios/20-features.json`).
 
 ## Which estimate a buyer gets
 
 The watch is nationwide (the owner's decision of 29 November 2026). The buyer's state comes from their ZIP code, through the `zipcodes` package the app already uses for the buyer's clock (`stateOfZip` in `src/estimate/estimator.ts`).
 
-- **Full:** buyer and dealer both in Florida. The dealer's state is compared trimmed and upper-cased with `FL`.
+- **Full:** buyer and dealer both in Florida. The dealer's state is compared trimmed and upper-cased with `FL`; the card and the tool read a stored `Florida` as `FL` before they ask (`dealerStateOf`, "The card and the tool" above).
 - **Tax only:** any other pair, an empty or unknown dealer state among them, when the buyer's state has a fair single rate ("The tax-only line" below). A Florida buyer whose dealer is elsewhere gets Florida's 6% this way.
 - **None,** with a fixed reason, checked in this order: `no_price` (the price is null or 0), `unknown_zip` (the ZIP code is not five digits, or `zipcodes` does not know it), `no_single_rate` (the buyer's state has no fair single rate). The real estimator never returns `not_florida`, which stays in the type for the stand-in.
 
@@ -99,7 +144,7 @@ Every other state and the District of Columbia has no line, each with its reason
 3. Else a `fee_disclosure` of `no_dealer_fees` or `included`: `none` (a fee inside the price adds nothing to it).
 4. Else `not_disclosed`.
 
-An amount that is not whole dollars, or is negative, counts as missing. The listings provider documents `estimated_dealer_fees` (the amount the dealer's own website says it adds, else its typical fee where it consistently shows one; never inside `price_with_fees`) and `fee_disclosure` (`itemized`, `included`, `added`, `no_dealer_fees`, `not_disclosed`, or null). The app does not take those two fields from the provider yet, and **none of this has met the live service**: wiring it to stored rows is the listings code's.
+An amount that is not whole dollars, or is negative, counts as missing. The listings provider documents `estimated_dealer_fees` (the amount the dealer's own website says it adds, else its typical fee where it consistently shows one; never inside `price_with_fees`) and `fee_disclosure` (`itemized`, `included`, `added`, `no_dealer_fees`, `not_disclosed`, or null). The listings code takes both fields from the provider and stores them (`docs/listings.md`), and the card and the tool read all four from the stored row. **None of this has met the live service.**
 
 ## The wording (`src/estimate/wording.ts`)
 
@@ -156,6 +201,9 @@ Assumptions: "The dealer's fee is the median Florida dealers charge, since each 
 - `test/estimate-dealer-fee.test.ts`: each branch of the fee rule in order, and odd values.
 - `test/estimate-wording.test.ts`: every sentence word for word, for each case.
 - `test/estimate-calculator.test.ts`: the worked example, the plate, other states, a bad price, and what `index.ts` exports.
+- `test/estimate-card.test.ts`: through the outbox, a Florida buyer's card for a Florida dealer with the dealer's own fee, the typical range and no fee, by hand, and where the line sits among the card's lines; a Florida buyer's card for a Georgia dealer, and for a dealer whose state is missing or unread, with the two tax-only lines; a Texas buyer's at Texas's rate and a Georgia buyer's with none; `Florida`, `fl`, `FL` and `FLORIDA` read as Florida; a car with no price and the gone card with none; the drop card with it; each car of one text worked out for its own search's ZIP code; the same stored row with another figure on 1 January 2027 for a Broward ZIP code; and `cardText` with and without lines. The alert's card is checked in `test/alerts.test.ts`.
+- `test/estimate-tool.test.ts`: the breakdown texted for a full, a tax-only and an unavailable estimate, word for word; `plate` narrowing title and registration; the dealer's own fee; another buyer's car, a run-out car and one no longer listed refused with nothing sent; not offered to, and refused in, a report's, a timer's, an alert's and a dealer's run; the arguments as the real model sends them (`plate` null or blank, the all-zeros id refused); a second try of the event sending nothing twice; an answer with no digit at all; and the tool called by the model in a buyer's run.
+- `test/demo.test.ts`: the demo's Florida cards with the full line, its Georgia card with the tax-only lines, and its breakdown word for word.
 
 ## Choices made here that Cameron should confirm
 
@@ -167,6 +215,10 @@ Assumptions: "The dealer's fee is the median Florida dealers charge, since each 
 - **The year changes on Florida's eastern clock,** as briefed, though the western panhandle keeps Central time.
 - **A tax-only line for a Florida buyer leaves out the county surtax** (at most $100), as "local taxes".
 - **The calculator's wording uses "I"** in its one sentence for an unknown ZIP code and for a state with no line, as the texts do.
+- **The line is on a card whose dealer does not disclose its fee,** with the typical range (the lead's decision for the plan's features).
+- **A stored dealer's state of `FL` or `Florida`, in any case and trimmed, is Florida, and nothing else is:** `Fla` or a missing state gives a Florida buyer the tax-only line.
+- **`out_the_door` refuses a car no longer listed** and sends nothing, as its card has no line: an estimate for a car not for sale has nothing to stand on.
+- **The plate is asked only through the tool.** A card never knows it, and nothing stores what the buyer said about a plate.
 
 ## Known limits
 
@@ -177,5 +229,7 @@ Assumptions: "The dealer's fee is the median Florida dealers charge, since each 
 - **The typical dealer fee comes from one company's data,** a competitor's, skewed toward franchised dealers and its own buyers, and moves daily.
 - **The state fees are ranges for an ordinary car;** a truck over 5,000 lb net is registered by gross weight and pays no $225, which the ranges do not cover.
 - **A tax-only line is a state's base rate,** with no local taxes and no fees. It is never the tax due.
-- **The fee-from-fields rule has not met the listings provider,** and the two fields it needs are not stored.
-- **Nothing calls the estimator yet:** the card line and the tool are the lead's to wire.
+- **The dealer's state and the two fee fields, as the estimate reads them, have not met the live service.** Only the stand-in's values have been seen: `dealer_state` as `FL`, and its made-up spread of `estimated_dealer_fees` and `fee_disclosure`. A live dealer's state written in some other way gives a Florida buyer the tax-only line.
+- **The plate is asked only through the tool,** so a card's range always spans both cases ($80 to $391 of state fees), and the buyer who has said they have a plate still sees the wider card.
+- **A card's line is worked out when the card is written,** so two cards of the same car sent a moment apart either side of midnight on 1 January can differ. The thread keeps each text as it was sent, so what the buyer read is on record there and nowhere else.
+- **The figures reach the model through the message history.** The tool's answer holds no amount, but a card's line and a breakdown are texts in the thread, and a later run's model reads them there as it reads every card. The rule line, not code, keeps it from typing them back.

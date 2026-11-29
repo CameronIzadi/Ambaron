@@ -114,6 +114,7 @@ The first live card (27 November 2026) wrapped badly on a phone and put the phot
 [photo]
 2022 Honda CR-V EX
 $25,480 · 31,204 miles
+Out the door: about $28,200 to $28,800
 About $900 under similar cars
 Gray · North Shore Honda
 12 miles away · listed 2 days ago
@@ -122,6 +123,7 @@ Gray · North Shore Honda
 - **Order.** In the provider request a car's photo part comes before its text part, and with several cars the parts alternate: photo, words, photo, words. `OutboundMessage` needs an ordered list of parts for this; Tirwen's sent one text and then every picture. The text's own words follow the last card, except in a search's read-back, where they come before the first (`wordsFirst`, `docs/searches.md`, "The tools"); the body sent and the body kept follow the same order.
 - **Colour** is `base_exterior_color` ("Gray"), not the maker's long name ("Meteorite Gray Metallic"), which wraps.
 - **Price** is `price`. When `price_with_fees` is higher, a line "$26,279 with dealer fees" follows it.
+- **The out-the-door estimate** comes straight after the price lines (the price and miles, the drop line, the "with dealer fees" line) and before the comparison: "Out the door: about $28,200 to $28,800" where the buyer's search and the dealer are both in Florida, the two lines "With state sales tax: about $27,000" and "Local taxes and fees not included" for another pair in a state with one fair rate, and none otherwise or when the car has no price. The outbox works it out from the stored row and the ZIP code of the row's own search when it writes the card, and hands the lines to `cardText`, which does not work them out; nothing of it is stored. The example above is a Miami-Dade ZIP code with the dealer's fee not disclosed. `docs/estimate.md`, "The card and the tool", is the contract. The one-line card of a car no longer listed has none.
 - **A price drop** (an alert's `price_drop` item, marked `drop: true` in the text's `cars`) has one more line directly under the price line: "Down $600 from $25,480", the stored `shown_price` less the stored `price`, and the `shown_price`, both through `dollars` when the text is sent. If the price is no longer below `shown_price` by then, the line is left out. The photo goes with it as with any card. The step that records the text as sent moves `shown_price` to the price on the card, so the next drop is measured from there.
 - **A car no longer listed** (`gone: true`) has no photo and the one line "2022 Honda CR-V EX at North Shore Honda is no longer listed." The step that records the text as sent marks its row `gone`.
 - **The comparison** is `price` against `similar_median`, rounded to the nearest $100: "About $900 under similar cars", "About $600 over similar cars", or "In line with similar cars" inside $200. It is left out when `similar_count` is under 10 or either figure is missing.

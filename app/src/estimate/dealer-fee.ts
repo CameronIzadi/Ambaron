@@ -7,8 +7,9 @@
 // `estimated_dealer_fees`, whole dollars or null, the amount the dealer's own website says it
 // adds to its prices, else its typical fee where it consistently shows one, never included in
 // `price_with_fees`; and `fee_disclosure`, one of `itemized`, `included`, `added`,
-// `no_dealer_fees`, `not_disclosed`, or null. The app does not take the last two from the
-// provider yet, and none of this has met the live service.
+// `no_dealer_fees`, `not_disclosed`, or null. The listings code stores all four, and the card
+// and the out_the_door tool read them from the stored row (listing.ts). None of this has met
+// the live service.
 
 import type { DealerFee } from "./types.js";
 
