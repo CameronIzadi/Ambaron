@@ -88,9 +88,9 @@ Offered only to a run the buyer's own text started. Neither is marked `acts`: ea
 
 The words below are those of the default settings. The price, the counts and the checks a day in them come from `PLUS_PRICE_DOLLARS`, `TEXTS_PER_MONTH_FREE`, `TEXTS_PER_MONTH_PLUS`, `SEARCHES_MAX_FREE`, `SEARCHES_MAX_PLUS`, `CHECK_TIMES_FREE` and `CHECK_TIMES_PLUS`, and a gain that Plus does not give under the settings is left out.
 
-- Upgrade link: "Plus is $20 a month: a second check every day, five searches, and more messages. You can start here: {{link}}"
+- Upgrade link: "With Plus you get two checks a day instead of one, up to five searches at once, and five times the messages. It's $20 a month, and you can cancel anytime by texting "manage plan". Start here: {{link}}" What the buyer gets comes first, each thing against what they have now, then the price with the way out. "Five times" is said only when Plus's messages are a whole multiple of Free's, and "more messages" otherwise.
 - Now on Plus: "Welcome to Plus! I now check more often." It names no count, and leaves the second sentence out when Plus is set to check no more often than Free. (Until 2026-11-28 it read "You're on Plus. I now check twice a day.", which Cameron found uninviting on receiving it.)
-- Back to free: "Your Plus plan has ended, so you're on the free plan. I'm still watching your first search once a day."
+- Back to free: "Your Plus plan has ended, so you're back on the free plan. I'm still watching your first search once a day. Any other searches are saved, and I'll pick them back up if you return to Plus: just text "plus"." A search past the free plan's limit is kept and not checked, and is checked again once the buyer is on Plus, so the text says what code does.
 - At the allowance, free: "That's this month's 30 free messages. I'll keep watching and texting you matches. For more messages and a second daily check, Plus is $20 a month: {{link}}"
 - Past the grace, free: "I can answer again when the month turns, or right away on Plus: {{link}} Your matches keep coming either way."
 - Past the grace, free, when no link can be made: "You've reached this month's messages. Your matches keep coming, and I can answer again when the month turns."

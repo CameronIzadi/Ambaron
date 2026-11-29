@@ -82,14 +82,14 @@ describe("what a plan allows", () => {
     const defaults = loadConfig(env({}));
     expect(defaults.PLUS_PRICE_DOLLARS).toBe(20);
     expect(upgradeText(defaults)).toBe(
-      `Plus is $20 a month: a second check every day, five searches, and more messages. You can start here: ${link}`,
+      `With Plus you get two checks a day instead of one, up to five searches at once, and five times the messages. It's $20 a month, and you can cancel anytime by texting "manage plan". Start here: ${link}`,
     );
     expect(allowanceNoticeFree(defaults)).toBe(
       `That's this month's 30 free messages. I'll keep watching and texting you matches. For more messages and a second daily check, Plus is $20 a month: ${link}`,
     );
     expect(nowPlusText(defaults)).toBe("Welcome to Plus! I now check more often.");
     expect(backToFreeText(defaults)).toBe(
-      "Your Plus plan has ended, so you're on the free plan. I'm still watching your first search once a day.",
+      "Your Plus plan has ended, so you're back on the free plan. I'm still watching your first search once a day. Any other searches are saved, and I'll pick them back up if you return to Plus: just text \"plus\".",
     );
 
     const changed = loadConfig(
@@ -101,8 +101,9 @@ describe("what a plan allows", () => {
         TEXTS_PER_MONTH_FREE: "40",
       }),
     );
+    // 150 messages against 40 is no whole multiple, so the offer says "more".
     expect(upgradeText(changed)).toBe(
-      `Plus is $25 a month: checks three times a day, eight searches, and more messages. You can start here: ${link}`,
+      `With Plus you get three checks a day instead of one, up to eight searches at once, and more messages. It's $25 a month, and you can cancel anytime by texting "manage plan". Start here: ${link}`,
     );
     expect(allowanceNoticeFree(changed)).toBe(
       `That's this month's 40 free messages. I'll keep watching and texting you matches. For more messages and checks three times a day, Plus is $25 a month: ${link}`,
@@ -110,7 +111,7 @@ describe("what a plan allows", () => {
     // No count in the welcome, so three checks a day read the same as two.
     expect(nowPlusText(changed)).toBe("Welcome to Plus! I now check more often.");
     expect(backToFreeText(changed)).toBe(
-      "Your Plus plan has ended, so you're on the free plan. I'm still watching your first two searches once a day.",
+      "Your Plus plan has ended, so you're back on the free plan. I'm still watching your first two searches once a day. Any other searches are saved, and I'll pick them back up if you return to Plus: just text \"plus\".",
     );
 
     // Nothing is offered that Plus does not add.
@@ -123,7 +124,7 @@ describe("what a plan allows", () => {
       }),
     );
     expect(upgradeText(same)).toBe(
-      `Plus is $20 a month: more messages. You can start here: ${link}`,
+      `With Plus you get 30 times the messages. It's $20 a month, and you can cancel anytime by texting "manage plan". Start here: ${link}`,
     );
     expect(allowanceNoticeFree(same)).toBe(
       `That's this month's 1 free message. I'll keep watching and texting you matches. For more messages, Plus is $20 a month: ${link}`,
@@ -133,7 +134,9 @@ describe("what a plan allows", () => {
     const nothing = loadConfig(
       env({ SEARCHES_MAX_PLUS: "1", CHECK_TIMES_PLUS: "09:00", TEXTS_PER_MONTH_PLUS: "30" }),
     );
-    expect(upgradeText(nothing)).toBe(`Plus is $20 a month. You can start here: ${link}`);
+    expect(upgradeText(nothing)).toBe(
+      `Plus is $20 a month, and you can cancel anytime by texting "manage plan". Start here: ${link}`,
+    );
     expect(allowanceNoticeFree(nothing)).toMatch(/ Plus is \$20 a month: /);
   });
 
