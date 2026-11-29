@@ -143,13 +143,15 @@ const MOST_PARTS = 100;
 
 /**
  * The parts of a text that carries cars: for each car its photo, when it has one, and its
- * card, and then the text's own words. Linq refuses two text parts in a row, so words that
- * would follow a text part go into it, after a blank line: the card of a car with no photo
- * that follows another card, and the closing words after the last card.
+ * card, and then the text's own words, or, with `wordsFirst`, the words and then the cars.
+ * Linq refuses two text parts in a row, so words that would follow a text part go into it,
+ * after a blank line: the card of a car with no photo that follows another card or the
+ * opening words, and the closing words after the last card.
  */
 export function carParts(
   cards: readonly { photo: string | null; text: string }[],
-  closing: string,
+  words: string,
+  wordsFirst = false,
 ): OutboundPart[] {
   const parts: OutboundPart[] = [];
   const addText = (value: string) => {
@@ -160,17 +162,36 @@ export function carParts(
       parts.push({ type: "text", value });
     }
   };
+  if (wordsFirst) {
+    addText(words);
+  }
   for (const card of cards) {
     if (card.photo !== null) {
       parts.push({ type: "media", url: card.photo });
     }
     addText(card.text);
   }
-  addText(closing);
+  if (!wordsFirst) {
+    addText(words);
+  }
   if (parts.length > MOST_PARTS) {
     throw new DefiniteFailure("a text with cars has more parts than the provider takes");
   }
   return parts;
+}
+
+/**
+ * The words of a text with cars, in the order its parts have: the cards and then the text's
+ * words, or the words first. Used for the body sent and the body stored, so both read in the
+ * order the buyer sees.
+ */
+export function inCarOrder(
+  cards: readonly { text: string }[],
+  words: string,
+  wordsFirst = false,
+): string {
+  const cardWords = cards.map((card) => card.text);
+  return (wordsFirst ? [words, ...cardWords] : [...cardWords, words]).join("\n\n");
 }
 
 /**
@@ -797,10 +818,11 @@ export class Outbox {
       // Secrets go in here, at send time. The stored body keeps its placeholders.
       const words = insertSecrets(payload.body, payload.sealed, this.deps.vault);
       const cars = target.cars;
+      const wordsFirst = payload.cars?.wordsFirst === true;
       // A text with cars is its parts, in order. Its body is then what it says for the
-      // record: the cards and then the words.
-      const parts = cars ? carParts(cars.cards, words) : undefined;
-      const body = cars ? [...cars.cards.map((card) => card.text), words].join("\n\n") : words;
+      // record, in the same order: the cards and then the words, or the words first.
+      const parts = cars ? carParts(cars.cards, words, wordsFirst) : undefined;
+      const body = cars ? inCarOrder(cars.cards, words, wordsFirst) : words;
       const secrets = Object.values(payload.sealed ?? {}).flatMap((sealed) => {
         const value = this.deps.vault.open(sealed);
         // The last part of a link is its token. A provider's error may repeat the token
@@ -819,9 +841,7 @@ export class Outbox {
         shownCars: cars?.shown ?? [],
         goneCars: cars?.gone ?? [],
         // What the thread keeps: the cards and the words with their placeholders.
-        stored: cars
-          ? [...cars.cards.map((card) => card.text), payload.body].join("\n\n")
-          : payload.body,
+        stored: cars ? inCarOrder(cars.cards, payload.body, wordsFirst) : payload.body,
       };
     });
     const { providerRef, picturesLeftOut } = await atProvider(outgoing.secrets, () =>

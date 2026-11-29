@@ -129,9 +129,18 @@ function detailSentences(fields: SearchFields): string[] {
   return sentences;
 }
 
+/** The last line of a read-back, which leads into its cards: how many follow. */
+function readBackLead(cars: number): string {
+  if (cars === 0) {
+    return "Nothing matches right now, so I will keep looking.";
+  }
+  return cars === 1 ? "Here is the newest match." : "Here are the newest matches.";
+}
+
 /**
- * The text that reads a search back (docs/searches.md, "The tools"). When cars go with it,
- * their cards come first in the text and these words follow them.
+ * The text that reads a search back (docs/searches.md, "The tools"). The buyer reads what the
+ * search is before what it found, so these words come first in the text and its cards follow
+ * them (MessagePayload's `wordsFirst`).
  */
 export function readBackText(
   fields: SearchFields,
@@ -146,13 +155,7 @@ export function readBackText(
     detailSentences(fields).join(" "),
     `I check ${checksWords(options.checksPerDay)} and text you when something is worth a look.`,
   ];
-  const lead =
-    options.cars > 0
-      ? options.cars === 1
-        ? "That is the newest match."
-        : "Those are the newest matches."
-      : "Nothing matches right now, so I will keep looking.";
-  return [lead, lines.join("\n")].join("\n\n");
+  return [lines.join("\n"), readBackLead(options.cars)].join("\n\n");
 }
 
 export function pausedText(fields: SearchFields): string {

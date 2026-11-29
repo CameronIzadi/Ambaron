@@ -397,7 +397,13 @@ async function saveSearch(
       const { action } = await kit.recordText(ctx, tx, key, body, {
         readBack: { search: searchId, ...(replaces ? { replaces: replaces.id } : {}) },
         ...(shown.length > 0
-          ? { cars: { items: shown.map((car) => ({ listing: car.id })), numbered: true } }
+          ? {
+              cars: {
+                items: shown.map((car) => ({ listing: car.id })),
+                numbered: true,
+                wordsFirst: true,
+              },
+            }
           : {}),
       });
       await tx

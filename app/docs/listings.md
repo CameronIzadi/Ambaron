@@ -111,7 +111,7 @@ Gray · North Shore Honda
 12 miles away · listed 2 days ago
 ```
 
-- **Order.** In the provider request a car's photo part comes before its text part, and with several cars the parts alternate: photo, words, photo, words. `OutboundMessage` needs an ordered list of parts for this; Tirwen's sent one text and then every picture.
+- **Order.** In the provider request a car's photo part comes before its text part, and with several cars the parts alternate: photo, words, photo, words. `OutboundMessage` needs an ordered list of parts for this; Tirwen's sent one text and then every picture. The text's own words follow the last card, except in a search's read-back, where they come before the first (`wordsFirst`, `docs/searches.md`, "The tools"); the body sent and the body kept follow the same order.
 - **Colour** is `base_exterior_color` ("Gray"), not the maker's long name ("Meteorite Gray Metallic"), which wraps.
 - **Price** is `price`. When `price_with_fees` is higher, a line "$26,279 with dealer fees" follows it.
 - **A price drop** (an alert's `price_drop` item, marked `drop: true` in the text's `cars`) has one more line directly under the price line: "Down $600 from $25,480", the stored `shown_price` less the stored `price`, and the `shown_price`, both through `dollars` when the text is sent. If the price is no longer below `shown_price` by then, the line is left out. The photo goes with it as with any card. The step that records the text as sent moves `shown_price` to the price on the card, so the next drop is measured from there.

@@ -9,7 +9,15 @@ import { OpenAIModel } from "../src/agent/models/openai.js";
 import { executeTool, keyMaker, type ToolContext, toolsFor } from "../src/agent/tools.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { actions, customers, events, listings, runs, searches } from "../src/db/schema.js";
+import {
+  actions,
+  customers,
+  events,
+  listings,
+  messages,
+  runs,
+  searches,
+} from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { fieldsOf, NO_POSTAL_CODE, NOTHING_NAMED, type SearchRow } from "../src/searches/fields.js";
 import { FIRST_RESULTS, REPLY_FIRST } from "../src/searches/tools.js";
@@ -116,13 +124,31 @@ describe("save_search", () => {
     );
     expect(text?.status).toBe("sent");
     expect(text?.payload).toMatchObject({ readBack: { search: search?.id } });
+    // The words come first, so the buyer reads what the search is before what it found.
     const sent = h.messaging.bodies(phone).at(-1) ?? "";
-    expect(sent).toMatch(/^1\. \d{4} Honda CR-V/);
+    expect(sent).toMatch(
+      /^Watching for: Honda CR-V\.\nWithin 50 miles of 33101\.\nI check once a day and text you when something is worth a look\.\n\nHere are the newest matches\.\n\n1\. \d{4} Honda CR-V/,
+    );
     expect(sent).toContain("\n\n2. ");
     expect(sent).toContain("\n\n3. ");
-    expect(sent).toContain("Those are the newest matches.");
-    expect(sent).toContain("Watching for: Honda CR-V.\nWithin 50 miles of 33101.\n");
-    expect(sent).toMatch(/I check once a day and text you when something is worth a look\.$/);
+    expect(sent.indexOf("\n\n3. ")).toBeGreaterThan(sent.indexOf("\n\n2. "));
+    // In the parts too: the words, then each car's photo before its words.
+    const parts = h.messaging.partsSent(phone).at(-1) ?? [];
+    expect(parts[0]).toEqual({ type: "text", value: expect.stringMatching(/^Watching for: /) });
+    const firstCard = parts.findIndex(
+      (part) => part.type === "text" && /(^|\n\n)1\. \d{4} Honda CR-V/.test(part.value),
+    );
+    expect(firstCard).toBeGreaterThanOrEqual(0);
+    for (const [at, part] of parts.entries()) {
+      if (part.type === "media") {
+        expect(parts[at + 1]?.type, "a photo is followed by its card").toBe("text");
+      }
+    }
+    // The thread keeps the same order.
+    const stored = await scope.run((tx) =>
+      tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "out")),
+    );
+    expect(stored.map((row) => row.body)).toContain(sent);
     // The first results are kept: three shown with the read-back, the rest considered.
     const cars = await carsOf(h, search?.id ?? "");
     expect(cars.length).toBeGreaterThan(3);
@@ -187,9 +213,10 @@ describe("save_search", () => {
     const parts = h.messaging.partsSent(phone).at(-1) ?? [];
     expect(parts.map((part) => part.type)).toEqual(["text"]);
     const words = parts[0]?.type === "text" ? parts[0].value : "";
-    expect(words).toMatch(/^1\. \d{4} Honda CR-V/);
+    expect(words).toMatch(
+      /^Watching for: Honda CR-V\.\nWithin 50 miles of 33101\.\n[^\n]+\n\nHere are the newest matches\.\n\n1\. \d{4} Honda CR-V/,
+    );
     expect(words).toContain("\n\n3. ");
-    expect(words).toContain("Watching for: Honda CR-V.\nWithin 50 miles of 33101.\n");
     const [search] = await searchesOf(h, scope);
     expect(search?.status).toBe("active");
     const [text] = await scope.run((tx) =>

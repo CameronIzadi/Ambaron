@@ -5,7 +5,7 @@
 
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { carParts, picturesLeftOutNote } from "../src/actions/outbox.js";
+import { carParts, inCarOrder, picturesLeftOutNote } from "../src/actions/outbox.js";
 import { MessagePayload } from "../src/actions/payloads.js";
 import type { ModelRequest } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
@@ -149,6 +149,33 @@ describe("the parts of a text that carries cars", () => {
     }
   });
 
+  it("puts the words first when asked, then each car's photo before its card", () => {
+    const parts = carParts(
+      [
+        { photo: "https://p.test/1.jpg", text: "one" },
+        { photo: null, text: "two" },
+        { photo: "https://p.test/3.jpg", text: "three" },
+      ],
+      "opening words",
+      true,
+    );
+    expect(parts).toEqual([
+      { type: "text", value: "opening words" },
+      { type: "media", url: "https://p.test/1.jpg" },
+      { type: "text", value: "one\n\ntwo" },
+      { type: "media", url: "https://p.test/3.jpg" },
+      { type: "text", value: "three" },
+    ]);
+    // A first car with no photo joins the words' own part: never two text parts in a row.
+    expect(carParts([{ photo: null, text: "one" }], "opening words", true)).toEqual([
+      { type: "text", value: "opening words\n\none" },
+    ]);
+    expect(inCarOrder([{ text: "one" }, { text: "two" }], "words", true)).toBe(
+      "words\n\none\n\ntwo",
+    );
+    expect(inCarOrder([{ text: "one" }, { text: "two" }], "words")).toBe("one\n\ntwo\n\nwords");
+  });
+
   it("refuses more than 100 parts", () => {
     const many = Array.from({ length: 51 }, (_, i) => ({
       photo: `https://p.test/${i}.jpg`,
@@ -238,6 +265,39 @@ describe("a text that carries cars", () => {
       /\n\nWant a closer look at any of these\?$/,
     );
     expect(one && two && three).toBeTruthy();
+  });
+
+  it("sends the words before the cards when the text asks for it, and sends and keeps the same order", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const { phone, scope, conversationId, rows } = await buyerWithCars(h, [
+      { photo_urls: realPhotos(6, "crv") },
+      { photo_urls: [], make: "Toyota", model: "RAV4", trim: "XLE" },
+    ]);
+    const words = "Watching for: a test.\n\nHere are the newest matches.";
+    const { result } = await sendCars(
+      h,
+      scope,
+      conversationId,
+      { items: rows.map((row) => ({ listing: row.id })), numbered: true, wordsFirst: true },
+      words,
+    );
+    expect(result.status).toBe("sent");
+    const parts = h.messaging.partsSent(phone).at(-1) ?? [];
+    expect(parts.map((part) => part.type)).toEqual(["text", "media", "text"]);
+    expect(parts[0]).toEqual({ type: "text", value: words });
+    expect(parts[1]).toEqual({ type: "media", url: rows[0]?.photoUrl });
+    const cards = parts[2]?.type === "text" ? parts[2].value : "";
+    expect(cards).toMatch(/^1\. /);
+    expect(cards).toMatch(/\n\n2\. 2025 Toyota RAV4 XLE/);
+    expect(cards).not.toContain("Here are");
+    // The body sent and the body kept are the words, then each card, in that order.
+    const body = h.messaging.bodies(phone).at(-1) ?? "";
+    expect(body.startsWith(`${words}\n\n1. `)).toBe(true);
+    expect(body.endsWith(cards.split("\n\n").at(-1) ?? "missing")).toBe(true);
+    const stored = await scope.run((tx) =>
+      tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "out")),
+    );
+    expect(stored.map((row) => row.body)).toContain(body);
   });
 
   it("sends no picture for a stored .webp or .avif photo, and says it has none only under the threshold", async () => {

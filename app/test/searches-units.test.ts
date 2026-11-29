@@ -170,14 +170,31 @@ describe("the read-back", () => {
     });
     expect(readBackText(watched, { checksPerDay: 1, cars: 3, change: false })).toBe(
       [
-        "Those are the newest matches.",
-        "",
         "Watching for: 2022 or newer CR-V, RAV4 or CX-5 from Honda, Toyota or Mazda.",
         "Under $28,000. Any colour but white. Within 50 miles of 33101.",
         "I check once a day and text you when something is worth a look.",
+        "",
+        "Here are the newest matches.",
       ].join("\n"),
     );
   });
+
+  it.each([
+    [3, false, "Here are the newest matches."],
+    [2, true, "Here are the newest matches."],
+    [1, false, "Here is the newest match."],
+    [0, true, "Nothing matches right now, so I will keep looking."],
+  ])(
+    "ends with %i cards (a change: %s) on the line that leads into the cards",
+    (cars, change, lead) => {
+      const text = readBackText(fields(), { checksPerDay: 1, cars, change });
+      expect(text.split("\n\n")).toEqual([
+        expect.stringMatching(/^(Changed\. )?Watching for: /),
+        lead,
+      ]);
+      expect(text.endsWith(`.\n\n${lead}`)).toBe(true);
+    },
+  );
 
   it("names a model with its one make, and says twice a day on Plus and when nothing matches", () => {
     const watched = fields({
@@ -191,11 +208,11 @@ describe("the read-back", () => {
     });
     expect(readBackText(watched, { checksPerDay: 2, cars: 0, change: true })).toBe(
       [
-        "Nothing matches right now, so I will keep looking.",
-        "",
         "Changed. Watching for: used or certified pre-owned Honda CR-V.",
         "Under 60,000 miles. Drivetrain: AWD. With apple carplay. No rental or fleet cars. Within 25 miles of 33101.",
         "I check twice a day and text you when something is worth a look.",
+        "",
+        "Nothing matches right now, so I will keep looking.",
       ].join("\n"),
     );
   });
