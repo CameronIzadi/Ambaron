@@ -22,18 +22,21 @@
  * phone: plain texts, and texts carrying a link in a chat already open, were sent through
  * POST /v3/chats and delivered. At 02:07 UTC one text as ordered parts with pictures by address
  * (three cards, each a photo then its words: media, text, media, text, media, text) was sent
- * once, and Linq refused it whole: HTTP 400, Linq code 1005, nothing queued. It is believed to
- * have been for one photo's .webp address, a type Linq does not list; Linq's own words for the
- * refusal were not kept, by design, so that is not proven. That was this file's one refused send.
- * The buyer got no cards. Since then a photo is chosen and sent only in a type Linq lists
+ * once, and Linq refused it whole: HTTP 400, Linq code 1005, nothing queued. The buyer got no
+ * cards. Since then a photo is chosen and sent only in a type Linq lists
  * (src/channels/pictures.ts), and when Linq refuses a text's pictures its words alone are
  * offered once more, only if they pass the same checks and the send's time limit has not
- * passed; the text is recorded as sent only if Linq takes them (send, below). That second
- * request has not met the live service.
+ * passed; the text is recorded as sent only if Linq takes them (send, below). At 03:24 UTC a
+ * text with two pictures, both at addresses ending in .jpg, was refused by Linq in the same way
+ * (HTTP 400, Linq code 1005), and that second request, the text's words alone, was taken by
+ * Linq and delivered: the second request has met the live service, once. No text with a
+ * picture has yet been delivered by this code. The cause of the refusals is open: a .webp
+ * ending is not the whole of it. The likely cause, not proven, is a dealer's site that serves a
+ * WebP file at a .jpg address to an asker that accepts WebP. Linq's own words for a refusal are
+ * not kept, by design.
  *
- * Still not run by this code: a text with a picture delivered, the second request with a
- * text's words alone, the contact card's share, message.failed, and a delivery signed by Linq's
- * own servers. A hand-written probe on 2026-11-27, outside this code, sent one text of words
+ * Still not run by this code: a text with a picture delivered, the contact card's share,
+ * message.failed, and a delivery signed by Linq's own servers. A hand-written probe on 2026-11-27, outside this code, sent one text of words
  * then a photo, which Linq took (docs/listings.md).
  *
  * NEVER RUN: shareContactCard, written on 2026-11-15 from Linq's contact-card guide and the
@@ -143,9 +146,9 @@ const REFUSALS: Readonly<Record<number, readonly number[]>> = {
  * (5004 its type, 5005 its size, 5006 content that does not match its address's ending, 5007
  * an address Linq could not fetch). Linq's documentation, as read on 2026-11-29 (the page
  * "Create a new chat" and the guide "Attachments"), gives each as HTTP 400 in answer to the
- * request itself, and REFUSALS takes each as proof that nothing was queued. On 2026-11-29 a
- * text of three cards was refused whole with 1005, believed to be for its .webp photo
- * (docs/listings.md).
+ * request itself, and REFUSALS takes each as proof that nothing was queued. On 2026-11-29 two
+ * texts with pictures were refused whole with 1005, the second with both its photos at .jpg
+ * addresses; the cause is open (docs/listings.md).
  */
 const PICTURE_REFUSALS: readonly number[] = [1004, 1005, 5004, 5005, 5006, 5007];
 

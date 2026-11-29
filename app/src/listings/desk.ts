@@ -175,8 +175,9 @@ export function countPhotos(photos: readonly unknown[]): number {
  * listing, never a model: the car must have at least `minForReal` photos (countPhotos), and
  * the photo is the first of its first five whose address passes rule 5, holds no stock
  * marker, and ends in a type the texting provider lists (isSendablePicture). A dealer's photo
- * in another type, such as .webp, is passed over: Linq refused a whole text that held one, and
- * that photo is believed to be the reason (docs/listings.md, rule 10).
+ * in another type, such as .webp, is passed over: Linq refused a whole text that held one. That
+ * is not the whole of the cause, since Linq also refused a text whose photos all ended in .jpg,
+ * and the cause is open (docs/listings.md, rule 10).
  */
 export function choosePhoto(photos: readonly unknown[], minForReal: number): string | null {
   if (countPhotos(photos) < minForReal) {
