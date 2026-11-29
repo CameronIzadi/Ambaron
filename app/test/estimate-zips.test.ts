@@ -44,9 +44,11 @@ describe("the Florida ZIP code table", () => {
         expect(FLORIDA_COUNTIES.has(county.fips), `${zip} ${county.fips}`).toBe(true);
         expect(Number.isSafeInteger(county.shareBp) && county.shareBp >= 0, zip).toBe(true);
       }
-      // Each share is rounded on its own, so the sum can miss 10000 by one per county.
+      // Each share is rounded down on its own, so the sum falls short of 10000 by less than one
+      // basis point a county, and is never over.
       const sum = counties.reduce((total, county) => total + county.shareBp, 0);
-      expect(Math.abs(sum - 10_000), zip).toBeLessThanOrEqual(counties.length);
+      expect(sum, zip).toBeLessThanOrEqual(10_000);
+      expect(10_000 - sum, zip).toBeLessThan(counties.length);
       const shares = counties.map((county) => county.shareBp);
       expect(
         [...shares].sort((a, b) => b - a),
@@ -66,7 +68,7 @@ describe("the Florida ZIP code table", () => {
     // Odessa: about 53% Hillsborough and 47% Pasco by land.
     expect(floridaZipCounties("33556")).toEqual([
       { fips: "12057", shareBp: 5_335 },
-      { fips: "12101", shareBp: 4_665 },
+      { fips: "12101", shareBp: 4_664 },
     ]);
   });
 
@@ -109,12 +111,38 @@ describe("rebuilding the table", () => {
     expect(rebuilt === committed).toBe(true);
   });
 
+  const header =
+    String.fromCharCode(0xfeff) +
+    "OID_ZCTA5_20|GEOID_ZCTA5_20|NAMELSAD_ZCTA5_20|AREALAND_ZCTA5_20|AREAWATER_ZCTA5_20|MTFCC_ZCTA5_20|CLASSFP_ZCTA5_20|FUNCSTAT_ZCTA5_20|OID_COUNTY_20|GEOID_COUNTY_20|NAMELSAD_COUNTY_20|AREALAND_COUNTY_20|AREAWATER_COUNTY_20|MTFCC_COUNTY_20|CLASSFP_COUNTY_20|FUNCSTAT_COUNTY_20|AREALAND_PART|AREAWATER_PART";
+  const row = (zip: string, zipLand: number, county: string, part: number) =>
+    `1|${zip}|ZCTA5 ${zip}|${zipLand}|0|G6350|B5|S|2|${county}|A County|9|0|G4020|H1|A|${part}|0`;
+
+  it("rounds a share down, so a county just under 5% is never stored as 5%", () => {
+    // The review's case: 4,996 of 100,000 is 4.996%, which half up stored as 500, a share the
+    // surtax counts. Rounded down it is 499. Exactly 5% stays 500, and is counted.
+    const text = [
+      header,
+      row("33010", 100_000, "12086", 95_004),
+      row("33010", 100_000, "12011", 4_996),
+      row("33011", 1_000_000, "12086", 950_000),
+      row("33011", 1_000_000, "12011", 50_000),
+      row("33012", 1_000_000, "12086", 950_001),
+      row("33012", 1_000_000, "12011", 49_999),
+    ].join("\n");
+    const shares = readFloridaZips(text).map((entry) => [
+      entry.zip,
+      entry.counties.map((county) => county.shareBp),
+    ]);
+    expect(shares).toEqual([
+      ["33010", [9_500, 499]],
+      ["33011", [9_500, 500]],
+      ["33012", [9_500, 499]],
+    ]);
+    // The runtime counts a county from COUNTY_SHARE_MIN_BP (zips.ts): 500 counts, 499 does not.
+    expect(COUNTY_SHARE_MIN_BP).toBe(500);
+  });
+
   it("reads a small file of the Census layout, leaving out water and other states", () => {
-    const header =
-      String.fromCharCode(0xfeff) +
-      "OID_ZCTA5_20|GEOID_ZCTA5_20|NAMELSAD_ZCTA5_20|AREALAND_ZCTA5_20|AREAWATER_ZCTA5_20|MTFCC_ZCTA5_20|CLASSFP_ZCTA5_20|FUNCSTAT_ZCTA5_20|OID_COUNTY_20|GEOID_COUNTY_20|NAMELSAD_COUNTY_20|AREALAND_COUNTY_20|AREAWATER_COUNTY_20|MTFCC_COUNTY_20|CLASSFP_COUNTY_20|FUNCSTAT_COUNTY_20|AREALAND_PART|AREAWATER_PART";
-    const row = (zip: string, zipLand: number, county: string, part: number) =>
-      `1|${zip}|ZCTA5 ${zip}|${zipLand}|0|G6350|B5|S|2|${county}|A County|9|0|G4020|H1|A|${part}|0`;
     const text = [
       header,
       row("33002", 300, "12086", 200),
@@ -130,7 +158,7 @@ describe("rebuilding the table", () => {
       {
         zip: "33002",
         counties: [
-          { county: "12086", shareBp: 6_667 },
+          { county: "12086", shareBp: 6_666 },
           { county: "12011", shareBp: 3_333 },
         ],
       },

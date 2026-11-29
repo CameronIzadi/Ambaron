@@ -99,8 +99,10 @@ export function readFloridaZips(text: string): ZipCounties[] {
       counties: [...parts.entries()]
         .map(([county, land]) => ({
           county,
-          // Half up, in whole numbers: land areas are below 2^53 / 10,000, so this is exact.
-          shareBp: Math.floor((land * 10_000 + Math.floor(total / 2)) / total),
+          // Rounded down, so that a stored share is never above the true one: the surtax counts a
+          // county from 500 basis points (5%), and a share rounded half up could store 500 for a
+          // county with 4.996%. Whole numbers: land areas are below 2^53 / 10,000, so it is exact.
+          shareBp: Math.floor((land * 10_000) / total),
         }))
         .sort((a, b) => b.shareBp - a.shareBp || (a.county < b.county ? -1 : 1)),
     }));
@@ -142,7 +144,8 @@ export function floridaZipsSource(zips: readonly ZipCounties[]): string {
     "/**",
     " * One row a ZIP code: the ZIP code, then each county it has land in, as the county's three",
     " * digits after Florida's 12 and its share of the ZIP's land in basis points (10000 is all of",
-    " * it), largest first. Sorted by ZIP code.",
+    " * it), rounded down, so a stored share is never above the true one and the shares of a ZIP",
+    " * can fall a little short of 10000. Largest first. Sorted by ZIP code.",
     " */",
     "export const FLORIDA_ZIP_ROWS: readonly string[] = [",
     ...rows,
