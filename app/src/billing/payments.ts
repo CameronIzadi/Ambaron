@@ -46,7 +46,7 @@ export interface PaymentsAdapter {
     customerRef: string;
     idempotencyKey: string;
     providerCustomerId: string;
-  }): Promise<{ url: string; sessionId: string }>;
+  }): Promise<PassCheckout>;
   /**
    * Asks the provider to expire one open checkout of this customer's, so it can no longer be
    * paid, and answers its state after that: "expired" when it worked. Throws when the provider
@@ -61,6 +61,24 @@ export interface PaymentsAdapter {
    * payment, is refused in fixed words and never answered.
    */
   presentPass(input: { providerCustomerId: string; sessionId: string }): Promise<PassPresent>;
+}
+
+/**
+ * A pass checkout as the provider made it: its page and id, and what the provider says the
+ * checkout is, so the billing code can check it before its link is texted (docs/pass.md,
+ * "The provider calls"): whose it is, that it is a one-time payment, and its price before any
+ * code, in its currency's smallest unit.
+ */
+export interface PassCheckout {
+  url: string;
+  sessionId: string;
+  /** The provider customer the provider made it for, or null when it names none. */
+  providerCustomerId: string | null;
+  mode: string;
+  /** The price of what is bought before discounts and taxes, or null when the answer has none. */
+  amountSubtotalCents: number | null;
+  /** The three-letter currency, in lower case, or null when the answer has none. */
+  currency: string | null;
 }
 
 /**
@@ -162,6 +180,12 @@ export class FakePayments implements PaymentsAdapter {
   readonly passAsked: [string, string][] = [];
   /** Every pass checkout asked to be expired, oldest first. */
   readonly expired: string[] = [];
+  /**
+   * What the stand-in says a new pass checkout costs, in cents, and in which currency. A test
+   * changes them to stand for a Stripe price that is not the one the texts state.
+   */
+  passPriceCents = 19_900;
+  passCurrency = "usd";
 
   constructor(options: { host?: string; webhookSecret?: string } = {}) {
     this.host = options.host ?? "payments.stand-in.test";
@@ -226,21 +250,31 @@ export class FakePayments implements PaymentsAdapter {
     customerRef: string;
     idempotencyKey: string;
     providerCustomerId: string;
-  }): Promise<{ url: string; sessionId: string }> {
+  }): Promise<PassCheckout> {
     if (this.failing) {
       throw new PaymentsError("the stand-in payment provider is set to fail", { status: 503 });
     }
+    const facts = {
+      mode: "payment",
+      amountSubtotalCents: this.passPriceCents,
+      currency: this.passCurrency,
+    };
     const earlier = this.passCheckouts.find(
       (entry) => entry.idempotencyKey === input.idempotencyKey,
     );
     if (earlier) {
-      return { url: earlier.url, sessionId: earlier.sessionId };
+      return {
+        url: earlier.url,
+        sessionId: earlier.sessionId,
+        providerCustomerId: earlier.providerCustomerId,
+        ...facts,
+      };
     }
     const sessionId = `cs_test_pass_${randomBytes(16).toString("hex")}`;
     const url = `https://${this.host}/pass/${sessionId}`;
     this.passCheckouts.push({ ...input, url, sessionId });
     this.passPresent.set(sessionId, { kind: "open" });
-    return { url, sessionId };
+    return { url, sessionId, providerCustomerId: input.providerCustomerId, ...facts };
   }
 
   async expireCheckout(input: {

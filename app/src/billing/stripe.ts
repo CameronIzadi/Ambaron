@@ -50,6 +50,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { PAYMENT_PAGE_HOSTS, redactInbound } from "../secrets/redact.js";
 import {
+  type PassCheckout,
   type PassPresent,
   type PaymentsAdapter,
   PaymentsError,
@@ -245,7 +246,7 @@ export class StripePayments implements PaymentsAdapter {
     customerRef: string;
     idempotencyKey: string;
     providerCustomerId: string;
-  }): Promise<{ url: string; sessionId: string }> {
+  }): Promise<PassCheckout> {
     if (!STRIPE_ID.test(input.providerCustomerId)) {
       throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
     }
@@ -270,7 +271,7 @@ export class StripePayments implements PaymentsAdapter {
       cancel_url: this.options.returnUrl,
     });
     const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
-    const read = z.object({ id: z.string().regex(STRIPE_ID), url: z.string() }).safeParse(answer);
+    const read = MadePassCheckout.safeParse(answer);
     if (!read.success) {
       throw new PaymentsError("Stripe's checkout answer could not be read");
     }
@@ -278,7 +279,16 @@ export class StripePayments implements PaymentsAdapter {
     if (!url) {
       throw new PaymentsError("Stripe's checkout answer named a page not on its own hosts");
     }
-    return { url, sessionId: read.data.id };
+    // What the session is, as Stripe made it, for the billing code to check before the link is
+    // texted: whose it is, its mode, and its price before any code (docs/pass.md, rule 6).
+    return {
+      url,
+      sessionId: read.data.id,
+      providerCustomerId: read.data.customer,
+      mode: read.data.mode,
+      amountSubtotalCents: read.data.amount_subtotal ?? null,
+      currency: read.data.currency ?? null,
+    };
   }
 
   /**
@@ -619,6 +629,19 @@ export function readStripeEvent(payload: unknown, provider = "stripe"): StripeEv
   };
 }
 
+/** Stripe's answer to making a pass checkout: the fields checked before its link is texted. */
+const MadePassCheckout = z.object({
+  id: z.string().regex(STRIPE_ID),
+  url: z.string(),
+  customer: CustomerField,
+  mode: z.string().max(40),
+  amount_subtotal: z.number().int().nonnegative().nullish(),
+  currency: z
+    .string()
+    .regex(/^[a-z]{3}$/)
+    .nullish(),
+});
+
 /** A promotion code's words, as Stripe's reference says they may be written. */
 const PROMOTION_CODE = /^[A-Za-z0-9-]{1,200}$/;
 
@@ -696,6 +719,10 @@ function readPassSession(
     (session.payment_status !== "paid" && session.payment_status !== "no_payment_required") ||
     session.amount_total === null
   ) {
+    throw new PaymentsError("Stripe's checkout answer could not be read");
+  }
+  // Needing no payment is a pass bought only when nothing was due: a code made it free.
+  if (session.payment_status === "no_payment_required" && session.amount_total !== 0) {
     throw new PaymentsError("Stripe's checkout answer could not be read");
   }
   const codes = (session.total_details?.breakdown?.discounts ?? []).flatMap((entry) =>

@@ -52,6 +52,15 @@ function session(over: Record<string, unknown> = {}) {
   };
 }
 
+/** Stripe's answer to making the pass's checkout, as its reference shows one. */
+const made = (url: string, over: Record<string, unknown> = {}) => ({
+  ...session({ status: "open", payment_status: "unpaid", payment_intent: null }),
+  amount_subtotal: 19_900,
+  currency: "usd",
+  url,
+  ...over,
+});
+
 const withCode = (promo: string, amount: number) =>
   session({
     amount_total: amount,
@@ -68,10 +77,7 @@ describe("the Stripe adapter's pass checkout", () => {
   it("makes a one-time checkout of the pass's price for the bound customer, with promotion codes on, and an idempotency key", async () => {
     const sent: Sent[] = [];
     const stripe = adapter(
-      answering(
-        [[200, { id: SESSION, url: `https://checkout.stripe.com/c/pay/${SESSION}` }]],
-        sent,
-      ),
+      answering([[200, made(`https://checkout.stripe.com/c/pay/${SESSION}`)]], sent),
     );
     expect(
       await stripe.createPassCheckout({
@@ -79,7 +85,15 @@ describe("the Stripe adapter's pass checkout", () => {
         idempotencyKey: "key-1",
         providerCustomerId: BOUND,
       }),
-    ).toEqual({ url: `https://checkout.stripe.com/c/pay/${SESSION}`, sessionId: SESSION });
+    ).toEqual({
+      url: `https://checkout.stripe.com/c/pay/${SESSION}`,
+      sessionId: SESSION,
+      // What the session is, for the billing code to check before its link is texted.
+      providerCustomerId: BOUND,
+      mode: "payment",
+      amountSubtotalCents: 19_900,
+      currency: "usd",
+    });
     expect(sent).toHaveLength(1);
     expect(sent[0]?.url).toBe("https://api.stripe.com/v1/checkout/sessions");
     expect(sent[0]?.init.method).toBe("POST");
@@ -100,11 +114,48 @@ describe("the Stripe adapter's pass checkout", () => {
     expect(sent[0]?.init.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("hands back the customer, the mode, the price and the currency Stripe says it made, for code to check", async () => {
+    const input = { customerRef: CUSTOMER, idempotencyKey: "k", providerCustomerId: BOUND };
+    const url = `https://checkout.stripe.com/c/pay/${SESSION}`;
+    expect(
+      await adapter(
+        answering(
+          [
+            [
+              200,
+              made(url, {
+                customer: "cus_Other1",
+                mode: "subscription",
+                amount_subtotal: 100,
+                currency: "eur",
+              }),
+            ],
+          ],
+          [],
+        ),
+      ).createPassCheckout(input),
+    ).toMatchObject({
+      providerCustomerId: "cus_Other1",
+      mode: "subscription",
+      amountSubtotalCents: 100,
+      currency: "eur",
+    });
+    expect(
+      await adapter(
+        answering([[200, made(url, { amount_subtotal: undefined, currency: undefined })]], []),
+      ).createPassCheckout(input),
+    ).toMatchObject({ amountSubtotalCents: null, currency: null });
+    // An answer that names no customer field at all is not a session.
+    await expect(
+      adapter(answering([[200, { id: SESSION, url }]], [])).createPassCheckout(input),
+    ).rejects.toThrow("Stripe's checkout answer could not be read");
+  });
+
   it("refuses a page off Stripe's hosts, a customer id out of shape, and a pass with no price set", async () => {
     const input = { customerRef: CUSTOMER, idempotencyKey: "k", providerCustomerId: BOUND };
     await expect(
       adapter(
-        answering([[200, { id: SESSION, url: "https://checkout.stripe.com.evil.test/x" }]], []),
+        answering([[200, made("https://checkout.stripe.com.evil.test/x")]], []),
       ).createPassCheckout(input),
     ).rejects.toThrow("Stripe's checkout answer named a page not on its own hosts");
     const sent: Sent[] = [];
@@ -122,10 +173,7 @@ describe("the Stripe adapter's pass checkout", () => {
     expect(
       (
         await adapter(
-          answering(
-            [[200, { id: SESSION, url: `https://checkout.stripe.com:443/c/pay/${SESSION}` }]],
-            [],
-          ),
+          answering([[200, made(`https://checkout.stripe.com:443/c/pay/${SESSION}`)]], []),
         ).createPassCheckout(input)
       ).url,
     ).toBe(`https://checkout.stripe.com/c/pay/${SESSION}`);
@@ -207,6 +255,34 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
       amountPaidCents: 0,
       promotionCode: "CREATOR100",
     });
+  });
+
+  it("takes a session that needed no payment as bought only when its total is zero", async () => {
+    await expect(
+      adapter(
+        answering(
+          [[200, session({ payment_status: "no_payment_required", amount_total: 100 })]],
+          [],
+        ),
+      ).presentPass(ask),
+    ).rejects.toThrow("Stripe's checkout answer could not be read");
+    expect(
+      await adapter(
+        answering(
+          [
+            [
+              200,
+              session({
+                payment_status: "no_payment_required",
+                amount_total: 0,
+                payment_intent: null,
+              }),
+            ],
+          ],
+          [],
+        ),
+      ).presentPass(ask),
+    ).toEqual({ kind: "paid", providerPaymentId: null, amountPaidCents: 0, promotionCode: null });
   });
 
   it("refuses, in fixed words and never as an answer, a session of another customer, one that is not a payment, and one that is not the one asked about", async () => {

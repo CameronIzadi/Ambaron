@@ -211,6 +211,64 @@ describe("a pass offered by code", () => {
   });
 });
 
+describe("a checkout the provider made", () => {
+  /** Offers the pass by code to a buyer, for a checkout the stand-in makes as told. */
+  async function offerTo(h: Harness) {
+    const who = await buyer(h);
+    const [run] = await who.scope.run((tx) => tx.select({ id: runs.id }).from(runs).limit(1));
+    const conversationId = await who.scope.run((tx) =>
+      ensureCustomerConversation(tx, who.customerId),
+    );
+    const offer = h.ambaron.passes.offer({
+      customerId: who.customerId,
+      textKey: `offer-${randomUUID()}`,
+      runId: run?.id ?? "",
+      conversationId,
+    });
+    return { ...who, offer };
+  }
+
+  it("is not offered, and is expired at the provider, when its price, its currency, its customer or its mode is not the pass's", async () => {
+    const cases: [(fake: FakePayments) => void, string][] = [
+      [
+        (f) => (f.passPriceCents = 9_900),
+        "the pass checkout's price is not the price the offer states",
+      ],
+      [(f) => (f.passCurrency = "eur"), "the pass checkout is not in US dollars"],
+      [
+        (f) => {
+          const make = f.createPassCheckout.bind(f);
+          f.createPassCheckout = async (input) => ({
+            ...(await make(input)),
+            mode: "subscription",
+          });
+        },
+        "the pass checkout is not a one-time payment",
+      ],
+      [
+        (f) => {
+          const make = f.createPassCheckout.bind(f);
+          f.createPassCheckout = async (input) => ({
+            ...(await make(input)),
+            providerCustomerId: "cus_SomeoneElse1",
+          });
+        },
+        "the pass checkout is not for the buyer's provider customer",
+      ],
+    ];
+    for (const [change, words] of cases) {
+      const h = harness(database, { script: passScript });
+      change(fake(h));
+      const { phone, customerId, offer } = await offerTo(h);
+      await expect(offer, words).rejects.toThrow(words);
+      const made = fake(h).passCheckouts.at(-1)?.sessionId;
+      expect(fake(h).expired, words).toEqual([made]);
+      expect(await passRows(h, customerId), words).toEqual([]);
+      expect(h.messaging.bodies(phone), words).toEqual(["hi"]);
+    }
+  });
+});
+
 describe("a verified delivery about a pass's checkout", () => {
   it("makes the pass live only from Stripe's own answer: a delivery that says paid while Stripe says open changes nothing", async () => {
     const h = harness(database, { script: passScript });

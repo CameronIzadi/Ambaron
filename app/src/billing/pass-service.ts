@@ -21,11 +21,17 @@ import {
   passesOwed,
   passForSession,
   type StoredPass,
+  sessionStored,
   startPassLookup,
   storeOffer,
 } from "./pass-store.js";
 import { type PassSettings, passOfferText } from "./pass-wording.js";
-import { type PassPresent, type PaymentsAdapter, PaymentsError } from "./payments.js";
+import {
+  type PassCheckout,
+  type PassPresent,
+  type PaymentsAdapter,
+  PaymentsError,
+} from "./payments.js";
 import {
   RECONCILE_AGAIN_MINUTES,
   RECONCILE_BATCH,
@@ -44,6 +50,32 @@ export const OFFER_ASK_AGAIN_MINUTES = 25 * 60;
 
 /** The most passes of one buyer asked about for one event. A buyer has one or two at most. */
 const PASSES_PER_EVENT = 5;
+
+/**
+ * Why a checkout the provider made cannot be offered, in fixed words, or undefined when it can:
+ * it must be the bound customer's, a one-time payment, in US dollars, and at the price the offer
+ * states before any promotion code. STRIPE_PRICE_PASS and PASS_PRICE_DOLLARS are kept the same by
+ * hand, so this is what stops a text that states one price for a checkout that charges another.
+ */
+export function checkoutFault(
+  made: PassCheckout,
+  providerCustomerId: string,
+  priceDollars: number,
+): string | undefined {
+  if (made.providerCustomerId !== providerCustomerId) {
+    return "the pass checkout is not for the buyer's provider customer";
+  }
+  if (made.mode !== "payment") {
+    return "the pass checkout is not a one-time payment";
+  }
+  if (made.currency !== "usd") {
+    return "the pass checkout is not in US dollars";
+  }
+  if (made.amountSubtotalCents !== priceDollars * 100) {
+    return "the pass checkout's price is not the price the offer states";
+  }
+  return undefined;
+}
 
 function minutesFrom(at: Date, minutes: number): Date {
   return new Date(at.getTime() + minutes * 60_000);
@@ -290,11 +322,21 @@ export class Passes implements PassEvents, PassLinks {
     const providerCustomerId = await this.deps.billing.providerCustomerFor(input.customerId);
     // Its own key for the provider, made from the text's, so a second try of the same text gets
     // the same checkout back rather than a second one.
-    const { url, sessionId } = await payments.createPassCheckout({
+    const made = await payments.createPassCheckout({
       customerRef: input.customerId,
       idempotencyKey: idempotencyKey("pass-checkout", input.textKey),
       providerCustomerId,
     });
+    const { url, sessionId } = made;
+    // Checked before the link can be texted: a link is never sent for a checkout of another
+    // customer's, one that is not a one-time payment, or a price the offer does not state.
+    const fault = checkoutFault(made, providerCustomerId, this.deps.settings.PASS_PRICE_DOLLARS);
+    if (fault) {
+      if (!(await sessionStored(this.deps.db, payments.name, sessionId))) {
+        await payments.expireCheckout({ providerCustomerId, sessionId }).catch(() => undefined);
+      }
+      throw new PaymentsError(fault);
+    }
     const now = this.deps.clock.now();
     const stored = await storeOffer(this.deps.db, this.deps.outbox, {
       customerId: input.customerId,

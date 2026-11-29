@@ -384,6 +384,18 @@ export async function applyPassAnswer(
   });
 }
 
+/** Whether any stored pass, of any status, names this checkout. */
+export async function sessionStored(db: Db, provider: string, sessionId: string): Promise<boolean> {
+  const [row] = await systemRun(db, (tx) =>
+    tx
+      .select({ id: passes.id })
+      .from(passes)
+      .where(and(eq(passes.provider, provider), eq(passes.providerSessionId, sessionId)))
+      .limit(1),
+  );
+  return row !== undefined;
+}
+
 /** Why a new pass checkout could not be stored. */
 export type OfferRefused = "has_live_pass" | "has_open_checkout";
 
