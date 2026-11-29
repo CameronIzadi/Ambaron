@@ -70,7 +70,7 @@ The in-process queue and Inngest are served by the same code. Housekeeping is on
 
 ## When the server was not running
 
-At launch housekeeping runs only on the server's own timer: a pass as the server starts and then one a minute while the process runs, never two at a time (`src/workflows/ticker.ts`, covered by `test/stop.test.ts`). Nothing outside the process wakes it. So a timer, or a text, whose time came while nothing ran waits for the first pass after the server is back. Each statement below is proved by `test/downtime.test.ts`, unless it says it was read from the code.
+At launch housekeeping runs only on the server's own timer: a pass as the server starts and then one a minute while the process runs, never two at a time (`src/workflows/ticker.ts`, covered by `test/stop.test.ts`). Nothing outside the process wakes it. So a timer, or a text, whose time came while nothing ran waits for the first pass after the server is back. Each statement below is proved by `test/downtime.test.ts`, unless it says it was read from the code. Those tests move the clock and then run passes by hand on one app; they do not stop and start a server.
 
 - **A question that came due in the gap is sent once, at the first pass after the server is back.** It is planned at that pass, when it was not planned before, and raised in the same pass when the buyer is awake. One question for one quiet stretch, however long the gap. A timer planned before the gap and due in it is raised the same way: the pass raises every timer whose due time has passed (read from the code).
 - **The pause counts its seven days from when the question was sent, not from when it was owed.** Owed on day 21 and sent on day 25 after a gap, the question is followed by the pause on day 32.
