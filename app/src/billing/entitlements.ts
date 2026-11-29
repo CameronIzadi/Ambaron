@@ -30,6 +30,12 @@ export type Outreach = "none" | "pass";
  * The buyer's Buying Pass, as its owner reads it from the stored pass and the clock together.
  * "live" carries the end of the pass and the moment it was read, and counts as live only while
  * that moment is before the end, so a pass read just as it ran out gives no outreach.
+ *
+ * Where each date must come from, because nothing here can check it: `endsAt` is the stored
+ * pass's end, and `asOf` is the database's own clock (now() in SQL), read in the same transaction
+ * as the pass's row, by our own code. Never the app's clock alone, and never a time from a
+ * model, an event, a webhook or a request: a later `asOf` than the truth only ends a pass early,
+ * but an earlier one would let Ambaron contact dealers after the buyer's pass had ended.
  */
 export type BuyerPass =
   | { kind: "none" }
@@ -86,7 +92,23 @@ function passIsLive(pass: BuyerPass): boolean {
   if (pass?.kind !== "live") {
     return false;
   }
-  const ends = pass.endsAt instanceof Date ? pass.endsAt.getTime() : Number.NaN;
-  const asOf = pass.asOf instanceof Date ? pass.asOf.getTime() : Number.NaN;
+  const ends = timeOf(pass.endsAt);
+  const asOf = timeOf(pass.asOf);
   return Number.isFinite(ends) && Number.isFinite(asOf) && asOf < ends;
+}
+
+/**
+ * A date's own time, read with Date's own method, so a subclass that overrides getTime is read
+ * as the date it holds. Anything that is not a real date, one that only has Date's prototype
+ * among them (on which Date's method throws), is no time at all.
+ */
+function timeOf(value: unknown): number {
+  if (!(value instanceof Date)) {
+    return Number.NaN;
+  }
+  try {
+    return Date.prototype.getTime.call(value);
+  } catch {
+    return Number.NaN;
+  }
 }

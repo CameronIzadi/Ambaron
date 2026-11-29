@@ -225,6 +225,54 @@ describe("what a plan and a Buying Pass allow together", () => {
     }
   });
 
+  it("reads each date's own time, never what a subclass's getTime says", () => {
+    // A pass that ended before it was read, whose dates lie about themselves.
+    class LateEnd extends Date {
+      override getTime() {
+        return Number.MAX_SAFE_INTEGER;
+      }
+    }
+    class EarlyRead extends Date {
+      override getTime() {
+        return 0;
+      }
+    }
+    for (const plan of ["free", "plus"] as const) {
+      const ended = new Date(now.getTime() - 1);
+      expect(
+        entitlementsFor(plan, settings, {
+          kind: "live",
+          endsAt: new LateEnd(ended.getTime()),
+          asOf: now,
+        }).outreach,
+      ).toBe("none");
+      expect(
+        entitlementsFor(plan, settings, {
+          kind: "live",
+          endsAt: ended,
+          asOf: new EarlyRead(now.getTime()),
+        }).outreach,
+      ).toBe("none");
+      // A real subclass that does not lie is read as the date it is.
+      class Plain extends Date {}
+      expect(
+        entitlementsFor(plan, settings, {
+          kind: "live",
+          endsAt: new Plain(later.getTime()),
+          asOf: new Plain(now.getTime()),
+        }).outreach,
+      ).toBe("pass");
+      // Something that only claims to be a Date gives no outreach, and does not throw.
+      const fake = Object.create(Date.prototype) as Date;
+      expect(
+        entitlementsFor(plan, settings, { kind: "live", endsAt: fake, asOf: now }).outreach,
+      ).toBe("none");
+      expect(
+        entitlementsFor(plan, settings, { kind: "live", endsAt: later, asOf: fake }).outreach,
+      ).toBe("none");
+    }
+  });
+
   it("keeps comparisons and red flags to Plus, whatever the pass", () => {
     for (const [what, pass] of passes) {
       const free = entitlementsFor("free", settings, pass);
