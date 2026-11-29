@@ -279,14 +279,14 @@ async function reportSaved(
 /** What the model is told when a read-back failed: the search, or the change, was not saved. */
 function notSavedFailed(change: boolean): string {
   return change
-    ? "The text that reads the changed search back did not go out, so the change was not saved. The search as it was is still running. Tell the buyer. When they ask for the change again or say to try again, call change_search again."
+    ? "The text that reads the changed search back did not go out, so the change did not take effect: the search is as it was. Tell the buyer. When they ask for the change again or say to try again, call change_search again."
     : "The text that reads the search back did not go out, so the search was not saved and is not running. Tell the buyer. When they ask for it again or say to try again, call save_search again.";
 }
 
 /** What the model is told when a read-back could not be confirmed. */
 function notSavedUnknown(change: boolean): string {
   return change
-    ? "The text that reads the changed search back could not be confirmed, so the change was not saved. The search as it was is still running. Do not send it again in this run. Tell the buyer. When they ask for the change again or say to try again, call change_search again."
+    ? "The text that reads the changed search back could not be confirmed, so the change did not take effect: the search is as it was. Do not send it again in this run. Tell the buyer. When they ask for the change again or say to try again, call change_search again."
     : "The text that reads the search back could not be confirmed, so the search was not saved and is not running. Do not send it again in this run. Tell the buyer. When they ask for it again or say to try again, call save_search again.";
 }
 

@@ -507,28 +507,34 @@ describe("change_search", () => {
     });
   });
 
-  it("leaves the old search running when the change's read-back does not go out", async () => {
-    const h = withSearch({
-      cheaper: onceWith("change_search", () => ({ search_id: SEARCH_ID.value, price_max: 20_000 })),
-    });
-    const { phone, scope } = await greetedBuyer(h);
-    SEARCH_ID.value = await runningSearch(h, scope);
-    h.messaging.mode = "refuse";
-    await says(h, phone, "cheaper");
-    const rows = await searchesOf(h, scope);
-    expect(rows.find((row) => row.id === SEARCH_ID.value)?.status).toBe("active");
-    expect(rows.find((row) => row.id !== SEARCH_ID.value)).toMatchObject({
-      status: "pending",
-      replaces: SEARCH_ID.value,
-    });
-    // The words fit a change: the old search is still running, and the change was not saved.
-    const answer = lastOutput(h);
-    expect(answer).not.toHaveProperty("search_id");
-    expect(answer).not.toHaveProperty("search_status");
-    expect(answer.note).toBe(
-      "The text that reads the changed search back did not go out, so the change was not saved. The search as it was is still running. Tell the buyer. When they ask for the change again or say to try again, call change_search again.",
-    );
-  });
+  it.each(["active", "paused"] as const)(
+    "leaves an %s search as it was when the change's read-back does not go out",
+    async (original) => {
+      const h = withSearch({
+        cheaper: onceWith("change_search", () => ({
+          search_id: SEARCH_ID.value,
+          price_max: 20_000,
+        })),
+      });
+      const { phone, scope } = await greetedBuyer(h);
+      SEARCH_ID.value = await runningSearch(h, scope, { status: original });
+      h.messaging.mode = "refuse";
+      await says(h, phone, "cheaper");
+      const rows = await searchesOf(h, scope);
+      expect(rows.find((row) => row.id === SEARCH_ID.value)?.status).toBe(original);
+      expect(rows.find((row) => row.id !== SEARCH_ID.value)).toMatchObject({
+        status: "pending",
+        replaces: SEARCH_ID.value,
+      });
+      // The words fit a change of a search in any state: the change did not take effect.
+      const answer = lastOutput(h);
+      expect(answer).not.toHaveProperty("search_id");
+      expect(answer).not.toHaveProperty("search_status");
+      expect(answer.note).toBe(
+        "The text that reads the changed search back did not go out, so the change did not take effect: the search is as it was. Tell the buyer. When they ask for the change again or say to try again, call change_search again.",
+      );
+    },
+  );
 });
 
 /** The id the scripts above name, set by each test before the text that uses it. */
