@@ -1,6 +1,6 @@
 // The one question the dealer channel asks of the Buying Pass: may Ambaron contact dealers for
-// this buyer now? The pass is built beside this piece, so the seam is here and the lead wires
-// it to the pass at the merge. Until then the answer is no, so nothing can be sent.
+// this buyer now? The app wires it to the pass (passOutreach in src/billing/pass-outreach.ts).
+// noOutreach, which says no, stays the default of anything not wired to the pass.
 
 import type { Tx } from "../db/client.js";
 
@@ -14,7 +14,7 @@ export interface DealerOutreach {
   mayContact(tx: Tx, customerId: string): Promise<boolean>;
 }
 
-/** The answer until the pass is wired: no buyer may have dealers contacted. */
+/** The answer of anything not wired to the pass: no buyer may have dealers contacted. */
 export const noOutreach: DealerOutreach = {
   mayContact: async () => false,
 };
