@@ -151,7 +151,8 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 - **A text an earlier try at a timer wrote down is sent as written,** even if the search changed in between.
 - **A timer or alert event that fails three times is dropped with no text to the buyer.**
 - **A check offers at most eight items.** Cars it found and did not offer wait as a backlog for the next check, until they expire.
-- **A check reads at most 140 new cars,** in three pages. Past that the oldest are not read and one fixed line is logged.
+- **A check reads at most 140 new cars,** in three pages. Past that the oldest are not read and one fixed line is logged. The check looks three hours back past its last run (`OVERLAP_MS`) for cars the provider shows late, but only inside this bound: on a search busy enough that 140 newer matches fill the pages, an older car shown late is not read, and after the next kept check it is out of the window.
+- **Cars a search already holds come back for three hours of each check,** and count toward each page of 50, so a busy search can need one more page than with an hour, at the price of a listing search. When the day's listings budget runs out at one of a check's listing searches, the check keeps nothing and runs at its next time from where the last kept check stopped.
 - **A shown car that vanishes from the provider with no status is told gone a day late:** at the check 24 hours after the first that missed it, on either plan.
 - **An approved alert left unsent by a crash is sent by recovery** after only the opt-out and quiet hours are checked again, not whether its search is still active or its cars still stand.
 - **The monthly allowance is counted when the gate is asked,** so an event first answered past the grace just before the month turns, and retried just after, reaches the model.

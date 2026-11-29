@@ -142,7 +142,7 @@ Not shown by the probe: how long after a dealer posts a car Visor first sees it,
 From the adapter's own runs on 28 November 2026:
 
 - **Photos.** Of the first 20 cars stored, 5 had a real photo set (9 to 35 photos), 13 had exactly one picture, 1 had three and 1 had none. So 15 of the 20 have fewer photos than `PHOTOS_MIN_FOR_REAL` (4) and their cards would go without one. No card with a photo has been built from a live listing yet.
-- **How late a car appears.** A check at 22:44 UTC saw none of six cars whose `listed_at` was between 22:15 and 22:45 UTC, and the check at 23:14 UTC saw all six. So Visor showed a car more than 29 minutes after its `listed_at` in two cases, and within an hour in all six. That is one measurement of six cars. The check asks for cars listed since its last run less three hours (`OVERLAP_MS` in `src/searches/check.ts`, `docs/searches.md`, "The check"), so a car that appears up to three hours late is still found as new.
+- **How late a car appears.** A check at 22:44 UTC saw none of six cars whose `listed_at` was between 22:15 and 22:45 UTC, and the check at 23:14 UTC saw all six. So Visor showed a car more than 29 minutes after its `listed_at` in two cases, and within an hour in all six. That is one measurement of six cars. The check asks for cars listed since its last run less three hours (`OVERLAP_MS` in `src/searches/check.ts`), and never more than an hour before the search was saved (`SAVE_LOOK_BACK_MS`). So a car that appears up to three hours late is still found as new, as long as the check's 140 cars, newest first, reach it (`docs/searches.md`, "The check", says what that bound leaves out).
 
 ## The stand-in
 
