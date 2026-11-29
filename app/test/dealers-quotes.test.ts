@@ -53,7 +53,7 @@ describe("the check of a written quote", () => {
 
   it("allows no difference at all between the lines and the total", () => {
     expect(SUM_TOLERANCE_CENTS).toBe(0);
-    for (const off of [1, -1, 100, -2_628_494]) {
+    for (const off of [1, -1, 100, -2_628_493]) {
       const check = checkQuote(quote({ statedTotalCents: TOTAL + off }));
       expect(check.sums, String(off)).toBe(false);
       expect(check.differenceCents).toBe(off);
@@ -199,6 +199,47 @@ describe("the check of a written quote", () => {
       }),
     );
     expect(check.problems).toEqual(["wrong_sign", "two_prices", "no_tax_or_fee", "no_total"]);
+  });
+});
+
+describe("a quote whose lines are not real", () => {
+  it("is neither itemised nor said to add up when a line has the wrong sign", () => {
+    // A positive discount: the lines add to the total only by reading it as a charge.
+    const check = checkQuote(
+      quote({
+        lines: [line("price", 100), line("tax", 10), line("discount", 5)],
+        statedTotalCents: 115,
+      }),
+    );
+    expect(check).toEqual({
+      itemised: false,
+      sums: false,
+      differenceCents: null,
+      problems: ["wrong_sign"],
+    });
+  });
+
+  it("is neither itemised nor summed past the most lines a quote is read with", () => {
+    const many = [
+      line("price", 100),
+      ...Array.from({ length: QUOTE_LINES_MAX }, () => line("tax", 1)),
+    ];
+    expect(checkQuote(quote({ lines: many, statedTotalCents: 100 + QUOTE_LINES_MAX }))).toEqual({
+      itemised: false,
+      sums: false,
+      differenceCents: null,
+      problems: ["too_many_lines"],
+    });
+    // At the most, it is read as any other.
+    const most = many.slice(0, QUOTE_LINES_MAX);
+    expect(checkQuote(quote({ lines: most, statedTotalCents: 100 + QUOTE_LINES_MAX - 1 }))).toEqual(
+      { itemised: true, sums: true, differenceCents: 0, problems: [] },
+    );
+  });
+
+  it("is neither itemised nor summed with an amount no real quote has", () => {
+    const check = checkQuote(quote({ lines: [...LINES, line("other", 0.5)] }));
+    expect([check.itemised, check.sums, check.differenceCents]).toEqual([false, false, null]);
   });
 });
 

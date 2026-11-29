@@ -61,14 +61,15 @@ export type QuoteProblem =
 
 export interface QuoteCheck {
   /**
-   * Itemised: one price line, at least one tax or fee line, and a stated total. What the
-   * pass's guarantee counts. A quote can be itemised and still not add up: that is a problem
-   * of its own, raised with the dealer.
+   * Itemised: real lines (none of too_many_lines, amount_not_real or wrong_sign), one price
+   * line, at least one tax or fee line, and a stated total above zero. What the pass's
+   * guarantee counts. A quote can be itemised and still not add up: that is a problem of its
+   * own, raised with the dealer.
    */
   itemised: boolean;
-  /** True only when there is a total and the lines add up to it exactly. */
+  /** True only when the lines are real, the total is real, and the lines add up to it exactly. */
   sums: boolean;
-  /** The stated total less the sum of the lines, in cents, when both can be worked out. */
+  /** The stated total less the sum of the lines, in cents, when both are real; else null. */
   differenceCents: number | null;
   /** Everything found, in the order of the union above. Empty when nothing is wrong. */
   problems: readonly QuoteProblem[];
@@ -117,6 +118,9 @@ const ORDER: readonly QuoteProblem[] = [
   "lines_do_not_sum",
 ];
 
+/** The problems that make a quote's lines not real, so that it is neither itemised nor summed. */
+const UNREAL: readonly QuoteProblem[] = ["too_many_lines", "amount_not_real", "wrong_sign"];
+
 const realCents = (cents: number) =>
   Number.isSafeInteger(cents) && Math.abs(cents) <= QUOTE_CENTS_MAX;
 
@@ -161,27 +165,21 @@ export function checkQuote(quote: WrittenQuote): QuoteCheck {
     found.add("total_not_real");
   }
 
-  // Worked out only when every amount is a real one, so the difference is never a sum of
-  // nonsense.
-  const summable =
-    total !== null &&
-    realCents(total) &&
-    lines.length > 0 &&
-    lines.every((line) => realCents(line.cents));
-  const differenceCents = summable
-    ? total - lines.reduce((sum, line) => sum + line.cents, 0)
-    : null;
+  // Lines that are not real (too many to be a quote, an amount no quote has, a sign that reads a
+  // discount as a charge) are neither itemised nor added up: a sum of them would agree with the
+  // total only by accident, and the guarantee must never count one.
+  const linesReal = !UNREAL.some((problem) => found.has(problem));
+  const totalReal = total !== null && realCents(total) && total > 0;
+  const differenceCents =
+    linesReal && totalReal && lines.length > 0
+      ? total - lines.reduce((sum, line) => sum + line.cents, 0)
+      : null;
   if (differenceCents !== null && Math.abs(differenceCents) > SUM_TOLERANCE_CENTS) {
     found.add("lines_do_not_sum");
   }
   const problems = ORDER.filter((problem) => found.has(problem));
   return {
-    itemised:
-      prices === 1 &&
-      taxOrFee &&
-      total !== null &&
-      !found.has("amount_not_real") &&
-      !found.has("total_not_real"),
+    itemised: linesReal && totalReal && prices === 1 && taxOrFee,
     sums: differenceCents !== null && !found.has("lines_do_not_sum"),
     differenceCents,
     problems,
