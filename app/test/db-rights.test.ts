@@ -654,7 +654,15 @@ describe("what the run role may do in effect, not only what is granted to it by 
              has_sequence_privilege('ambaron_app', c.oid, 'UPDATE') as write
         from pg_class c join pg_namespace n on n.oid = c.relnamespace
        where n.nspname = 'public' and c.relkind = 'S'`);
-    expect(sequences.filter((row) => row.usage || row.read || row.write)).toEqual([]);
+    // One exception, granted on purpose by drizzle/0011_dealer_channel_rights.sql: SELECT on the
+    // sequence behind dealer_emails.seq, which the trigger dealer_emails_seq_given needs for
+    // currval, so a run's email carries the number the sequence has just given it. SELECT never
+    // moves the sequence (that is USAGE or UPDATE, neither of which the run role has); it does let
+    // a run read the sequence's last value, a count of every buyer's dealer emails, and nothing
+    // of any email (README, "Known limits").
+    expect(sequences.filter((row) => row.usage || row.read || row.write)).toEqual([
+      { name: "dealer_emails_seq_seq", usage: false, read: true, write: false },
+    ]);
   });
 });
 
