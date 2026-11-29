@@ -146,17 +146,19 @@ function tool<Args>(def: ToolDef<Args>): ToolDef<Args> {
 
 // "alert" is left out on purpose: an alert run is offered only the tools that name it
 // (docs/alerts.md, rule 2), so no tool of a buyer's run, a report or a timer reaches it.
+// "dealer" is left out the same way: a run a dealer's email started is offered only the tools
+// that name it, and none does yet.
 const ANY_RUN: readonly Trust[] = ["customer", "third_party", "system"];
 const BUYER_WORDS_ONLY: readonly Trust[] = ["customer"];
 
 /**
- * The source a task or an observation is stored with. An alert run is never offered the tools
- * that write one (ANY_RUN leaves it out), and the database's CHECKs refuse it, so reaching
- * here from one is a fault in code and is stopped before the write.
+ * The source a task or an observation is stored with. An alert run and a dealer's run are never
+ * offered the tools that write one (ANY_RUN leaves them out), and the database's CHECKs refuse
+ * both, so reaching here from one is a fault in code and is stopped before the write.
  */
 function sourceOf(trust: Trust): Source {
-  if (trust === "alert") {
-    throw new Error("an alert run writes no task and no observation");
+  if (trust === "alert" || trust === "dealer") {
+    throw new Error("an alert run or a dealer's run writes no task and no observation");
   }
   return trust;
 }

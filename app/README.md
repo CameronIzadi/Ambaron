@@ -88,6 +88,7 @@ Each is a setting, with an effort beside it (`MODEL_TALK_EFFORT` and so on, all 
 | `MODEL_ACT`     | `gpt-6.2-sol`   | A step whose answer asks for a tool that acts (today only `propose_payment`): that answer is set aside and the step is asked again of this model |
 | `MODEL_OUTSIDE` | `gpt-6.2-sol`   | A run started by a report from outside: someone else's words                                                                                     |
 | `MODEL_ALERTS`  | `gpt-6.1-terra` | An alert run: send one alert or nothing                                                                                                          |
+| `MODEL_DEALER`  | `gpt-6.2-sol`   | A run a dealer's email starts (trust `dealer`), which is offered no tool. Nothing starts one yet                                                 |
 
 The model is chosen by code from the kind of event and the declarations of the tools an answer asks for, never from anything a model wrote. A timer, a tap and a change of plan ask no model. `MODEL_MAX_OUTPUT_TOKENS` (8,000) caps one call. `runs.usage` holds the token counts for each model that answered.
 
@@ -230,7 +231,7 @@ See `.env.example`. With no settings, everything runs locally with stand-ins and
 
 - **The server and the website:** `AMBARON_ENV`, `PORT`, `PUBLIC_BASE_URL`, `CLIENT_ADDRESS_HEADER`, `SIGNUP_REQUIRED`, `CONTACT_CARD`.
 - **The database and the vault:** `DATABASE_URL`, `PGLITE_DATA_DIR`, `AMBARON_VAULT_KEY`.
-- **The models:** `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `MODEL_TALK`, `MODEL_ACT`, `MODEL_OUTSIDE`, `MODEL_ALERTS`, each with an `_EFFORT`, and `MODEL_MAX_OUTPUT_TOKENS`. An effort the model does not take, and the names these settings had before 2026-11-15, are refused at start.
+- **The models:** `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `MODEL_TALK`, `MODEL_ACT`, `MODEL_OUTSIDE`, `MODEL_ALERTS`, `MODEL_DEALER`, each with an `_EFFORT`, and `MODEL_MAX_OUTPUT_TOKENS`. An effort the model does not take, and the names these settings had before 2026-11-15, are refused at start.
 - **Texting:** `LINQ_API_KEY`, `LINQ_WEBHOOK_SECRET`, `LINQ_FROM_NUMBER`, `LINQ_BASE_URL`. All three or none.
 - **Listings:** `LISTINGS`, `VISOR_API_KEY`, `VISOR_BASE_URL`, `LISTINGS_DAILY_BUDGET_CENTS`, `PHOTOS_MIN_FOR_REAL`.
 - **Searches and checks:** `CHECK_TIMES_FREE`, `CHECK_TIMES_PLUS`, `SEARCHES_MAX_FREE`, `SEARCHES_MAX_PLUS`, `IDLE_ASK_DAYS`, `IDLE_PAUSE_DAYS`, `PRICE_DROP_MIN_DOLLARS`, `PRICE_DROP_MIN_PERCENT`.

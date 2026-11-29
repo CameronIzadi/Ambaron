@@ -371,9 +371,9 @@ describe("boundaries in the code", () => {
     for (const file of files) {
       if (file.name === "src/agent/policy.ts" || /\/tools\.ts$/.test(file.name)) {
         expect(file.text, file.name).not.toMatch(
-          /models\.(talk|act|outside|alerts)|answering\.model/,
+          /models\.(talk|act|outside|alerts|dealer)|answering\.model/,
         );
-        expect(file.text, file.name).not.toMatch(/MODEL_(TALK|ACT|OUTSIDE|ALERTS)/);
+        expect(file.text, file.name).not.toMatch(/MODEL_(TALK|ACT|OUTSIDE|ALERTS|DEALER)/);
       }
     }
   });

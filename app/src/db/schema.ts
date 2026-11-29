@@ -28,10 +28,18 @@ const ts = (name: string) => timestamp(name, { withTimezone: true });
  * car listings that code made (docs/alerts.md): the cars it reads are a provider's data, and
  * it may send one alert or nothing. It writes no task and no observation, so the CHECKs on
  * those two tables leave it out.
+ *
+ * "dealer" is a run started by a dealer's email (the dealer channel, src/dealers/types.ts). It
+ * is offered no tool yet, and no event of it is stored yet: the CHECKs on events.trust and
+ * runs.trust do not name it, so the Buying Pass adds it to them in a migration of its own
+ * when it wires the channel. It writes no task and no observation either.
  */
-export type Trust = "customer" | "third_party" | "system" | "alert";
-/** The kinds of run that may write a task or an observation: every trust but "alert", as the CHECKs say. */
-export type Source = Exclude<Trust, "alert">;
+export type Trust = "customer" | "third_party" | "system" | "alert" | "dealer";
+/**
+ * The kinds of run that may write a task or an observation: every trust but "alert" and
+ * "dealer", as the CHECKs say.
+ */
+export type Source = Exclude<Trust, "alert" | "dealer">;
 export type Plan = "free" | "plus";
 export type Channel = "imessage" | "sms";
 export type ActionKind = "message.send" | "payment.make" | "signin.link" | "contact.share";

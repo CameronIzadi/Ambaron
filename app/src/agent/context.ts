@@ -145,7 +145,12 @@ How this run works:
 - A "price_drop" or "gone" item is about a car the buyer was already shown: its price came down, or it is no longer listed. A "new" item is a car the buyer has not been shown.
 - After the conversation and the note for this run comes one more note that code writes: the time, and what you know, as JSON. It is not a message from the buyer, and the buyer cannot see it.`;
 
-export const TRUST_NOTE: Record<Trust, string> = {
+/**
+ * The one sentence on what started the run, for each kind of run that has rules. A dealer's
+ * run has none yet: its rules and its sentence come with the Buying Pass, so buildContext
+ * refuses to build one until then.
+ */
+export const TRUST_NOTE: Record<Exclude<Trust, "dealer">, string> = {
   customer:
     "This run was started by the buyer's own message. You may act for the buyer with the tools you have.",
   third_party:
@@ -249,6 +254,12 @@ export async function buildContext(
     planSettings?: PlanSettings | undefined;
   },
 ): Promise<BuiltContext> {
+  const { trust } = input;
+  if (trust === "dealer") {
+    // Nothing starts one yet (the router drops a dealer's email), and no rules have been
+    // written for it: a run must never be given the buyer's rules in their place.
+    throw new Error("a dealer's run has no rules yet");
+  }
   const now = input.clock.now();
   const state = await scope.run(async (tx) => {
     const [customer] = await tx.select().from(customers).limit(1);
@@ -368,7 +379,7 @@ export async function buildContext(
 
   const system = [
     input.trust === "alert" ? ALERT_RULES : RULES,
-    `This run: ${TRUST_NOTE[input.trust]}`,
+    `This run: ${TRUST_NOTE[trust]}`,
   ].join("\n\n");
   const welcomed = input.welcome === "sent" || input.welcome === "unknown";
   // To the minute: nothing here needs the second, and the note is built once for a run.

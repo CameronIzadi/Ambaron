@@ -40,6 +40,7 @@ const MODEL_EFFORT_PAIRS = [
   ["MODEL_ACT", "MODEL_ACT_EFFORT"],
   ["MODEL_OUTSIDE", "MODEL_OUTSIDE_EFFORT"],
   ["MODEL_ALERTS", "MODEL_ALERTS_EFFORT"],
+  ["MODEL_DEALER", "MODEL_DEALER_EFFORT"],
 ] as const;
 
 /** One time of day, on the buyer's own clock. */
@@ -187,6 +188,14 @@ const Env = z.object({
    */
   MODEL_ALERTS: modelName().default("gpt-6.1-terra"),
   MODEL_ALERTS_EFFORT: z.enum(REASONING_EFFORTS).default("medium"),
+  /**
+   * The model of a run a dealer's email starts (the dealer channel, src/dealers/types.ts): a
+   * dealer's words, and the Buying Pass's work on them. The same model as MODEL_ACT's default,
+   * the stronger one, because it reads someone else's words and a run is not moved to another
+   * model mid-conversation. Nothing starts such a run yet, so it is not used yet.
+   */
+  MODEL_DEALER: modelName().default("gpt-6.2-sol"),
+  MODEL_DEALER_EFFORT: z.enum(REASONING_EFFORTS).default("medium"),
   /**
    * The most tokens one model call may produce. OpenAI counts the model's reasoning tokens
    * against this cap as well as what it writes. A short tool-calling turn writes a few
