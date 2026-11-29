@@ -70,7 +70,9 @@ const FIELD_ARGS = {
     .array(z.enum(["new", "used", "certified"]))
     .max(3)
     .optional()
-    .describe("New, used or certified pre-owned. Null for any."),
+    .describe(
+      'New, used or certified pre-owned. "used" means every car that is not new, certified pre-owned ones included: give "used" alone when the buyer says used, and "certified" alone only when the buyer wants certified pre-owned cars and no others. Null for any.',
+    ),
   body_types: list("Body types, such as SUV, Sedan or Pickup."),
   drivetrains: list("Drivetrains, such as AWD or 4WD."),
   fuel_types: list("Fuel types, such as Hybrid or Electric."),
@@ -607,7 +609,7 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
   const changeSearch: ToolDef<ChangeArgs> = {
     name: "change_search",
     description:
-      "Change one of the buyer's searches. Give its search_id and only the fields that change; the rest stay as they are. Code stores the change as a new search that replaces the old one, checks it with the listings provider and texts the buyer what it now is.",
+      "Change one of the buyer's searches. Give its search_id and only the fields that change; the rest stay as they are. Code stores the change as a new search that replaces the old one, checks it with the listings provider and texts the buyer what it now is, with the newest cars they have not been shown. Cars the buyer was already shown keep their numbers.",
     args: z.strictObject({
       search_id: z.uuid().describe("The search to change, from buyer_searches."),
       postal_code: z

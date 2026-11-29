@@ -43,7 +43,7 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "bedf0408fb00ae5032ab05def09afbfce2fb1efa1787500d06e242903e738351",
+      "925c31ced9761967f108a8c753472060e6b1efcef4b2f7ca7a56a750a418567f",
     );
   });
 });
