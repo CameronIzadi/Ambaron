@@ -7,10 +7,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { ModelRequest } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
 import {
+  holdsAddress,
   holdToStoredAddresses,
   LINK_REMOVED,
   linksRemovedNote,
   storedPageAddresses,
+  wordHoldsAddress,
 } from "../src/agent/reply-addresses.js";
 import { FIRST_TEXT_ADDRESS_ERROR } from "../src/agent/tools.js";
 import { readsAsWebAddress } from "../src/alerts/wording.js";
@@ -114,6 +116,77 @@ describe("holding a reply to the stored addresses", () => {
     });
   });
 
+  it("reads what the alerts' reader does not: the two forms the review found", () => {
+    // The alerts replace a message that reads as an address whole, and are left as they are.
+    expect(readsAsWebAddress("192.0.2.1/car")).toBe(false);
+    expect(readsAsWebAddress("example\u200b.com")).toBe(false);
+    expect(holdsAddress("Go to 192.0.2.1/car")).toBe(true);
+    expect(holdsAddress("Go to example\u200b.com")).toBe(true);
+    expect(holdsAddress("Hello. Tell me the car you want.")).toBe(false);
+    expect(holdsAddress("")).toBe(false);
+  });
+
+  it("takes out an IPv4 address with a path, a port, a query, a fragment or nothing after it", () => {
+    for (const word of [
+      "192.0.2.1/car",
+      "192.0.2.1:8080",
+      "192.0.2.1:8080/car?id=1",
+      "198.51.100.7?x=1",
+      "203.0.113.9#top",
+      "192.0.2.1",
+      "1.2.3.4",
+      // Written with the fullwidth digits and full stops NFKC reads as plain ones.
+      "\uff11\uff19\uff12\uff0e\uff10\uff0e\uff12\uff0e\uff11/car",
+      "192\u30020\u30022\u30021/car",
+      // Behind punctuation that is not in the fixed sets, a link finder still sees it.
+      "see:192.0.2.1/car",
+      "*192.0.2.1/car*",
+    ]) {
+      expect(wordHoldsAddress(word), word).toBe(true);
+      expect(hold(`Go to ${word} today`), word).toEqual({
+        text: `Go to ${LINK_REMOVED} today`,
+        removed: 1,
+      });
+    }
+    expect(hold("(192.0.2.1/car).")).toEqual({ text: `(${LINK_REMOVED}).`, removed: 1 });
+    // The readers' boundaries: digits that are not four groups, or are glued to a letter or to
+    // a fifth group, are not an address.
+    for (const text of [
+      "v1.2.3.4",
+      "1.2.3",
+      "1.2.3.4.5",
+      "1234.5.6.7",
+      "2.5L at 10.30",
+      "x1.2.3.4",
+    ]) {
+      expect(hold(text), text).toEqual({ text, removed: 0 });
+    }
+  });
+
+  it("takes out an address with an invisible character inside it", () => {
+    for (const word of [
+      "example\u200b.com",
+      "example.\u200bcom",
+      "evil\u00ad.example",
+      "kbb\u2060.com",
+      "kbb\ufeff.com",
+      "kbb\ufe0f.com",
+      "w\u200bww.evil.example",
+      "https\u200b://evil.example",
+      "192.0.2\u200b.1/car",
+      // A stored address with an invisible character put into it is not the stored address.
+      STORED.replace("example-dealer", "example\u200b-dealer"),
+      `${STORED}\u200b`,
+      `\u200b${STORED}`,
+    ]) {
+      expect(wordHoldsAddress(word), JSON.stringify(word)).toBe(true);
+      expect(hold(`Look: ${word} now`), JSON.stringify(word)).toEqual({
+        text: `Look: ${LINK_REMOVED} now`,
+        removed: 1,
+      });
+    }
+  });
+
   it("keeps one plain email address and takes out anything looser that holds an @", () => {
     for (const text of [
       "Your email is pat.lee+cars@example.com.",
@@ -193,20 +266,26 @@ describe("holding a reply to the stored addresses", () => {
   });
 
   it("writes a marker that does not read as a web address, with any edge punctuation", () => {
-    expect(readsAsWebAddress(LINK_REMOVED)).toBe(false);
+    expect(holdsAddress(LINK_REMOVED)).toBe(false);
     for (const mark of "([<\"'\u201c\u2018.,;:!?)]>\u201d\u2019") {
-      expect(readsAsWebAddress(`${mark}${LINK_REMOVED}${mark}${mark}`), mark).toBe(false);
+      expect(holdsAddress(`${mark}${LINK_REMOVED}${mark}${mark}`), mark).toBe(false);
     }
   });
 
   it("holds generated replies: only addresses change, and what is left holds no other address", () => {
-    let seed = 7;
+    // xorshift32 on 32-bit integers, choosing from the upper bits: a generator in floating
+    // point lost the low bits it chose by and made nothing but plain words.
+    let state = 0x9e3779b9;
     const next = (n: number) => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
-      return seed % n;
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return Math.floor(((state >>> 0) / 0x1_0000_0000) * n);
     };
+    const pick = <T>(pool: readonly T[]): T => pool[next(pool.length)] as T;
     const plain = ["Hello", "the", "CR-V", "e.g.", "2.5L", "$25,000", "ok", "U.S.", "it's", ""];
-    const allowed = [STORED, OTHER_STORED, "pat@example.com"];
+    const stores = [STORED, OTHER_STORED];
+    const emails = ["pat@example.com", "pat.lee+cars@mail.example.co.uk"];
     const foreign = [
       "https://evil.example",
       "www.evil.example",
@@ -215,19 +294,44 @@ describe("holding a reply to the stored addresses", () => {
       "pat@example.com/x",
       "evil\uff0eexample",
       "://",
+      "192.0.2.1/car",
+      "10.0.0.1:8080/x",
+      "1.2.3.4",
+      "198.51.100.7?x=1",
+      "example\u200b.com",
+      "evil\u00ad.example",
+      STORED.replace("example-dealer", "example\u200b-dealer"),
     ];
-    const lead = ["", "(", '"', "[", "\u201c"];
-    const trail = ["", ".", ",", ").", "!", "?", '"', "\u2019"];
+    const lead = ["(", '"', "[", "\u201c", "<"];
+    const trail = [".", ",", ").", "!", "?", '"', "\u2019", ";"];
+    const edged = (core: string) =>
+      `${next(2) ? pick(lead) : ""}${core}${next(2) ? pick(trail) : ""}`;
     const spaces = [" ", "  ", "\n", "\n\n", "\t", "\u00a0", "\u3000", "\r\n"];
+    type Kind = "plain" | "allowed" | "allowed edged" | "email" | "foreign";
+    const kinds: readonly Kind[] = ["plain", "allowed", "allowed edged", "email", "foreign"];
+    const made: Record<Kind, number> = {
+      plain: 0,
+      allowed: 0,
+      "allowed edged": 0,
+      email: 0,
+      foreign: 0,
+    };
     for (let round = 0; round < 400; round += 1) {
-      const words: { word: string; kind: "plain" | "allowed" | "foreign" }[] = [];
+      const words: { word: string; kind: Kind }[] = [];
       for (let i = 0, count = 1 + next(12); i < count; i += 1) {
-        const kind = (["plain", "plain", "allowed", "foreign"] as const)[next(4)] ?? "plain";
-        const pool = kind === "plain" ? plain : kind === "allowed" ? allowed : foreign;
-        const core = pool[next(pool.length)] ?? "";
-        const edged =
-          kind === "plain" ? core : `${lead[next(lead.length)]}${core}${trail[next(trail.length)]}`;
-        words.push({ word: edged, kind });
+        const kind = pick(kinds);
+        made[kind] += 1;
+        const word =
+          kind === "plain"
+            ? pick(plain)
+            : kind === "allowed"
+              ? pick(stores)
+              : kind === "allowed edged"
+                ? `${pick(lead)}${pick(stores)}${pick(trail)}`
+                : kind === "email"
+                  ? edged(pick(emails))
+                  : edged(pick(foreign));
+        words.push({ word, kind });
       }
       const gaps = words.map(() => spaces[next(spaces.length)] ?? " ");
       const text = words.map((w, i) => `${w.word}${i < words.length - 1 ? gaps[i] : ""}`).join("");
@@ -236,7 +340,7 @@ describe("holding a reply to the stored addresses", () => {
         .map((w, i) => {
           const out =
             w.kind === "foreign"
-              ? w.word.replace(/^([(["\u201c]*)(.*?)([.,)!?"\u2019]*)$/su, `$1${LINK_REMOVED}$3`)
+              ? w.word.replace(/^([(["\u201c<]*)(.*?)([.,)!?"\u2019;]*)$/su, `$1${LINK_REMOVED}$3`)
               : w.word;
           return `${out}${i < words.length - 1 ? gaps[i] : ""}`;
         })
@@ -245,8 +349,14 @@ describe("holding a reply to the stored addresses", () => {
       expect(held.removed).toBe(words.filter((w) => w.kind === "foreign").length);
       // Holding again changes nothing: no address is left that the rule takes out.
       expect(hold(held.text)).toEqual({ text: held.text, removed: 0 });
-      // What still reads as an address is only what was allowed.
-      expect(readsAsWebAddress(held.text)).toBe(words.some((w) => w.kind === "allowed"));
+      // What still reads as an address is only what was allowed: a stored address or an email.
+      expect(holdsAddress(held.text)).toBe(
+        words.some((w) => w.kind !== "plain" && w.kind !== "foreign"),
+      );
+    }
+    // Every kind of word was made many times, so this test cannot pass while testing nothing.
+    for (const kind of kinds) {
+      expect(made[kind], kind).toBeGreaterThan(300);
     }
   });
 
@@ -437,6 +547,36 @@ describe("a reply through the real path", () => {
     const sent = `Here: ${STORED} and ${LINK_REMOVED}.`;
     expect(h.messaging.bodies(phone).at(-1)).toBe(sent);
     expect((await storedOut(scope)).at(-1)).toBe(sent);
+  });
+
+  it("takes out an IPv4 address and an address with an invisible character, in a thread and as its first text", async () => {
+    const hidden = STORED.replace("example-dealer", "example\u200b-dealer");
+    const said = `Try 192.0.2.1/car, example\u200b.com or ${hidden}.`;
+    const held = `Try ${LINK_REMOVED}, ${LINK_REMOVED} or ${LINK_REMOVED}.`;
+    const h = harness(database, {
+      script: byBuyerText({ hi: replyWith("Hello."), "where is it": replyWith(said, false) }),
+    });
+    const { phone, scope } = await buyerWithCars(h, [STORED]);
+    await h.text(phone, "where is it");
+    expect(h.messaging.bodies(phone)).toEqual(["Hello.", held]);
+    expect(await storedOut(scope)).toEqual(["Hello.", held]);
+    expect(toolOutputs(h.model.requests.at(-1) as ModelRequest).at(-1)).toEqual({
+      ok: true,
+      status: "sent",
+      links_removed: 3,
+      note: linksRemovedNote(3, true),
+    });
+
+    // As the first text of a thread, neither form goes out with its address: before the fix
+    // both passed the first-text check unchanged.
+    const first = harness(database, {
+      script: byBuyerText({ hi: replyWith("Hi, I am at 192.0.2.1/car and example\u200b.com") }),
+    });
+    const fresh = newPhone();
+    await first.text(fresh, "hi");
+    expect(first.messaging.bodies(fresh)).toEqual([
+      `Hi, I am at ${LINK_REMOVED} and ${LINK_REMOVED}`,
+    ]);
   });
 
   it("lets a first text go once its only addresses were taken out, and refuses one that keeps a stored address", async () => {

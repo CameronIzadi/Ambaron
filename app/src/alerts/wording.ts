@@ -24,8 +24,9 @@ export const ALERT_MESSAGE_MAX = 320;
 export const NOTHING_REASON_MAX = 200;
 
 // Control and invisible characters, line breaks among them, become plain spaces. Braces and
-// angle brackets go too: they are what secret placeholders and markup are made of.
-const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+// angle brackets go too: they are what secret placeholders and markup are made of. Shared with
+// the reply's reader (src/agent/reply-addresses.ts), which reads a word with them taken out.
+export const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 const MARKUP = /[{}<>]/g;
 // Any number at all (a digit in any script, a fraction, a numeral letter), and any currency sign.
 const FIGURE = /[\p{N}\p{Sc}]/u;
@@ -91,7 +92,7 @@ export const AMOUNT_WORDS: ReadonlySet<string> = new Set([
 export const LONGEST_WORD = 30;
 
 /** Text as compatibility forms and other full stops would make it read. */
-function asRead(text: string): string {
+export function asRead(text: string): string {
   return text.normalize("NFKC").replace(OTHER_STOPS, ".");
 }
 

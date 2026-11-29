@@ -5,7 +5,7 @@
 // ones and takes out the rest, so the model's say-so never decides which links go out.
 
 import { and, eq, gt, isNotNull } from "drizzle-orm";
-import { readsAsWebAddress } from "../alerts/wording.js";
+import { asRead, readsAsWebAddress, UNSEEN } from "../alerts/wording.js";
 import type { Tx } from "../db/client.js";
 import { listings } from "../db/schema.js";
 
@@ -42,6 +42,51 @@ const TRAILING: ReadonlySet<string> = new Set([
 // as an address.
 const EMAIL =
   /^[A-Za-z0-9._+-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.){1,10}[A-Za-z]{2,63}$/;
+
+// An IPv4 literal: four groups of one to three digits, not inside a longer run of digits and
+// dots nor glued to a letter before it, with anything after it (a port, a path, a query, or
+// nothing at all). A phone's link finder takes "192.0.2.1/car" for a link, and the alerts'
+// reader, which looks for a dotted name with letters, does not. A bare dotted quad counts
+// too: a phone may link it, and a version number written as four groups is the cost.
+const IPV4 = /(?<![\p{L}\p{N}_.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)/u;
+
+// What separates two words: whitespace, captured so it can be put back as it was, but not the
+// zero-width no-break space U+FEFF. JavaScript counts it as whitespace, while a URL parser
+// drops it, so "kbb\ufeff.com" is one word here and reads as kbb.com.
+const BETWEEN_WORDS = /([^\S\ufeff]+)/u;
+
+/**
+ * The word as a link finder or a URL parser may read it: invisible and default-ignorable
+ * characters taken out (a URL parser drops them, so "example\u200b.com" is example.com), then
+ * compatibility forms and the other full stops read as plain ones, then taken out again in
+ * case the forms brought one in.
+ */
+function bare(word: string): string {
+  return asRead(word.replace(UNSEEN, "")).replace(UNSEEN, "");
+}
+
+/**
+ * Whether one word of a reply reads as a web address: as `readsAsWebAddress` reads the word as
+ * written, or the word with its invisible characters taken out, or when it holds an IPv4
+ * literal. Broader than the alerts' reader on purpose: an alert's message that reads as an
+ * address is replaced whole, while a reply keeps every word but this one.
+ */
+export function wordHoldsAddress(word: string): boolean {
+  if (readsAsWebAddress(word)) {
+    return true;
+  }
+  const read = bare(word);
+  return readsAsWebAddress(read) || IPV4.test(read);
+}
+
+/**
+ * Whether a text holds anything a reply's reader takes for a web address, word by word. The
+ * reply tool asks it before it reads the stored addresses and of the held reply before the
+ * first text of a thread. Exported for any other path that sends a model's words to the buyer.
+ */
+export function holdsAddress(text: string): boolean {
+  return text.split(BETWEEN_WORDS).some((word) => word !== "" && wordHoldsAddress(word));
+}
 
 /** A word with its longest runs of edge punctuation apart from the rest. */
 interface Edges {
@@ -110,10 +155,12 @@ export interface HeldReply {
  * The reply with every word that reads as a web address, other than a stored address or one
  * plain email address, replaced by LINK_REMOVED, its edge punctuation kept. The text is split
  * at whitespace and the whitespace kept, so nothing but such a word changes, byte for byte.
- * A word is read as `readsAsWebAddress` reads a whole text (compatibility forms and the other
- * full stops as plain ones, a scheme, "www." or a dotted name), so ordinary words with a dot
- * in them, such as "Node.js" or two sentences with no space after the full stop, are taken
- * out too: that is the price of one reader. A word that holds a stored address and anything
+ * A word is read by `wordHoldsAddress` (what `readsAsWebAddress` reads, with and without
+ * invisible characters, and an IPv4 literal), so ordinary words with a dot in them, such as
+ * "Node.js" or two sentences with no space after the full stop, and a version written as four
+ * groups of digits, are taken out too: that is the price of a strict reader. The comparison
+ * with a stored address is made on the word as written, so a stored address with an invisible
+ * character put into it is not the stored address. A word that holds a stored address and anything
  * else glued to it (more path, a query, another address) is not the stored address, and is
  * taken out whole: nothing is salvaged from it. The text never becomes empty, because a
  * word taken out leaves the marker.
@@ -122,8 +169,8 @@ export function holdToStoredAddresses(text: string, stored: ReadonlySet<string>)
   const lengths = [...new Set([...stored].map((address) => address.length))];
   let removed = 0;
   // With the separator captured, the even places are words and the odd ones whitespace.
-  const pieces = text.split(/(\s+)/u).map((piece, at) => {
-    if (at % 2 === 1 || piece === "" || !readsAsWebAddress(piece)) {
+  const pieces = text.split(BETWEEN_WORDS).map((piece, at) => {
+    if (at % 2 === 1 || piece === "" || !wordHoldsAddress(piece)) {
       return piece;
     }
     const edges = edgesOf(piece);

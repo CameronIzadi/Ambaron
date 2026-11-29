@@ -4,7 +4,6 @@ import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { MessagePayload, PaymentPayload } from "../actions/payloads.js";
 import { alertTools } from "../alerts/tools.js";
 import type { AlertFacts } from "../alerts/types.js";
-import { readsAsWebAddress } from "../alerts/wording.js";
 import type { ApprovalSummary, Approvals } from "../approvals/service.js";
 import type { PlanSettings } from "../billing/entitlements.js";
 import { billingTools } from "../billing/tools.js";
@@ -42,7 +41,12 @@ import {
   type PaymentDecision,
   payeeKey,
 } from "./policy.js";
-import { holdToStoredAddresses, linksRemovedNote, storedPageAddresses } from "./reply-addresses.js";
+import {
+  holdsAddress,
+  holdToStoredAddresses,
+  linksRemovedNote,
+  storedPageAddresses,
+} from "./reply-addresses.js";
 
 /** What a tool gets. Note what is missing: no tool can name a customer. The scope is fixed by code. */
 export interface ToolContext {
@@ -758,12 +762,12 @@ const replyToCustomer = tool({
     // costs no query.
     let text = args.text;
     let removed = 0;
-    if (readsAsWebAddress(args.text)) {
+    if (holdsAddress(args.text)) {
       const held = await ctx.scope.run(async (tx) => {
         const stored = await storedPageAddresses(tx, ctx.scope.customerId, ctx.clock.now());
         const reply = holdToStoredAddresses(args.text, stored);
         const refused =
-          readsAsWebAddress(reply.text) && !(await threadHasOurText(tx, ctx.conversationId));
+          holdsAddress(reply.text) && !(await threadHasOurText(tx, ctx.conversationId));
         return { ...reply, refused };
       });
       if (held.refused) {
