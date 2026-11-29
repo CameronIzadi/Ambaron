@@ -159,6 +159,40 @@ describe("a message that is refused", () => {
     );
   });
 
+  it("refuses a signed Subject absorbed into MessageId, whose string to sign is the same bytes", async () => {
+    const signed = signSnsMessage(notification({ Subject: "My subject" }));
+    const { Subject: _absorbed, ...rest } = signed;
+    // "MessageId\n<id>\nSubject\nMy subject\n" reads the same whether Subject is a field or a
+    // tail of MessageId's value.
+    const absorbed = { ...rest, MessageId: `${signed.MessageId}\nSubject\nMy subject` };
+    expect(await refusedFor(absorbed)).toBe("a field the signature covers is not in its form");
+  });
+
+  it("refuses each covered field out of its form: a line break, a long or non-ASCII subject, a topic that is no ARN", async () => {
+    const outOfForm: Record<string, string>[] = [
+      { MessageId: "not-a-uuid" },
+      { Subject: `two${String.fromCharCode(10)}lines` },
+      { Subject: "s".repeat(100) },
+      { Subject: ` leading space` },
+      { Subject: `caf${String.fromCharCode(0xe9)}` },
+      { TopicArn: "arn:aws:sqs:us-east-1:000000000000:ambaron-stand-in" },
+      { Timestamp: `${NOW.toISOString()}${String.fromCharCode(10)}` },
+    ];
+    for (const over of outOfForm) {
+      expect(await refusedFor(signSnsMessage(notification(over))), JSON.stringify(over)).toMatch(
+        /not in its form|not ours/,
+      );
+    }
+    // A subject of 99 printable characters is in its form.
+    expect(
+      (
+        await verifier(certFetch().fetch).check(
+          bytes(signSnsMessage(notification({ Subject: "s".repeat(99) }))),
+        )
+      ).ok,
+    ).toBe(true);
+  });
+
   it("refuses a message signed by a key that is not the certificate's", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const signed = signSnsMessage(notification(), {
@@ -186,7 +220,7 @@ describe("a message that is refused", () => {
       "the message's time is too far from now",
     );
     expect(await refusedFor(signSnsMessage(notification({ Timestamp: "yesterday" })))).toBe(
-      "the message's time is too far from now",
+      "a field the signature covers is not in its form",
     );
     const retried = new Date(NOW.getTime() - 60 * 60_000).toISOString();
     expect(

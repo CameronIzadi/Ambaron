@@ -107,6 +107,23 @@ const SIGNED_FIELDS: Readonly<Record<SnsType, readonly string[]>> = {
 };
 
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * The form of each covered field but Message, which may hold anything. MessageId is a UUID, as
+ * SNS gives one; the TopicArn an SNS topic's ARN; the Timestamp an ISO time in UTC; the Subject
+ * held to SNS's Publish reference ("must be ASCII text that begins with a letter, number, or
+ * punctuation mark; must not include line breaks or control characters; and must be less than
+ * 100 characters long"); a SubscribeURL and a Token visible ASCII with no space.
+ */
+const FIELD_FORMS: Readonly<Record<string, RegExp>> = {
+  MessageId: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+  TopicArn: /^arn:aws:sns:[a-z]{2}(?:-[a-z]+)+-[1-9]:[0-9]{12}:[A-Za-z0-9_-]{1,256}$/,
+  Timestamp: /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$/,
+  Type: /^(Notification|SubscriptionConfirmation|UnsubscribeConfirmation)$/,
+  Subject: /^[!-~][ -~]{0,98}$/,
+  SubscribeURL: /^[!-~]{1,2048}$/,
+  Token: /^[!-~]{1,2048}$/,
+};
 const ISO_TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -181,6 +198,15 @@ export class SnsVerifier {
         return refuse("a field the signature covers is missing or not text");
       }
       values.set(name, value);
+    }
+    // Each field but Message in its own form before the string to sign is built. A line break
+    // in one would let a field and the next field's name be read as one value with the same
+    // bytes: a signed Subject absorbed into MessageId, say.
+    for (const [name, value] of values) {
+      const form = FIELD_FORMS[name];
+      if (form && !form.test(value)) {
+        return refuse("a field the signature covers is not in its form");
+      }
     }
     const version = parsed.SignatureVersion;
     const signature = parsed.Signature;
