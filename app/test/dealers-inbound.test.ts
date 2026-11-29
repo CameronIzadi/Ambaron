@@ -10,10 +10,13 @@ import {
   DEALER_NO_SENDER,
   DEALER_TOO_LONG_SUBJECT,
   DEALER_TOO_LONG_TEXT,
+  DEALER_UNREADABLE_TEXT,
 } from "../src/dealers/clean-mail.js";
 import { FakeDealerEmail, STAND_IN_SES } from "../src/dealers/fake.js";
+import { HTML_TO_TEXT_MAX, MAIL_AT_ONCE } from "../src/dealers/mime.js";
 import type { RawMailStore } from "../src/dealers/ses.js";
 import {
+  NO_THREAD_DROPPED,
   readSesNotice,
   type SesInboundOptions,
   VIRUS_DROPPED,
@@ -48,6 +51,8 @@ function options(store: RawMailStore, over: Partial<SesInboundOptions> = {}): Se
     eventsTopic: STAND_IN_SES.topicArn,
     store,
     source: "ses",
+    // Every address at our domain is taken to be a thread's here, unless a test says otherwise.
+    threads: async (addresses) => new Set(addresses),
     ...over,
   };
 }
@@ -325,5 +330,136 @@ describe("a bounce or a complaint about one of our sends", () => {
         )
       ).kind,
     ).toBe("ignored");
+  });
+});
+
+describe("reading a mail with a bound on what is held", () => {
+  it("reads nothing from the store for a mail for none of our threads, and only our threads' copies", async () => {
+    const fake = new FakeDealerEmail();
+    const store = counted(fake);
+    const second = "q-zyxwvutsrqpnmkjh@deals.example.org";
+    const { body } = fake.receive(rawMail({ text: "hi" }), [OURS, second]);
+    const none = await readSesNotice(
+      options(store, { threads: async () => new Set() }),
+      STAND_IN_SES.topicArn,
+      messageOf(body),
+    );
+    expect(none).toEqual({ kind: "dropped", reason: NO_THREAD_DROPPED });
+    expect(store.reads).toEqual([]);
+    const one = await readSesNotice(
+      options(store, { threads: async () => new Set([second]) }),
+      STAND_IN_SES.topicArn,
+      messageOf(body),
+    );
+    expect(one.kind === "mail" && one.events.map((event) => event.to)).toEqual([second]);
+  });
+
+  it("fetches and parses at most MAIL_AT_ONCE mails at a time, the rest waiting their turn", async () => {
+    const fake = new FakeDealerEmail();
+    let inFlight = 0;
+    let most = 0;
+    const slow: RawMailStore = {
+      get: async (key) => {
+        inFlight += 1;
+        most = Math.max(most, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        const raw = await fake.store.get(key);
+        inFlight -= 1;
+        return raw;
+      },
+    };
+    const bodies = Array.from({ length: 6 }, (_, at) =>
+      messageOf(fake.receive(rawMail({ text: `mail ${at}` }), [OURS]).body),
+    );
+    const notices = await Promise.all(
+      bodies.map((message) => readSesNotice(options(slow), STAND_IN_SES.topicArn, message)),
+    );
+    expect(notices.map((notice) => notice.kind)).toEqual(Array(6).fill("mail"));
+    expect(most).toBe(MAIL_AT_ONCE);
+  });
+
+  it("lists each attachment at the place fetching it finds it, though the reader kept none of its bytes", async () => {
+    const fake = new FakeDealerEmail();
+    const parts = [someBytes(30_000, 1), someBytes(12_000, 2), someBytes(5_000, 3)];
+    const { body } = fake.receive(
+      rawMail({
+        text: "Three attached.",
+        attachments: parts.map((bytes, at) => ({
+          name: `part-${at}.bin`,
+          contentType: "application/octet-stream",
+          bytes,
+          inline: at === 1,
+        })),
+      }),
+      [OURS],
+    );
+    const event = onlyEvent(
+      await readSesNotice(options(fake.store), STAND_IN_SES.topicArn, messageOf(body)),
+    );
+    expect(event.attachments.map((attachment) => attachment.bytes)).toEqual([
+      30_000, 12_000, 5_000,
+    ]);
+    for (const [at, listed] of event.attachments.entries()) {
+      const fetched = await fake.fetchAttachment(listed.ref);
+      expect(
+        Buffer.from(fetched.bytes).equals(Buffer.from(parts[at] as Uint8Array)),
+        listed.ref,
+      ).toBe(true);
+    }
+  });
+});
+
+describe("a mail whose only words are HTML", () => {
+  it("is stored with the HTML's words when the HTML part sits beside an attachment", async () => {
+    const event = onlyEvent(
+      (
+        await deliver(
+          rawMail({
+            html: "<p>Out the door: <b>$27,412</b></p>",
+            attachments: [
+              { name: "quote.pdf", contentType: "application/pdf", bytes: someBytes(100) },
+            ],
+          }),
+        )
+      ).notice,
+    );
+    expect(event.text).toContain("Out the door: $27,412");
+    expect(event.text).not.toMatch(/<[a-z/]/i);
+  });
+
+  it("is stored with the whole-body marker, never blank, when its HTML is over the limit", async () => {
+    const huge = `<p>${"x ".repeat(HTML_TO_TEXT_MAX / 2 + 10)}</p>`;
+    for (const raw of [
+      rawMail({ html: huge }),
+      rawMail({
+        html: huge,
+        attachments: [{ name: "a.pdf", contentType: "application/pdf", bytes: someBytes(10) }],
+      }),
+    ]) {
+      expect(onlyEvent((await deliver(raw)).notice).text).toBe(DEALER_UNREADABLE_TEXT);
+    }
+  });
+});
+
+describe("caps counted in one unit", () => {
+  it("keeps a file name of astral characters to 200 UTF-16 units, so the mail still passes the event's schema", async () => {
+    // 150 characters outside the Basic Multilingual Plane: 150 code points, 300 code units.
+    const astral = String.fromCodePoint(0x1f697).repeat(150);
+    const name = cleanFileName(`${astral}.pdf`);
+    expect(name.length).toBeLessThanOrEqual(200);
+    expect(name.length % 2).toBe(0);
+    const event = onlyEvent(
+      (
+        await deliver(
+          rawMail({
+            text: "attached",
+            attachments: [
+              { name: `${astral}.pdf`, contentType: "application/pdf", bytes: someBytes(10) },
+            ],
+          }),
+        )
+      ).notice,
+    );
+    expect(event.attachments[0]?.name.length).toBeLessThanOrEqual(200);
   });
 });

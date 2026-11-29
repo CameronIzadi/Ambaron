@@ -26,8 +26,9 @@
  */
 
 import { AwsV4Signer } from "aws4fetch";
-import { type ParsedMail, simpleParser } from "mailparser";
+import type { ParsedMail } from "mailparser";
 import { DefiniteFailure } from "../channels/types.js";
+import { parseRawMessage, withMailSlot } from "./mime.js";
 import {
   ATTACHMENT_MAX_BYTES,
   type DealerEmailAdapter,
@@ -345,20 +346,6 @@ export function attachmentRef(sesId: string, position: number): string {
   return `ses:${sesId}:${position}`;
 }
 
-/** Parses a raw message the same way wherever it is read, so an attachment's place never moves. */
-export async function parseRawMessage(bytes: Uint8Array): Promise<ParsedMail> {
-  return simpleParser(Buffer.from(bytes), {
-    // The HTML is never kept, so its images are not inlined into it, and nothing is hashed.
-    keepCidLinks: true,
-    skipTextToHtml: true,
-    skipTextLinks: true,
-    checksumAlgo: false,
-    // An HTML part this long is not turned into text: the text it makes would be replaced by the
-    // marker for too long anyway.
-    maxHtmlLengthToParse: 2 * 1024 * 1024,
-  });
-}
-
 /** fetchAttachment's work, for any store: SES's S3 or the stand-in's memory. */
 export async function attachmentFrom(
   store: RawMailStore,
@@ -372,13 +359,15 @@ export async function attachmentFrom(
     });
   }
   const [, sesId, position] = match as unknown as [string, string, string];
-  const raw = await store.get(sesId);
-  let parsed: ParsedMail;
-  try {
-    parsed = await parseRawMessage(raw);
-  } catch {
-    throw new DealerEmailError("the stored message could not be read", { status: 422 });
-  }
+  // Fetched and parsed in one of the few slots there are, so memory has a bound.
+  const parsed: ParsedMail = await withMailSlot(async () => {
+    const raw = await store.get(sesId);
+    try {
+      return await parseRawMessage(raw);
+    } catch {
+      throw new DealerEmailError("the stored message could not be read", { status: 422 });
+    }
+  });
   const attachment = parsed.attachments[Number(position) - 1];
   if (!attachment) {
     throw new DealerEmailError("the stored message has no attachment by that reference", {

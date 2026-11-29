@@ -265,6 +265,25 @@ export class Router {
   }
 
   /**
+   * Which of these addresses are a thread's, open or closed, compared lower-cased and whole. The
+   * dealer channel's reader asks this before it fetches a mail, so mail for no thread of ours is
+   * never read (src/dealers/ses-inbound.ts). It names no buyer.
+   */
+  async threadAddresses(addresses: readonly string[]): Promise<ReadonlySet<string>> {
+    const compared = [...new Set(addresses.map(comparedAddress))].slice(0, 50);
+    if (compared.length === 0) {
+      return new Set();
+    }
+    const rows = await systemRun(this.deps.db, (tx) =>
+      tx
+        .select({ address: dealerThreads.ourAddress })
+        .from(dealerThreads)
+        .where(inArray(dealerThreads.ourAddress, compared)),
+    );
+    return new Set(rows.map((row) => row.address));
+  }
+
+  /**
    * The buyer whose thread, open or closed, has this address, found from the address alone,
    * compared lower-cased and whole (docs/dealers.md). Nothing else in an email names a buyer.
    */

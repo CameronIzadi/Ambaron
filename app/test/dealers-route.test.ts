@@ -16,6 +16,7 @@ import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import { FakeDealerEmail, STAND_IN_SES, signSnsMessage } from "../src/dealers/fake.js";
 import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing.js";
 import { SesDealerEmail } from "../src/dealers/ses.js";
+import { NO_THREAD_DROPPED } from "../src/dealers/ses-inbound.js";
 import { openThread } from "../src/dealers/threads.js";
 import { Vault } from "../src/secrets/vault.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
@@ -205,20 +206,20 @@ describe("mail to one of our thread addresses", () => {
 });
 
 describe("mail that leaves nothing", () => {
-  it("to an address that is no thread's stores no event, no email and no run, with one fixed line", async () => {
+  it("to an address that is no thread's is not read from the store, and stores no event, no email and no run, with one fixed line", async () => {
     const { h, fake } = channel();
     await buyer(h);
     const before = await counts(h);
     const info = vi.spyOn(console, "info");
+    const reads = vi.spyOn(fake.store, "get");
     const { body } = fake.receive(rawMail({ text: "hello" }), [`q-nobodyhere23456@${DOMAIN}`], {
       at: h.clock.now(),
     });
     expect((await post(h, body)).status).toBe(200);
+    expect(reads).not.toHaveBeenCalled();
     expect(await counts(h)).toEqual(before);
     const lines = info.mock.calls.map((call) => String(call[0]));
-    expect(lines).toContain(
-      "router: a dealer email to an address that is no thread's was not kept",
-    );
+    expect(lines).toContain(`dealer-email: dropped: ${NO_THREAD_DROPPED}`);
     expect(lines.join("\n")).not.toContain("nobodyhere");
   });
 

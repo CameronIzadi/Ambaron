@@ -19,7 +19,6 @@
  * here; the router removes card numbers and our own links before anything is stored.
  */
 
-import type { ParsedMail } from "mailparser";
 import { DEALER_ATTACHMENTS_MAX, DealerMessage, type DealerVerdicts } from "../events/types.js";
 import {
   cleanContentType,
@@ -27,8 +26,10 @@ import {
   cleanMailText,
   cleanSender,
   cleanSubject,
+  DEALER_UNREADABLE_TEXT,
 } from "./clean-mail.js";
-import { attachmentRef, parseRawMessage, type RawMailStore, RECEIVED_ID } from "./ses.js";
+import { htmlAsText, type MailSummary, summarizeRawMessage, withMailSlot } from "./mime.js";
+import { attachmentRef, type RawMailStore, RECEIVED_ID } from "./ses.js";
 import { isMessageId } from "./types.js";
 
 /** SES's id for a send, as SendEmail returned it. */
@@ -74,7 +75,16 @@ export interface SesInboundOptions {
   store: RawMailStore;
   /** The event's source: "ses", or the stand-in's name. */
   source: string;
+  /**
+   * Which of these addresses are a thread's, open or closed, asked before anything is fetched
+   * from the store: mail for no thread of ours is dropped unread. The router decides again,
+   * from the stored threads, when each event arrives (src/events/router.ts).
+   */
+  threads: (addresses: readonly string[]) => Promise<ReadonlySet<string>>;
 }
+
+/** The fixed line logged for a mail for none of our threads. It names no address. */
+export const NO_THREAD_DROPPED = "a mail for no thread of ours was dropped unread";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -112,17 +122,36 @@ function ourRecipients(recipients: unknown, domain: string): string[] {
   return [...ours].slice(0, RECIPIENTS_MAX);
 }
 
+/**
+ * A mail's words: the plain text, or the library's text made from the HTML, never HTML itself.
+ * When the library made no text from an HTML part (one inside multipart/mixed with no plain
+ * part, say), the HTML is converted by the library's own bounded step; when that fails or goes
+ * over its limits, the words are the whole-body marker, so a mail is never stored blank for
+ * want of reading its HTML.
+ */
+async function wordsOf(parsed: MailSummary): Promise<string | undefined> {
+  if (parsed.text !== undefined && parsed.text.trim() !== "") {
+    return parsed.text;
+  }
+  if (parsed.html === undefined || parsed.html.trim() === "") {
+    return parsed.text;
+  }
+  if (parsed.htmlUnreadable) {
+    return DEALER_UNREADABLE_TEXT;
+  }
+  const converted = await htmlAsText(parsed.html);
+  return converted === undefined || converted.trim() === "" ? DEALER_UNREADABLE_TEXT : converted;
+}
+
 /** The threading ids of a parsed mail, each kept only when it is a Message-ID in our form. */
 function threadingOf(
-  parsed: ParsedMail,
+  parsed: MailSummary,
 ): Pick<DealerMessage, "messageId" | "inReplyTo" | "references"> {
   const one = (value: unknown) =>
     typeof value === "string" && value.length <= 500 && isMessageId(value.trim())
       ? value.trim()
       : undefined;
-  const listed = (Array.isArray(parsed.references) ? parsed.references : [parsed.references])
-    .map(one)
-    .filter((id): id is string => id !== undefined);
+  const listed = parsed.references.map(one).filter((id): id is string => id !== undefined);
   const messageId = one(parsed.messageId);
   const inReplyTo = one(parsed.inReplyTo);
   return {
@@ -207,9 +236,15 @@ async function readReceipt(
     // Nothing of it is read or stored. The line names no address.
     return { kind: "dropped", reason: VIRUS_DROPPED };
   }
-  const recipients = ourRecipients(receipt.recipients, options.domain);
-  if (recipients.length === 0) {
+  const atOurDomain = ourRecipients(receipt.recipients, options.domain);
+  if (atOurDomain.length === 0) {
     return { kind: "dropped", reason: "a mail with no recipient at our domain was not kept" };
+  }
+  // Before anything is fetched: mail for none of our threads is never read or parsed.
+  const threads = await options.threads(atOurDomain);
+  const recipients = atOurDomain.filter((address) => threads.has(address));
+  if (recipients.length === 0) {
+    return { kind: "dropped", reason: NO_THREAD_DROPPED };
   }
   const verdicts: DealerVerdicts = {
     spam: verdictOf(receipt.spamVerdict),
@@ -218,20 +253,24 @@ async function readReceipt(
     dkim: verdictOf(receipt.dkimVerdict),
     dmarc: verdictOf(receipt.dmarcVerdict),
   };
-  // Throws when the store cannot give it: the route answers with an error and SNS tries again.
-  const raw = await options.store.get(sesId);
-  let parsed: ParsedMail;
-  try {
-    parsed = await parseRawMessage(raw);
-  } catch {
+  // In one of the few slots there are, so memory has a bound. A store that cannot give the mail
+  // throws: the route answers with an error and SNS tries again.
+  const parsed = await withMailSlot(async () => {
+    const raw = await options.store.get(sesId);
+    try {
+      return await summarizeRawMessage(raw);
+    } catch {
+      return undefined;
+    }
+  });
+  if (!parsed) {
     return { kind: "unreadable", reason: "the stored mail could not be parsed" };
   }
-  // The plain text, or the library's text made from the HTML when there is none. Never HTML.
-  const text = cleanMailText(parsed.text);
+  const text = cleanMailText(await wordsOf(parsed));
   const subject = cleanSubject(parsed.subject);
-  const from = cleanSender(parsed.from?.value[0]?.address);
+  const from = cleanSender(parsed.fromAddress);
   // Inline pictures of a signature are attachments like any other: nothing here decides what
-  // matters. Each is named by SES's id and its place, and none is read.
+  // matters. Each is named by SES's id and its place, and none was kept.
   const attachments = parsed.attachments.slice(0, DEALER_ATTACHMENTS_MAX).map((part, at) => ({
     ref: attachmentRef(sesId, at + 1),
     name: cleanFileName(part.filename),

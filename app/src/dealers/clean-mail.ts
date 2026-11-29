@@ -16,6 +16,12 @@ export const DEALER_TOO_LONG_SUBJECT = "[a subject too long to be kept]";
 export const DEALER_SUBJECT_MAX = 200;
 /** What stands in for a sender whose address could not be read. */
 export const DEALER_NO_SENDER = "[no sender address]";
+/**
+ * What stands in for an email's words when its only words were HTML that could not be turned
+ * into text within the limits (too long, nested too deep, or broken). The HTML is not kept.
+ */
+export const DEALER_UNREADABLE_TEXT =
+  "[an email whose words could not be read here. They were not kept]";
 
 const NUL = String.fromCharCode(0);
 /** A class range of char codes, written from numbers so that this file stays plain ASCII. */
@@ -69,10 +75,23 @@ export function cleanFileName(name: string | undefined): string {
     .split(/[\\/]/)
     .at(-1)
     ?.trim();
-  return Array.from(base ?? "")
-    .slice(0, 200)
-    .join("")
-    .trim();
+  return cutWhole(base ?? "", FILE_NAME_MAX).trim();
+}
+
+/** The longest file name kept, in UTF-16 code units: the unit the event's schema counts in. */
+export const FILE_NAME_MAX = 200;
+
+/**
+ * The first `max` UTF-16 code units of a text, one fewer when the cut would split a surrogate
+ * pair. Every cap here counts code units, as zod's checks of the event do, so a value that
+ * passes a cap here passes the schema, whatever characters it holds.
+ */
+function cutWhole(text: string, max: number): string {
+  if (text.length <= max) {
+    return text;
+  }
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
 }
 
 /** A media type as a provider gives it, lower case, or the generic one when it is not in form. */

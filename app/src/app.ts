@@ -203,10 +203,17 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           }),
         }
       : (fakes as Adapters));
+  // Which addresses are our threads', asked by the dealer channel's reader before it fetches a
+  // mail. The router is built further down; the lookup is only called when a delivery comes in.
+  let router: Router | undefined;
+  const threadsOf = (addresses: readonly string[]): Promise<ReadonlySet<string>> =>
+    router ? router.threadAddresses(addresses) : Promise.resolve(new Set());
   // Amazon SES, when DEALER_EMAIL is ses. loadConfig has let it through only with every SES
   // setting and the domain.
   const ses =
-    !overrides.adapters && config.DEALER_EMAIL === "ses" ? sesFrom(config, overrides) : undefined;
+    !overrides.adapters && config.DEALER_EMAIL === "ses"
+      ? sesFrom(config, overrides, threadsOf)
+      : undefined;
   const dealerAdapter = ses?.adapter ?? fakeDealerEmail;
   const adapters: Adapters = dealerAdapter ? { ...texting, dealerEmail: dealerAdapter } : texting;
   // How the dealer channel's webhook checks and reads a delivery: SNS's check through the network
@@ -230,6 +237,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
             eventsTopic: STAND_IN_SES.topicArn,
             store: fakeDealerEmail.store,
             source: fakeDealerEmail.name,
+            threads: threadsOf,
           },
         }
       : undefined;
@@ -383,8 +391,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     ...(overrides.nothingSaidLine === false ? { nothingSaidLine: false } : {}),
   });
 
-  // The router is built after the queue, and housekeeping needs the router, hence the late binding.
-  let router: Router | undefined;
+  // The router is built after the queue, and housekeeping needs the router, hence the late binding
+  // (`router` is declared above, with the dealer channel's lookup of thread addresses).
   const ingest = (event: InboundEvent) => {
     if (!router) {
       throw new Error("the router is not built yet");
@@ -558,6 +566,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
 function sesFrom(
   config: Config,
   overrides: Overrides,
+  threads: (addresses: readonly string[]) => Promise<ReadonlySet<string>>,
 ): {
   adapter: SesDealerEmail;
   inbound: { verifier: SnsVerifier; inbound: SesInboundOptions };
@@ -601,6 +610,7 @@ function sesFrom(
         eventsTopic,
         store: new S3MailStore(options),
         source: "ses",
+        threads,
       },
     },
   };
