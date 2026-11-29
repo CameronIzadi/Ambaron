@@ -27,12 +27,13 @@ import {
   refreshListings,
   storeListings,
 } from "../listings/store.js";
-import type { CleanListing, ListingQuery } from "../listings/types.js";
+import type { CleanListing } from "../listings/types.js";
 import { SIMILAR_MIN } from "../listings/wording.js";
 import { mustWait, timerSettingsFrom } from "../timers/settings.js";
 import { unaskedTextsToday } from "../timers/unasked.js";
 import { fieldsOf, queryOf, type SearchFields, type SearchRow } from "./fields.js";
 import { nextCheckAt } from "./schedule.js";
+import { groupOf, statsQuery } from "./similar.js";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
@@ -268,58 +269,6 @@ function storedFigure(row: Pick<ListingRow, "similarCount" | "similarMedian">) {
   return row.similarCount === null
     ? undefined
     : { count: row.similarCount, median: row.similarMedian };
-}
-
-/** The inventory classes a car is compared within (docs/listings.md, rule 7). */
-function classOf(inventoryType: string | null): ListingQuery["inventory"] {
-  const kind = inventoryType?.toLowerCase();
-  if (kind === "new") {
-    return ["new"];
-  }
-  if (kind === "used" || kind === "certified") {
-    return ["used", "certified"];
-  }
-  return [];
-}
-
-/** The group a car is compared within: its make, model, year and inventory class. */
-function groupOf(car: Pick<CleanListing, "make" | "model" | "year" | "inventoryType">): string {
-  return JSON.stringify([
-    car.make.toLowerCase(),
-    car.model.toLowerCase(),
-    car.year,
-    classOf(car.inventoryType),
-  ]);
-}
-
-/** The statistics query for one group: similar cars inside the search's radius, nothing else. */
-function statsQuery(
-  car: Pick<CleanListing, "make" | "model" | "year" | "inventoryType">,
-  fields: SearchFields,
-): ListingQuery {
-  return {
-    makes: [car.make],
-    models: [car.model],
-    trims: [],
-    years: [car.year],
-    inventory: classOf(car.inventoryType),
-    bodyTypes: [],
-    drivetrains: [],
-    fuelTypes: [],
-    transmissions: [],
-    priceMax: null,
-    milesMax: null,
-    colors: [],
-    excludeColors: [],
-    features: [],
-    excludePreviousUse: [],
-    postalCode: fields.postalCode,
-    radiusMiles: fields.radiusMiles,
-    listedAfter: null,
-    vins: [],
-    sort: "newest",
-    limit: 1,
-  };
 }
 
 /** How far a car's price is under (negative) or over the median of similar cars, or 0 with no figure. */
