@@ -1324,10 +1324,14 @@ describe("the dealer channel's settings for Amazon SES", () => {
         new SettingsError("DEALER_EMAIL_DOMAIN must not be ambaron.com or a name under it"),
       );
     }
-    // A name that only ends in the same letters is not under it.
-    expect(
-      loadConfig(env({ ...withSes, DEALER_EMAIL_DOMAIN: "notambaron.com" })).DEALER_EMAIL_DOMAIN,
-    ).toBe("notambaron.com");
+    // A name that only ends in the same letters is not under it, and Ambaron's own domain,
+    // ambaron.ai (Cameron's decision of 2026-11-29), passes with its dealer subdomain.
+    for (const domain of ["notambaron.com", "ambaron.ai", "deals.ambaron.ai", "ambaron.com.ai"]) {
+      expect(
+        loadConfig(env({ ...withSes, DEALER_EMAIL_DOMAIN: domain })).DEALER_EMAIL_DOMAIN,
+        domain,
+      ).toBe(domain);
+    }
   });
 
   it("refuses a domain, a display name or an SES value that is not in its shape, by name only", () => {
