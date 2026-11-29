@@ -64,3 +64,8 @@ export function countingCounties(zip: string): readonly ZipCounty[] | undefined 
 export function floridaZipCount(): number {
   return table().size;
 }
+
+/** Every ZIP code the table holds, sorted. */
+export function floridaZipCodes(): readonly string[] {
+  return [...table().keys()];
+}
