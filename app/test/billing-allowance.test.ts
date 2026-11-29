@@ -43,7 +43,13 @@ import {
   replyOnce,
   toolOutputs,
 } from "./helpers.js";
-import { carsOf, checkFor, fakeListings, runningSearch } from "./search-helpers.js";
+import {
+  carsOf,
+  checkFor,
+  fakeListings,
+  PAST_OVERLAP_MINUTES,
+  runningSearch,
+} from "./search-helpers.js";
 
 /** Whether a request is an alert run's: it is offered the alert tools. */
 const isAlertRun = (request: ModelRequest) =>
@@ -247,9 +253,9 @@ describe("the allowance, its grace and past it", () => {
       const sent = h.messaging.bodies(phone).length;
       expect(h.messaging.bodies(phone).at(-1)).toBe(withLink(h, PAST_GRACE_FREE));
 
-      // The stand-in lists its made-up cars when it is made; two hours on, none is new to a
-      // search made now, so the car added next is the one the check finds.
-      h.clock.advanceMinutes(120);
+      // The stand-in lists its made-up cars when it is made; an hour past the check's overlap,
+      // none is new to a search made now, so the car added next is the one the check finds.
+      h.clock.advanceMinutes(PAST_OVERLAP_MINUTES);
       const searchId = await runningSearch(h, scope);
       const car = fakeListings(h).add({ make: "Honda", model: "CR-V" });
       h.clock.advanceMinutes(1);

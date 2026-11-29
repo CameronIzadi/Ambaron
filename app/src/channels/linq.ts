@@ -1,12 +1,24 @@
 /**
  * Linq's Partner API v3 for texting (iMessage, RCS and SMS), called over plain HTTPS.
  *
- * RUN AGAINST THE LIVE API ONCE, IN PART (2026-11-15), on a free Linq "Shared Line": two
+ * RUN AGAINST THE LIVE API TWICE, IN PART.
+ *
+ * On 2026-11-15, before the fork, on a free Linq "Shared Line": two
  * texts from one phone came in through the relay of Linq's command-line tool (`linq
  * webhooks listen --forward-to`), were verified and stored, and one reply was sent and
  * arrived on the phone. That relay signs each event itself with a secret for the session,
  * so a delivery signed by Linq's own servers has not been checked. Not run: a production
  * webhook subscription, message.failed, a refused send, and a retry by Linq.
+ *
+ * On 2026-11-28, by this code, on one machine with a local PGlite database: one text from a
+ * real phone came in through the relay of Linq's command-line tool, version 2.7.0 (`linq
+ * webhooks listen --forward-to`). That relay signs with the Standard Webhooks headers and a
+ * secret for its session; the delivery was verified and read in the 2026-02-03 layout. The
+ * text carried a live sign-up code, which the router claimed, and the stored text holds the
+ * marker in the code's place. Code's fixed welcome was then sent through POST /v3/chats and
+ * Linq accepted it. Still not run by this code: a text as ordered parts, a picture by
+ * address, the contact card's share, message.failed, a refused send, and a delivery signed by
+ * Linq's own servers.
  *
  * NEVER RUN, written from the documentation alone: a picture by address.
  *

@@ -53,6 +53,7 @@ import {
   checkFor,
   fakeListings,
   greetedBuyer,
+  PAST_OVERLAP_MINUTES,
   runningSearch,
   searchScript,
   setPlan,
@@ -128,9 +129,9 @@ async function setup(options: { settings?: Record<string, string> } = {}): Promi
       isAlertRun(request) ? answer.now(request, toolOutputs(request)) : talk(request, turn),
   });
   const buyer = await greetedBuyer(h);
-  // The stand-in lists its own made-up cars at the moment it is made. Two hours on, none of
-  // them is new to a search made now, so each test adds the cars it means.
-  h.clock.advanceMinutes(120);
+  // The stand-in lists its own made-up cars at the moment it is made. An hour past the check's
+  // overlap, none of them is new to a search made now, so each test adds the cars it means.
+  h.clock.advanceMinutes(PAST_OVERLAP_MINUTES);
   return { h, ...buyer, answer };
 }
 

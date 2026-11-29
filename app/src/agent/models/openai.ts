@@ -26,7 +26,17 @@ const KNOWN_STATUSES = ["completed", "failed", "in_progress", "cancelled", "queu
 /**
  * OpenAI's Responses API, called over plain HTTPS.
  *
- * Run against the live API twice.
+ * Run against the live API on three days.
+ *
+ * On 2026-11-28, through this code on one machine: `gpt-6.1-terra` at efforts `low` and
+ * `medium` and `gpt-6.2-sol` at `medium`, most of the calls through `npm run eval` (476, 48,
+ * 48, 22, 8 and 11 calls in six runs), eight in a live conversation and one alert run. The
+ * declaration of optional arguments described below met the live API: the models sent null
+ * for every optional argument. So did the layout of a request since 2026-11-16: about 10,000
+ * of the 12,000 to 16,000 input tokens of a buyer's run were read from the prompt cache. No
+ * answer asked for a tool that acts, so no step moved to `MODEL_ACT`. Once, `gpt-6.2-sol`
+ * answered in plain text with the reply tool's arguments as JSON and stray words after them,
+ * which is why the runner has `readsAsStrayCall` (src/agent/runner.ts).
  *
  * On 2026-11-15, before optional arguments were declared as they are now: 238 calls
  * through `npm run eval` on another branch, which sends 27 made-up conversations through the runner with stand-in
@@ -44,7 +54,7 @@ const KNOWN_STATUSES = ["completed", "failed", "in_progress", "cancelled", "queu
  * one allowed to be null) follows OpenAI's function-calling guide as read on 2026-11-15.
  * The project lead reports one conversation on the live API with it, later that day: the
  * model sent null for the three optional ids of `find_open_times`, and a haircut was
- * booked. Nothing wider than that one conversation has been run with it.
+ * booked. Nothing wider than that one conversation was run with it before 2026-11-28.
  *
  * On 2026-11-14, as the file stood at commit b76da22: five calls,
  * `gpt-6.1-terra` at effort `low` and `gpt-6.1-sol` at effort `medium`, each with
@@ -55,7 +65,10 @@ const KNOWN_STATUSES = ["completed", "failed", "in_progress", "cancelled", "queu
  * output back was accepted, and Sol then answered with a message whose only part was an
  * empty `output_text`, which is read as no text and no tool calls.
  *
- * NOT run against the live API on either day: a cut-off response (`incomplete`), a failed status, a
+ * NOT run against the live API on 2026-11-28: a response cut off by `MODEL_MAX_OUTPUT_TOKENS`
+ * (`incomplete`), and any error answer from the API.
+ *
+ * NOT run against the live API on 2026-11-14 or 2026-11-15: a cut-off response (`incomplete`), a failed status, a
  * timeout, the checks added after that commit (only a `completed` response is acted on;
  * transport and parser errors get fixed wording; the whole response is refused when a
  * function call is not finished, has a name or id that is not shaped like one, repeats
@@ -64,7 +77,7 @@ const KNOWN_STATUSES = ["completed", "failed", "in_progress", "cancelled", "queu
  * with a type, or when a token count is not a whole number from 0 to 1,000,000,000), the
  * app's own server, and any other effort. Items of other types are not checked.
  *
- * THE LAYOUT OF A REQUEST SINCE 2026-11-16 HAS NEVER MET THE LIVE API. `instructions` now
+ * THE LAYOUT OF A REQUEST SINCE 2026-11-16 MET THE LIVE API ON 2026-11-28 (above). `instructions` now
  * holds only the rules, the same for every customer. The time and what is known about the buyer
  * go as one input message of role `developer`, a plain string, placed after the
  * conversation and before the run's own tool calls. The counts of cached and
@@ -74,10 +87,12 @@ const KNOWN_STATUSES = ["completed", "failed", "in_progress", "cancelled", "queu
  * default for these models, one breakpoint is placed at the end of the latest user
  * message or tool result, and a developer message later in the input is not one. No
  * `prompt_cache_key` and no other caching parameter is sent, on purpose: a key for each
- * customer would stop customers sharing the cached tools and rules. Not known until a
- * real run: whether the API accepts a developer message in that place, whether the model
+ * customer would stop customers sharing the cached tools and rules. Before 2026-11-28 it was
+ * not known whether the API accepts a developer message in that place, whether the model
  * reads it as intended, and how much of a run's first request is in fact read from the
- * cache.
+ * cache. The runs of that day answered the first and the last (about 10,000 of 12,000 to
+ * 16,000 input tokens of a buyer's run from the cache). The second, whether the model reads
+ * the note as intended, is not settled here.
  *
  * The effort and output cap parameters (`reasoning.effort`, `max_output_tokens`) and the
  * `incomplete` status follow OpenAI's reference as read on 2026-11-14.

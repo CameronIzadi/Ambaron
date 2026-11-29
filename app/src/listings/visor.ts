@@ -8,12 +8,24 @@
 // the cost in the `X-Usage-Class` and `X-Usage-Cost-Micros` headers (docs/listings.md, "What
 // the probe showed").
 //
-// THE ADAPTER IN src/listings/visor.ts HAS NOT BEEN RUN. Nothing in this file has sent a
-// request to Visor. Not known until it is: whether every list this file sends comma-separated
-// is taken that way (the documentation says so for `year` and `vin`), what `meta.warnings`
-// holds, what an error's body names when a parameter is refused, whether a recheck by VIN
-// with no postal code still gives a distance, and what a car that has sold looks like in a
-// recheck. Keep this notice true until someone has run it.
+// RUN AGAINST THE LIVE SERVICE BY THIS FILE ON 28 NOVEMBER 2026, IN PART, on one machine with
+// a local PGlite database. `search` sent listing searches with makes, models, a list of
+// years, `inventory_type` (used alone, and used with certified), `max_price`, `postal_code`
+// with a `radius` of 50, 75 and 150 miles, `sort=-listed_at`, `limit` and the `fields`
+// projection. The first answer matched 346 cars and 20 were stored. Four scheduled checks
+// (src/searches/check.ts) each made two listing searches: the newest cars, with the search's
+// filters, `listed_after`, `sort=-listed_at`, `limit=50` and `fields`; and the recheck by
+// VIN, with `vin`, `sort`, `limit` and `fields` and no other filter. The cost of each came
+// from its headers: usage class `listing_search`, 2,000 micros, 11 calls in all.
+// `priceStats` ran 3 times: usage class `facet_counts`, 3,000 micros each, and each answer
+// held a median and a count (62, 33 and 26 similar cars).
+//
+// NOT RUN against Visor by this file: a later page (`offset`); any error answer (429, 503,
+// 400), so what an error's body names when a parameter is refused; `meta.warnings`; and a
+// recheck that came back with a car no longer for sale, so what a car that has sold looks
+// like there. Not shown either: whether each list sent comma-separated was read as a list of
+// alternatives (the documentation says so for `year` and `vin`), and whether a recheck by
+// VIN with no postal code still gives a distance. Keep this notice true as more is run.
 
 import {
   type ListingProvider,
@@ -108,8 +120,8 @@ const CLASS_HEADER = /^[a-z0-9_]{1,40}$/;
 
 /**
  * Visor, behind the listings seam. One request a call, 10 seconds, no retry: a 429 or a 503
- * is an error the caller may try again at the next check. Never run against Visor: see the
- * top of this file.
+ * is an error the caller may try again at the next check. No error answer has come from
+ * Visor yet: see the top of this file.
  */
 export class VisorListings implements ListingProvider {
   readonly name = "visor";
