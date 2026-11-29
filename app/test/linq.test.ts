@@ -19,7 +19,14 @@ import { DefiniteFailure, type OutboundPart } from "../src/channels/types.js";
 import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
-import { actions, customerIdentities, events, messages, searches } from "../src/db/schema.js";
+import {
+  actions,
+  customerIdentities,
+  events,
+  listings,
+  messages,
+  searches,
+} from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
 import { Vault } from "../src/secrets/vault.js";
 import { freshDatabase, newPhone, replyOnce, startedBy, toolOutputs } from "./helpers.js";
@@ -2013,5 +2020,66 @@ describe("a search's first cards whose photos Linq refuses", () => {
     expect(readBack?.error).toContain("without its pictures");
     expect(readBack?.error).toContain("(HTTP 400, code 1005)");
     expect(readBack?.error).not.toContain("validation");
+  });
+
+  it("records the text unknown when the words alone get no clear answer, shows no car, and sends nothing again", async () => {
+    const { fn, calls } = fakeFetch((call) => {
+      if (call.json.message.parts.some((part) => part.type === "media")) {
+        return linqError(400, 5007, "The attachment could not be fetched");
+      }
+      if (call.json.message.idempotency_key.endsWith(":without-pictures")) {
+        return new Response(JSON.stringify({ success: false }), { status: 503 });
+      }
+      return acceptedResponse();
+    });
+    const app = linqApp(fn, searchScript({ "find me a cr-v": once("save_search", CRV) }));
+    const first = received(app.clock, { parts: [{ type: "text", value: "hi" }] });
+    await deliver(app, first);
+    const phone = sender(first);
+    const before = calls.length;
+    await deliver(
+      app,
+      received(app.clock, {
+        sender_handle: { handle: phone, is_me: false },
+        parts: [{ type: "text", value: "find me a cr-v" }],
+      }),
+    );
+    await app.ambaron.inlineQueue?.drain();
+
+    const [identity] = await systemRun(app.ambaron.db, (tx) =>
+      tx
+        .select({ customerId: customerIdentities.customerId })
+        .from(customerIdentities)
+        .where(eq(customerIdentities.value, phone)),
+    );
+    const scope = customerScope(app.ambaron.db, identity?.customerId ?? "");
+    const [search] = await scope.run((tx) => tx.select().from(searches));
+    expect(search?.status).toBe("pending");
+    const readBackId = search?.readBackActionId ?? "";
+    const actionOf = async () =>
+      (await scope.run((tx) => tx.select().from(actions).where(eq(actions.id, readBackId))))[0];
+    const readBack = await actionOf();
+    expect(readBack?.status).toBe("unknown");
+    expect(readBack?.error).not.toContain("without its pictures");
+    expect(readBack?.error).not.toContain("could not be fetched");
+    const cars = await scope.run((tx) => tx.select().from(listings));
+    expect(cars.length).toBeGreaterThan(0);
+    expect(cars.every((car) => car.status === "considered")).toBe(true);
+
+    // Nothing that can happen next sends it again, under either key.
+    expect(await app.ambaron.outbox.dispatch(scope, readBackId)).toEqual({ status: "skipped" });
+    app.clock.advanceMinutes(30);
+    await app.ambaron.housekeeping();
+    await app.ambaron.inlineQueue?.drain();
+    const key = readBack?.idempotencyKey ?? "";
+    const forIt = calls.filter((call) =>
+      [key, `${key}:without-pictures`].includes(call.json.message.idempotency_key),
+    );
+    expect(forIt.map((call) => call.json.message.idempotency_key)).toEqual([
+      key,
+      `${key}:without-pictures`,
+    ]);
+    expect(calls.length - before).toBe(2);
+    expect((await actionOf())?.status).toBe("unknown");
   });
 });
