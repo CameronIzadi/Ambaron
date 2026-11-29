@@ -237,6 +237,40 @@ describe("a text that carries cars", () => {
     expect(one && two && three).toBeTruthy();
   });
 
+  it("sends no picture for a stored .webp or .avif photo, and its card says it has none", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const { phone, scope, conversationId, rows } = await buyerWithCars(h, [
+      { photo_urls: realPhotos(6, "crv") },
+      { photo_urls: realPhotos(6, "rav4") },
+      { photo_urls: realPhotos(6, "cx5") },
+    ]);
+    const [one, two, three] = rows;
+    // Rows stored before the desk held photos to the provider's list.
+    await systemRun(h.ambaron.db, async (tx) => {
+      await tx
+        .update(listings)
+        .set({ photoUrl: "https://content.example-cdn.test/1/2/0x0/crv-1.webp" })
+        .where(eq(listings.id, one?.id ?? ""));
+      await tx
+        .update(listings)
+        .set({ photoUrl: "https://content.example-cdn.test/1/2/0x0/cx5-1.AVIF" })
+        .where(eq(listings.id, three?.id ?? ""));
+    });
+    const { result } = await sendCars(h, scope, conversationId, {
+      items: rows.map((row) => ({ listing: row.id })),
+    });
+    expect(result.status).toBe("sent");
+    const parts = h.messaging.partsSent(phone).at(-1) ?? [];
+    expect(parts.map((part) => part.type)).toEqual(["text", "media", "text"]);
+    expect(parts[1]).toEqual({ type: "media", url: two?.photoUrl });
+    const cards = parts.flatMap((part) => (part.type === "text" ? [part.value] : []));
+    // The first car's card stands alone before the second's photo, and says it has none.
+    expect(cards[0]?.split("\n").at(-1)).toBe(NO_PHOTOS_LINE);
+    expect(cards[1]?.split("\n\n")[0]).not.toContain(NO_PHOTOS_LINE);
+    expect(cards[1]?.split("\n\n")[1]?.split("\n").at(-1)).toBe(NO_PHOTOS_LINE);
+    expect(JSON.stringify(parts)).not.toMatch(/webp|avif/i);
+  });
+
   it("writes every figure from the stored row, whatever the text's own words say", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const { phone, scope, conversationId, rows } = await buyerWithCars(h, [{ price: 25250 }]);

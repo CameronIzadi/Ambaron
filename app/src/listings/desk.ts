@@ -4,6 +4,7 @@
 // addresses to rule 5, and caps what the provider may cost in a day (rule 8). Nothing else in
 // the code calls a provider.
 
+import { isSendablePicture } from "../channels/pictures.js";
 import { cleanLabel, cleanRef } from "../core/clean.js";
 import type { Clock } from "../core/clock.js";
 import type { ListingCallKind, ListingCallLedger } from "./calls.js";
@@ -172,8 +173,10 @@ export function countPhotos(photos: readonly unknown[]): number {
 /**
  * The photo that goes out with a car's card, or null (rule 10). Code decides from the
  * listing, never a model: the car must have at least `minForReal` photos (countPhotos), and
- * the photo is the first of its first five whose address passes rule 5 and holds no stock
- * marker.
+ * the photo is the first of its first five whose address passes rule 5, holds no stock
+ * marker, and ends in a type the texting provider lists (isSendablePicture). A dealer's photo
+ * in another type, such as .webp, is passed over: Linq refused a whole text that held one, and
+ * that photo is believed to be the reason (docs/listings.md, rule 10).
  */
 export function choosePhoto(photos: readonly unknown[], minForReal: number): string | null {
   if (countPhotos(photos) < minForReal) {
@@ -181,7 +184,7 @@ export function choosePhoto(photos: readonly unknown[], minForReal: number): str
   }
   for (const raw of photos.slice(0, PHOTOS_READ)) {
     const address = cleanListingAddress(raw);
-    if (address !== null && !isStockPhoto(address)) {
+    if (address !== null && !isStockPhoto(address) && isSendablePicture(address)) {
       return address;
     }
   }

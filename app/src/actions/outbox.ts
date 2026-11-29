@@ -1,5 +1,6 @@
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { allowContactCard, allowMessageToCustomer, type Grant } from "../agent/policy.js";
+import { sendablePhoto } from "../channels/pictures.js";
 import { type Adapters, DefiniteFailure, type OutboundPart } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -862,16 +863,23 @@ export class Outbox {
         throw new DefiniteFailure("a car this text shows is no longer listed");
       }
       const seq = number ?? null;
+      // A row stored before the desk held photos to the types the texting provider lists can
+      // hold one it does not, such as .webp. The card is then written as one with no photo,
+      // so its words and its parts agree.
+      const photo = sendablePhoto(row.photoUrl);
       cards.push({
-        photo: row.photoUrl,
-        text: cardText(row, {
-          now,
-          timezone,
-          withAddress: named.addresses === true,
-          number,
-          // Both figures of the drop are the stored row's, read at this moment.
-          dropFrom: item.drop ? row.shownPrice : undefined,
-        }),
+        photo,
+        text: cardText(
+          { ...row, photoUrl: photo },
+          {
+            now,
+            timezone,
+            withAddress: named.addresses === true,
+            number,
+            // Both figures of the drop are the stored row's, read at this moment.
+            dropFrom: item.drop ? row.shownPrice : undefined,
+          },
+        ),
       });
       shown.push({ id: row.id, price: row.price, seq });
       number = number === undefined ? undefined : number + 1;
