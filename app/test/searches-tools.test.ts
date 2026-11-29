@@ -149,7 +149,18 @@ describe("save_search", () => {
     await says(h, phone, "find me a cr-v");
     const [search] = await searchesOf(h, scope);
     expect(search?.status).toBe("pending");
-    expect(lastOutput(h)).toMatchObject({ ok: false, status, search_status: "pending" });
+    // The search is dead, so the model is given no id and no status for it, and no cars.
+    const answer = lastOutput(h);
+    expect(answer).toMatchObject({ ok: false, status });
+    expect(answer).not.toHaveProperty("search_id");
+    expect(answer).not.toHaveProperty("search_status");
+    expect(answer).not.toHaveProperty("cars_shown");
+    expect(answer.note).toBe(
+      mode === "refuse"
+        ? "The text that reads the search back did not go out, so the search was not saved and is not running. Tell the buyer. When they ask for it again or say to try again, call save_search again."
+        : "The text that reads the search back could not be confirmed, so the search was not saved and is not running. Do not send it again in this run. Tell the buyer. When they ask for it again or say to try again, call save_search again.",
+    );
+    expect(JSON.stringify(answer)).not.toContain(search?.id ?? "no id");
     // None of its cars counts as shown either.
     const cars = await carsOf(h, search?.id ?? "");
     expect(cars.every((car) => car.status === "considered")).toBe(true);
@@ -359,19 +370,40 @@ describe("the plan's limit on searches (rule 11)", () => {
     expect(h.messaging.bodies(plus.phone).at(-1)).toContain("I check twice a day");
   });
 
-  it("does not count a search whose read-back failed", async () => {
-    const h = withSearch();
-    const { phone, scope } = await greetedBuyer(h);
-    h.messaging.mode = "refuse";
-    await says(h, phone, "find me a cr-v");
-    h.messaging.mode = "ok";
-    await says(h, phone, "find me a cr-v");
-    expect(lastOutput(h)).toMatchObject({ ok: true, status: "saved" });
-    expect((await searchesOf(h, scope)).map((row) => row.status).sort()).toEqual([
-      "active",
-      "pending",
-    ]);
-  });
+  it.each([
+    ["failed", "refuse"],
+    ["could not be confirmed", "unknown"],
+  ] as const)(
+    "does not count a search whose read-back %s, and saves the same search again on Free",
+    async (_what, mode) => {
+      const h = withSearch();
+      const { phone, scope } = await greetedBuyer(h);
+      h.messaging.mode = mode;
+      await says(h, phone, "find me a cr-v");
+      const [dead] = await searchesOf(h, scope);
+      h.messaging.mode = "ok";
+      h.clock.advanceMinutes(50);
+      // The same words, in a later event: a new search is stored, the dead one takes no place
+      // on the free plan's one search, and the new one becomes active when its read-back is sent.
+      await says(h, phone, "find me a cr-v");
+      const [plan] = await scope.run((tx) => tx.select({ plan: customers.plan }).from(customers));
+      expect(plan?.plan).toBe("free");
+      expect(lastOutput(h)).toMatchObject({ ok: true, status: "saved" });
+      const all = await searchesOf(h, scope);
+      expect(all).toHaveLength(2);
+      const fresh = all.find((row) => row.id !== dead?.id);
+      expect(all.find((row) => row.id === dead?.id)?.status).toBe("pending");
+      expect(fresh?.status).toBe("active");
+      expect(fresh?.id).not.toBe(dead?.id);
+      const [readBack] = await scope.run((tx) =>
+        tx
+          .select()
+          .from(actions)
+          .where(eq(actions.id, fresh?.readBackActionId ?? "")),
+      );
+      expect(readBack?.status).toBe("sent");
+    },
+  );
 });
 
 describe("who may use the search tools (rule 4)", () => {
@@ -475,21 +507,34 @@ describe("change_search", () => {
     });
   });
 
-  it("leaves the old search running when the change's read-back does not go out", async () => {
-    const h = withSearch({
-      cheaper: onceWith("change_search", () => ({ search_id: SEARCH_ID.value, price_max: 20_000 })),
-    });
-    const { phone, scope } = await greetedBuyer(h);
-    SEARCH_ID.value = await runningSearch(h, scope);
-    h.messaging.mode = "refuse";
-    await says(h, phone, "cheaper");
-    const rows = await searchesOf(h, scope);
-    expect(rows.find((row) => row.id === SEARCH_ID.value)?.status).toBe("active");
-    expect(rows.find((row) => row.id !== SEARCH_ID.value)).toMatchObject({
-      status: "pending",
-      replaces: SEARCH_ID.value,
-    });
-  });
+  it.each(["active", "paused"] as const)(
+    "leaves an %s search as it was when the change's read-back does not go out",
+    async (original) => {
+      const h = withSearch({
+        cheaper: onceWith("change_search", () => ({
+          search_id: SEARCH_ID.value,
+          price_max: 20_000,
+        })),
+      });
+      const { phone, scope } = await greetedBuyer(h);
+      SEARCH_ID.value = await runningSearch(h, scope, { status: original });
+      h.messaging.mode = "refuse";
+      await says(h, phone, "cheaper");
+      const rows = await searchesOf(h, scope);
+      expect(rows.find((row) => row.id === SEARCH_ID.value)?.status).toBe(original);
+      expect(rows.find((row) => row.id !== SEARCH_ID.value)).toMatchObject({
+        status: "pending",
+        replaces: SEARCH_ID.value,
+      });
+      // The words fit a change of a search in any state: the change did not take effect.
+      const answer = lastOutput(h);
+      expect(answer).not.toHaveProperty("search_id");
+      expect(answer).not.toHaveProperty("search_status");
+      expect(answer.note).toBe(
+        "The text that reads the changed search back did not go out, so the change did not take effect: the search is as it was. Tell the buyer. When they ask for the change again or say to try again, call change_search again.",
+      );
+    },
+  );
 });
 
 /** The id the scripts above name, set by each test before the text that uses it. */
@@ -749,6 +794,10 @@ describe("what the model is shown of searches and cars", () => {
     );
     expect(request?.system).toContain("Never make up a price for a car, listed or not");
     expect(request?.system).toContain('Put in "wishes" only what the fields cannot hold');
+    // A search whose read-back did not go out is saved again only by save_search.
+    expect(request?.system).toContain(
+      `- "buyer_searches" in the note holds the buyer's searches. A search whose read-back did not go out was not saved and is not in it. A change whose read-back did not go out did not take effect: the search is there as it was. When the buyer asks again in a later message, or says to try again, call save_search for a search that was not saved and change_search for a change that did not take effect. Nothing else does it, and nothing sends the old text again.`,
+    );
   });
 });
 

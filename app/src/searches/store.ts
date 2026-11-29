@@ -5,9 +5,16 @@
 // searches_read_back_first (drizzle/0002_search_read_back.sql) lets a run make a search active
 // only once that text is recorded as sent.
 
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, or } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { actions, customers, type Plan, type SearchStatus, searches } from "../db/schema.js";
+import {
+  type ActionStatus,
+  actions,
+  customers,
+  type Plan,
+  type SearchStatus,
+  searches,
+} from "../db/schema.js";
 import type { SearchRow } from "./fields.js";
 
 /** The statuses of a search that can still change. */
@@ -40,6 +47,23 @@ export async function buyerSearches(
 }
 
 /**
+ * The statuses of a read-back text that is still on its way, or went out a moment ago (the
+ * step that records it as sent also makes its search active). A pending search whose
+ * read-back is anything else, failed, unknown or missing, is dead: it can never become active
+ * (activateReadBack, the trigger searches_read_back_first). placesTaken and searchesForModel
+ * both put notDead in their query's WHERE, so the plan's limit and what the model is shown are
+ * one rule about which are dead, and searchesForModel's LIMIT counts only searches it shows.
+ */
+const READ_BACK_ON_ITS_WAY: ActionStatus[] = ["approved", "sending", "sent"];
+
+/**
+ * The condition, for a query of searches left-joined to their read-back action, that the search
+ * is not dead: it is not pending, or its read-back is on its way. A missing read-back joins as
+ * null, which the list does not hold, so a pending search without one is dead.
+ */
+const notDead = or(ne(searches.status, "pending"), inArray(actions.status, READ_BACK_ON_ITS_WAY));
+
+/**
  * How many of the buyer's searches take a place under their plan's limit: the active ones,
  * and the pending ones whose read-back is still on its way, which become active when it is
  * sent. A pending search whose read-back failed or could not be confirmed never becomes
@@ -54,14 +78,29 @@ export async function placesTaken(tx: Tx, leavingOut?: string): Promise<number> 
     .where(
       and(
         inArray(searches.status, ["active", "pending"]),
+        notDead,
         leavingOut ? ne(searches.id, leavingOut) : undefined,
       ),
     );
-  return rows.filter(
-    (row) =>
-      row.status === "active" ||
-      (row.readBack !== null && ["approved", "sending", "sent"].includes(row.readBack)),
-  ).length;
+  return rows.length;
+}
+
+/**
+ * The buyer's searches as the model is shown them (buyer_searches in the state note), newest
+ * first: the active and paused ones, and a pending one only while its read-back is on its way.
+ * A dead search is left out. Shown as "pending", the model took one for a search that was
+ * still coming and told the buyer so instead of saving it again (2026-11-29). In the buyer's
+ * scope.
+ */
+export async function searchesForModel(tx: Tx, limit = 20): Promise<SearchRow[]> {
+  const rows = await tx
+    .select({ search: searches })
+    .from(searches)
+    .leftJoin(actions, eq(actions.id, searches.readBackActionId))
+    .where(and(inArray(searches.status, [...LIVE_STATUSES]), notDead))
+    .orderBy(desc(searches.createdAt), desc(searches.id))
+    .limit(limit);
+  return rows.map((row) => row.search);
 }
 
 /**
