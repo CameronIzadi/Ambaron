@@ -257,18 +257,20 @@ export const FLORIDA_FEES_NO_PLATE: Sourced<DollarRange> = {
 };
 
 /**
- * What Florida dealers' own fees typically add: about $1,000 to $1,300. The high end is the
- * median of total dealer fees (the doc fee and every other fee a dealer adds, government charges
- * left out) across 7,702 written quotes at 1,377 Florida dealers, $1,299; the low end is about
- * the 25th percentile, $995, by the research's own count from the lowest 500 dealers of 1,267 on
- * the report's list. It skews toward franchised dealers and buyers who use CarEdge, which is a
+ * What Florida dealers' own fees typically add: about $1,000 to $1,300. The high end is $1,299:
+ * the median, across the 1,267 rated Florida dealers that show a dealer fee on their quotes, of
+ * each dealer's own median total dealer fees (the doc fee and every other fee the dealer adds,
+ * government charges left out). It is a median of dealers, not of quotes: the 7,702 written
+ * quotes at 1,377 graded dealers are the wider sample those 1,267 come from. The low end is about
+ * the 25th percentile of the same dealer-level figures, $995, by the research's own count from
+ * the lowest 500 of the 1,267 on the report's list. It skews toward franchised dealers and buyers who use CarEdge, which is a
  * competitor: it is named here and in the contract, never to a buyer. The figure moves daily, so
  * it is read again at each refresh. The upper quartile could not be worked out.
  */
 export const FLORIDA_TYPICAL_DEALER_FEE: Sourced<DollarRange> = {
   value: { low: 1_000, high: 1_300 },
   source: read(
-    "CarEdge, Florida Dealer Fee Report, caredge.com/reports/states/florida (data updated 2026-11-29): median total dealer fees $1,299 across 7,702 quotes at 1,377 dealers; about $995 at the 25th percentile by the research's count",
+    "CarEdge, Florida Dealer Fee Report, caredge.com/reports/states/florida (data updated 2026-11-29): $1,299, the median across the 1,267 rated dealers that show a fee on their quotes of each dealer's median total dealer fees (from a wider sample of 7,702 quotes at 1,377 graded dealers); about $995 at the 25th percentile of the same dealer-level figures, by the research's count",
   ),
 };
 
@@ -276,7 +278,7 @@ export const FLORIDA_TYPICAL_DEALER_FEE: Sourced<DollarRange> = {
 export const FLORIDA_MEDIAN_DEALER_FEE: Sourced<number> = {
   value: 1_299,
   source: read(
-    "CarEdge, Florida Dealer Fee Report, caredge.com/reports/states/florida (data updated 2026-11-29): median total dealer fees $1,299 across 7,702 quotes at 1,377 dealers",
+    "CarEdge, Florida Dealer Fee Report, caredge.com/reports/states/florida (data updated 2026-11-29): $1,299, the median across the 1,267 rated dealers that show a fee on their quotes of each dealer's median total dealer fees, the doc fee and every other fee the dealer adds, government charges left out (from a wider sample of 7,702 quotes at 1,377 graded dealers)",
   ),
 };
 
