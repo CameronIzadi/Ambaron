@@ -17,7 +17,14 @@ import type { Tx } from "../db/client.js";
 import { lockCustomer, threadHasOurText } from "../db/queries.js";
 import { actions, customers, type SearchStatus, searches } from "../db/schema.js";
 import type { FoundListings } from "../listings/desk.js";
-import { type ListingRow, loadListings, searchListings, storeListings } from "../listings/store.js";
+import {
+  type ListingRow,
+  loadListings,
+  numberStillCarries,
+  searchListings,
+  shownVins,
+  storeListings,
+} from "../listings/store.js";
 import { ListingSearchError } from "../listings/types.js";
 import { SIMILAR_MIN } from "../listings/wording.js";
 import { safeErrorText } from "../secrets/redact.js";
@@ -64,7 +71,9 @@ const FIELD_ARGS = {
     .array(z.enum(["new", "used", "certified"]))
     .max(3)
     .optional()
-    .describe("New, used or certified pre-owned. Null for any."),
+    .describe(
+      'New, used or certified pre-owned. "used" means every car that is not new, certified pre-owned ones included: give "used" alone when the buyer says used, and "certified" alone only when the buyer wants certified pre-owned cars and no others. Null for any.',
+    ),
   body_types: list("Body types, such as SUV, Sedan or Pickup."),
   drivetrains: list("Drivetrains, such as AWD or 4WD."),
   fuel_types: list("Fuel types, such as Hybrid or Electric."),
@@ -231,11 +240,20 @@ async function reportSaved(
   ctx: ToolContext,
   kit: ToolKit,
   action: ActionRow,
-  extra: { cars: ListingRow[]; matchingNow: number | null },
+  extra: {
+    cars: ListingRow[];
+    matchingNow: number | null;
+    carried: number | null;
+    numbersKept: boolean;
+  },
 ): Promise<ToolOutput> {
   const status = await kit.dispatchText(ctx, action);
   const searchId = readBackOf(action);
+  const isChange = readBackPayloadOf(action)?.replaces !== undefined;
   const row = searchId ? await ctx.scope.run((tx) => loadSearch(tx, searchId)) : undefined;
+  // For a change: how many of its first results the buyer had already been shown, which keep
+  // their numbers and were not shown again. Unknown on a second try that found the text.
+  const kept = isChange && extra.carried !== null ? extra.carried : null;
   const facts = {
     search_id: searchId ?? null,
     search_status: row?.status ?? null,
@@ -247,13 +265,26 @@ async function reportSaved(
       model: car.model,
       trim: car.trim,
     })),
+    ...(kept === null ? {} : { already_shown_kept: kept }),
   };
+  if ((status === "sent" || status === "already_sent") && isChange && row?.status === "ended") {
+    // The search this change replaces was ended, or replaced by another change, while its
+    // read-back was with the provider, so the step that recorded it as sent ended this change
+    // too (activateReadBack).
+    return {
+      ok: false,
+      status: "ended",
+      search_id: searchId ?? null,
+      search_status: "ended",
+      note: "Code texted the buyer the changed search, but the search it changes was ended or changed again while the text was going out, so this change did not take effect and is not being watched. Tell the buyer, and check buyer_searches for what is running.",
+    };
+  }
   if (status === "sent" || status === "already_sent") {
     return {
       ok: true,
       status: "saved",
       ...facts,
-      note: "Code has texted the buyer what the search is and the newest cars, with every figure. The search is running. Do not repeat the read-back or the cars, and do not type any figure of those cars.",
+      note: `Code has texted the buyer what the search is and the newest cars, with every figure. The search is running.${kept ? (extra.numbersKept ? " The cars the buyer was already shown keep their numbers and were not shown again." : " The cars the buyer was already shown were not shown again.") : ""} Do not repeat the read-back or the cars, and do not type any figure of those cars.`,
     };
   }
   if (status === "in_progress") {
@@ -268,7 +299,6 @@ async function reportSaved(
   // it can never become active, and the state note leaves it out (searchesForModel). Its id and
   // its status are not given, and no car was shown. Given "pending", a model took it for a
   // search still coming and did not save it again when the buyer asked (2026-11-29).
-  const isChange = readBackPayloadOf(action)?.replaces !== undefined;
   return {
     ...reportText(status, {}),
     ...(extra.matchingNow === null ? {} : { matching_now: extra.matchingNow }),
@@ -329,7 +359,12 @@ async function saveSearch(
   const key = ctx.nextKey(label);
   const earlier = await ctx.scope.run((tx) => ctx.outbox.findByKey(tx, key));
   if (earlier) {
-    return reportSaved(ctx, kit, earlier, { cars: [], matchingNow: null });
+    return reportSaved(ctx, kit, earlier, {
+      cars: [],
+      matchingNow: null,
+      carried: null,
+      numbersKept: false,
+    });
   }
 
   const now = ctx.clock.now();
@@ -349,11 +384,16 @@ async function saveSearch(
   }
 
   const stored = await ctx.scope.run(
-    async (tx): Promise<{ action: ActionRow; cars: ListingRow[] } | { refused: ToolOutput }> => {
+    async (
+      tx,
+    ): Promise<
+      | { action: ActionRow; cars: ListingRow[]; carried: number | null; numbersKept: boolean }
+      | { refused: ToolOutput }
+    > => {
       await lockCustomer(tx, ctx.scope.customerId);
       const again = await ctx.outbox.findByKey(tx, key);
       if (again) {
-        return { action: again, cars: [] as ListingRow[] };
+        return { action: again, cars: [] as ListingRow[], carried: null, numbersKept: false };
       }
       // Asked again under the buyer's lock, where nothing can change between the check and
       // the record.
@@ -380,6 +420,12 @@ async function saveSearch(
         replaces: replaces?.id ?? null,
         createdAt: now,
       });
+      // A change keeps the cars the buyer was already shown: they are not shown again, and
+      // they take their numbers into the new search once its read-back has gone out
+      // (activateReadBack). Three quick changes once sent nine cards with one car four times.
+      const seen = replaces
+        ? await shownVins(tx, replaces.id, now)
+        : new Map<string, Date | null>();
       const cars = await storeListings(
         tx,
         ctx.scope.customerId,
@@ -387,17 +433,33 @@ async function saveSearch(
         found.listings.slice(0, FIRST_RESULTS),
         now,
         "saved",
+        { shownLife: new Set(seen.keys()) },
       );
-      const shown = cars.slice(0, READ_BACK_CARS);
+      const shown = cars.filter((car) => !seen.has(car.vin)).slice(0, READ_BACK_CARS);
+      const carriedCars = cars.filter((car) => seen.has(car.vin));
+      const carried = carriedCars.length;
+      // A carried car keeps its number only while list numbers still carry on (carryShown), so
+      // the read-back says the cars keep their numbers only when one of them does.
+      const numbersKept = carriedCars.some((car) =>
+        numberStillCarries(seen.get(car.vin) ?? null, now),
+      );
       const body = readBackText(fields, {
         checksPerDay: allowed.checkTimes.length,
         cars: shown.length,
         change: replaces !== undefined,
+        carriedOver: carried,
+        numbersKept,
       });
       const { action } = await kit.recordText(ctx, tx, key, body, {
         readBack: { search: searchId, ...(replaces ? { replaces: replaces.id } : {}) },
         ...(shown.length > 0
-          ? { cars: { items: shown.map((car) => ({ listing: car.id })), numbered: true } }
+          ? {
+              cars: {
+                items: shown.map((car) => ({ listing: car.id })),
+                numbered: true,
+                wordsFirst: true,
+              },
+            }
           : {}),
       });
       await tx
@@ -410,13 +472,18 @@ async function saveSearch(
       if (timezone) {
         await tx.update(customers).set({ timezone }).where(eq(customers.id, ctx.scope.customerId));
       }
-      return { action, cars: shown };
+      return { action, cars: shown, carried, numbersKept };
     },
   );
   if ("refused" in stored) {
     return stored.refused;
   }
-  return reportSaved(ctx, kit, stored.action, { cars: stored.cars, matchingNow: found.total });
+  return reportSaved(ctx, kit, stored.action, {
+    cars: stored.cars,
+    matchingNow: found.total,
+    carried: stored.carried,
+    numbersKept: stored.numbersKept,
+  });
 }
 
 /** The given fields laid over a stored search's, with the named ones cleared. */
@@ -529,6 +596,33 @@ async function changeStatus(
 }
 
 /**
+ * Why show_matches may not show a search's cars, or undefined when it may: only a search that
+ * is running or paused. A pending search's read-back is still going out and carries its own
+ * cards, numbered when it is sent, and the change it reads back carries the cars already shown
+ * only in that step: cars shown from it now would be shown twice and share numbers with its
+ * cards. An ended or replaced search is over.
+ */
+function cannotShowFrom(status: SearchStatus): ToolOutput | undefined {
+  if (status === "active" || status === "paused") {
+    return undefined;
+  }
+  if (status === "pending") {
+    return {
+      ok: false,
+      status: "read_back_on_its_way",
+      error:
+        "that search's read-back is still going out, and code shows its first cars with it. Nothing was sent. Do not repeat them.",
+    };
+  }
+  return {
+    ok: false,
+    status: "search_over",
+    error:
+      "that search is over: it was ended, or replaced by a change. Nothing was sent. Use a search_id from buyer_searches.",
+  };
+}
+
+/**
  * The best cars of a search not yet shown: those cheaper than similar cars by the most first,
  * where there is a figure for it, and then the newest.
  */
@@ -576,7 +670,7 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
   const changeSearch: ToolDef<ChangeArgs> = {
     name: "change_search",
     description:
-      "Change one of the buyer's searches. Give its search_id and only the fields that change; the rest stay as they are. Code stores the change as a new search that replaces the old one, checks it with the listings provider and texts the buyer what it now is.",
+      "Change one of the buyer's searches. Give its search_id and only the fields that change; the rest stay as they are. Code stores the change as a new search that replaces the old one, checks it with the listings provider and texts the buyer what it now is, with the newest cars they have not been shown. Cars the buyer was already shown keep their numbers.",
     args: z.strictObject({
       search_id: z.uuid().describe("The search to change, from buyer_searches."),
       postal_code: z
@@ -704,6 +798,10 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
       if (!early.row) {
         return NOT_THE_BUYERS;
       }
+      const notShowable = cannotShowFrom(early.row.status);
+      if (notShowable) {
+        return notShowable;
+      }
       if (early.cars.length === 0) {
         return {
           ok: false,
@@ -715,27 +813,39 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
         return REPLY_FIRST;
       }
       const key = ctx.nextKey("show_matches");
-      const recorded = await ctx.scope.run(async (tx): Promise<ActionRow | undefined> => {
-        await lockCustomer(tx, ctx.scope.customerId);
-        const earlier = await ctx.outbox.findByKey(tx, key);
-        if (earlier) {
-          return earlier;
-        }
-        const cars = await pick(tx);
-        if (cars.length === 0) {
-          return undefined;
-        }
-        const { action } = await kit.recordText(ctx, tx, key, matchesText(cars.length), {
-          cars: {
-            items: cars.map((car) => ({ listing: car.id })),
-            numbered: true,
-            addresses: true,
-          },
-        });
-        return action;
-      });
+      const recorded = await ctx.scope.run(
+        async (tx): Promise<ActionRow | { refused: ToolOutput } | undefined> => {
+          await lockCustomer(tx, ctx.scope.customerId);
+          const earlier = await ctx.outbox.findByKey(tx, key);
+          if (earlier) {
+            return earlier;
+          }
+          // Asked again under the lock: a change's read-back may have gone out, or the search
+          // ended, since the early read.
+          const row = await loadSearch(tx, args.search_id);
+          const refused = row ? cannotShowFrom(row.status) : NOT_THE_BUYERS;
+          if (refused) {
+            return { refused };
+          }
+          const cars = await pick(tx);
+          if (cars.length === 0) {
+            return undefined;
+          }
+          const { action } = await kit.recordText(ctx, tx, key, matchesText(cars.length), {
+            cars: {
+              items: cars.map((car) => ({ listing: car.id })),
+              numbered: true,
+              addresses: true,
+            },
+          });
+          return action;
+        },
+      );
       if (!recorded) {
         return { ok: false, status: "nothing_to_show", note: "Nothing was sent." };
+      }
+      if ("refused" in recorded) {
+        return recorded.refused;
       }
       return reportText(await kit.dispatchText(ctx, recorded), {
         ok: true,

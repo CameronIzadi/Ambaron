@@ -102,6 +102,20 @@ describe("stored cars", () => {
     });
   });
 
+  it("stores the cars a change named as already shown with a shown car's end, and the rest as before", async () => {
+    const { a, searchA } = await twoBuyers();
+    const [seen, unseen] = [clean(), clean()];
+    const rows = await a.run((tx) =>
+      storeListings(tx, a.customerId, searchA, [seen, unseen], NOW, "saved", {
+        shownLife: new Set([seen.vin]),
+      }),
+    );
+    expect(rows.map((row) => [row.vin, row.status, row.expiresAt])).toEqual([
+      [seen.vin, "considered", new Date(NOW.getTime() + SHOWN_LIFE_MS)],
+      [unseen.vin, "considered", new Date(NOW.getTime() + CONSIDERED_LIFE_MS)],
+    ]);
+  });
+
   it("shows a buyer their own cars and nobody else's", async () => {
     const { a, b, searchA } = await twoBuyers();
     const [row] = await a.run((tx) => storeListings(tx, a.customerId, searchA, [clean()], NOW));

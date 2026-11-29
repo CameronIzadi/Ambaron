@@ -129,13 +129,50 @@ function detailSentences(fields: SearchFields): string[] {
   return sentences;
 }
 
+/** The words that say the cars a changed search carried over keep their numbers. */
+const KEEP_NUMBERS = "The cars I already showed you keep their numbers.";
+
 /**
- * The text that reads a search back (docs/searches.md, "The tools"). When cars go with it,
- * their cards come first in the text and these words follow them.
+ * The last line of a read-back, which leads into its cards: how many follow, and whether a
+ * change carried over cars the buyer was already shown, which are not shown again. It says
+ * they keep their numbers only when some of those numbers still carry on (two days from when
+ * the car was shown): past that the carry clears them.
+ */
+function readBackLead(cars: number, carriedOver: number, numbersKept: boolean): string {
+  if (carriedOver > 0) {
+    if (cars === 0) {
+      const seen =
+        "Nothing new to show you right now: the newest matches are cars you have already seen.";
+      return numbersKept ? `${seen} They keep their numbers.` : seen;
+    }
+    const lead =
+      cars === 1
+        ? "Here is the newest match you have not seen yet."
+        : "Here are the newest matches you have not seen yet.";
+    return numbersKept ? `${lead} ${KEEP_NUMBERS}` : lead;
+  }
+  if (cars === 0) {
+    return "Nothing matches right now, so I will keep looking.";
+  }
+  return cars === 1 ? "Here is the newest match." : "Here are the newest matches.";
+}
+
+/**
+ * The text that reads a search back (docs/searches.md, "The tools"). The buyer reads what the
+ * search is before what it found, so these words come first in the text and its cards follow
+ * them (MessagePayload's `wordsFirst`). `numbersKept` says whether any of the cars carried over
+ * still has a number that carries on. `carriedOver` is how many of a changed search's first
+ * results the buyer was already shown under the search it replaces (none for a new search).
  */
 export function readBackText(
   fields: SearchFields,
-  options: { checksPerDay: number; cars: number; change: boolean },
+  options: {
+    checksPerDay: number;
+    cars: number;
+    change: boolean;
+    carriedOver?: number;
+    numbersKept?: boolean;
+  },
 ): string {
   const inventory = fields.inventory.map((kind) => INVENTORY_WORDS[kind] ?? kind);
   const watching = [inventory.length > 0 ? joinOr(inventory) : null, searchName(fields)]
@@ -146,13 +183,10 @@ export function readBackText(
     detailSentences(fields).join(" "),
     `I check ${checksWords(options.checksPerDay)} and text you when something is worth a look.`,
   ];
-  const lead =
-    options.cars > 0
-      ? options.cars === 1
-        ? "That is the newest match."
-        : "Those are the newest matches."
-      : "Nothing matches right now, so I will keep looking.";
-  return [lead, lines.join("\n")].join("\n\n");
+  return [
+    lines.join("\n"),
+    readBackLead(options.cars, options.carriedOver ?? 0, options.numbersKept ?? true),
+  ].join("\n\n");
 }
 
 export function pausedText(fields: SearchFields): string {

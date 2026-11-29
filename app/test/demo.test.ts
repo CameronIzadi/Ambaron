@@ -53,13 +53,16 @@ describe("the demo's journey", () => {
     expect(printed.join("\n")).not.toContain(DEMO_WELCOME);
   });
 
-  it("2: reads the saved search back in fixed words, after its first cards with photos", () => {
+  it("2: reads the saved search back in fixed words, before its first cards with photos", () => {
     const [readBack] = fromAmbaron(part(2));
     expect(fromAmbaron(part(2))).toHaveLength(1);
-    expect(readBack).toMatch(/^(?:\[photo: |1\. )/);
-    expect(readBack).toContain("Watching for: CR-V or RAV4 from Honda or Toyota.");
+    expect(readBack).toMatch(/^Watching for: CR-V or RAV4 from Honda or Toyota\.\n/);
     expect(readBack).toContain("Under $30,000. Within 50 miles of 33101.");
-    expect(readBack).toMatch(/I check once a day and text you when something is worth a look\.$/);
+    expect(readBack).toContain(
+      "I check once a day and text you when something is worth a look.\n\nHere are the newest matches.",
+    );
+    const cards = readBack?.indexOf("Here are the newest matches.") ?? -1;
+    expect(readBack?.slice(cards)).toMatch(/\n(?:\[photo: [^\n]+\]\n)?1\. /);
     expect(readBack).toMatch(/^3\. /m);
     for (const photo of photosIn(readBack ?? "")) {
       expect(photo).toMatch(/^\[photo: https:\/\/photos\.ambaron\.test\/cars\//);

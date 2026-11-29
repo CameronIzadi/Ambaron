@@ -3,16 +3,27 @@
 // buyer's clock from the ZIP code, the three whole-message commands past the allowance, and
 // what the model is shown of searches and cars.
 
+import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { OpenAIModel } from "../src/agent/models/openai.js";
+import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { executeTool, keyMaker, type ToolContext, toolsFor } from "../src/agent/tools.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { actions, customers, events, listings, runs, searches } from "../src/db/schema.js";
+import {
+  actions,
+  customers,
+  events,
+  listings,
+  messages,
+  runs,
+  searches,
+} from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { fieldsOf, NO_POSTAL_CODE, NOTHING_NAMED, type SearchRow } from "../src/searches/fields.js";
 import { FIRST_RESULTS, REPLY_FIRST } from "../src/searches/tools.js";
+import { recentlyShownCars } from "../src/searches/view.js";
 import {
   endedText,
   matchesText,
@@ -116,13 +127,31 @@ describe("save_search", () => {
     );
     expect(text?.status).toBe("sent");
     expect(text?.payload).toMatchObject({ readBack: { search: search?.id } });
+    // The words come first, so the buyer reads what the search is before what it found.
     const sent = h.messaging.bodies(phone).at(-1) ?? "";
-    expect(sent).toMatch(/^1\. \d{4} Honda CR-V/);
+    expect(sent).toMatch(
+      /^Watching for: Honda CR-V\.\nWithin 50 miles of 33101\.\nI check once a day and text you when something is worth a look\.\n\nHere are the newest matches\.\n\n1\. \d{4} Honda CR-V/,
+    );
     expect(sent).toContain("\n\n2. ");
     expect(sent).toContain("\n\n3. ");
-    expect(sent).toContain("Those are the newest matches.");
-    expect(sent).toContain("Watching for: Honda CR-V.\nWithin 50 miles of 33101.\n");
-    expect(sent).toMatch(/I check once a day and text you when something is worth a look\.$/);
+    expect(sent.indexOf("\n\n3. ")).toBeGreaterThan(sent.indexOf("\n\n2. "));
+    // In the parts too: the words, then each car's photo before its words.
+    const parts = h.messaging.partsSent(phone).at(-1) ?? [];
+    expect(parts[0]).toEqual({ type: "text", value: expect.stringMatching(/^Watching for: /) });
+    const firstCard = parts.findIndex(
+      (part) => part.type === "text" && /(^|\n\n)1\. \d{4} Honda CR-V/.test(part.value),
+    );
+    expect(firstCard).toBeGreaterThanOrEqual(0);
+    for (const [at, part] of parts.entries()) {
+      if (part.type === "media") {
+        expect(parts[at + 1]?.type, "a photo is followed by its card").toBe("text");
+      }
+    }
+    // The thread keeps the same order.
+    const stored = await scope.run((tx) =>
+      tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "out")),
+    );
+    expect(stored.map((row) => row.body)).toContain(sent);
     // The first results are kept: three shown with the read-back, the rest considered.
     const cars = await carsOf(h, search?.id ?? "");
     expect(cars.length).toBeGreaterThan(3);
@@ -187,9 +216,10 @@ describe("save_search", () => {
     const parts = h.messaging.partsSent(phone).at(-1) ?? [];
     expect(parts.map((part) => part.type)).toEqual(["text"]);
     const words = parts[0]?.type === "text" ? parts[0].value : "";
-    expect(words).toMatch(/^1\. \d{4} Honda CR-V/);
+    expect(words).toMatch(
+      /^Watching for: Honda CR-V\.\nWithin 50 miles of 33101\.\n[^\n]+\n\nHere are the newest matches\.\n\n1\. \d{4} Honda CR-V/,
+    );
     expect(words).toContain("\n\n3. ");
-    expect(words).toContain("Watching for: Honda CR-V.\nWithin 50 miles of 33101.\n");
     const [search] = await searchesOf(h, scope);
     expect(search?.status).toBe("active");
     const [text] = await scope.run((tx) =>
@@ -323,6 +353,27 @@ describe("save_search", () => {
         expect(properties[field]?.description, `${name} ${field}`).not.toMatch(/\bThe most\b/);
       }
     }
+  });
+
+  it("takes certified pre-owned cars into a search the buyer saved as used, and stores the search as used", async () => {
+    const h = harness(database, {
+      script: searchScript({
+        "a used cr-v": once("save_search", { ...CRV, inventory: ["used"] }),
+      }),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "a used cr-v");
+    const [search] = await searchesOf(h, scope);
+    expect(search).toMatchObject({ status: "active", inventory: ["used"] });
+    expect(fakeListings(h).queries.at(-1)?.query.inventory).toEqual(["used", "certified"]);
+    const cars = await carsOf(h, search?.id ?? "");
+    // The stand-in's two certified CR-Vs are among the newest, so the read-back shows one.
+    expect(cars.filter((car) => car.inventoryType === "certified").length).toBeGreaterThan(0);
+    expect(
+      cars.filter((car) => car.status === "shown" && car.inventoryType === "certified").length,
+    ).toBeGreaterThan(0);
+    expect(cars.some((car) => car.inventoryType === "new")).toBe(false);
+    expect(h.messaging.bodies(phone).at(-1)).toContain("Watching for: used Honda CR-V.");
   });
 
   it("sets the buyer's clock from the ZIP code, and leaves it when the lookup does not know the code", async () => {
@@ -537,6 +588,475 @@ describe("change_search", () => {
   );
 });
 
+describe("a changed search keeps the cars already shown", () => {
+  const DAY_MS = 86_400_000;
+
+  /** The buyer's live search: the one a change replaces next. */
+  const live = async (h: Harness, scope: Parameters<typeof searchesOf>[1]) =>
+    (await searchesOf(h, scope)).filter((row) => row.status === "active").at(-1);
+
+  /** The cars a text names, in its order, from its stored payload. */
+  async function carsOfText(h: Harness, actionId: string | null | undefined) {
+    const [text] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ payload: actions.payload })
+        .from(actions)
+        .where(eq(actions.id, actionId ?? "")),
+    );
+    const named =
+      (text?.payload as { cars?: { items: { listing: string }[] } } | undefined)?.cars?.items ?? [];
+    const rows = await systemRun(h.ambaron.db, (tx) =>
+      named.length === 0
+        ? Promise.resolve([])
+        : tx
+            .select()
+            .from(listings)
+            .where(
+              inArray(
+                listings.id,
+                named.map((item) => item.listing),
+              ),
+            ),
+    );
+    return named.flatMap((item) => rows.filter((row) => row.id === item.listing));
+  }
+
+  function changing(turns: Parameters<typeof searchScript>[0] = {}): Harness {
+    const change = (args: Record<string, unknown>) =>
+      onceWith("change_search", () => ({ search_id: SEARCH_ID.value, ...args }));
+    return withSearch({
+      "any price": change({ price_max: 50_000 }),
+      "civics too": change({ models: ["CR-V", "Civic"] }),
+      wider: change({ radius_miles: 75 }),
+      "wider still": change({ radius_miles: 100 }),
+      "what am i watching": (_request, outputs) => (outputs.length === 0 ? [] : undefined),
+      "tell me about it": onceWith("car_details", () => ({ listing_id: SEARCH_ID.value })),
+      ...turns,
+    });
+  }
+
+  it("shows only cars not shown yet, numbered on from the last, and gives the shown ones their numbers in the new search", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    const before = (await carsOf(h, first?.id ?? "")).filter((car) => car.status === "shown");
+    expect(before.map((car) => car.shownSeq).sort()).toEqual([1, 2, 3]);
+    SEARCH_ID.value = first?.id ?? "";
+    h.clock.advanceMinutes(5);
+    const changedAt = h.clock.now();
+    await says(h, phone, "any price");
+
+    const changed = await live(h, scope);
+    expect(changed).toMatchObject({ replaces: first?.id, priceMax: 50_000 });
+    // The read-back's cards are the next three, none of them a car of 1 to 3.
+    const cards = await carsOfText(h, changed?.readBackActionId);
+    expect(cards).toHaveLength(3);
+    expect(cards.map((car) => car.shownSeq)).toEqual([4, 5, 6]);
+    const seenVins = before.map((car) => car.vin);
+    expect(cards.some((car) => seenVins.includes(car.vin))).toBe(false);
+    const sent = h.messaging.bodies(phone).at(-1) ?? "";
+    expect(sent).toMatch(
+      /^Changed\. Watching for: Honda CR-V\.\nUnder \$50,000\. Within 50 miles of 33101\.\n[^\n]+\n\nHere are the newest matches you have not seen yet\. The cars I already showed you keep their numbers\.\n\n4\. /,
+    );
+    expect(sent).toContain("\n\n6. ");
+    expect(sent).not.toMatch(/^[123]\. /m);
+    // In the new search, cars 1 to 3 are shown as they were: number, time and price.
+    const rows = await carsOf(h, changed?.id ?? "");
+    for (const old of before) {
+      const kept = rows.find((row) => row.vin === old.vin);
+      expect(kept, old.vin).toMatchObject({
+        status: "shown",
+        origin: "saved",
+        shownSeq: old.shownSeq,
+        shownAt: old.shownAt,
+        shownPrice: old.shownPrice,
+      });
+      expect(kept?.id).not.toBe(old.id);
+      expect(kept?.expiresAt.getTime()).toBe(changedAt.getTime() + 45 * DAY_MS);
+    }
+    // A first result never shown keeps a considered car's life.
+    for (const row of rows.filter((car) => car.status === "considered")) {
+      expect(row.expiresAt.getTime()).toBe(changedAt.getTime() + 7 * DAY_MS);
+    }
+    expect(lastOutput(h)).toMatchObject({
+      ok: true,
+      status: "saved",
+      search_id: changed?.id,
+      already_shown_kept: 3,
+      note: expect.stringContaining(
+        "The cars the buyer was already shown keep their numbers and were not shown again.",
+      ),
+    });
+
+    // The model's note names each car once, by its row in the live search.
+    await says(h, phone, "what am i watching");
+    const request = h.model.requests.at(-1);
+    const shown = (request ? whatTheModelKnows(request).cars_shown_recently : []) as {
+      listing_id: string;
+      search_id: string;
+    }[];
+    expect(shown).toHaveLength(6);
+    expect(new Set(shown.map((car) => car.listing_id)).size).toBe(6);
+    expect(shown.every((car) => car.search_id === changed?.id)).toBe(true);
+    // And car_details by that id is the car the buyer knows as number 2.
+    const two = rows.find((row) => row.shownSeq === 2);
+    SEARCH_ID.value = two?.id ?? "";
+    await says(h, phone, "tell me about it");
+    expect(lastOutput(h)).toMatchObject({
+      ok: true,
+      car: { listing_id: two?.id, number_shown_with: 2, search_id: changed?.id },
+    });
+  });
+
+  it("shows no car twice across quick changes, and says so when every match was already shown", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const shownOnce: string[] = [];
+    const noteCards = async () => {
+      const search = await live(h, scope);
+      SEARCH_ID.value = search?.id ?? "";
+      const cards = await carsOfText(h, search?.readBackActionId);
+      shownOnce.push(...cards.map((car) => car.vin));
+      return cards;
+    };
+    await noteCards();
+    const counts: number[] = [];
+    for (const text of ["any price", "civics too", "wider", "wider still"]) {
+      h.clock.advanceMinutes(2);
+      await says(h, phone, text);
+      counts.push((await noteCards()).length);
+    }
+    // CR-Vs 4 to 6, then three Civics, then the last three Civics, then nothing new.
+    expect(counts).toEqual([3, 3, 3, 0]);
+    expect(shownOnce).toHaveLength(12);
+    expect(new Set(shownOnce).size).toBe(12);
+    const last = h.messaging.bodies(phone).at(-1) ?? "";
+    expect(last).toMatch(
+      /\n\nNothing new to show you right now: the newest matches are cars you have already seen\. They keep their numbers\.$/,
+    );
+    expect(last).not.toMatch(/^\d+\. /m);
+    expect(
+      h.messaging
+        .partsSent(phone)
+        .at(-1)
+        ?.map((part) => part.type),
+    ).toEqual(["text"]);
+    expect(lastOutput(h)).toMatchObject({ ok: true, already_shown_kept: 12, cars_shown: [] });
+    // Every car of the live search is shown, under the number it was first shown with.
+    const rows = await carsOf(h, SEARCH_ID.value);
+    expect(rows.filter((row) => row.status === "shown").map((row) => row.shownSeq)).toEqual(
+      expect.arrayContaining([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+    );
+    // show_matches on it has nothing left to offer.
+    expect(rows.some((row) => row.status === "considered")).toBe(false);
+  });
+
+  it("carries nothing when the change's read-back does not go out, and leaves the old search as it was", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    SEARCH_ID.value = first?.id ?? "";
+    const before = await carsOf(h, first?.id ?? "");
+    h.messaging.mode = "refuse";
+    await says(h, phone, "any price");
+    const all = await searchesOf(h, scope);
+    const dead = all.find((row) => row.id !== first?.id);
+    expect(dead?.status).toBe("pending");
+    expect(all.find((row) => row.id === first?.id)?.status).toBe("active");
+    const sortById = (rows: typeof before) => [...rows].sort((a, b) => (a.id < b.id ? -1 : 1));
+    expect(sortById(await carsOf(h, first?.id ?? ""))).toEqual(sortById(before));
+    const deadRows = await carsOf(h, dead?.id ?? "");
+    expect(deadRows.length).toBeGreaterThan(3);
+    expect(deadRows.every((row) => row.status === "considered" && row.shownAt === null)).toBe(true);
+    expect(lastOutput(h)).not.toHaveProperty("already_shown_kept");
+    // And the buyer's next list still carries on from the old search's three.
+    h.messaging.mode = "ok";
+    await says(h, phone, "any price");
+    const cards = await carsOfText(h, (await live(h, scope))?.readBackActionId);
+    expect(cards.map((car) => car.shownSeq)).toEqual([4, 5, 6]);
+  });
+
+  it("shows no car from a change whose read-back is still going out, nor from the search it replaced", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    SEARCH_ID.value = first?.id ?? "";
+    const oldVins = (await carsOf(h, first?.id ?? ""))
+      .filter((car) => car.status === "shown")
+      .map((car) => car.vin);
+    // While the change's read-back is with the provider, a second run asks for the new
+    // search's cars by its id.
+    const ctx = await toolContext(h, scope);
+    let answer: unknown;
+    h.messaging.whileSending = async () => {
+      h.messaging.whileSending = undefined;
+      const [pending] = (await searchesOf(h, scope)).filter((row) => row.status === "pending");
+      answer = await executeTool(
+        ctx,
+        "show_matches",
+        JSON.stringify({ search_id: pending?.id, count: 3 }),
+      );
+    };
+    const texts = h.messaging.bodies(phone).length;
+    await says(h, phone, "any price");
+    expect(answer).toEqual({
+      ok: false,
+      status: "read_back_on_its_way",
+      error:
+        "that search's read-back is still going out, and code shows its first cars with it. Nothing was sent. Do not repeat them.",
+    });
+    // Only the read-back went out, with cards 4 to 6, none of them a car already shown.
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+    const changed = await live(h, scope);
+    expect(changed?.replaces).toBe(first?.id);
+    const cards = await carsOfText(h, changed?.readBackActionId);
+    expect(cards.map((car) => car.shownSeq)).toEqual([4, 5, 6]);
+    expect(cards.some((car) => oldVins.includes(car.vin))).toBe(false);
+    const numbers = (await carsOf(h, changed?.id ?? ""))
+      .flatMap((car) => (car.shownSeq === null ? [] : [car.shownSeq]))
+      .sort();
+    expect(numbers).toEqual([1, 2, 3, 4, 5, 6]);
+    // The replaced search is over: nothing is shown from it either.
+    expect(
+      await executeTool(ctx, "show_matches", JSON.stringify({ search_id: first?.id, count: 3 })),
+    ).toMatchObject({ ok: false, status: "search_over" });
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+  });
+
+  it("ends a change whose search the buyer ended while its read-back was going out, and carries nothing", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    SEARCH_ID.value = first?.id ?? "";
+    const ctx = await toolContext(h, scope);
+    let ended: unknown;
+    // As the reviewer held it: the read-back is with the provider when the buyer's other text
+    // ends the search it changes.
+    h.messaging.whileSending = async () => {
+      h.messaging.whileSending = undefined;
+      ended = await executeTool(ctx, "end_search", JSON.stringify({ search_id: first?.id }));
+    };
+    await says(h, phone, "any price");
+    expect(ended).toMatchObject({ ok: true, status: "ended" });
+    const all = await searchesOf(h, scope);
+    expect(all.map((row) => row.status)).toEqual(["ended", "ended"]);
+    const changed = all.find((row) => row.replaces === first?.id);
+    expect(changed?.endedAt).not.toBeNull();
+    // Nothing carried: the cars shown under the old search are not shown in the new one.
+    const oldShown = (await carsOf(h, first?.id ?? "")).filter((car) => car.status === "shown");
+    const rows = await carsOf(h, changed?.id ?? "");
+    for (const old of oldShown) {
+      expect(rows.find((row) => row.vin === old.vin)?.status, old.vin).toBe("considered");
+    }
+    expect(lastOutput(h)).toMatchObject({ ok: false, status: "ended", search_status: "ended" });
+    // Housekeeping checks neither.
+    h.clock.advanceMinutes(3 * 24 * 60);
+    await h.ambaron.housekeeping();
+    expect((await searchesOf(h, scope)).every((row) => row.nextCheckAt === null)).toBe(true);
+  });
+
+  it("does not send a change's read-back once the search it changes has ended or it is no longer pending", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    /** A change of the search, recorded with its read-back and not yet sent, as a run leaves it. */
+    const pendingChange = async () =>
+      scope.run(async (tx) => {
+        const [search] = await tx
+          .insert(searches)
+          .values({
+            customerId: scope.customerId,
+            status: "pending",
+            makes: ["Honda"],
+            models: ["CR-V"],
+            postalCode: "33101",
+            replaces: first?.id,
+          })
+          .returning({ id: searches.id });
+        const { action } = await h.ambaron.outbox.record(tx, {
+          customerId: scope.customerId,
+          kind: "message.send",
+          idempotencyKey: `late-read-back-${randomUUID()}`,
+          payload: {
+            conversationId,
+            body: "Changed. Watching for: Honda CR-V.",
+            readBack: { search: search?.id, replaces: first?.id },
+          },
+          status: "approved",
+          grant: allowMessageToCustomer(),
+        });
+        await tx
+          .update(searches)
+          .set({ readBackActionId: action.id })
+          .where(eq(searches.id, search?.id ?? ""));
+        return { search: search?.id ?? "", action: action.id };
+      });
+    const texts = h.messaging.bodies(phone).length;
+    // The successor was ended (a whole-message "end my search" ends dead pending ones too).
+    const gone = await pendingChange();
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(searches).set({ status: "ended" }).where(eq(searches.id, gone.search)),
+    );
+    expect(await h.ambaron.outbox.dispatch(scope, gone.action)).toEqual({
+      status: "failed",
+      error: "the search this text reads back is no longer waiting for it",
+    });
+    // The predecessor was ended.
+    const late = await pendingChange();
+    await scope.run((tx) =>
+      tx
+        .update(searches)
+        .set({ status: "ended", endedAt: h.clock.now() })
+        .where(eq(searches.id, first?.id ?? "")),
+    );
+    expect(await h.ambaron.outbox.dispatch(scope, late.action)).toEqual({
+      status: "failed",
+      error: "the search this change replaces has ended",
+    });
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    const rows = await searchesOf(h, scope);
+    expect(rows.find((row) => row.id === late.search)?.status).toBe("pending");
+    expect(rows.some((row) => row.status === "active")).toBe(false);
+  });
+
+  it("carries no number past two days, so no number names two cars, and does not say the cars keep theirs", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    SEARCH_ID.value = first?.id ?? "";
+    const before = (await carsOf(h, first?.id ?? "")).filter((car) => car.status === "shown");
+    // Three days on, past the two days that list numbers carry on for.
+    h.clock.advanceMinutes(3 * 24 * 60);
+    await says(h, phone, "any price");
+    const changed = await live(h, scope);
+    const rows = await carsOf(h, changed?.id ?? "");
+    const shown = rows.filter((row) => row.status === "shown");
+    expect(shown).toHaveLength(6);
+    const numbers = shown.flatMap((row) => (row.shownSeq === null ? [] : [row.shownSeq]));
+    expect(new Set(numbers).size).toBe(numbers.length);
+    // The read-back's cards start again at 1, and the cars shown three days ago keep their
+    // time and price but not their old numbers.
+    const cards = await carsOfText(h, changed?.readBackActionId);
+    expect(cards.map((car) => car.shownSeq)).toEqual([1, 2, 3]);
+    for (const old of before) {
+      expect(
+        rows.find((row) => row.vin === old.vin),
+        old.vin,
+      ).toMatchObject({
+        status: "shown",
+        shownSeq: null,
+        shownAt: old.shownAt,
+        shownPrice: old.shownPrice,
+      });
+    }
+    expect(h.messaging.bodies(phone).at(-1)).toMatch(
+      /\n\nHere are the newest matches you have not seen yet\.\n\n1\. /,
+    );
+    expect(lastOutput(h)).toMatchObject({ already_shown_kept: 3 });
+    expect(lastOutput(h).note).toContain(
+      "The cars the buyer was already shown were not shown again.",
+    );
+    expect(lastOutput(h).note).not.toContain("keep their numbers");
+  });
+
+  it("carries only from the search a change replaces: a car of an earlier search in the chain is shown again", async () => {
+    // A known limit (docs/searches.md), held here so that the contract and the code agree.
+    const change = (args: Record<string, unknown>) =>
+      onceWith("change_search", () => ({ search_id: SEARCH_ID.value, ...args }));
+    const h = changing({
+      "civics instead": change({ models: ["Civic"] }),
+      "back to cr-vs": change({ models: ["CR-V"] }),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    const firstCards = await carsOfText(h, first?.readBackActionId);
+    SEARCH_ID.value = first?.id ?? "";
+    await says(h, phone, "civics instead");
+    const civics = await live(h, scope);
+    expect((await carsOfText(h, civics?.readBackActionId)).map((car) => car.model)).toEqual([
+      "Civic",
+      "Civic",
+      "Civic",
+    ]);
+    SEARCH_ID.value = civics?.id ?? "";
+    await says(h, phone, "back to cr-vs");
+    const back = await live(h, scope);
+    const again = await carsOfText(h, back?.readBackActionId);
+    expect(again.map((car) => car.vin)).toEqual(firstCards.map((car) => car.vin));
+    expect(again.map((car) => car.shownSeq)).toEqual([7, 8, 9]);
+    expect(lastOutput(h)).toMatchObject({ already_shown_kept: 0 });
+  });
+
+  it("leaves a car told gone under the old search out of the carry", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    SEARCH_ID.value = first?.id ?? "";
+    const [told] = (await carsOf(h, first?.id ?? "")).filter((row) => row.shownSeq === 1);
+    // An alert told the buyer it is gone, though the provider still lists it.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(listings)
+        .set({ status: "gone" })
+        .where(eq(listings.id, told?.id ?? "")),
+    );
+    await says(h, phone, "any price");
+    const changed = await live(h, scope);
+    const rows = await carsOf(h, changed?.id ?? "");
+    const again = rows.find((row) => row.vin === told?.vin);
+    // Not carried: a car of its own in the new search, never shown under it before now.
+    expect(again?.shownSeq === 1).toBe(false);
+    expect(rows.filter((row) => row.shownSeq !== null && row.shownSeq <= 3)).toHaveLength(2);
+    expect(lastOutput(h)).toMatchObject({ already_shown_kept: 2 });
+    expect((await carsOf(h, first?.id ?? "")).find((row) => row.id === told?.id)?.status).toBe(
+      "gone",
+    );
+  });
+});
+
+/**
+ * A context for calling a tool directly, as a second run of the buyer's would, beside the
+ * harness's own runs. Its keys are its own, so they meet no text of the harness's runs.
+ */
+async function toolContext(h: Harness, scope: Parameters<typeof searchesOf>[1]) {
+  const [run] = await scope.run((tx) => tx.select().from(runs).limit(1));
+  if (!run) {
+    throw new Error("the buyer should have had a run");
+  }
+  const ctx: ToolContext = {
+    scope,
+    trust: "customer",
+    runId: run.id,
+    eventId: run.eventId,
+    conversationId: await scope.run((tx) => ensureCustomerConversation(tx, scope.customerId)),
+    clock: h.clock,
+    outbox: h.ambaron.outbox,
+    approvals: h.ambaron.approvals,
+    listings: h.ambaron.listings,
+    planSettings: h.ambaron.config,
+    buyerWords: [],
+    nextKey: keyMaker(randomUUID()),
+    replied: false,
+    textsTried: 0,
+    textUnconfirmed: false,
+    approvalsAsked: 0,
+    toolErrors: [],
+  };
+  return ctx;
+}
+
 /** The id the scripts above name, set by each test before the text that uses it. */
 const SEARCH_ID = { value: "" };
 
@@ -748,6 +1268,52 @@ describe("show_matches and car_details", () => {
 });
 
 describe("what the model is shown of searches and cars", () => {
+  it("names each car once, by the row the buyer was shown last, and of two shown together by the newer", async () => {
+    const h = withSearch();
+    const { scope } = await greetedBuyer(h);
+    const [older, newer] = [await runningSearch(h, scope), await runningSearch(h, scope)];
+    const at = (minutes: number) => new Date(h.clock.now().getTime() - minutes * 60_000);
+    const row = (
+      searchId: string,
+      vin: string,
+      over: { firstSeenAt: Date; shownAt: Date; shownSeq: number },
+    ) => ({
+      customerId: scope.customerId,
+      searchId,
+      provider: "stand-in",
+      providerRef: `ref-${randomUUID()}`,
+      vin,
+      year: 2022,
+      make: "Honda",
+      model: "CR-V",
+      status: "shown" as const,
+      shownPrice: 25_000,
+      lastSeenAt: over.firstSeenAt,
+      expiresAt: new Date(h.clock.now().getTime() + 86_400_000),
+      ...over,
+    });
+    const [later, carried] = ["1HGCR2F30HA000001", "1HGCR2F30HA000002"];
+    const inserted = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .insert(listings)
+        .values([
+          // Shown under the older search after the newer one had shown it, as number 5.
+          row(older, later, { firstSeenAt: at(300), shownAt: at(10), shownSeq: 5 }),
+          row(newer, later, { firstSeenAt: at(200), shownAt: at(100), shownSeq: 2 }),
+          // Carried: the same shown_at as its source, first seen later.
+          row(older, carried, { firstSeenAt: at(300), shownAt: at(50), shownSeq: 1 }),
+          row(newer, carried, { firstSeenAt: at(20), shownAt: at(50), shownSeq: 1 }),
+        ])
+        .returning(),
+    );
+    const cars = await scope.run((tx) => recentlyShownCars(tx, h.clock.now(), 24));
+    expect(cars.map((car) => [car.vin, car.searchId, car.shownSeq])).toEqual([
+      [later, older, 5],
+      [carried, newer, 1],
+    ]);
+    expect(inserted).toHaveLength(4);
+  });
+
   it("lists the buyer's searches and the cars shown lately in the note code writes, and nothing of them in the rules", async () => {
     const h = withSearch({
       "what am i watching": (_request, outputs) => (outputs.length === 0 ? [] : undefined),
