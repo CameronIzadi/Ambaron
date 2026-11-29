@@ -824,6 +824,13 @@ describe("the run role's rights on what listings, searches and plans need", () =
         { ...base(), endReason: "checkout_expired", endedAt: new Date() },
         "passes_ended_with_reason",
       ],
+      // Each of the two alone, on a pass that has ended and on one that has not.
+      [{ ...base(), status: "ended", endReason: "checkout_expired" }, "passes_ended_with_reason"],
+      [{ ...base(), status: "ended", endedAt: new Date() }, "passes_ended_with_reason"],
+      [{ ...base(), endReason: "checkout_expired" }, "passes_ended_with_reason"],
+      [{ ...base(), endedAt: new Date() }, "passes_ended_with_reason"],
+      [{ ...live(), endReason: "expired" }, "passes_ended_with_reason"],
+      [{ ...live(), endedAt: new Date() }, "passes_ended_with_reason"],
       [{ ...base(), status: "live" }, "passes_live_has_times"],
       [{ ...live(), endsAt: new Date(0) }, "passes_live_has_times"],
       [{ ...base(), amountPaidCents: -1 }, "passes_amount_check"],

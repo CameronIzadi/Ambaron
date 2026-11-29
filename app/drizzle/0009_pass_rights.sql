@@ -6,7 +6,8 @@
 -- the amount paid. The column list below is that whole right, under row security.
 --
 -- What a column grant cannot say is held by CHECKs: the status and the reason it ended are each
--- one of their words, a pass has a reason exactly when it has ended, and a live pass has its
+-- one of their words, a pass has a reason and a time it ended exactly when it has ended (each
+-- of the two on its own: neither is ever set on a pass that has not), and a live pass has its
 -- times.
 ALTER TABLE passes ADD CONSTRAINT passes_status_check
   CHECK (status IN ('offered', 'live', 'ended'));
@@ -15,7 +16,7 @@ ALTER TABLE passes ADD CONSTRAINT passes_end_reason_check
   CHECK (end_reason IS NULL OR end_reason IN ('expired', 'purchased', 'refunded', 'disputed', 'checkout_expired'));
 --> statement-breakpoint
 ALTER TABLE passes ADD CONSTRAINT passes_ended_with_reason
-  CHECK ((status = 'ended') = (end_reason IS NOT NULL AND ended_at IS NOT NULL));
+  CHECK ((status = 'ended') = (end_reason IS NOT NULL) AND (status = 'ended') = (ended_at IS NOT NULL));
 --> statement-breakpoint
 ALTER TABLE passes ADD CONSTRAINT passes_live_has_times
   CHECK (status <> 'live' OR (bought_at IS NOT NULL AND starts_at IS NOT NULL AND ends_at IS NOT NULL AND ends_at > starts_at));
