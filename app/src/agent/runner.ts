@@ -153,6 +153,15 @@ export function readsAsStrayCall(text: string): boolean {
 }
 
 /**
+ * The fixed words a try of an event fails with when a stray call was the only answer to a
+ * report from outside. Such a run is owed no fixed line, so without this the report would be
+ * marked done with the buyer told nothing. Failing the try asks the model again, and after
+ * the last try the buyer gets the give-up notice (rule 7).
+ */
+export const STRAY_CALL_UNTOLD =
+  "the model's only answer to a report from outside read as a tool call gone astray";
+
+/**
  * The most events one job runs for a customer before it stops. Every event has a job of
  * its own, so whatever is left is picked up by the next one.
  */
@@ -813,6 +822,18 @@ export class Runner {
       );
     }
 
+    // A report from outside is owed no fixed line below, so a stray call as its only answer
+    // would end the event with the report untold. The try fails instead: the model is asked
+    // again, and after the last try the buyer gets the give-up notice.
+    if (
+      strayCall &&
+      input.trust === "third_party" &&
+      !toolContext.replied &&
+      !toolContext.textUnconfirmed
+    ) {
+      throw new Error(STRAY_CALL_UNTOLD);
+    }
+
     // The buyer texted, so the buyer is owed an answer. A report from outside or a timer is not: a
     // run of those may rightly end with nothing to tell them.
     const saidNothing =
@@ -821,7 +842,9 @@ export class Runner {
             scope,
             toolContext,
             run.id,
-            called.count > 0 && !called.failed ? DONE_TEXT : NOTHING_SAID_TEXT,
+            // Not "that is done" when the model's answer was dropped as a stray call: tools may
+            // have worked, but what the buyer asked went unanswered.
+            called.count > 0 && !called.failed && !strayCall ? DONE_TEXT : NOTHING_SAID_TEXT,
           )
         : false;
 
