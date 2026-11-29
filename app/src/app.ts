@@ -26,6 +26,7 @@ import { FakeDealerEmail } from "./dealers/fake.js";
 import { Router } from "./events/router.js";
 import type { InboundEvent } from "./events/types.js";
 import { createHttpApp } from "./http/app.js";
+import { databaseHealth } from "./http/health.js";
 import { ListingCalls } from "./listings/calls.js";
 import { ListingDesk } from "./listings/desk.js";
 import { FakeListings } from "./listings/fake.js";
@@ -472,6 +473,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
     now: () => clock.now(),
     inngestHandler,
+    health: databaseHealth(db),
   });
 
   return {

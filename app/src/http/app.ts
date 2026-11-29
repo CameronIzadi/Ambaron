@@ -18,6 +18,7 @@ import type { Router } from "../events/router.js";
 import { InboundEvent } from "../events/types.js";
 import { type AccountHttpDeps, registerAccount } from "./account.js";
 import { registerDevViewer } from "./dev-viewer.js";
+import type { HealthCheck } from "./health.js";
 
 export interface HttpDeps {
   router: Router;
@@ -60,6 +61,8 @@ export interface HttpDeps {
   now?: (() => Date) | undefined;
   /** Present only when Inngest is in use: its handler for /api/inngest. */
   inngestHandler?: Handler | undefined;
+  /** Whether this process can reach its database, for GET /health (src/http/health.ts). */
+  health: HealthCheck;
 }
 
 const LINQ_MAX_BODY_BYTES = 1024 * 1024;
@@ -97,7 +100,13 @@ export function createHttpApp(deps: HttpDeps): Hono {
     return c.json({ error: "internal error" }, 500);
   });
 
-  app.get("/health", (c) => c.json({ ok: true }));
+  // The host's check (src/http/health.ts). Never kept by anything between: a kept healthy
+  // answer would hide a database that has gone.
+  app.get("/health", async (c) => {
+    const healthy = await deps.health();
+    c.header("Cache-Control", "no-store");
+    return c.json({ ok: healthy }, healthy ? 200 : 503);
+  });
 
   // The approval page. Code builds it from the stored approval.
   app.get("/a/:token", async (c) => {
