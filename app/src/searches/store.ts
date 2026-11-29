@@ -40,6 +40,20 @@ export async function buyerSearches(
 }
 
 /**
+ * The statuses of a read-back text that is still on its way, or went out a moment ago (the
+ * step that records it as sent also makes its search active). A pending search whose
+ * read-back is anything else, failed, unknown or missing, is dead: it can never become active
+ * (activateReadBack, the trigger searches_read_back_first). placesTaken and searchesForModel
+ * both read this, so the plan's limit and what the model is shown agree on which are dead.
+ */
+const READ_BACK_ON_ITS_WAY: readonly string[] = ["approved", "sending", "sent"];
+
+/** Whether a search with this status and read-back status can still be, or become, active. */
+function notDead(status: SearchStatus, readBack: string | null): boolean {
+  return status !== "pending" || (readBack !== null && READ_BACK_ON_ITS_WAY.includes(readBack));
+}
+
+/**
  * How many of the buyer's searches take a place under their plan's limit: the active ones,
  * and the pending ones whose read-back is still on its way, which become active when it is
  * sent. A pending search whose read-back failed or could not be confirmed never becomes
@@ -57,11 +71,27 @@ export async function placesTaken(tx: Tx, leavingOut?: string): Promise<number> 
         leavingOut ? ne(searches.id, leavingOut) : undefined,
       ),
     );
-  return rows.filter(
-    (row) =>
-      row.status === "active" ||
-      (row.readBack !== null && ["approved", "sending", "sent"].includes(row.readBack)),
-  ).length;
+  return rows.filter((row) => notDead(row.status, row.readBack)).length;
+}
+
+/**
+ * The buyer's searches as the model is shown them (buyer_searches in the state note), newest
+ * first: the active and paused ones, and a pending one only while its read-back is on its way.
+ * A dead search is left out. Shown as "pending", the model took one for a search that was
+ * still coming and told the buyer so instead of saving it again (2026-11-29). In the buyer's
+ * scope.
+ */
+export async function searchesForModel(tx: Tx, limit = 20): Promise<SearchRow[]> {
+  const rows = await tx
+    .select({ search: searches, readBack: actions.status })
+    .from(searches)
+    .leftJoin(actions, eq(actions.id, searches.readBackActionId))
+    .where(inArray(searches.status, [...LIVE_STATUSES]))
+    .orderBy(desc(searches.createdAt), desc(searches.id));
+  return rows
+    .filter((row) => notDead(row.search.status, row.readBack))
+    .slice(0, limit)
+    .map((row) => row.search);
 }
 
 /**

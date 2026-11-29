@@ -15,6 +15,7 @@ import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import {
+  actions,
   customerIdentities,
   customers,
   events,
@@ -313,6 +314,77 @@ describe("the note code writes", () => {
         search_id: search?.id,
         wishes: "room for a large dog",
       });
+    }
+  });
+
+  it("leaves out a pending search whose read-back did not go out, for every run", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const phone = newPhone();
+    await h.text(phone, "hi");
+    const scope = await h.scopeFor(phone);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    // Written as the owner role: a search with a read-back text in each state that matters.
+    const searchWith = async (
+      status: "pending" | "active" | "paused",
+      readBack: "approved" | "sending" | "failed" | "unknown" | "sent" | null,
+      model: string,
+    ) =>
+      systemRun(h.ambaron.db, async (tx) => {
+        const [action] =
+          readBack === null
+            ? [undefined]
+            : await tx
+                .insert(actions)
+                .values({
+                  customerId: scope.customerId,
+                  kind: "message.send",
+                  idempotencyKey: `read-back-${model}-${Math.random()}`,
+                  payload: { conversationId, body: "read-back" },
+                  status: readBack,
+                  policyReason: "a test",
+                })
+                .returning({ id: actions.id });
+        const [row] = await tx
+          .insert(searches)
+          .values({
+            customerId: scope.customerId,
+            status,
+            models: [model],
+            postalCode: "33101",
+            readBackActionId: action?.id ?? null,
+          })
+          .returning({ id: searches.id });
+        return row?.id ?? "";
+      });
+    const shown = [
+      await searchWith("pending", "approved", "Coming"),
+      await searchWith("pending", "sending", "Going"),
+      await searchWith("active", "sent", "Running"),
+      await searchWith("paused", "sent", "Resting"),
+    ];
+    const dead = [
+      await searchWith("pending", "failed", "Refused"),
+      await searchWith("pending", "unknown", "Unconfirmed"),
+      await searchWith("pending", null, "Orphaned"),
+    ];
+    for (const trust of ["customer", "third_party", "alert"] as const) {
+      const built = await buildContext(scope, { trust, clock: h.clock, conversationId });
+      const note = stateNoteOf(built);
+      const json = note.slice(note.indexOf("{", note.indexOf("What you know, as JSON:")));
+      const listed = (JSON.parse(json) as { buyer_searches: Json[] }).buyer_searches;
+      const ids = listed.map((entry) => (entry as { search_id: string }).search_id);
+      expect(ids.sort(), trust).toEqual([...shown].sort());
+      for (const id of dead) {
+        expect(note, trust).not.toContain(id);
+      }
+      expect(
+        listed.find((entry) => (entry as { models: string[] }).models[0] === "Running"),
+      ).toMatchObject({ status: "active" });
+      expect(
+        listed.find((entry) => (entry as { models: string[] }).models[0] === "Coming"),
+      ).toMatchObject({ status: "pending" });
     }
   });
 

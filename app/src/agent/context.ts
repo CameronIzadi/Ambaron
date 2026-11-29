@@ -15,7 +15,7 @@ import {
   tasks,
 } from "../db/schema.js";
 import type { Scope } from "../db/scope.js";
-import { buyerSearches } from "../searches/store.js";
+import { searchesForModel } from "../searches/store.js";
 import { carForModel, recentlyShownCars, searchForModel } from "../searches/view.js";
 import { redactInbound } from "../secrets/redact.js";
 import type { ModelMessage } from "./model.js";
@@ -307,7 +307,8 @@ export async function buildContext(
     const recent = newest
       .slice(0, Math.max(0, messageCount - windowStart(messageCount)))
       .map((row) => row.message);
-    const searchRows = await buyerSearches(tx, ["pending", "active", "paused"], MAX_SEARCHES);
+    // A pending search whose read-back did not go out is dead and left out (searchesForModel).
+    const searchRows = await searchesForModel(tx, MAX_SEARCHES);
     const cars = await recentlyShownCars(tx, now, MAX_CARS);
     return {
       searchRows,
