@@ -13,7 +13,7 @@ import {
   toolsFor,
 } from "../src/agent/tools.js";
 import { createAmbaron } from "../src/app.js";
-import type { FakePayments } from "../src/billing/payments.js";
+import { type FakePayments, PaymentsError } from "../src/billing/payments.js";
 import { LINK_REPLY_FIRST } from "../src/billing/tools.js";
 import { MANAGE_PLAN_TEXT, NO_PLAN_TO_MANAGE_TEXT, upgradeText } from "../src/billing/wording.js";
 import { FakeMessaging } from "../src/channels/fake.js";
@@ -182,6 +182,31 @@ describe("upgrade_to_plus", () => {
       ok: false,
       error: "the tool failed. Do not try it again in this run.",
     });
+    expect(h.messaging.bodies(phone)).toEqual(["hi"]);
+  });
+
+  it("keeps a refusal's status and code on the run's record, and tells the model only that it failed", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    fake(h).createCheckout = async () => {
+      throw new PaymentsError("Stripe refused the request", { status: 404, code: 4 });
+    };
+    await h.text(phone, "I want Plus");
+    const failed = { ok: false, error: "the tool failed. Do not try it again in this run." };
+    expect(planOutputs(h)).toContainEqual(failed);
+    const scope = await h.scopeFor(phone);
+    const outcomes = (await scope.run((tx) => tx.select({ outcome: runs.outcome }).from(runs))).map(
+      (row) => row.outcome ?? "",
+    );
+    expect(outcomes).toContainEqual(
+      expect.stringContaining(
+        "error in upgrade_to_plus: Stripe refused the request (HTTP 404, code 4)",
+      ),
+    );
+    const told = everythingTheModelSaw(h.model);
+    expect(told).not.toContain("HTTP 404");
+    expect(told).not.toContain("Stripe refused");
     expect(h.messaging.bodies(phone)).toEqual(["hi"]);
   });
 });

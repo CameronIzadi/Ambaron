@@ -664,11 +664,11 @@ describe("the Stripe adapter", () => {
     expect(accepted).toBeGreaterThan(100);
   });
 
-  it("says at its top that it has never met the live service", () => {
-    const top = readFileSync(new URL("../src/billing/stripe.ts", import.meta.url), "utf8").slice(
-      0,
-      600,
-    );
-    expect(top).toContain("NEVER RUN AGAINST THE LIVE SERVICE");
+  it("says at its top what has met Stripe and what has not", () => {
+    const text = readFileSync(new URL("../src/billing/stripe.ts", import.meta.url), "utf8");
+    const top = text.slice(0, text.indexOf("import "));
+    expect(top).toContain("RUN AGAINST STRIPE IN TEST MODE BY THIS FILE ON 2026-11-29, IN PART");
+    expect(top).toContain("NOT RUN against Stripe by this file");
+    expect(top).not.toContain("NEVER RUN");
   });
 });

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { toolsFor } from "../src/agent/tools.js";
+import { PaymentsError } from "../src/billing/payments.js";
 import { loadConfig } from "../src/config.js";
 import { actionDigest, idempotencyKey, newToken, stableJson } from "../src/core/ids.js";
+import { ListingSearchError } from "../src/listings/types.js";
 import { redactInbound, safeErrorText, scrubValues } from "../src/secrets/redact.js";
 import { insertSecrets, secretPlaceholder, Vault } from "../src/secrets/vault.js";
 
@@ -1167,6 +1169,103 @@ describe("removing what must not be stored", () => {
     expect(text).not.toContain("abcdefghijklmnopqrstuvwxyz");
     expect(text).not.toContain("Zq9-Wx81");
     expect(safeErrorText(new Error("x".repeat(2000))).length).toBe(500);
+  });
+
+  it("keeps a payments error's status and code after its own words", () => {
+    expect(
+      safeErrorText(new PaymentsError("Stripe refused the request", { status: 404, code: 2 })),
+    ).toBe("Stripe refused the request (HTTP 404, code 2)");
+    expect(safeErrorText(new PaymentsError("Stripe's answer was not JSON", { status: 502 }))).toBe(
+      "Stripe's answer was not JSON (HTTP 502)",
+    );
+    expect(
+      safeErrorText(new PaymentsError("Stripe could not be reached or did not answer in time")),
+    ).toBe("Stripe could not be reached or did not answer in time");
+  });
+
+  it("keeps a listings error's status and code after its own words", () => {
+    expect(
+      safeErrorText(new ListingSearchError("the listings search failed", { status: 500, code: 7 })),
+    ).toBe("the listings search failed (HTTP 500, code 7)");
+    expect(
+      safeErrorText(
+        new ListingSearchError("the listings provider refused the key", { status: 401 }),
+      ),
+    ).toBe("the listings provider refused the key (HTTP 401)");
+    expect(
+      safeErrorText(new ListingSearchError("the listings provider could not be reached")),
+    ).toBe("the listings provider could not be reached");
+  });
+
+  it("writes a status or code only when it is a small whole number, and never cuts it off", () => {
+    const odd = new PaymentsError("Stripe refused the request", {
+      status: 1.5,
+      code: 1e12,
+    });
+    expect(safeErrorText(odd)).toBe("Stripe refused the request");
+    expect(
+      safeErrorText(new PaymentsError("Stripe refused the request", { status: -1, code: 3 })),
+    ).toBe("Stripe refused the request (code 3)");
+    const long = safeErrorText(new ListingSearchError("y".repeat(2000), { status: 429 }));
+    expect(long.length).toBe(500);
+    expect(long.endsWith("y (HTTP 429)")).toBe(true);
+  });
+
+  it("writes only the numeric status when an adapter's code is not a number", () => {
+    const payments = new PaymentsError("Stripe refused the request", {
+      status: 400,
+      code: "invalid_request_error" as unknown as number,
+    });
+    expect(safeErrorText(payments)).toBe("Stripe refused the request (HTTP 400)");
+    const listings = new ListingSearchError("the listings search failed", {
+      status: 400,
+      code: "bad_query (sk_test_x)" as unknown as number,
+    });
+    expect(safeErrorText(listings)).toBe("the listings search failed (HTTP 400)");
+  });
+
+  it("never throws on an adapter's error whose details are missing, null or throw when read", () => {
+    const nulled = Object.assign(new PaymentsError("Stripe refused the request"), {
+      details: null,
+    });
+    expect(safeErrorText(nulled)).toBe("Stripe refused the request");
+    const deleted = new ListingSearchError("the listings search failed", { status: 500 });
+    Reflect.deleteProperty(deleted, "details");
+    expect(safeErrorText(deleted)).toBe("the listings search failed");
+    const throwing = new PaymentsError("Stripe refused the request", { status: 404 });
+    Object.defineProperty(throwing, "details", {
+      get() {
+        throw new Error("details could not be read");
+      },
+    });
+    expect(safeErrorText(throwing)).toBe("Stripe refused the request");
+    const throwingStatus = new ListingSearchError("the listings search failed");
+    Object.defineProperty(throwingStatus, "details", {
+      value: {
+        get status() {
+          throw new Error("status could not be read");
+        },
+      },
+    });
+    expect(safeErrorText(throwingStatus)).toBe("the listings search failed");
+  });
+
+  it("never ends the cut message on half of a surrogate pair", () => {
+    const text = safeErrorText(new PaymentsError("\u{1F600}".repeat(250), { status: 429 }));
+    expect(text.endsWith("\u{1F600} (HTTP 429)")).toBe(true);
+    expect(text).not.toMatch(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
+    );
+    expect(text.length).toBeLessThanOrEqual(500);
+  });
+
+  it("adds nothing to any other kind of error, and still takes a secret out of it", () => {
+    const error = new Error("refused (HTTP 404, code 2) for sk_test_Mq7Rv2Lp9Zx4Wc8N");
+    Object.assign(error, { details: { status: 404, code: 2 }, status: 404, code: 2 });
+    expect(safeErrorText(error, ["sk_test_Mq7Rv2Lp9Zx4Wc8N"])).toBe(
+      "refused (HTTP 404, code 2) for [removed]",
+    );
+    expect(safeErrorText(new Error("plain"))).toBe("plain");
   });
 });
 
