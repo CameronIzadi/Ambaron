@@ -58,6 +58,9 @@ async function loadServer() {
   }
 }
 
+/** The command while it runs, so that a stop signal can end it too. */
+let child;
+
 /** Runs the command with the tests' address in its environment, and resolves with its exit code. */
 function run(command, args, url) {
   return new Promise((resolve) => {
@@ -67,8 +70,9 @@ function run(command, args, url) {
       stdio: "inherit",
     };
     // npx is a script on Windows, which only a shell can start, and a shell takes one line:
-    // the words are the developer's own, so they are joined as typed, quoted where one holds a space.
-    const child =
+    // the words are the developer's own, so they are joined as typed, quoted where one holds
+    // a space. The shell still reads its own characters in them (& and %NAME%) there.
+    child =
       process.platform === "win32"
         ? spawn(
             [command, ...args].map((word) => (/\s/.test(word) ? `"${word}"` : word)).join(" "),
@@ -84,46 +88,63 @@ const EmbeddedPostgres = await loadServer();
 const [command = "npx", ...args] = process.argv.slice(2);
 const commandArgs = process.argv.length > 2 ? args : ["vitest", "run"];
 
-const dataDir = await mkdtemp(join(tmpdir(), "ambaron-postgres-"));
-const port = await freePort();
 const adminPassword = randomBytes(18).toString("hex");
 const ownerPassword = randomBytes(18).toString("hex");
-const server = new EmbeddedPostgres({
-  databaseDir: dataDir,
-  port,
-  user: "postgres",
-  password: adminPassword,
-  authMethod: "scram-sha-256",
-  // Stopping the server deletes its files.
-  persistent: false,
-  // UTF-8 whatever this machine's own locale is: a buyer's text can hold any character.
-  initdbFlags: ["--encoding=UTF8", "--locale=C"],
-  postgresFlags: ["-c", "listen_addresses=127.0.0.1", "-c", `max_connections=${MAX_CONNECTIONS}`],
-  // The server's own log is noise here. A failure to start is reported below.
-  onLog: () => {},
-  onError: () => {},
-});
 
 let exitCode = 1;
-let stopped = false;
-async function stop() {
-  if (stopped) {
-    return;
-  }
-  stopped = true;
-  await server.stop().catch(() => {});
-  await rm(dataDir, { recursive: true, force: true }).catch(() => {});
+let signalled = false;
+let dataDir;
+let server;
+let started = false;
+let stopping;
+/** Stops the server if it started, and removes its files whether it did or not. Once. */
+function stop() {
+  stopping ??= (async () => {
+    if (started) {
+      // The package's stop waits to hear that the server has gone. Bounded, so that a server
+      // that died by itself cannot hold the removal of its files up for ever.
+      await Promise.race([
+        server.stop().catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 20_000).unref()),
+      ]);
+    }
+    if (dataDir) {
+      await rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(
+        () => {},
+      );
+    }
+  })();
+  return stopping;
 }
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, () => {
-    process.exitCode = 130;
+    signalled = true;
+    child?.kill();
     void stop();
   });
 }
 
 try {
+  const port = await freePort();
+  dataDir = await mkdtemp(join(tmpdir(), "ambaron-postgres-"));
+  server = new EmbeddedPostgres({
+    databaseDir: dataDir,
+    port,
+    user: "postgres",
+    password: adminPassword,
+    authMethod: "scram-sha-256",
+    // Stopping the server deletes its files.
+    persistent: false,
+    // UTF-8 whatever this machine's own locale is: a buyer's text can hold any character.
+    initdbFlags: ["--encoding=UTF8", "--locale=C"],
+    postgresFlags: ["-c", "listen_addresses=127.0.0.1", "-c", `max_connections=${MAX_CONNECTIONS}`],
+    // The server's own log is noise here. A failure to start is reported below.
+    onLog: () => {},
+    onError: () => {},
+  });
   await server.initialise();
   await server.start();
+  started = true;
   const admin = server.getPgClient("postgres", "127.0.0.1");
   await admin.connect();
   try {
@@ -146,4 +167,4 @@ try {
   await stop();
 }
 // Set, not called: the package's own exit hook is asynchronous and must be let finish.
-process.exitCode = exitCode;
+process.exitCode = signalled ? 130 : exitCode;
