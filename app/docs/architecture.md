@@ -177,7 +177,7 @@ Housekeeping (`housekeeping` in `src/app.ts`) runs every minute: the timer pass,
 
 `src/channels/linq.ts` holds three things, written from Linq's published Partner API v3 documentation.
 
-**Sending** (`LinqMessaging`). One request to `POST /v3/chats` with our line as `from`, the buyer's number as the one entry in `to`, the text as a `text` part (or the message's ordered parts, for a text that carries cars), and the action's key as `message.idempotency_key`. The adapter never retries and stops waiting after 55 seconds, inside the outbox's 60.
+**Sending** (`LinqMessaging`). One request to `POST /v3/chats` with our line as `from`, the buyer's number as the one entry in `to`, the text as a `text` part (or the message's ordered parts, for a text that carries cars), and the action's key as `message.idempotency_key`. The adapter never retries an unknown outcome and stops waiting after 55 seconds for the whole send, inside the outbox's 60. Its one second request: when Linq refused a text that had a picture with a code of `PICTURE_REFUSALS` (1004, 1005, 5004 to 5007), the text's words alone go once more under the key with `:without-pictures`, and the action is `sent` with a note of the refusal (`AGENTS.md`, rule 3). The table below is for each request.
 
 | What comes back                                                                                                     | Recorded as | Why                                                                                          |
 | ------------------------------------------------------------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------- |

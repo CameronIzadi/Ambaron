@@ -1,7 +1,7 @@
 /**
  * Linq's Partner API v3 for texting (iMessage, RCS and SMS), called over plain HTTPS.
  *
- * RUN AGAINST THE LIVE API TWICE, IN PART.
+ * RUN AGAINST THE LIVE API THREE TIMES, IN PART.
  *
  * On 2026-11-15, before the fork, on a free Linq "Shared Line": two
  * texts from one phone came in through the relay of Linq's command-line tool (`linq
@@ -16,15 +16,23 @@
  * secret for its session; the delivery was verified and read in the 2026-02-03 layout. The
  * text carried a live sign-up code, which the router claimed, and the stored text holds the
  * marker in the code's place. Code's fixed welcome was then sent through POST /v3/chats and
- * Linq accepted it. Still not run by this code: a text as ordered parts, a picture by
- * address, the contact card's share, message.failed, a refused send, and a delivery signed by
- * Linq's own servers.
+ * Linq accepted it.
  *
- * NEVER RUN, written from the documentation alone: a picture by address.
+ * On 2026-11-29, by this code, on one machine with a local PGlite database, to one real
+ * phone: plain texts, and texts carrying a link in a chat already open, were sent through
+ * POST /v3/chats and delivered. At 02:07 UTC one text as ordered parts with pictures by address
+ * (three cards, each a photo then its words: media, text, media, text, media, text) was sent
+ * once, and Linq refused it whole: HTTP 400, Linq code 1005, nothing queued. It is believed to
+ * have been for one photo's .webp address, a type Linq does not list; Linq's own words for the
+ * refusal were not kept, by design, so that is not proven. That was this file's one refused send.
+ * The buyer got no cards. Since then a photo is chosen and sent only in a type Linq lists
+ * (src/channels/pictures.ts), and a text whose pictures Linq refuses is sent once more as its
+ * words alone (send, below), which has not met the live service.
  *
- * NEVER RUN by this file: a text given as ordered parts (OutboundMessage.parts), such as a
- * photo before its words, or several photos and words in turn. A hand-written probe on
- * 2026-11-27 sent one text of words then a photo, outside this code (docs/listings.md).
+ * Still not run by this code: a text with a picture delivered, the second request with a
+ * text's words alone, the contact card's share, message.failed, and a delivery signed by Linq's
+ * own servers. A hand-written probe on 2026-11-27, outside this code, sent one text of words
+ * then a photo, which Linq took (docs/listings.md).
  *
  * NEVER RUN: shareContactCard, written on 2026-11-15 from Linq's contact-card guide and the
  * reference page of the share call. No card was set up and no share was sent. The page
