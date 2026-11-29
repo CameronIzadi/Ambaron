@@ -463,6 +463,9 @@ export function profileConfig(profile: Profile, apiKey: string | undefined): Con
     config.MODEL_ACT,
     config.MODEL_OUTSIDE,
     config.MODEL_ALERTS,
+    // No eval step starts a dealer's run today, but a profile that names an unpriced model for
+    // it is refused like any other, so the meter can never meet a model it cannot price.
+    config.MODEL_DEALER,
   ]) {
     if (!Object.hasOwn(PRICES, model)) {
       throw new EvalRefused(

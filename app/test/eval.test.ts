@@ -241,6 +241,9 @@ describe("the eval refuses to start", () => {
       [{ odd: { OPENAI_BASE_URL: "https://example.test/v1" } }, /not a model setting of this code/],
       [{ odd: { MODEL_TALK: "gpt-7-unpriced" } }, /not in the price table/],
       [{ odd: { MODEL_OUTSIDE: "gpt-7-unpriced" } }, /not in the price table/],
+      [{ odd: { MODEL_ACT: "gpt-7-unpriced" } }, /not in the price table/],
+      [{ odd: { MODEL_ALERTS: "gpt-7-unpriced" } }, /not in the price table/],
+      [{ odd: { MODEL_DEALER: "gpt-7-unpriced" } }, /not in the price table/],
       // A setting the code had once and has no more is not guessed at.
       [{ odd: { MODEL_MAIN: "gpt-6.1-sol" } }, /not a model setting of this code/],
       [{ odd: { MODEL_TALK: "gpt-6.1-sol", MODEL_TALK_EFFORT: "none" } }, /MODEL_TALK_EFFORT/],
