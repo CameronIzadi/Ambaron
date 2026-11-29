@@ -17,7 +17,7 @@ import { FakeDealerEmail } from "../src/dealers/fake.js";
 import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing.js";
 import { type DealerOutreach, noOutreach } from "../src/dealers/outreach.js";
 import { openThread } from "../src/dealers/threads.js";
-import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
+import { freshDatabase, harness, newPhone, replyOnce } from "./helpers.js";
 
 let database: Database;
 beforeAll(async () => {
