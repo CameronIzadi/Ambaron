@@ -159,6 +159,18 @@ function refused(status: number, code: number): Response {
   });
 }
 
+/**
+ * A complete refusal with code 1005 that also names a message in the form a send that worked
+ * gives: the message it names may be queued, so this is never a refusal.
+ */
+function refusedNamingMessage(): Response {
+  return json(400, {
+    success: false,
+    error: { status: 400, code: 1005, message: LINQ_WORDS, doc_url: "https://docs.linqapp.com/" },
+    chat: { id: "chat-1", message: { id: MESSAGE_ID } },
+  });
+}
+
 /** Three cards, each a photo and then its words, as the outbox builds them. */
 const CARDS: OutboundMessage = {
   to: BUYER_NUMBER,
@@ -259,6 +271,7 @@ describe("a text whose pictures Linq refuses", () => {
         }),
     ],
     ["a failure on the way", () => Promise.reject(new Error("socket hang up"))],
+    ["a whole refusal that also names a message", () => refusedNamingMessage()],
   ] as [string, Answer][])(
     "makes no second request after an unknown outcome: %s",
     async (_what, answer) => {
@@ -339,6 +352,7 @@ describe("a text whose pictures Linq refuses", () => {
     for (const then of [
       () => json(503, {}),
       () => Promise.reject(new Error("socket hang up")),
+      () => refusedNamingMessage(),
     ] as Answer[]) {
       const linq = refusesPictures(400, 1005, then);
       const error = await failure(adapter(linq.fn).send(CARDS, KEY));

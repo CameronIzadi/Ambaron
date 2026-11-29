@@ -418,6 +418,13 @@ export class LinqMessaging implements MessagingAdapter {
       return id.data.chat.message.id;
     }
 
+    // An answer that refuses and names a message at once contradicts itself: the message it
+    // names may be queued. It is never taken for a refusal, so nothing is sent after it.
+    if (SentMessage.safeParse(body).success) {
+      throw new Error(
+        `Linq answered HTTP ${status} with an error and a message id together, so it is not known whether the text went out`,
+      );
+    }
     const refusal = Refusal.safeParse(body);
     // A refusal is believed only when everything about it agrees: Linq's whole error body,
     // the same status inside it, and a code its docs give for that status.
