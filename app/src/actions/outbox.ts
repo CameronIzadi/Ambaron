@@ -29,7 +29,7 @@ import {
   nextListNumber,
 } from "../listings/store.js";
 import { cardText, goneCardText } from "../listings/wording.js";
-import { activateReadBack } from "../searches/store.js";
+import { activateReadBack, readBackNoLongerDue } from "../searches/store.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
 import { DEFAULT_TIMEZONE, isQuiet, type TimerSettings } from "../timers/settings.js";
@@ -799,6 +799,15 @@ export class Outbox {
       const target = await scope.run(async (tx) => {
         if (payload.approval) {
           await this.startApprovalClock(tx, action.customerId, payload.approval);
+        }
+        // A read-back sent late, by housekeeping or a second worker, must not start a search
+        // the buyer has since ended, or a change of one: once the provider has it, the step
+        // that records it as sent would make the search active.
+        if (payload.readBack) {
+          const stale = await readBackNoLongerDue(tx, payload.readBack);
+          if (stale) {
+            throw new DefiniteFailure(stale);
+          }
         }
         const [conversation] = await tx
           .select({ channel: conversations.channel })

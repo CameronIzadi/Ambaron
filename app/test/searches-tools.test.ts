@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { OpenAIModel } from "../src/agent/models/openai.js";
+import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { executeTool, keyMaker, type ToolContext, toolsFor } from "../src/agent/tools.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
@@ -823,6 +824,107 @@ describe("a changed search keeps the cars already shown", () => {
       await executeTool(ctx, "show_matches", JSON.stringify({ search_id: first?.id, count: 3 })),
     ).toMatchObject({ ok: false, status: "search_over" });
     expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+  });
+
+  it("ends a change whose search the buyer ended while its read-back was going out, and carries nothing", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    SEARCH_ID.value = first?.id ?? "";
+    const ctx = await toolContext(h, scope);
+    let ended: unknown;
+    // As the reviewer held it: the read-back is with the provider when the buyer's other text
+    // ends the search it changes.
+    h.messaging.whileSending = async () => {
+      h.messaging.whileSending = undefined;
+      ended = await executeTool(ctx, "end_search", JSON.stringify({ search_id: first?.id }));
+    };
+    await says(h, phone, "any price");
+    expect(ended).toMatchObject({ ok: true, status: "ended" });
+    const all = await searchesOf(h, scope);
+    expect(all.map((row) => row.status)).toEqual(["ended", "ended"]);
+    const changed = all.find((row) => row.replaces === first?.id);
+    expect(changed?.endedAt).not.toBeNull();
+    // Nothing carried: the cars shown under the old search are not shown in the new one.
+    const oldShown = (await carsOf(h, first?.id ?? "")).filter((car) => car.status === "shown");
+    const rows = await carsOf(h, changed?.id ?? "");
+    for (const old of oldShown) {
+      expect(rows.find((row) => row.vin === old.vin)?.status, old.vin).toBe("considered");
+    }
+    expect(lastOutput(h)).toMatchObject({ ok: false, status: "ended", search_status: "ended" });
+    // Housekeeping checks neither.
+    h.clock.advanceMinutes(3 * 24 * 60);
+    await h.ambaron.housekeeping();
+    expect((await searchesOf(h, scope)).every((row) => row.nextCheckAt === null)).toBe(true);
+  });
+
+  it("does not send a change's read-back once the search it changes has ended or it is no longer pending", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    /** A change of the search, recorded with its read-back and not yet sent, as a run leaves it. */
+    const pendingChange = async () =>
+      scope.run(async (tx) => {
+        const [search] = await tx
+          .insert(searches)
+          .values({
+            customerId: scope.customerId,
+            status: "pending",
+            makes: ["Honda"],
+            models: ["CR-V"],
+            postalCode: "33101",
+            replaces: first?.id,
+          })
+          .returning({ id: searches.id });
+        const { action } = await h.ambaron.outbox.record(tx, {
+          customerId: scope.customerId,
+          kind: "message.send",
+          idempotencyKey: `late-read-back-${randomUUID()}`,
+          payload: {
+            conversationId,
+            body: "Changed. Watching for: Honda CR-V.",
+            readBack: { search: search?.id, replaces: first?.id },
+          },
+          status: "approved",
+          grant: allowMessageToCustomer(),
+        });
+        await tx
+          .update(searches)
+          .set({ readBackActionId: action.id })
+          .where(eq(searches.id, search?.id ?? ""));
+        return { search: search?.id ?? "", action: action.id };
+      });
+    const texts = h.messaging.bodies(phone).length;
+    // The successor was ended (a whole-message "end my search" ends dead pending ones too).
+    const gone = await pendingChange();
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(searches).set({ status: "ended" }).where(eq(searches.id, gone.search)),
+    );
+    expect(await h.ambaron.outbox.dispatch(scope, gone.action)).toEqual({
+      status: "failed",
+      error: "the search this text reads back is no longer waiting for it",
+    });
+    // The predecessor was ended.
+    const late = await pendingChange();
+    await scope.run((tx) =>
+      tx
+        .update(searches)
+        .set({ status: "ended", endedAt: h.clock.now() })
+        .where(eq(searches.id, first?.id ?? "")),
+    );
+    expect(await h.ambaron.outbox.dispatch(scope, late.action)).toEqual({
+      status: "failed",
+      error: "the search this change replaces has ended",
+    });
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    const rows = await searchesOf(h, scope);
+    expect(rows.find((row) => row.id === late.search)?.status).toBe("pending");
+    expect(rows.some((row) => row.status === "active")).toBe(false);
   });
 
   it("leaves a car told gone under the old search out of the carry", async () => {

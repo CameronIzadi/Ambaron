@@ -261,6 +261,18 @@ async function reportSaved(
     })),
     ...(kept === null ? {} : { already_shown_kept: kept }),
   };
+  if ((status === "sent" || status === "already_sent") && isChange && row?.status === "ended") {
+    // The search this change replaces was ended, or replaced by another change, while its
+    // read-back was with the provider, so the step that recorded it as sent ended this change
+    // too (activateReadBack).
+    return {
+      ok: false,
+      status: "ended",
+      search_id: searchId ?? null,
+      search_status: "ended",
+      note: "Code texted the buyer the changed search, but the search it changes was ended or changed again while the text was going out, so this change did not take effect and is not being watched. Tell the buyer, and check buyer_searches for what is running.",
+    };
+  }
   if (status === "sent" || status === "already_sent") {
     return {
       ok: true,

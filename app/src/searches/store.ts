@@ -111,7 +111,13 @@ export async function searchesForModel(tx: Tx, limit = 20): Promise<SearchRow[]>
  * under the old one (carryShown), so that they keep their numbers and are not offered again.
  * Nothing is carried unless this step made the new search active: a read-back that failed or
  * could not be confirmed never reaches it, so the old search and its rows stay as they were.
- * A search ended in the meantime stays ended. Run role or owner.
+ *
+ * A change counts only while the search it replaces is live. The predecessor is read first and
+ * locked, so an end_search cannot slip in between: when the buyer ended it, or another change
+ * replaced it, while this read-back was with the provider, the buyer has said to stop watching
+ * that search, so the change is ended too (pending to ended, while it still waits on this very
+ * text) and nothing is carried. A paused predecessor is live: the change replaces it, and the
+ * new search runs. A search ended in the meantime stays ended. Run role or owner.
  */
 export async function activateReadBack(
   tx: Tx,
@@ -119,16 +125,27 @@ export async function activateReadBack(
   readBack: { search: string; replaces?: string | undefined },
   now: Date,
 ): Promise<void> {
+  const waitingOnThis = and(
+    eq(searches.id, readBack.search),
+    eq(searches.status, "pending"),
+    eq(searches.readBackActionId, actionId),
+  );
+  if (readBack.replaces) {
+    const [predecessor] = await tx
+      .select({ status: searches.status })
+      .from(searches)
+      .where(eq(searches.id, readBack.replaces))
+      .limit(1)
+      .for("update");
+    if (!predecessor || !LIVE_STATUSES.includes(predecessor.status)) {
+      await tx.update(searches).set({ status: "ended", endedAt: now }).where(waitingOnThis);
+      return;
+    }
+  }
   const [activated] = await tx
     .update(searches)
     .set({ status: "active" })
-    .where(
-      and(
-        eq(searches.id, readBack.search),
-        eq(searches.status, "pending"),
-        eq(searches.readBackActionId, actionId),
-      ),
-    )
+    .where(waitingOnThis)
     .returning({ id: searches.id });
   if (!activated || !readBack.replaces) {
     return;
@@ -138,4 +155,36 @@ export async function activateReadBack(
     .set({ status: "replaced", endedAt: now })
     .where(and(eq(searches.id, readBack.replaces), inArray(searches.status, [...LIVE_STATUSES])));
   await carryShown(tx, { from: readBack.replaces, to: readBack.search }, now);
+}
+
+/**
+ * Why a read-back text may no longer be sent, in fixed words that name no id, or undefined
+ * when it may. Asked by the outbox just before the provider is reached: the search it reads
+ * back must still be pending, waiting on it, and a change's predecessor must still be live.
+ * A read-back sent after the buyer ended the search, or after another change replaced it,
+ * would say the buyer is being watched for a search they stopped. Run role or owner.
+ */
+export async function readBackNoLongerDue(
+  tx: Tx,
+  readBack: { search: string; replaces?: string | undefined },
+): Promise<string | undefined> {
+  const [search] = await tx
+    .select({ status: searches.status })
+    .from(searches)
+    .where(eq(searches.id, readBack.search))
+    .limit(1);
+  if (search?.status !== "pending") {
+    return "the search this text reads back is no longer waiting for it";
+  }
+  if (readBack.replaces) {
+    const [predecessor] = await tx
+      .select({ status: searches.status })
+      .from(searches)
+      .where(eq(searches.id, readBack.replaces))
+      .limit(1);
+    if (!predecessor || !LIVE_STATUSES.includes(predecessor.status)) {
+      return "the search this change replaces has ended";
+    }
+  }
+  return undefined;
 }

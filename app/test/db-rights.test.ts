@@ -19,6 +19,7 @@ import {
 import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import { carryShown, storeListings } from "../src/listings/store.js";
 import type { CleanListing } from "../src/listings/types.js";
+import { activateReadBack } from "../src/searches/store.js";
 import { freshDatabase, refusal } from "./helpers.js";
 
 let database: Database;
@@ -696,6 +697,89 @@ describe("the run role's rights on what listings, searches and plans need", () =
     await systemRun(database.db, (tx) =>
       tx.update(listings).set({ lastSeenAt: new Date() }).where(mine),
     );
+  });
+
+  it("lets a run end a change whose predecessor is no longer live, and make one active whose predecessor is paused", async () => {
+    const scope = await newScope();
+    const now = new Date();
+    /** A search pending on its own sent read-back, as the step that records it finds it. */
+    const changeOf = async (replaces: string | undefined) => {
+      const search = await addSearch(scope);
+      const readBack = { search, ...(replaces ? { replaces } : {}) };
+      const actionId = await addAction(scope, "message.send", { readBack });
+      await scope.run((tx) =>
+        tx.update(searches).set({ readBackActionId: actionId }).where(eq(searches.id, search)),
+      );
+      return { search, actionId, readBack };
+    };
+    const statusOf = async (id: string) =>
+      (await scope.run((tx) => tx.select().from(searches).where(eq(searches.id, id))))[0];
+    const activate = (change: Awaited<ReturnType<typeof changeOf>>) =>
+      scope.run(async (tx) => {
+        const who = await tx.execute(sql`select current_user::text as name`);
+        const rows = (Array.isArray(who) ? who : (who as { rows: unknown[] }).rows) as {
+          name: string;
+        }[];
+        await activateReadBack(tx, change.actionId, change.readBack, now);
+        return rows[0]?.name;
+      });
+    // The first search, then two changes of it whose read-backs went out one after the other.
+    const original = await changeOf(undefined);
+    expect(await activate(original)).toBe("ambaron_app");
+    const shownId = await addListing(scope, original.search);
+    await scope.run((tx) =>
+      tx
+        .update(listings)
+        .set({ status: "shown", shownAt: now, shownSeq: 1, shownPrice: 25_000 })
+        .where(eq(listings.id, shownId)),
+    );
+    const first = await changeOf(original.search);
+    const second = await changeOf(original.search);
+    await activate(first);
+    expect((await statusOf(original.search))?.status).toBe("replaced");
+    expect((await statusOf(first.search))?.status).toBe("active");
+    // The second finds its predecessor already replaced: it is ended, and nothing is carried.
+    const [shownVin] = await scope.run((tx) =>
+      tx.select({ vin: listings.vin }).from(listings).where(eq(listings.id, shownId)),
+    );
+    const [copy] = await scope.run((tx) =>
+      tx
+        .insert(listings)
+        .values({
+          customerId: scope.customerId,
+          searchId: second.search,
+          provider: "stand-in",
+          providerRef: unique("ref"),
+          vin: shownVin?.vin ?? "",
+          year: 2022,
+          make: "Honda",
+          model: "CR-V",
+          expiresAt: new Date(Date.now() + 45 * 86_400_000),
+        })
+        .returning({ id: listings.id }),
+    );
+    expect(await activate(second)).toBe("ambaron_app");
+    expect(await statusOf(second.search)).toMatchObject({ status: "ended", endedAt: now });
+    expect((await statusOf(first.search))?.status).toBe("active");
+    const [kept] = await scope.run((tx) =>
+      tx
+        .select()
+        .from(listings)
+        .where(eq(listings.id, copy?.id ?? "")),
+    );
+    expect(kept).toMatchObject({ status: "considered", shownSeq: null });
+    // An ended successor stays ended, whatever comes later.
+    await activate(second);
+    expect((await statusOf(second.search))?.status).toBe("ended");
+
+    // A paused predecessor is live: the change goes through and the new search runs.
+    await scope.run((tx) =>
+      tx.update(searches).set({ status: "paused" }).where(eq(searches.id, first.search)),
+    );
+    const third = await changeOf(first.search);
+    await activate(third);
+    expect((await statusOf(first.search))?.status).toBe("replaced");
+    expect((await statusOf(third.search))?.status).toBe("active");
   });
 
   it("lets a run carry shown cars into the search that replaces theirs, and leaves gone cars and other buyers' alone", async () => {
