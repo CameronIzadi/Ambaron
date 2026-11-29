@@ -47,6 +47,8 @@ export type QuoteProblem =
   | "amount_not_real"
   /** A price, a fee, an add-on or a tax below zero, or a discount or trade-in above it. */
   | "wrong_sign"
+  /** A line's label is not what quoteLabel gives back for it: it was stored uncleaned. */
+  | "label_not_clean"
   /** Not one price line. */
   | "no_price"
   | "two_prices"
@@ -61,7 +63,7 @@ export type QuoteProblem =
 
 export interface QuoteCheck {
   /**
-   * Itemised: real lines (none of too_many_lines, amount_not_real or wrong_sign), one price
+   * Itemised: real lines (none of the problems in UNREAL below), one price
    * line, at least one tax or fee line, and a stated total above zero. What the pass's
    * guarantee counts. A quote can be itemised and still not add up: that is a problem of its
    * own, raised with the dealer.
@@ -110,6 +112,7 @@ const ORDER: readonly QuoteProblem[] = [
   "too_many_lines",
   "amount_not_real",
   "wrong_sign",
+  "label_not_clean",
   "no_price",
   "two_prices",
   "no_tax_or_fee",
@@ -119,7 +122,12 @@ const ORDER: readonly QuoteProblem[] = [
 ];
 
 /** The problems that make a quote's lines not real, so that it is neither itemised nor summed. */
-const UNREAL: readonly QuoteProblem[] = ["too_many_lines", "amount_not_real", "wrong_sign"];
+const UNREAL: readonly QuoteProblem[] = [
+  "too_many_lines",
+  "amount_not_real",
+  "wrong_sign",
+  "label_not_clean",
+];
 
 const realCents = (cents: number) =>
   Number.isSafeInteger(cents) && Math.abs(cents) <= QUOTE_CENTS_MAX;
@@ -142,6 +150,11 @@ export function checkQuote(quote: WrittenQuote): QuoteCheck {
       (line.cents > 0 && !POSITIVE_ALLOWED.has(line.kind))
     ) {
       found.add("wrong_sign");
+    }
+    // A label reaches the buyer and the model as written, so a raw one (a direction override,
+    // a NUL, a link) must have gone through quoteLabel before it was stored.
+    if (typeof line.label !== "string" || line.label !== quoteLabel(line.label)) {
+      found.add("label_not_clean");
     }
   }
   const prices = lines.filter((line) => line.kind === "price").length;

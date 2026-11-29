@@ -14,7 +14,11 @@ import {
   type WrittenQuote,
 } from "../src/dealers/quotes.js";
 
-const line = (kind: QuoteLine["kind"], cents: number, label: string = kind): QuoteLine => ({
+const line = (
+  kind: QuoteLine["kind"],
+  cents: number,
+  label: string = kind.replaceAll("_", " "),
+): QuoteLine => ({
   kind,
   label,
   cents,
@@ -235,6 +239,25 @@ describe("a quote whose lines are not real", () => {
     expect(checkQuote(quote({ lines: most, statedTotalCents: 100 + QUOTE_LINES_MAX - 1 }))).toEqual(
       { itemised: true, sums: true, differenceCents: 0, problems: [] },
     );
+  });
+
+  it("is neither itemised nor summed when a label is not one quoteLabel would keep", () => {
+    const raw = `Doc${String.fromCharCode(0x202e)} fee${String.fromCharCode(0)}`;
+    expect(quoteLabel(raw)).not.toBe(raw);
+    for (const label of [raw, "  Doc fee", "see https://dealer.example/pay", "x".repeat(81)]) {
+      const lines = LINES.map((each, at) => (at === 1 ? { ...each, label } : each));
+      expect(checkQuote(quote({ lines })), JSON.stringify(label).slice(0, 40)).toEqual({
+        itemised: false,
+        sums: false,
+        differenceCents: null,
+        problems: ["label_not_clean"],
+      });
+    }
+    // A label that is what quoteLabel gives back passes, an empty one included.
+    for (const label of [quoteLabel(raw), ""]) {
+      const lines = LINES.map((each, at) => (at === 1 ? { ...each, label } : each));
+      expect(checkQuote(quote({ lines })).problems).toEqual([]);
+    }
   });
 
   it("is neither itemised nor summed with an amount no real quote has", () => {
