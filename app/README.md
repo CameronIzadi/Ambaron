@@ -176,6 +176,8 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 - **Notes and tasks record which kind of run wrote them, not where their content came from.**
 - **`propose_payment` is off unless `PAY_ON_BEHALF=stand-in`, and production refuses that.** Every payment waits for the buyer's tap and then fails in fixed words. Its grounding shows only that the payee's words appeared in one of the buyer's last six messages, not who the payee is. Payee identity is to be redesigned before any real provider.
 - **`update_card` reads a field and its value with a few plain checks, not a parser.** It still lets through a licence number written inside other words, and a bare date or number under a field name that says nothing about it.
+- **What a model says about cars in general is not checked.** Its rules let it answer a general question (how two models compare, what a trim adds, a model line's fuel economy) from what it knows, with a figure only as approximate and for a named version and years. Nothing checks such a figure, and a model can be wrong or out of date. Every figure of a car in the buyer's lists is still written by code.
+- **A model's plain text is sent as its reply unless it opens with a brace.** That one shape is taken for a tool call gone astray (a real model sent one on 2026-11-28) and the fixed line goes instead. Any other malformed plain text would still reach the buyer.
 
 **The database**
 
