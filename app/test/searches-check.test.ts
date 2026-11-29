@@ -22,22 +22,27 @@ import {
   NEW_CARS_MOST,
   OVERLAP_MS,
   RequestPace,
+  SAVE_LOOK_BACK_MS,
   SearchCheck,
   STATS_CALLS_MAX,
   TOO_MANY_NEW_LINE,
 } from "../src/searches/check.js";
 import { nextCheckAt } from "../src/searches/schedule.js";
+import { FIRST_RESULTS } from "../src/searches/tools.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
 import { listingQuery } from "./listing-fixtures.js";
 import {
   alertsHandled,
+  CRV,
   carsOf,
   checkFor,
   FakePace,
   fakeListings,
   greetedBuyer,
+  once,
   PAST_OVERLAP_MINUTES,
   runningSearch,
+  says,
   searchesOf,
   searchScript,
   setPlan,
@@ -819,16 +824,20 @@ describe("a check", () => {
     expect(pace.waits).toEqual([10_000]);
   });
 
-  it("asks for cars listed since the last check, less an overlap of three hours", async () => {
+  it("asks for cars listed since the last check, less an overlap of three hours, and never before an hour ahead of the save", async () => {
     const { h, scope } = await setup();
     expect(OVERLAP_MS).toBe(3 * HOUR);
+    expect(SAVE_LOOK_BACK_MS).toBe(HOUR);
     const id = await runningSearch(h, scope);
-    await makeDue(h, id);
-    await checkFor(h).run();
-    const first = newestAsked(h).at(-1)?.query.listedAfter;
-    const made = (await searchRow(h, id))?.createdAt;
-    expect(first?.getTime()).toBe((made?.getTime() ?? 0) - 3 * HOUR);
-    h.clock.advanceMinutes(24 * 60);
+    const made = (await searchRow(h, id))?.createdAt.getTime() ?? 0;
+    // The first check, and one whose last check was at the save: the save's floor holds.
+    for (let i = 0; i < 2; i += 1) {
+      await makeDue(h, id);
+      await checkFor(h).run();
+      expect(newestAsked(h).at(-1)?.query.listedAfter?.getTime()).toBe(made - HOUR);
+      h.clock.advanceMinutes(24 * 60);
+    }
+    // Past the floor, the overlap.
     await makeDue(h, id);
     await checkFor(h).run();
     expect(newestAsked(h).at(-1)?.query.listedAfter?.getTime()).toBe(
@@ -837,9 +846,47 @@ describe("a check", () => {
     expect(MINUTE).toBe(60_000);
   });
 
+  it("does not offer a car the save passed over as new, and finds one listed half an hour before the save that the provider showed later", async () => {
+    const h = harness(database, {
+      script: searchScript({ "find me a cr-v": once("save_search", CRV) }),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    h.clock.advanceMinutes(PAST_OVERLAP_MINUTES);
+    const fake = fakeListings(h);
+    const saveAt = h.clock.now().getTime();
+    const listedAt = (minutes: number) => visorTime(new Date(saveAt - minutes * MINUTE));
+    // Two hours before the save, and older than the first results it keeps.
+    const passedOver = fake.add({ make: "Honda", model: "CR-V", listed_at: listedAt(120) });
+    for (let i = 0; i < FIRST_RESULTS + 2; i += 1) {
+      fake.add({ make: "Honda", model: "CR-V", listed_at: listedAt(100 - i * 3) });
+    }
+    await says(h, phone, "find me a cr-v");
+    const [search] = await searchesOf(h, scope);
+    expect(search?.status).toBe("active");
+    const id = search?.id ?? "";
+    const saved = await carsOf(h, id);
+    expect(saved).toHaveLength(FIRST_RESULTS);
+    expect(saved.some((car) => car.vin === passedOver.vin)).toBe(false);
+
+    // Listed half an hour before the save, and returned by the provider only after it.
+    h.clock.advanceMinutes(5);
+    const late = fake.add({ make: "Honda", model: "CR-V", listed_at: listedAt(30) });
+    await makeDue(h, id);
+    expect(await checkFor(h).run()).toMatchObject({ checked: 1, found: 1 });
+    expect(newestAsked(h).at(-1)?.query.listedAfter?.getTime()).toBe(saveAt - SAVE_LOOK_BACK_MS);
+    const cars = await carsOf(h, id);
+    const row = cars.find((car) => car.vin === late.vin);
+    expect(row).toMatchObject({ status: "considered", origin: "check" });
+    expect(cars.some((car) => car.vin === passedOver.vin)).toBe(false);
+    const [event] = await alertsHandled(h);
+    expect(event).toMatchObject({ items: [{ listingId: row?.id, kind: "new" }] });
+  });
+
   it("finds a car the provider shows late, listed two and a half hours before the last check, and keeps it once", async () => {
     const { h, scope } = await setup();
     const id = await runningSearch(h, scope);
+    // Checked a day after the save, so the save's floor is well behind the overlap.
+    h.clock.advanceMinutes(24 * 60);
     await makeDue(h, id);
     expect(await checkFor(h).run()).toMatchObject({ checked: 1, found: 0 });
     const lastChecked = (await searchRow(h, id))?.lastCheckedAt;
