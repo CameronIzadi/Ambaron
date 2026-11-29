@@ -1,6 +1,6 @@
 # Plans and billing: the contract
 
-What a free buyer and a Plus buyer may use, how use is counted, and how a buyer pays. The code is in `src/billing/`. The payment provider is Stripe, behind an interface with a stand-in, like every other provider. **None of it has met the live service.**
+What a free buyer and a Plus buyer may use, how use is counted, and how a buyer pays. The code is in `src/billing/`. The payment provider is Stripe, behind an interface with a stand-in, like every other provider. **The Stripe adapter met Stripe in test mode on 2026-11-29, in part, and nothing has run in live mode** ("What has met Stripe" below).
 
 This build charges the buyer for Plus. It does not pay anyone on the buyer's behalf, and it does not sell the $199 Buying Pass, which waits for the build that contacts dealers. The pass is one payment the buyer makes when they ask Ambaron to contact dealers, not a fee on a car bought, and it needs three things this contract does not have: a one-time payment, a pass with an end date, and refunds.
 
@@ -107,6 +107,23 @@ Two paid checkouts for one buyer land on the one provider customer, and can stil
 ## Settings
 
 `PAYMENTS` (`stripe` or `stand-in`; unset means the stand-in outside production and off in production), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PLUS`, `PLUS_PRICE_DOLLARS` (20), `TEXTS_PER_MONTH_FREE` (30), `TEXTS_PER_MONTH_PLUS` (150), `TEXTS_GRACE_FREE` (5), `TEXTS_GRACE_PLUS` (20). `PLUS_PRICE_DOLLARS` is only what the texts say: Stripe charges what the price object in `STRIPE_PRICE_PLUS` says, and the two are kept the same by hand.
+
+Setting up Stripe in test mode (as run on 2026-11-29):
+
+- The Plus price, the secret key and the listener must all be in the same test environment of the Stripe account. A price made in another one is answered with "Stripe refused the request".
+- To forward deliveries to one machine, run `stripe listen --all-snapshot --forward-to localhost:3000/webhooks/stripe` and set `STRIPE_WEBHOOK_SECRET` to that listener's signing secret. Stripe's command-line tool, version 1.55.15, refuses `stripe listen --forward-to` without one of `--events`, `--all-snapshot` or `--all-thin`.
+
+## What has met Stripe
+
+Between 01:16 and 01:32 UTC on 2026-11-29 (the evening of 28 November in Miami), through this code, against Stripe in test mode with a test secret key, on one machine with a local PGlite database and with texting through Linq to one real phone:
+
+- A first request was refused by Stripe, because the price id in `STRIPE_PRICE_PLUS` belonged to a different test environment of the account than the secret key. The adapter reported it as "Stripe refused the request", and the buyer was told the link could not be sent. Which of the adapter's calls was refused was not recorded: the run's record kept only the adapter's words, and now keeps the status and the code after them (see "The provider interface").
+- With the settings corrected, a buyer's text asking for Plus made a Stripe customer (`POST /v1/customers`) and a checkout session in subscription mode for that customer and the Plus price (`POST /v1/checkout/sessions`). The checkout page's address passed the adapter's check of Stripe's hosts, and the text carrying it went out with the link put in at send time.
+- The buyer paid on Stripe's page with Stripe's published test card.
+- Deliveries reached `/webhooks/stripe` through Stripe's command-line tool, version 1.55.15 (`stripe listen --all-snapshot --forward-to localhost:3000/webhooks/stripe`), signed with that listener's secret. About a dozen were verified; three were taken as prompts to ask for the plan and the rest were answered as ignored. One older answer was dropped because a later ask had started (the guard on `lookup_seq`, rule 12). The plan was read from Stripe's present state (`GET /v1/subscriptions`), changed to Plus, and one fixed text was sent.
+- The whole message `manage plan` made a billing portal session (`POST /v1/billing_portal/sessions`), and the text with its link went out.
+
+Not run: a delivery signed by Stripe's own servers to a registered endpoint (only the listener's); a subscription ending, so the path back to the free plan and its text; a failed or asynchronous payment; a repeat of the same delivery; anything in live mode. Whether the buyer could cancel or change a card on the portal page was not checked.
 
 ## Tests this contract needs
 

@@ -168,7 +168,7 @@ Housekeeping (`housekeeping` in `src/app.ts`) runs every minute: the timer pass,
 | Texting              | `FakeMessaging` records what it was asked to send. With the Linq settings, `LinqMessaging` | Linq. Met the live service in part, before the fork and on 28 November 2026              |
 | Model                | `ScriptedModel` in tests, `DemoModel` locally                                              | `OpenAIModel`. Met the live API before the fork and on 28 November 2026                  |
 | Listings             | `FakeListings`, made-up cars around ZIP 33101                                              | `VisorListings`. Met the live service in part on 28 November 2026                        |
-| Payments             | `FakePayments`, made-up checkout addresses and signed deliveries                           | `StripePayments`, never run                                                              |
+| Payments             | `FakePayments`, made-up checkout addresses and signed deliveries                           | `StripePayments`. Met Stripe in test mode in part on 29 November 2026, not in live mode  |
 | Queue                | `InlineQueue`                                                                              | Inngest. Run on its local dev server, not on its cloud                                   |
 | Database             | PGlite, in process                                                                         | A hosted Postgres. A local PostgreSQL 18 server ran the earlier migrations and the tests |
 | Paying for the buyer | `propose_payment` with `PAY_ON_BEHALF=stand-in`: every payment fails in fixed words        | Not decided                                                                              |
