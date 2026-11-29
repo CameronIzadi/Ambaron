@@ -114,29 +114,33 @@ The same server serves a small website, built to `docs/account.md`. `GET /` has 
 
 ## Layout
 
-| Path              | What is in it                                                                                                                                                              |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/db/`         | Tables (`schema.ts`), the database handle, the shared queries and locks, and `scope.ts`, which limits a run to one customer                                                |
-| `drizzle/`        | SQL migrations: `0000_tables.sql` (generated), `0001_row_security.sql` and `0002_search_read_back.sql` (hand-written: the run role, grants, checks, policies and triggers) |
-| `src/events/`     | Event shapes and the router                                                                                                                                                |
-| `src/agent/`      | The runner, the gates, the context builder, the tools, policy, the trace, and the model interface with its implementations                                                 |
-| `src/actions/`    | The action record (outbox) and the payloads of each kind of action                                                                                                         |
-| `src/listings/`   | The listings provider interface, the Visor adapter, the stand-in, the desk that is the only caller, stored cars, cards, the call ledger and the sweep                      |
-| `src/searches/`   | The search tools, the fields and the read-back, the check schedule, the timezone from a ZIP code, the scheduled check and the whole-message commands                       |
-| `src/alerts/`     | The alert runner, its two tools, what an alert reads and settles, its fixed words, and the opt-out gate with its owner-role write                                          |
-| `src/billing/`    | Plans and entitlements, the meter, the allowance gate, the payments interface, the Stripe adapter and its webhook reader, and the plan tools                               |
-| `src/timers/`     | The timer pass (`sweep.ts`), the `still_looking` handler, the limits on unasked texts and the count of them (`unasked.ts`)                                                 |
-| `src/account/`    | The website: sign-ups, sign-in links and sessions (`service.ts`, `signups.ts`), the pages, the typed phone number, the QR code, and the welcome gate (`welcome.ts`)        |
-| `src/approvals/`  | Approval links and the page the buyer taps                                                                                                                                 |
-| `src/channels/`   | The interface for texting, the stand-in and the Linq adapter                                                                                                               |
-| `src/secrets/`    | The vault that seals secrets, and the filter that removes card numbers and links from incoming text                                                                        |
-| `src/workflows/`  | The queue: in-process for local work, Inngest for production                                                                                                               |
-| `src/http/`       | The web server: health, approval pages, the website's routes, the Linq and Stripe webhooks, development pages                                                              |
-| `src/core/`       | Cleaning of outside names, ids and the clock                                                                                                                               |
-| `src/app.ts`      | Puts the pieces together                                                                                                                                                   |
-| `test/`           | One file per rule or part. No services needed. `postgres.test.ts` runs only against a real server                                                                          |
-| `scripts/demo.ts` | The buyer journey on one machine                                                                                                                                           |
-| `scripts/eval.ts` | The test conversations against the real model (`eval-lib.ts`, `eval-scenarios.json`, `eval-profiles.json`). The one script that can spend money                            |
+| Path               | What is in it                                                                                                                                                                                                              |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/db/`          | Tables (`schema.ts`), the database handle, the shared queries and locks, and `scope.ts`, which limits a run to one customer                                                                                                |
+| `src/db/schema/`   | One file for the tables of each later part of phase 1 (`features.ts`, `live.ts`, `pass.ts`, `shipping.ts`), all empty so far. `pass.ts` says how a table is added                                                          |
+| `drizzle/`         | SQL migrations: `0000_tables.sql` (generated), `0001_row_security.sql` and `0002_search_read_back.sql` (hand-written: the run role, grants, checks, policies and triggers)                                                 |
+| `src/events/`      | Event shapes and the router                                                                                                                                                                                                |
+| `src/agent/`       | The runner, the gates, the context builder, the tools, policy, the trace, and the model interface with its implementations                                                                                                 |
+| `src/agent/rules/` | The rules every run starts from (`base.ts`), and one file for the rule lines each later part of phase 1 adds, put together in `src/agent/rules.ts`                                                                         |
+| `src/actions/`     | The action record (outbox) and the payloads of each kind of action                                                                                                                                                         |
+| `src/listings/`    | The listings provider interface, the Visor adapter, the stand-in, the desk that is the only caller, stored cars, cards, the call ledger and the sweep                                                                      |
+| `src/searches/`    | The search tools, the fields and the read-back, the check schedule, the timezone from a ZIP code, the scheduled check and the whole-message commands                                                                       |
+| `src/alerts/`      | The alert runner, its two tools, what an alert reads and settles, its fixed words, and the opt-out gate with its owner-role write                                                                                          |
+| `src/billing/`     | Plans and entitlements, the meter, the allowance gate, the payments interface, the Stripe adapter and its webhook reader, and the plan tools                                                                               |
+| `src/timers/`      | The timer pass (`sweep.ts`), the `still_looking` handler, the limits on unasked texts and the count of them (`unasked.ts`)                                                                                                 |
+| `src/account/`     | The website: sign-ups, sign-in links and sessions (`service.ts`, `signups.ts`), the pages, the typed phone number, the QR code, and the welcome gate (`welcome.ts`)                                                        |
+| `src/approvals/`   | Approval links and the page the buyer taps                                                                                                                                                                                 |
+| `src/channels/`    | The interface for texting, the stand-in and the Linq adapter                                                                                                                                                               |
+| `src/estimate/`    | The out-the-door estimate's seam (`docs/estimate.md`): its types, the check every estimate passes, a stand-in for tests, and an empty list of tools                                                                        |
+| `src/dealers/`     | The dealer channel's seam, email only (`docs/dealers.md`): the adapter interface and its stand-in, the written quote and its check, and an empty list of tools                                                             |
+| `src/secrets/`     | The vault that seals secrets, and the filter that removes card numbers and links from incoming text                                                                                                                        |
+| `src/workflows/`   | The queue: in-process for local work, Inngest for production                                                                                                                                                               |
+| `src/http/`        | The web server: health, approval pages, the website's routes, the Linq and Stripe webhooks, development pages                                                                                                              |
+| `src/core/`        | Cleaning of outside names, ids and the clock                                                                                                                                                                               |
+| `src/app.ts`       | Puts the pieces together                                                                                                                                                                                                   |
+| `test/`            | One file per rule or part. No services needed. `postgres.test.ts` runs only against a real server                                                                                                                          |
+| `scripts/demo.ts`  | The buyer journey on one machine                                                                                                                                                                                           |
+| `scripts/eval.ts`  | The test conversations against the real model (`eval-lib.ts`, `eval-profiles.json`, and the scenarios in `eval-scenarios/`, one file for each part, read in the order of their names). The one script that can spend money |
 
 ## Rules
 
@@ -239,6 +243,9 @@ See `.env.example`. With no settings, everything runs locally with stand-ins and
 - **Plans and payments:** `PAYMENTS`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PLUS`, `TEXTS_PER_MONTH_FREE`, `TEXTS_PER_MONTH_PLUS`, `TEXTS_GRACE_FREE`, `TEXTS_GRACE_PLUS`. The three Stripe settings together, and exactly when `PAYMENTS` is `stripe`.
 - **The queue:** `QUEUE`, `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`.
 - **Others:** `APPROVAL_TTL_MINUTES`, and `PAY_ON_BEHALF` (the stand-in payment tool).
+- **The dealer channel:** `DEALER_EMAIL`, `off` unless set (and valid in production) or `stand-in`, which production refuses. No real provider is built.
+
+The rest of phase 1 adds its settings in a section of its own, one for each part, at the end of `src/config.ts` and of `.env.example`.
 
 The server and `npm run db:migrate` read `.env` from this folder at start; a setting already in the environment wins. A problem with a setting is reported in fixed words that name it and never print its value. Production refuses to start without `DATABASE_URL`, `AMBARON_VAULT_KEY`, `OPENAI_API_KEY`, an `https` `PUBLIC_BASE_URL` and a real texting provider, with any stand-in, with `SIGNUP_REQUIRED` off, or with `PAY_ON_BEHALF` on.
 
