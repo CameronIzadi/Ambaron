@@ -83,9 +83,11 @@ export function carDetailsForModel(row: ListingRow) {
 /**
  * The cars shown to the buyer in the last two weeks, newest first, each once. A changed search
  * carries a shown car into a row of its own (docs/searches.md, "A changed search"), so one car
- * can have a row in the old search and one in the new, with the same number: only the row
- * first seen latest is given, the one of the live search, so that "number 2" names one car and
- * one id. In the buyer's scope.
+ * can have a row in the old search and one in the new, with the same number. Only one row a VIN
+ * is given: the one the buyer was shown last, so its number is the one the buyer last read, and
+ * of rows shown at the same moment (a carried row has its source's shown_at) the one first seen
+ * latest, which is the live search's. So "number 2" names one car and one id. In the buyer's
+ * scope.
  */
 export async function recentlyShownCars(tx: Tx, now: Date, limit: number): Promise<ListingRow[]> {
   const recent = and(
@@ -97,7 +99,7 @@ export async function recentlyShownCars(tx: Tx, now: Date, limit: number): Promi
     .selectDistinctOn([listings.vin], { id: listings.id })
     .from(listings)
     .where(recent)
-    .orderBy(listings.vin, desc(listings.firstSeenAt), desc(listings.id));
+    .orderBy(listings.vin, desc(listings.shownAt), desc(listings.firstSeenAt), desc(listings.id));
   return tx
     .select()
     .from(listings)

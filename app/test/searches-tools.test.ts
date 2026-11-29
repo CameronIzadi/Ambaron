@@ -23,6 +23,7 @@ import {
 import { systemRun } from "../src/db/scope.js";
 import { fieldsOf, NO_POSTAL_CODE, NOTHING_NAMED, type SearchRow } from "../src/searches/fields.js";
 import { FIRST_RESULTS, REPLY_FIRST } from "../src/searches/tools.js";
+import { recentlyShownCars } from "../src/searches/view.js";
 import {
   endedText,
   matchesText,
@@ -1238,6 +1239,52 @@ describe("show_matches and car_details", () => {
 });
 
 describe("what the model is shown of searches and cars", () => {
+  it("names each car once, by the row the buyer was shown last, and of two shown together by the newer", async () => {
+    const h = withSearch();
+    const { scope } = await greetedBuyer(h);
+    const [older, newer] = [await runningSearch(h, scope), await runningSearch(h, scope)];
+    const at = (minutes: number) => new Date(h.clock.now().getTime() - minutes * 60_000);
+    const row = (
+      searchId: string,
+      vin: string,
+      over: { firstSeenAt: Date; shownAt: Date; shownSeq: number },
+    ) => ({
+      customerId: scope.customerId,
+      searchId,
+      provider: "stand-in",
+      providerRef: `ref-${randomUUID()}`,
+      vin,
+      year: 2022,
+      make: "Honda",
+      model: "CR-V",
+      status: "shown" as const,
+      shownPrice: 25_000,
+      lastSeenAt: over.firstSeenAt,
+      expiresAt: new Date(h.clock.now().getTime() + 86_400_000),
+      ...over,
+    });
+    const [later, carried] = ["1HGCR2F30HA000001", "1HGCR2F30HA000002"];
+    const inserted = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .insert(listings)
+        .values([
+          // Shown under the older search after the newer one had shown it, as number 5.
+          row(older, later, { firstSeenAt: at(300), shownAt: at(10), shownSeq: 5 }),
+          row(newer, later, { firstSeenAt: at(200), shownAt: at(100), shownSeq: 2 }),
+          // Carried: the same shown_at as its source, first seen later.
+          row(older, carried, { firstSeenAt: at(300), shownAt: at(50), shownSeq: 1 }),
+          row(newer, carried, { firstSeenAt: at(20), shownAt: at(50), shownSeq: 1 }),
+        ])
+        .returning(),
+    );
+    const cars = await scope.run((tx) => recentlyShownCars(tx, h.clock.now(), 24));
+    expect(cars.map((car) => [car.vin, car.searchId, car.shownSeq])).toEqual([
+      [later, older, 5],
+      [carried, newer, 1],
+    ]);
+    expect(inserted).toHaveLength(4);
+  });
+
   it("lists the buyer's searches and the cars shown lately in the note code writes, and nothing of them in the rules", async () => {
     const h = withSearch({
       "what am i watching": (_request, outputs) => (outputs.length === 0 ? [] : undefined),
