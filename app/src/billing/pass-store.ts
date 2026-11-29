@@ -1,0 +1,451 @@
+// The owner role's reads and writes of the Buying Pass (docs/pass.md). The run role may read
+// what a pass is and write nothing of it (drizzle/0009_pass_rights.sql), so every write of a
+// pass, and every read of the provider's ids for one, happens here and nowhere else. Every query
+// names the customer itself: row security does not apply to the owner.
+//
+// A pass changes only from what the payment provider says when asked, by the rule a plan follows
+// (docs/billing.md, rule 12): each ask takes the next `lookup_seq` under the buyer's lock, and
+// an answer is applied only while that number is still the latest.
+
+import { and, asc, eq, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
+import type { ActionRow, Outbox } from "../actions/outbox.js";
+import { allowMessageToCustomer } from "../agent/policy.js";
+import { cleanLabel } from "../core/clean.js";
+import { idempotencyKey } from "../core/ids.js";
+import type { Db, Tx } from "../db/client.js";
+import { lockCustomer } from "../db/queries.js";
+import { type PassStatus, passes } from "../db/schema/pass.js";
+import { billingAccounts, customers } from "../db/schema.js";
+import { systemRun } from "../db/scope.js";
+import type { PassChanged } from "../events/types.js";
+import type { BuyerPass } from "./entitlements.js";
+import { PASS_LINK, type PassSettings, passLiveText } from "./pass-wording.js";
+import type { PassPresent } from "./payments.js";
+
+/** The longest promotion code kept, after cleanLabel. The CHECK on the column says the same. */
+const PROMOTION_CODE_MAX = 60;
+
+/**
+ * The buyer's Buying Pass as `entitlementsFor` takes it (src/billing/entitlements.ts), with the
+ * database's own clock read in the same query, and so the same transaction, as the pass's row:
+ * a live pass carries its end and that moment, and gives outreach only while the moment is
+ * before the end. "ended" when the buyer has only ended passes, "none" otherwise; a checkout
+ * not yet paid is no pass.
+ *
+ * It reads only the columns the run role is granted, so it works inside a run's own scope as
+ * well as for the owner. This is the one place that says whether a buyer has a pass: everything
+ * later in this stream that may contact a dealer asks it.
+ */
+export async function readBuyerPass(tx: Tx, customerId: string): Promise<BuyerPass> {
+  const rows = await tx
+    .select({
+      status: passes.status,
+      endsAt: passes.endsAt,
+      // now() is the transaction's start on the database's clock: never the app's clock, an
+      // event's time or a model's (the comment on BuyerPass says why).
+      asOf: sql<Date>`now()`.mapWith(passes.endsAt),
+    })
+    .from(passes)
+    .where(and(eq(passes.customerId, customerId), inArray(passes.status, ["live", "ended"])));
+  const live = rows.find((row) => row.status === "live");
+  if (live?.endsAt) {
+    return { kind: "live", endsAt: live.endsAt, asOf: live.asOf };
+  }
+  return rows.length > 0 ? { kind: "ended" } : { kind: "none" };
+}
+
+/** readBuyerPass as the owner, for code that holds no scope of the buyer's. */
+export function buyerPassOf(db: Db, customerId: string): Promise<BuyerPass> {
+  return systemRun(db, (tx) => readBuyerPass(tx, customerId));
+}
+
+/** What the owner keeps of one pass that an ask needs. */
+export interface StoredPass {
+  id: string;
+  customerId: string;
+  status: PassStatus;
+  provider: string;
+  providerSessionId: string;
+}
+
+const STORED = {
+  id: passes.id,
+  customerId: passes.customerId,
+  status: passes.status,
+  provider: passes.provider,
+  providerSessionId: passes.providerSessionId,
+};
+
+/** The buyer's pass that is offered or live, if there is one: at most one of each is stored. */
+export async function openPasses(db: Db, customerId: string): Promise<StoredPass[]> {
+  return systemRun(db, (tx) =>
+    tx
+      .select(STORED)
+      .from(passes)
+      .where(and(eq(passes.customerId, customerId), inArray(passes.status, ["offered", "live"])))
+      .orderBy(asc(passes.offeredAt)),
+  );
+}
+
+/** `reconcile_due_at` set to `at`, or kept when it is already set earlier. */
+function dueBy(at: Date) {
+  const time = sql`${at.toISOString()}::timestamptz`;
+  return sql`least(coalesce(${passes.reconcileDueAt}, ${time}), ${time})`;
+}
+
+/**
+ * The pass a verified delivery about a checkout is a prompt for, found by the provider and the
+ * checkout's id and by nothing else in the delivery (docs/pass.md, "The webhook"), or undefined
+ * when no stored pass names that checkout. In the same step, under the buyer's lock, the pass is
+ * owed an ask by `owedBy` at the latest and its `lookup_seq` moves on, so an ask that started
+ * before this delivery arrived is not applied, and a delivery whose event is then dropped still
+ * leaves housekeeping an ask to make. The event carries the buyer's bound provider customer and
+ * the payment id already on record, for the record only: the session's id is carried nowhere.
+ */
+export async function passForSession(
+  db: Db,
+  input: { provider: string; sessionId: string; eventId: string; owedBy: Date },
+): Promise<PassChanged | undefined> {
+  return systemRun(db, async (tx) => {
+    const [found] = await tx
+      .select({ id: passes.id, customerId: passes.customerId })
+      .from(passes)
+      .where(
+        and(eq(passes.provider, input.provider), eq(passes.providerSessionId, input.sessionId)),
+      )
+      .limit(1);
+    if (!found) {
+      return undefined;
+    }
+    await lockCustomer(tx, found.customerId);
+    const [owed] = await tx
+      .update(passes)
+      .set({ lookupSeq: sql`${passes.lookupSeq} + 1`, reconcileDueAt: dueBy(input.owedBy) })
+      .where(eq(passes.id, found.id))
+      .returning({ providerPaymentId: passes.providerPaymentId });
+    if (!owed) {
+      return undefined;
+    }
+    const [binding] = await tx
+      .select({ provider: billingAccounts.provider, id: billingAccounts.providerCustomerId })
+      .from(billingAccounts)
+      .where(eq(billingAccounts.customerId, found.customerId))
+      .limit(1);
+    return {
+      type: "pass.changed",
+      source: "pass",
+      externalId: input.eventId,
+      customerId: found.customerId,
+      provider: input.provider,
+      providerCustomerId: binding?.provider === input.provider ? (binding.id ?? null) : null,
+      providerPaymentId: owed.providerPaymentId,
+    };
+  });
+}
+
+/** The passes of a buyer an ask is owed for, of this provider, the longest due first. */
+export async function passesOwed(
+  db: Db,
+  input: { customerId: string; provider: string; limit: number },
+): Promise<StoredPass[]> {
+  return systemRun(db, (tx) =>
+    tx
+      .select(STORED)
+      .from(passes)
+      .where(
+        and(
+          eq(passes.customerId, input.customerId),
+          eq(passes.provider, input.provider),
+          isNotNull(passes.reconcileDueAt),
+        ),
+      )
+      .orderBy(asc(passes.reconcileDueAt))
+      .limit(input.limit),
+  );
+}
+
+/** Up to `limit` passes of this provider, of any buyer, whose ask is due, the longest due first. */
+export async function passesDue(
+  db: Db,
+  input: { provider: string; now: Date; limit: number },
+): Promise<StoredPass[]> {
+  return systemRun(db, (tx) =>
+    tx
+      .select(STORED)
+      .from(passes)
+      .where(and(eq(passes.provider, input.provider), lte(passes.reconcileDueAt, input.now)))
+      .orderBy(asc(passes.reconcileDueAt))
+      .limit(input.limit),
+  );
+}
+
+/**
+ * Starts one ask of the provider about a pass, as the owner role under the buyer's lock, before
+ * the provider is asked: moves `lookup_seq` on and makes sure an ask is owed by `due` at the
+ * latest. Returns the new number, which the answer must still find to be applied.
+ */
+export async function startPassLookup(
+  db: Db,
+  input: { passId: string; customerId: string; due: Date },
+): Promise<number | undefined> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const [row] = await tx
+      .update(passes)
+      .set({ lookupSeq: sql`${passes.lookupSeq} + 1`, reconcileDueAt: dueBy(input.due) })
+      .where(and(eq(passes.id, input.passId), eq(passes.customerId, input.customerId)))
+      .returning({ lookupSeq: passes.lookupSeq });
+    return row?.lookupSeq;
+  });
+}
+
+/**
+ * The housekeeping pass's start of an ask: as startPassLookup, but only while the ask is still
+ * due at `now`, and with the time moved out to `until`, so two passes cannot both ask and a
+ * failed ask is already put off (docs/billing.md, rule 12, "Housekeeping's pass").
+ */
+export async function claimPassLookup(
+  db: Db,
+  input: { passId: string; customerId: string; now: Date; until: Date },
+): Promise<number | undefined> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const [row] = await tx
+      .update(passes)
+      .set({ lookupSeq: sql`${passes.lookupSeq} + 1`, reconcileDueAt: input.until })
+      .where(
+        and(
+          eq(passes.id, input.passId),
+          eq(passes.customerId, input.customerId),
+          lte(passes.reconcileDueAt, input.now),
+        ),
+      )
+      .returning({ lookupSeq: passes.lookupSeq });
+    return row?.lookupSeq;
+  });
+}
+
+/** What applying the provider's answer about a pass did. */
+export interface PassApplied {
+  /** False when nothing was written: a later ask has started, or the row is not the one asked about. */
+  applied: boolean;
+  /** The pass's status after the answer, when it was applied. */
+  status?: PassStatus | undefined;
+  /** The text that tells the buyer their pass is live, when this answer made it live. */
+  text?: ActionRow | undefined;
+}
+
+/** The key of the text that tells the buyer a pass is live: from the pass, so it is written once. */
+export function passLiveKey(passId: string): string {
+  return idempotencyKey("pass-live", passId);
+}
+
+/**
+ * Applies what the provider says of a pass's checkout now (docs/pass.md, rule 2), as the owner
+ * role in one transaction under the buyer's lock, only while `lookup_seq` is still this ask's
+ * and the row still names the checkout asked about.
+ *
+ * - "paid" makes an offered pass live: bought and starting at the database's own now(), ending
+ *   PASS_DAYS later, with the payment's id, the amount and the promotion code, cleaned, and the
+ *   text that tells the buyer recorded in the same transaction, keyed from the pass. A pass
+ *   already live changes nothing and texts nothing.
+ * - "expired" ends an offered pass with the reason checkout_expired, and sends nothing.
+ * - "open" and "processing" change nothing but when to ask again: `again`, so an offered pass
+ *   whose deliveries were lost is still asked about until it is paid or expired.
+ *
+ * Any answer applied clears the ask owed, unless it said to ask again.
+ */
+export async function applyPassAnswer(
+  db: Db,
+  outbox: Outbox,
+  input: {
+    passId: string;
+    customerId: string;
+    sessionId: string;
+    present: PassPresent;
+    lookupSeq: number;
+    conversationId: string;
+    settings: PassSettings;
+    /** When to ask again after an answer that the checkout is still open or processing. */
+    again: Date;
+    now: Date;
+  },
+): Promise<PassApplied> {
+  const { present } = input;
+  return systemRun(db, async (tx): Promise<PassApplied> => {
+    await lockCustomer(tx, input.customerId);
+    const [row] = await tx
+      .select({ status: passes.status, lookupSeq: passes.lookupSeq })
+      .from(passes)
+      .where(
+        and(
+          eq(passes.id, input.passId),
+          eq(passes.customerId, input.customerId),
+          eq(passes.providerSessionId, input.sessionId),
+        ),
+      )
+      .limit(1);
+    if (!row) {
+      return { applied: false };
+    }
+    if (row.lookupSeq !== input.lookupSeq) {
+      // A later ask has started, and its answer may be newer than this one. It applies its own,
+      // or leaves the ask it set owed; clearing that here would leave nothing to ask again.
+      console.info(
+        `pass: an answer about a pass was dropped because a later ask has started (pass ${input.passId})`,
+      );
+      return { applied: false };
+    }
+    const settled = { reconcileDueAt: null, updatedAt: input.now };
+    const own = and(eq(passes.id, input.passId), eq(passes.lookupSeq, input.lookupSeq));
+    if (present.kind === "open" || present.kind === "processing") {
+      await tx.update(passes).set({ reconcileDueAt: input.again, updatedAt: input.now }).where(own);
+      return { applied: true, status: row.status };
+    }
+    if (present.kind === "expired") {
+      if (row.status !== "offered") {
+        // A checkout that was paid cannot expire afterwards, and an ended pass stays ended.
+        await tx.update(passes).set(settled).where(own);
+        return { applied: true, status: row.status };
+      }
+      await tx
+        .update(passes)
+        .set({
+          ...settled,
+          status: "ended",
+          endReason: "checkout_expired",
+          endedAt: sql`now()`,
+        })
+        .where(own);
+      return { applied: true, status: "ended" };
+    }
+    if (row.status !== "offered") {
+      // Already live: the same payment told twice. An ended pass is the next piece's to judge.
+      await tx.update(passes).set(settled).where(own);
+      return { applied: true, status: row.status };
+    }
+    const [otherLive] = await tx
+      .select({ id: passes.id })
+      .from(passes)
+      .where(
+        and(
+          eq(passes.customerId, input.customerId),
+          eq(passes.status, "live"),
+          ne(passes.id, input.passId),
+        ),
+      )
+      .limit(1);
+    if (otherLive) {
+      // A second checkout paid while a pass is live. One open checkout at a time should make
+      // this impossible; if it happens, the payment is left for the pass's refunds to settle,
+      // and is not asked about again.
+      console.warn(
+        `pass: a pass was paid while another is live, so it was left as it is (pass ${input.passId})`,
+      );
+      await tx.update(passes).set(settled).where(own);
+      return { applied: true, status: row.status };
+    }
+    const code = present.promotionCode ? cleanLabel(present.promotionCode, PROMOTION_CODE_MAX) : "";
+    const [made] = await tx
+      .update(passes)
+      .set({
+        ...settled,
+        status: "live",
+        boughtAt: sql`now()`,
+        startsAt: sql`now()`,
+        endsAt: sql`now() + make_interval(days => ${input.settings.PASS_DAYS}::int)`,
+        providerPaymentId: present.providerPaymentId,
+        amountPaidCents: present.amountPaidCents,
+        promotionCode: code === "" ? null : code,
+      })
+      .where(own)
+      .returning({ endsAt: passes.endsAt });
+    if (!made?.endsAt) {
+      return { applied: false };
+    }
+    const [buyer] = await tx
+      .select({ timezone: customers.timezone })
+      .from(customers)
+      .where(eq(customers.id, input.customerId))
+      .limit(1);
+    const { action } = await outbox.record(tx, {
+      customerId: input.customerId,
+      kind: "message.send",
+      idempotencyKey: passLiveKey(input.passId),
+      payload: {
+        conversationId: input.conversationId,
+        body: passLiveText(made.endsAt, buyer?.timezone ?? "", input.settings),
+        notice: true,
+      },
+      status: "approved",
+      grant: allowMessageToCustomer("the fixed text that a Buying Pass is live"),
+    });
+    return { applied: true, status: "live", text: action };
+  });
+}
+
+/** Why a new pass checkout could not be stored. */
+export type OfferRefused = "has_live_pass" | "has_open_checkout";
+
+/**
+ * Stores a new pass checkout and the text that offers it, in one owner-role transaction under
+ * the buyer's lock (docs/pass.md, rule 2): the pass as "offered", owed an ask by `askBy`, so a
+ * lost delivery cannot leave a paid pass unlive, and the text with the sealed link. Both are
+ * written or neither, so a second try of the same event finds the text by its key, and the link
+ * is never sealed into a text before a stored row names its checkout. Refused, writing nothing,
+ * when the buyer already has a live pass or another open checkout.
+ */
+export async function storeOffer(
+  db: Db,
+  outbox: Outbox,
+  input: {
+    customerId: string;
+    provider: string;
+    sessionId: string;
+    sealedLink: string;
+    textKey: string;
+    runId: string;
+    conversationId: string;
+    body: string;
+    askBy: Date;
+    now: Date;
+  },
+): Promise<{ action: ActionRow } | { refused: OfferRefused }> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const open = await tx
+      .select({ status: passes.status })
+      .from(passes)
+      .where(
+        and(eq(passes.customerId, input.customerId), inArray(passes.status, ["offered", "live"])),
+      );
+    if (open.some((row) => row.status === "live")) {
+      return { refused: "has_live_pass" as const };
+    }
+    if (open.length > 0) {
+      return { refused: "has_open_checkout" as const };
+    }
+    await tx.insert(passes).values({
+      customerId: input.customerId,
+      provider: input.provider,
+      providerSessionId: input.sessionId,
+      offeredAt: input.now,
+      reconcileDueAt: input.askBy,
+      updatedAt: input.now,
+    });
+    const { action } = await outbox.record(tx, {
+      customerId: input.customerId,
+      runId: input.runId,
+      kind: "message.send",
+      idempotencyKey: input.textKey,
+      payload: {
+        conversationId: input.conversationId,
+        body: input.body,
+        sealed: { [PASS_LINK]: input.sealedLink },
+      },
+      status: "approved",
+      grant: allowMessageToCustomer("the fixed text that offers a Buying Pass"),
+    });
+    return { action };
+  });
+}
