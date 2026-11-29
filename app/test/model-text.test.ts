@@ -26,7 +26,7 @@ describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
     expect(hash(RULES)).toBe("645ee1b6541711d31f804ffe9961ff4b57b9f7937edba07465f849a623e89029");
     expect(hash(ALERT_RULES)).toBe(
-      "bc342cad83ba0ba9d081bbf24d202c023860545d056ee93f733885f700abc2e3",
+      "ec96f2cb80c42cc90bda63cce636a813b83971cb35ca1b9a355e2d41a5c7c666",
     );
   });
 
@@ -74,7 +74,7 @@ describe("the rules as buildContext puts them together", () => {
       customer: "99ff528b4026c52985b8a05d0f805942b744c7eebfa79001b84bbe06eeae233d",
       third_party: "1e2e3859e9a4f1e117ad12c8d24f173e27ef221cbff8a8a9e1a17096a5238527",
       system: "6b638b3ce1a424fe1f3ec7f57d26a3e0bd1f76e5eded725b2ec9650a37d67745",
-      alert: "857f7fb5bb44e9f6807964ab4ece0f97dd8083a0842e253d80a0f9a298588284",
+      alert: "650dc1cc3f3a9b5de7e36910c64e60c5bde60eb78250ccba9cc2ac04ccfa37af",
     });
   });
 });
