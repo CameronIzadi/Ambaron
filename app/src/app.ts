@@ -101,10 +101,19 @@ export interface BackgroundTimings {
 /** How often the server runs housekeeping when nothing else schedules it (QUEUE=inline). */
 export const HOUSEKEEPING_EVERY_MS = 60_000;
 
-/** What a stop found: how many jobs were still running at the deadline, and how many events were let go. */
+/** What a stop found when its grace ran out, or when the last work ended. */
 export interface StopReport {
+  /** Jobs still running at the deadline. */
   stillRunning: number;
+  /** Events let go, for another server to take at once. */
   released: number;
+  /**
+   * Events this process still held and did not let go, because a text of the buyer's was
+   * being sent or the row could not be reached. Each waits for its claim to go stale.
+   */
+  kept: number;
+  /** True when a housekeeping pass was still running at the deadline and was cut off. */
+  housekeepingCutOff: boolean;
 }
 
 export interface Ambaron {
@@ -533,13 +542,20 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       runner.stopClaiming();
       const pass = housekeepingTicker?.stop() ?? Promise.resolve();
       const jobs: PoolStopped = pool ? await pool.stop(graceMs) : { stillRunning: [] };
-      await settledBy(pass, deadline);
+      const passEnded = await settledBy(pass, deadline);
       // With Inngest there is no pool: the runs it called in for are waited for here.
       while (runner.holding() > 0 && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
-      const stillRunning = pool ? jobs.stillRunning.length : runner.holding();
-      return { stillRunning, released: await runner.releaseHeld() };
+      const held = runner.holding();
+      const stillRunning = pool ? jobs.stillRunning.length : held;
+      const released = await runner.releaseHeld();
+      return {
+        stillRunning,
+        released,
+        kept: Math.max(0, held - released),
+        housekeepingCutOff: !passEnded,
+      };
     })();
     return stopped;
   };
@@ -617,14 +633,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   };
 }
 
-/** Waits for a promise until a moment on the real clock, and no longer. */
-async function settledBy(work: Promise<unknown>, deadline: number): Promise<void> {
+/** Waits for a promise until a moment on the real clock, and no longer. True when it ended in time. */
+async function settledBy(work: Promise<unknown>, deadline: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()));
   });
   try {
-    await Promise.race([work, late]);
+    return await Promise.race([work.then(() => true), late]);
   } finally {
     clearTimeout(timer);
   }

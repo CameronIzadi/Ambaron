@@ -107,11 +107,16 @@ export function handleStopSignals(deps: {
     // A keep-alive connection with no request on it would hold the close open to the end.
     deps.server.closeIdleConnections?.();
     const report = await within(deps.app.stop(graceMs), graceMs + limits.appMs);
-    // A request still open now is cut off: its work was let go of with the rest.
-    deps.server.closeAllConnections?.();
+    // A request that was being answered has had the whole of the stop so far to finish, and
+    // gets a moment more. A connection that has gone idle meanwhile is closed first, so that
+    // only a request still open can hold the close.
+    deps.server.closeIdleConnections?.();
     try {
       await within(closed, limits.serverMs);
     } catch {
+      // Cut off. A webhook cut off before its event was stored is delivered again by its
+      // provider; one cut off after is in the database for the next server.
+      deps.server.closeAllConnections?.();
       log("Stopping: some connections were still open, and they end with the process.");
     }
     try {
@@ -126,10 +131,15 @@ export function handleStopSignals(deps: {
         "Stopping: the database's connections were still closing, and they end with the process.",
       );
     }
+    const finished =
+      report.stillRunning === 0 &&
+      report.released === 0 &&
+      report.kept === 0 &&
+      !report.housekeepingCutOff;
     log(
-      report.stillRunning === 0 && report.released === 0
+      finished
         ? "Stopped: all running work finished."
-        : `Stopped at the deadline. Jobs still running: ${report.stillRunning}. Events let go for another server to take: ${report.released}.`,
+        : `Stopped at the deadline. Jobs still running: ${report.stillRunning}. Events let go for another server to take: ${report.released}. Events left to their claim, which goes stale in ten minutes: ${report.kept}. Housekeeping pass cut off: ${report.housekeepingCutOff ? "yes" : "no"}.`,
     );
     exit(0);
   };

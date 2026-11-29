@@ -20,7 +20,8 @@ function gate(): { opened: Promise<void>; open(): void } {
 }
 
 async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-  for (let tries = 0; tries < 400; tries += 1) {
+  // Half a minute: a wait that gives up early on a busy machine fails a test whose code is right.
+  for (let tries = 0; tries < 6_000; tries += 1) {
     if (await condition()) {
       return;
     }
@@ -197,7 +198,7 @@ function stopFakes(
       steps.push(`app stops within ${graceMs} ms`);
       return options.appStop
         ? options.appStop(graceMs)
-        : (options.report ?? { stillRunning: 0, released: 0 });
+        : (options.report ?? { stillRunning: 0, released: 0, kept: 0, housekeepingCutOff: false });
     },
     async close() {
       steps.push("database closed");
@@ -224,11 +225,13 @@ describe("the stop signal", () => {
     const f = stopFakes();
     f.signals.emit("SIGTERM");
     expect(await f.exited).toBe(0);
+    // No connection is cut: a request being answered is let finish, and only idle
+    // connections are closed, before the work stops and again after.
     expect(f.steps).toEqual([
       "server stops listening",
       "idle connections closed",
       "app stops within 2000 ms",
-      "every connection closed",
+      "idle connections closed",
       "database closed",
     ]);
     expect(f.exits).toEqual([0]);
@@ -239,13 +242,26 @@ describe("the stop signal", () => {
   });
 
   it("says how many jobs were still running and how many events were let go", async () => {
-    const f = stopFakes({ report: { stillRunning: 2, released: 2 } });
+    const f = stopFakes({
+      report: { stillRunning: 3, released: 2, kept: 1, housekeepingCutOff: true },
+    });
     f.signals.emit("SIGINT");
     expect(await f.exited).toBe(0);
     expect(f.lines).toEqual([
       "Stopping: no new work is taken, and running work has 2 seconds to finish.",
-      "Stopped at the deadline. Jobs still running: 2. Events let go for another server to take: 2.",
+      "Stopped at the deadline. Jobs still running: 3. Events let go for another server to take: 2. Events left to their claim, which goes stale in ten minutes: 1. Housekeeping pass cut off: yes.",
     ]);
+  });
+
+  it("does not say all work finished when only a housekeeping pass was cut off", async () => {
+    const f = stopFakes({
+      report: { stillRunning: 0, released: 0, kept: 0, housekeepingCutOff: true },
+    });
+    f.signals.emit("SIGTERM");
+    expect(await f.exited).toBe(0);
+    expect(f.lines.at(-1)).toBe(
+      "Stopped at the deadline. Jobs still running: 0. Events let go for another server to take: 0. Events left to their claim, which goes stale in ten minutes: 0. Housekeeping pass cut off: yes.",
+    );
   });
 
   it("exits at once with 1 on a second signal while it is stopping", async () => {
@@ -253,7 +269,7 @@ describe("the stop signal", () => {
     const f = stopFakes({
       appStop: async () => {
         await held.opened;
-        return { stillRunning: 0, released: 0 };
+        return { stillRunning: 0, released: 0, kept: 0, housekeepingCutOff: false };
       },
     });
     f.signals.emit("SIGTERM");
@@ -276,7 +292,8 @@ describe("the stop signal", () => {
     const f = stopFakes({ serverCalls: false });
     f.signals.emit("SIGTERM");
     expect(await f.exited).toBe(0);
-    expect(f.steps.at(-1)).toBe("database closed");
+    // Only now are the connections that are still open cut.
+    expect(f.steps.slice(-2)).toEqual(["every connection closed", "database closed"]);
     expect(f.lines).toEqual([
       "Stopping: no new work is taken, and running work has 2 seconds to finish.",
       "Stopping: some connections were still open, and they end with the process.",
@@ -438,5 +455,86 @@ describe("letting go of a held event", () => {
     expect(event).toMatchObject({ status: "processing", attempts: 2 });
     modelHeld.open();
     expect((await blocked).status).toBe("skipped");
+  });
+
+  it("does not let go of an event while a text of its buyer's is being sent", async () => {
+    // The run that took the event over would find that text marked as on its way and take
+    // it for sent, when the request may never have left this process.
+    const modelHeld = gate();
+    let first = true;
+    const h = harness(database, {
+      queueMode: "manual",
+      script: async (request) => {
+        if (toolOutputs(request).length > 0) {
+          return { toolCalls: [] };
+        }
+        if (first) {
+          first = false;
+          await modelHeld.opened;
+        }
+        return { toolCalls: [call("reply_to_customer", { text: "Done.", finished: true })] };
+      },
+    });
+    const result = await h.text(newPhone(), "hello");
+    if (result.status !== "accepted") {
+      throw new Error("expected the text to be accepted");
+    }
+    h.ambaron.inlineQueue?.pending.splice(0);
+    const { runner } = h.ambaron;
+    const blocked = runner.processWaiting(result.customerId);
+    await until(() => h.model.requests.length === 1, "the run is waiting on the model");
+    const [sending] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .insert(actions)
+        .values({
+          customerId: result.customerId,
+          kind: "message.send",
+          idempotencyKey: "a-text-mid-send",
+          payload: {},
+          status: "sending",
+          policyReason: "for a test",
+        })
+        .returning({ id: actions.id }),
+    );
+    expect(await runner.releaseHeld()).toBe(0);
+    const row = async () => {
+      const [event] = await systemRun(h.ambaron.db, (tx) =>
+        tx.select().from(events).where(eq(events.id, result.eventId)),
+      );
+      return event;
+    };
+    expect(await row()).toMatchObject({ status: "processing", attempts: 1 });
+    // Once the text's outcome is settled, the event can be let go.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(actions)
+        .set({ status: "unknown" })
+        .where(eq(actions.id, sending?.id ?? "")),
+    );
+    expect(await runner.releaseHeld()).toBe(1);
+    expect(await row()).toMatchObject({ status: "received", attempts: 1 });
+    modelHeld.open();
+    expect(await blocked).toEqual({ ran: 0 });
+  });
+
+  it("hands straight back, uncounted, an event it claimed just as the stop began", async () => {
+    // The stop's own release cannot see a claim that was still on its way to the database.
+    const h = harness(database, { queueMode: "manual" });
+    const result = await h.text(newPhone(), "hello");
+    if (result.status !== "accepted") {
+      throw new Error("expected the text to be accepted");
+    }
+    h.ambaron.inlineQueue?.pending.splice(0);
+    const { runner } = h.ambaron;
+    // The claim is sent, and the stop begins before the database has answered it.
+    const claiming = runner.processEvent(result.eventId);
+    runner.stopClaiming();
+    expect((await claiming).status).toBe("skipped");
+    expect(runner.holding()).toBe(0);
+    expect(h.model.requests).toHaveLength(0);
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.id, result.eventId)),
+    );
+    expect(event).toMatchObject({ status: "received", attempts: 0 });
   });
 });

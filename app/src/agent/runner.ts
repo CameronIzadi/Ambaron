@@ -206,33 +206,51 @@ export class Runner {
   }
 
   /**
-   * Lets go of every event this process still holds, when a stop's grace has run out: each
+   * Lets go of the events this process still holds, when a stop's grace has run out: each
    * goes back to `received` if its claim is still this run's, so another server's poll finds
    * it at once instead of after STALE_CLAIM_MINUTES. The run it belonged to finds its claim
    * gone at its next write (ClaimLost) and stops. The attempt stays counted: a run cut off by
-   * a stop is one of the event's tries, as a run cut off by a crash is. A text that was
-   * mid-send when the run was cut off is left as after any crash, for the outbox's sweeps
-   * (rule 3). Returns how many events were let go.
+   * a stop is one of the event's tries, as a run cut off by a crash is. It cannot be handed
+   * back uncounted, because the next claim would then carry the same attempt number as the
+   * run being cut off, and that run would pass for the holder again.
+   *
+   * An event is NOT let go while a text of its buyer's is being sent. The run that takes a
+   * released event over would find that text still marked as on its way and take it for
+   * sent, when the request may never have left this process. Such an event is left to its
+   * claim, which goes stale in ten minutes: by then the outbox's sweep has marked the text's
+   * outcome unknown, which every later run is told (rule 3). That is what a crash does.
+   *
+   * Each release waits half a second at most for the event's row, which a run's open
+   * transaction can hold. Returns how many events were let go.
    */
   async releaseHeld(): Promise<number> {
-    let released = 0;
-    for (const [eventId, attempt] of [...this.held]) {
-      const rows = await systemRun(this.deps.db, (tx) =>
-        tx
-          .update(events)
-          .set({ status: "received" })
-          .where(
-            and(
-              eq(events.id, eventId),
-              eq(events.attempts, attempt),
-              eq(events.status, "processing"),
-            ),
-          )
-          .returning({ id: events.id }),
-      );
-      released += rows.length;
-    }
-    return released;
+    const let_go = await Promise.all(
+      [...this.held].map(async ([eventId, attempt]) => {
+        try {
+          const rows = await systemRun(this.deps.db, async (tx) => {
+            await tx.execute(sql`set local lock_timeout = '500ms'`);
+            return tx
+              .update(events)
+              .set({ status: "received" })
+              .where(
+                and(
+                  eq(events.id, eventId),
+                  eq(events.attempts, attempt),
+                  eq(events.status, "processing"),
+                  sql`not exists (select 1 from ${actions} sending where sending.customer_id = ${events.customerId} and sending.status = 'sending')`,
+                ),
+              )
+              .returning({ id: events.id });
+          });
+          return rows.length;
+        } catch {
+          // The row was held past the wait, or the database is gone. Either way the event
+          // keeps its claim, and goes stale like one a crash left.
+          return 0;
+        }
+      }),
+    );
+    return let_go.reduce((sum, n) => sum + n, 0);
   }
 
   /**
@@ -335,6 +353,24 @@ export class Runner {
         .returning(),
     );
     if (!event?.customerId) {
+      return NOTHING;
+    }
+    if (this.claimsStopped) {
+      // The stop began while this claim was on its way to the database, so the stop's own
+      // release has not seen it. Nothing has been done for the event: it is handed straight
+      // back, with the try uncounted, since no run exists that could pass for its holder.
+      await systemRun(this.deps.db, (tx) =>
+        tx
+          .update(events)
+          .set({ status: "received", attempts: sql`${events.attempts} - 1` })
+          .where(
+            and(
+              eq(events.id, event.id),
+              eq(events.attempts, event.attempts),
+              eq(events.status, "processing"),
+            ),
+          ),
+      );
       return NOTHING;
     }
     // From here on, everything happens inside this one customer's scope, and every
