@@ -327,6 +327,30 @@ describe("who may buy a pass", () => {
   });
 });
 
+describe("the search a pass is sold by", () => {
+  it("is never a pending one, whose read-back has not gone out to the buyer", async () => {
+    const h = harness(database, { script: passScript });
+    const { phone, customerId } = await buyer(h, null);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.insert(searches).values({ customerId, status: "pending", postalCode: "33101" }),
+    );
+    await h.text(phone, ASK);
+    expect(passOutputs(h).at(-1)).toEqual(PASS_NEEDS_SEARCH);
+    // A Georgia search that was read back decides, though a newer pending one is in Florida.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.insert(searches).values({
+        customerId,
+        status: "active",
+        postalCode: "30303",
+        createdAt: new Date(Date.now() - 60_000),
+      }),
+    );
+    await h.text(phone, ASK);
+    expect(passOutputs(h).at(-1)).toEqual(PASS_NOT_IN_STATE);
+    expect(fake(h).passCheckouts).toEqual([]);
+  });
+});
+
 describe("who is offered start_buying_pass", () => {
   it("is a run the buyer's own text started, and no run of outside content, an alert, a timer or a dealer, and it is not marked as acting", async () => {
     expect(toolsFor("customer").map((tool) => tool.name)).toContain("start_buying_pass");

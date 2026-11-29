@@ -50,20 +50,17 @@ export function isFloridaZip(postalCode: string): boolean {
 }
 
 /**
- * The ZIP code the pass is sold by: that of the buyer's most recent search that has not ended
- * and was not replaced (pending, active or paused), the same ZIP that sets their clock. Undefined
- * when they have no such search. Works in the buyer's own scope, and as the owner.
+ * The ZIP code the pass is sold by: that of the buyer's most recent search that has been read
+ * back to them and has not ended or been replaced (active or paused), the same ZIP that sets
+ * their clock. A pending search is left out: its read-back has not gone out, so the buyer has not
+ * been shown the ZIP the model put in it. Undefined when they have no such search. Works in the
+ * buyer's own scope, and as the owner.
  */
 export async function passZipOf(tx: Tx, customerId: string): Promise<string | undefined> {
   const [search] = await tx
     .select({ postalCode: searches.postalCode })
     .from(searches)
-    .where(
-      and(
-        eq(searches.customerId, customerId),
-        inArray(searches.status, ["pending", "active", "paused"]),
-      ),
-    )
+    .where(and(eq(searches.customerId, customerId), inArray(searches.status, ["active", "paused"])))
     .orderBy(desc(searches.createdAt), desc(searches.id))
     .limit(1);
   return search?.postalCode;
