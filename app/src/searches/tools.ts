@@ -562,6 +562,33 @@ async function changeStatus(
 }
 
 /**
+ * Why show_matches may not show a search's cars, or undefined when it may: only a search that
+ * is running or paused. A pending search's read-back is still going out and carries its own
+ * cards, numbered when it is sent, and the change it reads back carries the cars already shown
+ * only in that step: cars shown from it now would be shown twice and share numbers with its
+ * cards. An ended or replaced search is over.
+ */
+function cannotShowFrom(status: SearchStatus): ToolOutput | undefined {
+  if (status === "active" || status === "paused") {
+    return undefined;
+  }
+  if (status === "pending") {
+    return {
+      ok: false,
+      status: "read_back_on_its_way",
+      error:
+        "that search's read-back is still going out, and code shows its first cars with it. Nothing was sent. Do not repeat them.",
+    };
+  }
+  return {
+    ok: false,
+    status: "search_over",
+    error:
+      "that search is over: it was ended, or replaced by a change. Nothing was sent. Use a search_id from buyer_searches.",
+  };
+}
+
+/**
  * The best cars of a search not yet shown: those cheaper than similar cars by the most first,
  * where there is a figure for it, and then the newest.
  */
@@ -737,6 +764,10 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
       if (!early.row) {
         return NOT_THE_BUYERS;
       }
+      const notShowable = cannotShowFrom(early.row.status);
+      if (notShowable) {
+        return notShowable;
+      }
       if (early.cars.length === 0) {
         return {
           ok: false,
@@ -748,27 +779,39 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
         return REPLY_FIRST;
       }
       const key = ctx.nextKey("show_matches");
-      const recorded = await ctx.scope.run(async (tx): Promise<ActionRow | undefined> => {
-        await lockCustomer(tx, ctx.scope.customerId);
-        const earlier = await ctx.outbox.findByKey(tx, key);
-        if (earlier) {
-          return earlier;
-        }
-        const cars = await pick(tx);
-        if (cars.length === 0) {
-          return undefined;
-        }
-        const { action } = await kit.recordText(ctx, tx, key, matchesText(cars.length), {
-          cars: {
-            items: cars.map((car) => ({ listing: car.id })),
-            numbered: true,
-            addresses: true,
-          },
-        });
-        return action;
-      });
+      const recorded = await ctx.scope.run(
+        async (tx): Promise<ActionRow | { refused: ToolOutput } | undefined> => {
+          await lockCustomer(tx, ctx.scope.customerId);
+          const earlier = await ctx.outbox.findByKey(tx, key);
+          if (earlier) {
+            return earlier;
+          }
+          // Asked again under the lock: a change's read-back may have gone out, or the search
+          // ended, since the early read.
+          const row = await loadSearch(tx, args.search_id);
+          const refused = row ? cannotShowFrom(row.status) : NOT_THE_BUYERS;
+          if (refused) {
+            return { refused };
+          }
+          const cars = await pick(tx);
+          if (cars.length === 0) {
+            return undefined;
+          }
+          const { action } = await kit.recordText(ctx, tx, key, matchesText(cars.length), {
+            cars: {
+              items: cars.map((car) => ({ listing: car.id })),
+              numbered: true,
+              addresses: true,
+            },
+          });
+          return action;
+        },
+      );
       if (!recorded) {
         return { ok: false, status: "nothing_to_show", note: "Nothing was sent." };
+      }
+      if ("refused" in recorded) {
+        return recorded.refused;
       }
       return reportText(await kit.dispatchText(ctx, recorded), {
         ok: true,

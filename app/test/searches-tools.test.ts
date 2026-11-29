@@ -3,6 +3,7 @@
 // buyer's clock from the ZIP code, the three whole-message commands past the allowance, and
 // what the model is shown of searches and cars.
 
+import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { OpenAIModel } from "../src/agent/models/openai.js";
@@ -776,6 +777,54 @@ describe("a changed search keeps the cars already shown", () => {
     expect(cards.map((car) => car.shownSeq)).toEqual([4, 5, 6]);
   });
 
+  it("shows no car from a change whose read-back is still going out, nor from the search it replaced", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    SEARCH_ID.value = first?.id ?? "";
+    const oldVins = (await carsOf(h, first?.id ?? ""))
+      .filter((car) => car.status === "shown")
+      .map((car) => car.vin);
+    // While the change's read-back is with the provider, a second run asks for the new
+    // search's cars by its id.
+    const ctx = await toolContext(h, scope);
+    let answer: unknown;
+    h.messaging.whileSending = async () => {
+      h.messaging.whileSending = undefined;
+      const [pending] = (await searchesOf(h, scope)).filter((row) => row.status === "pending");
+      answer = await executeTool(
+        ctx,
+        "show_matches",
+        JSON.stringify({ search_id: pending?.id, count: 3 }),
+      );
+    };
+    const texts = h.messaging.bodies(phone).length;
+    await says(h, phone, "any price");
+    expect(answer).toEqual({
+      ok: false,
+      status: "read_back_on_its_way",
+      error:
+        "that search's read-back is still going out, and code shows its first cars with it. Nothing was sent. Do not repeat them.",
+    });
+    // Only the read-back went out, with cards 4 to 6, none of them a car already shown.
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+    const changed = await live(h, scope);
+    expect(changed?.replaces).toBe(first?.id);
+    const cards = await carsOfText(h, changed?.readBackActionId);
+    expect(cards.map((car) => car.shownSeq)).toEqual([4, 5, 6]);
+    expect(cards.some((car) => oldVins.includes(car.vin))).toBe(false);
+    const numbers = (await carsOf(h, changed?.id ?? ""))
+      .flatMap((car) => (car.shownSeq === null ? [] : [car.shownSeq]))
+      .sort();
+    expect(numbers).toEqual([1, 2, 3, 4, 5, 6]);
+    // The replaced search is over: nothing is shown from it either.
+    expect(
+      await executeTool(ctx, "show_matches", JSON.stringify({ search_id: first?.id, count: 3 })),
+    ).toMatchObject({ ok: false, status: "search_over" });
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+  });
+
   it("leaves a car told gone under the old search out of the carry", async () => {
     const h = changing();
     const { phone, scope } = await greetedBuyer(h);
@@ -803,6 +852,37 @@ describe("a changed search keeps the cars already shown", () => {
     );
   });
 });
+
+/**
+ * A context for calling a tool directly, as a second run of the buyer's would, beside the
+ * harness's own runs. Its keys are its own, so they meet no text of the harness's runs.
+ */
+async function toolContext(h: Harness, scope: Parameters<typeof searchesOf>[1]) {
+  const [run] = await scope.run((tx) => tx.select().from(runs).limit(1));
+  if (!run) {
+    throw new Error("the buyer should have had a run");
+  }
+  const ctx: ToolContext = {
+    scope,
+    trust: "customer",
+    runId: run.id,
+    eventId: run.eventId,
+    conversationId: await scope.run((tx) => ensureCustomerConversation(tx, scope.customerId)),
+    clock: h.clock,
+    outbox: h.ambaron.outbox,
+    approvals: h.ambaron.approvals,
+    listings: h.ambaron.listings,
+    planSettings: h.ambaron.config,
+    buyerWords: [],
+    nextKey: keyMaker(randomUUID()),
+    replied: false,
+    textsTried: 0,
+    textUnconfirmed: false,
+    approvalsAsked: 0,
+    toolErrors: [],
+  };
+  return ctx;
+}
 
 /** The id the scripts above name, set by each test before the text that uses it. */
 const SEARCH_ID = { value: "" };
