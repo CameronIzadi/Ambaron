@@ -475,6 +475,99 @@ describe("the run role, checked again at every migration", () => {
   });
 });
 
+describe("what the run role may do in effect, not only what is granted to it by name", () => {
+  // Rights reach a role directly, through PUBLIC, or through a role it is a member of. The
+  // tests above read direct grants. These ask the server what the role may do in the end.
+  const TABLE_RIGHTS = [
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "TRUNCATE",
+    "REFERENCES",
+    "TRIGGER",
+  ];
+
+  it("has on every table in public exactly the rights granted to it directly", async () => {
+    const rows = await rowsOf<{
+      table: string;
+      right: string;
+      effective: boolean;
+      direct: boolean;
+    }>(
+      sql.raw(`
+      select c.relname as table, r.right_name as right,
+             has_table_privilege('ambaron_app', c.oid, r.right_name) as effective,
+             exists (
+               select from aclexplode(c.relacl) a
+                where a.grantee = 'ambaron_app'::regrole and a.privilege_type = r.right_name
+             ) as direct
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        cross join unnest(array['${TABLE_RIGHTS.join("','")}']) as r(right_name)
+       where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
+       order by 1, 2`),
+    );
+    // Every table of a customer's rows is among those asked about, so the query found them.
+    const asked = new Set(rows.map((row) => row.table));
+    expect(SCOPED_TABLES.filter((table) => !asked.has(table))).toEqual([]);
+    expect(rows.filter((row) => row.effective !== row.direct)).toEqual([]);
+  });
+
+  it("is a member of no role and has none of the rights that would skip row security", async () => {
+    const [role] = await rowsOf<Record<string, boolean | number>>(sql`
+      select rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication, rolcanlogin,
+             (select count(*)::int from pg_auth_members m where m.member = r.oid) as memberships
+        from pg_roles r where rolname = 'ambaron_app'`);
+    expect(role).toEqual({
+      rolsuper: false,
+      rolbypassrls: false,
+      rolcreaterole: false,
+      rolcreatedb: false,
+      rolreplication: false,
+      rolcanlogin: false,
+      memberships: 0,
+    });
+  });
+
+  it("can create nothing, reach nothing of the migrations' own, and borrow no owner's rights", async () => {
+    const [rights] = await rowsOf<Record<string, boolean>>(sql`
+      select has_schema_privilege('ambaron_app', 'public', 'CREATE') as public_create,
+             has_schema_privilege('ambaron_app', 'drizzle', 'USAGE') as drizzle_usage,
+             has_database_privilege('ambaron_app', current_database(), 'CREATE') as database_create,
+             has_database_privilege('ambaron_app', current_database(), 'CONNECT') as database_connect,
+             has_database_privilege('ambaron_app', current_database(), 'TEMPORARY') as database_temporary`);
+    expect(rights).toEqual({
+      public_create: false,
+      drizzle_usage: false,
+      database_create: false,
+      // These two come from PUBLIC, which every role is in, and were looked at on purpose.
+      // CONNECT means nothing to a role that cannot log in. TEMPORARY lets a run make a
+      // temporary table of its own, which holds only what the run itself puts there and
+      // shows it no other buyer's rows.
+      database_connect: true,
+      database_temporary: true,
+    });
+    // A function that runs with its owner's rights would let a run step outside its scope.
+    const definers = await rowsOf<{ name: string }>(sql`
+      select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.prosecdef`);
+    expect(definers).toEqual([]);
+    const sequences = await rowsOf<{
+      name: string;
+      usage: boolean;
+      read: boolean;
+      write: boolean;
+    }>(sql`
+      select c.relname as name,
+             has_sequence_privilege('ambaron_app', c.oid, 'USAGE') as usage,
+             has_sequence_privilege('ambaron_app', c.oid, 'SELECT') as read,
+             has_sequence_privilege('ambaron_app', c.oid, 'UPDATE') as write
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relkind = 'S'`);
+    expect(sequences.filter((row) => row.usage || row.read || row.write)).toEqual([]);
+  });
+});
+
 describe("the tables that were taken out", () => {
   it("leaves no table of places, calls, businesses, standing permission or sealed details, and no business on an action", async () => {
     const names = (
