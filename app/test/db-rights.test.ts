@@ -1,7 +1,10 @@
 // What a migrated database itself holds to: the run role and its rights, the kinds of
 // action every part of the runtime records, and which column only the owner role may set.
 
+import { fileURLToPath } from "node:url";
 import { eq, type SQL, sql } from "drizzle-orm";
+import type { PgliteDatabase } from "drizzle-orm/pglite";
+import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, type Database } from "../src/db/client.js";
 import {
@@ -302,6 +305,169 @@ describe("the migrations, where the run role is already there with too many righ
     const local = createDatabase();
     try {
       await local.db.execute(sql.raw("create role ambaron_app login"));
+      expect(await refusal(local.migrate())).toContain(TOO_MANY);
+    } finally {
+      await local.close();
+    }
+  });
+});
+
+// A hosted Postgres gives the database's owner CREATEROLE and CREATEDB and not superuser. On
+// PostgreSQL 16 or later such a user that makes a role is given it back with ADMIN but
+// without SET, and 0001's own block then cannot enter it. src/db/run-role.ts prepares the
+// role before the migrations run. These always use the in-process database, because they
+// make roles and change the session's user.
+describe("the migrations, run by a database owner that is not a superuser", () => {
+  const CANNOT_ENTER =
+    "the user that runs the migrations cannot enter the role ambaron_app: its membership must allow SET";
+
+  /** A fresh in-process database whose session now runs as an owner like a hosted one. */
+  async function asHostedOwner(before: string[] = []): Promise<Database> {
+    const local = createDatabase();
+    try {
+      for (const statement of [
+        "create role hosted_owner login createrole createdb",
+        `do $$ begin execute format('alter database %I owner to hosted_owner', current_database()); end $$`,
+        ...before,
+        // SET SESSION AUTHORIZATION and not SET ROLE: membership is checked against the
+        // session's user, so a SET ROLE alone would not meet the fault. PGlite has one
+        // connection, so this holds for everything the database does from here on.
+        "set session authorization hosted_owner",
+      ]) {
+        await local.db.execute(sql.raw(statement));
+      }
+      return local;
+    } catch (error) {
+      await local.close().catch(() => {});
+      throw error;
+    }
+  }
+
+  async function ask<Row>(local: Database, query: SQL): Promise<Row[]> {
+    return ((await local.db.execute(query)) as unknown as { rows: Row[] }).rows;
+  }
+
+  /** Who a run in the scope of one of two customers the owner made is, and whom it sees. */
+  async function enterScope(local: Database): Promise<{ name: string | undefined; ok: boolean }> {
+    const made = await systemRun(local.db, (tx) =>
+      tx.insert(customers).values([{}, {}]).returning({ id: customers.id }),
+    );
+    const [mine, theirs] = made.map((row) => row.id);
+    const scope = customerScope(local.db, mine ?? "");
+    const run = await scope.run(async (tx) => {
+      const who = (await tx.execute(sql`select current_user::text as name`)) as unknown as {
+        rows: { name: string }[];
+      };
+      const seen = await tx.select({ id: customers.id }).from(customers);
+      return { name: who.rows[0]?.name, seen: seen.map((row) => row.id) };
+    });
+    return {
+      name: run.name,
+      ok: run.seen.length === 1 && run.seen[0] === mine && !run.seen.includes(theirs ?? ""),
+    };
+  }
+
+  it("migrates, and a run can enter its scope and see only its own customer", async () => {
+    const local = await asHostedOwner();
+    try {
+      await local.migrate();
+      const [me] = await ask<{ name: string; rolsuper: boolean }>(
+        local,
+        sql`select current_user::text as name, rolsuper from pg_roles where rolname = current_user`,
+      );
+      expect(me).toEqual({ name: "hosted_owner", rolsuper: false });
+      const memberships = await ask<{ set: boolean }>(
+        local,
+        sql`select m.set_option as set from pg_auth_members m
+             where m.roleid = 'ambaron_app'::regrole
+               and m.member = (select oid from pg_roles where rolname = current_user)`,
+      );
+      expect(memberships.some((row) => row.set)).toBe(true);
+      expect(await enterScope(local)).toEqual({ name: "ambaron_app", ok: true });
+      // And a second migration, as at the next deploy, changes nothing and still works.
+      await local.migrate();
+      expect(await enterScope(local)).toEqual({ name: "ambaron_app", ok: true });
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("fails in 0001 itself in that setup when the step before the migrations is skipped", async () => {
+    // The control: proves the test above meets the fault and does not pass by accident.
+    const local = await asHostedOwner();
+    try {
+      const folder = fileURLToPath(new URL("../drizzle", import.meta.url));
+      const drizzleOnly = migratePglite(
+        local.db as unknown as PgliteDatabase<Record<string, never>>,
+        {
+          migrationsFolder: folder,
+        },
+      );
+      expect(await refusal(drizzleOnly)).toContain("its membership must allow SET");
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("migrates when the role is there already with a membership that cannot SET it", async () => {
+    // What a first failed attempt leaves behind: the owner made the role, and the server
+    // gave it back with ADMIN and without SET.
+    const local = await asHostedOwner();
+    try {
+      await local.db.execute(sql.raw("create role ambaron_app nologin"));
+      const [before] = await ask<{ set: boolean; admin: boolean }>(
+        local,
+        sql`select m.set_option as set, m.admin_option as admin from pg_auth_members m
+             where m.roleid = 'ambaron_app'::regrole
+               and m.member = (select oid from pg_roles where rolname = current_user)`,
+      );
+      expect(before).toEqual({ set: false, admin: true });
+      await local.migrate();
+      expect(await enterScope(local)).toEqual({ name: "ambaron_app", ok: true });
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("stops in fixed words when the owner may not grant a role someone else made", async () => {
+    // Another database's owner on the same server made the role: this owner has no ADMIN
+    // on it and cannot make itself a member.
+    const local = await asHostedOwner(["create role ambaron_app nologin"]);
+    try {
+      expect(await refusal(local.migrate())).toContain(CANNOT_ENTER);
+    } finally {
+      await local.close();
+    }
+  });
+});
+
+describe("the run role, checked again at every migration", () => {
+  const TOO_MANY =
+    "the role ambaron_app already exists with rights a run must not have: it must not be a superuser or have LOGIN, BYPASSRLS, CREATEROLE, CREATEDB or REPLICATION";
+
+  it("is refused when it is a member of another role", async () => {
+    const local = createDatabase();
+    try {
+      for (const statement of [
+        "create role ambaron_app nologin",
+        "create role some_group nologin",
+        "grant some_group to ambaron_app",
+      ]) {
+        await local.db.execute(sql.raw(statement));
+      }
+      expect(await refusal(local.migrate())).toContain(
+        "the role ambaron_app is a member of another role: a run must have only the rights the migrations grant it",
+      );
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("is refused at the next deploy when it was given BYPASSRLS after the first", async () => {
+    const local = createDatabase();
+    try {
+      await local.migrate();
+      await local.db.execute(sql.raw("alter role ambaron_app bypassrls"));
       expect(await refusal(local.migrate())).toContain(TOO_MANY);
     } finally {
       await local.close();

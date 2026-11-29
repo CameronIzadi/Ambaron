@@ -8,6 +8,7 @@ import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
+import { PREPARE_RUN_ROLE } from "./run-role.js";
 import * as features from "./schema/features.js";
 import * as live from "./schema/live.js";
 import * as pass from "./schema/pass.js";
@@ -55,7 +56,7 @@ export type Tx = PgTransaction<PgQueryResultHKT, Schema, ExtractTablesWithRelati
 
 export interface Database {
   db: Db;
-  /** Applies the SQL migrations in ./drizzle. */
+  /** Prepares and checks the run role (src/db/run-role.ts), then applies the SQL migrations in ./drizzle. */
   migrate(): Promise<void>;
   close(): Promise<void>;
 }
@@ -86,7 +87,10 @@ export function createDatabase(options: DatabaseOptions = {}): Database {
     const db = drizzlePostgres(client, { schema });
     return {
       db: db as unknown as Db,
-      migrate: () => migratePostgres(db, { migrationsFolder: MIGRATIONS_FOLDER }),
+      migrate: async () => {
+        await client.unsafe(PREPARE_RUN_ROLE);
+        await migratePostgres(db, { migrationsFolder: MIGRATIONS_FOLDER });
+      },
       close: () => client.end({ timeout: 5 }),
     };
   }
@@ -99,7 +103,10 @@ export function createDatabase(options: DatabaseOptions = {}): Database {
   const db = drizzlePglite(client, { schema });
   return {
     db: db as unknown as Db,
-    migrate: () => migratePglite(db, { migrationsFolder: MIGRATIONS_FOLDER }),
+    migrate: async () => {
+      await client.exec(PREPARE_RUN_ROLE);
+      await migratePglite(db, { migrationsFolder: MIGRATIONS_FOLDER });
+    },
     close: () => client.close(),
   };
 }
