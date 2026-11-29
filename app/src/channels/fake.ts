@@ -25,6 +25,12 @@ export class FakeMessaging implements MessagingAdapter {
    * Set, the provider refuses every text that has a picture, as Linq refused one on 2026-11-29,
    * with this HTTP status and code, and the stand-in then does what the Linq adapter does: one
    * more try with the words alone, under the suffixed key, which ends as `mode` says.
+   *
+   * It imitates only a refusal the adapter would act on. It falls back for any status and code
+   * and any length of key, where the Linq adapter would not: 503 with 1005 is unknown there, and
+   * a key too long for the suffix makes no second request. Give it a refusal the adapter acts on
+   * (400 with 1005 or 5007, say). The boundary cases are tested against the Linq adapter with a
+   * stubbed transport (test/linq-media.test.ts).
    */
   refusePictures: { status: number; code: number } | undefined;
   /** The texts refused for their pictures, as they were offered. */
