@@ -39,7 +39,7 @@ Housekeeping runs every minute. Its timer pass (`TimerSweep.run` in `src/timers/
 
 - **Raised twice is raised once.** The event's key is the timer's id. The router stores an event once, so a second hand-over, from a second worker or after a crash, is dropped as a duplicate.
 - **A crash between the hand-over and the mark** leaves the timer due. The next pass hands it over again, the router drops the duplicate, and the timer is marked.
-- **A crash after the event was stored and before it was queued** is the router's own case: `requeueStale` queues it again.
+- **A crash after the event was stored and before it was queued** is the router's own case: the server's queue finds it at its next look at the database (`waitingCustomers`), and `requeueStale` queues it again.
 - **A run that dies** is retried like any event, three times in all. The text has one key, made from the timer's id (`timerTextKey`), so a second try finds the first record and sends nothing twice. A text that was written down and not sent is sent by housekeeping, as every text is, unless the opt-out or quiet hours hold it by then ("Checked again when it is sent", below).
 - **A text an earlier try wrote down is sent by the next try before any check is made again,** whatever the stored rows say by then, so that the timer's outcome says what really happened to it.
 - **A timer event that is given up on is dropped without a text to the buyer.** The event's row says why.
@@ -67,6 +67,37 @@ These are settings, checked in code when a timer is planned or raised and again 
 ## The queue
 
 The in-process queue and Inngest are served by the same code. Housekeeping is one function in both (`housekeeping` in `src/app.ts`, the Inngest cron). The timer pass is part of it, and a raised timer reaches the queue through the router like any event.
+
+## When the server was not running
+
+At launch housekeeping runs only on the server's own timer: a pass as the server starts and then one a minute while the process runs, never two at a time (`src/workflows/ticker.ts`, covered by `test/stop.test.ts`). Nothing outside the process wakes it. So a timer, or a text, whose time came while nothing ran waits for the first pass after the server is back. Each statement below is proved by `test/downtime.test.ts`, unless it says it was read from the code.
+
+- **A question that came due in the gap is sent once, at the first pass after the server is back.** It is planned at that pass, when it was not planned before, and raised in the same pass when the buyer is awake. One question for one quiet stretch, however long the gap. A timer planned before the gap and due in it is raised the same way: the pass raises every timer whose due time has passed (read from the code).
+- **The pause counts its seven days from when the question was sent, not from when it was owed.** Owed on day 21 and sent on day 25 after a gap, the question is followed by the pause on day 32.
+- **A pause that came due in the gap comes at the second pass after the server is back, outside quiet hours.** When the server stopped before the pass that follows the question, the first pass back records when the question was sent, and the second plans the pause. Back at 23:00 on day 30, nine and a half days after the question, the pause was due at 8:01 the next morning, the first moment outside quiet hours looked for ten minutes at a time, and was sent then.
+- **Downtime never brings the question and the pause closer than `IDLE_PAUSE_DAYS`.** The pause is planned only once seven days have passed since the question was sent. A gap only moves them further apart.
+- **Quiet hours and the cap.** A timer due in the gap is not raised while it is the buyer's quiet hours, and stays due. Read from the code and covered by `test/timers.test.ts`: it is not raised for a buyer at the day's cap either, and goes at the first pass they have room. Also read from the code: the timer pass runs before the check in each pass, so after a gap the question goes before any alert of the same pass, and counts toward the day.
+
+### Texts recorded and not sent
+
+- **A reply recorded and not sent is sent at the first pass after a gap of an hour.** After a day it is too old, and is marked failed and never sent. Read from the code and covered by `test/outbox.test.ts`: the limit is six hours, and the buyer's next run is shown such a text among the texts that did not go through.
+- **An unasked text recorded and not sent is sent late when the server is back within six hours, outside quiet hours.** Back in quiet hours it is ended unsent (`UNASKED_HELD`) and not sent in the morning. Read from the code: its timer is then planned again a day later, or its alert's cars are offered by the next check.
+
+### The rest of housekeeping
+
+Read from the code (`housekeeping` in `src/app.ts`), and not tested for a gap:
+
+- **A text left mid-send** (`sending` for ten minutes) is marked unknown at the first pass, an hour or a day later alike, and never sent again (`Outbox.sweepStuck`).
+- **An event that was stored and never run** is started by the server's queue at its first look at the database, a few seconds after a server is back, whatever the event's age (`Router.waitingCustomers`, covered by `test/two-instances.test.ts`). After an hour or a day the buyer's text is answered then, that long late. **One whose run was cut off** by a stop signal was let go of as the server stopped and is started the same way; one cut off by a crash is taken over once its hold is ten minutes old.
+- **Old sign-ups, sign-in links and ended sessions** are removed at the first pass, as their age says; a gap only delays it (`Account.sweep` in `src/account/service.ts`).
+- **Numbers that were turned away** are forgotten at the first pass once their time is up; a gap only delays it (`Router.sweepTurnedAway`).
+- **Stored cars whose time is up** are deleted at the first pass, after that pass's checks (`ListingSweep.run`). A gap of more than seven days can let a car of a search's backlog run out unoffered.
+- **The payment provider is asked again** for every buyer whose ask is owed, five buyers a pass, last in the pass (`Billing.reconcile`). Only a delivery the server received sets an ask owed: one the provider sent while nothing ran is the provider's to send again.
+
+### Seen and not changed
+
+- **A pause owed in the gap comes as soon as the server is back.** A buyer asked nine and a half days before is paused the next morning, with no word in between.
+- **An unasked text held in quiet hours after a gap is never sent.** The buyer hears of its news only from its timer's next try or the next check.
 
 ## Choices made here that someone should confirm
 
