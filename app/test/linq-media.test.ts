@@ -361,24 +361,78 @@ describe("a text whose pictures Linq refuses", () => {
     }
   });
 
-  it("gives the whole send one limit on time, the second request included", async () => {
-    let first = true;
-    const linq = fakeLinq({
-      send: async () => {
-        if (first) {
-          first = false;
-          // The refusal takes most of the time allowed.
-          await new Promise((resolve) => setTimeout(resolve, 30));
-          return refused(400, 1005);
+  it.each([
+    ["one millisecond before the limit", 54_999, 2],
+    ["at the limit", 55_000, 1],
+    ["past the limit", 70_000, 1],
+  ])("reads the clock before the second request: a refusal read %s", async (_when, at, posts) => {
+    // The timer of 55 seconds never fires in this test: only the clock says the time is up,
+    // as when a late event loop runs this before the timer.
+    let clock = 1_000;
+    const linq = refusesPictures(400, 1005);
+    const timed = new LinqMessaging({
+      apiKey: API_KEY,
+      fromNumber: OUR_NUMBER,
+      fetch: ((input: unknown, init?: RequestInit) => {
+        // The first answer arrives `at` milliseconds after the send started.
+        if (linq.calls.length === 0) {
+          clock = 1_000 + at;
         }
-        return new Promise<Response>(() => {});
-      },
+        return linq.fn(input as string, init);
+      }) as typeof fetch,
+      now: () => clock,
     });
-    const started = Date.now();
-    const error = await failure(adapter(linq.fn, 60).send(CARDS, KEY));
-    expect(error).not.toBeInstanceOf(DefiniteFailure);
-    expect(error.message).toContain("did not answer in time");
-    expect(Date.now() - started).toBeLessThan(1_000);
-    expect(linq.calls).toHaveLength(2);
+    const sent = timed.send(CARDS, KEY);
+    if (posts === 2) {
+      expect((await sent).picturesLeftOut).toEqual({ status: 400, code: 1005 });
+    } else {
+      const error = await failure(sent);
+      // The first refusal stands: nothing went out.
+      expect(error).toBeInstanceOf(DefiniteFailure);
+      expect(error.message).toContain("Linq code 1005");
+    }
+    expect(linq.calls).toHaveLength(posts);
+  });
+
+  it("gives the whole send one limit on time: a second request is cut off at the first's deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const linq = fakeLinq({
+        send: async (_call, nth) => {
+          if (nth === 1) {
+            // The refusal takes 40 of the 60 milliseconds allowed.
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            return refused(400, 1005);
+          }
+          return new Promise<Response>(() => {});
+        },
+      });
+      const timed = new LinqMessaging({
+        apiKey: API_KEY,
+        fromNumber: OUR_NUMBER,
+        fetch: linq.fn,
+        timeoutMs: 60,
+        now: () => Date.now(),
+      });
+      let settled: unknown;
+      const sent = timed.send(CARDS, KEY).then(
+        () => "sent",
+        (error: unknown) => error,
+      );
+      void sent.then((outcome) => {
+        settled = outcome;
+      });
+      await vi.advanceTimersByTimeAsync(40);
+      expect(linq.calls).toHaveLength(2);
+      // A limit started again for the second request would run to 100 milliseconds.
+      await vi.advanceTimersByTimeAsync(19);
+      expect(settled).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toBeInstanceOf(Error);
+      expect(settled).not.toBeInstanceOf(DefiniteFailure);
+      expect((settled as Error).message).toContain("did not answer in time");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

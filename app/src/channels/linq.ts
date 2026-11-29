@@ -251,6 +251,11 @@ export interface LinqMessagingOptions {
   timeoutMs?: number;
   /** Tests pass their own, so nothing reaches the network. */
   fetch?: typeof fetch;
+  /**
+   * A monotonic clock in milliseconds, read for the send's one time limit. Defaults to
+   * performance.now. Tests pass their own.
+   */
+  now?: () => number;
 }
 
 export class LinqMessaging implements MessagingAdapter {
@@ -269,6 +274,7 @@ export class LinqMessaging implements MessagingAdapter {
   private readonly url: string;
   private readonly timeoutMs: number;
   private readonly fetch: typeof fetch;
+  private readonly now: () => number;
 
   constructor(private readonly options: LinqMessagingOptions) {
     this.base = (options.baseUrl ?? LINQ_DEFAULT_BASE_URL).replace(/\/+$/, "");
@@ -277,6 +283,7 @@ export class LinqMessaging implements MessagingAdapter {
     // request just inside that, so no request is still running after the verdict.
     this.timeoutMs = options.timeoutMs ?? 55_000;
     this.fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    this.now = options.now ?? (() => performance.now());
   }
 
   /**
@@ -305,6 +312,8 @@ export class LinqMessaging implements MessagingAdapter {
     ];
     refuseBeforeSending(parts, message.parts !== undefined, idempotencyKey, message.to);
 
+    // Taken once, when the send starts, so the second request can never restart the limit.
+    const deadline = this.now() + this.timeoutMs;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Ends the wait even if the transport ignores the abort signal. One limit for the whole
@@ -327,8 +336,10 @@ export class LinqMessaging implements MessagingAdapter {
       } catch (error) {
         const words = wordsOnlyRetry(error, parts, idempotencyKey, message.to);
         // Past the limit already, a second request could not be answered, and it is not
-        // made: the first refusal stands, and nothing went out.
-        if (!words || abort.signal.aborted) {
+        // made: the first refusal stands, and nothing went out. The clock is read as well as
+        // the timer's flag, because a late event loop can bring this line past the limit
+        // before the timer has run.
+        if (!words || abort.signal.aborted || this.now() >= deadline) {
           throw error;
         }
         const providerRef = await post(words.parts, words.key);
