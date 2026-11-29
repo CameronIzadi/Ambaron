@@ -315,16 +315,26 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
     ).toBe("paid");
   });
 
-  it("fails the whole ask when the promotion code's words cannot be read, so the pass is asked about again", async () => {
+  it("answers paid all the same, with Stripe's id for the code, when the code's words cannot be read", async () => {
     for (const second of [
       [500, { error: { type: "api_error" } }],
+      [403, { error: { type: "invalid_request_error" } }],
       [200, { id: "promo_Other", code: "X" }],
       [200, { id: "promo_Friend1", code: "two words" }],
       [200, { id: "promo_Friend1" }],
+      [200, "not json"],
     ] as [number, unknown][]) {
-      await expect(
-        adapter(answering([[200, withCode("promo_Friend1", 14_900)], second], [])).presentPass(ask),
-      ).rejects.toBeInstanceOf(PaymentsError);
+      expect(
+        await adapter(
+          answering([[200, withCode("promo_Friend1", 14_900)], second], []),
+        ).presentPass(ask),
+        JSON.stringify(second),
+      ).toEqual({
+        kind: "paid",
+        providerPaymentId: "pi_Paid1",
+        amountPaidCents: 14_900,
+        promotionCode: "promo_Friend1",
+      });
     }
   });
 

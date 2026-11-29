@@ -7,21 +7,24 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createAmbaron } from "../src/app.js";
 import { entitlementsFor } from "../src/billing/entitlements.js";
 import { OFFER_ASK_AGAIN_MINUTES } from "../src/billing/pass-service.js";
 import {
   applyPassAnswer,
   buyerPassOf,
+  passLiveKey,
   readBuyerPass,
   startPassLookup,
 } from "../src/billing/pass-store.js";
 import { PASS_LINK, passLiveText, passOfferText } from "../src/billing/pass-wording.js";
 import { FakePayments } from "../src/billing/payments.js";
 import { RECONCILE_AGAIN_MINUTES, RECONCILE_FIRST_MINUTES } from "../src/billing/service.js";
+import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { passes } from "../src/db/schema/pass.js";
-import { customers, events, runs, searches } from "../src/db/schema.js";
+import { actions, customers, events, runs, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { secretPlaceholder } from "../src/secrets/vault.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
@@ -419,6 +422,121 @@ describe("a verified delivery about a pass's checkout", () => {
     // Still owed: the refusal is not an answer.
     expect(pass.reconcileDueAt).not.toBeNull();
     expect(h.messaging.bodies(phone)).toHaveLength(texts);
+  });
+});
+
+describe("a pass through the Stripe adapter, with a fetch of the test's own", () => {
+  it("goes live once when Stripe confirms the payment and the promotion code's words cannot be read, keeping Stripe's id for the code", async () => {
+    const secret = "whsec_passflowsecret1234";
+    const sessionId = "cs_test_passflow1";
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const sessionAnswer = (over: Record<string, unknown>) => ({
+      id: sessionId,
+      object: "checkout.session",
+      mode: "payment",
+      customer: "cus_Flow1",
+      ...over,
+    });
+    const promotionAsks: string[] = [];
+    const send = (async (url: unknown) => {
+      const address = String(url);
+      if (address.endsWith("/v1/customers")) {
+        return json({ id: "cus_Flow1", object: "customer" });
+      }
+      if (address.endsWith("/v1/checkout/sessions")) {
+        return json(
+          sessionAnswer({
+            status: "open",
+            payment_status: "unpaid",
+            payment_intent: null,
+            amount_subtotal: 19_900,
+            amount_total: 19_900,
+            currency: "usd",
+            url: `https://checkout.stripe.com/c/pay/${sessionId}`,
+          }),
+        );
+      }
+      if (address.includes(`/v1/checkout/sessions/${sessionId}?`)) {
+        return json(
+          sessionAnswer({
+            status: "complete",
+            payment_status: "paid",
+            payment_intent: "pi_Flow1",
+            amount_total: 14_900,
+            total_details: {
+              breakdown: { discounts: [{ discount: { promotion_code: "promo_Flow1" } }] },
+            },
+          }),
+        );
+      }
+      if (address.includes("/v1/promotion_codes/")) {
+        promotionAsks.push(address);
+        // As a restricted key without that permission would be answered, every time.
+        return json({ error: { type: "invalid_request_error" } }, 403);
+      }
+      return json({ error: { type: "invalid_request_error" } }, 404);
+    }) as typeof fetch;
+    // A buyer of this database's, made by a text through the harness.
+    const h = harness(database, { script: passScript });
+    const { customerId, scope } = await buyer(h);
+    const stripe = createAmbaron(
+      loadConfig({
+        AMBARON_ENV: "test",
+        PUBLIC_BASE_URL: "https://ambaron.test",
+        SIGNUP_REQUIRED: "off",
+        PAYMENTS: "stripe",
+        STRIPE_SECRET_KEY: "sk_test_abcdefghijklmnop",
+        STRIPE_WEBHOOK_SECRET: secret,
+        STRIPE_PRICE_PLUS: "price_Plus1",
+        STRIPE_PRICE_PASS: "price_Pass1",
+        PASS_SALES: "on",
+      } as NodeJS.ProcessEnv),
+      { database, fetch: send },
+    );
+    const [run] = await scope.run((tx) => tx.select({ id: runs.id }).from(runs).limit(1));
+    const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
+    const made = await stripe.passes.offer({
+      customerId,
+      textKey: "offer-through-stripe",
+      runId: run?.id ?? "",
+      conversationId,
+    });
+    expect("action" in made).toBe(true);
+    const signer = new FakePayments({ webhookSecret: secret });
+    const delivery = async () => {
+      const signed = signer.signedDelivery(
+        checkoutEvent("checkout.session.completed", sessionId, "cus_Flow1"),
+        new Date(),
+      );
+      return stripe.http.request("/webhooks/stripe", {
+        method: "POST",
+        headers: { "content-type": "application/json", "stripe-signature": signed.signature },
+        body: signed.body,
+      });
+    };
+    expect(await (await delivery()).json()).toEqual({ status: "received" });
+    const pass = await onlyPass(h, customerId);
+    expect(pass).toMatchObject({
+      status: "live",
+      provider: "stripe",
+      providerPaymentId: "pi_Flow1",
+      amountPaidCents: 14_900,
+      // Stripe's id for the code, cleaned as every label is, so the sale can be attributed by hand.
+      promotionCode: "promo Flow1",
+      reconcileDueAt: null,
+    });
+    expect(promotionAsks).toHaveLength(1);
+    // Another delivery about the same payment changes nothing and texts nothing more.
+    await delivery();
+    await stripe.housekeeping();
+    const texts = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ id: actions.id })
+        .from(actions)
+        .where(eq(actions.idempotencyKey, passLiveKey(pass.id))),
+    );
+    expect(texts).toHaveLength(1);
+    expect((await onlyPass(h, customerId)).startsAt).toEqual(pass.startsAt);
   });
 });
 

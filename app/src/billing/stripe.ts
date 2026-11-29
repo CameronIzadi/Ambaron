@@ -325,8 +325,9 @@ export class StripePayments implements PaymentsAdapter {
    * `total_details.breakdown` expanded, so its discounts and their promotion codes come back).
    * When a promotion code was used, its words are asked for too (`GET /v1/promotion_codes/{id}`):
    * the session names the code only by its id, and Stripe expands no deeper than four levels.
-   * A code whose words cannot be read fails the whole ask, which is made again later, so a pass
-   * is never stored as bought with no code when one was used.
+   * A code whose words cannot be read never holds back a payment Stripe has confirmed: the
+   * answer is paid all the same, with Stripe's own id for the code in place of its words, so the
+   * sale can still be attributed by hand in Stripe's dashboard (docs/pass.md, rule 2).
    */
   async presentPass(input: {
     providerCustomerId: string;
@@ -344,14 +345,18 @@ export class StripePayments implements PaymentsAdapter {
     }
     // Here the code is still Stripe's id for it, which readPassSession held to Stripe's shape.
     const promotionId = state.promotionCode;
-    const code = await this.request("GET", `/v1/promotion_codes/${promotionId}`);
+    let code: unknown;
+    try {
+      code = await this.request("GET", `/v1/promotion_codes/${promotionId}`);
+    } catch {
+      // A restricted key without that permission would fail here every time: the payment is
+      // applied with the code's id rather than held back for ever.
+      return state;
+    }
     const read = z
       .object({ id: z.literal(promotionId), code: z.string().regex(PROMOTION_CODE) })
       .safeParse(code);
-    if (!read.success) {
-      throw new PaymentsError("Stripe's promotion code answer could not be read");
-    }
-    return { ...state, promotionCode: read.data.code };
+    return read.success ? { ...state, promotionCode: read.data.code } : state;
   }
 
   private post(path: string, form: URLSearchParams, idempotencyKey?: string): Promise<unknown> {
