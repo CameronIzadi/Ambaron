@@ -18,6 +18,36 @@ import * as core from "./schema.js";
 // file there is added here and nowhere else in the code: drizzle.config.ts reads the folder.
 const schema = { ...core, ...features, ...live, ...pass, ...shipping };
 
+/** The modules the schema is made of, by their file under src/db/. For the test that checks them. */
+export const SCHEMA_MODULES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  "schema.ts": core,
+  "schema/features.ts": features,
+  "schema/live.ts": live,
+  "schema/pass.ts": pass,
+  "schema/shipping.ts": shipping,
+};
+
+/** The names more than one of these modules exports, in order. */
+export function sharedNames(
+  modules: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+): string[] {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const module of Object.values(modules)) {
+    for (const name of Object.keys(module)) {
+      (seen.has(name) ? shared : seen).add(name);
+    }
+  }
+  return [...shared].sort();
+}
+
+// The spread above keeps only the last of two exports of one name, and Drizzle Kit sees both
+// tables: the handle would quietly lose one. So two files may never export the same name.
+const clash = sharedNames(SCHEMA_MODULES);
+if (clash.length > 0) {
+  throw new Error(`two schema files export the same name: ${clash.join(", ")}`);
+}
+
 export type Schema = typeof schema;
 /** The database handle. Works the same for hosted Postgres and for the in-process PGlite. */
 export type Db = PgDatabase<PgQueryResultHKT, Schema>;

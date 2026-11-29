@@ -5,9 +5,10 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import drizzleConfig from "../drizzle.config.js";
+import { SCHEMA_MODULES, sharedNames } from "../src/db/client.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const folder = join(root, "src", "db", "schema");
@@ -40,5 +41,34 @@ describe("the files the tables are declared in", () => {
     const main = read("src", "db", "schema.ts");
     const imports = [...main.matchAll(/from "([^"]+)"/g)].map((match) => match[1]);
     expect(imports.filter((path) => path?.startsWith("."))).toEqual([]);
+  });
+
+  it("never export the same name twice, as loaded, and the handle holds every file's exports", async () => {
+    // The modules as they are loaded, not their text: the handle spreads them into one object,
+    // where a second export of a name would silently replace the first.
+    const loaded: Record<string, Record<string, unknown>> = {
+      "schema.ts": await import(pathToFileURL(join(root, "src", "db", "schema.ts")).href),
+    };
+    for (const name of parts) {
+      loaded[`schema/${name}`] = await import(pathToFileURL(join(folder, name)).href);
+    }
+    expect(sharedNames(loaded)).toEqual([]);
+    // The handle was handed exactly these modules.
+    expect(Object.keys(SCHEMA_MODULES).sort()).toEqual(Object.keys(loaded).sort());
+    for (const [file, module] of Object.entries(loaded)) {
+      expect(SCHEMA_MODULES[file], file).toBe(module);
+    }
+  });
+
+  it("finds a name two files export, which the handle then refuses", () => {
+    const quotes = { table: "a" };
+    expect(
+      sharedNames({
+        "schema.ts": { customers: {} },
+        "schema/pass.ts": { quotes, passes: {} },
+        "schema/shipping.ts": { quotes: { table: "b" }, customers: {} },
+      }),
+    ).toEqual(["customers", "quotes"]);
+    expect(sharedNames({ "schema.ts": { a: 1 }, "schema/pass.ts": { b: 2 } })).toEqual([]);
   });
 });
