@@ -27,7 +27,7 @@ import { Vault } from "../src/secrets/vault.js";
  * It is in-process (PGlite) unless TEST_DATABASE_URL names a real server, as an admin
  * connection string. Then each call makes a database of its own on that server.
  */
-export async function freshDatabase(): Promise<Database> {
+export async function freshDatabase(): Promise<TestDatabase> {
   const serverUrl = process.env.TEST_DATABASE_URL;
   if (serverUrl) {
     return freshServerDatabase(serverUrl);
@@ -36,6 +36,12 @@ export async function freshDatabase(): Promise<Database> {
   await database.migrate();
   return database;
 }
+
+/**
+ * A test's database. On a real server it also gives its address, so that a test of two
+ * servers can open a second pool of connections of its own on the same database.
+ */
+export type TestDatabase = Database & { url?: string };
 
 /** Any fixed number: every test file must ask for the same lock. */
 const MIGRATE_LOCK = 4_815_162_342;
@@ -93,7 +99,7 @@ export function testDatabaseUrl(serverUrl: string, name: string): string {
   return url.href;
 }
 
-async function freshServerDatabase(serverUrl: string): Promise<Database> {
+async function freshServerDatabase(serverUrl: string): Promise<TestDatabase> {
   const name = `ambaron_test_${randomUUID().replaceAll("-", "")}`;
   const url = testDatabaseUrl(serverUrl, name);
   // One connection, because a session lock belongs to the connection that took it.
@@ -126,6 +132,7 @@ async function freshServerDatabase(serverUrl: string): Promise<Database> {
   const ready = database;
   return {
     db: ready.db,
+    url,
     migrate: () => ready.migrate(),
     async close() {
       await ready.close();

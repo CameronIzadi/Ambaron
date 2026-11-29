@@ -6,7 +6,7 @@ import { type Ambaron, createAmbaron } from "../src/app.js";
 import type { FakeMessaging } from "../src/channels/fake.js";
 import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
-import type { Database } from "../src/db/client.js";
+import { createDatabase, type Database } from "../src/db/client.js";
 import { events, runs } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { POLL_HEAD_START_SECONDS, STALE_CLAIM_MINUTES } from "../src/events/router.js";
@@ -16,13 +16,21 @@ import { freshDatabase, newPhone, startedBy } from "./helpers.js";
 // The overlap of a deploy: two servers built as the server builds itself (`background`), on
 // one database, each with its own model, its own stand-in texting and its own worker pool,
 // and one clock between them. On PGlite the two share its one connection; through
-// `npm run test:postgres` each has its own pool of real connections.
+// `npm run test:postgres` each has its own pool of real connections to the one database, as
+// two processes have.
 
 let database: Database;
+/** Server B's own connections. The same handle as `database` on PGlite, which has one connection. */
+let databaseOfB: Database;
 beforeAll(async () => {
-  database = await freshDatabase();
+  const made = await freshDatabase();
+  database = made;
+  databaseOfB = made.url ? createDatabase({ url: made.url }) : made;
 });
 afterAll(async () => {
+  if (databaseOfB !== database) {
+    await databaseOfB.close();
+  }
   await database.close();
 });
 
@@ -36,7 +44,9 @@ function gate(): { opened: Promise<void>; open(): void } {
 }
 
 async function until(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-  for (let tries = 0; tries < 400; tries += 1) {
+  // A minute: on a busy machine a real server answers slowly, and a wait that gives up
+  // early fails a test whose code is right.
+  for (let tries = 0; tries < 2_400; tries += 1) {
     if (await condition()) {
       return;
     }
@@ -103,7 +113,7 @@ function twoServers(scripts: { a: Script; b: Script }): {
   const make = (name: string, script: Script): Server => {
     const model = new ScriptedModel(script);
     const ambaron = createAmbaron(config, {
-      database,
+      database: name === "B" ? databaseOfB : database,
       model,
       clock,
       vault,
@@ -259,7 +269,12 @@ describe("two servers on one database", () => {
     const { eventId } = await deliver(a, phone, "is the blue one still there?");
     await until(() => a.model.requests.length === 1, "A's run waits on the model");
 
-    expect(await a.ambaron.stop(50)).toEqual({ stillRunning: 1, released: 1 });
+    expect(await a.ambaron.stop(50)).toEqual({
+      stillRunning: 1,
+      released: 1,
+      kept: 0,
+      housekeepingCutOff: false,
+    });
     expect(a.ambaron.stopping()).toBe(true);
     expect(await eventRow(eventId)).toMatchObject({ status: "received", attempts: 1 });
 
@@ -292,7 +307,12 @@ describe("two servers on one database", () => {
 
     const stopping = a.ambaron.stop(5_000);
     held.open();
-    expect(await stopping).toEqual({ stillRunning: 0, released: 0 });
+    expect(await stopping).toEqual({
+      stillRunning: 0,
+      released: 0,
+      kept: 0,
+      housekeepingCutOff: false,
+    });
     expect(await eventRow(first.eventId)).toMatchObject({ status: "done", attempts: 1 });
     expect(await eventRow(second.eventId)).toMatchObject({ status: "received", attempts: 0 });
 
