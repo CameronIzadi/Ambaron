@@ -160,6 +160,7 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 - **A text claimed for sending just before quiet hours can go out up to 55 seconds into them,** whether as one request or as the two of a refused picture: the opt-out and quiet hours are checked when the text is claimed, and the send's one time limit is 55 seconds.
 - **An alert's message is written by the model before the text is sent,** so a message that mentions the photos would still go out if the pictures were then left out. The alert rules do not yet tell the model not to mention photos.
 - **A car whose alert could not be confirmed is offered again by the next check,** so the buyer may hear about it twice.
+- **A search stored as pending whose read-back never went out stays in the database as pending,** and is never cleaned up. Its cars expire as considered cars do. The model is not shown it, and saving it again stores a new search.
 - **The buyer's clock is New York's until they save a search** whose ZIP code the lookup knows. A ZIP it does not know leaves the timezone as it was. Quiet hours and the daily cap are read on it.
 
 **Listings**
