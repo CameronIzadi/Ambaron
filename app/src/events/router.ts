@@ -176,6 +176,7 @@ export class Router {
           console.info("router: a dealer email to an address that is no thread's was not kept");
           return { status: "dropped", reason: NO_THREAD_REASON };
         }
+        // The buyer is known here, before the event is inserted: the buyer's arrival lock goes here.
       }
       // Cleaned before anything is written, so the stored event never holds these.
       const event = this.cleaned(
