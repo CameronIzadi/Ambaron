@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Database } from "../src/db/client.js";
 import { lockCustomer } from "../src/db/queries.js";
@@ -195,6 +195,136 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
       tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "in")),
     );
     expect(kept.map((row) => row.body).sort()).toEqual(["first", "second"]);
+  });
+
+  it("gives a buyer's second event its number only after the first has committed", async () => {
+    const h = harness(database, { queueMode: "manual", script: replyOnce("Got it.") });
+    const phone = newPhone();
+    const made = await h.text(phone, "hello");
+    if (made.status !== "accepted") {
+      throw new Error("expected the text to be accepted");
+    }
+    await h.ambaron.inlineQueue?.drain();
+    const customerId = made.customerId;
+    // Sequences are not transactional, so this moves the moment an insert takes a number.
+    const lastNumber = async () => {
+      const [row] = await rows<{ last: string }>(
+        sql`select last_value::text as last from events_arrival_seq`,
+      );
+      return Number(row?.last);
+    };
+
+    // The router sets an event's customer after the insert, and that update's foreign-key
+    // check needs a key-share lock on the buyer's row, which FOR UPDATE refuses. So the first
+    // ingest stops there holding its number, its arrival lock and nothing committed.
+    const rowHeld = gate();
+    const letGo = gate();
+    const holder = systemRun(h.ambaron.db, async (tx) => {
+      await tx.execute(sql`select id from customers where id = ${customerId} for update`);
+      rowHeld.open();
+      await letGo.opened;
+    });
+    let first: ReturnType<typeof h.text> | undefined;
+    let second: ReturnType<typeof h.text> | undefined;
+    try {
+      await rowHeld.opened;
+      const before = await lastNumber();
+      first = h.text(phone, "first");
+      await until(async () => (await lastNumber()) === before + 1, "the first event has a number");
+      second = h.text(phone, "second");
+      // Without the arrival lock this times out: the second ingest never waits, takes a
+      // number of its own and stops at the buyer's row beside the first.
+      await until(async () => (await waitingForLock()) === 1, "the second event waits");
+      expect(await lastNumber()).toBe(before + 1);
+    } finally {
+      letGo.open();
+      await holder;
+    }
+    const [a, b] = await Promise.all([first, second]);
+    if (a?.status !== "accepted" || b?.status !== "accepted") {
+      throw new Error("expected both texts to be accepted");
+    }
+    const [one, two] = await Promise.all(
+      [a.eventId, b.eventId].map(async (eventId) => {
+        const [row] = await systemRun(h.ambaron.db, (tx) =>
+          tx.select({ arrival: events.arrival }).from(events).where(eq(events.id, eventId)),
+        );
+        return row?.arrival ?? Number.NaN;
+      }),
+    );
+    expect(one).toBeLessThan(two ?? Number.NaN);
+
+    await h.ambaron.inlineQueue?.drain();
+    const scope = await h.scopeFor(phone);
+    const kept = await scope.run((tx) =>
+      tx
+        .select({ body: messages.body })
+        .from(messages)
+        .where(eq(messages.direction, "in"))
+        .orderBy(asc(messages.seq)),
+    );
+    expect(kept.map((row) => row.body)).toEqual(["hello", "first", "second"]);
+  });
+
+  it("never shows a later event of a buyer before an earlier one", async () => {
+    const h = harness(database, { queueMode: "manual", script: replyOnce("Got it.") });
+    const phone = newPhone();
+    const made = await h.text(phone, "hello");
+    if (made.status !== "accepted") {
+      throw new Error("expected the text to be accepted");
+    }
+    const customerId = made.customerId;
+
+    // A run reads the buyer's oldest unfinished event by arrival from what is committed. So
+    // every number that becomes visible must be above every number already visible: a lower
+    // one appearing later is an earlier event a run could have stepped over.
+    const seen = new Set<number>();
+    let highest = 0;
+    const outOfOrder: { appeared: number; after: number }[] = [];
+    let reads = 0;
+    const look = async () => {
+      const found = await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .select({ arrival: events.arrival })
+          .from(events)
+          .where(eq(events.customerId, customerId))
+          .orderBy(asc(events.arrival)),
+      );
+      reads += 1;
+      for (const { arrival } of found) {
+        if (seen.has(arrival)) {
+          continue;
+        }
+        if (arrival < highest) {
+          outOfOrder.push({ appeared: arrival, after: highest });
+        }
+        seen.add(arrival);
+        highest = Math.max(highest, arrival);
+      }
+    };
+
+    let settled = false;
+    const poller = (async () => {
+      while (!settled) {
+        await look();
+      }
+    })();
+    const count = 40;
+    const results = await Promise.allSettled(
+      Array.from({ length: count }, (_, index) =>
+        h.text(phone, `text ${index}`, { externalId: `at-once-${index}` }),
+      ),
+    );
+    settled = true;
+    await poller;
+    await look();
+
+    expect(results.map((result) => result.status === "fulfilled" && result.value.status)).toEqual(
+      Array.from({ length: count }, () => "accepted"),
+    );
+    expect(seen.size).toBe(count + 1);
+    expect(reads).toBeGreaterThan(1);
+    expect(outOfOrder).toEqual([]);
   });
 
   it("keeps the run role and the customer on one pooled connection, and leaves neither behind", async () => {

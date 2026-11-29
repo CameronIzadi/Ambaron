@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { eq, like, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
 import { customerCards, customerIdentities, events, messages } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { NOT_TAKEN_IN_REASON } from "../src/events/router.js";
+import type { InboundEvent } from "../src/events/types.js";
 import {
   everythingTheModelSaw,
   freshDatabase,
@@ -271,6 +273,105 @@ describe("event router", () => {
       "second request",
     ]);
     expect(everythingTheModelSaw(h.model)).toContain("second request");
+  });
+
+  it("stores every kind of event that names a customer under the arrival lock, and drops one for a customer nobody has as before", async () => {
+    // Nothing is run: only what the router stored and answered is looked at.
+    const h = harness(database, { queueMode: "manual" });
+    const text = await h.text(newPhone(), "hi");
+    if (text.status !== "accepted") {
+      throw new Error("expected the text to be accepted");
+    }
+    const naming = (customerId: string, id: string): InboundEvent[] => [
+      {
+        type: "outside.report",
+        source: "test",
+        externalId: `lock-${id}`,
+        customerId,
+        summary: "Your order has shipped.",
+      },
+      {
+        type: "timer.fired",
+        source: "schedule",
+        externalId: `lock-${id}`,
+        customerId,
+        kind: "still_looking",
+        data: { timerId: randomUUID() },
+      },
+      {
+        type: "approval.granted",
+        source: "approval",
+        externalId: `lock-${id}`,
+        customerId,
+        actionId: randomUUID(),
+      },
+      {
+        type: "search.found",
+        source: "check",
+        externalId: `lock-${id}`,
+        customerId,
+        searchId: randomUUID(),
+        checkCount: 1,
+        items: [{ listingId: randomUUID(), kind: "new" }],
+      },
+      {
+        type: "billing.changed",
+        source: "billing",
+        externalId: `lock-${id}`,
+        customerId,
+        provider: "stripe",
+        providerCustomerId: null,
+        providerSubscriptionId: null,
+      },
+    ];
+    const arrivals: number[] = [];
+    for (const event of naming(text.customerId, "known")) {
+      const result = await h.ambaron.router.ingest(event);
+      if (result.status !== "accepted") {
+        throw new Error(`expected ${event.type} to be accepted, got ${result.status}`);
+      }
+      expect(result.customerId).toBe(text.customerId);
+      const stored = await storedEvent(h, result.eventId);
+      expect(stored?.type).toBe(event.type);
+      expect(stored?.customerId).toBe(text.customerId);
+      expect(stored?.status).toBe("received");
+      arrivals.push(stored?.arrival ?? Number.NaN);
+    }
+    expect(arrivals).toEqual([...arrivals].sort((a, b) => a - b));
+
+    const nobody = randomUUID();
+    for (const event of naming(nobody, "nobody")) {
+      expect(await h.ambaron.router.ingest(event)).toEqual({
+        status: "dropped",
+        reason: "no customer matched this event",
+      });
+    }
+    const dropped = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ type: events.type, status: events.status, error: events.error })
+        .from(events)
+        .where(like(events.dedupeKey, "%:lock-nobody")),
+    );
+    expect(dropped.map((row) => row.type).sort()).toEqual(
+      naming(nobody, "nobody")
+        .map((event) => event.type)
+        .sort(),
+    );
+    for (const row of dropped) {
+      expect(row).toMatchObject({ status: "dropped", error: "no customer matched this event" });
+    }
+    // A Buying Pass event names a customer too, and is still turned back before the lock.
+    expect(
+      await h.ambaron.router.ingest({
+        type: "pass.changed",
+        source: "pass",
+        externalId: "lock-pass",
+        customerId: text.customerId,
+        provider: "stripe",
+        providerCustomerId: null,
+        providerPaymentId: null,
+      }),
+    ).toEqual({ status: "dropped", reason: NOT_TAKEN_IN_REASON });
   });
 
   it("numbers events in the order they were stored, and lets no run change the number", async () => {

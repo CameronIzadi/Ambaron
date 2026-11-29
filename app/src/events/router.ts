@@ -4,7 +4,7 @@ import { DefiniteFailure, type MessagingAdapter } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
-import { lockKey } from "../db/queries.js";
+import { lockArrival, lockKey } from "../db/queries.js";
 import {
   customerCards,
   customerIdentities,
@@ -134,6 +134,10 @@ export const NOT_TAKEN_IN_REASON = "this kind of event is not taken in yet";
  * code. Otherwise, while sign-up is required, it is turned away: nothing of it is stored,
  * and code answers it with one fixed text at most once a day.
  *
+ * One buyer's events are stored one at a time, under a lock of their own (lockArrival), so
+ * each takes its arrival number only after the one before it has committed and a run never
+ * sees a later event of the buyer's without the earlier ones.
+ *
  * It does not check that an event is genuine. Each provider's webhook route must verify
  * the provider's signature before calling ingestExternal.
  */
@@ -173,6 +177,16 @@ export class Router {
           ? { ...input, body: await this.withoutSignUpCodes(tx, input.body) }
           : input,
       );
+      // Rule 7: the buyer's events must take their arrival numbers in the order they become
+      // visible, so this is held from before the insert numbers the event until it commits.
+      // No deadlock: an ingest takes its locks in one order (the phone lock in whoTexted, this
+      // one, then the insert, which can wait only on a concurrent insert of the same dedupe
+      // key and, for the foreign key, on the customer's row); no other code takes a phone: or
+      // arrival: key; so nothing an ingest waits on can be waiting on an ingest.
+      const arrivalOf = texter ?? claimedCustomer(event);
+      if (arrivalOf !== undefined) {
+        await lockArrival(tx, arrivalOf);
+      }
       const [stored] = await tx
         .insert(events)
         .values({
@@ -493,6 +507,28 @@ export class Router {
         return customer?.id;
       }
     }
+  }
+}
+
+/**
+ * The customer an event says it is for, as it claims it and before anything checks that the
+ * customer exists: the arrival lock is taken on it, and a lock on an id nobody has is harmless.
+ */
+function claimedCustomer(event: InboundEvent): string | undefined {
+  switch (event.type) {
+    case "message.received":
+      // Known from whoTexted, never from the event.
+      return undefined;
+    case "dealer.message":
+      // Whoever takes it off NOT_TAKEN_IN must find the buyer first and lock it before the insert.
+      return undefined;
+    case "pass.changed":
+    case "outside.report":
+    case "timer.fired":
+    case "approval.granted":
+    case "search.found":
+    case "billing.changed":
+      return event.customerId;
   }
 }
 
