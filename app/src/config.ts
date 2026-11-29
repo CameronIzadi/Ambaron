@@ -320,6 +320,20 @@ const Env = z.object({
   // cars, red flags and dealer fees, the comparison, the wording about the Buying Pass. ---
 
   // --- Going live: the hosted database, the queue, the server's stop handling, hosting. ---
+  /**
+   * How many buyers' events this process runs side by side when the queue is in the process
+   * (QUEUE=inline). One buyer's events are never run side by side, whatever this says: the
+   * database's claim on an event sees to that. Each run holds a database connection only while
+   * it reads or writes, so this is a limit on model calls in flight more than on connections.
+   */
+  QUEUE_WORKERS: z.coerce.number().int().min(1).max(32).default(4),
+  /**
+   * How long, after a stop signal, running work may take to finish before the process lets
+   * go of it and ends. Keep it under the host's own limit between its stop signal and its
+   * kill, or the host ends the process first and the work waits ten minutes for its claim
+   * to go stale.
+   */
+  STOP_GRACE_SECONDS: z.coerce.number().int().min(1).max(290).default(25),
 
   // --- The Buying Pass and the dealer channel. ---
   /**
