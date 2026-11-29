@@ -4,7 +4,14 @@ How Ambaron reads car listings from a provider, keeps the few it needs, and turn
 
 The provider is Visor's public API (`https://api.visor.vin/v1`, bearer key, read-only GET requests). Its documentation was read on 27 November 2026.
 
-**What has met the live service.** A hand-written probe on 27 November 2026 made a listing search, a search limited to the last 24 hours, a recheck by VIN and a price-statistics call, and they answered as documented (see "What the probe showed"). **The adapter in `src/listings/visor.ts` has not been run.** Keep that sentence true at its top until someone has run it.
+**What has met the live service.** A hand-written probe on 27 November 2026 made a listing search, a search limited to the last 24 hours, a recheck by VIN and a price-statistics call, and they answered as documented (see "What the probe showed"). On 28 November 2026 the adapter in `src/listings/visor.ts` ran against Visor's live API, through this code on one machine with a local PGlite database (see "What the live runs showed"):
+
+- `search`: listing searches with makes, models, a list of years, inventory classes (used alone, and used with certified), a price limit, a postal code with radii of 50, 75 and 150 miles, newest first, with the `fields` projection. The first answer matched 346 cars and 20 were stored. Cost came from the response headers: usage class `listing_search`, 2,000 micros each, 11 calls in all.
+- The scheduled check's calls: four checks, each of two listing searches. One asks for the newest cars, with the search's filters and `listed_after`, newest first, 50 to a page (no check read a second page). The other is the recheck by VIN of the shown cars and the backlog, which sends `vin` and no other filter.
+- `priceStats`: 3 calls, usage class `facet_counts`, 3,000 micros each, each answering with a median and a count (62, 33 and 26 similar cars).
+- Not run: a later page (`offset`); any error answer (429, 503, 400); `meta.warnings`; a recheck that came back with a car no longer for sale.
+
+Keep this paragraph and the notice at the top of `src/listings/visor.ts` true as more is run.
 
 ## Rules
 
@@ -128,7 +135,14 @@ From the raw requests of 27 November 2026, for a search around Miami (three comp
 - Linq accepted a text with a `media` part holding one of those photo addresses (HTTP 201, sent as iMessage), and Cameron received it: the words in one bubble and the photo in a second bubble under it. iMessage underlined the mileage and the distance as measurements.
 - **Most fresh listings have no real photo yet.** Of the 25 newest: 9 had a real set (11 to 35 photos), 3 had none, 12 had a single stock picture or a "coming soon" placeholder, and 1 had a stock picture first with real ones after. The card that was sent showed a stock picture in the wrong colour. Rule 10 comes from this.
 
-Not shown by the probe: how long after a dealer posts a car Visor first sees it, and what a car that has sold looks like in a recheck.
+Not shown by the probe: how long after a dealer posts a car Visor first sees it, and what a car that has sold looks like in a recheck. The first was measured once on 28 November 2026 (below); the second has still not been seen.
+
+## What the live runs showed
+
+From the adapter's own runs on 28 November 2026:
+
+- **Photos.** Of the first 20 cars stored, 5 had a real photo set (9 to 35 photos), 13 had exactly one picture, 1 had three and 1 had none. So 15 of the 20 have fewer photos than `PHOTOS_MIN_FOR_REAL` (4) and their cards would go without one. No card with a photo has been built from a live listing yet.
+- **How late a car appears.** A check at 22:44 UTC saw none of six cars whose `listed_at` was between 22:15 and 22:45 UTC, and the check at 23:14 UTC saw all six. So Visor showed a car more than 29 minutes after its `listed_at` in two cases, and within an hour in all six. That is one measurement of six cars.
 
 ## The stand-in
 

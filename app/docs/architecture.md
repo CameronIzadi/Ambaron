@@ -52,7 +52,7 @@ A tool's zod schema is the one statement of its arguments, and `src/agent/argume
 - **What the model is shown.** OpenAI's Responses API turns a function's schema into strict mode when it can, and in strict mode every property is required. So `OpenAIModel` sends each tool with every argument required and each optional one allowed to be null (`declareForStrictMode`).
 - **What comes back.** `executeTool` hands the arguments to `readArguments` before the tool's schema. For an optional argument, null, an empty or blank text and the all-zeros id are taken out, so the tool sees it as absent. A required id that is all zeros is refused in fixed words, and so is one inside a list, such as `send_alert`'s `listing_ids`. Nothing is filled in or replaced.
 
-This came from the first run on the real model (15 November 2026, before the fork), where every optional id was filled with the all-zeros id and each tool took it for a real one. The declaration has not met the live API since.
+This came from the first run on the real model (15 November 2026, before the fork), where every optional id was filled with the all-zeros id and each tool took it for a real one. The declaration met the live API on 28 November 2026, in the eval, one live conversation and one alert run: the models sent null for every optional argument.
 
 ## Which model answers
 
@@ -122,7 +122,7 @@ Every link between two tables is paired with the customer id, so a row cannot po
 - **The desk** (`ListingDesk`) is the one caller of the provider. It reads only the named fields, cleans each, drops a row with no id, VIN, year, make or model, and chooses the photo: the first of the car's first five photo addresses that passes the address checks and holds no stock marker, and only when the car has at least `PHOTOS_MIN_FOR_REAL` photos. Every call's cost goes to `listing_calls`, and the desk refuses calls once the day's total (UTC) reaches `LISTINGS_DAILY_BUDGET_CENTS`.
 - **Stored cars** (`src/listings/store.ts`) are one row for a car in one buyer's search. A text names cars by row id, and the outbox resolves each row and writes its card (`src/listings/wording.ts`) when it sends, photo first and then the words. A text with cars is never the first text of the buyer's thread.
 - **Their end.** `src/listings/sweep.ts` deletes, in housekeeping, a considered car 7 days after it was last seen, a shown one 45 days after, and every car of an ended search 14 days after it ended.
-- **The adapters.** `VisorListings` (`src/listings/visor.ts`) has never been run. `FakeListings` holds made-up cars around one ZIP code and is refused in production.
+- **The adapters.** `VisorListings` (`src/listings/visor.ts`) met Visor's live API on 28 November 2026, in part: listing searches, the check's two searches and price statistics, and no later page or error answer (`docs/listings.md`, "What has met the live service"). `FakeListings` holds made-up cars around one ZIP code and is refused in production.
 
 ## Plans and the meter
 
@@ -165,9 +165,9 @@ Housekeeping (`housekeeping` in `src/app.ts`) runs every minute: the timer pass,
 
 | Part                 | Now                                                                                        | Later                                                                                    |
 | -------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| Texting              | `FakeMessaging` records what it was asked to send. With the Linq settings, `LinqMessaging` | Linq. Met the live service once, in part, before the fork                                |
-| Model                | `ScriptedModel` in tests, `DemoModel` locally                                              | `OpenAIModel`. Met the live API in part, before the fork                                 |
-| Listings             | `FakeListings`, made-up cars around ZIP 33101                                              | `VisorListings`, never run                                                               |
+| Texting              | `FakeMessaging` records what it was asked to send. With the Linq settings, `LinqMessaging` | Linq. Met the live service in part, before the fork and on 28 November 2026              |
+| Model                | `ScriptedModel` in tests, `DemoModel` locally                                              | `OpenAIModel`. Met the live API before the fork and on 28 November 2026                  |
+| Listings             | `FakeListings`, made-up cars around ZIP 33101                                              | `VisorListings`. Met the live service in part on 28 November 2026                        |
 | Payments             | `FakePayments`, made-up checkout addresses and signed deliveries                           | `StripePayments`, never run                                                              |
 | Queue                | `InlineQueue`                                                                              | Inngest. Run on its local dev server, not on its cloud                                   |
 | Database             | PGlite, in process                                                                         | A hosted Postgres. A local PostgreSQL 18 server ran the earlier migrations and the tests |
