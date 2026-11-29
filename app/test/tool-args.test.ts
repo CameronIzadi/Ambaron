@@ -71,6 +71,7 @@ describe("how an optional argument is declared to the model", () => {
       "create_task",
       "end_search",
       "manage_plan",
+      "out_the_door",
       "pause_search",
       "propose_payment",
       "remember_observation",
@@ -308,6 +309,7 @@ describe("every tool's arguments go through that one step", () => {
       "change_search.year_max",
       "change_search.year_min",
       "create_task.due_at",
+      "out_the_door.plate",
       "save_search.body_types",
       "save_search.colors",
       "save_search.drivetrains",
@@ -328,8 +330,9 @@ describe("every tool's arguments go through that one step", () => {
       "save_search.year_min",
       "show_matches.count",
     ]);
-    // Null for each, and a blank and spaces as well for the four that are text.
-    expect(checked).toBe(seen.length + 2 * 4);
+    // Null for each, and a blank and spaces as well for the five that are text (out_the_door's
+    // plate among them: a list of allowed words is text to the model).
+    expect(checked).toBe(seen.length + 2 * 5);
   });
 
   it("refuses the all-zeros id for every required id of every tool, before the tool runs", async () => {
@@ -358,6 +361,7 @@ describe("every tool's arguments go through that one step", () => {
       "car_details.listing_id",
       "change_search.search_id",
       "end_search.search_id",
+      "out_the_door.listing_id",
       "pause_search.search_id",
       "resume_search.search_id",
       "show_matches.search_id",
