@@ -788,6 +788,10 @@ describe("what the model is shown of searches and cars", () => {
     );
     expect(request?.system).toContain("Never make up a price for a car, listed or not");
     expect(request?.system).toContain('Put in "wishes" only what the fields cannot hold');
+    // A search whose read-back did not go out is saved again only by save_search.
+    expect(request?.system).toContain(
+      '- "buyer_searches" in the note is every search the buyer has. A search whose read-back did not go out was not saved and is not in it. When the buyer asks for that search again, or says to try again, call save_search with its fields: nothing else saves it, and nothing sends the old text again.',
+    );
   });
 });
 
