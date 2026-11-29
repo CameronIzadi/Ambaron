@@ -367,10 +367,14 @@ const Env = z.object({
     .optional(),
   /** That user's secret access key. Never printed. */
   SES_SECRET_ACCESS_KEY: headerSafeKey().optional(),
-  /** The S3 bucket the receipt rule stores each inbound message in, with no key prefix. */
+  /**
+   * The S3 bucket the receipt rule stores each inbound message in, with no key prefix. No dots:
+   * the bucket is reached at <bucket>.s3.<region>.amazonaws.com, whose certificate covers one
+   * label only.
+   */
   SES_INBOUND_BUCKET: z
     .string()
-    .regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/)
+    .regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/)
     .optional(),
   /** The SNS topic the receipt rule publishes to. A delivery from any other topic is refused. */
   SES_INBOUND_TOPIC_ARN: z

@@ -1345,6 +1345,7 @@ describe("the dealer channel's settings for Amazon SES", () => {
       ["SES_ACCESS_KEY_ID", "akia lower"],
       ["SES_SECRET_ACCESS_KEY", "has a space"],
       ["SES_INBOUND_BUCKET", "Upper_Case"],
+      ["SES_INBOUND_BUCKET", "deals.inbound"],
       ["SES_INBOUND_TOPIC_ARN", "arn:aws:sqs:us-east-1:123456789012:deals"],
       ["SES_INBOUND_TOPIC_ARN", "arn:aws-cn:sns:cn-north-1:123456789012:deals"],
       ["SES_CONFIGURATION_SET", "has space"],
