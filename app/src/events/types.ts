@@ -109,6 +109,8 @@ export type BillingChanged = z.infer<typeof BillingChanged>;
 export const DEALER_TEXT_MAX = 20_000;
 /** The most attachments of one dealer's email that are listed. */
 export const DEALER_ATTACHMENTS_MAX = 20;
+/** The words a provider's verdict on a dealer's email is kept in. */
+export const VERDICT_WORDS = ["pass", "fail", "gray", "unknown"] as const;
 
 /**
  * An email in to one of our thread addresses, from a dealer or, later, a shipper (the dealer
@@ -151,8 +153,24 @@ export const DealerMessage = z.object({
   /** The Message-ID it answers, and the thread's, oldest first. */
   inReplyTo: z.string().min(1).max(500).optional(),
   references: z.array(z.string().min(1).max(500)).max(50).optional(),
+  /**
+   * The provider's verdicts on the email, in fixed words, when it gives them: whether it reads
+   * as spam, carries a virus, and passed SPF, DKIM and DMARC. Kept with the stored email, so a
+   * quote that fails DMARC is never taken for the dealer's. Added by the dealer channel's
+   * reader (src/dealers/ses-inbound.ts).
+   */
+  verdicts: z
+    .object({
+      spam: z.enum(VERDICT_WORDS),
+      virus: z.enum(VERDICT_WORDS),
+      spf: z.enum(VERDICT_WORDS),
+      dkim: z.enum(VERDICT_WORDS),
+      dmarc: z.enum(VERDICT_WORDS),
+    })
+    .optional(),
 });
 export type DealerMessage = z.infer<typeof DealerMessage>;
+export type DealerVerdicts = NonNullable<DealerMessage["verdicts"]>;
 
 /**
  * The payment provider sent word about a buyer's Buying Pass: a one-time payment, or its
