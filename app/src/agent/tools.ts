@@ -26,6 +26,8 @@ import {
   tasks,
 } from "../db/schema.js";
 import { ClaimLost, type Scope } from "../db/scope.js";
+import { dealerTools } from "../dealers/tools.js";
+import { estimateTools } from "../estimate/tools.js";
 import type { ListingDesk } from "../listings/desk.js";
 import { searchTools } from "../searches/tools.js";
 import { holdsCardNumber, safeErrorText } from "../secrets/redact.js";
@@ -948,6 +950,10 @@ const ALL_TOOLS: ToolDef<any>[] = [
   ...searchTools(KIT),
   ...billingTools(KIT),
   ...alertTools(KIT),
+  // The out-the-door estimate and the plan's features built on it, and the dealer channel
+  // with the Buying Pass. Both lists are empty until those parts add their tools.
+  ...estimateTools(KIT),
+  ...dealerTools(KIT),
 ];
 
 /**
