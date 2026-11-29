@@ -8,7 +8,9 @@
 
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { ALERT_RULES, RULES, TRUST_NOTE } from "../src/agent/context.js";
+import { TRUST_NOTE } from "../src/agent/context.js";
+import { BASE_ALERT_RULES, BASE_RULES } from "../src/agent/rules/base.js";
+import { ALERT_RULES, RULE_PARTS, RULES, withPartLines } from "../src/agent/rules.js";
 import { toolsFor } from "../src/agent/tools.js";
 
 const hash = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
@@ -39,5 +41,33 @@ describe("what the model is sent that does not vary", () => {
     expect(hash(JSON.stringify(offered))).toBe(
       "bedf0408fb00ae5032ab05def09afbfce2fb1efa1787500d06e242903e738351",
     );
+  });
+});
+
+describe("the rule lines each part of phase 1 adds", () => {
+  it("are added in a fixed order: the base, the features, the pass, dealers, then shipping", () => {
+    expect(RULE_PARTS.map(([name]) => name)).toEqual(["features", "pass", "dealers", "shipping"]);
+  });
+
+  it("are none yet, so the rules are the base's word for word", () => {
+    for (const [name, part] of RULE_PARTS) {
+      expect(part, name).toEqual({ buyer: [], alert: [] });
+    }
+    expect(RULES).toBe(BASE_RULES);
+    expect(ALERT_RULES).toBe(BASE_ALERT_RULES);
+  });
+
+  it("each go on a line of their own after the base, in the parts' order", () => {
+    expect(withPartLines("Base:\n- one", [["- two"], [], ["- three", "- four"]])).toBe(
+      "Base:\n- one\n- two\n- three\n- four",
+    );
+  });
+
+  it("must each be one rule written as the base's are", () => {
+    for (const line of ["two", "-two", "- two\n- three", "- two ", " - two", "- ", "- a\rb"]) {
+      expect(() => withPartLines("Base:", [[line]]), JSON.stringify(line)).toThrow(
+        "a rule line must be one line that starts with a dash and a space",
+      );
+    }
   });
 });
