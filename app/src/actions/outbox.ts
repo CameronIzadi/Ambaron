@@ -1,5 +1,10 @@
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
-import { allowContactCard, allowMessageToCustomer, type Grant } from "../agent/policy.js";
+import {
+  allowContactCard,
+  allowMessageToCustomer,
+  type Grant,
+  isDealerEmailGrant,
+} from "../agent/policy.js";
 import { sendablePhoto } from "../channels/pictures.js";
 import { type Adapters, DefiniteFailure, type OutboundPart } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
@@ -265,6 +270,16 @@ export class Outbox {
   async record(tx: Tx, input: NewAction): Promise<{ action: ActionRow; created: boolean }> {
     if (input.status === "approved" && typeof input.grant?.reason !== "string") {
       throw new Error("an action can be recorded as approved only with a grant from policy");
+    }
+    // An email to a dealer is approved only with the grant made for one, and that grant
+    // approves nothing else (docs/dealers.md, rule 2).
+    if (
+      input.status === "approved" &&
+      (input.kind === "email.send") !== isDealerEmailGrant(input.grant)
+    ) {
+      throw new Error(
+        "an email to a dealer is recorded as approved only with its own grant, and that grant only for one",
+      );
     }
     const now = this.deps.clock.now();
     const [created] = await tx

@@ -112,3 +112,45 @@ ALTER TABLE dealer_emails ENABLE ROW LEVEL SECURITY;
 --> statement-breakpoint
 CREATE POLICY customer_scope ON dealer_emails FOR ALL TO ambaron_app
   USING (customer_id = app_customer_id()) WITH CHECK (customer_id = app_customer_id());
+--> statement-breakpoint
+-- An email to a dealer moves only forward, for the run role: written waiting or approved, then
+-- approved to sending, sending to sent, failed or unknown, and out of a finished status never.
+-- The run role's grant on actions names the status, as every action's progress needs, and a
+-- grant cannot say from what to what; without this a run could put a finished email back to
+-- approved and the outbox would send it again. Its kind, key and payload never change either.
+CREATE FUNCTION actions_dealer_email_forward() RETURNS trigger
+  LANGUAGE plpgsql
+  AS $$
+BEGIN
+  IF current_user <> 'ambaron_app' THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.kind = 'email.send' AND NEW.status NOT IN ('awaiting_approval', 'approved') THEN
+      RAISE EXCEPTION 'a run writes an email to a dealer as waiting or approved';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.kind <> 'email.send' AND NEW.kind <> 'email.send' THEN
+    RETURN NEW;
+  END IF;
+  IF NEW.kind IS DISTINCT FROM OLD.kind OR NEW.payload IS DISTINCT FROM OLD.payload
+     OR NEW.idempotency_key IS DISTINCT FROM OLD.idempotency_key THEN
+    RAISE EXCEPTION 'an email to a dealer keeps its kind, key and payload';
+  END IF;
+  IF OLD.status IN ('sent', 'failed', 'unknown', 'cancelled') THEN
+    RAISE EXCEPTION 'a finished email to a dealer is not changed';
+  END IF;
+  IF NEW.status IS DISTINCT FROM OLD.status AND NOT (
+       (OLD.status = 'awaiting_approval' AND NEW.status IN ('approved', 'cancelled', 'failed'))
+    OR (OLD.status = 'approved' AND NEW.status IN ('sending', 'failed', 'cancelled'))
+    OR (OLD.status = 'sending' AND NEW.status IN ('sent', 'failed', 'unknown'))
+  ) THEN
+    RAISE EXCEPTION 'an email to a dealer moves only forward';
+  END IF;
+  RETURN NEW;
+END
+$$;
+--> statement-breakpoint
+CREATE TRIGGER actions_dealer_email_forward BEFORE INSERT OR UPDATE ON actions
+  FOR EACH ROW EXECUTE FUNCTION actions_dealer_email_forward();

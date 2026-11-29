@@ -7,6 +7,7 @@ import { createDatabase, type Database } from "../src/db/client.js";
 import { dealerEmails, dealerThreads } from "../src/db/schema/pass.js";
 import {
   type ActionKind,
+  type ActionStatus,
   actions,
   billingAccounts,
   customers,
@@ -51,6 +52,8 @@ async function addAction(
   scope: Scope,
   kind: ActionKind,
   payload: Record<string, unknown> = {},
+  // An email to a dealer is written approved and moves forward from there (0009's trigger).
+  status: ActionStatus = kind === "email.send" ? "approved" : "sent",
 ): Promise<string> {
   const [row] = await scope.run((tx) =>
     tx
@@ -60,7 +63,7 @@ async function addAction(
         kind,
         idempotencyKey: unique("key"),
         payload,
-        status: "sent",
+        status,
         policyReason: "for a test",
       })
       .returning({ id: actions.id }),
@@ -1136,5 +1139,86 @@ describe("the dealer channel's tables", () => {
         ),
       ),
     ).toContain("dealer_threads_addresses_check");
+  });
+});
+
+describe("an email to a dealer, as the run role writes it", () => {
+  const move = (scope: Scope, id: string, status: ActionStatus) =>
+    scope.run((tx) => tx.update(actions).set({ status }).where(eq(actions.id, id)));
+
+  it("is written waiting or approved and never as already sent or ended", async () => {
+    const scope = await newScope();
+    for (const status of ["approved", "awaiting_approval"] as const) {
+      expect(await addAction(scope, "email.send", {}, status)).toBeTruthy();
+    }
+    for (const status of ["sending", "sent", "failed", "unknown", "cancelled"] as const) {
+      expect(await refusal(addAction(scope, "email.send", {}, status)), status).toContain(
+        "a run writes an email to a dealer as waiting or approved",
+      );
+    }
+  });
+
+  it("moves approved, sending, sent and stops there", async () => {
+    const scope = await newScope();
+    const id = await addAction(scope, "email.send");
+    await move(scope, id, "sending");
+    await move(scope, id, "sent");
+    const [row] = await scope.run((tx) => tx.select().from(actions).where(eq(actions.id, id)));
+    expect(row?.status).toBe("sent");
+    for (const status of ["approved", "sending", "failed", "unknown"] as const) {
+      expect(await refusal(move(scope, id, status)), status).toContain(
+        "a finished email to a dealer is not changed",
+      );
+    }
+    expect(
+      await refusal(
+        scope.run((tx) => tx.update(actions).set({ error: "x" }).where(eq(actions.id, id))),
+      ),
+    ).toContain("a finished email to a dealer is not changed");
+  });
+
+  it("never skips sending, never goes back, and never leaves an unknown or failed outcome", async () => {
+    const scope = await newScope();
+    const skipped = await addAction(scope, "email.send");
+    expect(await refusal(move(scope, skipped, "sent"))).toContain(
+      "an email to a dealer moves only forward",
+    );
+    const sending = await addAction(scope, "email.send");
+    await move(scope, sending, "sending");
+    expect(await refusal(move(scope, sending, "approved"))).toContain(
+      "an email to a dealer moves only forward",
+    );
+    await move(scope, sending, "unknown");
+    expect(await refusal(move(scope, sending, "approved"))).toContain(
+      "a finished email to a dealer is not changed",
+    );
+    const failed = await addAction(scope, "email.send");
+    await move(scope, failed, "failed");
+    expect(await refusal(move(scope, failed, "approved"))).toContain(
+      "a finished email to a dealer is not changed",
+    );
+    // A text is not held to this: its moves are the outbox's as before.
+    const text = await addAction(scope, "message.send", {}, "sent");
+    await move(scope, text, "approved");
+  });
+
+  it("keeps its kind and payload, and no other kind becomes one", async () => {
+    const scope = await newScope();
+    const id = await addAction(scope, "email.send", { threadId: "a" });
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx
+            .update(actions)
+            .set({ payload: { threadId: "b" } })
+            .where(eq(actions.id, id)),
+        ),
+      ),
+    ).toMatch(/permission denied|keeps its kind/);
+    // The owner may: the trigger is for the run role.
+    const [owned] = await systemRun(database.db, (tx) =>
+      tx.update(actions).set({ status: "approved" }).where(eq(actions.id, id)).returning(),
+    );
+    expect(owned?.status).toBe("approved");
   });
 });

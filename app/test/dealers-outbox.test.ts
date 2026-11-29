@@ -8,7 +8,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
 import { DealerEmailPayload } from "../src/actions/payloads.js";
-import { allowDealerEmail } from "../src/agent/policy.js";
+import { allowDealerEmail, allowMessageToCustomer, type Grant } from "../src/agent/policy.js";
 import { idempotencyKey } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
 import { dealerEmails, dealerThreads } from "../src/db/schema/pass.js";
@@ -186,6 +186,37 @@ describe("the grant for an email to a dealer", () => {
       tx.select().from(actions).where(eq(actions.kind, "email.send")),
     );
     expect(kept).toEqual([]);
+  });
+
+  it("is the only grant an email is stored approved with, and approves nothing else", async () => {
+    const s = await setUp();
+    const dealerGrant = allowDealerEmail({
+      channelOn: true,
+      ownThread: true,
+      threadOpen: true,
+      outreachAllowed: true,
+    });
+    if (!dealerGrant) {
+      throw new Error("expected a grant");
+    }
+    const recordWith = (kind: "email.send" | "message.send", grant: Grant) =>
+      s.scope.run((tx) =>
+        s.h.ambaron.outbox.record(tx, {
+          customerId: s.scope.customerId,
+          kind,
+          idempotencyKey: idempotencyKey("grant-test", randomUUID()),
+          payload: { threadId: s.thread.id, subject: "s", text: "t" },
+          status: "approved",
+          grant,
+        }),
+      );
+    const refused =
+      "an email to a dealer is recorded as approved only with its own grant, and that grant only for one";
+    await expect(recordWith("email.send", allowMessageToCustomer())).rejects.toThrow(refused);
+    // An object shaped like the dealer grant, made anywhere but policy, is not one.
+    await expect(recordWith("email.send", { ...dealerGrant } as Grant)).rejects.toThrow(refused);
+    await expect(recordWith("message.send", dealerGrant)).rejects.toThrow(refused);
+    expect((await recordWith("email.send", dealerGrant)).action.status).toBe("approved");
   });
 
   it("refuses an email that answers one of another thread", async () => {
