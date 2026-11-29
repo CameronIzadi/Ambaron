@@ -7,11 +7,14 @@
 // commit, and the commit says what the model now reads differently.
 
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
-import { TRUST_NOTE } from "../src/agent/context.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildContext, TRUST_NOTE } from "../src/agent/context.js";
 import { BASE_ALERT_RULES, BASE_RULES } from "../src/agent/rules/base.js";
 import { ALERT_RULES, RULE_PARTS, RULES, withPartLines } from "../src/agent/rules.js";
 import { toolsFor } from "../src/agent/tools.js";
+import type { Database } from "../src/db/client.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
+import { freshDatabase, harness, newPhone, replyOnce } from "./helpers.js";
 
 const hash = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
@@ -41,6 +44,37 @@ describe("what the model is sent that does not vary", () => {
     expect(hash(JSON.stringify(offered))).toBe(
       "bedf0408fb00ae5032ab05def09afbfce2fb1efa1787500d06e242903e738351",
     );
+  });
+});
+
+describe("the rules as buildContext puts them together", () => {
+  let database: Database;
+  beforeAll(async () => {
+    database = await freshDatabase();
+  });
+  afterAll(async () => {
+    await database.close();
+  });
+
+  it("gives each kind of run the same system text, word for word, joins included", async () => {
+    const h = harness(database, { script: replyOnce("hello") });
+    const phone = newPhone();
+    await h.text(phone, "hi");
+    const scope = await h.scopeFor(phone);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    const systems: Record<string, string> = {};
+    for (const trust of KINDS) {
+      const built = await buildContext(scope, { trust, clock: h.clock, conversationId });
+      systems[trust] = hash(built.system);
+    }
+    expect(systems).toEqual({
+      customer: "8f950ccd2d48221f0c985f611969a7d60f3e6b3b9767bcdb9c7cc76a1aa7735f",
+      third_party: "c4aa486908b95cf12d402130c2ac585491df6e10297f993ebbe8044dfe3afc4c",
+      system: "c8c0d694add93658b70b509cf3ce36a143f238e22a5ee058ad91da56feaf2d1f",
+      alert: "857f7fb5bb44e9f6807964ab4ece0f97dd8083a0842e253d80a0f9a298588284",
+    });
   });
 });
 
