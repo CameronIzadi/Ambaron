@@ -386,6 +386,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     listings,
     recalls,
     planSettings: config,
+    similarCallsAtSave: config.SIMILAR_CALLS_AT_SAVE,
     timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
     alerts,
     billing,

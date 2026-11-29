@@ -21,11 +21,12 @@ import {
   type ListingRow,
   loadListings,
   numberStillCarries,
+  type SimilarFigure,
   searchListings,
   shownVins,
   storeListings,
 } from "../listings/store.js";
-import { ListingSearchError } from "../listings/types.js";
+import { type CleanListing, ListingSearchError } from "../listings/types.js";
 import { SIMILAR_MIN } from "../listings/wording.js";
 import { safeErrorText } from "../secrets/redact.js";
 import {
@@ -41,6 +42,7 @@ import {
   type SearchRow,
   WISHES_MAX,
 } from "./fields.js";
+import { groupOf, statsQuery } from "./similar.js";
 import { LIVE_STATUSES, loadSearch, placesTaken, planOf } from "./store.js";
 import { timezoneOfZip } from "./timezone.js";
 import { carDetailsForModel, carForModel } from "./view.js";
@@ -321,8 +323,67 @@ function notSavedUnknown(change: boolean): string {
 }
 
 /**
+ * The figure against similar cars (docs/listings.md, rule 7) for the cars a save's read-back
+ * will show, keyed by their group (groupOf): one statistics call for each distinct make,
+ * model, year and class among them, at most `similarCallsAtSave`, made outside any
+ * transaction like the search itself. A scheduled check never asks again for a first result,
+ * so without this a new search's first cards would never carry the comparison.
+ *
+ * The cards are worked out as the transaction picks them: the first READ_BACK_CARS of the
+ * first results the buyer was not shown under the search a change replaces. The replaced
+ * search's shown cars are read here for that, before the provider is asked; the transaction
+ * reads them again under the buyer's lock, and its pick alone decides what is shown, so a car
+ * that differs between the two reads only goes without its figure.
+ *
+ * The comparison is an extra, as in the check: a call that fails, for whatever reason the
+ * desk gives (the provider, the day's budget), leaves its group without a figure and fails
+ * nothing. One line goes to the run's record, and no further call is made: the buyer is
+ * waiting for the read-back, and each call may take the desk's whole time limit.
+ */
+async function similarForFirstCards(
+  ctx: ToolContext,
+  fields: SearchFields,
+  first: readonly CleanListing[],
+  replaces: SearchRow | undefined,
+  now: Date,
+  label: "save_search" | "change_search",
+): Promise<Map<string, SimilarFigure>> {
+  const figures = new Map<string, SimilarFigure>();
+  const most = ctx.similarCallsAtSave ?? 0;
+  const desk = ctx.listings;
+  if (most <= 0 || !desk || first.length === 0) {
+    return figures;
+  }
+  const seen = replaces
+    ? await ctx.scope.run((tx) => shownVins(tx, replaces.id, now))
+    : new Map<string, Date | null>();
+  const cards = first.filter((car) => !seen.has(car.vin)).slice(0, READ_BACK_CARS);
+  const groups = new Map<string, CleanListing>();
+  for (const car of cards) {
+    if (!groups.has(groupOf(car))) {
+      groups.set(groupOf(car), car);
+    }
+  }
+  for (const [group, car] of [...groups].slice(0, most)) {
+    try {
+      // The search is not stored yet, so no search id is named: the desk records the cost
+      // against the buyer, as it does the save's own search.
+      figures.set(
+        group,
+        await desk.priceStats(statsQuery(car, fields), { customerId: ctx.scope.customerId }),
+      );
+    } catch (error) {
+      ctx.toolErrors.push(`${label}: the figure against similar cars: ${safeErrorText(error)}`);
+      break;
+    }
+  }
+  return figures;
+}
+
+/**
  * Saves a search, or the change of one, as one new row (rules 2 and 3). The provider is asked
- * once with the new fields, outside any transaction. Then, in one transaction under the
+ * once with the new fields, outside any transaction, and then for the figure against similar
+ * cars of the cars it will show first (similarForFirstCards). Then, in one transaction under the
  * buyer's lock: the search is stored as pending, its first results as considered cars, and the
  * text that reads it back with the first three as cards. The step that records that text as
  * sent makes the search active. A search the provider warns about, or refuses, stores nothing.
@@ -382,6 +443,8 @@ async function saveSearch(
   if (found.warnings.length > 0) {
     return refusedByWarnings(fields, found.warnings);
   }
+  const first = found.listings.slice(0, FIRST_RESULTS);
+  const similar = await similarForFirstCards(ctx, fields, first, replaces, now, label);
 
   const stored = await ctx.scope.run(
     async (
@@ -426,15 +489,12 @@ async function saveSearch(
       const seen = replaces
         ? await shownVins(tx, replaces.id, now)
         : new Map<string, Date | null>();
-      const cars = await storeListings(
-        tx,
-        ctx.scope.customerId,
-        searchId,
-        found.listings.slice(0, FIRST_RESULTS),
-        now,
-        "saved",
-        { shownLife: new Set(seen.keys()) },
-      );
+      // Every first result of a group that was asked about gets its figure, not only the
+      // cards, so a later show_matches can show it too.
+      const cars = await storeListings(tx, ctx.scope.customerId, searchId, first, now, "saved", {
+        shownLife: new Set(seen.keys()),
+        similarFor: (car) => similar.get(groupOf(car)),
+      });
       const shown = cars.filter((car) => !seen.has(car.vin)).slice(0, READ_BACK_CARS);
       const carriedCars = cars.filter((car) => seen.has(car.vin));
       const carried = carriedCars.length;

@@ -334,6 +334,13 @@ const Env = z.object({
    * there so that a fault cannot hammer a public service. Counted in memory, per process.
    */
   RECALLS_DAILY_MAX: wholeNumber(0, 10_000, 300),
+  /**
+   * The most statistics calls one save or change of a search makes for the figure against
+   * similar cars on its first cards (docs/searches.md, "The tools"): one for each distinct make,
+   * model, year and class among them. 0 turns it off. Each call is held to the day's listings
+   * budget like any other.
+   */
+  SIMILAR_CALLS_AT_SAVE: wholeNumber(0, 5, 3),
 
   // --- Going live: the hosted database, the queue, the server's stop handling, hosting. ---
 

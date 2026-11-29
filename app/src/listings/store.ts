@@ -1,9 +1,10 @@
 // What is read and written in the database for the cars of a buyer's search (docs/listings.md,
 // "Stored rows"). Every function takes the transaction it runs in, and says which role it
 // needs. Inside the buyer's scope row security shows one customer's rows only, and the run
-// role may insert rows and change only status, shown_at, shown_seq and shown_price. What the
-// scheduled check writes besides (a car's refreshed facts, when it was last seen, when it ends
-// and the figure against similar cars) needs the owner role, which the check runs as.
+// role may insert rows, a first result's figure against similar cars among them, and change
+// only status, shown_at, shown_seq and shown_price. What the scheduled check writes besides (a
+// car's refreshed facts, when it was last seen, when it ends and the figure against similar
+// cars on a row already stored) needs the owner role, which the check runs as.
 
 import { and, desc, eq, gt, inArray, isNotNull, lt, max, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -12,6 +13,12 @@ import { type ListingOrigin, type ListingStatus, listings } from "../db/schema.j
 import type { CleanListing } from "./types.js";
 
 export type ListingRow = typeof listings.$inferSelect;
+
+/** The desk's answer for one group of similar cars: how many, and their median price. */
+export interface SimilarFigure {
+  count: number;
+  median: number | null;
+}
 
 const DAY_MS = 86_400_000;
 /** A car that was considered and not shown is deleted this long after it was last seen (rule 4). */
@@ -74,6 +81,11 @@ function facts(listing: CleanListing) {
  * `shownLife` names VINs to store with a shown car's life: a changed search's first results
  * that the buyer was shown under the search it replaces, which become shown when the change
  * takes effect (carryShown). The run role cannot change `expires_at` later, so it is set here.
+ *
+ * `similarFor` gives a car the figure against similar cars that the desk answered for its
+ * group (rule 7), stored at insert: the tool that saves a search asks for it for the first
+ * cards, and the run role may insert the figure but never update it. A car it gives nothing
+ * for, and every car when it is left out, is stored with none.
  */
 export async function storeListings(
   tx: Tx,
@@ -82,7 +94,10 @@ export async function storeListings(
   found: readonly CleanListing[],
   now: Date,
   origin: ListingOrigin = "saved",
-  options: { shownLife?: ReadonlySet<string> } = {},
+  options: {
+    shownLife?: ReadonlySet<string>;
+    similarFor?: (listing: CleanListing) => SimilarFigure | undefined;
+  } = {},
 ): Promise<ListingRow[]> {
   if (found.length === 0) {
     return [];
@@ -90,17 +105,21 @@ export async function storeListings(
   const inserted = await tx
     .insert(listings)
     .values(
-      found.map((listing) => ({
-        customerId,
-        searchId,
-        vin: listing.vin,
-        ...facts(listing),
-        status: "considered" as const,
-        origin,
-        firstSeenAt: now,
-        lastSeenAt: now,
-        expiresAt: listingExpiry(now, options.shownLife?.has(listing.vin) === true),
-      })),
+      found.map((listing) => {
+        const similar = options.similarFor?.(listing);
+        return {
+          customerId,
+          searchId,
+          vin: listing.vin,
+          ...facts(listing),
+          status: "considered" as const,
+          origin,
+          firstSeenAt: now,
+          lastSeenAt: now,
+          expiresAt: listingExpiry(now, options.shownLife?.has(listing.vin) === true),
+          ...(similar ? { similarMedian: similar.median, similarCount: similar.count } : {}),
+        };
+      }),
     )
     .onConflictDoNothing({ target: [listings.searchId, listings.vin] })
     .returning();

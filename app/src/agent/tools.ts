@@ -99,6 +99,12 @@ export interface ToolContext {
   /** The settings each plan's limits are made from (docs/billing.md, rule 2). */
   planSettings?: PlanSettings | undefined;
   /**
+   * SIMILAR_CALLS_AT_SAVE: the most statistics calls a save or change of a search makes for the
+   * figure against similar cars on its first cards (docs/searches.md, "The tools"). Left out,
+   * a save makes none.
+   */
+  similarCallsAtSave?: number | undefined;
+  /**
    * What the last reply_to_customer call that reached its handler gave as `finished`. The
    * runner clears it before it carries out an answer and reads it afterwards, to decide
    * whether the model is asked again. It decides nothing else: no tool and no check

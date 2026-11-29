@@ -930,6 +930,19 @@ describe("the settings of listings, searches and plans", () => {
     expect(loadConfig(env({ TEXTS_GRACE_FREE: "0" })).TEXTS_GRACE_FREE).toBe(0);
   });
 
+  it("caps a save's statistics calls at 3 unless told otherwise, from 0 to 5, by name", () => {
+    expect(loadConfig(env({})).SIMILAR_CALLS_AT_SAVE).toBe(3);
+    expect(loadConfig(env({ SIMILAR_CALLS_AT_SAVE: "0" })).SIMILAR_CALLS_AT_SAVE).toBe(0);
+    expect(loadConfig(env({ SIMILAR_CALLS_AT_SAVE: "5" })).SIMILAR_CALLS_AT_SAVE).toBe(5);
+    for (const value of ["-1", "6", "1.5", "abc", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ SIMILAR_CALLS_AT_SAVE: value })));
+      expect(said, value).toContain("these settings are not valid: SIMILAR_CALLS_AT_SAVE");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    expect(example).toContain("# SIMILAR_CALLS_AT_SAVE=3");
+  });
+
   it("takes Visor's key exactly when LISTINGS is visor, and never prints it", () => {
     const config = loadConfig(env({ LISTINGS: "visor", VISOR_API_KEY: LOOKS_SECRET }));
     expect(config.VISOR_API_KEY).toBe(LOOKS_SECRET);

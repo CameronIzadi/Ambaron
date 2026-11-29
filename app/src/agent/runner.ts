@@ -102,6 +102,8 @@ export interface RunnerDeps {
   recalls?: RecallDesk;
   /** The settings each plan's limits are made from, for the search tools. */
   planSettings?: PlanSettings;
+  /** SIMILAR_CALLS_AT_SAVE, for the search tools. Left out, a save asks for no statistics. */
+  similarCallsAtSave?: number;
   /** What a timer.fired event does: fixed wording from stored rows, with no model run. */
   timers: TimerHandlers;
   clock: Clock;
@@ -664,6 +666,7 @@ export class Runner {
       listings: this.deps.listings,
       recalls: this.deps.recalls,
       planSettings: this.deps.planSettings,
+      similarCallsAtSave: this.deps.similarCallsAtSave,
       payOnBehalf: this.deps.payOnBehalf === true,
       buyerWords: input.buyerWords,
       nextKey: keyMaker(input.eventId),
