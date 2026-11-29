@@ -71,13 +71,13 @@ A run started by a report from outside, and an alert run, are offered no tool th
 
 ## Trust levels
 
-| Started by                                 | Trust         | Tools offered                                                                                                      |
-| ------------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------ |
-| The buyer's own text                       | `customer`    | Every tool of that level (`propose_payment` only with `PAY_ON_BEHALF=stand-in`)                                    |
-| A report from outside                      | `third_party` | `reply_to_customer`, `remember_observation`, `create_task`                                                         |
-| A check that found cars (`search.found`)   | `alert`       | `send_alert`, `send_nothing`, and nothing else                                                                     |
-| A timer, an approval tap, a change of plan | `system`      | None: no model run, code sends fixed wording or nothing                                                            |
-| A dealer's email (`dealer.message`)        | `dealer`      | None yet. The router drops the event before storing it until the Buying Pass wires the channel (`docs/dealers.md`) |
+| Started by                                                     | Trust         | Tools offered                                                                                                |
+| -------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------ |
+| The buyer's own text                                           | `customer`    | Every tool of that level (`propose_payment` only with `PAY_ON_BEHALF=stand-in`)                              |
+| A report from outside                                          | `third_party` | `reply_to_customer`, `remember_observation`, `create_task`                                                   |
+| A check that found cars (`search.found`)                       | `alert`       | `send_alert`, `send_nothing`, and nothing else                                                               |
+| A timer, an approval tap, a change of plan or of a Buying Pass | `system`      | None: no model run, code sends fixed wording or nothing                                                      |
+| A dealer's email (`dealer.message`)                            | `dealer`      | None yet. The router drops the event before storing it until the dealer channel wires it (`docs/dealers.md`) |
 
 A run that reads someone else's words can tell the buyer about them and take notes. It cannot pay or change a search, whatever those words say. An alert run reads a listings provider's data and can send one alert or nothing; the tools of every other level leave `alert` out, and the two alert tools name it alone. This is enforced twice: the tools are not offered, and `executeTool` refuses a tool the run was not offered.
 
@@ -86,7 +86,7 @@ Notes and tasks record which kind of run wrote them, and the next run sees the o
 ## The two database roles
 
 - **`ambaron_app`** is the run role. It is set for one transaction at a time, together with `app.customer_id`. Its policies compare each row's `customer_id` to that setting. With the role set and no customer id, a query sees nothing. It may update only named columns: it can move an action along but cannot rewrite what it says, cannot change what an event says or how far it is trusted, cannot edit or delete a message, cannot write the buyer's plan, their switch for unasked texts or their switch for the use of their conversations, cannot rewrite what a search searches for or a car's facts, and cannot write a timer except to note how one ended. Two triggers add what a grant cannot say: a run stores a car only as not yet shown (`listings_stored_unshown`), and a search only as pending, made active only by its own sent read-back (`searches_read_back_first`).
-- **The owner role** is the connection's own. Row security does not apply to it. `test/architecture.test.ts` lists the files that may use it: the router, the runner's claim, the outbox's sweeps, the approval lookup by token, the website's account service, the development pages for reading conversations (registered only when `AMBARON_ENV` is `development`), the timer pass, the scheduled check, the listings sweep and the ledger of listings calls, the plan's writes (`src/billing/store.ts`) and the opt-out's write (`src/alerts/store.ts`). It is also what changes the buyer's switch for the use of their conversations (`setImprovementUse`).
+- **The owner role** is the connection's own. Row security does not apply to it. `test/architecture.test.ts` lists the files that may use it: the router, the runner's claim, the outbox's sweeps, the approval lookup by token, the website's account service, the development pages for reading conversations (registered only when `AMBARON_ENV` is `development`), the timer pass, the scheduled check, the listings sweep and the ledger of listings calls, the plan's writes (`src/billing/store.ts`), the Buying Pass's writes (`src/billing/pass-store.ts`) and the opt-out's write (`src/alerts/store.ts`). It is also what changes the buyer's switch for the use of their conversations (`setImprovementUse`).
 
 Every link between two tables is paired with the customer id, so a row cannot point at another customer's row even with the right customer id on it.
 
@@ -133,6 +133,10 @@ Every link between two tables is paired with the customer id, so a row cannot po
 - **Entitlements** come from `entitlementsFor`: active searches, check times and texts a month, each a setting.
 - **The meter** (`textsRunSince` in `src/billing/meter.ts`) counts stored runs of trust `customer` in the buyer's calendar month on their clock, one per event, in the month of its first try. Nothing else is counted.
 - **Plan links.** `upgrade_to_plus` and `manage_plan` ask the provider for a checkout or portal address, which is sealed at once (`Billing.sealedCheckout`, `Billing.sealedPortal`) and opened by the outbox at send time. A pasted payment link is removed from an incoming text.
+
+## The Buying Pass
+
+`docs/pass.md` is the contract, and rule 16 in `AGENTS.md` is the short form. A pass is a row of `passes`, written only by `src/billing/pass-store.ts` as the owner role. `start_buying_pass` makes a one-time checkout for the buyer's bound provider customer and stores the pass as offered with the text that carries the sealed link, in one transaction. A verified delivery about a checkout a stored pass names raises `pass.changed` (trust `system`, no model run) in place of `billing.changed`, and the pass follows the provider's present state of that checkout by the latest-ask rule of a plan, with housekeeping asking again (`Passes.reconcile`, beside `Billing.reconcile`). `readBuyerPass` is the one place that says whether a buyer has a live pass, read with the database's own clock, for `entitlementsFor`.
 
 ## Gates
 

@@ -121,7 +121,41 @@ describe("the fields of a search", () => {
     // The buyer's free-text wishes never reach the provider.
     expect(JSON.stringify(query)).not.toContain("sunroof");
   });
+
+  it.each([
+    [["used"], ["used", "certified"]],
+    [["certified"], ["certified"]],
+    [["new"], ["new"]],
+    [
+      ["used", "certified"],
+      ["used", "certified"],
+    ],
+    [
+      ["certified", "used"],
+      ["used", "certified"],
+    ],
+    [
+      ["new", "used"],
+      ["new", "used", "certified"],
+    ],
+    [[], []],
+  ])("asks the provider for %j as %j, and stores the buyer's own words", (inventory, asked) => {
+    const kept = fields({ inventory });
+    expect(queryOf(kept, NOW, { limit: 20 }).inventory).toEqual(asked);
+    // "used" stays "used" in the search and in its read-back: only the query is wider.
+    expect(kept.inventory).toEqual(
+      (["new", "used", "certified"] as const).filter((kind) => inventory.includes(kind)),
+    );
+  });
+
+  it("reads a used search back as used, though it asks for certified cars too", () => {
+    expect(readBackText(fields({ inventory: ["used"] }), READ_BACK)).toContain(
+      "Watching for: used CR-V.",
+    );
+  });
 });
+
+const READ_BACK = { checksPerDay: 1, cars: 0, change: false } as const;
 
 const CRV_ARGS = { postal_code: "33101", models: ["CR-V"] };
 
@@ -136,14 +170,95 @@ describe("the read-back", () => {
     });
     expect(readBackText(watched, { checksPerDay: 1, cars: 3, change: false })).toBe(
       [
-        "Those are the newest matches.",
-        "",
         "Watching for: 2022 or newer CR-V, RAV4 or CX-5 from Honda, Toyota or Mazda.",
         "Under $28,000. Any colour but white. Within 50 miles of 33101.",
         "I check once a day and text you when something is worth a look.",
+        "",
+        "Here are the newest matches.",
       ].join("\n"),
     );
   });
+
+  it.each([
+    [3, false, "Here are the newest matches."],
+    [2, true, "Here are the newest matches."],
+    [1, false, "Here is the newest match."],
+    [0, true, "Nothing matches right now, so I will keep looking."],
+  ])(
+    "ends with %i cards (a change: %s) on the line that leads into the cards",
+    (cars, change, lead) => {
+      const text = readBackText(fields(), { checksPerDay: 1, cars, change });
+      expect(text.split("\n\n")).toEqual([
+        expect.stringMatching(/^(Changed\. )?Watching for: /),
+        lead,
+      ]);
+      expect(text.endsWith(`.\n\n${lead}`)).toBe(true);
+    },
+  );
+
+  it.each([
+    [
+      3,
+      2,
+      "Here are the newest matches you have not seen yet. The cars I already showed you keep their numbers.",
+    ],
+    [
+      2,
+      1,
+      "Here are the newest matches you have not seen yet. The cars I already showed you keep their numbers.",
+    ],
+    [
+      1,
+      3,
+      "Here is the newest match you have not seen yet. The cars I already showed you keep their numbers.",
+    ],
+    [
+      0,
+      3,
+      "Nothing new to show you right now: the newest matches are cars you have already seen. They keep their numbers.",
+    ],
+  ])(
+    "ends a change with %i cards and %i carried over on its own line",
+    (cars, carriedOver, lead) => {
+      const text = readBackText(fields(), { checksPerDay: 1, cars, change: true, carriedOver });
+      expect(text.split("\n\n")).toEqual([
+        expect.stringMatching(/^Changed\. Watching for: /),
+        lead,
+      ]);
+      // With their numbers still carrying on, said outright too.
+      expect(
+        readBackText(fields(), {
+          checksPerDay: 1,
+          cars,
+          change: true,
+          carriedOver,
+          numbersKept: true,
+        }),
+      ).toBe(text);
+    },
+  );
+
+  it.each([
+    [3, "Here are the newest matches you have not seen yet."],
+    [2, "Here are the newest matches you have not seen yet."],
+    [1, "Here is the newest match you have not seen yet."],
+    [0, "Nothing new to show you right now: the newest matches are cars you have already seen."],
+  ])(
+    "ends a change with %i cards, whose carried cars' numbers no longer carry on, without promising numbers",
+    (cars, lead) => {
+      const text = readBackText(fields(), {
+        checksPerDay: 1,
+        cars,
+        change: true,
+        carriedOver: 2,
+        numbersKept: false,
+      });
+      expect(text.split("\n\n")).toEqual([
+        expect.stringMatching(/^Changed\. Watching for: /),
+        lead,
+      ]);
+    },
+  );
 
   it("names a model with its one make, and says twice a day on Plus and when nothing matches", () => {
     const watched = fields({
@@ -157,11 +272,11 @@ describe("the read-back", () => {
     });
     expect(readBackText(watched, { checksPerDay: 2, cars: 0, change: true })).toBe(
       [
-        "Nothing matches right now, so I will keep looking.",
-        "",
         "Changed. Watching for: used or certified pre-owned Honda CR-V.",
         "Under 60,000 miles. Drivetrain: AWD. With apple carplay. No rental or fleet cars. Within 25 miles of 33101.",
         "I check twice a day and text you when something is worth a look.",
+        "",
+        "Nothing matches right now, so I will keep looking.",
       ].join("\n"),
     );
   });

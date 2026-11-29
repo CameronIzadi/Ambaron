@@ -120,14 +120,12 @@ const TRUST: Record<InboundEvent["type"], Trust> = {
 
 /**
  * Kinds of event the router does not take in yet, and drops before anything of them is
- * stored: no event, no message, no run. The Buying Pass takes each off this list when it wires
- * what handles it (and, in its first migration, allows "dealer" in the CHECK on events.trust,
- * which does not name it, and adds the CHECK runs.trust does not have).
+ * stored: no event, no message, no run. The dealer channel takes "dealer.message" off this list
+ * when it wires what handles it (and, in its migration, allows "dealer" in the CHECK on
+ * events.trust, which does not name it, and adds the CHECK runs.trust does not have).
+ * "pass.changed" was taken off by the Buying Pass's payment (docs/pass.md).
  */
-export const NOT_TAKEN_IN: ReadonlySet<InboundEvent["type"]> = new Set([
-  "dealer.message",
-  "pass.changed",
-]);
+export const NOT_TAKEN_IN: ReadonlySet<InboundEvent["type"]> = new Set(["dealer.message"]);
 /** What the router answers for one of them. */
 export const NOT_TAKEN_IN_REASON = "this kind of event is not taken in yet";
 
@@ -162,8 +160,8 @@ export class Router {
   }
 
   async ingest(input: InboundEvent): Promise<IngestResult> {
-    // Before anything is opened or written: nothing handles these yet, and a dealer's words
-    // must not be kept until the channel that reads them is built.
+    // Before anything is opened or written: nothing handles a dealer's email yet, and a dealer's
+    // words must not be kept until the channel that reads them is built.
     if (NOT_TAKEN_IN.has(input.type)) {
       return { status: "dropped", reason: NOT_TAKEN_IN_REASON };
     }

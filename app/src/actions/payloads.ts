@@ -29,7 +29,8 @@ export const MessagePayload = z.object({
    * (docs/listings.md, rule 3). The only way a picture goes on a text: never an address, a
    * price or a mileage. Code resolves each row
    * when the text is sent: for each car in this order its photo, when rule 10 gave it one,
-   * then its card, and after the cars the text's own words. A car marked `gone` gets the
+   * then its card, and after the cars the text's own words (before them, with `wordsFirst`).
+   * A car marked `gone` gets the
    * one-line card of a car no longer listed and no photo, and it is marked gone once this text
    * is recorded as sent. A car marked `drop` is a price drop (docs/alerts.md): its card has one
    * more line under the price, how far the stored price is below the price it was last shown
@@ -55,6 +56,13 @@ export const MessagePayload = z.object({
       numbered: z.boolean().optional(),
       /** Each card's page address on a line of its own. */
       addresses: z.boolean().optional(),
+      /**
+       * The text's words go before its cards, in the parts sent, the body sent and the body
+       * stored alike. Set only on a search's read-back, which says what the search is before
+       * it shows what it found (docs/searches.md, "The tools"); every other text with cars
+       * has its cards first.
+       */
+      wordsFirst: z.boolean().optional(),
     })
     .optional(),
   /**

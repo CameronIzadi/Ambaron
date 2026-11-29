@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { failureText } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/client.js";
 import { RunRoleRefused } from "../src/db/run-role.js";
+import { passes } from "../src/db/schema/pass.js";
 import {
   type ActionKind,
   actions,
@@ -22,8 +23,9 @@ import {
   tasks,
 } from "../src/db/schema.js";
 import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
-import { storeListings } from "../src/listings/store.js";
+import { carryShown, storeListings } from "../src/listings/store.js";
 import type { CleanListing } from "../src/listings/types.js";
+import { activateReadBack } from "../src/searches/store.js";
 import { freshDatabase, refusal } from "./helpers.js";
 
 let database: Database;
@@ -139,6 +141,7 @@ const SCOPED_TABLES = [
   "listings",
   "messages",
   "observations",
+  "passes",
   "run_steps",
   "runs",
   "searches",
@@ -1031,6 +1034,195 @@ describe("the run role's rights on what listings, searches and plans need", () =
     );
   });
 
+  it("lets a run end a change whose predecessor is no longer live, and make one active whose predecessor is paused", async () => {
+    const scope = await newScope();
+    const now = new Date();
+    /** A search pending on its own sent read-back, as the step that records it finds it. */
+    const changeOf = async (replaces: string | undefined) => {
+      const search = await addSearch(scope);
+      const readBack = { search, ...(replaces ? { replaces } : {}) };
+      const actionId = await addAction(scope, "message.send", { readBack });
+      await scope.run((tx) =>
+        tx.update(searches).set({ readBackActionId: actionId }).where(eq(searches.id, search)),
+      );
+      return { search, actionId, readBack };
+    };
+    const statusOf = async (id: string) =>
+      (await scope.run((tx) => tx.select().from(searches).where(eq(searches.id, id))))[0];
+    const activate = (change: Awaited<ReturnType<typeof changeOf>>) =>
+      scope.run(async (tx) => {
+        const who = await tx.execute(sql`select current_user::text as name`);
+        const rows = (Array.isArray(who) ? who : (who as { rows: unknown[] }).rows) as {
+          name: string;
+        }[];
+        await activateReadBack(tx, change.actionId, change.readBack, now);
+        return rows[0]?.name;
+      });
+    // The first search, then two changes of it whose read-backs went out one after the other.
+    const original = await changeOf(undefined);
+    expect(await activate(original)).toBe("ambaron_app");
+    const shownId = await addListing(scope, original.search);
+    await scope.run((tx) =>
+      tx
+        .update(listings)
+        .set({ status: "shown", shownAt: now, shownSeq: 1, shownPrice: 25_000 })
+        .where(eq(listings.id, shownId)),
+    );
+    const first = await changeOf(original.search);
+    const second = await changeOf(original.search);
+    await activate(first);
+    expect((await statusOf(original.search))?.status).toBe("replaced");
+    expect((await statusOf(first.search))?.status).toBe("active");
+    // The second finds its predecessor already replaced: it is ended, and nothing is carried.
+    const [shownVin] = await scope.run((tx) =>
+      tx.select({ vin: listings.vin }).from(listings).where(eq(listings.id, shownId)),
+    );
+    const [copy] = await scope.run((tx) =>
+      tx
+        .insert(listings)
+        .values({
+          customerId: scope.customerId,
+          searchId: second.search,
+          provider: "stand-in",
+          providerRef: unique("ref"),
+          vin: shownVin?.vin ?? "",
+          year: 2022,
+          make: "Honda",
+          model: "CR-V",
+          expiresAt: new Date(Date.now() + 45 * 86_400_000),
+        })
+        .returning({ id: listings.id }),
+    );
+    expect(await activate(second)).toBe("ambaron_app");
+    expect(await statusOf(second.search)).toMatchObject({ status: "ended", endedAt: now });
+    expect((await statusOf(first.search))?.status).toBe("active");
+    const [kept] = await scope.run((tx) =>
+      tx
+        .select()
+        .from(listings)
+        .where(eq(listings.id, copy?.id ?? "")),
+    );
+    expect(kept).toMatchObject({ status: "considered", shownSeq: null });
+    // An ended successor stays ended, whatever comes later.
+    await activate(second);
+    expect((await statusOf(second.search))?.status).toBe("ended");
+
+    // A paused predecessor is live: the change goes through and the new search runs.
+    await scope.run((tx) =>
+      tx.update(searches).set({ status: "paused" }).where(eq(searches.id, first.search)),
+    );
+    const third = await changeOf(first.search);
+    await activate(third);
+    expect((await statusOf(first.search))?.status).toBe("replaced");
+    expect((await statusOf(third.search))?.status).toBe("active");
+  });
+
+  it("lets a run carry shown cars into the search that replaces theirs, and leaves gone cars and other buyers' alone", async () => {
+    const scope = await newScope();
+    const other = await newScope();
+    const [from, to] = [await addSearch(scope), await addSearch(scope)];
+    const shownAt = new Date(Date.now() - 3_600_000);
+    // In the old search: a car shown as number 2, and one shown and then told gone.
+    const vinOf = async (id: string) =>
+      (await scope.run((tx) => tx.select().from(listings).where(eq(listings.id, id))))[0]?.vin ??
+      "";
+    const read = async (id: string) =>
+      (await scope.run((tx) => tx.select().from(listings).where(eq(listings.id, id))))[0];
+    const shown = await addListing(scope, from);
+    const gone = await addListing(scope, from);
+    await scope.run(async (tx) => {
+      await tx
+        .update(listings)
+        .set({ status: "shown", shownAt, shownSeq: 2, shownPrice: 24_900 })
+        .where(eq(listings.id, shown));
+      await tx
+        .update(listings)
+        .set({ status: "shown", shownAt, shownSeq: 3, shownPrice: 26_000 })
+        .where(eq(listings.id, gone));
+      await tx.update(listings).set({ status: "gone" }).where(eq(listings.id, gone));
+    });
+    // The same cars as first results of the new search, as the change stored them.
+    const copy = async (vin: string, status: "considered" | "gone" = "considered", into = to) => {
+      const [row] = await scope.run((tx) =>
+        tx
+          .insert(listings)
+          .values({
+            customerId: scope.customerId,
+            searchId: into,
+            provider: "stand-in",
+            providerRef: unique("ref"),
+            vin,
+            year: 2022,
+            make: "Honda",
+            model: "CR-V",
+            price: 24_500,
+            expiresAt: new Date(Date.now() + 45 * 86_400_000),
+          })
+          .returning({ id: listings.id }),
+      );
+      if (status === "gone") {
+        await systemRun(database.db, (tx) =>
+          tx
+            .update(listings)
+            .set({ status: "gone" })
+            .where(eq(listings.id, row?.id ?? "")),
+        );
+      }
+      return row?.id ?? "";
+    };
+    const carried = await copy(await vinOf(shown));
+    const notCarried = await copy(await vinOf(gone));
+    // Another buyer's shown car with the same VIN as one of the new search's cars: row security
+    // hides it, so even a carry that named their search would take nothing from it.
+    const theirs = await addSearch(other);
+    const theirCar = await addListing(other, theirs);
+    await other.run((tx) =>
+      tx
+        .update(listings)
+        .set({ status: "shown", shownAt, shownSeq: 9, shownPrice: 1_000 })
+        .where(eq(listings.id, theirCar)),
+    );
+    const sameVin = (
+      await other.run((tx) => tx.select().from(listings).where(eq(listings.id, theirCar)))
+    )[0]?.vin;
+    const notTheirs = await copy(sameVin ?? "");
+    expect(await scope.run((tx) => carryShown(tx, { from: theirs, to }, new Date()))).toBe(0);
+    expect(await read(notTheirs)).toMatchObject({ status: "considered", shownSeq: null });
+    const result = await scope.run(async (tx) => {
+      const who = await tx.execute(sql`select current_user::text as name`);
+      const rows = (Array.isArray(who) ? who : (who as { rows: unknown[] }).rows) as {
+        name: string;
+      }[];
+      return { name: rows[0]?.name, count: await carryShown(tx, { from, to }, new Date()) };
+    });
+    expect(result).toEqual({ name: "ambaron_app", count: 1 });
+    expect(await read(carried)).toMatchObject({
+      status: "shown",
+      shownAt,
+      shownSeq: 2,
+      shownPrice: 24_900,
+      price: 24_500,
+    });
+    expect(await read(notCarried)).toMatchObject({ status: "considered", shownAt: null });
+    expect(await read(gone)).toMatchObject({ status: "gone", shownSeq: 3 });
+    // A gone row of the new search is never written, so the trigger never stops the carry.
+    const later = await addSearch(scope);
+    const goneHere = await copy(await vinOf(shown), "gone", later);
+    expect(await scope.run((tx) => carryShown(tx, { from, to: later }, new Date()))).toBe(0);
+    expect(await read(goneHere)).toMatchObject({ status: "gone", shownAt: null });
+    // Nor is a shown car that has run out carried.
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(listings)
+        .set({ expiresAt: new Date(Date.now() - 1) })
+        .where(eq(listings.id, shown)),
+    );
+    const fresh = await addSearch(scope);
+    const late = await copy(await vinOf(shown), "considered", fresh);
+    expect(await scope.run((tx) => carryShown(tx, { from, to: fresh }, new Date()))).toBe(0);
+    expect(await read(late)).toMatchObject({ status: "considered" });
+  });
+
   it("gives a run no way at all to read or write the call log or the billing ids", async () => {
     const scope = await newScope();
     await systemRun(database.db, async (tx) => {
@@ -1061,6 +1253,128 @@ describe("the run role's rights on what listings, searches and plans need", () =
     ];
     for (const attempt of attempts) {
       expect(await refusal(attempt())).toContain("permission denied");
+    }
+  });
+
+  it("lets a run read what a pass is and nothing of the provider's, and write no pass at all", async () => {
+    const rights = await rightsOf("ambaron_app");
+    expect(
+      rights
+        .filter((line) => line.startsWith("table passes ") || line.startsWith("column passes."))
+        .sort(),
+    ).toEqual(
+      ["customer_id", "end_reason", "ended_at", "ends_at", "id", "starts_at", "status"]
+        .map((column) => `column passes.${column} SELECT`)
+        .sort(),
+    );
+    expect(rights).toContain("policy passes.customer_scope ALL {ambaron_app}");
+
+    const scope = await newScope();
+    const other = await newScope();
+    const passFor = (customerId: string) => ({
+      customerId,
+      provider: "stand-in",
+      providerSessionId: unique("cs_test"),
+      providerPaymentId: "pi_test_1",
+      offeredAt: new Date(),
+      status: "live" as const,
+      boughtAt: new Date(),
+      startsAt: new Date(),
+      endsAt: new Date(Date.now() + 86_400_000),
+      promotionCode: "FRIEND50",
+      amountPaidCents: 14_900,
+    });
+    await systemRun(database.db, (tx) =>
+      tx.insert(passes).values([passFor(scope.customerId), passFor(other.customerId)]),
+    );
+    // What a run may read: its own buyer's pass, and only the columns that say what it is.
+    const seen = await scope.run((tx) =>
+      tx
+        .select({
+          id: passes.id,
+          customerId: passes.customerId,
+          status: passes.status,
+          endReason: passes.endReason,
+          startsAt: passes.startsAt,
+          endsAt: passes.endsAt,
+          endedAt: passes.endedAt,
+        })
+        .from(passes),
+    );
+    expect(seen.map((row) => [row.customerId, row.status])).toEqual([[scope.customerId, "live"]]);
+    const attempts = [
+      () => scope.run((tx) => tx.select().from(passes)),
+      () => scope.run((tx) => tx.select({ id: passes.providerSessionId }).from(passes)),
+      () => scope.run((tx) => tx.select({ id: passes.providerPaymentId }).from(passes)),
+      () => scope.run((tx) => tx.select({ code: passes.promotionCode }).from(passes)),
+      () => scope.run((tx) => tx.select({ paid: passes.amountPaidCents }).from(passes)),
+      () => scope.run((tx) => tx.select({ due: passes.reconcileDueAt }).from(passes)),
+      () => scope.run((tx) => tx.insert(passes).values(passFor(scope.customerId))),
+      () => scope.run((tx) => tx.update(passes).set({ status: "ended" })),
+      () => scope.run((tx) => tx.update(passes).set({ endsAt: new Date(Date.now() + 1e12) })),
+      () => scope.run((tx) => tx.delete(passes)),
+    ];
+    for (const attempt of attempts) {
+      expect(await refusal(attempt())).toContain("permission denied");
+    }
+  });
+
+  it("holds a pass to its words, a reason exactly when it ended, a live pass to its times, and one live pass and one open checkout a buyer", async () => {
+    const scope = await newScope();
+    const base = () => ({
+      customerId: scope.customerId,
+      provider: "stand-in",
+      providerSessionId: unique("cs_test"),
+      offeredAt: new Date(),
+    });
+    const live = () => ({
+      ...base(),
+      status: "live" as const,
+      boughtAt: new Date(),
+      startsAt: new Date(),
+      endsAt: new Date(Date.now() + 86_400_000),
+    });
+    const insert = (row: Record<string, unknown>) =>
+      systemRun(database.db, (tx) => tx.insert(passes).values(row as typeof passes.$inferInsert));
+    const refused: [Record<string, unknown>, string][] = [
+      [{ ...base(), status: "gold" }, "passes_status_check"],
+      [
+        { ...base(), status: "ended", endReason: "lost", endedAt: new Date() },
+        "passes_end_reason_check",
+      ],
+      [{ ...base(), status: "ended" }, "passes_ended_with_reason"],
+      [
+        { ...base(), endReason: "checkout_expired", endedAt: new Date() },
+        "passes_ended_with_reason",
+      ],
+      // Each of the two alone, on a pass that has ended and on one that has not.
+      [{ ...base(), status: "ended", endReason: "checkout_expired" }, "passes_ended_with_reason"],
+      [{ ...base(), status: "ended", endedAt: new Date() }, "passes_ended_with_reason"],
+      [{ ...base(), endReason: "checkout_expired" }, "passes_ended_with_reason"],
+      [{ ...base(), endedAt: new Date() }, "passes_ended_with_reason"],
+      [{ ...live(), endReason: "expired" }, "passes_ended_with_reason"],
+      [{ ...live(), endedAt: new Date() }, "passes_ended_with_reason"],
+      [{ ...base(), status: "live" }, "passes_live_has_times"],
+      [{ ...live(), endsAt: new Date(0) }, "passes_live_has_times"],
+      [{ ...base(), amountPaidCents: -1 }, "passes_amount_check"],
+      [{ ...base(), promotionCode: "" }, "passes_promotion_code_check"],
+      [{ ...base(), promotionCode: "x".repeat(61) }, "passes_promotion_code_check"],
+    ];
+    for (const [row, check] of refused) {
+      expect(await refusal(insert(row)), check).toContain(check);
+    }
+    await insert(live());
+    expect(await refusal(insert(live()))).toContain("passes_one_live");
+    await insert(base());
+    expect(await refusal(insert(base()))).toContain("passes_one_offered");
+    const session = base();
+    await insert({ ...session, customerId: (await newScope()).customerId });
+    expect(
+      await refusal(insert({ ...session, customerId: (await newScope()).customerId })),
+    ).toContain("passes_provider_session");
+    // Every reason the next piece writes is one the database takes.
+    for (const reason of ["expired", "purchased", "refunded", "disputed", "checkout_expired"]) {
+      await insert({ ...base(), status: "ended", endReason: reason, endedAt: new Date() });
     }
   });
 

@@ -220,6 +220,9 @@ export function harness(
     // The payment tool is the one tool that acts, and many rules are tested on it. A test
     // about the setting itself turns it off.
     PAY_ON_BEHALF: "stand-in",
+    // The Buying Pass is sold through the stand-in payment provider. A test about the setting
+    // itself turns it off.
+    PASS_SALES: "on",
     ...options.settings,
     ...options.env,
   } as NodeJS.ProcessEnv);

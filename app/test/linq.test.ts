@@ -1998,8 +1998,9 @@ describe("a search's first cards whose photos Linq refuses", () => {
     expect(after[0]?.json.message.idempotency_key).toBe(`${key}:without-pictures`);
     const words = after[0]?.json.message.parts ?? [];
     expect(words.map((part) => part.type)).toEqual(["text"]);
-    expect(words[0]?.value).toMatch(/^1\. \d{4} Honda CR-V/);
-    expect(words[0]?.value).toContain("Watching for: Honda CR-V.");
+    // The read-back's words first, then the cards, as in the text with its photos.
+    expect(words[0]?.value).toMatch(/^Watching for: Honda CR-V\./);
+    expect(words[0]?.value).toMatch(/\n\nHere are the newest matches\.\n\n1\. \d{4} Honda CR-V/);
     expect(JSON.stringify(calls)).not.toContain("Parameter validation failed");
 
     const [identity] = await systemRun(app.ambaron.db, (tx) =>

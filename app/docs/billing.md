@@ -2,7 +2,7 @@
 
 What a free buyer and a Plus buyer may use, how use is counted, and how a buyer pays. The code is in `src/billing/`. The payment provider is Stripe, behind an interface with a stand-in, like every other provider. **The Stripe adapter met Stripe in test mode on 2026-11-29, in part, and nothing has run in live mode** ("What has met Stripe" below).
 
-This build charges the buyer for Plus. It does not pay anyone on the buyer's behalf, and it does not sell the $199 Buying Pass, which waits for the build that contacts dealers. The pass is one payment the buyer makes when they ask Ambaron to contact dealers, not a fee on a car bought, and it needs three things this contract does not have: a one-time payment, a pass with an end date, and refunds.
+This contract is for Plus. It does not pay anyone on the buyer's behalf. The $199 Buying Pass, one payment the buyer makes when they ask Ambaron to contact dealers and not a fee on a car bought, has its own contract, `docs/pass.md`: its one-time payment follows the rules below for a pass in place of a plan, through the same webhook route and the same binding of a buyer to a provider customer. A delivery about a checkout a stored pass names is the pass's, and raises no `billing.changed`.
 
 ## Rules
 

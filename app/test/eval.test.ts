@@ -1028,6 +1028,13 @@ describe("the eval's dry run", () => {
         } else if ("wait" in step) {
           kinds.add("wait");
           expect(turn.note, scenario.id).toMatch(/^housekeeping ran: /);
+        } else if ("pass_payment" in step) {
+          kinds.add("pass_payment");
+          expect(turn.note, scenario.id).toMatch(/the route answered 200$/);
+          expect(
+            turn.texts.map((text) => text.by),
+            scenario.id,
+          ).toEqual(step.pass_payment === "paid" ? ["code"] : []);
         } else {
           kinds.add("payment");
           expect(turn.note, scenario.id).toMatch(/the route answered 200$/);
@@ -1039,7 +1046,7 @@ describe("the eval's dry run", () => {
       }
     }
     expect([...kinds].sort()).toEqual(
-      ["buyer", "check", "outside_report", "payment", "rapid", "wait"].sort(),
+      ["buyer", "check", "outside_report", "pass_payment", "payment", "rapid", "wait"].sort(),
     );
     // The stand-in saved searches, and a check sent the buyer an alert: code's cards and the
     // stand-in's message.
