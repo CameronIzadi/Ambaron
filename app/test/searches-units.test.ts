@@ -121,7 +121,41 @@ describe("the fields of a search", () => {
     // The buyer's free-text wishes never reach the provider.
     expect(JSON.stringify(query)).not.toContain("sunroof");
   });
+
+  it.each([
+    [["used"], ["used", "certified"]],
+    [["certified"], ["certified"]],
+    [["new"], ["new"]],
+    [
+      ["used", "certified"],
+      ["used", "certified"],
+    ],
+    [
+      ["certified", "used"],
+      ["used", "certified"],
+    ],
+    [
+      ["new", "used"],
+      ["new", "used", "certified"],
+    ],
+    [[], []],
+  ])("asks the provider for %j as %j, and stores the buyer's own words", (inventory, asked) => {
+    const kept = fields({ inventory });
+    expect(queryOf(kept, NOW, { limit: 20 }).inventory).toEqual(asked);
+    // "used" stays "used" in the search and in its read-back: only the query is wider.
+    expect(kept.inventory).toEqual(
+      (["new", "used", "certified"] as const).filter((kind) => inventory.includes(kind)),
+    );
+  });
+
+  it("reads a used search back as used, though it asks for certified cars too", () => {
+    expect(readBackText(fields({ inventory: ["used"] }), READ_BACK)).toContain(
+      "Watching for: used CR-V.",
+    );
+  });
 });
+
+const READ_BACK = { checksPerDay: 1, cars: 0, change: false } as const;
 
 const CRV_ARGS = { postal_code: "33101", models: ["CR-V"] };
 

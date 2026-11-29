@@ -325,6 +325,27 @@ describe("save_search", () => {
     }
   });
 
+  it("takes certified pre-owned cars into a search the buyer saved as used, and stores the search as used", async () => {
+    const h = harness(database, {
+      script: searchScript({
+        "a used cr-v": once("save_search", { ...CRV, inventory: ["used"] }),
+      }),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "a used cr-v");
+    const [search] = await searchesOf(h, scope);
+    expect(search).toMatchObject({ status: "active", inventory: ["used"] });
+    expect(fakeListings(h).queries.at(-1)?.query.inventory).toEqual(["used", "certified"]);
+    const cars = await carsOf(h, search?.id ?? "");
+    // The stand-in's two certified CR-Vs are among the newest, so the read-back shows one.
+    expect(cars.filter((car) => car.inventoryType === "certified").length).toBeGreaterThan(0);
+    expect(
+      cars.filter((car) => car.status === "shown" && car.inventoryType === "certified").length,
+    ).toBeGreaterThan(0);
+    expect(cars.some((car) => car.inventoryType === "new")).toBe(false);
+    expect(h.messaging.bodies(phone).at(-1)).toContain("Watching for: used Honda CR-V.");
+  });
+
   it("sets the buyer's clock from the ZIP code, and leaves it when the lookup does not know the code", async () => {
     const h = harness(database, {
       script: searchScript({
