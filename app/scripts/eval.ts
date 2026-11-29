@@ -1,4 +1,4 @@
-// Runs the car buyer's test conversations in scripts/eval-scenarios.json through the whole
+// Runs the car buyer's test conversations in scripts/eval-scenarios/ through the whole
 // app, once for each profile of model settings, and writes what happened. See the README's
 // section on it. A real run calls the OpenAI API and costs money, so it starts only when it
 // is told to, with a budget and a cap on calls. A dry run spends nothing.

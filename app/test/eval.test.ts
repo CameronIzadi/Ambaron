@@ -10,8 +10,11 @@ import {
   MORE_THAN_IT_COULD_HOLD,
   openingWentOtherwise,
   type ProfileResult,
+  readScenarioFolder,
+  readScenarios,
   renderReport,
   runEval,
+  SCENARIOS_FOLDER,
   totalsOf,
 } from "../scripts/eval-lib.js";
 import { signUpText } from "../src/account/signups.js";
@@ -886,7 +889,7 @@ describe("where the eval writes its results", () => {
       "--profiles-file",
       join(repoRoot, "scripts", "eval-profiles.json"),
       "--scenarios-file",
-      join(repoRoot, "scripts", "eval-scenarios.json"),
+      join(repoRoot, "scripts", "eval-scenarios", "10-watch.json"),
     ];
     return { root, files };
   }
@@ -941,10 +944,20 @@ describe("the eval's dry run", () => {
     const outcome = await runEval(["--dry-run", "--profiles", DRY, "--out", out], deps);
     expect(outcome.exitCode).toBe(0);
     expect(outcome.spentDollars).toBe(0);
-    const file = JSON.parse(
-      readFileSync(join(repoRoot, "scripts", "eval-scenarios.json"), "utf8"),
-    ) as {
-      scenarios: { id: string; steps: Record<string, unknown>[] }[];
+    // Every file of the folder, in the order of their names, as the eval reads them.
+    const folder = join(repoRoot, "scripts", "eval-scenarios");
+    const file = {
+      scenarios: readdirSync(folder)
+        .filter((name) => name.endsWith(".json"))
+        .sort()
+        .flatMap(
+          (name) =>
+            (
+              JSON.parse(readFileSync(join(folder, name), "utf8")) as {
+                scenarios: { id: string; steps: Record<string, unknown>[] }[];
+              }
+            ).scenarios,
+        ),
     };
     expect(file.scenarios.length).toBeGreaterThanOrEqual(30);
     const result = readResult(outcome.outDir, DRY);
@@ -1489,4 +1502,110 @@ describe("the eval's steps", () => {
     expect(turn?.texts).toHaveLength(1);
     expect(turn?.texts[0]?.by).toBe("code");
   }, 120_000);
+});
+
+describe("the folder the scenarios are read from", () => {
+  const scenario = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    purpose: "A test.",
+    good: "It works.",
+    ...extra,
+    steps: [{ buyer: "hi" }],
+  });
+  const fileOf = (scenarios: unknown[], extra: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      clock: "2026-11-16T10:00:00-05:00",
+      buyer_number: "+12015550111",
+      ...extra,
+      scenarios,
+    });
+  const folderWith = (files: Record<string, string>) => {
+    const folder = mkdtempSync(join(tmpdir(), "ambaron-eval-scenarios-"));
+    for (const [name, text] of Object.entries(files)) {
+      writeFileSync(join(folder, name), text);
+    }
+    return folder;
+  };
+
+  it("is scripts/eval-scenarios, whose first file holds the first build's scenarios", () => {
+    expect(SCENARIOS_FOLDER).toBe("eval-scenarios");
+    const folder = join(repoRoot, "scripts", SCENARIOS_FOLDER);
+    const names = readdirSync(folder).sort();
+    expect(names[0]).toBe("10-watch.json");
+    const read = readScenarioFolder(folder, undefined);
+    const alone = readScenarios(
+      JSON.parse(readFileSync(join(folder, "10-watch.json"), "utf8")),
+      undefined,
+    );
+    // While it is the only file, the folder reads exactly as that file does.
+    if (names.length === 1) {
+      expect(read).toEqual(alone);
+    }
+    expect(read.scenarios.slice(0, alone.scenarios.length)).toEqual(alone.scenarios);
+    expect(read.clock).toBe(alone.clock);
+  });
+
+  it("reads every file in the order of their names, and leaves other files alone", () => {
+    const folder = folderWith({
+      "20-features.json": fileOf(
+        [scenario("c"), scenario("d", { clock: "2026-12-02T09:00:00-05:00" })],
+        { clock: "2026-12-01T09:00:00-05:00", about: "Not read: the first file's is." },
+      ),
+      "10-watch.json": fileOf([scenario("a"), scenario("b")], { about: "The first." }),
+      "notes.txt": "not a scenarios file",
+    });
+    const read = readScenarioFolder(folder, undefined);
+    expect(read.about).toBe("The first.");
+    expect(read.clock).toBe("2026-11-16T10:00:00-05:00");
+    expect(read.scenarios.map((each) => [each.id, each.clock])).toEqual([
+      ["a", undefined],
+      ["b", undefined],
+      // A later file's scenario with no clock of its own starts at its file's clock.
+      ["c", "2026-12-01T09:00:00-05:00"],
+      ["d", "2026-12-02T09:00:00-05:00"],
+    ]);
+    expect(readScenarioFolder(folder, ["d", "a"]).scenarios.map((each) => each.id)).toEqual([
+      "a",
+      "d",
+    ]);
+  });
+
+  it("refuses two files that share a scenario's id, or name another buyer's number", () => {
+    expect(() =>
+      readScenarioFolder(
+        folderWith({ "10-a.json": fileOf([scenario("a")]), "20-b.json": fileOf([scenario("a")]) }),
+        undefined,
+      ),
+    ).toThrow("two scenarios share an id");
+    expect(() =>
+      readScenarioFolder(
+        folderWith({
+          "10-a.json": fileOf([scenario("a")]),
+          "20-b.json": fileOf([scenario("b")], { buyer_number: "+12015550199" }),
+        }),
+        undefined,
+      ),
+    ).toThrow("the scenarios file 20-b.json names another buyer's number than 10-a.json");
+  });
+
+  it("names the file that cannot be read or is not in the shape, and refuses an empty folder", () => {
+    expect(() =>
+      readScenarioFolder(
+        folderWith({ "10-a.json": fileOf([scenario("a")]), "20-b.json": "{" }),
+        undefined,
+      ),
+    ).toThrow("the scenarios file 20-b.json could not be read as JSON");
+    expect(() =>
+      readScenarioFolder(
+        folderWith({ "10-a.json": fileOf([scenario("a")]), "20-b.json": fileOf([]) }),
+        undefined,
+      ),
+    ).toThrow("the scenarios file 20-b.json is not in the expected shape (first at: scenarios)");
+    expect(() => readScenarioFolder(folderWith({ "notes.txt": "x" }), undefined)).toThrow(
+      "the scenarios folder holds no scenarios file",
+    );
+    expect(() => readScenarioFolder(join(tmpdir(), "ambaron-no-such-folder-x"), undefined)).toThrow(
+      "the scenarios folder could not be read",
+    );
+  });
 });
