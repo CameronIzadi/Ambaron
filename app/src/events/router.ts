@@ -104,7 +104,24 @@ const TRUST: Record<InboundEvent["type"], Trust> = {
   "search.found": "alert",
   // A change of plan from a verified payment delivery. Its run asks no model.
   "billing.changed": "system",
+  // A dealer's email: someone else's words, offered only the tools that name "dealer".
+  "dealer.message": "dealer",
+  // A payment provider's word about a Buying Pass. Like a change of plan, it asks no model.
+  "pass.changed": "system",
 };
+
+/**
+ * Kinds of event the router does not take in yet, and drops before anything of them is
+ * stored: no event, no message, no run. The Buying Pass takes each off this list when it wires
+ * what handles it (and adds "dealer" to the CHECKs on events.trust and runs.trust, which do
+ * not name it).
+ */
+export const NOT_TAKEN_IN: ReadonlySet<InboundEvent["type"]> = new Set([
+  "dealer.message",
+  "pass.changed",
+]);
+/** What the router answers for one of them. */
+export const NOT_TAKEN_IN_REASON = "this kind of event is not taken in yet";
 
 /**
  * The front door for every event. It stores the event once, works out which customer it
@@ -133,6 +150,11 @@ export class Router {
   }
 
   async ingest(input: InboundEvent): Promise<IngestResult> {
+    // Before anything is opened or written: nothing handles these yet, and a dealer's words
+    // must not be kept until the channel that reads them is built.
+    if (NOT_TAKEN_IN.has(input.type)) {
+      return { status: "dropped", reason: NOT_TAKEN_IN_REASON };
+    }
     const now = this.deps.clock.now();
     const dedupeKey = dedupeKeyOf(input);
     const stored = await systemRun(this.deps.db, async (tx): Promise<Stored> => {
@@ -436,6 +458,15 @@ export class Router {
     if (event.type === "outside.report") {
       return { ...event, summary: redactInbound(storable(event.summary)) };
     }
+    if (event.type === "dealer.message") {
+      // Not reached while NOT_TAKEN_IN holds it. Written now so that taking it off the list
+      // cannot store a dealer's card numbers or links by forgetting this step.
+      return {
+        ...event,
+        subject: redactInbound(storable(event.subject)),
+        text: redactInbound(storable(event.text)),
+      };
+    }
     return event;
   }
 
@@ -444,6 +475,11 @@ export class Router {
       case "message.received":
         // Settled by whoTexted before the event was stored.
         return undefined;
+      case "dealer.message":
+        // Not reached while NOT_TAKEN_IN holds it. The buyer is to be found from the thread
+        // address it was sent to, which the Buying Pass stores; until then, nobody.
+        return undefined;
+      case "pass.changed":
       case "outside.report":
       case "timer.fired":
       case "approval.granted":

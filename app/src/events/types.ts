@@ -105,8 +105,78 @@ export const BillingChanged = z.object({
 });
 export type BillingChanged = z.infer<typeof BillingChanged>;
 
+/** The most characters of a dealer's email kept as its text. */
+export const DEALER_TEXT_MAX = 20_000;
+/** The most attachments of one dealer's email that are listed. */
+export const DEALER_ATTACHMENTS_MAX = 20;
+
+/**
+ * An email in to one of our thread addresses, from a dealer or, later, a shipper (the dealer
+ * channel, src/dealers/types.ts). Delivered by the email provider's webhook once its signature
+ * is checked, so it is an ExternalEvent. It is outside content: its run is trusted as
+ * "dealer", and nothing a dealer writes is an instruction.
+ *
+ * Nothing delivers one yet, and the router drops one before anything of it is stored
+ * (NOT_TAKEN_IN in src/events/router.ts) until the Buying Pass wires the channel. Whatever reads
+ * a provider's delivery into this shape makes the text fit to store, as readLinqEvent does for
+ * a text, and replaces a text past the cap whole with a fixed marker rather than cutting it.
+ * The buyer is found from the address it was sent to and from nothing in its words.
+ */
+export const DealerMessage = z.object({
+  type: z.literal("dealer.message"),
+  /** Which email provider delivered it. */
+  source: z.string().min(1).max(40),
+  /** The provider's own id for this email. A repeat with the same id is dropped. */
+  externalId: z.string().min(1).max(200),
+  /** Our address it was sent to, which names the thread. */
+  to: z.string().min(3).max(254),
+  /** The sender's address, as the provider reports it. */
+  from: z.string().min(3).max(254),
+  subject: z.string().max(200),
+  /** The email's words, as plain text, cleaned and capped by the reader. */
+  text: z.string().max(DEALER_TEXT_MAX),
+  /** The attachments, by the provider's reference: fetched only when they are needed. */
+  attachments: z
+    .array(
+      z.object({
+        ref: z.string().min(1).max(200),
+        name: z.string().max(200),
+        contentType: z.string().max(100),
+        bytes: z.number().int().nonnegative(),
+      }),
+    )
+    .max(DEALER_ATTACHMENTS_MAX),
+  /** The email's own Message-ID, when it has one. */
+  messageId: z.string().min(1).max(500).optional(),
+  /** The Message-ID it answers, and the thread's, oldest first. */
+  inReplyTo: z.string().min(1).max(500).optional(),
+  references: z.array(z.string().min(1).max(500)).max(50).optional(),
+});
+export type DealerMessage = z.infer<typeof DealerMessage>;
+
+/**
+ * The payment provider sent word about a buyer's Buying Pass: a one-time payment, or its
+ * refund. Shaped like BillingChanged and handled the same way: only a prompt for code to ask the
+ * provider what is true now, with no model run. Raised by our own code from a delivery whose
+ * signature was checked first. Nothing raises one yet, and the router drops one before anything
+ * of it is stored until the Buying Pass wires it.
+ */
+export const PassChanged = z.object({
+  type: z.literal("pass.changed"),
+  source: z.literal("pass"),
+  /** The provider's id for its event, so that a repeat delivery is dropped. */
+  externalId: z.string().min(1).max(200),
+  customerId: z.uuid(),
+  /** Which payment provider, such as "stripe". */
+  provider: z.string().min(1).max(40),
+  providerCustomerId: z.string().min(1).max(200).nullable(),
+  /** For the record only: what the pass is is the provider's answer when asked. */
+  providerPaymentId: z.string().min(1).max(200).nullable(),
+});
+export type PassChanged = z.infer<typeof PassChanged>;
+
 /** The only events a webhook may deliver. */
-export const ExternalEvent = z.discriminatedUnion("type", [MessageReceived]);
+export const ExternalEvent = z.discriminatedUnion("type", [MessageReceived, DealerMessage]);
 export type ExternalEvent = z.infer<typeof ExternalEvent>;
 
 export const InboundEvent = z.discriminatedUnion("type", [
@@ -116,5 +186,7 @@ export const InboundEvent = z.discriminatedUnion("type", [
   ApprovalGranted,
   SearchFound,
   BillingChanged,
+  DealerMessage,
+  PassChanged,
 ]);
 export type InboundEvent = z.infer<typeof InboundEvent>;
