@@ -463,6 +463,40 @@ async function journey(
       : "the demo expected no model run",
   );
 
+  // 9. The out-the-door estimate: a car across the state line, and the items behind one card.
+  later(30);
+  begin("The buyer looks further afield, and asks what one car would cost out the door");
+  listings.add(
+    madeUpCar({
+      slug: "2023-toyota-rav4-xle-georgia-demo",
+      dealerPath: "d7",
+      year: 2023,
+      make: "Toyota",
+      model: "RAV4",
+      trim: "XLE",
+      price: 26_400,
+      price_with_fees: 26_400,
+      miles: 21_700,
+      base_exterior_color: "Silver",
+      exterior_color: "Silver Sky Metallic",
+      dealer_name: "Peach State Toyota",
+      city: "Valdosta",
+      state: "GA",
+      distance_miles: 352,
+    }),
+  );
+  note(
+    "the stand-in gains a 2023 Toyota RAV4 at a made-up dealer in Valdosta, Georgia, 352 miles away",
+  );
+  await buyerTexts("I'd drive further for the right car. Look up to 500 miles away.");
+  note(
+    "every card carries code's estimate: the full one at a Florida dealer, Florida's sales tax alone at the Georgia one",
+  );
+  later(10);
+  asked = model.answers.length;
+  await buyerTexts("What would the 2019 CR-V cost out the door?");
+  note(`the model called: ${answersSince(asked).join("; ")}; code texted every figure`);
+
   return { parts, modelAnswers: answersSince(0) };
 }
 

@@ -14,6 +14,7 @@ import {
 import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "../src/alerts/wording.js";
 import { allowanceNoticeFree, nowPlusText, upgradeText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
+import { FULL_LEAVES_OUT, FULL_NOT_A_QUOTE } from "../src/estimate/wording.js";
 import { matchesText } from "../src/searches/wording.js";
 
 // The plan texts are built from the settings; the journey runs on the defaults.
@@ -30,10 +31,12 @@ const fromAmbaron = (part: DemoPart | undefined) =>
   (part?.texts ?? []).filter((text) => text.who === "ambaron").map((text) => text.lines.join("\n"));
 const photosIn = (text: string) => text.split("\n").filter((line) => line.startsWith("[photo: "));
 const part = (n: number) => run.parts[n - 1];
+/** The middle dot of a card's lines, written as an escape so this file stays ASCII. */
+const DOT = " · ";
 
 describe("the demo's journey", () => {
-  it("has the eight parts, each with a heading of one line", () => {
-    expect(run.parts).toHaveLength(8);
+  it("has the nine parts, each with a heading of one line", () => {
+    expect(run.parts).toHaveLength(9);
     for (const each of run.parts) {
       expect(each.heading).not.toContain("\n");
       expect(printed).toContain(`${run.parts.indexOf(each) + 1}. ${each.heading}`);
@@ -67,6 +70,17 @@ describe("the demo's journey", () => {
     for (const photo of photosIn(readBack ?? "")) {
       expect(photo).toMatch(/^\[photo: https:\/\/photos\.ambaron\.test\/cars\//);
     }
+    // Each card carries code's full out-the-door estimate, straight after the price lines: the
+    // stand-in's Miami dealers are in Florida, and so is the buyer's ZIP code. The first car's
+    // dealer lists its fee in the price with fees; the second's does not, so its line carries
+    // the typical range.
+    expect(readBack).toContain(
+      `1. 2019 Honda CR-V EX\n$25,920${DOT}4,000 miles\n$26,719 with dealer fees\nOut the door: about $28,500 to $28,800\n`,
+    );
+    expect(readBack).toContain(
+      `2. 2020 Toyota RAV4 LE\n$29,049${DOT}11,331 miles\nOut the door: about $30,900 to $31,200\n`,
+    );
+    expect(readBack?.match(/^Out the door: about /gm)).toHaveLength(3);
   });
 
   it("3: answers about one car in words with no figure, then texts the next cards with pages", () => {
@@ -132,6 +146,49 @@ describe("the demo's journey", () => {
     ]);
     expect(part(8)?.notes).toContain("the check skipped the buyer: nothing was sent");
     expect(part(8)?.notes).toContain("no model was asked for STOP, the check or START");
+  });
+
+  it("9: shows the tax-only lines for a dealer across the state line, and texts the items behind a card", () => {
+    const [changed, breakdown, ...rest] = fromAmbaron(part(9));
+    expect(rest).toEqual([]);
+    // A dealer in Georgia: Florida's sales tax alone, and what it leaves out.
+    expect(changed).toContain(
+      [
+        `$26,400${DOT}21,700 miles`,
+        "With state sales tax: about $28,000",
+        "Local taxes and fees not included",
+        `Silver${DOT}Peach State Toyota`,
+        `352 miles away${DOT}listed today`,
+      ].join("\n"),
+    );
+    // Every other car in it is at a Florida dealer and carries the full line.
+    const cards = (changed ?? "")
+      .split(/\n(?=\[photo: |\d+\. )/)
+      .filter((card) => /^\d+\. /.test(card));
+    expect(cards.length).toBeGreaterThan(1);
+    for (const card of cards) {
+      expect(card).toMatch(
+        card.includes("Peach State Toyota") ? /\nWith state sales tax: / : /\nOut the door: about /,
+      );
+    }
+    // The buyer asks; the stand-in model calls the tool, and code texts every item.
+    expect(breakdown).toBe(
+      [
+        "What the 2019 Honda CR-V EX would cost out the door:",
+        "Price: $25,920",
+        "Dealer's fee, the dealer's own figure: $799",
+        "Florida sales tax, 6%: $1,603",
+        "County surtax, 1% of the first $5,000 (Miami-Dade County): $50",
+        "Title and registration: $80 to $97 if you move a plate you have, or $356 to $391 for a new plate",
+        "Total: $28,452 to $28,763",
+        "Title and registration cover both cases, since it is not known whether you have a plate to move.",
+        FULL_LEAVES_OUT,
+        FULL_NOT_A_QUOTE,
+      ].join("\n"),
+    );
+    expect(part(9)?.notes).toContain(
+      "the model called: out_the_door; (no call); code texted every figure",
+    );
   });
 
   it("prints no sign-up code, no plan link and nothing that said the demo went wrong", () => {
