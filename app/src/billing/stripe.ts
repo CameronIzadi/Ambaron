@@ -35,8 +35,9 @@
  * `presentPass` (with its lookup of a promotion code) and `readPassPrompt` were written on
  * 2026-11-29 from Stripe's API reference as read that day on docs.stripe.com: "Create a
  * Checkout Session" (`mode=payment`, `customer`, `line_items`, `allow_promotion_codes`,
- * `payment_intent_data[metadata]`, and that a session expires 24 hours after it is made unless
- * told otherwise), "The Checkout Session object" (`status` open, complete or expired;
+ * `allowed_payment_method_types`, `payment_intent_data[metadata]`, and that a session expires 24
+ * hours after it is made unless told otherwise; the session it answers with carries
+ * `amount_subtotal` and `currency`), "The Checkout Session object" (`status` open, complete or expired;
  * `payment_status` paid, unpaid or no_payment_required; `mode`, `customer`, `payment_intent`,
  * `amount_total`, and `total_details.breakdown`, returned only when expanded, with each
  * discount's `promotion_code` id), "Expire a Checkout Session" (`POST
@@ -263,6 +264,13 @@ export class StripePayments implements PaymentsAdapter {
       // Codes are made by hand in Stripe's dashboard. Which one was used is read back from
       // Stripe's answer about the session, never from a delivery (docs/pass.md).
       allow_promotion_codes: "true",
+      // Cards only (wallets that pay by card among them), so no payment method that settles
+      // days later can be chosen: one that then failed would leave the session complete and
+      // unpaid for good, and the buyer with no way to a second link (docs/pass.md, rule 3).
+      // `allowed_payment_method_types`, a filter on what the account would otherwise offer, is
+      // the parameter Stripe's reference of 2026-11-29 gives for this; it lists no
+      // `payment_method_types` parameter for a new session.
+      "allowed_payment_method_types[0]": "card",
       // For a person reading Stripe's dashboard. Nothing of ours reads these back.
       client_reference_id: input.customerRef,
       [`metadata[${CUSTOMER_METADATA_KEY}]`]: input.customerRef,

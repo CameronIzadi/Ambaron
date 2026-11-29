@@ -74,7 +74,7 @@ const withCode = (promo: string, amount: number) =>
   });
 
 describe("the Stripe adapter's pass checkout", () => {
-  it("makes a one-time checkout of the pass's price for the bound customer, with promotion codes on, and an idempotency key", async () => {
+  it("makes a one-time checkout of the pass's price for the bound customer, paid by card, with promotion codes on, and an idempotency key", async () => {
     const sent: Sent[] = [];
     const stripe = adapter(
       answering([[200, made(`https://checkout.stripe.com/c/pay/${SESSION}`)]], sent),
@@ -105,6 +105,8 @@ describe("the Stripe adapter's pass checkout", () => {
       "line_items[0][price]": "price_Pass1",
       "line_items[0][quantity]": "1",
       allow_promotion_codes: "true",
+      // Cards only, so no payment that settles days later can be chosen.
+      "allowed_payment_method_types[0]": "card",
       client_reference_id: CUSTOMER,
       [`metadata[${CUSTOMER_METADATA_KEY}]`]: CUSTOMER,
       [`payment_intent_data[metadata][${CUSTOMER_METADATA_KEY}]`]: CUSTOMER,
