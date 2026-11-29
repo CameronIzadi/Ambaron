@@ -157,6 +157,8 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 - **An approved alert left unsent by a crash is sent by recovery** after only the opt-out and quiet hours are checked again, not whether its search is still active or its cars still stand.
 - **The monthly allowance is counted when the gate is asked,** so an event first answered past the grace just before the month turns, and retried just after, reaches the model.
 - **An alert's message is the model's own words.** Code replaces one that holds a figure, an amount in words or an address, and cannot tell whether a plain sentence states something the card does not. The alert run's rules forbid it, and the eval is where it is measured.
+- **A text claimed for sending just before quiet hours can go out up to 55 seconds into them,** whether as one request or as the two of a refused picture: the opt-out and quiet hours are checked when the text is claimed, and the send's one time limit is 55 seconds.
+- **An alert's message is written by the model before the text is sent,** so a message that mentions the photos would still go out if the pictures were then left out. The alert rules do not yet tell the model not to mention photos.
 - **A car whose alert could not be confirmed is offered again by the next check,** so the buyer may hear about it twice.
 - **The buyer's clock is New York's until they save a search** whose ZIP code the lookup knows. A ZIP it does not know leaves the timezone as it was. Quiet hours and the daily cap are read on it.
 
