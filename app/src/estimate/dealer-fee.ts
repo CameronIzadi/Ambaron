@@ -1,0 +1,53 @@
+// What a listing says of the dealer's own fee, as the seam's DealerFee (docs/estimate.md, "The
+// dealer's fee from a listing"). A plain function of four plain values: the caller reads them
+// from a stored row.
+//
+// The listings provider documents four fields for this: `price`; `price_with_fees`, the
+// advertised price plus the dealer's mandatory fees (equal to the price when no fee is known);
+// `estimated_dealer_fees`, whole dollars or null, the amount the dealer's own website says it
+// adds to its prices, else its typical fee where it consistently shows one, never included in
+// `price_with_fees`; and `fee_disclosure`, one of `itemized`, `included`, `added`,
+// `no_dealer_fees`, `not_disclosed`, or null. The app does not take the last two from the
+// provider yet, and none of this has met the live service.
+
+import type { DealerFee } from "./types.js";
+
+/** The listing's fields, as plain values. Any of them may be missing. */
+export interface ListingFeeFields {
+  price: number | null;
+  priceWithFees: number | null;
+  estimatedDealerFees: number | null;
+  feeDisclosure: string | null;
+}
+
+/** An estimated fee is believed only inside this range of whole dollars. */
+const ESTIMATED_FEE_MIN = 1;
+const ESTIMATED_FEE_MAX = 9_999;
+
+const wholeDollars = (amount: number | null): amount is number =>
+  amount !== null && Number.isSafeInteger(amount) && amount >= 0;
+
+/**
+ * The dealer's fee a listing shows, by this rule, in this order: a price with fees above the
+ * price gives the difference, as disclosed; else an estimated fee from $1 to $9,999 gives that,
+ * as disclosed; else a disclosure of `no_dealer_fees` or `included` gives none, because a fee
+ * inside the price adds nothing to it; else the fee is not disclosed. An amount that is not whole
+ * dollars, or is negative, is taken as missing.
+ */
+export function dealerFeeFromListing(fields: ListingFeeFields): DealerFee {
+  const { price, priceWithFees, estimatedDealerFees, feeDisclosure } = fields;
+  if (wholeDollars(price) && wholeDollars(priceWithFees) && priceWithFees > price) {
+    return { kind: "disclosed", dollars: priceWithFees - price };
+  }
+  if (
+    wholeDollars(estimatedDealerFees) &&
+    estimatedDealerFees >= ESTIMATED_FEE_MIN &&
+    estimatedDealerFees <= ESTIMATED_FEE_MAX
+  ) {
+    return { kind: "disclosed", dollars: estimatedDealerFees };
+  }
+  if (feeDisclosure === "no_dealer_fees" || feeDisclosure === "included") {
+    return { kind: "none" };
+  }
+  return { kind: "not_disclosed" };
+}
