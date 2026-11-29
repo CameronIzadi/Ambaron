@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WELCOME_TEXT } from "../src/account/welcome.js";
 import type { ModelRequest, ModelResponse } from "../src/agent/model.js";
 import { call, ScriptedModel } from "../src/agent/models/scripted.js";
-import { toolsFor } from "../src/agent/tools.js";
+import { toolMarks, toolsFor } from "../src/agent/tools.js";
 import {
   fitToStore,
   MAX_CONTEXT_CHARS,
@@ -471,6 +471,17 @@ describe("what a run was for", () => {
     expect(alerting.sort()).toEqual(["send_alert", "send_nothing"]);
     for (const name of alerting) {
       expect(runLabel([name]), name).toBe("alerting");
+    }
+    // Every tool there is, whatever kind of run it is offered to: each label comes from the
+    // tool's own declaration, and only replying is talk.
+    const every = toolMarks().map((tool) => tool.name);
+    expect(every.length).toBeGreaterThanOrEqual(16);
+    for (const name of every) {
+      if (name === "reply_to_customer") {
+        expect(runLabel([name])).toBe("talk only");
+      } else {
+        expect(runLabel([name]), name).not.toBe("talk only");
+      }
     }
   });
 

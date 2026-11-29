@@ -336,6 +336,7 @@ describe("boundaries in the code", () => {
       description: "test",
       args: z.strictObject({}),
       trust: ["customer"],
+      label: "shopping",
       ...(acts ? { acts: true as const } : {}),
       run: async (inner) => ({ proposal: await helper(inner) }),
     });
