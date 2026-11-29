@@ -132,6 +132,8 @@ export interface SesOptions {
   configurationSet?: string | undefined;
   /** The bucket the receipt rule stores inbound mail in. */
   inboundBucket: string;
+  /** How long one request may take. Ten seconds unless a test sets it shorter. */
+  timeoutMs?: number;
   /** What requests are sent with. Tests pass their own, so nothing reaches the network. */
   fetch?: typeof fetch;
 }
@@ -159,22 +161,60 @@ async function signedRequest(
     headers: signed.headers,
     ...(init.body !== undefined ? { body: init.body } : {}),
     redirect: "error",
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS),
   });
 }
 
 /** The error type SES named: its x-amzn-ErrorType header's first part, or the body's __type. */
-function errorTypeOf(response: Response, body: unknown): string | undefined {
-  const header = response.headers.get("x-amzn-errortype");
-  const fromHeader = header?.split(":")[0]?.trim();
-  const fromBody =
-    typeof body === "object" && body !== null && "__type" in body
-      ? String((body as { __type: unknown }).__type)
-          .split("#")
-          .at(-1)
-      : undefined;
+/** The fields of an answer that name an error. A success names none of them. */
+const ERROR_FIELDS = ["__type", "Error", "error", "code", "Code", "message"] as const;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * What SES's answer says, read so that only a readable and consistent answer is definite either
+ * way: a 200 whose body is an object naming a message id in SES's form and no error; or a
+ * refusal whose status is the one its type is documented with, whose type is a string on the
+ * allowlist (the x-amzn-ErrorType header's, or the body's __type, and the two agreeing when both
+ * are there), and whose body is a readable object that names no message id. Anything else is
+ * unknown. It reads only strings and never coerces a value, so nothing here can throw.
+ */
+function readAnswer(
+  status: number,
+  errorHeader: string | null,
+  body: unknown,
+):
+  | { kind: "sent"; id: string }
+  | { kind: "refused"; code: number }
+  | { kind: "unknown"; code?: number } {
+  const namesError = isRecord(body) && ERROR_FIELDS.some((field) => Object.hasOwn(body, field));
+  if (status === 200) {
+    const id = isRecord(body) ? body.MessageId : undefined;
+    return typeof id === "string" && SENT_ID.test(id) && !namesError
+      ? { kind: "sent", id }
+      : { kind: "unknown" };
+  }
+  const fromHeader = errorHeader === null ? undefined : errorHeader.split(":")[0]?.trim();
+  const bodyType = isRecord(body) ? body.__type : undefined;
+  if (bodyType !== undefined && typeof bodyType !== "string") {
+    return { kind: "unknown" };
+  }
+  const fromBody = bodyType?.split("#").at(-1);
+  if (fromHeader && fromBody && fromHeader !== fromBody) {
+    return { kind: "unknown" };
+  }
   const type = fromHeader || fromBody;
-  return type && /^[A-Za-z]{1,80}$/.test(type) ? type : undefined;
+  if (!type || !/^[A-Za-z]{1,80}$/.test(type)) {
+    return { kind: "unknown" };
+  }
+  const refusal = Object.hasOwn(REFUSALS, type) ? REFUSALS[type] : undefined;
+  if (refusal && refusal.status === status && isRecord(body) && !Object.hasOwn(body, "MessageId")) {
+    return { kind: "refused", code: refusal.code };
+  }
+  const known = Object.hasOwn(UNKNOWN_TYPES, type) ? UNKNOWN_TYPES[type] : undefined;
+  return known !== undefined ? { kind: "unknown", code: known } : { kind: "unknown" };
 }
 
 /**
@@ -266,31 +306,23 @@ export class SesDealerEmail implements DealerEmailAdapter {
     } catch {
       answer = undefined;
     }
-    if (response.status === 200) {
-      const id =
-        typeof answer === "object" && answer !== null && "MessageId" in answer
-          ? (answer as { MessageId: unknown }).MessageId
-          : undefined;
-      if (typeof id !== "string" || !SENT_ID.test(id)) {
-        throw new Error(
-          "SES answered HTTP 200 without a message id in its form, so the email probably went out and cannot be matched",
-        );
-      }
-      return { providerRef: id, messageId: sentMessageId(id, this.options.region) };
+    const read = readAnswer(response.status, response.headers.get("x-amzn-errortype"), answer);
+    if (read.kind === "sent") {
+      return { providerRef: read.id, messageId: sentMessageId(read.id, this.options.region) };
     }
-    const type = errorTypeOf(response, answer);
-    const refusal =
-      type !== undefined && Object.hasOwn(REFUSALS, type) ? REFUSALS[type] : undefined;
-    if (refusal && refusal.status === response.status) {
+    if (read.kind === "refused") {
       throw new DefiniteFailure(
-        `SES refused the email and nothing went out: HTTP ${response.status}, code ${refusal.code}`,
+        `SES refused the email and nothing went out: HTTP ${response.status}, code ${read.code}`,
       );
     }
-    const known =
-      type !== undefined && Object.hasOwn(UNKNOWN_TYPES, type) ? UNKNOWN_TYPES[type] : undefined;
+    if (response.status === 200) {
+      throw new Error(
+        "SES answered HTTP 200 without a message id in its form, or with an error beside one, so the email probably went out and cannot be matched",
+      );
+    }
     throw new Error(
       `HTTP ${response.status} is not a clear refusal by SES, so it is not known whether the email went out${
-        known !== undefined ? ` (code ${known})` : ""
+        read.code !== undefined ? ` (code ${read.code})` : ""
       }`,
     );
   }

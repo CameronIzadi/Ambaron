@@ -262,15 +262,91 @@ describe("what SES's answer means", () => {
     }
   });
 
-  it("gives every request a time limit", async () => {
+  it("aborts a request that runs past its time limit, and calls the outcome unknown", async () => {
     let signal: AbortSignal | undefined;
-    const fetch = (async (_input: unknown, init?: RequestInit) => {
+    // SES that never answers: the request ends only when its signal aborts it.
+    const fetch = ((_input: unknown, init?: RequestInit) => {
       signal = init?.signal ?? undefined;
-      return new Response(JSON.stringify({ MessageId: SES_ID }), { status: 200 });
+      return new Promise<Response>((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal?.reason));
+      });
     }) as typeof globalThis.fetch;
-    await adapter(fetch).send(email(), "key");
-    expect(signal).toBeInstanceOf(AbortSignal);
-    expect(signal?.aborted).toBe(false);
+    const error = await adapter(fetch, { timeoutMs: 20 })
+      .send(email(), "key")
+      .catch((caught: unknown) => caught);
+    expect(signal?.aborted).toBe(true);
+    expect(error).not.toBeInstanceOf(DefiniteFailure);
+    expect((error as Error).message).toBe(
+      "SES could not be reached or did not answer in time, so it is not known whether the email went out",
+    );
+  });
+
+  it("calls a refusal unknown unless the whole answer is readable and agrees with itself", async () => {
+    const header = { "x-amzn-ErrorType": "MessageRejected:http://internal.amazon.com/" };
+    const answers: {
+      name: string;
+      status: number;
+      body: string;
+      headers?: Record<string, string>;
+    }[] = [
+      {
+        name: "a refusal's header with a body that cannot be read",
+        status: 400,
+        body: "<html>",
+        headers: header,
+      },
+      { name: "a refusal's header with no body", status: 400, body: "", headers: header },
+      {
+        name: "a refusal's header with a body that names a message id",
+        status: 400,
+        body: JSON.stringify({ MessageId: SES_ID, message: "x" }),
+        headers: header,
+      },
+      {
+        name: "a header and a body that name different types",
+        status: 400,
+        body: JSON.stringify({ __type: "com.amazonaws.sesv2#BadRequestException" }),
+        headers: header,
+      },
+      {
+        name: "a type in the body that is not a string",
+        status: 400,
+        body: JSON.stringify({ __type: { toString: 1 } }),
+      },
+      {
+        name: "a type that is a list",
+        status: 400,
+        body: JSON.stringify({ __type: ["MessageRejected"] }),
+      },
+      {
+        name: "a 200 whose body names an error beside its id",
+        status: 200,
+        body: JSON.stringify({ MessageId: SES_ID, message: "Throttling" }),
+      },
+      {
+        name: "a 200 whose body names an error type beside its id",
+        status: 200,
+        body: JSON.stringify({ MessageId: SES_ID, __type: "MessageRejected" }),
+      },
+      {
+        name: "a 200 whose body is a list",
+        status: 200,
+        body: JSON.stringify([{ MessageId: SES_ID }]),
+      },
+    ];
+    for (const answer of answers) {
+      const { fetch } = stubFetch(answer);
+      const error = await adapter(fetch)
+        .send(email(), "key")
+        .catch((caught: unknown) => caught);
+      expect(error, answer.name).toBeInstanceOf(Error);
+      expect(error, answer.name).not.toBeInstanceOf(DefiniteFailure);
+      // Only the adapter's own fixed words: nothing thrown by reading the answer.
+      expect((error as Error).constructor, answer.name).toBe(Error);
+      expect((error as Error).message, answer.name).toMatch(
+        /^(HTTP [0-9]{3} is not a clear refusal by SES|SES answered HTTP 200 without a message id)/,
+      );
+    }
   });
 });
 
