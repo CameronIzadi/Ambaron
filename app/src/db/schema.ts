@@ -1,4 +1,6 @@
 // Database tables. Keep this file free of local imports: drizzle-kit loads it by itself.
+// The tables each later part of phase 1 adds go in that part's own file in src/db/schema/
+// (pass.ts says how), which imports from here and is never imported by this file.
 //
 // Every table that holds a customer's data has a customer_id column. Row security on that
 // column, grants and CHECK constraints are added in a hand-written migration
@@ -28,10 +30,19 @@ const ts = (name: string) => timestamp(name, { withTimezone: true });
  * car listings that code made (docs/alerts.md): the cars it reads are a provider's data, and
  * it may send one alert or nothing. It writes no task and no observation, so the CHECKs on
  * those two tables leave it out.
+ *
+ * "dealer" is a run started by a dealer's email (the dealer channel, src/dealers/types.ts). It
+ * is offered no tool yet, and no event of it is stored yet: the one CHECK on a trust column,
+ * events_trust_check on events.trust (drizzle/0001_row_security.sql), does not name it, and
+ * runs.trust has no CHECK at all. The Buying Pass's first migration allows it on events.trust
+ * and adds the missing CHECK on runs.trust. It writes no task and no observation either.
  */
-export type Trust = "customer" | "third_party" | "system" | "alert";
-/** The kinds of run that may write a task or an observation: every trust but "alert", as the CHECKs say. */
-export type Source = Exclude<Trust, "alert">;
+export type Trust = "customer" | "third_party" | "system" | "alert" | "dealer";
+/**
+ * The kinds of run that may write a task or an observation: every trust but "alert" and
+ * "dealer", as the CHECKs say.
+ */
+export type Source = Exclude<Trust, "alert" | "dealer">;
 export type Plan = "free" | "plus";
 export type Channel = "imessage" | "sms";
 export type ActionKind = "message.send" | "payment.make" | "signin.link" | "contact.share";

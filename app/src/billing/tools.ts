@@ -125,6 +125,7 @@ export function billingTools(kit: ToolKit): ToolDef<any>[] {
       "Text the buyer the link to pay for Plus, with its price, in words code writes. Use when the buyer asks for Plus, for more messages, or for more searches or checks than their plan allows.",
     args: z.strictObject({}),
     trust: ["customer"],
+    label: "plan",
     async run(ctx) {
       const refused = await whyNoLink(ctx, kit);
       if (refused) {
@@ -166,6 +167,7 @@ export function billingTools(kit: ToolKit): ToolDef<any>[] {
       "Text the buyer the link to the payment provider's own page, where they can cancel Plus or change their card. Use when the buyer asks to cancel Plus, to change their card or about their bill.",
     args: z.strictObject({}),
     trust: ["customer"],
+    label: "plan",
     async run(ctx) {
       const refused = await whyNoLink(ctx, kit);
       if (refused) {

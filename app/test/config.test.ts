@@ -596,6 +596,7 @@ const EFFORT_SETTINGS = [
   "MODEL_ACT_EFFORT",
   "MODEL_OUTSIDE_EFFORT",
   "MODEL_ALERTS_EFFORT",
+  "MODEL_DEALER_EFFORT",
 ];
 
 describe("model effort and output cap", () => {
@@ -609,6 +610,10 @@ describe("model effort and output cap", () => {
     expect(config.MODEL_ACT_EFFORT).toBe("medium");
     expect(config.MODEL_OUTSIDE_EFFORT).toBe("medium");
     expect(config.MODEL_ALERTS_EFFORT).toBe("medium");
+    // A dealer's email is someone else's words: the same model as MODEL_ACT's default.
+    expect(config.MODEL_DEALER).toBe("gpt-6.2-sol");
+    expect(config.MODEL_DEALER).toBe(config.MODEL_ACT);
+    expect(config.MODEL_DEALER_EFFORT).toBe("medium");
     expect(config.MODEL_MAX_OUTPUT_TOKENS).toBe(8000);
   });
 
@@ -624,6 +629,8 @@ describe("model effort and output cap", () => {
       ["MODEL_OUTSIDE_EFFORT", "none", sol],
       ["MODEL_OUTSIDE_EFFORT", "minimal", sol],
       ["MODEL_ALERTS_EFFORT", "minimal", terra],
+      ["MODEL_DEALER_EFFORT", "none", sol],
+      ["MODEL_DEALER_EFFORT", "minimal", sol],
     ] as const;
     for (const [setting, effort, words] of cases) {
       const said = whatItSays(() => loadConfig(env({ [setting]: effort })));
@@ -724,7 +731,13 @@ describe("model effort and output cap", () => {
       `gpt-${String.fromCharCode(0xe9)}`,
       `gpt-${String.fromCharCode(0xd83d)}`,
     ];
-    for (const name of ["MODEL_TALK", "MODEL_ACT", "MODEL_OUTSIDE", "MODEL_ALERTS"]) {
+    for (const name of [
+      "MODEL_TALK",
+      "MODEL_ACT",
+      "MODEL_OUTSIDE",
+      "MODEL_ALERTS",
+      "MODEL_DEALER",
+    ]) {
       for (const value of bad) {
         const said = whatItSays(() => loadConfig(env({ [name]: value })));
         expect(said).toContain(`these settings are not valid: ${name}`);
@@ -736,7 +749,13 @@ describe("model effort and output cap", () => {
   });
 
   it("refuses an empty model name", () => {
-    for (const name of ["MODEL_TALK", "MODEL_ACT", "MODEL_OUTSIDE", "MODEL_ALERTS"]) {
+    for (const name of [
+      "MODEL_TALK",
+      "MODEL_ACT",
+      "MODEL_OUTSIDE",
+      "MODEL_ALERTS",
+      "MODEL_DEALER",
+    ]) {
       expect(whatItSays(() => loadConfig(env({ [name]: "" })))).toContain(
         `these settings are not valid: ${name}`,
       );
@@ -756,12 +775,15 @@ describe("model effort and output cap", () => {
             MODEL_OUTSIDE_EFFORT: effort,
             MODEL_ALERTS: model,
             MODEL_ALERTS_EFFORT: effort,
+            MODEL_DEALER: model,
+            MODEL_DEALER_EFFORT: effort,
           }),
         );
         expect(config.MODEL_TALK_EFFORT).toBe(effort);
         expect(config.MODEL_ACT_EFFORT).toBe(effort);
         expect(config.MODEL_OUTSIDE_EFFORT).toBe(effort);
         expect(config.MODEL_ALERTS_EFFORT).toBe(effort);
+        expect(config.MODEL_DEALER_EFFORT).toBe(effort);
       }
     }
   });
@@ -774,6 +796,7 @@ describe("model effort and output cap", () => {
           MODEL_ACT: "another",
           MODEL_OUTSIDE: "a-third",
           MODEL_ALERTS: "a-fourth",
+          MODEL_DEALER: "a-fifth",
         };
         for (const models of [{}, unknown] as Record<string, string>[]) {
           const said = whatItSays(() => loadConfig(env({ ...models, [name]: value })));
@@ -995,6 +1018,8 @@ describe("the settings of listings, searches and plans", () => {
     for (const name of [
       "MODEL_ALERTS",
       "MODEL_ALERTS_EFFORT",
+      "MODEL_DEALER",
+      "MODEL_DEALER_EFFORT",
       "LISTINGS",
       "VISOR_API_KEY",
       "VISOR_BASE_URL",
@@ -1016,6 +1041,7 @@ describe("the settings of listings, searches and plans", () => {
       "TEXTS_PER_MONTH_PLUS",
       "TEXTS_GRACE_FREE",
       "TEXTS_GRACE_PLUS",
+      "DEALER_EMAIL",
     ]) {
       expect(SETTING_NAMES, name).toContain(name);
       expect(example, name).toMatch(new RegExp(`^#? ?${name}=`, "m"));

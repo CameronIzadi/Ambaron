@@ -55,15 +55,17 @@ export interface RunnerDeps {
   /**
    * Model names by the work they do, so each can be changed without touching code: `talk`
    * is where a run started by the buyer's text begins, `act` decides anything that acts, and
-   * `outside` reads someone else's words.
+   * `outside` reads someone else's words. `dealer` is for a run a dealer's email starts, which
+   * nothing starts yet.
    */
-  models: { talk: string; act: string; outside: string; alerts: string };
+  models: { talk: string; act: string; outside: string; alerts: string; dealer: string };
   /** Reasoning effort for each. Left out, no effort is sent and the provider's default applies. */
   efforts?: {
     talk: ReasoningEffort;
     act: ReasoningEffort;
     outside: ReasoningEffort;
     alerts: ReasoningEffort;
+    dealer: ReasoningEffort;
   };
   /**
    * What a search.found event does (docs/alerts.md). The runner hands the event over and

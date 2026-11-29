@@ -563,6 +563,7 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
       ...FIELD_ARGS,
     }),
     trust: ["customer"],
+    label: "searching",
     async run(ctx, args) {
       const fields = checkFields(args, ctx.clock.now());
       if ("refused" in fields) {
@@ -593,6 +594,7 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
         ),
     }),
     trust: ["customer"],
+    label: "searching",
     async run(ctx, args) {
       const old = await ctx.scope.run((tx) => loadSearch(tx, args.search_id));
       if (!old) {
@@ -625,6 +627,7 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
       "Pause one of the buyer's running searches: code stops checking it until it is resumed, and texts the buyer in fixed words.",
     args: searchIdArg,
     trust: ["customer"],
+    label: "searching",
     run: (ctx, args) =>
       changeStatus(ctx, kit, args.search_id, {
         label: "pause_search",
@@ -641,6 +644,7 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
       "Start one of the buyer's paused searches again, inside the plan's limit, and text the buyer in fixed words.",
     args: searchIdArg,
     trust: ["customer"],
+    label: "searching",
     run: (ctx, args) =>
       changeStatus(ctx, kit, args.search_id, {
         label: "resume_search",
@@ -657,6 +661,7 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
       "End one of the buyer's searches for good and text the buyer in fixed words. Use it when the buyer has found a car or no longer wants that one.",
     args: searchIdArg,
     trust: ["customer"],
+    label: "searching",
     run: (ctx, args) =>
       changeStatus(ctx, kit, args.search_id, {
         label: "end_search",
@@ -682,6 +687,7 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
         .describe("How many cars, 1 to 5. Null for 3."),
     }),
     trust: ["customer"],
+    label: "searching",
     async run(ctx, args) {
       if (!kit.mayText(ctx)) {
         return NO_TEXTS_LEFT;
@@ -748,6 +754,7 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
       listing_id: z.uuid().describe("The car, from cars_shown_recently or a tool's answer."),
     }),
     trust: ["customer"],
+    label: "searching",
     async run(ctx, args) {
       const [row] = await ctx.scope.run((tx) =>
         loadListings(tx, [args.listing_id], ctx.clock.now()),

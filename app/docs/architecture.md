@@ -56,7 +56,7 @@ This came from the first run on the real model (15 November 2026, before the for
 
 ## Which model answers
 
-Four settings name a model each: `MODEL_TALK` for a run the buyer's text began, `MODEL_ACT` for a step that asks for a tool that acts, `MODEL_OUTSIDE` for a run started by a report from outside, and `MODEL_ALERTS` for an alert run. The README's "Which model answers" has the defaults.
+Five settings name a model each: `MODEL_TALK` for a run the buyer's text began, `MODEL_ACT` for a step that asks for a tool that acts, `MODEL_OUTSIDE` for a run started by a report from outside, `MODEL_ALERTS` for an alert run, and `MODEL_DEALER` for a run a dealer's email starts, which nothing starts yet. The README's "Which model answers" has the defaults.
 
 The move from the first model to the acting one is made in `runModel` (`src/agent/runner.ts`), inside one run and one claim on the event:
 
@@ -71,12 +71,13 @@ A run started by a report from outside, and an alert run, are offered no tool th
 
 ## Trust levels
 
-| Started by                                 | Trust         | Tools offered                                                                   |
-| ------------------------------------------ | ------------- | ------------------------------------------------------------------------------- |
-| The buyer's own text                       | `customer`    | Every tool of that level (`propose_payment` only with `PAY_ON_BEHALF=stand-in`) |
-| A report from outside                      | `third_party` | `reply_to_customer`, `remember_observation`, `create_task`                      |
-| A check that found cars (`search.found`)   | `alert`       | `send_alert`, `send_nothing`, and nothing else                                  |
-| A timer, an approval tap, a change of plan | `system`      | None: no model run, code sends fixed wording or nothing                         |
+| Started by                                 | Trust         | Tools offered                                                                                                      |
+| ------------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| The buyer's own text                       | `customer`    | Every tool of that level (`propose_payment` only with `PAY_ON_BEHALF=stand-in`)                                    |
+| A report from outside                      | `third_party` | `reply_to_customer`, `remember_observation`, `create_task`                                                         |
+| A check that found cars (`search.found`)   | `alert`       | `send_alert`, `send_nothing`, and nothing else                                                                     |
+| A timer, an approval tap, a change of plan | `system`      | None: no model run, code sends fixed wording or nothing                                                            |
+| A dealer's email (`dealer.message`)        | `dealer`      | None yet. The router drops the event before storing it until the Buying Pass wires the channel (`docs/dealers.md`) |
 
 A run that reads someone else's words can tell the buyer about them and take notes. It cannot pay or change a search, whatever those words say. An alert run reads a listings provider's data and can send one alert or nothing; the tools of every other level leave `alert` out, and the two alert tools name it alone. This is enforced twice: the tools are not offered, and `executeTool` refuses a tool the run was not offered.
 
@@ -210,7 +211,7 @@ It was run on the local dev server on 14 November 2026: one run per event, one c
 - **A `message.received` that cannot be read is answered with a 500,** so that Linq retries. Linq's own advice is to answer 200 quickly.
 - **Only a model response with status `completed` is acted on,** and only if every tool call and message in it is well formed.
 - **One model call may produce at most 8,000 tokens by default,** reasoning included (`MODEL_MAX_OUTPUT_TOKENS`). The figure bounds what a call can cost and is a judgment, not a measurement.
-- **Effort is `medium` for all four models.** An effort the model's page does not list is refused at start.
+- **Effort is `medium` for all five models.** An effort the model's page does not list is refused at start.
 - **Which model answers:** a run moves only when the two models' names differ; the tokens of an answer that was set aside are counted, under the first model; a failed run's row keeps the model it started on.
 - **TypeScript on Node 20.** Vitest 4 was chosen over 5, and the OpenAI client uses plain `fetch` instead of the SDK, because both newer packages need Node 22. The Stripe adapter uses plain `fetch` in the same way.
 - **A third-party run may still text the buyer.** It can send to the buyer and to nobody else.

@@ -8,6 +8,7 @@
 
 import { and, asc, count, desc, eq, isNull, max } from "drizzle-orm";
 import type { Context, Hono } from "hono";
+import { type ToolLabel, toolLabel } from "../agent/tools.js";
 import type { Db } from "../db/client.js";
 import { customerIdentities, customers, events, messages, runSteps, runs } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
@@ -20,46 +21,30 @@ const MAX_MESSAGES = 500;
 const MAX_RUNS = 500;
 const MAX_STEPS = 5000;
 
-export type RunLabel =
-  | "alerting"
-  | "searching"
-  | "shopping"
-  | "plan"
-  | "tracking"
-  | "remembering"
-  | "talk only";
+export type RunLabel = ToolLabel;
 
-const LABEL_TOOLS: [RunLabel, readonly string[]][] = [
-  ["alerting", ["send_alert", "send_nothing"]],
-  [
-    "searching",
-    [
-      "save_search",
-      "change_search",
-      "pause_search",
-      "resume_search",
-      "end_search",
-      "show_matches",
-      "car_details",
-    ],
-  ],
-  ["shopping", ["propose_payment"]],
-  ["plan", ["upgrade_to_plus", "manage_plan"]],
-  ["tracking", ["create_task"]],
-  ["remembering", ["update_card", "remember_observation"]],
+/**
+ * Which label wins when a run used tools of several. Each tool's own label is in its
+ * declaration (ToolDef.label in src/agent/tools.ts), so a new tool is labelled where it is
+ * declared, and only a new label is added here.
+ */
+const LABEL_ORDER: readonly Exclude<RunLabel, "talk only">[] = [
+  "alerting",
+  "searching",
+  "shopping",
+  "plan",
+  "tracking",
+  "remembering",
 ];
 
 /**
  * What a run was for, read from the tools it used. The first kind in the order above
- * wins, so a run that shopped and also saved a fact counts as shopping.
+ * wins, so a run that shopped and also saved a fact counts as shopping. A name that is no
+ * tool counts as talk.
  */
 export function runLabel(toolsUsed: readonly string[]): RunLabel {
-  for (const [label, names] of LABEL_TOOLS) {
-    if (toolsUsed.some((name) => names.includes(name))) {
-      return label;
-    }
-  }
-  return "talk only";
+  const labels = new Set(toolsUsed.map(toolLabel));
+  return LABEL_ORDER.find((label) => labels.has(label)) ?? "talk only";
 }
 
 /** A phone number with every digit but the last three hidden. */

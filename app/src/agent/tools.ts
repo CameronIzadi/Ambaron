@@ -26,6 +26,8 @@ import {
   tasks,
 } from "../db/schema.js";
 import { ClaimLost, type Scope } from "../db/scope.js";
+import { dealerTools } from "../dealers/tools.js";
+import { estimateTools } from "../estimate/tools.js";
 import type { ListingDesk } from "../listings/desk.js";
 import { searchTools } from "../searches/tools.js";
 import { holdsCardNumber, safeErrorText } from "../secrets/redact.js";
@@ -110,12 +112,31 @@ export const MAX_APPROVALS_PER_RUN = 2;
 const UNCONFIRMED_WINDOW_MS = 24 * 60 * 60_000;
 export type ToolOutput = Record<string, unknown>;
 
+/**
+ * What a run that used a tool was for, as the development pages show it (runLabel in
+ * src/http/dev-viewer.ts, which also holds which label wins when a run used tools of several).
+ * Never shown to a model or a buyer. Add a label there and here together.
+ */
+export type ToolLabel =
+  | "alerting"
+  | "searching"
+  | "shopping"
+  | "plan"
+  | "tracking"
+  | "remembering"
+  | "talk only";
+
 export interface ToolDef<Args> {
   name: string;
   description: string;
   args: z.ZodType<Args>;
   /** Which kinds of run may use this tool. */
   trust: readonly Trust[];
+  /**
+   * What a run that used it was for, on the development pages. Every tool says, so that a new
+   * one is never shown as talk by being left out of a list: only replying is "talk only".
+   */
+  label: ToolLabel;
   /**
    * True for a tool that can pay or otherwise act: one that reaches someone other than
    * the buyer or spends money. In this code that is every tool whose handler goes
@@ -146,17 +167,19 @@ function tool<Args>(def: ToolDef<Args>): ToolDef<Args> {
 
 // "alert" is left out on purpose: an alert run is offered only the tools that name it
 // (docs/alerts.md, rule 2), so no tool of a buyer's run, a report or a timer reaches it.
+// "dealer" is left out the same way: a run a dealer's email started is offered only the tools
+// that name it, and none does yet.
 const ANY_RUN: readonly Trust[] = ["customer", "third_party", "system"];
 const BUYER_WORDS_ONLY: readonly Trust[] = ["customer"];
 
 /**
- * The source a task or an observation is stored with. An alert run is never offered the tools
- * that write one (ANY_RUN leaves it out), and the database's CHECKs refuse it, so reaching
- * here from one is a fault in code and is stopped before the write.
+ * The source a task or an observation is stored with. An alert run and a dealer's run are never
+ * offered the tools that write one (ANY_RUN leaves them out), and the database's CHECKs refuse
+ * both, so reaching here from one is a fault in code and is stopped before the write.
  */
 function sourceOf(trust: Trust): Source {
-  if (trust === "alert") {
-    throw new Error("an alert run writes no task and no observation");
+  if (trust === "alert" || trust === "dealer") {
+    throw new Error("an alert run or a dealer's run writes no task and no observation");
   }
   return trust;
 }
@@ -711,6 +734,7 @@ const replyToCustomer = tool({
       ),
   }),
   trust: ANY_RUN,
+  label: "talk only",
   async run(ctx, args) {
     // Noted for the runner, before anything can refuse the reply: it is what this call
     // said, whatever becomes of the text. It changes nothing about what is sent.
@@ -784,6 +808,7 @@ const updateCard = tool({
     "Save a fact the buyer has just told you about themselves, such as their name, a size, a shade or a budget. Use only for what the buyer said in their own message. Never for payment details, a password, a date of birth or an identity number such as a driver's licence. Never for their email address, which is set on the Ambaron website.",
   args: z.object({ field: shortText(60), value: shortText(500) }),
   trust: BUYER_WORDS_ONLY,
+  label: "remembering",
   async run(ctx, args) {
     if (namesTheEmail(args.field)) {
       return { ok: false, error: EMAIL_NOT_ON_CARD_ERROR };
@@ -840,6 +865,7 @@ const proposePayment = tool({
     reason: shortText(REASON_MAX).describe("What the payment is for."),
   }),
   trust: BUYER_WORDS_ONLY,
+  label: "shopping",
   acts: true,
   onlyWith: "payOnBehalf",
   async run(ctx, args) {
@@ -883,6 +909,7 @@ const rememberObservation = tool({
     "Note something someone else, an email or a web page said. It is kept apart from the buyer's card until the buyer confirms it.",
   args: z.object({ content: shortText(1000) }),
   trust: ANY_RUN,
+  label: "remembering",
   async run(ctx, args) {
     await ctx.scope.run((tx) =>
       tx.insert(observations).values({
@@ -904,6 +931,7 @@ const createTask = tool({
     due_at: z.iso.datetime({ offset: true }).optional().describe("Null when there is no due time."),
   }),
   trust: ANY_RUN,
+  label: "tracking",
   async run(ctx, args) {
     const [row] = await ctx.scope.run((tx) =>
       tx
@@ -946,6 +974,10 @@ const ALL_TOOLS: ToolDef<any>[] = [
   ...searchTools(KIT),
   ...billingTools(KIT),
   ...alertTools(KIT),
+  // The out-the-door estimate and the plan's features built on it, and the dealer channel
+  // with the Buying Pass. Both lists are empty until those parts add their tools.
+  ...estimateTools(KIT),
+  ...dealerTools(KIT),
 ];
 
 /**
@@ -1049,6 +1081,11 @@ export function toolEndsRun(name: string): boolean {
 /** Every tool's name and whether it is marked as acting, for the test that checks the marks. */
 export function toolMarks(): { name: string; acts: boolean }[] {
   return ALL_TOOLS.map((def) => ({ name: def.name, acts: def.acts === true }));
+}
+
+/** A tool's label from its own declaration, or undefined for a name that is no tool. */
+export function toolLabel(name: string): ToolLabel | undefined {
+  return ALL_TOOLS.find((def) => def.name === name)?.label;
 }
 
 /** Builds the per-run key maker: the nth use of a label in one event always gets the same key. */

@@ -33,6 +33,8 @@ export type Decision =
  *  - system: a timer. Same limits as third_party.
  *  - alert: a check of car listings. The run may send the buyer one alert or nothing, and is
  *    offered only the tools that list "alert" in their trust (docs/alerts.md).
+ *  - dealer: a dealer's email. Offered only the tools that list "dealer", and none does yet. It
+ *    may not start an outside action here: the Buying Pass decides what it may do.
  */
 export function mayStartOutsideActions(trust: Trust): boolean {
   return trust === "customer";

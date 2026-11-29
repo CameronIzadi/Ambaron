@@ -7,7 +7,7 @@
 // The conversations and the cars are made up. Nothing here reads or writes a customer's data.
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
@@ -326,6 +326,9 @@ function list(value: string | undefined): string[] | undefined {
   return names && names.length > 0 ? names : undefined;
 }
 
+/** The options that hold a list of names, separated by commas. */
+const LISTS: ReadonlySet<string> = new Set(["profiles", "scenarios"]);
+
 export function parseEvalArgs(argv: readonly string[]): EvalOptions {
   let values: Record<string, string | boolean | undefined>;
   try {
@@ -350,6 +353,14 @@ export function parseEvalArgs(argv: readonly string[]): EvalOptions {
     throw new EvalRefused(
       "the options were not understood. Known options: --dry-run, --budget, --max-calls, --profiles, --scenarios, --out, --profiles-file, --scenarios-file, --env-file",
     );
+  }
+  // An option that was given, even empty or naming nothing, never falls back to its default: an
+  // empty --scenarios-file or --scenarios would otherwise mean every scenario, and on a real run
+  // spend on all of them. The names here are the parser's fixed option names, never what was typed.
+  for (const [name, value] of Object.entries(values)) {
+    if (typeof value === "string" && (value.trim() === "" || (LISTS.has(name) && !list(value)))) {
+      throw new EvalRefused(`--${name} was given with no value`);
+    }
   }
   const text = (name: string) => (typeof values[name] === "string" ? values[name] : undefined);
   let budgetDollars: number | undefined;
@@ -452,6 +463,9 @@ export function profileConfig(profile: Profile, apiKey: string | undefined): Con
     config.MODEL_ACT,
     config.MODEL_OUTSIDE,
     config.MODEL_ALERTS,
+    // No eval step starts a dealer's run today, but a profile that names an unpriced model for
+    // it is refused like any other, so the meter can never meet a model it cannot price.
+    config.MODEL_DEALER,
   ]) {
     if (!Object.hasOwn(PRICES, model)) {
       throw new EvalRefused(
@@ -636,6 +650,64 @@ export function readScenarios(json: unknown, wanted: readonly string[] | undefin
     throw new EvalRefused("a scenario that was asked for is not in the scenarios file");
   }
   return { ...file, scenarios: file.scenarios.filter((scenario) => wanted.includes(scenario.id)) };
+}
+
+/** Where the scenarios are, under scripts/: one file for each part of phase 1 that adds some. */
+export const SCENARIOS_FOLDER = "eval-scenarios";
+
+/**
+ * Every scenario file in a folder, in the order of their names, read as one: the scenarios of
+ * the first file, then the next's, and so on, so that each part of phase 1 adds its scenarios in
+ * a file of its own (10-watch.json holds the first build's). Each file has the shape of one
+ * scenarios file. The first gives the `about`, the clock and the buyer's number of the whole; a
+ * later file's scenario that names no clock of its own starts at its own file's clock, and
+ * every file must name the same buyer's number, since one buyer is made for each scenario.
+ * Files that do not end in .json are left alone.
+ */
+export function readScenarioFolder(
+  folder: string,
+  wanted: readonly string[] | undefined,
+): ScenarioFile {
+  let names: string[];
+  try {
+    names = readdirSync(folder)
+      .filter((name) => name.endsWith(".json"))
+      .sort();
+  } catch {
+    throw new EvalRefused("the scenarios folder could not be read");
+  }
+  const [firstName, ...laterNames] = names;
+  if (firstName === undefined) {
+    throw new EvalRefused("the scenarios folder holds no scenarios file");
+  }
+  const read = (name: string) => {
+    const json = readJson(join(folder, name), `the scenarios file ${name}`);
+    const parsed = ScenarioFile.safeParse(json);
+    if (!parsed.success) {
+      const where = parsed.error.issues[0]?.path.join(".") ?? "";
+      throw new EvalRefused(
+        `the scenarios file ${name} is not in the expected shape (first at: ${where})`,
+      );
+    }
+    // The file as it was written, so that what the first file says is read exactly as before.
+    return { json: json as { scenarios: Record<string, unknown>[] }, file: parsed.data };
+  };
+  const first = read(firstName);
+  const scenarios = [...first.json.scenarios];
+  for (const name of laterNames) {
+    const later = read(name);
+    if (later.file.buyer_number !== first.file.buyer_number) {
+      throw new EvalRefused(
+        `the scenarios file ${name} names another buyer's number than ${firstName}`,
+      );
+    }
+    for (const scenario of later.json.scenarios) {
+      scenarios.push(
+        scenario.clock === undefined ? { ...scenario, clock: later.file.clock } : scenario,
+      );
+    }
+  }
+  return readScenarios({ ...first.json, scenarios }, wanted);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1979,13 +2051,11 @@ async function evaluate(argv: readonly string[], deps: EvalDeps): Promise<EvalOu
     ),
     options.profiles,
   );
-  const file = readScenarios(
-    readJson(
-      options.scenariosFile ?? join(deps.repoRoot, "scripts", "eval-scenarios.json"),
-      "the scenarios file",
-    ),
-    options.scenarios,
-  );
+  // One file when one is named, and otherwise every file of the folder, in the order of their names.
+  const file =
+    options.scenariosFile !== undefined
+      ? readScenarios(readJson(options.scenariosFile, "the scenarios file"), options.scenarios)
+      : readScenarioFolder(join(deps.repoRoot, "scripts", SCENARIOS_FOLDER), options.scenarios);
   // Every profile's settings are checked before the first call, so a mistake in the last
   // profile is not found after the first has been paid for.
   const configs = new Map(

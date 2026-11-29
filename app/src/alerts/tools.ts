@@ -61,6 +61,7 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
       message: z.string().trim().min(1).max(ALERT_MESSAGE_MAX),
     }),
     trust: ["alert"],
+    label: "alerting",
     endsRun: true,
     async run(ctx, args) {
       const facts = ctx.alert;
@@ -197,6 +198,7 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
       "Send the buyer nothing about this check, when no car clearly fits what they want. Give a short reason, for the record only: the buyer never sees it. Ends the run.",
     args: z.object({ reason: z.string().trim().min(1).max(NOTHING_REASON_MAX) }),
     trust: ["alert"],
+    label: "alerting",
     endsRun: true,
     async run(ctx, args) {
       const facts = ctx.alert;

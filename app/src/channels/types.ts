@@ -2,6 +2,8 @@
 // behind this interface. Linq has one, in linq.ts, which met the live service in part on
 // 2026-11-15, 2026-11-28 and 2026-11-29.
 
+import type { DealerEmailAdapter } from "../dealers/types.js";
+
 /**
  * One picture on an outgoing text. Code builds every one of these from a stored row at
  * send time: the model never supplies an address. `url` is a public picture, such as a
@@ -63,6 +65,11 @@ export interface MessagingAdapter {
 
 export interface Adapters {
   messaging: MessagingAdapter;
+  /**
+   * The dealer channel, email only (src/dealers/types.ts). Left out while DEALER_EMAIL is off,
+   * as it is until the Buying Pass is switched on: nothing reads it yet.
+   */
+  dealerEmail?: DealerEmailAdapter | undefined;
 }
 
 /**

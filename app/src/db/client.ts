@@ -8,7 +8,45 @@ import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
-import * as schema from "./schema.js";
+import * as features from "./schema/features.js";
+import * as live from "./schema/live.js";
+import * as pass from "./schema/pass.js";
+import * as shipping from "./schema/shipping.js";
+import * as core from "./schema.js";
+
+// Every table, from src/db/schema.ts and from each part's own file in src/db/schema/. A new
+// file there is added here and nowhere else in the code: drizzle.config.ts reads the folder.
+const schema = { ...core, ...features, ...live, ...pass, ...shipping };
+
+/** The modules the schema is made of, by their file under src/db/. For the test that checks them. */
+export const SCHEMA_MODULES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  "schema.ts": core,
+  "schema/features.ts": features,
+  "schema/live.ts": live,
+  "schema/pass.ts": pass,
+  "schema/shipping.ts": shipping,
+};
+
+/** The names more than one of these modules exports, in order. */
+export function sharedNames(
+  modules: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+): string[] {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const module of Object.values(modules)) {
+    for (const name of Object.keys(module)) {
+      (seen.has(name) ? shared : seen).add(name);
+    }
+  }
+  return [...shared].sort();
+}
+
+// The spread above keeps only the last of two exports of one name, and Drizzle Kit sees both
+// tables: the handle would quietly lose one. So two files may never export the same name.
+const clash = sharedNames(SCHEMA_MODULES);
+if (clash.length > 0) {
+  throw new Error(`two schema files export the same name: ${clash.join(", ")}`);
+}
 
 export type Schema = typeof schema;
 /** The database handle. Works the same for hosted Postgres and for the in-process PGlite. */

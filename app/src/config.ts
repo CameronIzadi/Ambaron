@@ -40,6 +40,7 @@ const MODEL_EFFORT_PAIRS = [
   ["MODEL_ACT", "MODEL_ACT_EFFORT"],
   ["MODEL_OUTSIDE", "MODEL_OUTSIDE_EFFORT"],
   ["MODEL_ALERTS", "MODEL_ALERTS_EFFORT"],
+  ["MODEL_DEALER", "MODEL_DEALER_EFFORT"],
 ] as const;
 
 /** One time of day, on the buyer's own clock. */
@@ -188,6 +189,14 @@ const Env = z.object({
   MODEL_ALERTS: modelName().default("gpt-6.1-terra"),
   MODEL_ALERTS_EFFORT: z.enum(REASONING_EFFORTS).default("medium"),
   /**
+   * The model of a run a dealer's email starts (the dealer channel, src/dealers/types.ts): a
+   * dealer's words, and the Buying Pass's work on them. The same model as MODEL_ACT's default,
+   * the stronger one, because it reads someone else's words and a run is not moved to another
+   * model mid-conversation. Nothing starts such a run yet, so it is not used yet.
+   */
+  MODEL_DEALER: modelName().default("gpt-6.2-sol"),
+  MODEL_DEALER_EFFORT: z.enum(REASONING_EFFORTS).default("medium"),
+  /**
    * The most tokens one model call may produce. OpenAI counts the model's reasoning tokens
    * against this cap as well as what it writes. A short tool-calling turn writes a few
    * hundred tokens, and at the default efforts the reasoning should fit well inside 8,000.
@@ -298,6 +307,29 @@ const Env = z.object({
   /** How many more are answered past that before code answers alone. */
   TEXTS_GRACE_FREE: wholeNumber(0, 100_000, 5),
   TEXTS_GRACE_PLUS: wholeNumber(0, 100_000, 20),
+
+  // The rest of phase 1 is built by parallel sessions, each adding its settings in its own
+  // section below and its checks in its own function after loadConfig, so that two sessions'
+  // additions are different hunks. Every rule above holds there too: fixed words that name a
+  // setting and never print a value, a provider's settings all given or none, and production
+  // refusing every stand-in. Each new setting goes in .env.example, in the section of the
+  // same name.
+
+  // --- The plan's features: Florida, the out-the-door estimate, the price against similar
+  // cars, red flags and dealer fees, the comparison, the wording about the Buying Pass. ---
+
+  // --- Going live: the hosted database, the queue, the server's stop handling, hosting. ---
+
+  // --- The Buying Pass and the dealer channel. ---
+  /**
+   * The email provider of the dealer channel (src/dealers/types.ts): "off", or "stand-in",
+   * which sends nothing and keeps what it was given in memory. Off unless it is set, and valid
+   * in production, where Free and Plus run before the pass is switched on. Production refuses
+   * the stand-in. A real provider's name is added here when one is built.
+   */
+  DEALER_EMAIL: z.enum(["off", "stand-in"]).default("off"),
+
+  // --- Long distance: shippers' quotes and the all-in number. ---
 });
 
 /**
@@ -555,5 +587,34 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       }
     }
   }
+  // Last, so that every check above has passed first. Each section's own, in the order the
+  // sections are declared.
+  checkFeatureSettings(config);
+  checkLiveSettings(config);
+  checkPassSettings(config);
+  checkLongDistanceSettings(config);
   return config;
+}
+
+/** The checks of the plan's features' settings. Throws a SettingsError, as loadConfig does. */
+function checkFeatureSettings(_config: Config): void {
+  // None yet.
+}
+
+/** The checks of the settings for going live. */
+function checkLiveSettings(_config: Config): void {
+  // None yet.
+}
+
+/** The checks of the Buying Pass's and the dealer channel's settings. */
+function checkPassSettings(config: Config): void {
+  if (config.AMBARON_ENV === "production" && config.DEALER_EMAIL === "stand-in") {
+    // A dealer must never be told that an email went out when none did.
+    throw new SettingsError("production needs DEALER_EMAIL to be off or a real provider");
+  }
+}
+
+/** The checks of long distance's settings. */
+function checkLongDistanceSettings(_config: Config): void {
+  // None yet.
 }
