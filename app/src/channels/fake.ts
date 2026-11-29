@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { WITHOUT_PICTURES_KEY_SUFFIX, withoutPictures } from "./pictures.js";
 import {
   DefiniteFailure,
   type MessagingAdapter,
@@ -20,7 +21,41 @@ export class FakeMessaging implements MessagingAdapter {
   /** Runs while the "provider" is still handling the request, before it answers. For tests. */
   whileSending: ((message: OutboundMessage) => Promise<void>) | undefined;
 
+  /**
+   * Set, the provider refuses every text that has a picture, as Linq refused one on 2026-11-29,
+   * with this HTTP status and code, and the stand-in then does what the Linq adapter does: one
+   * more try with the words alone, under the suffixed key, which ends as `mode` says.
+   *
+   * It imitates only a refusal the adapter would act on. It falls back for any status and code
+   * and any length of key, where the Linq adapter would not: 503 with 1005 is unknown there, and
+   * a key too long for the suffix makes no second request. Give it a refusal the adapter acts on
+   * (400 with 1005 or 5007, say). The boundary cases are tested against the Linq adapter with a
+   * stubbed transport (test/linq-media.test.ts).
+   */
+  refusePictures: { status: number; code: number } | undefined;
+  /** The texts refused for their pictures, as they were offered. */
+  readonly refusedForPictures: { message: OutboundMessage; idempotencyKey: string }[] = [];
+
   async send(message: OutboundMessage, idempotencyKey: string): Promise<SendResult> {
+    const parts = message.parts ?? [
+      { type: "text" as const, value: message.body },
+      ...(message.media ?? []).map((entry) => ({ type: "media" as const, url: entry.url })),
+    ];
+    const refusal = this.refusePictures;
+    if (refusal && parts.some((part) => part.type === "media")) {
+      this.attempts += 1;
+      this.refusedForPictures.push({ message, idempotencyKey });
+      const words = withoutPictures(parts);
+      const sent = await this.sendOne(
+        { to: message.to, channel: message.channel, body: message.body, parts: words },
+        `${idempotencyKey}${WITHOUT_PICTURES_KEY_SUFFIX}`,
+      );
+      return { ...sent, picturesLeftOut: { ...refusal } };
+    }
+    return this.sendOne(message, idempotencyKey);
+  }
+
+  private async sendOne(message: OutboundMessage, idempotencyKey: string): Promise<SendResult> {
     this.attempts += 1;
     if (this.whileSending) {
       await this.whileSending(message);

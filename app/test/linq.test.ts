@@ -19,10 +19,18 @@ import { DefiniteFailure, type OutboundPart } from "../src/channels/types.js";
 import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
-import { actions, customerIdentities, events, messages } from "../src/db/schema.js";
+import {
+  actions,
+  customerIdentities,
+  events,
+  listings,
+  messages,
+  searches,
+} from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
 import { Vault } from "../src/secrets/vault.js";
 import { freshDatabase, newPhone, replyOnce, startedBy, toolOutputs } from "./helpers.js";
+import { CRV, once, searchScript } from "./search-helpers.js";
 
 // Made up for these tests. None of them is a real key, secret or number.
 const API_KEY = "linq-test-key-that-must-not-leak";
@@ -1949,5 +1957,129 @@ describe("a text Linq took and then could not deliver", () => {
     } finally {
       warned.mockRestore();
     }
+  });
+});
+
+describe("a search's first cards whose photos Linq refuses", () => {
+  it("reach the buyer as words, and the search is read back and becomes active", async () => {
+    const withPictures: Call[] = [];
+    const { fn, calls } = fakeFetch((call) => {
+      // As on 2026-11-29: the whole text refused with HTTP 400 and code 1005.
+      if (call.json.message.parts.some((part) => part.type === "media")) {
+        withPictures.push(call);
+        return linqError(400, 1005, "Parameter validation failed for the attachment");
+      }
+      return acceptedResponse();
+    });
+    const app = linqApp(fn, searchScript({ "find me a cr-v": once("save_search", CRV) }));
+    const first = received(app.clock, { parts: [{ type: "text", value: "hi" }] });
+    await deliver(app, first);
+    const phone = sender(first);
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await deliver(
+        app,
+        received(app.clock, {
+          sender_handle: { handle: phone, is_me: false },
+          parts: [{ type: "text", value: "find me a cr-v" }],
+        }),
+      );
+      await app.ambaron.inlineQueue?.drain();
+    } finally {
+      warned.mockRestore();
+    }
+
+    // The read-back was offered with its photos once, and then as its words under its own key.
+    expect(withPictures).toHaveLength(1);
+    const key = withPictures[0]?.json.message.idempotency_key ?? "";
+    const after = calls.slice(calls.indexOf(withPictures[0] as Call) + 1);
+    expect(after).toHaveLength(1);
+    expect(after[0]?.json.message.idempotency_key).toBe(`${key}:without-pictures`);
+    const words = after[0]?.json.message.parts ?? [];
+    expect(words.map((part) => part.type)).toEqual(["text"]);
+    expect(words[0]?.value).toMatch(/^1\. \d{4} Honda CR-V/);
+    expect(words[0]?.value).toContain("Watching for: Honda CR-V.");
+    expect(JSON.stringify(calls)).not.toContain("Parameter validation failed");
+
+    const [identity] = await systemRun(app.ambaron.db, (tx) =>
+      tx
+        .select({ customerId: customerIdentities.customerId })
+        .from(customerIdentities)
+        .where(eq(customerIdentities.value, phone)),
+    );
+    const scope = customerScope(app.ambaron.db, identity?.customerId ?? "");
+    const [search] = await scope.run((tx) => tx.select().from(searches));
+    expect(search?.status).toBe("active");
+    const [readBack] = await scope.run((tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(eq(actions.id, search?.readBackActionId ?? "")),
+    );
+    expect(readBack).toMatchObject({ status: "sent", idempotencyKey: key });
+    expect(readBack?.error).toContain("without its pictures");
+    expect(readBack?.error).toContain("(HTTP 400, code 1005)");
+    expect(readBack?.error).not.toContain("validation");
+  });
+
+  it("records the text unknown when the words alone get no clear answer, shows no car, and sends nothing again", async () => {
+    const { fn, calls } = fakeFetch((call) => {
+      if (call.json.message.parts.some((part) => part.type === "media")) {
+        return linqError(400, 5007, "The attachment could not be fetched");
+      }
+      if (call.json.message.idempotency_key.endsWith(":without-pictures")) {
+        return new Response(JSON.stringify({ success: false }), { status: 503 });
+      }
+      return acceptedResponse();
+    });
+    const app = linqApp(fn, searchScript({ "find me a cr-v": once("save_search", CRV) }));
+    const first = received(app.clock, { parts: [{ type: "text", value: "hi" }] });
+    await deliver(app, first);
+    const phone = sender(first);
+    const before = calls.length;
+    await deliver(
+      app,
+      received(app.clock, {
+        sender_handle: { handle: phone, is_me: false },
+        parts: [{ type: "text", value: "find me a cr-v" }],
+      }),
+    );
+    await app.ambaron.inlineQueue?.drain();
+
+    const [identity] = await systemRun(app.ambaron.db, (tx) =>
+      tx
+        .select({ customerId: customerIdentities.customerId })
+        .from(customerIdentities)
+        .where(eq(customerIdentities.value, phone)),
+    );
+    const scope = customerScope(app.ambaron.db, identity?.customerId ?? "");
+    const [search] = await scope.run((tx) => tx.select().from(searches));
+    expect(search?.status).toBe("pending");
+    const readBackId = search?.readBackActionId ?? "";
+    const actionOf = async () =>
+      (await scope.run((tx) => tx.select().from(actions).where(eq(actions.id, readBackId))))[0];
+    const readBack = await actionOf();
+    expect(readBack?.status).toBe("unknown");
+    expect(readBack?.error).not.toContain("without its pictures");
+    expect(readBack?.error).not.toContain("could not be fetched");
+    const cars = await scope.run((tx) => tx.select().from(listings));
+    expect(cars.length).toBeGreaterThan(0);
+    expect(cars.every((car) => car.status === "considered")).toBe(true);
+
+    // Nothing that can happen next sends it again, under either key.
+    expect(await app.ambaron.outbox.dispatch(scope, readBackId)).toEqual({ status: "skipped" });
+    app.clock.advanceMinutes(30);
+    await app.ambaron.housekeeping();
+    await app.ambaron.inlineQueue?.drain();
+    const key = readBack?.idempotencyKey ?? "";
+    const forIt = calls.filter((call) =>
+      [key, `${key}:without-pictures`].includes(call.json.message.idempotency_key),
+    );
+    expect(forIt.map((call) => call.json.message.idempotency_key)).toEqual([
+      key,
+      `${key}:without-pictures`,
+    ]);
+    expect(calls.length - before).toBe(2);
+    expect((await actionOf())?.status).toBe("unknown");
   });
 });

@@ -242,6 +242,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     contactCard: config.CONTACT_CARD === "on",
     // An unasked text is checked against quiet hours again when it is sent.
     quietHours: timerSettings,
+    photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
   });
   const approvals = new Approvals({
     db,

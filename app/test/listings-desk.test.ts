@@ -4,6 +4,11 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  isSendablePicture,
+  SENDABLE_PICTURE_ENDINGS,
+  sendablePhoto,
+} from "../src/channels/pictures.js";
+import {
   choosePhoto,
   cleanListing,
   cleanListingAddress,
@@ -359,6 +364,67 @@ describe("the photo (rule 10)", () => {
     expect(
       cleanListing(visorRow({ photo_urls: [...stock, ...realPhotos(10)] }), CONTEXT)?.photoUrl,
     ).toBeNull();
+  });
+
+  it("passes over a .webp or .avif first photo for a later one the texting provider takes", () => {
+    const later = realPhotos(6, "rav4");
+    const webp = "https://content.example-cdn.test/1/2/0x0/rav4-0.webp";
+    const avif = "https://content.example-cdn.test/1/2/0x0/rav4-0.avif";
+    expect(choosePhoto([webp, ...later], 4)).toBe(later[0]);
+    expect(choosePhoto([avif, webp, ...later], 4)).toBe(later[0]);
+    expect(cleanListing(visorRow({ photo_urls: [webp, ...later] }), CONTEXT)?.photoUrl).toBe(
+      later[0],
+    );
+  });
+
+  it("sends no photo for a car whose first five are all .webp", () => {
+    const webps = Array.from(
+      { length: 5 },
+      (_, i) => `https://content.example-cdn.test/1/2/0x0/cx5-${i + 1}.webp`,
+    );
+    // Real .jpg photos after the first five are never looked at for the one sent.
+    expect(choosePhoto([...webps, ...realPhotos(6)], 4)).toBeNull();
+    const car = cleanListing(visorRow({ photo_urls: webps }), CONTEXT);
+    expect(car?.photoUrl).toBeNull();
+    // They still count as the car's photos: only the one sent is held to the provider's list.
+    expect(car?.photoCount).toBe(5);
+  });
+
+  it("reads a photo's ending in upper case, behind percent escapes, and before a query", () => {
+    expect(isSendablePicture("https://content.example-cdn.test/cars/CX5-1.JPG")).toBe(true);
+    expect(isSendablePicture("https://content.example-cdn.test/cars/cx5-1.JpEg")).toBe(true);
+    expect(isSendablePicture("https://content.example-cdn.test/cars/cx5-1%2Ejpg")).toBe(true);
+    expect(isSendablePicture("https://content.example-cdn.test/cars/cx5-1.%77ebp")).toBe(false);
+    expect(isSendablePicture("https://content.example-cdn.test/cars/cx5-1.WEBP")).toBe(false);
+    expect(isSendablePicture("https://content.example-cdn.test/cars/cx5-1.jpg?w=640&h=480")).toBe(
+      true,
+    );
+    expect(isSendablePicture("https://content.example-cdn.test/cars/cx5-1.jpg#top")).toBe(true);
+    // An ending in the query or the fragment is not the path's.
+    expect(isSendablePicture("https://content.example-cdn.test/cars/cx5-1?format=.jpg")).toBe(
+      false,
+    );
+    expect(isSendablePicture("https://content.example-cdn.test/cars/cx5-1")).toBe(false);
+    expect(isSendablePicture("https://content.example-cdn.test/cars/cx5-1/")).toBe(false);
+    expect(isSendablePicture("https://content.example-cdn.test/cars/%E0%A4%A.jpg")).toBe(false);
+    expect(isSendablePicture("not an address")).toBe(false);
+    for (const ending of SENDABLE_PICTURE_ENDINGS) {
+      expect(isSendablePicture(`https://content.example-cdn.test/cars/a${ending}`)).toBe(true);
+    }
+    expect(sendablePhoto(null)).toBeNull();
+    expect(sendablePhoto("https://content.example-cdn.test/cars/a.avif")).toBeNull();
+    expect(sendablePhoto("https://content.example-cdn.test/cars/a.png")).toBe(
+      "https://content.example-cdn.test/cars/a.png",
+    );
+  });
+
+  it("passes over a photo whose path has no ending", () => {
+    const bare = Array.from(
+      { length: 5 },
+      (_, i) => `https://content.example-cdn.test/photo/${i + 1}`,
+    );
+    expect(choosePhoto([...bare, ...realPhotos(6)], 4)).toBeNull();
+    expect(choosePhoto([bare[0] as string, ...realPhotos(6)], 4)).toBe(realPhotos(6)[0]);
   });
 
   it("sends no photo for a car with none, or with a list that is not a list", () => {

@@ -1,6 +1,9 @@
-// The Linq adapter's send side for pictures: a picture by address. Written from Linq's
-// documentation as a research helper read it on 2026-11-15. None of this has met the live
-// service.
+// The Linq adapter's send side for pictures: a picture by address, and the second request with
+// the words alone after Linq refuses a text's pictures. Written from Linq's documentation as a
+// research helper read it on 2026-11-15 and as it was read again on 2026-11-29. On 2026-11-29 one
+// text with pictures by address went through this code and Linq refused it whole (HTTP 400,
+// code 1005); no text with a picture has been delivered by it, and the second request has never
+// met the live service.
 // Nothing here reaches the network: every request goes to a fetch the test made.
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -145,5 +148,291 @@ describe("a picture by address", () => {
     // Forty is allowed.
     await adapter(linq.fn).send(message(many.slice(0, 40)), KEY);
     expect(linq.calls).toHaveLength(1);
+  });
+});
+
+/** Linq's whole error body, as its error pages give it, with words that must never be kept. */
+function refused(status: number, code: number): Response {
+  return json(status, {
+    success: false,
+    error: { status, code, message: LINQ_WORDS, doc_url: "https://docs.linqapp.com/error/" },
+  });
+}
+
+/**
+ * A complete refusal with code 1005 that also names a message in the form a send that worked
+ * gives: the message it names may be queued, so this is never a refusal.
+ */
+function refusedNamingMessage(): Response {
+  return json(400, {
+    success: false,
+    error: { status: 400, code: 1005, message: LINQ_WORDS, doc_url: "https://docs.linqapp.com/" },
+    chat: { id: "chat-1", message: { id: MESSAGE_ID } },
+  });
+}
+
+/** Three cards, each a photo and then its words, as the outbox builds them. */
+const CARDS: OutboundMessage = {
+  to: BUYER_NUMBER,
+  channel: "imessage",
+  body: "for the record",
+  parts: [
+    { type: "media", url: "https://dealer-a.example/crv.jpg" },
+    { type: "text", value: "2022 Honda CR-V EX" },
+    { type: "media", url: "https://dealer-b.example/rav4.webp" },
+    { type: "text", value: "2023 Toyota RAV4 XLE" },
+    { type: "media", url: "https://dealer-c.example/cx5.jpg" },
+    { type: "text", value: "2024 Mazda CX-5\n\nWant a closer look?" },
+  ],
+};
+
+const WORDS_ONLY_KEY = `${KEY}:without-pictures`;
+
+/** The `message` of a request's body. */
+const messageOf = (call: Call | undefined) =>
+  (call?.body as { message?: { idempotency_key?: string } } | undefined)?.message;
+
+/** A Linq that refuses every message with a picture in it, and answers words alone with `then`. */
+function refusesPictures(status: number, code: number, then: Answer = () => sentOk()) {
+  return fakeLinq({
+    send: (call, nth) => {
+      const parts = (call.body as { message: { parts: { type: string }[] } }).message.parts;
+      return parts.some((part) => part.type === "media") ? refused(status, code) : then(call, nth);
+    },
+  });
+}
+
+describe("a text whose pictures Linq refuses", () => {
+  it.each([1004, 1005, 5004, 5005, 5006, 5007])(
+    "is sent once more as its words alone after code %i, under its own key",
+    async (code) => {
+      const linq = refusesPictures(400, code);
+      const result = await adapter(linq.fn).send(CARDS, KEY);
+      expect(result).toEqual({ providerRef: MESSAGE_ID, picturesLeftOut: { status: 400, code } });
+      expect(linq.calls).toHaveLength(2);
+      expect(messageOf(linq.calls[0])).toEqual({
+        parts: CARDS.parts,
+        idempotency_key: KEY,
+      });
+      // The words only, in order, joined into one text part: Linq takes no two in a row.
+      expect(linq.calls[1]?.body).toEqual({
+        from: OUR_NUMBER,
+        to: [BUYER_NUMBER],
+        message: {
+          parts: [
+            {
+              type: "text",
+              value:
+                "2022 Honda CR-V EX\n\n2023 Toyota RAV4 XLE\n\n2024 Mazda CX-5\n\nWant a closer look?",
+            },
+          ],
+          idempotency_key: WORDS_ONLY_KEY,
+        },
+      });
+    },
+  );
+
+  it("sends the body alone for a text without parts", async () => {
+    const linq = refusesPictures(400, 1005);
+    const result = await adapter(linq.fn).send(
+      message([{ url: "https://img.ambaron.test/p/a.webp" }]),
+      KEY,
+    );
+    expect(result.picturesLeftOut).toEqual({ status: 400, code: 1005 });
+    expect(linq.calls).toHaveLength(2);
+    expect(messageOf(linq.calls[1])).toEqual({
+      parts: [{ type: "text", value: "Here they are." }],
+      idempotency_key: WORDS_ONLY_KEY,
+    });
+  });
+
+  it.each([
+    ["a bad token", 401, 2004],
+    ["a missing field", 400, 1001],
+    ["a buyer who asked to stop", 403, 2024],
+    ["a rate limit", 429, 1007],
+  ])("makes no second request after %s", async (_what, status, code) => {
+    const linq = refusesPictures(status, code);
+    const error = await failure(adapter(linq.fn).send(CARDS, KEY));
+    expect(error).toBeInstanceOf(DefiniteFailure);
+    expect(error.message).toContain(`Linq code ${code}`);
+    expect(linq.calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["a 500", () => json(500, { success: false })],
+    ["a 400 that is not Linq's whole error body", () => json(400, { error: { code: 1005 } })],
+    [
+      "a 400 whose body says another status",
+      () =>
+        json(400, {
+          success: false,
+          error: { status: 422, code: 1005, message: LINQ_WORDS, doc_url: "d" },
+        }),
+    ],
+    ["a failure on the way", () => Promise.reject(new Error("socket hang up"))],
+    ["a whole refusal that also names a message", () => refusedNamingMessage()],
+  ] as [string, Answer][])(
+    "makes no second request after an unknown outcome: %s",
+    async (_what, answer) => {
+      const linq = fakeLinq({ send: answer });
+      const error = await failure(adapter(linq.fn).send(CARDS, KEY));
+      expect(error).not.toBeInstanceOf(DefiniteFailure);
+      expect(linq.calls).toHaveLength(1);
+    },
+  );
+
+  it("makes no second request when Linq does not answer in time", async () => {
+    const linq = fakeLinq({ send: () => new Promise<Response>(() => {}) });
+    const error = await failure(adapter(linq.fn, 20).send(CARDS, KEY));
+    expect(error).not.toBeInstanceOf(DefiniteFailure);
+    expect(error.message).toContain("did not answer in time");
+    expect(linq.calls).toHaveLength(1);
+  });
+
+  it("makes no second request for a text with no pictures", async () => {
+    const linq = fakeLinq({ send: () => refused(400, 1005) });
+    const words: OutboundMessage = {
+      to: BUYER_NUMBER,
+      channel: "imessage",
+      body: "x",
+      parts: [{ type: "text", value: "A car, and no photo" }],
+    };
+    expect(await failure(adapter(linq.fn).send(words, KEY))).toBeInstanceOf(DefiniteFailure);
+    expect(await failure(adapter(linq.fn).send(message([]), KEY))).toBeInstanceOf(DefiniteFailure);
+    expect(linq.calls).toHaveLength(2);
+  });
+
+  it("makes no second request when the longer key would pass Linq's limit", async () => {
+    const longest = "k".repeat(255 - ":without-pictures".length);
+    const fits = refusesPictures(400, 1005);
+    await adapter(fits.fn).send(CARDS, longest);
+    expect(fits.calls).toHaveLength(2);
+    expect(messageOf(fits.calls[1])?.idempotency_key).toHaveLength(255);
+
+    const tooLong = refusesPictures(400, 1005);
+    const error = await failure(adapter(tooLong.fn).send(CARDS, `${longest}k`));
+    expect(error).toBeInstanceOf(DefiniteFailure);
+    expect(error.message).toContain("Linq code 1005");
+    expect(tooLong.calls).toHaveLength(1);
+  });
+
+  it("makes no second request when the words joined would pass the limit on length", async () => {
+    const linq = refusesPictures(400, 1005);
+    const half = "w".repeat(5_000);
+    const full: OutboundMessage = {
+      ...CARDS,
+      parts: [
+        { type: "text", value: half },
+        { type: "media", url: "https://dealer-a.example/crv.jpg" },
+        { type: "text", value: half },
+      ],
+    };
+    // 10,000 characters in two parts pass; joined by a blank line they are 10,002.
+    const error = await failure(adapter(linq.fn).send(full, KEY));
+    expect(error).toBeInstanceOf(DefiniteFailure);
+    expect(error.message).toContain("Linq code 1005");
+    expect(linq.calls).toHaveLength(1);
+  });
+
+  it("reports a refusal of the second request as that refusal, and makes no third", async () => {
+    for (const [status, code] of [
+      [403, 2024],
+      [400, 1005],
+    ] as const) {
+      const linq = refusesPictures(400, 5007, () => refused(status, code));
+      const error = await failure(adapter(linq.fn).send(CARDS, KEY));
+      expect(error).toBeInstanceOf(DefiniteFailure);
+      expect(error.message).toContain(`HTTP ${status}, Linq code ${code}`);
+      expect(linq.calls).toHaveLength(2);
+    }
+  });
+
+  it("reports an unknown outcome of the second request as unknown", async () => {
+    for (const then of [
+      () => json(503, {}),
+      () => Promise.reject(new Error("socket hang up")),
+      () => refusedNamingMessage(),
+    ] as Answer[]) {
+      const linq = refusesPictures(400, 1005, then);
+      const error = await failure(adapter(linq.fn).send(CARDS, KEY));
+      expect(error).not.toBeInstanceOf(DefiniteFailure);
+      expect(linq.calls).toHaveLength(2);
+    }
+  });
+
+  it.each([
+    ["one millisecond before the limit", 54_999, 2],
+    ["at the limit", 55_000, 1],
+    ["past the limit", 70_000, 1],
+  ])("reads the clock before the second request: a refusal read %s", async (_when, at, posts) => {
+    // The timer of 55 seconds never fires in this test: only the clock says the time is up,
+    // as when a late event loop runs this before the timer.
+    let clock = 1_000;
+    const linq = refusesPictures(400, 1005);
+    const timed = new LinqMessaging({
+      apiKey: API_KEY,
+      fromNumber: OUR_NUMBER,
+      fetch: ((input: unknown, init?: RequestInit) => {
+        // The first answer arrives `at` milliseconds after the send started.
+        if (linq.calls.length === 0) {
+          clock = 1_000 + at;
+        }
+        return linq.fn(input as string, init);
+      }) as typeof fetch,
+      now: () => clock,
+    });
+    const sent = timed.send(CARDS, KEY);
+    if (posts === 2) {
+      expect((await sent).picturesLeftOut).toEqual({ status: 400, code: 1005 });
+    } else {
+      const error = await failure(sent);
+      // The first refusal stands: nothing went out.
+      expect(error).toBeInstanceOf(DefiniteFailure);
+      expect(error.message).toContain("Linq code 1005");
+    }
+    expect(linq.calls).toHaveLength(posts);
+  });
+
+  it("gives the whole send one limit on time: a second request is cut off at the first's deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const linq = fakeLinq({
+        send: async (_call, nth) => {
+          if (nth === 1) {
+            // The refusal takes 40 of the 60 milliseconds allowed.
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            return refused(400, 1005);
+          }
+          return new Promise<Response>(() => {});
+        },
+      });
+      const timed = new LinqMessaging({
+        apiKey: API_KEY,
+        fromNumber: OUR_NUMBER,
+        fetch: linq.fn,
+        timeoutMs: 60,
+        now: () => Date.now(),
+      });
+      let settled: unknown;
+      const sent = timed.send(CARDS, KEY).then(
+        () => "sent",
+        (error: unknown) => error,
+      );
+      void sent.then((outcome) => {
+        settled = outcome;
+      });
+      await vi.advanceTimersByTimeAsync(40);
+      expect(linq.calls).toHaveLength(2);
+      // A limit started again for the second request would run to 100 milliseconds.
+      await vi.advanceTimersByTimeAsync(19);
+      expect(settled).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toBeInstanceOf(Error);
+      expect(settled).not.toBeInstanceOf(DefiniteFailure);
+      expect((settled as Error).message).toContain("did not answer in time");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

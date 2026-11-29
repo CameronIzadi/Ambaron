@@ -1,6 +1,6 @@
 // The seam to the outside world. Each texting provider (Linq or Sendblue) gets one adapter
 // behind this interface. Linq has one, in linq.ts, which met the live service in part on
-// 2026-11-15 and 2026-11-28.
+// 2026-11-15, 2026-11-28 and 2026-11-29.
 
 /**
  * One picture on an outgoing text. Code builds every one of these from a stored row at
@@ -35,6 +35,13 @@ export interface OutboundMessage {
 
 export interface SendResult {
   providerRef: string;
+  /**
+   * Set when the provider definitely refused the text with its pictures, so that nothing of it
+   * was queued, and then took the text's words alone in a second request (src/channels/linq.ts).
+   * The text went out without its pictures. What the first refusal was, as two numbers: the
+   * HTTP status and the provider's own code. Never the provider's words.
+   */
+  picturesLeftOut?: { status: number; code: number } | undefined;
 }
 
 export interface MessagingAdapter {
