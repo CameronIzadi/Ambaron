@@ -861,12 +861,13 @@ describe("what the model is told it cannot do yet", () => {
     const h = harness(database, { script: replyOnce("Hi.") });
     await h.text(newPhone(), "hey");
     const rules = h.model.requests[0]?.system ?? "";
-    // Saved searches watch car listings. Contacting dealers, payments and buying do not
-    // exist yet, and the search for things to buy that came with the fork is gone.
+    // Saved searches watch car listings. The model contacts no dealer, pays for nothing and buys
+    // nothing itself: dealer contact comes only with the Buying Pass. The search for things to
+    // buy that came with the fork is gone.
     expect(rules).toContain("You can save a search for cars and watch listings for the buyer.");
     expect(rules).not.toMatch(/things to buy|find_products|show_products|products_found/);
     expect(rules).toContain(
-      "Contacting dealers and payments are not built yet: you cannot contact a dealer, pay for anything or buy anything. Say so plainly when the buyer asks.",
+      "You cannot contact a dealer yourself, pay for anything or buy anything: dealer contact comes only with the Buying Pass. Say so plainly when the buyer asks.",
     );
     expect(rules).not.toContain("Watching car listings");
     expect(rules).not.toContain("You cannot search for products");
