@@ -125,7 +125,23 @@ async function offered(h: Harness, zip?: string) {
 describe("start_buying_pass", () => {
   it("makes one checkout for the bound customer, stores the pass offered before the link goes out, and texts the fixed words with a link that no stored message, step or model holds", async () => {
     const h = harness(database, { script: passScript });
+    // At the send boundary: what is stored at the moment the text with the link is handed to
+    // the texting provider.
+    const atSend: { session: string | undefined; rows: { status: string; session: string }[] }[] =
+      [];
+    h.messaging.whileSending = async (message) => {
+      if (!message.body.includes(`https://${fake(h).host}/pass/`)) {
+        return;
+      }
+      const rows = await systemRun(h.ambaron.db, (tx) =>
+        tx.select({ status: passes.status, session: passes.providerSessionId }).from(passes),
+      );
+      atSend.push({ session: /\/pass\/(\S+)/.exec(message.body)?.[1], rows });
+    };
     const { phone, customerId, scope, checkout, bound } = await offered(h);
+    expect(atSend).toHaveLength(1);
+    expect(atSend[0]?.session).toBe(checkout.sessionId);
+    expect(atSend[0]?.rows).toContainEqual({ status: "offered", session: checkout.sessionId });
     expect(fake(h).passCheckouts).toHaveLength(1);
     expect(checkout.customerRef).toBe(customerId);
     expect(checkout.providerCustomerId).toBe(bound);

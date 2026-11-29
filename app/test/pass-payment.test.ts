@@ -6,7 +6,7 @@
 
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAmbaron } from "../src/app.js";
 import { entitlementsFor } from "../src/billing/entitlements.js";
 import { OFFER_ASK_AGAIN_MINUTES } from "../src/billing/pass-service.js";
@@ -211,6 +211,24 @@ describe("a pass offered by code", () => {
     const spare = fake(h).passCheckouts.at(-1)?.sessionId ?? "";
     expect(fake(h).expired).toEqual([spare]);
     expect(await passRows(h, customerId)).toHaveLength(1);
+
+    // And while the buyer has a live pass.
+    const first = fake(h).passCheckouts[0]?.sessionId ?? "";
+    fake(h).passPresent.set(first, paid());
+    await deliver(
+      h,
+      checkoutEvent("checkout.session.completed", first, FakePayments.customerIdFor(customerId)),
+    );
+    expect((await passRows(h, customerId)).map((row) => row.status)).toEqual(["live"]);
+    const whileLive = await h.ambaron.passes.offer({
+      customerId,
+      textKey: "a third offer",
+      runId: run?.id ?? "",
+      conversationId,
+    });
+    expect(whileLive).toEqual({ refused: "has_live_pass", stored: false });
+    expect(fake(h).expired).toEqual([spare, fake(h).passCheckouts.at(-1)?.sessionId]);
+    expect(await passRows(h, customerId)).toHaveLength(1);
   });
 });
 
@@ -384,20 +402,91 @@ describe("a verified delivery about a pass's checkout", () => {
     const event = checkoutEvent("checkout.session.completed", checkout.sessionId, bound);
     await deliver(h, event);
     const live = await onlyPass(h, customerId);
+    expect(live).toMatchObject({ status: "live", reconcileDueAt: null });
     const texts = h.messaging.bodies(phone).length;
     h.clock.advanceMinutes(1);
     expect(await (await deliver(h, event)).json()).toEqual({ status: "received" });
+    // The repeat is dropped by the router, but the route has marked the pass owed and moved its
+    // sequence on before that (a known limit, as for a plan): housekeeping's ask settles it.
+    const replayed = await onlyPass(h, customerId);
+    expect(replayed.lookupSeq).toBe(live.lookupSeq + 1);
+    expect(replayed.reconcileDueAt).toEqual(
+      new Date(h.clock.now().getTime() + RECONCILE_FIRST_MINUTES * 60_000),
+    );
     await deliver(
       h,
       checkoutEvent("checkout.session.async_payment_succeeded", checkout.sessionId, bound),
     );
+    h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES + 1);
     await h.ambaron.housekeeping();
-    expect(await onlyPass(h, customerId)).toMatchObject({
+    const settled = await onlyPass(h, customerId);
+    expect(settled).toMatchObject({
       status: "live",
       startsAt: live.startsAt,
       endsAt: live.endsAt,
+      reconcileDueAt: null,
     });
+    expect(settled.lookupSeq).toBeGreaterThan(replayed.lookupSeq);
     expect(h.messaging.bodies(phone)).toHaveLength(texts);
+  });
+
+  it("changes nothing for a delivery with a bad signature, even about a checkout Stripe would answer paid", async () => {
+    const h = harness(database, { script: passScript });
+    const { phone, customerId, checkout, bound } = await offered(h);
+    fake(h).passPresent.set(checkout.sessionId, paid());
+    const before = await onlyPass(h, customerId);
+    const texts = h.messaging.bodies(phone).length;
+    const event = checkoutEvent("checkout.session.completed", checkout.sessionId, bound);
+    const forged = new FakePayments({ webhookSecret: "whsec_not_the_endpoints_secret" });
+    const signed = forged.signedDelivery(event, h.clock.now());
+    const answer = await h.ambaron.http.request("/webhooks/stripe", {
+      method: "POST",
+      headers: { "content-type": "application/json", "stripe-signature": signed.signature },
+      body: signed.body,
+    });
+    expect(answer.status).toBe(400);
+    expect(await onlyPass(h, customerId)).toEqual(before);
+    expect(await eventTypes(h)).not.toContain("pass.changed");
+    expect(fake(h).passAsked).toEqual([]);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+  });
+
+  it("is put right by housekeeping when its event fails every time and is dropped", async () => {
+    const h = harness(database, { script: passScript });
+    const { phone, customerId, checkout, bound } = await offered(h);
+    fake(h).passPresent.set(checkout.sessionId, paid());
+    const apply = vi
+      .spyOn(h.ambaron.passes, "apply")
+      .mockRejectedValue(new Error("the conversation could not be prepared"));
+    const event = checkoutEvent("checkout.session.completed", checkout.sessionId, bound);
+    expect(await (await deliver(h, event)).json()).toEqual({ status: "received" });
+    const [stored] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select({ id: events.id }).from(events).where(eq(events.type, "pass.changed")),
+    );
+    const statusOf = async () => {
+      const [row] = await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .select({ status: events.status })
+          .from(events)
+          .where(eq(events.id, stored?.id ?? "")),
+      );
+      return row?.status;
+    };
+    for (let tries = 0; tries < 5 && (await statusOf()) !== "dropped"; tries += 1) {
+      h.clock.advanceMinutes(1);
+      await h.ambaron.runner.processWaiting(customerId).catch(() => undefined);
+    }
+    expect(await statusOf()).toBe("dropped");
+    apply.mockRestore();
+    expect((await onlyPass(h, customerId)).status).toBe("offered");
+    // The mark the webhook left stands: housekeeping asks and applies Stripe's answer, once.
+    h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
+    expect((await h.ambaron.housekeeping()).passes).toEqual({ asked: 1, applied: 1, postponed: 0 });
+    const pass = await onlyPass(h, customerId);
+    expect(pass).toMatchObject({ status: "live", reconcileDueAt: null });
+    expect(h.messaging.bodies(phone).at(-1)).toBe(
+      passLiveText(pass.endsAt as Date, await timezoneOf(h, customerId), h.ambaron.config),
+    );
   });
 
   it("raises an event that holds none of the provider's ids, which the buyer's own run could read", async () => {
@@ -671,6 +760,44 @@ describe("the latest ask about a pass", () => {
         now: h.clock.now(),
       }),
     ).toEqual({ applied: false });
+  });
+
+  it("drops a stale answer when a newer ask started and then failed, and leaves the ask owed", async () => {
+    const h = harness(database, { script: passScript });
+    const { customerId, scope, checkout, bound } = await offered(h);
+    const pass = await onlyPass(h, customerId);
+    const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
+    const due = new Date(h.clock.now().getTime() + 60_000);
+    const older = await startPassLookup(h.ambaron.db, { passId: pass.id, customerId, due });
+    // A newer ask starts, and the provider then fails it: it applies nothing.
+    const newer = await startPassLookup(h.ambaron.db, { passId: pass.id, customerId, due });
+    expect(newer).toBe((older ?? 0) + 1);
+    // The older ask's answer comes back afterwards, and is not applied.
+    expect(
+      await applyPassAnswer(h.ambaron.db, h.ambaron.outbox, {
+        passId: pass.id,
+        customerId,
+        sessionId: checkout.sessionId,
+        provider: "stand-in",
+        providerCustomerId: bound,
+        present: paid(),
+        lookupSeq: older ?? -1,
+        conversationId,
+        settings: h.ambaron.config,
+        again: due,
+        now: h.clock.now(),
+      }),
+    ).toEqual({ applied: false });
+    expect(await onlyPass(h, customerId)).toMatchObject({
+      status: "offered",
+      lookupSeq: newer,
+      reconcileDueAt: due,
+    });
+    // Housekeeping's later ask applies what the provider says then.
+    fake(h).passPresent.set(checkout.sessionId, paid());
+    h.clock.advanceMinutes(2);
+    expect((await h.ambaron.housekeeping()).passes).toEqual({ asked: 1, applied: 1, postponed: 0 });
+    expect((await onlyPass(h, customerId)).status).toBe("live");
   });
 
   it("is not applied when the pass's provider is not the connected one, or the buyer's binding changed while the provider was asked", async () => {
