@@ -1088,7 +1088,15 @@ describe("the settings of the Buying Pass", () => {
 
   it("refuses every bad combination in fixed words that name settings and print no value", () => {
     const cases: [Record<string, string>, string][] = [
-      [{ ...PRODUCTION, PASS_SALES: "on" }, "PASS_SALES=on needs payments connected"],
+      [
+        { ...PRODUCTION, PASS_SALES: "on" },
+        "production needs PASS_SALES to be off until dealer outreach is built",
+      ],
+      // Even with every Stripe setting and the pass's price: this build cannot deliver it yet.
+      [
+        { ...PRODUCTION, ...stripe, STRIPE_PRICE_PASS: "price_Pass1", PASS_SALES: "on" },
+        "production needs PASS_SALES to be off until dealer outreach is built",
+      ],
       [
         { STRIPE_PRICE_PASS: "price_Pass1" },
         "STRIPE_PRICE_PASS is given, but PAYMENTS is not stripe",

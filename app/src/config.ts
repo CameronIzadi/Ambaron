@@ -329,8 +329,8 @@ const Env = z.object({
    */
   DEALER_EMAIL: z.enum(["off", "stand-in"]).default("off"),
   /**
-   * Whether the Buying Pass is sold (docs/pass.md): "off" or "on". Off unless it is set, and
-   * valid in production, where Free and Plus run before the pass is switched on. While it is
+   * Whether the Buying Pass is sold (docs/pass.md): "off" or "on". Off unless it is set.
+   * Production refuses "on" until dealer outreach is built: Free and Plus run there first. While it is
    * off nothing about the pass is offered and no checkout for one can be made. On needs payments
    * connected, and with PAYMENTS=stripe it needs STRIPE_PRICE_PASS.
    */
@@ -638,6 +638,15 @@ function checkPassSettings(config: Config): void {
     throw new SettingsError("STRIPE_PRICE_PASS is given, but PAYMENTS is not stripe");
   }
   if (config.PASS_SALES === "on") {
+    // The pass's texts say Ambaron emails dealers, asks for written prices and negotiates, and
+    // this build does none of it yet. So production does not sell it at all for now: the piece
+    // that completes dealer outreach removes this refusal (docs/pass.md, "Settings").
+    if (config.AMBARON_ENV === "production") {
+      throw new SettingsError(
+        "production needs PASS_SALES to be off until dealer outreach is built",
+      );
+    }
+    // Payments are off only in production today, so this holds once the refusal above goes.
     if (paymentsFrom(config) === "off") {
       throw new SettingsError("PASS_SALES=on needs payments connected");
     }
