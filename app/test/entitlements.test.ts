@@ -87,7 +87,7 @@ describe("what a plan allows", () => {
     expect(allowanceNoticeFree(defaults)).toBe(
       `That's this month's 30 free messages. I'll keep watching and texting you matches. For more messages and a second daily check, Plus is $20 a month: ${link}`,
     );
-    expect(nowPlusText(defaults)).toBe("You're on Plus. I now check twice a day.");
+    expect(nowPlusText(defaults)).toBe("Welcome to Plus! I now check more often.");
     expect(backToFreeText(defaults)).toBe(
       "Your Plus plan has ended, so you're on the free plan. I'm still watching your first search once a day.",
     );
@@ -107,7 +107,8 @@ describe("what a plan allows", () => {
     expect(allowanceNoticeFree(changed)).toBe(
       `That's this month's 40 free messages. I'll keep watching and texting you matches. For more messages and checks three times a day, Plus is $25 a month: ${link}`,
     );
-    expect(nowPlusText(changed)).toBe("You're on Plus. I now check three times a day.");
+    // No count in the welcome, so three checks a day read the same as two.
+    expect(nowPlusText(changed)).toBe("Welcome to Plus! I now check more often.");
     expect(backToFreeText(changed)).toBe(
       "Your Plus plan has ended, so you're on the free plan. I'm still watching your first two searches once a day.",
     );
@@ -127,6 +128,8 @@ describe("what a plan allows", () => {
     expect(allowanceNoticeFree(same)).toBe(
       `That's this month's 1 free message. I'll keep watching and texting you matches. For more messages, Plus is $20 a month: ${link}`,
     );
+    // Plus checks no more often here, so the welcome does not say it does.
+    expect(nowPlusText(same)).toBe("Welcome to Plus!");
     const nothing = loadConfig(
       env({ SEARCHES_MAX_PLUS: "1", CHECK_TIMES_PLUS: "09:00", TEXTS_PER_MONTH_PLUS: "30" }),
     );
