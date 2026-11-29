@@ -204,6 +204,25 @@ describe("the eval refuses to start", () => {
       SPEND,
       /not in the profiles file/,
     ],
+    // An option that was given, even empty, never means its default: an empty list of
+    // scenarios or an empty file must not become every scenario on a real run.
+    ...(
+      [
+        ["scenarios-file", ["--scenarios-file="]],
+        ["scenarios-file", ["--scenarios-file", ""]],
+        ["profiles-file", ["--profiles-file="]],
+        ["env-file", ["--env-file="]],
+        ["scenarios", ["--scenarios="]],
+        ["scenarios", ["--scenarios", ", ,"]],
+        ["profiles", ["--profiles="]],
+        ["profiles", ["--profiles", ","]],
+      ] as const
+    ).map(([name, given]): [string, string[], NodeJS.ProcessEnv, RegExp] => [
+      `with --${name} given as ${JSON.stringify(given.join(" "))}`,
+      ["--budget", "1", "--max-calls", "5", ...given],
+      SPEND,
+      new RegExp(`--${name} was given with no value`),
+    ]),
   ];
   for (const [name, argv, env, says] of cases) {
     it(name, async () => {

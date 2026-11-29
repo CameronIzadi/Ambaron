@@ -326,6 +326,9 @@ function list(value: string | undefined): string[] | undefined {
   return names && names.length > 0 ? names : undefined;
 }
 
+/** The options that hold a list of names, separated by commas. */
+const LISTS: ReadonlySet<string> = new Set(["profiles", "scenarios"]);
+
 export function parseEvalArgs(argv: readonly string[]): EvalOptions {
   let values: Record<string, string | boolean | undefined>;
   try {
@@ -350,6 +353,14 @@ export function parseEvalArgs(argv: readonly string[]): EvalOptions {
     throw new EvalRefused(
       "the options were not understood. Known options: --dry-run, --budget, --max-calls, --profiles, --scenarios, --out, --profiles-file, --scenarios-file, --env-file",
     );
+  }
+  // An option that was given, even empty or naming nothing, never falls back to its default: an
+  // empty --scenarios-file or --scenarios would otherwise mean every scenario, and on a real run
+  // spend on all of them. The names here are the parser's fixed option names, never what was typed.
+  for (const [name, value] of Object.entries(values)) {
+    if (typeof value === "string" && (value.trim() === "" || (LISTS.has(name) && !list(value)))) {
+      throw new EvalRefused(`--${name} was given with no value`);
+    }
   }
   const text = (name: string) => (typeof values[name] === "string" ? values[name] : undefined);
   let budgetDollars: number | undefined;
@@ -2038,9 +2049,10 @@ async function evaluate(argv: readonly string[], deps: EvalDeps): Promise<EvalOu
     options.profiles,
   );
   // One file when one is named, and otherwise every file of the folder, in the order of their names.
-  const file = options.scenariosFile
-    ? readScenarios(readJson(options.scenariosFile, "the scenarios file"), options.scenarios)
-    : readScenarioFolder(join(deps.repoRoot, "scripts", SCENARIOS_FOLDER), options.scenarios);
+  const file =
+    options.scenariosFile !== undefined
+      ? readScenarios(readJson(options.scenariosFile, "the scenarios file"), options.scenarios)
+      : readScenarioFolder(join(deps.repoRoot, "scripts", SCENARIOS_FOLDER), options.scenarios);
   // Every profile's settings are checked before the first call, so a mistake in the last
   // profile is not found after the first has been paid for.
   const configs = new Map(
