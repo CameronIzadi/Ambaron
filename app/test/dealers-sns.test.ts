@@ -1,0 +1,294 @@
+// The check of an SNS message (src/dealers/sns.ts), against messages signed here with the
+// stand-in's certificate and with a key of the test's own. Nothing reaches the network: the
+// certificate is served by a fetch of the test's own.
+
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { STAND_IN_SES, signSnsMessage } from "../src/dealers/fake.js";
+import { SNS_MAX_BODY_BYTES, SnsVerifier } from "../src/dealers/sns.js";
+import { STAND_IN_CERT_PEM } from "../src/dealers/stand-in-authority.js";
+
+const NOW = new Date("2026-11-29T15:00:00.000Z");
+const TOPIC = STAND_IN_SES.topicArn;
+const SENTINEL = "sales@dealer.example says 4111 1111 1111 1111";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/** A fetch that serves the stand-in's certificate at its address, and counts every request. */
+function certFetch(served: string = STAND_IN_CERT_PEM) {
+  const asked: string[] = [];
+  const fetch = (async (input: string | URL | Request) => {
+    const address = String(input);
+    asked.push(address);
+    if (address === STAND_IN_SES.certUrl) {
+      return new Response(served, { status: 200 });
+    }
+    if (address.startsWith("https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription")) {
+      return new Response("<ConfirmSubscriptionResponse/>", { status: 200 });
+    }
+    return new Response("", { status: 404 });
+  }) as typeof globalThis.fetch;
+  return { fetch, asked };
+}
+
+function verifier(fetch: typeof globalThis.fetch, now = NOW) {
+  return new SnsVerifier({ region: "us-east-1", topics: [TOPIC], fetch, now: () => now });
+}
+
+const notification = (over: Record<string, string> = {}) => ({
+  Type: "Notification",
+  MessageId: randomUUID(),
+  TopicArn: TOPIC,
+  Subject: "Amazon SES Email Receipt Notification",
+  Message: JSON.stringify({ notificationType: "Received", note: SENTINEL }),
+  Timestamp: NOW.toISOString(),
+  ...over,
+});
+
+const bytes = (value: unknown) => new Uint8Array(Buffer.from(JSON.stringify(value), "utf8"));
+
+describe("a message signed as SNS signs one", () => {
+  it("passes in each signature version, with and without a subject", async () => {
+    const { fetch } = certFetch();
+    for (const version of ["1", "2"] as const) {
+      const signed = signSnsMessage(notification(), { version });
+      const check = await verifier(fetch).check(bytes(signed));
+      expect(check, version).toEqual({
+        ok: true,
+        message: {
+          type: "Notification",
+          messageId: signed.MessageId,
+          topicArn: TOPIC,
+          timestamp: NOW.toISOString(),
+          message: signed.Message,
+        },
+      });
+      const { Subject: _left, ...without } = notification();
+      expect((await verifier(fetch).check(bytes(signSnsMessage(without, { version })))).ok).toBe(
+        true,
+      );
+    }
+  });
+
+  it("builds the string to sign the way AWS's page shows it", async () => {
+    // The page's own example, in order, each name and value on its own line, with one newline
+    // at the end: signed here by hand, it must pass.
+    const fields = {
+      Message: "My Test Message",
+      MessageId: "4d4dc071-ddbf-465d-bba8-08f81c89da64",
+      Subject: "My subject",
+      Timestamp: NOW.toISOString(),
+      TopicArn: TOPIC,
+      Type: "Notification",
+    };
+    const { createSign } = await import("node:crypto");
+    const { STAND_IN_KEY_PEM } = await import("../src/dealers/stand-in-authority.js");
+    const toSign = `Message\nMy Test Message\nMessageId\n4d4dc071-ddbf-465d-bba8-08f81c89da64\nSubject\nMy subject\nTimestamp\n${NOW.toISOString()}\nTopicArn\n${TOPIC}\nType\nNotification\n`;
+    const signature = createSign("RSA-SHA256")
+      .update(toSign, "utf8")
+      .sign(STAND_IN_KEY_PEM, "base64");
+    const message = {
+      ...fields,
+      SignatureVersion: "2",
+      Signature: signature,
+      SigningCertURL: STAND_IN_SES.certUrl,
+    };
+    expect((await verifier(certFetch().fetch).check(bytes(message))).ok).toBe(true);
+  });
+
+  it("passes a subscription's confirmation, whose signature covers its address and token", async () => {
+    const signed = signSnsMessage({
+      Type: "SubscriptionConfirmation",
+      MessageId: randomUUID(),
+      Token: "2336412f37fb687f5d51e6e2425f004aed",
+      TopicArn: TOPIC,
+      Message: "You have chosen to subscribe to the topic.",
+      SubscribeURL: `https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=${TOPIC}&Token=2336412f37fb687f5d51e6e2425f004aed`,
+      Timestamp: NOW.toISOString(),
+    });
+    const check = await verifier(certFetch().fetch).check(bytes(signed));
+    expect(check.ok && check.message.type).toBe("SubscriptionConfirmation");
+    // Its address changed after signing is refused like any other field.
+    const moved = { ...signed, SubscribeURL: "https://sns.us-east-1.amazonaws.com/?Action=Other" };
+    expect((await verifier(certFetch().fetch).check(bytes(moved))).ok).toBe(false);
+  });
+
+  it("fetches a certificate once and keeps it by its address", async () => {
+    const { fetch, asked } = certFetch();
+    const check = verifier(fetch);
+    for (let at = 0; at < 3; at += 1) {
+      expect((await check.check(bytes(signSnsMessage(notification())))).ok).toBe(true);
+    }
+    expect(asked).toEqual([STAND_IN_SES.certUrl]);
+  });
+});
+
+describe("a message that is refused", () => {
+  async function refusedFor(message: unknown, fetch = certFetch().fetch, now = NOW) {
+    const said = vi.spyOn(console, "log");
+    const warned = vi.spyOn(console, "warn");
+    const erred = vi.spyOn(console, "error");
+    const infoed = vi.spyOn(console, "info");
+    const check = await verifier(fetch, now).check(
+      message instanceof Uint8Array ? message : bytes(message),
+    );
+    // Nothing of a refused body is logged, and the reason is our own words.
+    for (const spy of [said, warned, erred, infoed]) {
+      expect(spy).not.toHaveBeenCalled();
+    }
+    expect(check.ok).toBe(false);
+    const reason = check.ok ? "" : check.reason;
+    expect(reason).not.toContain("dealer.example");
+    expect(reason).not.toContain("4111");
+    return reason;
+  }
+
+  it("refuses a field changed after signing", async () => {
+    for (const field of ["Message", "MessageId", "Subject", "Type"]) {
+      const signed = signSnsMessage(notification());
+      const changed = {
+        ...signed,
+        [field]: field === "Type" ? "UnsubscribeConfirmation" : `${signed[field]}x`,
+      };
+      expect(await refusedFor(changed), field).not.toBe("");
+    }
+    expect(await refusedFor({ ...signSnsMessage(notification()), Message: "{}" })).toBe(
+      "the signature does not match",
+    );
+  });
+
+  it("refuses a message signed by a key that is not the certificate's", async () => {
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const signed = signSnsMessage(notification(), {
+      key: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    });
+    expect(await refusedFor(signed)).toBe("the signature does not match");
+  });
+
+  it("refuses a message from a topic that is not ours, before fetching anything", async () => {
+    const { fetch, asked } = certFetch();
+    const other = "arn:aws:sns:us-east-1:111111111111:someone-else";
+    expect(await refusedFor(signSnsMessage(notification({ TopicArn: other })), fetch)).toBe(
+      "the message is from a topic that is not ours",
+    );
+    expect(asked).toEqual([]);
+  });
+
+  it("refuses a message older than SNS's hour of retries, or from the future, and takes one inside them", async () => {
+    const old = new Date(NOW.getTime() - 66 * 60_000).toISOString();
+    expect(await refusedFor(signSnsMessage(notification({ Timestamp: old })))).toBe(
+      "the message's time is too far from now",
+    );
+    const ahead = new Date(NOW.getTime() + 6 * 60_000).toISOString();
+    expect(await refusedFor(signSnsMessage(notification({ Timestamp: ahead })))).toBe(
+      "the message's time is too far from now",
+    );
+    expect(await refusedFor(signSnsMessage(notification({ Timestamp: "yesterday" })))).toBe(
+      "the message's time is too far from now",
+    );
+    const retried = new Date(NOW.getTime() - 60 * 60_000).toISOString();
+    expect(
+      (
+        await verifier(certFetch().fetch).check(
+          bytes(signSnsMessage(notification({ Timestamp: retried }))),
+        )
+      ).ok,
+    ).toBe(true);
+  });
+
+  it("refuses a certificate address that is not on our region's SNS host, before any request", async () => {
+    const { fetch, asked } = certFetch();
+    for (const certUrl of [
+      "https://sns.us-east-1.amazonaws.com.evil.example/cert.pem",
+      "https://evil.example/SimpleNotificationService-1.pem",
+      "https://sns.eu-west-1.amazonaws.com/SimpleNotificationService-1.pem",
+      "https://sns.us-east-1.amazonaws.com:8443/SimpleNotificationService-1.pem",
+      "http://sns.us-east-1.amazonaws.com/SimpleNotificationService-1.pem",
+      "https://user:pass@sns.us-east-1.amazonaws.com/SimpleNotificationService-1.pem",
+      "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-1.pem?x=1",
+      "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-1.pem#x",
+      "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-1.txt",
+      "https://sns.us-east-1.amazonaws.com/a/../b.pem",
+      "not an address",
+    ]) {
+      expect(await refusedFor(signSnsMessage(notification(), { certUrl }), fetch), certUrl).toMatch(
+        /^the certificate's address/,
+      );
+    }
+    expect(asked).toEqual([]);
+  });
+
+  it("refuses a body over 1 MB before it is parsed", async () => {
+    const large = new Uint8Array(2 * 1024 * 1024).fill(0x7b);
+    expect(large.byteLength).toBeGreaterThan(SNS_MAX_BODY_BYTES);
+    expect(await refusedFor(large)).toBe("the body is too large");
+  });
+
+  it("refuses what is not an SNS message, an unknown version and a missing field", async () => {
+    expect(await refusedFor(new Uint8Array(Buffer.from("not json")))).toBe("the body is not JSON");
+    expect(await refusedFor([1, 2])).toBe("the body is not a JSON object");
+    expect(await refusedFor({ ...signSnsMessage(notification()), Type: "Other" })).toBe(
+      "the message is of no type SNS signs",
+    );
+    expect(await refusedFor({ ...signSnsMessage(notification()), SignatureVersion: "3" })).toBe(
+      "the signature's version is not 1 or 2",
+    );
+    const { Message: _gone, ...noMessage } = signSnsMessage(notification());
+    expect(await refusedFor(noMessage)).toBe("a field the signature covers is missing or not text");
+    expect(await refusedFor({ ...signSnsMessage(notification()), Signature: "!!" })).toBe(
+      "the signature is not base64",
+    );
+  });
+
+  it("refuses when the certificate cannot be had or is not a certificate", async () => {
+    expect(
+      await refusedFor(signSnsMessage(notification()), certFetch("not a certificate").fetch),
+    ).toBe("the signing certificate could not be had");
+    const failing = (async () => {
+      throw new TypeError("fetch failed");
+    }) as unknown as typeof globalThis.fetch;
+    expect(await refusedFor(signSnsMessage(notification()), failing)).toBe(
+      "the signing certificate could not be had",
+    );
+  });
+
+  it("refuses a certificate outside its dates", async () => {
+    // The stand-in's certificate runs from 2020 to 2120.
+    const before = new Date("2019-06-01T00:00:00.000Z");
+    expect(
+      await refusedFor(
+        signSnsMessage(notification({ Timestamp: before.toISOString() })),
+        certFetch().fetch,
+        before,
+      ),
+    ).toBe("the signing certificate could not be had");
+  });
+});
+
+describe("confirming a subscription", () => {
+  const confirmation = (subscribeUrl: string) => ({
+    type: "SubscriptionConfirmation" as const,
+    messageId: randomUUID(),
+    topicArn: TOPIC,
+    timestamp: NOW.toISOString(),
+    subscribeUrl,
+  });
+
+  it("asks once, only for an address on our region's SNS host", async () => {
+    const { fetch, asked } = certFetch();
+    const url = `https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=${TOPIC}&Token=abc`;
+    expect(await verifier(fetch).confirm(confirmation(url))).toBe(true);
+    expect(asked).toEqual([url]);
+    for (const other of [
+      "https://evil.example/?Action=ConfirmSubscription",
+      "http://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription",
+      "https://sns.us-east-1.amazonaws.com:444/?Action=ConfirmSubscription",
+      "https://sns.eu-west-1.amazonaws.com/?Action=ConfirmSubscription",
+    ]) {
+      expect(await verifier(fetch).confirm(confirmation(other)), other).toBe(false);
+    }
+    expect(asked).toEqual([url]);
+  });
+});
