@@ -163,6 +163,60 @@ describe("one run per event", () => {
     ]);
   });
 
+  it("does not give up on a report from outside that an earlier try already told", async () => {
+    // Try 1 tells the buyer and then fails on its next model call. Try 2 answers with a stray
+    // call. The report was told, so the event ends there: failing it again would end in the
+    // notice that the update could not be read, which would be untrue.
+    let step: "greeting" | "tell" | "fail" | "stray" = "greeting";
+    const h = harness(database, {
+      script: (request) => {
+        if (step === "greeting") {
+          return toolOutputs(request).length === 0
+            ? { toolCalls: [call("reply_to_customer", { text: "hello", finished: true })] }
+            : { toolCalls: [] };
+        }
+        if (step === "tell") {
+          step = "fail";
+          return {
+            toolCalls: [
+              call("reply_to_customer", {
+                text: "Your dealer says the car is in.",
+                finished: false,
+              }),
+            ],
+          };
+        }
+        if (step === "fail") {
+          step = "stray";
+          throw new Error("the model is down");
+        }
+        return {
+          toolCalls: [],
+          text: '{"text":"Your dealer says the car is in.","finished":true}',
+        };
+      },
+    });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    step = "tell";
+    const report = await h.ambaron.router.ingest({
+      type: "outside.report",
+      source: "test",
+      externalId: "report-told-then-stray",
+      customerId: (await h.scopeFor(phone)).customerId,
+      summary: "The car is in.",
+    });
+    if (report.status !== "accepted") {
+      throw new Error("expected the report to be accepted");
+    }
+    expect(await h.eventStatus(report.eventId)).toBe("failed");
+    expect(h.messaging.bodies()).toEqual(["hello", "Your dealer says the car is in."]);
+    h.clock.advanceMinutes(1);
+    await h.ambaron.runner.processEvent(report.eventId);
+    expect(await h.eventStatus(report.eventId)).toBe("done");
+    expect(h.messaging.bodies()).toEqual(["hello", "Your dealer says the car is in."]);
+  });
+
   it("ends the run when a later turn has no text and no tool calls, and sends the buyer nothing more", async () => {
     // The live API closes a run this way: a message whose text is empty.
     for (const closing of [

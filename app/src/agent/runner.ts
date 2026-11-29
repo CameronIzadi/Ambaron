@@ -824,12 +824,15 @@ export class Runner {
 
     // A report from outside is owed no fixed line below, so a stray call as its only answer
     // would end the event with the report untold. The try fails instead: the model is asked
-    // again, and after the last try the buyer gets the give-up notice.
+    // again, and after the last try the buyer gets the give-up notice. Not when a text of an
+    // earlier try of this event already went out: the report was told then, and the notice
+    // that it could not be read would be untrue.
     if (
       strayCall &&
       input.trust === "third_party" &&
       !toolContext.replied &&
-      !toolContext.textUnconfirmed
+      !toolContext.textUnconfirmed &&
+      !(await this.runTextWentOut(scope, input.eventId))
     ) {
       throw new Error(STRAY_CALL_UNTOLD);
     }
