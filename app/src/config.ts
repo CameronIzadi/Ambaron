@@ -312,6 +312,13 @@ const Env = z.object({
   // --- Going live: the hosted database, the queue, the server's stop handling, hosting. ---
 
   // --- The Buying Pass and the dealer channel. ---
+  /**
+   * The email provider of the dealer channel (src/dealers/types.ts): "off", or "stand-in",
+   * which sends nothing and keeps what it was given in memory. Off unless it is set, and valid
+   * in production, where Free and Plus run before the pass is switched on. Production refuses
+   * the stand-in. A real provider's name is added here when one is built.
+   */
+  DEALER_EMAIL: z.enum(["off", "stand-in"]).default("off"),
 
   // --- Long distance: shippers' quotes and the all-in number. ---
 });
@@ -591,8 +598,11 @@ function checkLiveSettings(_config: Config): void {
 }
 
 /** The checks of the Buying Pass's and the dealer channel's settings. */
-function checkPassSettings(_config: Config): void {
-  // None yet.
+function checkPassSettings(config: Config): void {
+  if (config.AMBARON_ENV === "production" && config.DEALER_EMAIL === "stand-in") {
+    // A dealer must never be told that an email went out when none did.
+    throw new SettingsError("production needs DEALER_EMAIL to be off or a real provider");
+  }
 }
 
 /** The checks of long distance's settings. */

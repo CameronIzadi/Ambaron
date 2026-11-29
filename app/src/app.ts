@@ -22,6 +22,7 @@ import type { Adapters } from "./channels/types.js";
 import { type Config, listingsFrom, paymentsFrom, SettingsError } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
+import { FakeDealerEmail } from "./dealers/fake.js";
 import { Router } from "./events/router.js";
 import type { InboundEvent } from "./events/types.js";
 import { createHttpApp } from "./http/app.js";
@@ -114,6 +115,8 @@ export interface Ambaron {
   inlineQueue: InlineQueue | undefined;
   /** The stand-in providers, when no real ones are connected. */
   fakes: { messaging: FakeMessaging } | undefined;
+  /** The dealer channel's stand-in, when DEALER_EMAIL is "stand-in". Never in production. */
+  fakeDealerEmail: FakeDealerEmail | undefined;
   /**
    * Recovers what a crash left half done: actions stuck mid-send, actions approved but
    * never sent, and events that never finished. Safe to run at any time, and often.
@@ -171,7 +174,15 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // With Linq connected the texting stand-in is still made, so that `fakes` keeps one
   // shape. Nothing sends through it then.
   const fakes = overrides.adapters ? undefined : { messaging: new FakeMessaging() };
-  const adapters: Adapters =
+  // The dealer channel (src/dealers/types.ts) is off unless DEALER_EMAIL names a provider.
+  // loadConfig refuses the stand-in in production, and so does this: a dealer must never be
+  // told an email went out when none did. Adapters a test passes are taken as they are.
+  const fakeDealerEmail =
+    !overrides.adapters && config.DEALER_EMAIL === "stand-in" ? new FakeDealerEmail() : undefined;
+  if (fakeDealerEmail && config.AMBARON_ENV === "production") {
+    throw new SettingsError("production needs DEALER_EMAIL to be off or a real provider");
+  }
+  const texting: Adapters =
     overrides.adapters ??
     (linq
       ? {
@@ -183,6 +194,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           }),
         }
       : (fakes as Adapters));
+  const adapters: Adapters = fakeDealerEmail
+    ? { ...texting, dealerEmail: fakeDealerEmail }
+    : texting;
 
   const model: ModelClient =
     overrides.model ??
@@ -477,6 +491,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     listingSweep,
     inlineQueue,
     fakes,
+    fakeDealerEmail,
     housekeeping,
     timerSweep,
     searchCheck,

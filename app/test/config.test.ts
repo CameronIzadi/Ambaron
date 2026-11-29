@@ -1016,6 +1016,7 @@ describe("the settings of listings, searches and plans", () => {
       "TEXTS_PER_MONTH_PLUS",
       "TEXTS_GRACE_FREE",
       "TEXTS_GRACE_PLUS",
+      "DEALER_EMAIL",
     ]) {
       expect(SETTING_NAMES, name).toContain(name);
       expect(example, name).toMatch(new RegExp(`^#? ?${name}=`, "m"));
