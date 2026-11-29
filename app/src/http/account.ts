@@ -2,6 +2,7 @@
 // docs/account.md is the contract. The pages are strings from src/account/pages.ts, and
 // everything that touches the database is in src/account/service.ts.
 
+import { BlockList, isIP } from "node:net";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -57,20 +58,102 @@ const MAX_FORM_BYTES = 8 * 1024;
 /** The whole answer to a form that is larger than that. Fixed words. */
 const FORM_TOO_LARGE = "That form is too large.";
 
+/** While the named header gives no usable address, that is logged at most this often. */
+export const UNREAD_ADDRESS_LOG_EVERY_MS = 60 * 60_000;
+
+/** The one line logged then. It names the setting and never the header's value or an address. */
+export const UNREAD_ADDRESS_LINE =
+  "account: the header named by CLIENT_ADDRESS_HEADER gave no public address, so a sign-up was held only to the limit on all sign-ups. The setting may name the wrong header for this host";
+
 /**
- * The visitor's network address, for the sign-up limit only. From the header a proxy
- * writes when one is named in the settings: its last entry, which the nearest proxy added
- * and a visitor cannot forge. Otherwise from the connection itself. Undefined when
- * neither can be read, and then only the limit on all sign-ups applies.
+ * The networks no visitor's own address is in: unspecified, loopback, private, shared
+ * (100.64/10), link-local and unique-local. Such an address at the end of the header was
+ * written by a proxy inside the host's network, not by the one that met the visitor, and
+ * every visitor would share it.
  */
-function clientAddress(c: Context, header: string | undefined): string | undefined {
+const NOT_A_VISITOR = (() => {
+  const list = new BlockList();
+  list.addAddress("0.0.0.0", "ipv4");
+  list.addSubnet("10.0.0.0", 8, "ipv4");
+  list.addSubnet("100.64.0.0", 10, "ipv4");
+  list.addSubnet("127.0.0.0", 8, "ipv4");
+  list.addSubnet("169.254.0.0", 16, "ipv4");
+  list.addSubnet("172.16.0.0", 12, "ipv4");
+  list.addSubnet("192.168.0.0", 16, "ipv4");
+  list.addAddress("::", "ipv6");
+  list.addAddress("::1", "ipv6");
+  list.addSubnet("fc00::", 7, "ipv6");
+  list.addSubnet("fe80::", 10, "ipv6");
+  return list;
+})();
+
+/**
+ * An IPv4 address inside IPv6 (::ffff:192.0.2.1), as the URL parser writes it: the last 32
+ * bits as two groups of hexadecimal, ::ffff:c000:201.
+ */
+const MAPPED_V4 = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/;
+
+/**
+ * An address written one way only, so that one visitor is not counted as two: an IPv6
+ * address in its short form and lower case, and an IPv4 address inside IPv6 as the IPv4
+ * address. Undefined when the text is not an IP address.
+ */
+function oneWayOfWriting(raw: string): { address: string; family: "ipv4" | "ipv6" } | undefined {
+  const text = raw.trim();
+  const version = isIP(text);
+  if (version === 4) {
+    return { address: text, family: "ipv4" };
+  }
+  if (version !== 6) {
+    return undefined;
+  }
+  let short: string;
+  try {
+    // The URL parser writes an IPv6 host one way: shortest form, lower case, in brackets.
+    short = new URL(`http://[${text}]/`).hostname.slice(1, -1);
+  } catch {
+    // An address with a zone (fe80::1%eth0) is not a host the parser takes.
+    return undefined;
+  }
+  const mapped = MAPPED_V4.exec(short);
+  if (mapped?.[1] !== undefined && mapped[2] !== undefined) {
+    const high = Number.parseInt(mapped[1], 16);
+    const low = Number.parseInt(mapped[2], 16);
+    return { address: [high >> 8, high & 255, low >> 8, low & 255].join("."), family: "ipv4" };
+  }
+  return { address: short, family: "ipv6" };
+}
+
+/**
+ * The visitor's network address, for the sign-up limit only. When the settings name a
+ * header, its last entry: right for a header the host's proxy writes whole (Render's
+ * true-client-ip) and for a proxy that appends exactly once. No count of hops back from the
+ * end is taken, because nothing reliable says what it would be. The entry must be a public
+ * address: anything else means the header is the wrong one for this host and is treated as
+ * unread, and `unread` is told. With no header named, the connection's own address, which
+ * tests and local work use. Undefined when no address can be read, and then only the limit
+ * on all sign-ups applies (Account.signUp in src/account/service.ts).
+ */
+function clientAddress(
+  c: Context,
+  header: string | undefined,
+  unread: () => void,
+): string | undefined {
   if (header) {
-    const last = c.req.header(header)?.split(",").at(-1)?.trim();
-    return last ? last.slice(0, 100) : undefined;
+    const last = c.req.header(header)?.split(",").at(-1) ?? "";
+    // Longer than any address is written: not looked at.
+    const read = last.length <= 100 ? oneWayOfWriting(last) : undefined;
+    if (read === undefined || NOT_A_VISITOR.check(read.address, read.family)) {
+      unread();
+      return undefined;
+    }
+    return read.address;
   }
   const env = c.env as { incoming?: { socket?: { remoteAddress?: unknown } } } | undefined;
   const address = env?.incoming?.socket?.remoteAddress;
-  return typeof address === "string" && address ? address : undefined;
+  return typeof address === "string" && address.length <= 100
+    ? oneWayOfWriting(address)?.address
+    : undefined;
 }
 
 /**
@@ -113,6 +196,17 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   const sessionOf = (c: Context): Promise<Session | undefined> =>
     deps.account.session(getCookie(c, cookieName));
 
+  // The person running the server has to learn that the header is the wrong one, but not
+  // from a line on every sign-up.
+  let unreadLoggedAt: number | undefined;
+  const unread = () => {
+    const at = Date.now();
+    if (unreadLoggedAt === undefined || at - unreadLoggedAt >= UNREAD_ADDRESS_LOG_EVERY_MS) {
+      unreadLoggedAt = at;
+      console.warn(UNREAD_ADDRESS_LINE);
+    }
+  };
+
   for (const path of PATHS) {
     // Set before a handler runs, so that an answer the app's error handler makes for one
     // of these pages carries the same headers as the page would have.
@@ -148,7 +242,10 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   app.post("/signup", async (c) => {
     // The typed address is handed on and never logged or written into the answer.
     const typed = await formField(c, "email");
-    const result = await deps.account.signUp(typed, clientAddress(c, deps.clientAddressHeader));
+    const result = await deps.account.signUp(
+      typed,
+      clientAddress(c, deps.clientAddressHeader, unread),
+    );
     if (!result.ok) {
       return result.reason === "email"
         ? c.html(signUpForm("email"), 400)

@@ -28,7 +28,7 @@ import {
   webSessions,
 } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
-import { PAGE_CSP, registerAccount } from "../src/http/account.js";
+import { PAGE_CSP, registerAccount, UNREAD_ADDRESS_LINE } from "../src/http/account.js";
 import { Vault } from "../src/secrets/vault.js";
 import {
   everythingTheModelSaw,
@@ -648,6 +648,181 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     } finally {
       await own.close();
     }
+  });
+});
+
+describe("the visitor's address behind the host's proxy (rule 18)", () => {
+  // Addresses from the ranges kept for documentation, which no other test here uses.
+
+  /** The website alone, with the given header named for the visitor's address. */
+  function siteWith(h: Harness, header: string | undefined): Hono {
+    const app = new Hono();
+    registerAccount(app, {
+      account: h.ambaron.account,
+      baseUrl: "https://ambaron.test",
+      clientAddressHeader: header,
+    });
+    return app;
+  }
+
+  const signUp = async (app: Hono, headers: Record<string, string>) =>
+    (await app.request("/signup", form({ email: "maya@example.com" }, headers))).status;
+
+  /** How many sign-ups are held against one address, as the limit counts them. */
+  async function heldFor(h: Harness, address: string): Promise<number> {
+    const hash = h.ambaron.vault.keyedHash("ambaron sign-up address", address);
+    return systemRun(h.ambaron.db, (tx) => tx.$count(signups, eq(signups.addressHash, hash)));
+  }
+
+  /** How many sign-ups are held against no address at all. */
+  const heldForNone = (h: Harness) =>
+    systemRun(h.ambaron.db, (tx) => tx.$count(signups, sql`${signups.addressHash} is null`));
+
+  /** Every console call, so that a test can say nothing of a value reached the log. */
+  function everyLogLine() {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const spies = [
+      warned,
+      ...(["error", "info", "log"] as const).map((level) =>
+        vi.spyOn(console, level).mockImplementation(() => {}),
+      ),
+    ];
+    return { warned, all: () => JSON.stringify(spies.map((spy) => spy.mock.calls)) };
+  }
+
+  it("takes the last entry of the named header", async () => {
+    const h = harness(database);
+    const app = siteWith(h, "x-forwarded-for");
+    expect(await signUp(app, { "x-forwarded-for": "198.51.100.20, 192.0.2.10" })).toBe(200);
+    expect(await heldFor(h, "192.0.2.10")).toBe(1);
+    expect(await heldFor(h, "198.51.100.20")).toBe(0);
+  });
+
+  it("does not take x-forwarded-for as Render sends it, and holds such sign-ups only to the limit on all", async () => {
+    const h = harness(database);
+    const log = everyLogLine();
+    const app = siteWith(h, "x-forwarded-for");
+    const before = await heldForNone(h);
+    // What the visitor sent, the visitor's own address, then two hops inside the host.
+    const render = "203.0.113.9, 198.51.100.7, 172.71.0.1, 10.0.0.5";
+    // More than one address may make, and none is turned away for its address.
+    for (let i = 0; i <= SIGNUPS_PER_ADDRESS; i += 1) {
+      expect(await signUp(app, { "x-forwarded-for": render })).toBe(200);
+    }
+    expect(await heldForNone(h)).toBe(before + SIGNUPS_PER_ADDRESS + 1);
+    for (const address of ["203.0.113.9", "198.51.100.7", "172.71.0.1", "10.0.0.5"]) {
+      expect(await heldFor(h, address), address).toBe(0);
+    }
+    // One fixed line that names the setting, however many sign-ups.
+    expect(log.warned.mock.calls).toEqual([[UNREAD_ADDRESS_LINE]]);
+    expect(UNREAD_ADDRESS_LINE).toContain("CLIENT_ADDRESS_HEADER");
+    for (const part of ["203.0.113", "198.51.100", "172.71", "10.0.0"]) {
+      expect(log.all()).not.toContain(part);
+    }
+  });
+
+  it("takes true-client-ip as the visitor's address, and limits two visitors apart", async () => {
+    const h = harness(database);
+    const app = siteWith(h, "true-client-ip");
+    for (let i = 0; i < SIGNUPS_PER_ADDRESS; i += 1) {
+      expect(await signUp(app, { "true-client-ip": "192.0.2.21" })).toBe(200);
+    }
+    expect(await signUp(app, { "true-client-ip": "192.0.2.21" })).toBe(429);
+    expect(await signUp(app, { "true-client-ip": "192.0.2.22" })).toBe(200);
+    expect(await heldFor(h, "192.0.2.21")).toBe(SIGNUPS_PER_ADDRESS);
+    expect(await heldFor(h, "192.0.2.22")).toBe(1);
+  });
+
+  it("does not let a visitor move to another address by sending their own x-forwarded-for", async () => {
+    const h = harness(database);
+    const app = siteWith(h, "true-client-ip");
+    for (let i = 0; i < SIGNUPS_PER_ADDRESS; i += 1) {
+      const headers = { "true-client-ip": "192.0.2.31", "x-forwarded-for": `198.51.100.${i + 40}` };
+      expect(await signUp(app, headers)).toBe(200);
+    }
+    expect(
+      await signUp(app, { "true-client-ip": "192.0.2.31", "x-forwarded-for": "198.51.100.99" }),
+    ).toBe(429);
+    expect(await heldFor(h, "192.0.2.31")).toBe(SIGNUPS_PER_ADDRESS);
+    expect(await heldFor(h, "198.51.100.40")).toBe(0);
+  });
+
+  it("uses no garbage, no empty value and no address a visitor cannot have, and logs none of them", async () => {
+    const h = harness(database);
+    const log = everyLogLine();
+    const app = siteWith(h, "true-client-ip");
+    const unusable = [
+      "not an address",
+      "",
+      "   ",
+      "192.0.2.61; drop table signups",
+      "192.0.2.61:443",
+      "192.0.2.300",
+      "0.0.0.0",
+      "10.1.2.3",
+      "100.64.0.1",
+      "127.0.0.1",
+      "169.254.1.1",
+      "172.16.5.5",
+      "172.31.255.255",
+      "192.168.1.1",
+      "::",
+      "::1",
+      "fc00::1",
+      "fd12:3456::1",
+      "fe80::1",
+      "fe80::1%eth0",
+      "::ffff:10.0.0.1",
+      "::ffff:7f00:1",
+      "::FFFF:192.168.0.1",
+      "x".repeat(500),
+    ];
+    const before = await heldForNone(h);
+    for (const value of unusable) {
+      expect(await signUp(app, { "true-client-ip": value }), value).toBe(200);
+    }
+    // And a request that carries no such header at all.
+    expect(await signUp(app, {})).toBe(200);
+    expect(await heldForNone(h)).toBe(before + unusable.length + 1);
+    expect(await heldFor(h, "192.0.2.61")).toBe(0);
+    expect(log.warned.mock.calls).toEqual([[UNREAD_ADDRESS_LINE]]);
+    for (const part of ["drop table", "192.0.2.61", "10.1.2.3", "fe80", "eth0", "xxxx"]) {
+      expect(log.all(), part).not.toContain(part);
+    }
+  });
+
+  it("counts an IPv4 address inside IPv6 as the IPv4 address, and an IPv6 address written two ways as one", async () => {
+    const h = harness(database);
+    const app = siteWith(h, "true-client-ip");
+    for (const written of [
+      "192.0.2.41",
+      "::ffff:192.0.2.41",
+      "::FFFF:C000:0229",
+      "0:0:0:0:0:ffff:c000:229",
+      " 192.0.2.41 ",
+    ]) {
+      expect(await signUp(app, { "true-client-ip": written }), written).toBe(200);
+    }
+    expect(await heldFor(h, "192.0.2.41")).toBe(5);
+    for (const written of ["2001:DB8::5", "2001:0db8:0:0:0:0:0:5"]) {
+      expect(await signUp(app, { "true-client-ip": written }), written).toBe(200);
+    }
+    expect(await heldFor(h, "2001:db8::5")).toBe(2);
+  });
+
+  it("uses the connection's own address when no header is named, written the same one way", async () => {
+    const h = harness(database);
+    const app = siteWith(h, undefined);
+    const from = (remoteAddress: string) =>
+      app.request("/signup", form({ email: "maya@example.com" }), {
+        incoming: { socket: { remoteAddress } },
+      });
+    expect((await from("::ffff:192.0.2.51")).status).toBe(200);
+    expect((await from("192.0.2.51")).status).toBe(200);
+    // Local work comes from the machine itself, and is counted as it comes.
+    expect((await from("127.0.0.1")).status).toBe(200);
+    expect(await heldFor(h, "192.0.2.51")).toBe(2);
+    expect(await heldFor(h, "127.0.0.1")).toBe(1);
   });
 });
 

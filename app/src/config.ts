@@ -131,10 +131,20 @@ const Env = z.object({
     .refine((value) => /^https?:\/\//i.test(value))
     .default("http://localhost:3000"),
   /**
-   * The request header that carries the visitor's network address, when the server sits
-   * behind a proxy that sets one, such as x-forwarded-for. The last address in it is used:
-   * the one the nearest proxy wrote, which a visitor cannot forge. Leave unset when
-   * nothing stands in front of the server. It is used only to limit sign-ups.
+   * The request header that carries the visitor's network address, written by the proxy in
+   * front of the server. It is used only to limit sign-ups from one address. Its last entry
+   * is taken, and only when it is a public IP address; anything else is treated as no
+   * address, and then only the limit on all sign-ups applies. Production refuses to start
+   * without it, because there the server sits behind the host's proxy, and the connection's
+   * own address is the proxy's, the same for every visitor.
+   *
+   * On Render name true-client-ip (cf-connecting-ip carries the same address). Not
+   * x-forwarded-for: on Render it arrives as whatever the visitor sent, then the visitor's
+   * address, then hops inside Cloudflare and Render, so its last entry is an address of
+   * Render's own network and every visitor would share it. This was read on 2026-11-29 from
+   * Render staff's answers on its community forum and from a public test of a Render
+   * service, not from Render's documentation, which names no header. It has not been seen
+   * on a deployed server of ours. Leave unset when nothing stands in front of the server.
    */
   CLIENT_ADDRESS_HEADER: z
     .string()
@@ -619,8 +629,14 @@ function checkFeatureSettings(_config: Config): void {
 }
 
 /** The checks of the settings for going live. */
-function checkLiveSettings(_config: Config): void {
-  // None yet.
+function checkLiveSettings(config: Config): void {
+  if (config.AMBARON_ENV === "production" && !config.CLIENT_ADDRESS_HEADER) {
+    // The connection's own address would be the proxy's, so the limit on sign-ups from one
+    // address would hold every visitor together and shut real people out.
+    throw new SettingsError(
+      "production needs CLIENT_ADDRESS_HEADER: the server sits behind the host's proxy, and without the header every visitor would share the proxy's address",
+    );
+  }
 }
 
 /** The checks of the Buying Pass's and the dealer channel's settings. */
