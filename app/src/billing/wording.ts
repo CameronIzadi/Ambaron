@@ -14,19 +14,28 @@ export const PLAN_LINK = "plan_link";
 const LINK = secretPlaceholder(PLAN_LINK);
 
 /**
- * The text upgrade_to_plus and the past-the-grace "plus" or "upgrade" send. With the default
- * settings: "Plus is $20 a month: a second check every day, five searches, and more
- * messages. You can start here: {{link}}"
+ * The text upgrade_to_plus and the past-the-grace "plus" or "upgrade" send. What the buyer
+ * gets first, each thing against what they have now, then the price with the way out, then
+ * the link. With the default settings: "With Plus you get two checks a day instead of one, up
+ * to five searches at once, and five times the messages. It's $20 a month, and you can cancel
+ * anytime by texting "manage plan". Start here: {{link}}"
+ *
+ * The first wording ("Plus is $20 a month: a second check every day, five searches, and more
+ * messages. You can start here:") led with the price and listed features: the owner found it
+ * neither inviting nor helpful on receiving it (2026-11-28).
  */
 export function upgradeText(settings: PlanSettings): string {
   const gains = listOf([
-    moreChecks(settings, "a second check every day"),
+    checksGain(settings),
     settings.SEARCHES_MAX_PLUS > settings.SEARCHES_MAX_FREE
-      ? counted(settings.SEARCHES_MAX_PLUS, "search", "searches")
+      ? `up to ${counted(settings.SEARCHES_MAX_PLUS, "search", "searches")} at once`
       : undefined,
-    settings.TEXTS_PER_MONTH_PLUS > settings.TEXTS_PER_MONTH_FREE ? "more messages" : undefined,
+    messagesGain(settings),
   ]);
-  return `${price(settings)}${gains ? `: ${gains}.` : "."} You can start here: ${LINK}`;
+  const cost = `$${settings.PLUS_PRICE_DOLLARS} a month, and you can cancel anytime by texting "manage plan"`;
+  return gains
+    ? `With Plus you get ${gains}. It's ${cost}. Start here: ${LINK}`
+    : `Plus is ${cost}. Start here: ${LINK}`;
 }
 
 /**
@@ -40,13 +49,18 @@ export function nowPlusText(settings: PlanSettings): string {
   return checksMore ? "Welcome to Plus! I now check more often." : "Welcome to Plus!";
 }
 
-/** After a verified delivery moved the buyer back to the free plan. */
+/**
+ * After a verified delivery moved the buyer back to the free plan. It says what goes on, what
+ * became of the rest and how to come back. A search past the free plan's limit is kept and not
+ * checked (src/searches/check.ts), and is checked again once the buyer is on Plus, so "saved"
+ * and "pick them back up" are what code does. The first wording stopped after "once a day".
+ */
 export function backToFreeText(settings: PlanSettings): string {
   const searches =
     settings.SEARCHES_MAX_FREE === 1
       ? "your first search"
       : `your first ${counted(settings.SEARCHES_MAX_FREE, "search", "searches")}`;
-  return `Your Plus plan has ended, so you're on the free plan. I'm still watching ${searches} ${timesADay(settings.CHECK_TIMES_FREE.length)}.`;
+  return `Your Plus plan has ended, so you're back on the free plan. I'm still watching ${searches} ${timesADay(settings.CHECK_TIMES_FREE.length)}. Any other searches are saved, and I'll pick them back up if you return to Plus: just text "plus".`;
 }
 
 /**
@@ -134,6 +148,35 @@ function moreChecks(settings: PlanSettings, secondCheck: string): string | undef
     return undefined;
   }
   return free === 1 && plus === 2 ? secondCheck : `checks ${timesADay(plus)}`;
+}
+
+/**
+ * Plus's checks against the free plan's, as the offer puts them: "two checks a day instead of
+ * one". Undefined when Plus adds none.
+ */
+function checksGain(settings: PlanSettings): string | undefined {
+  const free = settings.CHECK_TIMES_FREE.length;
+  const plus = settings.CHECK_TIMES_PLUS.length;
+  if (plus <= free) {
+    return undefined;
+  }
+  return `${counted(plus, "check", "checks")} a day instead of ${NUMBER_WORDS[free] ?? String(free)}`;
+}
+
+/**
+ * Plus's messages against the free plan's: "five times the messages" when it is a whole
+ * multiple, "more messages" when it is not. Undefined when Plus adds none.
+ */
+function messagesGain(settings: PlanSettings): string | undefined {
+  const free = settings.TEXTS_PER_MONTH_FREE;
+  const plus = settings.TEXTS_PER_MONTH_PLUS;
+  if (plus <= free) {
+    return undefined;
+  }
+  const times = plus / free;
+  return Number.isInteger(times)
+    ? `${NUMBER_WORDS[times] ?? String(times)} times the messages`
+    : "more messages";
 }
 
 /** "a", "a and b", "a, b, and c", or undefined for none. */
