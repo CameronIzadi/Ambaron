@@ -142,6 +142,26 @@ export const DONE_TEXT = "Got it, that is done.";
 export const NOTHING_SAID_TEXT = "Sorry, I could not do that. Could you say it again another way?";
 
 /**
+ * Whether a model's plain text reads as a tool call that went astray: it opens with a brace,
+ * as the arguments of a call do and a text to a buyer never does. On 2026-11-28 a real model
+ * answered in plain text with the reply tool's arguments followed by stray words, and the
+ * whole of it was sent to the buyer. Nothing in such a text is read or salvaged: the run is
+ * treated as having said nothing.
+ */
+export function readsAsStrayCall(text: string): boolean {
+  return text.trimStart().startsWith("{");
+}
+
+/**
+ * The fixed words a try of an event fails with when a stray call was the only answer to a
+ * report from outside. Such a run is owed no fixed line, so without this the report would be
+ * marked done with the buyer told nothing. Failing the try asks the model again, and after
+ * the last try the buyer gets the give-up notice (rule 7).
+ */
+export const STRAY_CALL_UNTOLD =
+  "the model's only answer to a report from outside read as a tool call gone astray";
+
+/**
  * The most events one job runs for a customer before it stops. Every event has a job of
  * its own, so whatever is left is picked up by the next one.
  */
@@ -789,8 +809,10 @@ export class Runner {
     // If the model answered in plain text and never used the reply tool, send that text.
     // This send is the runner's own, outside the limit on the model's tool calls. The
     // limits on texts still apply to it. Never in an alert run: it speaks only through its
-    // two tools, and its plain text is not a reply to anything the buyer said.
-    if (input.trust !== "alert" && finalText?.trim() && !toolContext.replied) {
+    // two tools, and its plain text is not a reply to anything the buyer said. And never a
+    // plain text that reads as a tool call gone astray: the fixed line below goes instead.
+    const strayCall = finalText !== undefined && readsAsStrayCall(finalText);
+    if (input.trust !== "alert" && finalText?.trim() && !toolContext.replied && !strayCall) {
       toolsUsed.push("reply_to_customer");
       await executeTool(
         toolContext,
@@ -798,6 +820,21 @@ export class Runner {
         // The run is over either way: nothing asks the model again after this send.
         JSON.stringify({ text: finalText.trim().slice(0, 1200), finished: true }),
       );
+    }
+
+    // A report from outside is owed no fixed line below, so a stray call as its only answer
+    // would end the event with the report untold. The try fails instead: the model is asked
+    // again, and after the last try the buyer gets the give-up notice. Not when a text of an
+    // earlier try of this event already went out: the report was told then, and the notice
+    // that it could not be read would be untrue.
+    if (
+      strayCall &&
+      input.trust === "third_party" &&
+      !toolContext.replied &&
+      !toolContext.textUnconfirmed &&
+      !(await this.runTextWentOut(scope, input.eventId))
+    ) {
+      throw new Error(STRAY_CALL_UNTOLD);
     }
 
     // The buyer texted, so the buyer is owed an answer. A report from outside or a timer is not: a
@@ -808,7 +845,9 @@ export class Runner {
             scope,
             toolContext,
             run.id,
-            called.count > 0 && !called.failed ? DONE_TEXT : NOTHING_SAID_TEXT,
+            // Not "that is done" when the model's answer was dropped as a stray call: tools may
+            // have worked, but what the buyer asked went unanswered.
+            called.count > 0 && !called.failed && !strayCall ? DONE_TEXT : NOTHING_SAID_TEXT,
           )
         : false;
 
@@ -816,6 +855,7 @@ export class Runner {
     const outcome = [
       toolsUsed.join(", ") || "no action",
       ...(saidNothing ? ["nothing was said to the buyer, so a fixed line was sent"] : []),
+      ...(strayCall ? ["the model's plain text read as a tool call and was not sent"] : []),
       ...toolContext.toolErrors.map((error) => `error in ${error}`),
       ...(trace.failed ? ["a step of the trace could not be stored"] : []),
     ]

@@ -9,7 +9,12 @@ import {
   withoutSentLine,
 } from "../src/agent/model.js";
 import { call, type Script } from "../src/agent/models/scripted.js";
-import { RETRY_TOO_SOON } from "../src/agent/runner.js";
+import {
+  NOTHING_SAID_TEXT,
+  RETRY_TOO_SOON,
+  readsAsStrayCall,
+  STRAY_CALL_UNTOLD,
+} from "../src/agent/runner.js";
 import type { Database } from "../src/db/client.js";
 import {
   actions,
@@ -76,6 +81,140 @@ describe("one run per event", () => {
     const h = harness(database, { script: [{ toolCalls: [], text: "Sure, one moment." }] });
     await h.text(newPhone(), "hello");
     expect(h.messaging.bodies()).toEqual(["Sure, one moment."]);
+  });
+
+  it("does not send plain text that reads as a tool call gone astray", async () => {
+    // What a real model answered on 2026-11-28: the reply tool's arguments as plain text, then
+    // stray words. All of it had gone to the buyer.
+    const stray =
+      '{"text":"Yes. The hybrid comes standard with AWD.","finished":true} gud\n rapts the gob yall are weird';
+    expect(readsAsStrayCall(stray)).toBe(true);
+    expect(readsAsStrayCall(`  \n${stray}`)).toBe(true);
+    expect(readsAsStrayCall("Sure, one moment.")).toBe(false);
+    expect(readsAsStrayCall("It has {quite} a lot of room.")).toBe(false);
+
+    const h = harness(database, {
+      nothingSaidLine: true,
+      script: [{ toolCalls: [], text: stray }],
+    });
+    const result = await h.text(newPhone(), "does the rav4 come in awd?");
+    if (result.status !== "accepted") {
+      throw new Error("the text was not accepted");
+    }
+    // The buyer gets the fixed line, and nothing of the stray text.
+    expect(h.messaging.bodies()).toEqual([NOTHING_SAID_TEXT]);
+    const [run] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select({ outcome: runs.outcome }).from(runs).where(eq(runs.eventId, result.eventId)),
+    );
+    expect(run?.outcome).toContain("the model's plain text read as a tool call and was not sent");
+    expect(run?.outcome).toContain("a fixed line was sent");
+  });
+
+  it("does not say a thing is done when the answer after a working tool was a stray call", async () => {
+    // The tool worked, so the run would have said "Got it, that is done". But the buyer also
+    // asked something, and the answer to it was dropped.
+    const h = harness(database, {
+      nothingSaidLine: true,
+      script: [
+        { toolCalls: [call("update_card", { field: "name", value: "Priya" })] },
+        { toolCalls: [], text: '{"text":"Yes, it comes with AWD.","finished":true}' },
+      ],
+    });
+    await h.text(newPhone(), "call me Priya. does the rav4 come in awd?");
+    expect(h.messaging.bodies()).toEqual([NOTHING_SAID_TEXT]);
+  });
+
+  it("tries a report from outside again when its only answer was a stray call, then gives up aloud", async () => {
+    // A report from outside is owed no fixed line, so dropping its one answer would have left
+    // the event done and the buyer told nothing.
+    let stray = false;
+    const h = harness(database, {
+      script: (request) => {
+        if (stray) {
+          return { toolCalls: [], text: '{"text":"Your dealer wrote.","finished":true} gud' };
+        }
+        return toolOutputs(request).length === 0
+          ? { toolCalls: [call("reply_to_customer", { text: "hello", finished: true })] }
+          : { toolCalls: [] };
+      },
+    });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    stray = true;
+    const report = await h.ambaron.router.ingest({
+      type: "outside.report",
+      source: "test",
+      externalId: "report-answered-by-a-stray-call",
+      customerId: (await h.scopeFor(phone)).customerId,
+      summary: "The car is still available.",
+    });
+    if (report.status !== "accepted") {
+      throw new Error("expected the report to be accepted");
+    }
+    // The first try failed in the fixed words, and nothing of the stray text was sent.
+    expect(await h.eventStatus(report.eventId)).toBe("failed");
+    expect(h.messaging.bodies()).toEqual(["hello"]);
+    await expect(h.ambaron.runner.processEvent(report.eventId)).rejects.toThrow(STRAY_CALL_UNTOLD);
+    await expect(h.ambaron.runner.processEvent(report.eventId)).rejects.toThrow(STRAY_CALL_UNTOLD);
+    expect(await h.eventStatus(report.eventId)).toBe("dropped");
+    expect(h.messaging.bodies()).toEqual([
+      "hello",
+      "I received an update for you but could not read it.",
+    ]);
+  });
+
+  it("does not give up on a report from outside that an earlier try already told", async () => {
+    // Try 1 tells the buyer and then fails on its next model call. Try 2 answers with a stray
+    // call. The report was told, so the event ends there: failing it again would end in the
+    // notice that the update could not be read, which would be untrue.
+    let step: "greeting" | "tell" | "fail" | "stray" = "greeting";
+    const h = harness(database, {
+      script: (request) => {
+        if (step === "greeting") {
+          return toolOutputs(request).length === 0
+            ? { toolCalls: [call("reply_to_customer", { text: "hello", finished: true })] }
+            : { toolCalls: [] };
+        }
+        if (step === "tell") {
+          step = "fail";
+          return {
+            toolCalls: [
+              call("reply_to_customer", {
+                text: "Your dealer says the car is in.",
+                finished: false,
+              }),
+            ],
+          };
+        }
+        if (step === "fail") {
+          step = "stray";
+          throw new Error("the model is down");
+        }
+        return {
+          toolCalls: [],
+          text: '{"text":"Your dealer says the car is in.","finished":true}',
+        };
+      },
+    });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    step = "tell";
+    const report = await h.ambaron.router.ingest({
+      type: "outside.report",
+      source: "test",
+      externalId: "report-told-then-stray",
+      customerId: (await h.scopeFor(phone)).customerId,
+      summary: "The car is in.",
+    });
+    if (report.status !== "accepted") {
+      throw new Error("expected the report to be accepted");
+    }
+    expect(await h.eventStatus(report.eventId)).toBe("failed");
+    expect(h.messaging.bodies()).toEqual(["hello", "Your dealer says the car is in."]);
+    h.clock.advanceMinutes(1);
+    await h.ambaron.runner.processEvent(report.eventId);
+    expect(await h.eventStatus(report.eventId)).toBe("done");
+    expect(h.messaging.bodies()).toEqual(["hello", "Your dealer says the car is in."]);
   });
 
   it("ends the run when a later turn has no text and no tool calls, and sends the buyer nothing more", async () => {
