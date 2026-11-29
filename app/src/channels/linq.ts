@@ -26,8 +26,10 @@
  * have been for one photo's .webp address, a type Linq does not list; Linq's own words for the
  * refusal were not kept, by design, so that is not proven. That was this file's one refused send.
  * The buyer got no cards. Since then a photo is chosen and sent only in a type Linq lists
- * (src/channels/pictures.ts), and a text whose pictures Linq refuses is sent once more as its
- * words alone (send, below), which has not met the live service.
+ * (src/channels/pictures.ts), and when Linq refuses a text's pictures its words alone are
+ * offered once more, only if they pass the same checks and the send's time limit has not
+ * passed; the text is recorded as sent only if Linq takes them (send, below). That second
+ * request has not met the live service.
  *
  * Still not run by this code: a text with a picture delivered, the second request with a
  * text's words alone, the contact card's share, message.failed, and a delivery signed by Linq's
