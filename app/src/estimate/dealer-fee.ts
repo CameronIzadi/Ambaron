@@ -30,15 +30,22 @@ const wholeDollars = (amount: number | null): amount is number =>
 
 /**
  * The dealer's fee a listing shows, by this rule, in this order: a price with fees above the
- * price gives the difference, as disclosed; else an estimated fee from $1 to $9,999 gives that,
- * as disclosed; else a disclosure of `no_dealer_fees` or `included` gives none, because a fee
- * inside the price adds nothing to it; else the fee is not disclosed. An amount that is not whole
+ * price gives the difference, as disclosed; else a disclosure of `no_dealer_fees` or `included`
+ * gives none, because a fee inside the price adds nothing to it; else an estimated fee from $1 to
+ * $9,999 gives that, as disclosed; else the fee is not disclosed. An amount that is not whole
  * dollars, or is negative, is taken as missing.
+ *
+ * The listing's own word comes before the estimate: the provider documents the estimate as for
+ * "a priced listing that shows no fee", what the dealer usually adds, so it must never charge a
+ * fee again on a listing that says its fee is in the price, or that the dealer charges none.
  */
 export function dealerFeeFromListing(fields: ListingFeeFields): DealerFee {
   const { price, priceWithFees, estimatedDealerFees, feeDisclosure } = fields;
   if (wholeDollars(price) && wholeDollars(priceWithFees) && priceWithFees > price) {
     return { kind: "disclosed", dollars: priceWithFees - price };
+  }
+  if (feeDisclosure === "no_dealer_fees" || feeDisclosure === "included") {
+    return { kind: "none" };
   }
   if (
     wholeDollars(estimatedDealerFees) &&
@@ -46,9 +53,6 @@ export function dealerFeeFromListing(fields: ListingFeeFields): DealerFee {
     estimatedDealerFees <= ESTIMATED_FEE_MAX
   ) {
     return { kind: "disclosed", dollars: estimatedDealerFees };
-  }
-  if (feeDisclosure === "no_dealer_fees" || feeDisclosure === "included") {
-    return { kind: "none" };
   }
   return { kind: "not_disclosed" };
 }

@@ -30,24 +30,35 @@ describe("the dealer's fee from a listing", () => {
     });
   });
 
-  it("takes an estimated fee from $1 to $9,999 next", () => {
+  it("gives none when the dealer charges none or puts its fee inside the price, next", () => {
+    for (const feeDisclosure of ["no_dealer_fees", "included"]) {
+      expect(dealerFeeFromListing(fields({ feeDisclosure })), feeDisclosure).toEqual({
+        kind: "none",
+      });
+      // The listing's own word wins over an estimate of what the dealer usually adds: the review's
+      // case, a $30,000 listing that says its fee is included, must not get $899 charged again.
+      for (const estimatedDealerFees of [1, 899, 9_999]) {
+        expect(
+          dealerFeeFromListing(fields({ estimatedDealerFees, feeDisclosure })),
+          `${feeDisclosure} ${estimatedDealerFees}`,
+        ).toEqual({ kind: "none" });
+      }
+    }
+  });
+
+  it("takes an estimated fee from $1 to $9,999 after that", () => {
     for (const estimatedDealerFees of [1, 995, 9_999]) {
       expect(
         dealerFeeFromListing(fields({ estimatedDealerFees })),
         String(estimatedDealerFees),
       ).toEqual({ kind: "disclosed", dollars: estimatedDealerFees });
-    }
-    // Before a disclosure that says none.
-    expect(
-      dealerFeeFromListing(fields({ estimatedDealerFees: 700, feeDisclosure: "no_dealer_fees" })),
-    ).toEqual({ kind: "disclosed", dollars: 700 });
-  });
-
-  it("gives none when the dealer charges none or puts its fee inside the price", () => {
-    for (const feeDisclosure of ["no_dealer_fees", "included"]) {
-      expect(dealerFeeFromListing(fields({ feeDisclosure })), feeDisclosure).toEqual({
-        kind: "none",
-      });
+      // With any disclosure that does not say the fee is in the price or that there is none.
+      for (const feeDisclosure of ["itemized", "added", "not_disclosed", "Included"]) {
+        expect(
+          dealerFeeFromListing(fields({ estimatedDealerFees, feeDisclosure })),
+          `${feeDisclosure} ${estimatedDealerFees}`,
+        ).toEqual({ kind: "disclosed", dollars: estimatedDealerFees });
+      }
     }
   });
 
@@ -103,9 +114,9 @@ describe("the dealer's fee from a listing", () => {
         String(estimatedDealerFees),
       ).toEqual(notDisclosed);
     }
-    // An odd amount falls through to the disclosure.
+    // An odd price with fees falls through to the disclosure.
     expect(
-      dealerFeeFromListing(fields({ estimatedDealerFees: 0, feeDisclosure: "no_dealer_fees" })),
+      dealerFeeFromListing(fields({ priceWithFees: 29_000, feeDisclosure: "no_dealer_fees" })),
     ).toEqual({ kind: "none" });
   });
 });

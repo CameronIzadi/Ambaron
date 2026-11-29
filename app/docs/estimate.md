@@ -140,9 +140,11 @@ Every other state and the District of Columbia has no line, each with its reason
 `dealerFeeFromListing({ price, priceWithFees, estimatedDealerFees, feeDisclosure })`, all nullable plain values, gives the seam's `DealerFee` by this rule, in this order:
 
 1. `price_with_fees` above `price`: `disclosed`, with the difference.
-2. Else an `estimated_dealer_fees` from 1 to 9,999: `disclosed`, with it.
-3. Else a `fee_disclosure` of `no_dealer_fees` or `included`: `none` (a fee inside the price adds nothing to it).
+2. Else a `fee_disclosure` of `no_dealer_fees` or `included`: `none` (a fee inside the price adds nothing to it), whatever `estimated_dealer_fees` says.
+3. Else an `estimated_dealer_fees` from 1 to 9,999: `disclosed`, with it.
 4. Else `not_disclosed`.
+
+The listing's own word comes before the estimate. The provider documents the estimate as for "a priced listing that shows no fee": what the dealer usually adds. Taken before the disclosure, it charged a fee again on a listing that says its fee is in the price (a $30,000 listing with `included` and an estimate of $899 got $899 and $54 of tax added), and overrode a dealer's `no_dealer_fees`. The independent review of 29 November 2026 found this; the order was changed the same day.
 
 An amount that is not whole dollars, or is negative, counts as missing. The listings provider documents `estimated_dealer_fees` (the amount the dealer's own website says it adds, else its typical fee where it consistently shows one; never inside `price_with_fees`) and `fee_disclosure` (`itemized`, `included`, `added`, `no_dealer_fees`, `not_disclosed`, or null). The listings code takes both fields from the provider and stores them (`docs/listings.md`), and the card and the tool read all four from the stored row. **None of this has met the live service.**
 
