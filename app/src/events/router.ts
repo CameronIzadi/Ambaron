@@ -180,7 +180,8 @@ export class Router {
           console.info("router: a dealer email to an address that is no thread's was not kept");
           return { status: "dropped", reason: NO_THREAD_REASON };
         }
-        // The buyer is known here, before the event is inserted: the buyer's arrival lock goes here.
+        // The buyer is known here, from the thread, before the event is inserted: the buyer's
+        // arrival lock is taken on it below, as for a text, in this same transaction.
       }
       // Cleaned before anything is written, so the stored event never holds these.
       // A dealer's email may hold a forwarded sign-up code: it is removed from its subject and
@@ -569,7 +570,8 @@ function claimedCustomer(event: InboundEvent): string | undefined {
       // Known from whoTexted, never from the event.
       return undefined;
     case "dealer.message":
-      // Whoever takes it off NOT_TAKEN_IN must find the buyer first and lock it before the insert.
+      // Known from the thread its address names (threadOwner), never from the event: the
+      // arrival lock is taken on that buyer, as on a texter.
       return undefined;
     case "pass.changed":
     case "outside.report":
