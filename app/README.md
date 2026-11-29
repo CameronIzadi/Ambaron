@@ -132,7 +132,7 @@ The same server serves a small website, built to `docs/account.md`. `GET /` has 
 | `src/approvals/`   | Approval links and the page the buyer taps                                                                                                                                                                                 |
 | `src/channels/`    | The interface for texting, the stand-in and the Linq adapter                                                                                                                                                               |
 | `src/estimate/`    | The out-the-door estimate's seam (`docs/estimate.md`): its types, the check every estimate passes, a stand-in for tests, and an empty list of tools                                                                        |
-| `src/dealers/`     | The dealer channel's seam, email only (`docs/dealers.md`): the adapter interface and its stand-in, the written quote and its check, and an empty list of tools                                                             |
+| `src/dealers/`     | The dealer channel, email only (`docs/dealers.md`): the adapter interface, the SES adapter, the SNS check, the reader of SES mail, thread addresses, outgoing email, the stand-in, the written quote, no tools yet         |
 | `src/secrets/`     | The vault that seals secrets, and the filter that removes card numbers and links from incoming text                                                                                                                        |
 | `src/workflows/`   | The queue: in-process for local work, Inngest for production                                                                                                                                                               |
 | `src/http/`        | The web server: health, approval pages, the website's routes, the Linq and Stripe webhooks, development pages                                                                                                              |
@@ -201,7 +201,7 @@ These are true of the design as it stands. Each is a decision to revisit, not a 
 - **`npm run db:migrate` must be run from one place at a time,** and the user that runs it must be allowed to grant the run role.
 - **The migrations were made again on 2026-11-27 and have run on PGlite only.** A database made from the earlier migrations, a `PGLITE_DATA_DIR` folder included, must be deleted and made again.
 - **The test of row security reads the migrations' SQL text** (`test/architecture.test.ts`), so it does not see a table declared only in TypeScript with no migration, nor one made by an unquoted `CREATE TABLE` in hand-written SQL, and it does not notice a missing `GRANT SELECT` on a table whose policy is right. The rights in force are asked of a migrated database in `test/db-rights.test.ts`, for the tables it names.
-- **`runs.trust` has no CHECK in the database.** Only `events.trust` has one (`events_trust_check`), so a run row could be written with a trust no code knows. The Buying Pass's first migration is to add it, with `dealer` (`docs/dealers.md`).
+- **The dealer channel has never met AWS** (`docs/dealers.md`, "Known limits"): no email sent, no stored mail read, no delivery signed by SNS checked, and the Message-ID a sent email is taken to go out under is stated on no AWS page. The SNS certificate's chain is not checked, and how long dealer threads, their emails and the raw mail in S3 are kept is not decided.
 
 **Texting**
 
@@ -246,7 +246,7 @@ See `.env.example`. With no settings, everything runs locally with stand-ins and
 - **Plans and payments:** `PAYMENTS`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PLUS`, `TEXTS_PER_MONTH_FREE`, `TEXTS_PER_MONTH_PLUS`, `TEXTS_GRACE_FREE`, `TEXTS_GRACE_PLUS`. The three Stripe settings together, and exactly when `PAYMENTS` is `stripe`.
 - **The queue:** `QUEUE`, `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`.
 - **Others:** `APPROVAL_TTL_MINUTES`, and `PAY_ON_BEHALF` (the stand-in payment tool).
-- **The dealer channel:** `DEALER_EMAIL`, `off` unless set (and valid in production) or `stand-in`, which production refuses. No real provider is built.
+- **The dealer channel:** `DEALER_EMAIL`, `off` unless set (and valid in production), `ses`, or `stand-in`, which production refuses; with `ses`, `DEALER_EMAIL_DOMAIN` and the `SES_` settings (`docs/dealers.md`, "Settings" and "Setting up Amazon SES"). `DEALER_EMAIL_FROM_NAME` is the display name.
 
 The rest of phase 1 adds its settings in a section of its own, one for each part, at the end of `src/config.ts` and of `.env.example`.
 
@@ -305,4 +305,4 @@ A dry run uses a scripted model and costs nothing. A real run does not start wit
 - **A throwaway probe on 2026-11-27,** not this code's adapters, sent one text with a photo part through Linq and made a handful of read-only calls to the listings provider (`docs/listings.md`, "What the probe showed").
 - **The rules and tools added since the fork met a real model on 2026-11-28,** in the eval and one live conversation. No answer asked for a tool that acts, so `MODEL_ACT` has answered no live step.
 - **The migrations as they are now** have run on PGlite only.
-- **Not built:** dealer quotes and negotiation, the $199 Buying Pass, the out-the-door estimate, the Plus checks for listing red flags and dealer fees, comparisons as a Plus-only feature, a launch limited to Florida, an email channel, deployment, a verified email, per-buyer quiet hours or timezone, a real payment for the buyer, standing permissions, a page for the buyer's searches, deleting the buyer's data from the website, and a privacy policy and terms.
+- **Not built:** dealer quotes and negotiation, the $199 Buying Pass, the out-the-door estimate, the Plus checks for listing red flags and dealer fees, comparisons as a Plus-only feature, a launch limited to Florida, email to the buyer (the dealer channel's email is built and has never met AWS, and no tool writes to a dealer yet), deployment, a verified email, per-buyer quiet hours or timezone, a real payment for the buyer, standing permissions, a page for the buyer's searches, deleting the buyer's data from the website, and a privacy policy and terms.
