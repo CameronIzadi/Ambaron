@@ -12,7 +12,6 @@ import {
   stateOfZip,
   taxOn,
 } from "../src/estimate/estimator.js";
-import { NO_SINGLE_RATE, STATE_RATES } from "../src/estimate/states.js";
 import {
   type DealerFee,
   type EstimateLineKind,
@@ -380,35 +379,98 @@ describe("the buyer's state", () => {
   });
 
   it("gives every state with a fair rate its tax-only line, and every other state none", () => {
-    // One ZIP code in each state the zipcodes package knows, and the District.
+    // One ZIP code in each of the 50 states and the District (a downtown or capital ZIP code
+    // the zipcodes package puts in that state).
     const zips: Record<string, string> = {
+      AL: "36104",
+      AK: "99501",
+      AZ: "85004",
+      AR: "72201",
+      CA: "94105",
+      CO: "80202",
+      CT: "06103",
+      DE: "19901",
+      DC: "20001",
+      FL: "33101",
+      GA: "30301",
+      HI: "96813",
       ID: "83702",
+      IL: "60601",
       IN: "46204",
+      IA: "50309",
+      KS: "66603",
       KY: "40202",
+      LA: "70112",
       ME: "04101",
+      MD: "21201",
       MA: "02108",
       MI: "48226",
       MN: "55401",
       MS: "39201",
+      MO: "63101",
+      MT: "59601",
+      NE: "68508",
+      NV: "89101",
+      NH: "03301",
       NJ: "07102",
+      NM: "87501",
+      NY: "10001",
+      NC: "27601",
+      ND: "58501",
+      OH: "43215",
+      OK: "73102",
+      OR: "97204",
+      PA: "19103",
       RI: "02903",
+      SC: "29201",
+      SD: "57501",
+      TN: "37219",
       TX: "75201",
+      UT: "84111",
       VT: "05401",
       VA: "23219",
+      WA: "98101",
       WV: "25301",
-      CA: "94105",
-      GA: "30301",
-      MD: "21201",
-      DC: "20001",
+      WI: "53703",
+      WY: "82001",
     };
+    // Written out by hand, apart from STATE_RATES: the lead's allowlist, each with the tax on a
+    // $30,000 car at its rate, rounded half up (New Jersey's 6.625% is $1,987.50, so $1,988;
+    // Minnesota's 6.875% is $2,062.50, so $2,063).
+    const taxOnly: Record<string, number> = {
+      FL: 1_800,
+      ID: 1_800,
+      IN: 2_100,
+      KY: 1_800,
+      ME: 1_650,
+      MA: 1_875,
+      MI: 1_800,
+      MN: 2_063,
+      MS: 1_500,
+      NJ: 1_988,
+      RI: 2_100,
+      TX: 1_875,
+      VT: 1_800,
+      VA: 1_245,
+      WV: 1_800,
+    };
+    expect(Object.keys(zips).length).toBe(51);
+    expect(Object.keys(taxOnly).length).toBe(15);
     for (const [state, buyerZip] of Object.entries(zips)) {
       expect(stateOfZip(buyerZip), buyerZip).toBe(state);
-      const estimate = at({ buyerZip });
-      if (STATE_RATES.has(state)) {
-        expect(made(estimate).coverage, state).toBe("tax_only");
-      } else {
-        expect(NO_SINGLE_RATE.has(state), state).toBe(true);
+      // A dealer outside Florida, so that a Florida buyer is tax only too.
+      const estimate = at({ buyerZip, dealerState: "GA" });
+      const tax = taxOnly[state];
+      if (tax === undefined) {
         expect(estimate, state).toEqual({ available: false, reason: "no_single_rate" });
+        // The same with a Florida dealer.
+        expect(at({ buyerZip }), state).toEqual({ available: false, reason: "no_single_rate" });
+      } else {
+        expect(made(estimate).coverage, state).toBe("tax_only");
+        expect(lines(estimate), state).toEqual([
+          ["price", 30_000, 30_000],
+          ["sales_tax", tax, tax],
+        ]);
       }
     }
   });
