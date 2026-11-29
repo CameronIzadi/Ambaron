@@ -1,7 +1,7 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Database } from "../src/db/client.js";
-import { lockCustomer } from "../src/db/queries.js";
+import { lockArrival, lockCustomer } from "../src/db/queries.js";
 import {
   customerIdentities,
   customers,
@@ -239,6 +239,8 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
     } finally {
       letGo.open();
       await holder;
+      // Whatever failed above, neither delivery is left running into the next test.
+      await Promise.allSettled([first, second]);
     }
     const [a, b] = await Promise.all([first, second]);
     if (a?.status !== "accepted" || b?.status !== "accepted") {
@@ -266,6 +268,40 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
     expect(kept.map((row) => row.body)).toEqual(["hello", "first", "second"]);
   });
 
+  it("holds an event that names its buyer to the same lock, however the id is spelled", async () => {
+    // Events our own code raises carry the buyer's id, and the database reads an id in
+    // capitals as the same buyer. A key spelled another way would be another lock.
+    const h = harness(database, { queueMode: "manual", script: replyOnce("Got it.") });
+    const made = await h.text(newPhone(), "hello");
+    if (made.status !== "accepted") {
+      throw new Error("expected the text to be accepted");
+    }
+    const lockHeld = gate();
+    const letGo = gate();
+    const holder = systemRun(h.ambaron.db, async (tx) => {
+      await lockArrival(tx, made.customerId);
+      lockHeld.open();
+      await letGo.opened;
+    });
+    let report: ReturnType<typeof h.ambaron.router.ingest> | undefined;
+    try {
+      await lockHeld.opened;
+      report = h.ambaron.router.ingest({
+        type: "outside.report",
+        source: "test",
+        externalId: "spelled-in-capitals",
+        customerId: made.customerId.toUpperCase(),
+        summary: "Your order has shipped.",
+      });
+      await until(async () => (await waitingForLock()) === 1, "the report waits for the lock");
+    } finally {
+      letGo.open();
+      await holder;
+      await Promise.allSettled([report]);
+    }
+    expect((await report)?.status).toBe("accepted");
+  });
+
   it("never shows a later event of a buyer before an earlier one", async () => {
     const h = harness(database, { queueMode: "manual", script: replyOnce("Got it.") });
     const phone = newPhone();
@@ -278,6 +314,8 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
     // A run reads the buyer's oldest unfinished event by arrival from what is committed. So
     // every number that becomes visible must be above every number already visible: a lower
     // one appearing later is an earlier event a run could have stepped over.
+    // This looks as often as it can and can still miss a moment: the test above is the one
+    // that fails for certain without the lock.
     const seen = new Set<number>();
     let highest = 0;
     const outOfOrder: { appeared: number; after: number }[] = [];

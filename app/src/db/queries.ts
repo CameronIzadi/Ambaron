@@ -44,7 +44,9 @@ export async function lockCustomer(tx: Tx, customerId: string): Promise<void> {
  * customer's row with a share lock, which no ordinary update of that row refuses).
  */
 export async function lockArrival(tx: Tx, customerId: string): Promise<void> {
-  await lockKey(tx, `arrival:${customerId}`);
+  // One spelling for one buyer: the database reads an id in either case of letter as the
+  // same buyer, and a key spelled two ways would be two locks.
+  await lockKey(tx, `arrival:${customerId.toLowerCase()}`);
 }
 
 /** The same kind of lock on any name, held until the transaction ends. */

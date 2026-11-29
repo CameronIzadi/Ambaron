@@ -374,6 +374,20 @@ describe("event router", () => {
     ).toEqual({ status: "dropped", reason: NOT_TAKEN_IN_REASON });
   });
 
+  it("hands out arrival numbers one at a time, with none set aside for a connection", async () => {
+    // The order of a buyer's events rests on it: a connection that kept a few numbers for
+    // itself could use a lower one after another connection had committed a higher.
+    const result: unknown = await systemRun(database.db, (tx) =>
+      tx.execute(
+        sql`select seqcache::int as cache from pg_sequence where seqrelid = 'events_arrival_seq'::regclass`,
+      ),
+    );
+    const found = (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as {
+      cache: number;
+    }[];
+    expect(found).toEqual([{ cache: 1 }]);
+  });
+
   it("numbers events in the order they were stored, and lets no run change the number", async () => {
     const h = harness(database, { script: replyOnce("ok") });
     const phone = newPhone();
