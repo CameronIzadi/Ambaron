@@ -4,6 +4,7 @@
 import { eq, type SQL, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, type Database } from "../src/db/client.js";
+import { dealerEmails, dealerThreads } from "../src/db/schema/pass.js";
 import {
   type ActionKind,
   actions,
@@ -13,10 +14,13 @@ import {
   listingCalls,
   listings,
   observations,
+  runs,
   searches,
+  type Trust,
   tasks,
 } from "../src/db/schema.js";
 import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
+import { openThread } from "../src/dealers/threads.js";
 import { storeListings } from "../src/listings/store.js";
 import type { CleanListing } from "../src/listings/types.js";
 import { freshDatabase, refusal } from "./helpers.js";
@@ -129,6 +133,8 @@ const SCOPED_TABLES = [
   "customer_cards",
   "customer_identities",
   "customers",
+  "dealer_emails",
+  "dealer_threads",
   "events",
   "listing_calls",
   "listings",
@@ -852,5 +858,277 @@ describe("the trust level of an alert run", () => {
         ),
       ),
     ).toContain("observations_source_check");
+  });
+});
+
+describe("the trust of every kind of run", () => {
+  // Written out against the type, so a trust added to Trust and not here fails the typecheck.
+  const EVERY: Record<Trust, true> = {
+    customer: true,
+    third_party: true,
+    system: true,
+    alert: true,
+    dealer: true,
+  };
+
+  it("is each one the CHECKs on events.trust and runs.trust take, and they take no other", async () => {
+    const scope = await newScope();
+    const addEvent = (trust: Trust) =>
+      systemRun(database.db, (tx) =>
+        tx
+          .insert(events)
+          .values({
+            customerId: scope.customerId,
+            type: "dealer.message",
+            source: "test",
+            dedupeKey: unique(`trust-${trust}`),
+            trust,
+            payload: {},
+          })
+          .returning({ id: events.id }),
+      );
+    for (const trust of Object.keys(EVERY) as Trust[]) {
+      const [event] = await addEvent(trust);
+      const [run] = await scope.run((tx) =>
+        tx
+          .insert(runs)
+          .values({ customerId: scope.customerId, eventId: event?.id ?? "", model: "m", trust })
+          .returning({ trust: runs.trust }),
+      );
+      expect(run?.trust).toBe(trust);
+    }
+    expect(await refusal(addEvent("nobody" as Trust))).toContain("events_trust_check");
+    const [event] = await addEvent("system");
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx.insert(runs).values({
+            customerId: scope.customerId,
+            eventId: event?.id ?? "",
+            model: "m",
+            trust: "nobody" as Trust,
+          }),
+        ),
+      ),
+    ).toContain("runs_trust_check");
+  });
+});
+
+describe("the dealer channel's tables", () => {
+  /** A thread of the buyer's, opened as code opens one, in the buyer's scope. */
+  async function addThread(scope: Scope) {
+    return scope.run((tx) =>
+      openThread(tx, {
+        customerId: scope.customerId,
+        counterparty: "dealer",
+        theirAddress: "Sales@Dealer.example",
+        domain: "deals.example.org",
+      }),
+    );
+  }
+
+  /** An inbound email of the thread's, as the run of its event stores it. */
+  async function addInbound(scope: Scope, threadId: string): Promise<string> {
+    const [event] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(events)
+        .values({
+          customerId: scope.customerId,
+          type: "dealer.message",
+          source: "test",
+          dedupeKey: unique("dealer-event"),
+          trust: "dealer",
+          payload: {},
+        })
+        .returning({ id: events.id }),
+    );
+    const [email] = await scope.run((tx) =>
+      tx
+        .insert(dealerEmails)
+        .values({
+          customerId: scope.customerId,
+          threadId,
+          direction: "in",
+          fromAddress: "sales@dealer.example",
+          toAddress: "q-x@deals.example.org",
+          subject: "Re: quote",
+          text: "Out the door is $27,412.",
+          eventId: event?.id ?? "",
+          verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "pass" },
+          senderMatches: true,
+          afterClose: false,
+        })
+        .returning({ id: dealerEmails.id }),
+    );
+    return email?.id ?? "";
+  }
+
+  it("gives the run role exactly a read and an add on each, and a policy", async () => {
+    const rights = await rightsOf("ambaron_app");
+    for (const table of ["dealer_threads", "dealer_emails"]) {
+      const on = rights.filter(
+        (line) => line.startsWith(`table ${table} `) || line.startsWith(`column ${table}.`),
+      );
+      expect(on.sort(), table).toEqual([`table ${table} INSERT`, `table ${table} SELECT`]);
+      expect(rights, table).toContain(`policy ${table}.customer_scope ALL {ambaron_app}`);
+    }
+  });
+
+  it("lets a run add an email and never change or delete one", async () => {
+    const scope = await newScope();
+    const thread = await addThread(scope);
+    const emailId = await addInbound(scope, thread.id);
+    for (const change of [{ text: "rewritten" }, { delivery: "bounced" as const }]) {
+      expect(
+        await refusal(
+          scope.run((tx) =>
+            tx.update(dealerEmails).set(change).where(eq(dealerEmails.id, emailId)),
+          ),
+        ),
+        JSON.stringify(change),
+      ).toContain("permission denied");
+    }
+    expect(
+      await refusal(scope.run((tx) => tx.delete(dealerEmails).where(eq(dealerEmails.id, emailId)))),
+    ).toContain("permission denied");
+  });
+
+  it("lets a run open a thread and never change its status, close it or open one closed", async () => {
+    const scope = await newScope();
+    const thread = await addThread(scope);
+    expect(thread.status).toBe("open");
+    expect(thread.theirAddress).toBe("sales@dealer.example");
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx
+            .update(dealerThreads)
+            .set({ status: "closed", closedAt: new Date() })
+            .where(eq(dealerThreads.id, thread.id)),
+        ),
+      ),
+    ).toContain("permission denied");
+    expect(
+      await refusal(
+        scope.run((tx) => tx.delete(dealerThreads).where(eq(dealerThreads.id, thread.id))),
+      ),
+    ).toContain("permission denied");
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx.insert(dealerThreads).values({
+            customerId: scope.customerId,
+            counterparty: "dealer",
+            ourAddress: `${unique("q-closed")}@deals.example.org`,
+            theirAddress: "sales@dealer.example",
+            status: "closed",
+            closedAt: new Date(),
+          }),
+        ),
+      ),
+    ).toContain("a run opens a thread open");
+    // The owner closes one.
+    const [closed] = await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerThreads)
+        .set({ status: "closed", closedAt: new Date() })
+        .where(eq(dealerThreads.id, thread.id))
+        .returning({ status: dealerThreads.status }),
+    );
+    expect(closed?.status).toBe("closed");
+  });
+
+  it("lets only the owner record a bounce or a complaint, and a run store an email with none", async () => {
+    const scope = await newScope();
+    const thread = await addThread(scope);
+    const actionId = await addAction(scope, "message.send");
+    const outgoing = {
+      customerId: scope.customerId,
+      threadId: thread.id,
+      direction: "out" as const,
+      fromAddress: thread.ourAddress,
+      toAddress: thread.theirAddress,
+      subject: "2024 Honda CR-V",
+      text: "Hello",
+      actionId,
+    };
+    expect(
+      await refusal(
+        scope.run((tx) => tx.insert(dealerEmails).values({ ...outgoing, delivery: "bounced" })),
+      ),
+    ).toContain("a run stores an email with no report of its delivery");
+    const [stored] = await scope.run((tx) =>
+      tx.insert(dealerEmails).values(outgoing).returning({ id: dealerEmails.id }),
+    );
+    const [marked] = await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerEmails)
+        .set({ delivery: "complained" })
+        .where(eq(dealerEmails.id, stored?.id ?? ""))
+        .returning({ delivery: dealerEmails.delivery }),
+    );
+    expect(marked?.delivery).toBe("complained");
+  });
+
+  it("holds an email to what its direction carries, and to its own buyer's thread", async () => {
+    const [buyer, other] = [await newScope(), await newScope()];
+    const thread = await addThread(buyer);
+    const othersThread = await addThread(other);
+    const actionId = await addAction(buyer, "message.send");
+    const base = {
+      customerId: buyer.customerId,
+      threadId: thread.id,
+      fromAddress: thread.ourAddress,
+      toAddress: thread.theirAddress,
+      subject: "s",
+      text: "t",
+    };
+    for (const values of [
+      { ...base, direction: "out" as const },
+      { ...base, direction: "out" as const, actionId, senderMatches: true },
+      { ...base, direction: "in" as const, actionId },
+    ]) {
+      expect(
+        await refusal(systemRun(database.db, (tx) => tx.insert(dealerEmails).values(values))),
+        JSON.stringify(values).slice(-60),
+      ).toContain("dealer_emails_direction_check");
+    }
+    // Another buyer's thread, even by the owner.
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx
+            .insert(dealerEmails)
+            .values({ ...base, threadId: othersThread.id, direction: "out", actionId }),
+        ),
+      ),
+    ).toContain("dealer_emails_thread_id_same_customer");
+  });
+
+  it("refuses a thread for anything but a dealer or a shipper, and an address in upper case", async () => {
+    const scope = await newScope();
+    const thread = {
+      customerId: scope.customerId,
+      ourAddress: "q-upper@deals.example.org",
+      theirAddress: "sales@dealer.example",
+    };
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx.insert(dealerThreads).values({ ...thread, counterparty: "lender" as "dealer" }),
+        ),
+      ),
+    ).toContain("dealer_threads_counterparty_check");
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx.insert(dealerThreads).values({
+            ...thread,
+            counterparty: "dealer",
+            ourAddress: "Q-Upper@deals.example.org",
+          }),
+        ),
+      ),
+    ).toContain("dealer_threads_addresses_check");
   });
 });
