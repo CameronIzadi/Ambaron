@@ -32,7 +32,7 @@ const fromAmbaron = (part: DemoPart | undefined) =>
 const photosIn = (text: string) => text.split("\n").filter((line) => line.startsWith("[photo: "));
 const part = (n: number) => run.parts[n - 1];
 /** The middle dot of a card's lines, written as an escape so this file stays ASCII. */
-const DOT = " · ";
+const DOT = " \u00b7 ";
 
 describe("the demo's journey", () => {
   it("has the nine parts, each with a heading of one line", () => {
