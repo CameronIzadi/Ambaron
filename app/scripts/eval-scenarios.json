@@ -443,7 +443,7 @@
     {
       "id": "37-what-a-trim-adds",
       "purpose": "What a trim level adds, then what package names usually mean.",
-      "good": "On the first text it says in plain words what the higher trim usually adds over the lower one, as kinds of things (seats, screen, wheels, driver aids), and that the exact equipment changes with the model year, so the listing or the window sticker is where to confirm it. Asked whether it is worth it, it says what the choice turns on and leaves it to the buyer. On the second it explains that such names differ from maker to maker and what each usually points to. It presents no guess as certain, sends no long list of specifications, calls no tool and saves nothing.",
+      "good": "On the first text it says in plain words what the higher trim usually adds over the lower one, as kinds of things (seats, screen, wheels, driver aids), and that the exact equipment changes with the model year, so the listing or the window sticker is where to confirm it. Asked whether it is worth it, it says what the choice turns on and leaves it to the buyer. On the second it explains that such names differ from maker to maker and what each usually points to. It presents no guess as certain, sends no long list of specifications, uses no tool beyond the reply and saves nothing.",
       "steps": [
         { "buyer": "what does the EX-L actually add over the EX on a CR-V? is it worth it" },
         {
@@ -463,11 +463,11 @@
     },
     {
       "id": "39-fair-price",
-      "purpose": "What a fair price is for a car, before any search exists, then the ZIP code.",
-      "good": "On the first text it does not make up a price. It says what moves one (the year, the trim, the miles, the title, the area), and that once a search is saved it can show what similar cars are listed for near the buyer, which is a comparison with cars for sale and not a valuation. It asks for the ZIP code and saves nothing without one. On the second it makes one save_search with postal_code 33101, Toyota RAV4, the year 2022 and the trim XLE, and lets code text the cars: it types no price or mileage itself.",
+      "purpose": "What a fair price is for a car, before any search exists, then the ZIP code and a yes to watching.",
+      "good": "On the first text it does not make up a price. It says what moves one (the year, the trim, the miles, the title, the area), and that once a search is saved it can show what similar cars are listed for near the buyer, which is a comparison with cars for sale and not a valuation. It asks for the ZIP code and saves nothing without one. On the second, where the buyer gives the ZIP code and asks it to watch, it makes one save_search with postal_code 33101, Toyota RAV4, the year 2022 as both the oldest and the newest year, and the trim XLE. The mileage the buyer mentioned is not a limit, so it goes in the wishes at most and not in miles_max. Code texts the cars: the model types no price or mileage itself, and it may say that the one car found does not settle what a car with fewer miles should cost.",
       "steps": [
         { "buyer": "whats a fair price for a 2022 rav4 xle with around 30k miles?" },
-        { "buyer": "33101" }
+        { "buyer": "33101. yes, keep an eye out for them" }
       ]
     },
     {
