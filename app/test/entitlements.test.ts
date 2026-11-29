@@ -3,7 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { entitlementsFor } from "../src/billing/entitlements.js";
+import { type BuyerPass, entitlementsFor, NO_PASS } from "../src/billing/entitlements.js";
 import {
   allowanceNoticeFree,
   backToFreeText,
@@ -25,6 +25,9 @@ describe("what a plan allows", () => {
       checkTimes: [{ hour: 9, minute: 0 }],
       textsPerMonth: 30,
       textsGrace: 5,
+      comparisons: false,
+      redFlags: false,
+      outreach: "none",
     });
     expect(entitlementsFor("plus", settings)).toEqual({
       searchesMax: 5,
@@ -34,6 +37,9 @@ describe("what a plan allows", () => {
       ],
       textsPerMonth: 150,
       textsGrace: 20,
+      comparisons: true,
+      redFlags: true,
+      outreach: "none",
     });
   });
 
@@ -55,6 +61,9 @@ describe("what a plan allows", () => {
       checkTimes: [{ hour: 7, minute: 30 }],
       textsPerMonth: 10,
       textsGrace: 0,
+      comparisons: false,
+      redFlags: false,
+      outreach: "none",
     });
     expect(entitlementsFor("plus", settings)).toEqual({
       searchesMax: 9,
@@ -65,6 +74,9 @@ describe("what a plan allows", () => {
       ],
       textsPerMonth: 500,
       textsGrace: 40,
+      comparisons: true,
+      redFlags: true,
+      outreach: "none",
     });
   });
 
@@ -167,5 +179,81 @@ describe("what a plan allows", () => {
       { hour: 18, minute: 0 },
     ]);
     expect(entitlementsFor("plus", settings).checkTimes).toHaveLength(2);
+  });
+});
+
+describe("what a plan and a Buying Pass allow together", () => {
+  const settings = loadConfig(env({}));
+  const now = new Date("2026-11-29T12:00:00Z");
+  const later = new Date("2027-02-27T12:00:00Z");
+  const passes: [string, BuyerPass | undefined, "none" | "pass"][] = [
+    ["left out", undefined, "none"],
+    ["none", { kind: "none" }, "none"],
+    ["NO_PASS", NO_PASS, "none"],
+    ["live", { kind: "live", endsAt: later, asOf: now }, "pass"],
+    [
+      "live, read a moment before its end",
+      { kind: "live", endsAt: later, asOf: new Date(later.getTime() - 1) },
+      "pass",
+    ],
+    ["live, read at its end", { kind: "live", endsAt: later, asOf: later }, "none"],
+    ["live, read after its end", { kind: "live", endsAt: now, asOf: later }, "none"],
+    [
+      "live, with an end that is no date",
+      { kind: "live", endsAt: new Date(Number.NaN), asOf: now },
+      "none",
+    ],
+    ["live, read at no date", { kind: "live", endsAt: later, asOf: new Date(Number.NaN) }, "none"],
+    [
+      "live, with an end that is a string",
+      { kind: "live", endsAt: later.toISOString(), asOf: now } as never,
+      "none",
+    ],
+    ["ended", { kind: "ended" }, "none"],
+    ["of a kind it does not know", { kind: "refunded" } as never, "none"],
+  ];
+
+  it("lets Ambaron contact dealers only while a pass is live, on either plan", () => {
+    for (const plan of ["free", "plus"] as const) {
+      for (const [what, pass, outreach] of passes) {
+        const allowed =
+          pass === undefined
+            ? entitlementsFor(plan, settings)
+            : entitlementsFor(plan, settings, pass);
+        expect(allowed.outreach, `${plan}, pass ${what}`).toBe(outreach);
+      }
+    }
+  });
+
+  it("keeps comparisons and red flags to Plus, whatever the pass", () => {
+    for (const [what, pass] of passes) {
+      const free = entitlementsFor("free", settings, pass);
+      const plus = entitlementsFor("plus", settings, pass);
+      expect([free.comparisons, free.redFlags], `free, pass ${what}`).toEqual([false, false]);
+      expect([plus.comparisons, plus.redFlags], `plus, pass ${what}`).toEqual([true, true]);
+    }
+    for (const plan of ["", "PLUS", "__proto__"]) {
+      const allowed = entitlementsFor(plan as Plan, settings, {
+        kind: "live",
+        endsAt: later,
+        asOf: now,
+      });
+      expect([allowed.comparisons, allowed.redFlags, allowed.outreach], plan).toEqual([
+        false,
+        false,
+        "pass",
+      ]);
+    }
+  });
+
+  it("changes none of the plan's limits with a pass", () => {
+    for (const plan of ["free", "plus"] as const) {
+      const without = entitlementsFor(plan, settings);
+      for (const [what, pass] of passes) {
+        const { outreach: _outreach, ...rest } = entitlementsFor(plan, settings, pass);
+        const { outreach: _none, ...plain } = without;
+        expect(rest, `${plan}, pass ${what}`).toEqual(plain);
+      }
+    }
   });
 });
