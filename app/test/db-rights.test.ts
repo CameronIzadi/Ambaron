@@ -74,7 +74,13 @@ async function addAction(
 describe("the kinds of action a migrated database accepts", () => {
   it("records every kind that is left, and refuses the call, the booking kinds and an unknown one", async () => {
     const scope = await newScope();
-    for (const kind of ["message.send", "payment.make", "signin.link", "contact.share"] as const) {
+    for (const kind of [
+      "message.send",
+      "payment.make",
+      "signin.link",
+      "contact.share",
+      "email.send",
+    ] as const) {
       const actionId = await addAction(scope, kind);
       const [kept] = await scope.run((tx) =>
         tx.select().from(actions).where(eq(actions.id, actionId)),

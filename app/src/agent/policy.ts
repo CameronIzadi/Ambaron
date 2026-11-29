@@ -79,6 +79,25 @@ export function allowSignInLink(): Grant {
 }
 
 /**
+ * The grant for one email to a dealer or a shipper (docs/dealers.md), the only way such an action
+ * is stored as approved. It takes what code has already found to be true and grants only when
+ * all of it is: the dealer channel is on, the thread is the buyer's own and open, and the Buying
+ * Pass allows Ambaron to contact dealers for the buyer now. Nothing a model wrote is among them.
+ * Which emails need the buyer's tap first is the next piece's to decide, before any tool calls
+ * this.
+ */
+export function allowDealerEmail(facts: {
+  channelOn: boolean;
+  ownThread: boolean;
+  threadOpen: boolean;
+  outreachAllowed: boolean;
+}): Grant | undefined {
+  return facts.channelOn && facts.ownThread && facts.threadOpen && facts.outreachAllowed
+    ? grant("an email in the buyer's own open thread, while the Buying Pass allows dealer outreach")
+    : undefined;
+}
+
+/**
  * What already happened with the same kind of action to the same payee.
  *  - in_flight: one is approved or being sent right now.
  *  - unknown_this_event: one could not be confirmed while handling this same event.

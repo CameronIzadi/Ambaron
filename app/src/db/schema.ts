@@ -44,7 +44,13 @@ export type Trust = "customer" | "third_party" | "system" | "alert" | "dealer";
 export type Source = Exclude<Trust, "alert" | "dealer">;
 export type Plan = "free" | "plus";
 export type Channel = "imessage" | "sms";
-export type ActionKind = "message.send" | "payment.make" | "signin.link" | "contact.share";
+/** "email.send" is an email to a dealer or a shipper in one of the buyer's threads (docs/dealers.md). */
+export type ActionKind =
+  | "message.send"
+  | "payment.make"
+  | "signin.link"
+  | "contact.share"
+  | "email.send";
 export type ActionStatus =
   | "awaiting_approval"
   | "approved"

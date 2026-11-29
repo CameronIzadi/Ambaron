@@ -11,6 +11,7 @@ import {
   lockCustomer,
   threadHasOurText,
 } from "../db/queries.js";
+import { dealerEmails } from "../db/schema/pass.js";
 import {
   type ActionKind,
   actions,
@@ -21,6 +22,8 @@ import {
   type Trust,
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
+import { dealerEmailFor } from "../dealers/outgoing.js";
+import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
 import {
   type ListingRow,
   loadListings,
@@ -33,7 +36,13 @@ import { activateReadBack } from "../searches/store.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
 import { DEFAULT_TIMEZONE, isQuiet, type TimerSettings } from "../timers/settings.js";
-import { ContactCardPayload, MessagePayload, PaymentPayload, SignInPayload } from "./payloads.js";
+import {
+  ContactCardPayload,
+  DealerEmailPayload,
+  MessagePayload,
+  PaymentPayload,
+  SignInPayload,
+} from "./payloads.js";
 
 export type ActionRow = typeof actions.$inferSelect;
 
@@ -79,6 +88,12 @@ export interface OutboxDeps {
    * of a car that has fewer than that (docs/listings.md, "The card").
    */
   photosMinForReal: number;
+  /**
+   * Whether the Buying Pass allows dealer outreach for a buyer now (src/dealers/outreach.ts),
+   * asked again in the step that claims an email to a dealer for sending. Left out, the answer
+   * is no, and no such email is sent.
+   */
+  dealerOutreach?: DealerOutreach | undefined;
 }
 
 /**
@@ -89,6 +104,15 @@ export interface OutboxDeps {
 export const UNASKED_HELD = {
   off: "unasked texts were turned off before it was sent",
   quiet: "it was the buyer's quiet hours when it was to be sent",
+} as const;
+
+/**
+ * Why an email to a dealer was ended unsent when its turn came (docs/dealers.md). Fixed words,
+ * stored as the action's error. Neither raises a text to the buyer.
+ */
+export const DEALER_EMAIL_HELD = {
+  outreach: "the Buying Pass did not allow dealer outreach when it was to be sent",
+  off: "the dealer channel is off, so the email was not sent",
 } as const;
 
 /** The one line sent after the contact card has been shared. Fixed, written by code. */
@@ -308,6 +332,10 @@ export class Outbox {
       if (held) {
         return { held };
       }
+      const heldEmail = await this.holdDealerEmail(tx, scope.customerId, actionId);
+      if (heldEmail) {
+        return { held: heldEmail };
+      }
       const [fresh] = await tx
         .update(actions)
         .set({ status: "sending", updatedAt: now })
@@ -422,6 +450,37 @@ export class Outbox {
           ),
         )
         .returning({ id: actions.id }),
+    );
+    return marked.length > 0;
+  }
+
+  /**
+   * Records what the email provider reported about an email to a dealer that it had taken: a
+   * bounce or a complaint, by the provider's reference for the send. The action is not rewritten:
+   * it went out, once, and stays "sent". The stored email is marked, once; a later report about
+   * the same email changes nothing. Says whether an email of ours had that reference. Runs as the
+   * owner role, since no run may change a stored email.
+   *
+   * Acting on it (never writing to that address again, telling the run that owns the thread) is
+   * the next piece's: it reads dealer_emails.delivery.
+   */
+  async markEmailDelivery(
+    provider: string,
+    providerRef: string,
+    kind: "bounce" | "complaint",
+  ): Promise<boolean> {
+    const marked = await systemRun(this.deps.db, (tx) =>
+      tx
+        .update(dealerEmails)
+        .set({ delivery: kind === "bounce" ? "bounced" : "complained" })
+        .where(
+          and(
+            eq(dealerEmails.direction, "out"),
+            eq(dealerEmails.providerRef, `${provider}:${providerRef}`),
+            isNull(dealerEmails.delivery),
+          ),
+        )
+        .returning({ id: dealerEmails.id }),
     );
     return marked.length > 0;
   }
@@ -592,6 +651,42 @@ export class Outbox {
   }
 
   /**
+   * Ends an approved email to a dealer unsent when it may not go now, and says why: the channel
+   * is off, or the Buying Pass does not allow outreach for the buyer at this moment. Asked under
+   * the buyer's lock, as holdUnasked asks about an unasked text, so that an email approved while
+   * the pass was live is not sent once it is not. Any other action is left as it is.
+   */
+  private async holdDealerEmail(
+    tx: Tx,
+    customerId: string,
+    actionId: string,
+  ): Promise<string | undefined> {
+    const [row] = await tx
+      .select({ kind: actions.kind })
+      .from(actions)
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .limit(1);
+    if (row?.kind !== "email.send") {
+      return undefined;
+    }
+    await lockCustomer(tx, customerId);
+    const reason = !this.deps.adapters.dealerEmail
+      ? DEALER_EMAIL_HELD.off
+      : !(await (this.deps.dealerOutreach ?? noOutreach).mayContact(tx, customerId))
+        ? DEALER_EMAIL_HELD.outreach
+        : undefined;
+    if (!reason) {
+      return undefined;
+    }
+    const [ended] = await tx
+      .update(actions)
+      .set({ status: "failed", error: reason, updatedAt: this.deps.clock.now() })
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .returning({ id: actions.id });
+    return ended ? reason : undefined;
+  }
+
+  /**
    * What must happen in the same step as marking an action failed or unknown. A request
    * whose approval text clearly did not go out stops waiting. And the notice that tells
    * the buyer is written down.
@@ -690,7 +785,53 @@ export class Outbox {
         return this.sendSignInLink(scope, action);
       case "contact.share":
         return this.sendContactCard(scope, action);
+      case "email.send":
+        return this.sendDealerEmail(scope, action);
     }
+  }
+
+  /**
+   * Sends one email to a dealer or a shipper. Code writes its addresses and threading headers
+   * from the thread's row and its stored emails (dealerEmailFor), never from the payload. In the
+   * step that marks it as sent, the email is stored in its thread with the Message-ID and the
+   * reference the provider reported.
+   */
+  private async sendDealerEmail(scope: Scope, action: ActionRow): Promise<Sent> {
+    const adapter = this.deps.adapters.dealerEmail;
+    if (!adapter) {
+      throw new DefiniteFailure(DEALER_EMAIL_HELD.off);
+    }
+    const payload = await beforeSending(async () => DealerEmailPayload.parse(action.payload));
+    const { email, thread } = await beforeSending(() =>
+      scope.run((tx) => dealerEmailFor(tx, payload)),
+    );
+    const sent = await atProvider([], () => adapter.send(email, action.idempotencyKey));
+    // The provider's name with its reference, as a text's is kept, since two providers can hand
+    // out the same one.
+    const providerRef = `${adapter.name}:${sent.providerRef}`;
+    return {
+      providerRef,
+      finalize: async (tx) => {
+        await tx
+          .insert(dealerEmails)
+          .values({
+            customerId: scope.customerId,
+            threadId: thread.id,
+            direction: "out",
+            fromAddress: email.from,
+            toAddress: email.to,
+            subject: email.subject,
+            text: email.text,
+            messageId: sent.messageId,
+            inReplyTo: email.inReplyTo ?? null,
+            providerRef,
+            actionId: action.id,
+            createdAt: this.deps.clock.now(),
+          })
+          .onConflictDoNothing({ target: dealerEmails.actionId });
+        return undefined;
+      },
+    };
   }
 
   /**
@@ -942,6 +1083,11 @@ export class Outbox {
     }
     // A card that could not be shared is nothing the buyer asked for, so it raises no text.
     if (action.kind === "contact.share") {
+      return undefined;
+    }
+    // An email to a dealer that failed or could not be confirmed raises no text either: it is
+    // left on the action's record for the run that owns its thread to see (docs/dealers.md).
+    if (action.kind === "email.send") {
       return undefined;
     }
     // A payment is the one action left that raises a notice. Its payee was cleaned when

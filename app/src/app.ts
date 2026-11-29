@@ -23,6 +23,7 @@ import { type Config, listingsFrom, paymentsFrom, SettingsError } from "./config
 import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import { FakeDealerEmail } from "./dealers/fake.js";
+import { type DealerOutreach, noOutreach } from "./dealers/outreach.js";
 import { Router } from "./events/router.js";
 import type { InboundEvent } from "./events/types.js";
 import { createHttpApp } from "./http/app.js";
@@ -78,6 +79,11 @@ export interface Overrides {
    * here. Only for tests of the runner's seam. Nothing else may pass it.
    */
   gates?: readonly MessageGate[];
+  /**
+   * Whether the Buying Pass allows dealer outreach for a buyer now, in place of the answer wired
+   * here, which is no until the pass is merged (src/dealers/outreach.ts). For tests.
+   */
+  dealerOutreach?: DealerOutreach;
 }
 
 export interface Ambaron {
@@ -257,6 +263,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // An unasked text is checked against quiet hours again when it is sent.
     quietHours: timerSettings,
     photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
+    // The dealer channel asks the Buying Pass this when an email to a dealer is claimed for
+    // sending. Until the pass is wired the answer is no, so nothing goes out.
+    dealerOutreach: overrides.dealerOutreach ?? noOutreach,
   });
   const approvals = new Approvals({
     db,

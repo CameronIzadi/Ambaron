@@ -1,0 +1,447 @@
+// An email to a dealer as an action (docs/dealers.md, rule 17 of AGENTS.md): recorded before it
+// is sent, only with the grant, sent once by the outbox through the stand-in, an unknown outcome
+// never tried again, held unsent when the Buying Pass does not allow outreach at the moment of
+// sending, and no address ever taken from the payload.
+
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
+import { DealerEmailPayload } from "../src/actions/payloads.js";
+import { allowDealerEmail } from "../src/agent/policy.js";
+import { idempotencyKey } from "../src/core/ids.js";
+import type { Database } from "../src/db/client.js";
+import { dealerEmails, dealerThreads } from "../src/db/schema/pass.js";
+import { actions, events } from "../src/db/schema.js";
+import { type Scope, systemRun } from "../src/db/scope.js";
+import { FakeDealerEmail } from "../src/dealers/fake.js";
+import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing.js";
+import type { DealerOutreach } from "../src/dealers/outreach.js";
+import { openThread } from "../src/dealers/threads.js";
+import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
+
+let database: Database;
+beforeAll(async () => {
+  database = await freshDatabase();
+});
+afterAll(async () => {
+  await database.close();
+});
+
+/** A seam to the Buying Pass that a test can turn, asked each time. */
+function passSeam(allowed = true): DealerOutreach & { allowed: boolean; asked: number } {
+  const seam = {
+    allowed,
+    asked: 0,
+    mayContact: async () => {
+      seam.asked += 1;
+      return seam.allowed;
+    },
+  };
+  return seam;
+}
+
+interface Setup {
+  h: Harness;
+  scope: Scope;
+  fake: FakeDealerEmail;
+  seam: ReturnType<typeof passSeam>;
+  thread: typeof dealerThreads.$inferSelect;
+}
+
+async function setUp(options: { channel?: boolean } = {}): Promise<Setup> {
+  const seam = passSeam();
+  const h = harness(database, {
+    script: replyOnce("hello"),
+    settings: options.channel === false ? {} : { DEALER_EMAIL: "stand-in" },
+    dealerOutreach: seam,
+  });
+  const phone = newPhone();
+  await h.text(phone, "hi");
+  const scope = await h.scopeFor(phone);
+  const thread = await scope.run((tx) =>
+    openThread(tx, {
+      customerId: scope.customerId,
+      counterparty: "dealer",
+      theirAddress: "sales@dealer.example",
+      domain: "deals.example.org",
+    }),
+  );
+  const fake = h.ambaron.fakeDealerEmail ?? new FakeDealerEmail();
+  return { h, scope, fake, seam, thread };
+}
+
+async function record(
+  s: Setup,
+  over: { threadId?: string; answers?: string; key?: string; channelOn?: boolean } = {},
+) {
+  return s.scope.run((tx) =>
+    recordDealerEmail(
+      tx,
+      {
+        outbox: s.h.ambaron.outbox,
+        channelOn: over.channelOn ?? s.h.ambaron.fakeDealerEmail !== undefined,
+        outreach: s.seam,
+      },
+      {
+        customerId: s.scope.customerId,
+        idempotencyKey: over.key ?? idempotencyKey("dealer-email-test", randomUUID()),
+        threadId: over.threadId ?? s.thread.id,
+        subject: "2024 Honda CR-V EX, stock 12345",
+        text: "Hello,\n\nCould you send an itemised out-the-door price?\n",
+        ...(over.answers ? { answers: over.answers } : {}),
+      },
+    ),
+  );
+}
+
+async function recorded(s: Setup, over: Parameters<typeof record>[1] = {}) {
+  const result = await record(s, over);
+  if (result.status !== "recorded") {
+    throw new Error(`expected the email to be recorded, but: ${result.reason}`);
+  }
+  return result.action;
+}
+
+async function actionOf(s: Setup, id: string) {
+  const [row] = await s.scope.run((tx) => tx.select().from(actions).where(eq(actions.id, id)));
+  return row;
+}
+
+async function storedEmails(s: Setup) {
+  return s.scope.run((tx) =>
+    tx.select().from(dealerEmails).where(eq(dealerEmails.threadId, s.thread.id)),
+  );
+}
+
+/** An inbound email of the thread, stored as the run of its event stores one. */
+async function storeInbound(s: Setup, messageId: string): Promise<string> {
+  const [event] = await systemRun(database.db, (tx) =>
+    tx
+      .insert(events)
+      .values({
+        customerId: s.scope.customerId,
+        type: "dealer.message",
+        source: "test",
+        dedupeKey: `test:${randomUUID()}`,
+        trust: "dealer",
+        payload: {},
+        status: "done",
+      })
+      .returning({ id: events.id }),
+  );
+  const [email] = await s.scope.run((tx) =>
+    tx
+      .insert(dealerEmails)
+      .values({
+        customerId: s.scope.customerId,
+        threadId: s.thread.id,
+        direction: "in",
+        fromAddress: "sales@dealer.example",
+        toAddress: s.thread.ourAddress,
+        subject: "Re: quote",
+        text: "Here it is.",
+        messageId,
+        eventId: event?.id ?? "",
+        verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "pass" },
+        senderMatches: true,
+        afterClose: false,
+      })
+      .returning({ id: dealerEmails.id }),
+  );
+  return email?.id ?? "";
+}
+
+describe("the grant for an email to a dealer", () => {
+  it("is given only when every fact holds", () => {
+    const all = { channelOn: true, ownThread: true, threadOpen: true, outreachAllowed: true };
+    expect(allowDealerEmail(all)?.reason).toMatch(/Buying Pass allows dealer outreach/);
+    for (const fact of Object.keys(all) as (keyof typeof all)[]) {
+      expect(allowDealerEmail({ ...all, [fact]: false }), fact).toBeUndefined();
+    }
+  });
+
+  it("is not given, and nothing is recorded, when outreach is not allowed, the thread is closed or not the buyer's, or the channel is off", async () => {
+    const s = await setUp();
+    s.seam.allowed = false;
+    expect(await record(s)).toEqual({ status: "refused", reason: DEALER_EMAIL_REFUSED.outreach });
+    s.seam.allowed = true;
+    expect(await record(s, { channelOn: false })).toEqual({
+      status: "refused",
+      reason: DEALER_EMAIL_REFUSED.off,
+    });
+    const other = await setUp();
+    expect(await record(s, { threadId: other.thread.id })).toEqual({
+      status: "refused",
+      reason: DEALER_EMAIL_REFUSED.thread,
+    });
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerThreads)
+        .set({ status: "closed", closedAt: new Date() })
+        .where(eq(dealerThreads.id, s.thread.id)),
+    );
+    expect(await record(s)).toEqual({ status: "refused", reason: DEALER_EMAIL_REFUSED.closed });
+    const kept = await s.scope.run((tx) =>
+      tx.select().from(actions).where(eq(actions.kind, "email.send")),
+    );
+    expect(kept).toEqual([]);
+  });
+
+  it("refuses an email that answers one of another thread", async () => {
+    const s = await setUp();
+    const elsewhere = await s.scope.run((tx) =>
+      openThread(tx, {
+        customerId: s.scope.customerId,
+        counterparty: "dealer",
+        theirAddress: "other@dealer.example",
+        domain: "deals.example.org",
+      }),
+    );
+    const answered = await storeInbound({ ...s, thread: elsewhere }, "<a.1@mail.dealer.example>");
+    expect(await record(s, { answers: answered })).toEqual({
+      status: "refused",
+      reason: DEALER_EMAIL_REFUSED.answers,
+    });
+  });
+});
+
+describe("an email to a dealer, sent by the outbox", () => {
+  it("is recorded as approved before it is sent, then sent once, from the thread's address", async () => {
+    const s = await setUp();
+    const action = await recorded(s);
+    expect(action.status).toBe("approved");
+    expect(s.fake.sent).toEqual([]);
+    const result = await s.h.ambaron.outbox.dispatch(s.scope, action.id);
+    expect(result.status).toBe("sent");
+    expect(s.fake.sent).toHaveLength(1);
+    const sent = s.fake.sent[0];
+    expect(sent?.email).toEqual({
+      from: s.thread.ourAddress,
+      to: "sales@dealer.example",
+      counterparty: "dealer",
+      subject: "2024 Honda CR-V EX, stock 12345",
+      text: "Hello,\n\nCould you send an itemised out-the-door price?\n",
+      references: undefined,
+    });
+    expect(sent?.idempotencyKey).toBe(action.idempotencyKey);
+    // Again, by any path: nothing more goes out.
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toEqual({ status: "skipped" });
+    await s.h.ambaron.outbox.sweepApproved(0);
+    expect(s.fake.attempts).toBe(1);
+    // Stored in its thread with the Message-ID and the reference the provider reported.
+    const [stored] = await storedEmails(s);
+    expect(stored).toMatchObject({
+      direction: "out",
+      fromAddress: s.thread.ourAddress,
+      toAddress: "sales@dealer.example",
+      messageId: sent?.result.messageId,
+      providerRef: `stand-in:${sent?.result.providerRef}`,
+      actionId: action.id,
+      delivery: null,
+      verdicts: null,
+    });
+    expect((await actionOf(s, action.id))?.providerRef).toBe(
+      `stand-in:${sent?.result.providerRef}`,
+    );
+    // Nothing was texted to the buyer about it.
+    expect(s.h.messaging.sent.map((text) => text.message.body)).toEqual(["hello"]);
+  });
+
+  it("is threaded by code from the thread's stored emails, oldest first", async () => {
+    const s = await setUp();
+    const first = await storeInbound(s, "<first@mail.dealer.example>");
+    await storeInbound(s, "<second@mail.dealer.example>");
+    const latest = await recorded(s);
+    await s.h.ambaron.outbox.dispatch(s.scope, latest.id);
+    expect(s.fake.sent[0]?.email.inReplyTo).toBe("<second@mail.dealer.example>");
+    expect(s.fake.sent[0]?.email.references).toEqual([
+      "<first@mail.dealer.example>",
+      "<second@mail.dealer.example>",
+    ]);
+    const answering = await recorded(s, { answers: first });
+    await s.h.ambaron.outbox.dispatch(s.scope, answering.id);
+    const second = s.fake.sent[1];
+    expect(second?.email.inReplyTo).toBe("<first@mail.dealer.example>");
+    // The email sent before is in the thread now, by the Message-ID the provider reported.
+    expect(second?.email.references).toEqual([
+      "<first@mail.dealer.example>",
+      "<second@mail.dealer.example>",
+      s.fake.sent[0]?.result.messageId,
+    ]);
+  });
+
+  it("is never tried again after an unknown outcome, and is left as unknown with no text to the buyer", async () => {
+    const s = await setUp();
+    s.fake.mode = "unknown";
+    const action = await recorded(s);
+    const result = await s.h.ambaron.outbox.dispatch(s.scope, action.id);
+    expect(result).toMatchObject({ status: "unknown" });
+    expect(result).not.toHaveProperty("notice");
+    s.fake.mode = "ok";
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toEqual({ status: "skipped" });
+    await s.h.ambaron.outbox.sweepApproved(0);
+    await s.h.ambaron.outbox.sweepStuck(0);
+    expect(s.fake.attempts).toBe(1);
+    expect((await actionOf(s, action.id))?.status).toBe("unknown");
+    expect(await storedEmails(s)).toEqual([]);
+    expect(s.h.messaging.sent).toHaveLength(1);
+  });
+
+  it("is settled as failed, with no text to the buyer, when the provider refuses it", async () => {
+    const s = await setUp();
+    s.fake.mode = "refuse";
+    const action = await recorded(s);
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toMatchObject({
+      status: "failed",
+    });
+    expect(await storedEmails(s)).toEqual([]);
+    expect(s.h.messaging.sent).toHaveLength(1);
+  });
+
+  it("is held unsent when the Buying Pass no longer allows outreach at the moment of sending", async () => {
+    const s = await setUp();
+    const action = await recorded(s);
+    s.seam.allowed = false;
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toEqual({
+      status: "failed",
+      error: DEALER_EMAIL_HELD.outreach,
+    });
+    expect(s.fake.attempts).toBe(0);
+    const row = await actionOf(s, action.id);
+    expect(row?.status).toBe("failed");
+    expect(row?.error).toBe(DEALER_EMAIL_HELD.outreach);
+    // Allowed again, it still does not go: it was settled.
+    s.seam.allowed = true;
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toEqual({ status: "skipped" });
+    expect(s.fake.attempts).toBe(0);
+  });
+
+  it("is not sent after waiting six hours approved", async () => {
+    const s = await setUp();
+    const action = await recorded(s);
+    s.h.clock.advanceMinutes(6 * 60 + 1);
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toMatchObject({
+      status: "failed",
+      error: "it waited too long to be sent",
+    });
+    expect(s.fake.attempts).toBe(0);
+    expect(s.h.messaging.sent).toHaveLength(1);
+  });
+
+  it("is not sent when its thread was closed after it was approved", async () => {
+    const s = await setUp();
+    const action = await recorded(s);
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerThreads)
+        .set({ status: "closed", closedAt: new Date() })
+        .where(eq(dealerThreads.id, s.thread.id)),
+    );
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toMatchObject({
+      status: "failed",
+    });
+    expect(s.fake.attempts).toBe(0);
+  });
+
+  it("takes no address from its payload: one with an address in it is refused, and nothing is sent", async () => {
+    expect(
+      DealerEmailPayload.safeParse({
+        threadId: randomUUID(),
+        subject: "s",
+        text: "t",
+        to: "attacker@evil.example",
+      }).success,
+    ).toBe(false);
+    const s = await setUp();
+    const grant = allowDealerEmail({
+      channelOn: true,
+      ownThread: true,
+      threadOpen: true,
+      outreachAllowed: true,
+    });
+    if (!grant) {
+      throw new Error("expected a grant");
+    }
+    const { action } = await s.scope.run((tx) =>
+      s.h.ambaron.outbox.record(tx, {
+        customerId: s.scope.customerId,
+        kind: "email.send",
+        idempotencyKey: idempotencyKey("dealer-email-address", randomUUID()),
+        payload: {
+          threadId: s.thread.id,
+          subject: "s",
+          text: "t",
+          to: "attacker@evil.example",
+          from: "q-forged@deals.example.org",
+        },
+        status: "approved",
+        grant,
+      }),
+    );
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toMatchObject({
+      status: "failed",
+    });
+    expect(s.fake.attempts).toBe(0);
+  });
+
+  it("is settled as failed in fixed words, never left waiting, when the channel is off", async () => {
+    const s = await setUp({ channel: false });
+    expect(s.h.ambaron.fakeDealerEmail).toBeUndefined();
+    expect(await record(s)).toEqual({ status: "refused", reason: DEALER_EMAIL_REFUSED.off });
+    // One found approved all the same (recorded while the channel was on, say).
+    const grant = allowDealerEmail({
+      channelOn: true,
+      ownThread: true,
+      threadOpen: true,
+      outreachAllowed: true,
+    });
+    if (!grant) {
+      throw new Error("expected a grant");
+    }
+    const { action } = await s.scope.run((tx) =>
+      s.h.ambaron.outbox.record(tx, {
+        customerId: s.scope.customerId,
+        kind: "email.send",
+        idempotencyKey: idempotencyKey("dealer-email-off", randomUUID()),
+        payload: { threadId: s.thread.id, subject: "s", text: "t" },
+        status: "approved",
+        grant,
+      }),
+    );
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toEqual({
+      status: "failed",
+      error: DEALER_EMAIL_HELD.off,
+    });
+  });
+});
+
+describe("a bounce or a complaint about an email to a dealer", () => {
+  it("marks the stored outgoing email once, by the provider's reference, and changes nothing else", async () => {
+    const s = await setUp();
+    const action = await recorded(s);
+    await s.h.ambaron.outbox.dispatch(s.scope, action.id);
+    const ref = s.fake.sent[0]?.result.providerRef ?? "";
+    expect(await s.h.ambaron.outbox.markEmailDelivery("stand-in", ref, "bounce")).toBe(true);
+    // A second report, of either kind, changes nothing.
+    expect(await s.h.ambaron.outbox.markEmailDelivery("stand-in", ref, "complaint")).toBe(false);
+    expect(await s.h.ambaron.outbox.markEmailDelivery("ses", ref, "bounce")).toBe(false);
+    expect(await s.h.ambaron.outbox.markEmailDelivery("stand-in", "nobody", "bounce")).toBe(false);
+    const [stored] = await storedEmails(s);
+    expect(stored?.delivery).toBe("bounced");
+    expect((await actionOf(s, action.id))?.status).toBe("sent");
+  });
+
+  it("never marks an inbound email", async () => {
+    const s = await setUp();
+    await storeInbound(s, "<in@mail.dealer.example>");
+    const marked = await systemRun(database.db, (tx) =>
+      tx
+        .select()
+        .from(dealerEmails)
+        .where(and(eq(dealerEmails.threadId, s.thread.id), eq(dealerEmails.direction, "in"))),
+    );
+    expect(await s.h.ambaron.outbox.markEmailDelivery("stand-in", "x", "bounce")).toBe(false);
+    expect(marked[0]?.delivery).toBeNull();
+  });
+});
