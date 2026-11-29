@@ -17,7 +17,7 @@ import {
   tasks,
 } from "../src/db/schema.js";
 import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
-import { storeListings } from "../src/listings/store.js";
+import { carryShown, storeListings } from "../src/listings/store.js";
 import type { CleanListing } from "../src/listings/types.js";
 import { freshDatabase, refusal } from "./helpers.js";
 
@@ -696,6 +696,112 @@ describe("the run role's rights on what listings, searches and plans need", () =
     await systemRun(database.db, (tx) =>
       tx.update(listings).set({ lastSeenAt: new Date() }).where(mine),
     );
+  });
+
+  it("lets a run carry shown cars into the search that replaces theirs, and leaves gone cars and other buyers' alone", async () => {
+    const scope = await newScope();
+    const other = await newScope();
+    const [from, to] = [await addSearch(scope), await addSearch(scope)];
+    const shownAt = new Date(Date.now() - 3_600_000);
+    // In the old search: a car shown as number 2, and one shown and then told gone.
+    const vinOf = async (id: string) =>
+      (await scope.run((tx) => tx.select().from(listings).where(eq(listings.id, id))))[0]?.vin ??
+      "";
+    const read = async (id: string) =>
+      (await scope.run((tx) => tx.select().from(listings).where(eq(listings.id, id))))[0];
+    const shown = await addListing(scope, from);
+    const gone = await addListing(scope, from);
+    await scope.run(async (tx) => {
+      await tx
+        .update(listings)
+        .set({ status: "shown", shownAt, shownSeq: 2, shownPrice: 24_900 })
+        .where(eq(listings.id, shown));
+      await tx
+        .update(listings)
+        .set({ status: "shown", shownAt, shownSeq: 3, shownPrice: 26_000 })
+        .where(eq(listings.id, gone));
+      await tx.update(listings).set({ status: "gone" }).where(eq(listings.id, gone));
+    });
+    // The same cars as first results of the new search, as the change stored them.
+    const copy = async (vin: string, status: "considered" | "gone" = "considered", into = to) => {
+      const [row] = await scope.run((tx) =>
+        tx
+          .insert(listings)
+          .values({
+            customerId: scope.customerId,
+            searchId: into,
+            provider: "stand-in",
+            providerRef: unique("ref"),
+            vin,
+            year: 2022,
+            make: "Honda",
+            model: "CR-V",
+            price: 24_500,
+            expiresAt: new Date(Date.now() + 45 * 86_400_000),
+          })
+          .returning({ id: listings.id }),
+      );
+      if (status === "gone") {
+        await systemRun(database.db, (tx) =>
+          tx
+            .update(listings)
+            .set({ status: "gone" })
+            .where(eq(listings.id, row?.id ?? "")),
+        );
+      }
+      return row?.id ?? "";
+    };
+    const carried = await copy(await vinOf(shown));
+    const notCarried = await copy(await vinOf(gone));
+    // Another buyer's shown car with the same VIN as one of the new search's cars: row security
+    // hides it, so even a carry that named their search would take nothing from it.
+    const theirs = await addSearch(other);
+    const theirCar = await addListing(other, theirs);
+    await other.run((tx) =>
+      tx
+        .update(listings)
+        .set({ status: "shown", shownAt, shownSeq: 9, shownPrice: 1_000 })
+        .where(eq(listings.id, theirCar)),
+    );
+    const sameVin = (
+      await other.run((tx) => tx.select().from(listings).where(eq(listings.id, theirCar)))
+    )[0]?.vin;
+    const notTheirs = await copy(sameVin ?? "");
+    expect(await scope.run((tx) => carryShown(tx, { from: theirs, to }, new Date()))).toBe(0);
+    expect(await read(notTheirs)).toMatchObject({ status: "considered", shownSeq: null });
+    const result = await scope.run(async (tx) => {
+      const who = await tx.execute(sql`select current_user::text as name`);
+      const rows = (Array.isArray(who) ? who : (who as { rows: unknown[] }).rows) as {
+        name: string;
+      }[];
+      return { name: rows[0]?.name, count: await carryShown(tx, { from, to }, new Date()) };
+    });
+    expect(result).toEqual({ name: "ambaron_app", count: 1 });
+    expect(await read(carried)).toMatchObject({
+      status: "shown",
+      shownAt,
+      shownSeq: 2,
+      shownPrice: 24_900,
+      price: 24_500,
+    });
+    expect(await read(notCarried)).toMatchObject({ status: "considered", shownAt: null });
+    expect(await read(gone)).toMatchObject({ status: "gone", shownSeq: 3 });
+    // A gone row of the new search is never written, so the trigger never stops the carry.
+    const later = await addSearch(scope);
+    const goneHere = await copy(await vinOf(shown), "gone", later);
+    expect(await scope.run((tx) => carryShown(tx, { from, to: later }, new Date()))).toBe(0);
+    expect(await read(goneHere)).toMatchObject({ status: "gone", shownAt: null });
+    // Nor is a shown car that has run out carried.
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(listings)
+        .set({ expiresAt: new Date(Date.now() - 1) })
+        .where(eq(listings.id, shown)),
+    );
+    const fresh = await addSearch(scope);
+    const late = await copy(await vinOf(shown), "considered", fresh);
+    expect(await scope.run((tx) => carryShown(tx, { from, to: fresh }, new Date()))).toBe(0);
+    expect(await read(late)).toMatchObject({ status: "considered" });
   });
 
   it("gives a run no way at all to read or write the call log or the billing ids", async () => {
