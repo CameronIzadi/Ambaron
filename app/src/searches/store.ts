@@ -5,9 +5,16 @@
 // searches_read_back_first (drizzle/0002_search_read_back.sql) lets a run make a search active
 // only once that text is recorded as sent.
 
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, or } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { actions, customers, type Plan, type SearchStatus, searches } from "../db/schema.js";
+import {
+  type ActionStatus,
+  actions,
+  customers,
+  type Plan,
+  type SearchStatus,
+  searches,
+} from "../db/schema.js";
 import type { SearchRow } from "./fields.js";
 
 /** The statuses of a search that can still change. */
@@ -44,14 +51,17 @@ export async function buyerSearches(
  * step that records it as sent also makes its search active). A pending search whose
  * read-back is anything else, failed, unknown or missing, is dead: it can never become active
  * (activateReadBack, the trigger searches_read_back_first). placesTaken and searchesForModel
- * both read this, so the plan's limit and what the model is shown agree on which are dead.
+ * both put notDead in their query's WHERE, so the plan's limit and what the model is shown are
+ * one rule about which are dead, and searchesForModel's LIMIT counts only searches it shows.
  */
-const READ_BACK_ON_ITS_WAY: readonly string[] = ["approved", "sending", "sent"];
+const READ_BACK_ON_ITS_WAY: ActionStatus[] = ["approved", "sending", "sent"];
 
-/** Whether a search with this status and read-back status can still be, or become, active. */
-function notDead(status: SearchStatus, readBack: string | null): boolean {
-  return status !== "pending" || (readBack !== null && READ_BACK_ON_ITS_WAY.includes(readBack));
-}
+/**
+ * The condition, for a query of searches left-joined to their read-back action, that the search
+ * is not dead: it is not pending, or its read-back is on its way. A missing read-back joins as
+ * null, which the list does not hold, so a pending search without one is dead.
+ */
+const notDead = or(ne(searches.status, "pending"), inArray(actions.status, READ_BACK_ON_ITS_WAY));
 
 /**
  * How many of the buyer's searches take a place under their plan's limit: the active ones,
@@ -68,10 +78,11 @@ export async function placesTaken(tx: Tx, leavingOut?: string): Promise<number> 
     .where(
       and(
         inArray(searches.status, ["active", "pending"]),
+        notDead,
         leavingOut ? ne(searches.id, leavingOut) : undefined,
       ),
     );
-  return rows.filter((row) => notDead(row.status, row.readBack)).length;
+  return rows.length;
 }
 
 /**
@@ -83,15 +94,13 @@ export async function placesTaken(tx: Tx, leavingOut?: string): Promise<number> 
  */
 export async function searchesForModel(tx: Tx, limit = 20): Promise<SearchRow[]> {
   const rows = await tx
-    .select({ search: searches, readBack: actions.status })
+    .select({ search: searches })
     .from(searches)
     .leftJoin(actions, eq(actions.id, searches.readBackActionId))
-    .where(inArray(searches.status, [...LIVE_STATUSES]))
-    .orderBy(desc(searches.createdAt), desc(searches.id));
-  return rows
-    .filter((row) => notDead(row.search.status, row.readBack))
-    .slice(0, limit)
-    .map((row) => row.search);
+    .where(and(inArray(searches.status, [...LIVE_STATUSES]), notDead))
+    .orderBy(desc(searches.createdAt), desc(searches.id))
+    .limit(limit);
+  return rows.map((row) => row.search);
 }
 
 /**

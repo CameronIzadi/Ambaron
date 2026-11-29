@@ -39,7 +39,8 @@ export function windowStart(messageCount: number): number {
 }
 const MAX_TASKS = 30;
 const MAX_NOTES = 10;
-const MAX_SEARCHES = 10;
+/** The most searches the note lists: the newest that are not dead. */
+export const MAX_SEARCHES = 10;
 const MAX_CARS = 24;
 const DAY_MS = 86_400_000;
 
