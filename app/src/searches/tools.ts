@@ -215,10 +215,15 @@ async function allowedFor(ctx: ToolContext, tx: Tx): Promise<Entitlements | unde
   return ctx.planSettings ? entitlementsFor(await planOf(tx), ctx.planSettings) : undefined;
 }
 
+/** What a read-back text's stored payload says it reads back: the search, and what it replaces. */
+function readBackPayloadOf(action: ActionRow) {
+  const payload = MessagePayload.safeParse(action.payload);
+  return payload.success ? payload.data.readBack : undefined;
+}
+
 /** The search a read-back text was for, as its stored payload names it. */
 function readBackOf(action: ActionRow): string | undefined {
-  const payload = MessagePayload.safeParse(action.payload);
-  return payload.success ? payload.data.readBack?.search : undefined;
+  return readBackPayloadOf(action)?.search;
 }
 
 /** What the model is told after a save or a change, from the search as it stands now. */
@@ -259,14 +264,30 @@ async function reportSaved(
       note: "The text that reads the search back is going out. The search runs once it has been sent. Do not repeat it.",
     };
   }
+  // The read-back did not go out, or could not be confirmed, so the search it was for is dead:
+  // it can never become active, and the state note leaves it out (searchesForModel). Its id and
+  // its status are not given, and no car was shown. Given "pending", a model took it for a
+  // search still coming and did not save it again when the buyer asked (2026-11-29).
+  const isChange = readBackPayloadOf(action)?.replaces !== undefined;
   return {
     ...reportText(status, {}),
-    ...facts,
-    note:
-      status === "unknown"
-        ? "The text that reads the search back could not be confirmed, so the search is not running. Do not send it again. Tell the buyer, and offer to save it again later."
-        : "The text that reads the search back did not go out, so the search is not running. Tell the buyer, and offer to save it again later.",
+    ...(extra.matchingNow === null ? {} : { matching_now: extra.matchingNow }),
+    note: status === "unknown" ? notSavedUnknown(isChange) : notSavedFailed(isChange),
   };
+}
+
+/** What the model is told when a read-back failed: the search, or the change, was not saved. */
+function notSavedFailed(change: boolean): string {
+  return change
+    ? "The text that reads the changed search back did not go out, so the change was not saved. The search as it was is still running. Tell the buyer. When they ask for the change again or say to try again, call change_search again."
+    : "The text that reads the search back did not go out, so the search was not saved and is not running. Tell the buyer. When they ask for it again or say to try again, call save_search again.";
+}
+
+/** What the model is told when a read-back could not be confirmed. */
+function notSavedUnknown(change: boolean): string {
+  return change
+    ? "The text that reads the changed search back could not be confirmed, so the change was not saved. The search as it was is still running. Do not send it again in this run. Tell the buyer. When they ask for the change again or say to try again, call change_search again."
+    : "The text that reads the search back could not be confirmed, so the search was not saved and is not running. Do not send it again in this run. Tell the buyer. When they ask for it again or say to try again, call save_search again.";
 }
 
 /**
