@@ -388,6 +388,37 @@ describe("event router", () => {
     expect(found).toEqual([{ cache: 1 }]);
   });
 
+  it("names for the poll a buyer with an event nobody holds, and not one whose earlier event a live run holds", async () => {
+    const own = await freshDatabase();
+    try {
+      const h = harness(own, { queueMode: "manual" });
+      const phone = newPhone();
+      const first = await h.text(phone, "first");
+      const second = await h.text(phone, "second");
+      if (first.status !== "accepted" || second.status !== "accepted") {
+        throw new Error("expected both texts to be accepted");
+      }
+      const waiting = () => h.ambaron.router.waitingCustomers(10);
+      // Just stored: left to the server that stored it.
+      expect(await waiting()).toEqual([]);
+      h.clock.advanceMinutes(0.1);
+      expect(await waiting()).toEqual([first.customerId]);
+      // A run holds the first text. The buyer's job would stop there, so they are not named.
+      await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .update(events)
+          .set({ status: "processing", claimedAt: h.clock.now(), attempts: 1 })
+          .where(eq(events.id, first.eventId)),
+      );
+      expect(await waiting()).toEqual([]);
+      // That run died: once its hold is stale the buyer is named again.
+      h.clock.advanceMinutes(11);
+      expect(await waiting()).toEqual([first.customerId]);
+    } finally {
+      await own.close();
+    }
+  });
+
   it("numbers events in the order they were stored, and lets no run change the number", async () => {
     const h = harness(database, { script: replyOnce("ok") });
     const phone = newPhone();

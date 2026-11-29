@@ -497,6 +497,10 @@ export class Router {
               and(eq(events.status, "failed"), lt(events.claimedAt, failedBefore)),
               and(eq(events.status, "processing"), lt(events.claimedAt, deadClaim)),
             ),
+            // A buyer with an event a live run holds cannot be started now: their job would
+            // stop at that event. Left out, so that they do not fill the poll's bound and keep
+            // a buyer who can run waiting behind them.
+            sql`not exists (select 1 from ${events} held where held.customer_id = ${events.customerId} and held.status = 'processing' and held.claimed_at >= ${deadClaim.toISOString()}::timestamptz)`,
           ),
         )
         .groupBy(events.customerId)
