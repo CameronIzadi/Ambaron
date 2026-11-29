@@ -10,6 +10,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   bigint,
+  boolean,
   doublePrecision,
   index,
   integer,
@@ -632,6 +633,14 @@ export const listings = pgTable(
     /** The provider's median price for similar cars, in whole dollars, and how many it was taken over. */
     similarMedian: integer("similar_median"),
     similarCount: integer("similar_count"),
+    /**
+     * How many safety recall campaigns the US safety agency lists for the car's model year,
+     * make and model. Null when it was not looked up or the name was not matched.
+     */
+    recallCount: integer("recall_count"),
+    /** Whether any of them carries a park-it or park-outside warning. Null with a null count. */
+    recallPark: boolean("recall_park"),
+    recallsCheckedAt: ts("recalls_checked_at"),
     expiresAt: ts("expires_at").notNull(),
   },
   (t) => [
