@@ -92,6 +92,23 @@ describe("the demo's journey", () => {
     const cards = (more ?? "").match(/^\d+\. /gm) ?? [];
     expect(cards.length).toBeGreaterThan(0);
     expect(more?.endsWith(matchesText(cards.length))).toBe(true);
+    // Each card carries its out-the-door line straight after the price, worked by hand for ZIP
+    // 33101 (Miami-Dade, 1% surtax on $5,000 = $50), the plate not known ($80 to $391):
+    // - car 4's dealer adds a fee of $999: $27,419 + $999 + 6% of $28,418 ($1,705) + $50, so
+    //   $30,254 to $30,565;
+    // - car 5's dealer does not disclose one, so the typical $1,000 to $1,300: $29,048 + fee +
+    //   $1,803 to $1,821 + $50, so $31,981 to $32,610;
+    // - car 6's price includes it: $29,816 + $1,789 + $50, so $31,735 to $32,046.
+    expect(more).toContain(
+      `4. 2020 Honda CR-V LX\n$27,419${DOT}55,317 miles\nOut the door: about $30,300 to $30,600\n`,
+    );
+    expect(more).toContain(
+      `5. 2021 Toyota RAV4 Adventure\n$29,048${DOT}62,648 miles\nOut the door: about $32,000 to $32,600\n`,
+    );
+    expect(more).toContain(
+      `6. 2022 Honda CR-V EX\n$29,816${DOT}37,951 miles\nOut the door: about $31,700 to $32,000\n`,
+    );
+    expect(more?.match(/^Out the door: about /gm)).toHaveLength(cards.length);
   });
 
   it("4: alerts on two new cars, then sends nothing for a check with no news and for one the wishes rule out", () => {

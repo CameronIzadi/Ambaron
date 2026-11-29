@@ -503,8 +503,11 @@ describe("in a buyer's run", () => {
     });
     const buyer = await buyerWithCar(h, "33101");
     listingId = buyer.listingId;
+    const before = h.messaging.bodies(buyer.phone).length;
     await h.text(buyer.phone, ask);
     const sent = h.messaging.bodies(buyer.phone);
+    // The breakdown, and nothing else: the run added exactly one text.
+    expect(sent.length - before).toBe(1);
     expect(sent.at(-1)?.startsWith(`What the ${CAR_NAME} would cost out the door:\n`)).toBe(true);
     const outputs = toolOutputs(h.model.requests.at(-1) as never);
     expect(outputs.at(-1)).toMatchObject({ ok: true, status: "texted", coverage: "full" });

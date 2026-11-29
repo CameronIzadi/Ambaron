@@ -43,7 +43,6 @@ import {
   timers,
 } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
-import { storedCarCardLines } from "../src/estimate/listing.js";
 import { cardText, dollars, dropLine } from "../src/listings/wording.js";
 import { alertTextKey, timerTextKey } from "../src/timers/unasked.js";
 import { freshDatabase, type Harness, harness, toolOutputs } from "./helpers.js";
@@ -195,11 +194,22 @@ describe("an alert run", () => {
     const [row] = await carsOf(h, id);
     expect(row).toMatchObject({ vin: car.vin, status: "shown" });
     // The card is the stored row's, every figure on it, with the out-the-door line worked out
-    // from the row for the search's ZIP code; then the model's words.
+    // from the row for the search's ZIP code (33101, Miami-Dade); then the model's words. The
+    // stand-in's car, as stored:
+    expect(row).toMatchObject({
+      price: 33_714,
+      priceWithFees: 33_714,
+      estimatedDealerFees: null,
+      feeDisclosure: "not_disclosed",
+      dealerState: "FL",
+    });
+    // By hand: $33,714 + the typical fee $1,000 to $1,300 = $34,714 to $35,014; 6% of those is
+    // $2,082.84 and $2,100.84, so $2,083 to $2,101; the surtax 1% of $5,000 is $50; title and
+    // registration $80 to $391. Low $33,714 + $1,000 + $2,083 + $50 + $80 = $36,927, high
+    // $33,714 + $1,300 + $2,101 + $50 + $391 = $37,556; to the nearest $100, $36,900 to $37,600.
+    const estimateLines = ["Out the door: about $36,900 to $37,600"];
     const body = h.messaging.bodies(phone).at(-1);
-    const estimateLines = storedCarCardLines(row as never, "33101", h.clock.now());
-    expect(estimateLines).toHaveLength(1);
-    expect(estimateLines[0]).toMatch(/^Out the door: about \$[\d,]+ to \$[\d,]+$/);
+    expect(body?.split("\n")[2]).toBe(estimateLines[0]);
     expect(body).toBe(
       `${cardText(row as never, { now: h.clock.now(), timezone: "America/New_York", withAddress: false, estimateLines })}\n\nThis one matches what you asked for.`,
     );
