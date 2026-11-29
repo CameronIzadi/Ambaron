@@ -969,6 +969,35 @@ describe("a changed search keeps the cars already shown", () => {
     expect(lastOutput(h).note).not.toContain("keep their numbers");
   });
 
+  it("carries only from the search a change replaces: a car of an earlier search in the chain is shown again", async () => {
+    // A known limit (docs/searches.md), held here so that the contract and the code agree.
+    const change = (args: Record<string, unknown>) =>
+      onceWith("change_search", () => ({ search_id: SEARCH_ID.value, ...args }));
+    const h = changing({
+      "civics instead": change({ models: ["Civic"] }),
+      "back to cr-vs": change({ models: ["CR-V"] }),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    const firstCards = await carsOfText(h, first?.readBackActionId);
+    SEARCH_ID.value = first?.id ?? "";
+    await says(h, phone, "civics instead");
+    const civics = await live(h, scope);
+    expect((await carsOfText(h, civics?.readBackActionId)).map((car) => car.model)).toEqual([
+      "Civic",
+      "Civic",
+      "Civic",
+    ]);
+    SEARCH_ID.value = civics?.id ?? "";
+    await says(h, phone, "back to cr-vs");
+    const back = await live(h, scope);
+    const again = await carsOfText(h, back?.readBackActionId);
+    expect(again.map((car) => car.vin)).toEqual(firstCards.map((car) => car.vin));
+    expect(again.map((car) => car.shownSeq)).toEqual([7, 8, 9]);
+    expect(lastOutput(h)).toMatchObject({ already_shown_kept: 0 });
+  });
+
   it("leaves a car told gone under the old search out of the carry", async () => {
     const h = changing();
     const { phone, scope } = await greetedBuyer(h);
