@@ -129,8 +129,22 @@ function detailSentences(fields: SearchFields): string[] {
   return sentences;
 }
 
-/** The last line of a read-back, which leads into its cards: how many follow. */
-function readBackLead(cars: number): string {
+/** The words that say the cars a changed search carried over keep their numbers. */
+const KEEP_NUMBERS = "The cars I already showed you keep their numbers.";
+
+/**
+ * The last line of a read-back, which leads into its cards: how many follow, and whether a
+ * change carried over cars the buyer was already shown, which are not shown again.
+ */
+function readBackLead(cars: number, carriedOver: number): string {
+  if (carriedOver > 0) {
+    if (cars === 0) {
+      return "Nothing new to show you right now: the newest matches are cars you have already seen. They keep their numbers.";
+    }
+    return cars === 1
+      ? `Here is the newest match you have not seen yet. ${KEEP_NUMBERS}`
+      : `Here are the newest matches you have not seen yet. ${KEEP_NUMBERS}`;
+  }
   if (cars === 0) {
     return "Nothing matches right now, so I will keep looking.";
   }
@@ -140,11 +154,12 @@ function readBackLead(cars: number): string {
 /**
  * The text that reads a search back (docs/searches.md, "The tools"). The buyer reads what the
  * search is before what it found, so these words come first in the text and its cards follow
- * them (MessagePayload's `wordsFirst`).
+ * them (MessagePayload's `wordsFirst`). `carriedOver` is how many of a changed search's first
+ * results the buyer was already shown under the search it replaces (none for a new search).
  */
 export function readBackText(
   fields: SearchFields,
-  options: { checksPerDay: number; cars: number; change: boolean },
+  options: { checksPerDay: number; cars: number; change: boolean; carriedOver?: number },
 ): string {
   const inventory = fields.inventory.map((kind) => INVENTORY_WORDS[kind] ?? kind);
   const watching = [inventory.length > 0 ? joinOr(inventory) : null, searchName(fields)]
@@ -155,7 +170,7 @@ export function readBackText(
     detailSentences(fields).join(" "),
     `I check ${checksWords(options.checksPerDay)} and text you when something is worth a look.`,
   ];
-  return [lines.join("\n"), readBackLead(options.cars)].join("\n\n");
+  return [lines.join("\n"), readBackLead(options.cars, options.carriedOver ?? 0)].join("\n\n");
 }
 
 export function pausedText(fields: SearchFields): string {

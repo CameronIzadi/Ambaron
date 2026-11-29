@@ -15,6 +15,7 @@ import {
   type SearchStatus,
   searches,
 } from "../db/schema.js";
+import { carryShown } from "../listings/store.js";
 import type { SearchRow } from "./fields.js";
 
 /** The statuses of a search that can still change. */
@@ -106,7 +107,11 @@ export async function searchesForModel(tx: Tx, limit = 20): Promise<SearchRow[]>
 /**
  * Called in the step that records a read-back as sent: only now has the buyer seen what the
  * search is, so only now does it count (rule 2). A change makes the search it replaces
- * `replaced` in the same step. A search ended in the meantime stays ended. Run role or owner.
+ * `replaced` in the same step, and carries into the new search the cars the buyer was shown
+ * under the old one (carryShown), so that they keep their numbers and are not offered again.
+ * Nothing is carried unless this step made the new search active: a read-back that failed or
+ * could not be confirmed never reaches it, so the old search and its rows stay as they were.
+ * A search ended in the meantime stays ended. Run role or owner.
  */
 export async function activateReadBack(
   tx: Tx,
@@ -132,4 +137,5 @@ export async function activateReadBack(
     .update(searches)
     .set({ status: "replaced", endedAt: now })
     .where(and(eq(searches.id, readBack.replaces), inArray(searches.status, [...LIVE_STATUSES])));
+  await carryShown(tx, { from: readBack.replaces, to: readBack.search }, now);
 }

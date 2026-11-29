@@ -196,6 +196,38 @@ describe("the read-back", () => {
     },
   );
 
+  it.each([
+    [
+      3,
+      2,
+      "Here are the newest matches you have not seen yet. The cars I already showed you keep their numbers.",
+    ],
+    [
+      2,
+      1,
+      "Here are the newest matches you have not seen yet. The cars I already showed you keep their numbers.",
+    ],
+    [
+      1,
+      3,
+      "Here is the newest match you have not seen yet. The cars I already showed you keep their numbers.",
+    ],
+    [
+      0,
+      3,
+      "Nothing new to show you right now: the newest matches are cars you have already seen. They keep their numbers.",
+    ],
+  ])(
+    "ends a change with %i cards and %i carried over on its own line",
+    (cars, carriedOver, lead) => {
+      const text = readBackText(fields(), { checksPerDay: 1, cars, change: true, carriedOver });
+      expect(text.split("\n\n")).toEqual([
+        expect.stringMatching(/^Changed\. Watching for: /),
+        lead,
+      ]);
+    },
+  );
+
   it("names a model with its one make, and says twice a day on Plus and when nothing matches", () => {
     const watched = fields({
       makes: ["Honda"],

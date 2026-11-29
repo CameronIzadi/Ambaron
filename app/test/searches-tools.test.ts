@@ -585,6 +585,225 @@ describe("change_search", () => {
   );
 });
 
+describe("a changed search keeps the cars already shown", () => {
+  const DAY_MS = 86_400_000;
+
+  /** The buyer's live search: the one a change replaces next. */
+  const live = async (h: Harness, scope: Parameters<typeof searchesOf>[1]) =>
+    (await searchesOf(h, scope)).filter((row) => row.status === "active").at(-1);
+
+  /** The cars a text names, in its order, from its stored payload. */
+  async function carsOfText(h: Harness, actionId: string | null | undefined) {
+    const [text] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ payload: actions.payload })
+        .from(actions)
+        .where(eq(actions.id, actionId ?? "")),
+    );
+    const named =
+      (text?.payload as { cars?: { items: { listing: string }[] } } | undefined)?.cars?.items ?? [];
+    const rows = await systemRun(h.ambaron.db, (tx) =>
+      named.length === 0
+        ? Promise.resolve([])
+        : tx
+            .select()
+            .from(listings)
+            .where(
+              inArray(
+                listings.id,
+                named.map((item) => item.listing),
+              ),
+            ),
+    );
+    return named.flatMap((item) => rows.filter((row) => row.id === item.listing));
+  }
+
+  function changing(turns: Parameters<typeof searchScript>[0] = {}): Harness {
+    const change = (args: Record<string, unknown>) =>
+      onceWith("change_search", () => ({ search_id: SEARCH_ID.value, ...args }));
+    return withSearch({
+      "any price": change({ price_max: 50_000 }),
+      "civics too": change({ models: ["CR-V", "Civic"] }),
+      wider: change({ radius_miles: 75 }),
+      "wider still": change({ radius_miles: 100 }),
+      "what am i watching": (_request, outputs) => (outputs.length === 0 ? [] : undefined),
+      "tell me about it": onceWith("car_details", () => ({ listing_id: SEARCH_ID.value })),
+      ...turns,
+    });
+  }
+
+  it("shows only cars not shown yet, numbered on from the last, and gives the shown ones their numbers in the new search", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    const before = (await carsOf(h, first?.id ?? "")).filter((car) => car.status === "shown");
+    expect(before.map((car) => car.shownSeq).sort()).toEqual([1, 2, 3]);
+    SEARCH_ID.value = first?.id ?? "";
+    h.clock.advanceMinutes(5);
+    const changedAt = h.clock.now();
+    await says(h, phone, "any price");
+
+    const changed = await live(h, scope);
+    expect(changed).toMatchObject({ replaces: first?.id, priceMax: 50_000 });
+    // The read-back's cards are the next three, none of them a car of 1 to 3.
+    const cards = await carsOfText(h, changed?.readBackActionId);
+    expect(cards).toHaveLength(3);
+    expect(cards.map((car) => car.shownSeq)).toEqual([4, 5, 6]);
+    const seenVins = before.map((car) => car.vin);
+    expect(cards.some((car) => seenVins.includes(car.vin))).toBe(false);
+    const sent = h.messaging.bodies(phone).at(-1) ?? "";
+    expect(sent).toMatch(
+      /^Changed\. Watching for: Honda CR-V\.\nUnder \$50,000\. Within 50 miles of 33101\.\n[^\n]+\n\nHere are the newest matches you have not seen yet\. The cars I already showed you keep their numbers\.\n\n4\. /,
+    );
+    expect(sent).toContain("\n\n6. ");
+    expect(sent).not.toMatch(/^[123]\. /m);
+    // In the new search, cars 1 to 3 are shown as they were: number, time and price.
+    const rows = await carsOf(h, changed?.id ?? "");
+    for (const old of before) {
+      const kept = rows.find((row) => row.vin === old.vin);
+      expect(kept, old.vin).toMatchObject({
+        status: "shown",
+        origin: "saved",
+        shownSeq: old.shownSeq,
+        shownAt: old.shownAt,
+        shownPrice: old.shownPrice,
+      });
+      expect(kept?.id).not.toBe(old.id);
+      expect(kept?.expiresAt.getTime()).toBe(changedAt.getTime() + 45 * DAY_MS);
+    }
+    // A first result never shown keeps a considered car's life.
+    for (const row of rows.filter((car) => car.status === "considered")) {
+      expect(row.expiresAt.getTime()).toBe(changedAt.getTime() + 7 * DAY_MS);
+    }
+    expect(lastOutput(h)).toMatchObject({
+      ok: true,
+      status: "saved",
+      search_id: changed?.id,
+      already_shown_kept: 3,
+      note: expect.stringContaining(
+        "The cars the buyer was already shown keep their numbers and were not shown again.",
+      ),
+    });
+
+    // The model's note names each car once, by its row in the live search.
+    await says(h, phone, "what am i watching");
+    const request = h.model.requests.at(-1);
+    const shown = (request ? whatTheModelKnows(request).cars_shown_recently : []) as {
+      listing_id: string;
+      search_id: string;
+    }[];
+    expect(shown).toHaveLength(6);
+    expect(new Set(shown.map((car) => car.listing_id)).size).toBe(6);
+    expect(shown.every((car) => car.search_id === changed?.id)).toBe(true);
+    // And car_details by that id is the car the buyer knows as number 2.
+    const two = rows.find((row) => row.shownSeq === 2);
+    SEARCH_ID.value = two?.id ?? "";
+    await says(h, phone, "tell me about it");
+    expect(lastOutput(h)).toMatchObject({
+      ok: true,
+      car: { listing_id: two?.id, number_shown_with: 2, search_id: changed?.id },
+    });
+  });
+
+  it("shows no car twice across quick changes, and says so when every match was already shown", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const shownOnce: string[] = [];
+    const noteCards = async () => {
+      const search = await live(h, scope);
+      SEARCH_ID.value = search?.id ?? "";
+      const cards = await carsOfText(h, search?.readBackActionId);
+      shownOnce.push(...cards.map((car) => car.vin));
+      return cards;
+    };
+    await noteCards();
+    const counts: number[] = [];
+    for (const text of ["any price", "civics too", "wider", "wider still"]) {
+      h.clock.advanceMinutes(2);
+      await says(h, phone, text);
+      counts.push((await noteCards()).length);
+    }
+    // CR-Vs 4 to 6, then three Civics, then the last three Civics, then nothing new.
+    expect(counts).toEqual([3, 3, 3, 0]);
+    expect(shownOnce).toHaveLength(12);
+    expect(new Set(shownOnce).size).toBe(12);
+    const last = h.messaging.bodies(phone).at(-1) ?? "";
+    expect(last).toMatch(
+      /\n\nNothing new to show you right now: the newest matches are cars you have already seen\. They keep their numbers\.$/,
+    );
+    expect(last).not.toMatch(/^\d+\. /m);
+    expect(
+      h.messaging
+        .partsSent(phone)
+        .at(-1)
+        ?.map((part) => part.type),
+    ).toEqual(["text"]);
+    expect(lastOutput(h)).toMatchObject({ ok: true, already_shown_kept: 12, cars_shown: [] });
+    // Every car of the live search is shown, under the number it was first shown with.
+    const rows = await carsOf(h, SEARCH_ID.value);
+    expect(rows.filter((row) => row.status === "shown").map((row) => row.shownSeq)).toEqual(
+      expect.arrayContaining([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+    );
+    // show_matches on it has nothing left to offer.
+    expect(rows.some((row) => row.status === "considered")).toBe(false);
+  });
+
+  it("carries nothing when the change's read-back does not go out, and leaves the old search as it was", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    SEARCH_ID.value = first?.id ?? "";
+    const before = await carsOf(h, first?.id ?? "");
+    h.messaging.mode = "refuse";
+    await says(h, phone, "any price");
+    const all = await searchesOf(h, scope);
+    const dead = all.find((row) => row.id !== first?.id);
+    expect(dead?.status).toBe("pending");
+    expect(all.find((row) => row.id === first?.id)?.status).toBe("active");
+    const sortById = (rows: typeof before) => [...rows].sort((a, b) => (a.id < b.id ? -1 : 1));
+    expect(sortById(await carsOf(h, first?.id ?? ""))).toEqual(sortById(before));
+    const deadRows = await carsOf(h, dead?.id ?? "");
+    expect(deadRows.length).toBeGreaterThan(3);
+    expect(deadRows.every((row) => row.status === "considered" && row.shownAt === null)).toBe(true);
+    expect(lastOutput(h)).not.toHaveProperty("already_shown_kept");
+    // And the buyer's next list still carries on from the old search's three.
+    h.messaging.mode = "ok";
+    await says(h, phone, "any price");
+    const cards = await carsOfText(h, (await live(h, scope))?.readBackActionId);
+    expect(cards.map((car) => car.shownSeq)).toEqual([4, 5, 6]);
+  });
+
+  it("leaves a car told gone under the old search out of the carry", async () => {
+    const h = changing();
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    const first = await live(h, scope);
+    SEARCH_ID.value = first?.id ?? "";
+    const [told] = (await carsOf(h, first?.id ?? "")).filter((row) => row.shownSeq === 1);
+    // An alert told the buyer it is gone, though the provider still lists it.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(listings)
+        .set({ status: "gone" })
+        .where(eq(listings.id, told?.id ?? "")),
+    );
+    await says(h, phone, "any price");
+    const changed = await live(h, scope);
+    const rows = await carsOf(h, changed?.id ?? "");
+    const again = rows.find((row) => row.vin === told?.vin);
+    // Not carried: a car of its own in the new search, never shown under it before now.
+    expect(again?.shownSeq === 1).toBe(false);
+    expect(rows.filter((row) => row.shownSeq !== null && row.shownSeq <= 3)).toHaveLength(2);
+    expect(lastOutput(h)).toMatchObject({ already_shown_kept: 2 });
+    expect((await carsOf(h, first?.id ?? "")).find((row) => row.id === told?.id)?.status).toBe(
+      "gone",
+    );
+  });
+});
+
 /** The id the scripts above name, set by each test before the text that uses it. */
 const SEARCH_ID = { value: "" };
 
