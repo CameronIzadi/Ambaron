@@ -112,6 +112,68 @@ describe("the stand-in listings provider", () => {
     expect((await desk.search(listingQuery({ vins: [added.vin] }))).listings).toEqual([]);
   });
 
+  it("gives its made-up cars a fixed spread of dealer fees, which the desk keeps", async () => {
+    const { fake, desk } = standIn();
+    const cars = fake.all();
+    const spread: Record<string, number> = {};
+    for (const car of cars) {
+      const key = `${car.fee_disclosure} ${car.estimated_dealer_fees ?? "none"}`;
+      spread[key] = (spread[key] ?? 0) + 1;
+    }
+    expect(spread).toEqual({
+      "not_disclosed none": 20,
+      "not_disclosed 799": 2,
+      "added 1299": 4,
+      "added 999": 3,
+      "added none": 2,
+      "itemized none": 5,
+      "included none": 3,
+      "no_dealer_fees none": 3,
+    });
+    // Most say nothing of their fees, and a car that lists them is one whose price with fees
+    // is above its price; no other car's is.
+    expect(cars.filter((car) => car.fee_disclosure === "not_disclosed").length).toBeGreaterThan(
+      cars.length / 2,
+    );
+    for (const car of cars) {
+      expect(car.fee_disclosure === "itemized", car.id).toBe(car.price_with_fees > car.price);
+    }
+    // The first Honda CR-V results around the ZIP code, newest first, which the demo and the
+    // tests may rely on.
+    const crv = await desk.search(
+      listingQuery({ postalCode: FAKE_POSTAL_CODE, makes: ["Honda"], models: ["CR-V"] }),
+    );
+    expect(
+      crv.listings.map((car) => [car.ref.slice(0, 8), car.feeDisclosure, car.estimatedDealerFees]),
+    ).toEqual([
+      ["fake0000", "itemized", null],
+      ["fake0035", "no_dealer_fees", null],
+      ["fake0014", "added", 1_299],
+      ["fake0028", "not_disclosed", null],
+      ["fake0007", "added", 999],
+      ["fake0021", "included", null],
+    ]);
+    // The same every time.
+    expect(new FakeListings({ clock: new ManualClock(NOW) }).all()).toEqual(cars);
+  });
+
+  it("adds a car that says nothing of its fees unless a test gives them, and changes them on request", async () => {
+    const { fake, desk } = standIn();
+    const plain = fake.add({ make: "Honda", model: "CR-V" });
+    expect(plain).toMatchObject({ estimated_dealer_fees: null, fee_disclosure: "not_disclosed" });
+    const given = fake.add({ estimated_dealer_fees: 1_299, fee_disclosure: "added" });
+    const [stored] = (await desk.search(listingQuery({ vins: [given.vin] }))).listings;
+    expect(stored).toMatchObject({ estimatedDealerFees: 1_299, feeDisclosure: "added" });
+    fake.setFees(given.vin, { fee_disclosure: "itemized", estimated_dealer_fees: null });
+    const [changed] = (await desk.search(listingQuery({ vins: [given.vin] }))).listings;
+    expect(changed).toMatchObject({ estimatedDealerFees: null, feeDisclosure: "itemized" });
+    fake.setFees(given.vin, { estimated_dealer_fees: 999 });
+    expect(fake.all().find((car) => car.vin === given.vin)).toMatchObject({
+      estimated_dealer_fees: 999,
+      fee_disclosure: "itemized",
+    });
+  });
+
   it("works out the median price of what a query matches", async () => {
     const clock = new ManualClock(NOW);
     const fake = new FakeListings({ clock, cars: [] });
