@@ -31,9 +31,10 @@
  * (HTTP 400, Linq code 1005), and that second request, the text's words alone, was taken by
  * Linq and delivered: the second request has met the live service, once. No text with a
  * picture has yet been delivered by this code. The cause of the refusals is open: a .webp
- * ending is not the whole of it. The likely cause, not proven, is a dealer's site that serves a
- * WebP file at a .jpg address to an asker that accepts WebP. Linq's own words for a refusal are
- * not kept, by design.
+ * ending is not the whole of it. One of the two photos' hosts was seen, when asked from this
+ * machine, to serve a WebP file at its .jpg address to an asker that says it accepts WebP;
+ * whether that is why Linq refused is not proven. Linq's own words for a refusal are not kept,
+ * by design.
  *
  * Still not run by this code: a text with a picture delivered, the contact card's share,
  * message.failed, and a delivery signed by Linq's own servers. A hand-written probe on 2026-11-27, outside this code, sent one text of words
