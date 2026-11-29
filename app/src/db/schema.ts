@@ -1,4 +1,6 @@
 // Database tables. Keep this file free of local imports: drizzle-kit loads it by itself.
+// The tables each later part of phase 1 adds go in that part's own file in src/db/schema/
+// (pass.ts says how), which imports from here and is never imported by this file.
 //
 // Every table that holds a customer's data has a customer_id column. Row security on that
 // column, grants and CHECK constraints are added in a hand-written migration

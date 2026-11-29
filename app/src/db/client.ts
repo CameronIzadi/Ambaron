@@ -8,7 +8,15 @@ import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
-import * as schema from "./schema.js";
+import * as features from "./schema/features.js";
+import * as live from "./schema/live.js";
+import * as pass from "./schema/pass.js";
+import * as shipping from "./schema/shipping.js";
+import * as core from "./schema.js";
+
+// Every table, from src/db/schema.ts and from each part's own file in src/db/schema/. A new
+// file there is added here and nowhere else in the code: drizzle.config.ts reads the folder.
+const schema = { ...core, ...features, ...live, ...pass, ...shipping };
 
 export type Schema = typeof schema;
 /** The database handle. Works the same for hosted Postgres and for the in-process PGlite. */
