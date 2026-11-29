@@ -1,9 +1,14 @@
 // What a migrated database itself holds to: the run role and its rights, the kinds of
 // action every part of the runtime records, and which column only the owner role may set.
 
+import { fileURLToPath } from "node:url";
 import { eq, type SQL, sql } from "drizzle-orm";
+import type { PgliteDatabase } from "drizzle-orm/pglite";
+import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { failureText } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/client.js";
+import { RunRoleRefused } from "../src/db/run-role.js";
 import { passes } from "../src/db/schema/pass.js";
 import {
   type ActionKind,
@@ -308,6 +313,334 @@ describe("the migrations, where the run role is already there with too many righ
     } finally {
       await local.close();
     }
+  });
+});
+
+// A hosted Postgres gives the database's owner CREATEROLE and CREATEDB and not superuser. On
+// PostgreSQL 16 or later such a user that makes a role is given it back with ADMIN but
+// without SET, and 0001's own block then cannot enter it. src/db/run-role.ts prepares the
+// role before the migrations run. These always use the in-process database, because they
+// make roles and change the session's user.
+describe("the migrations, run by a database owner that is not a superuser", () => {
+  const CANNOT_ENTER =
+    "the user that runs the migrations cannot enter the role ambaron_app: its membership must allow SET";
+
+  /** A fresh in-process database whose session now runs as an owner like a hosted one. */
+  async function asHostedOwner(before: string[] = []): Promise<Database> {
+    const local = createDatabase();
+    try {
+      for (const statement of [
+        "create role hosted_owner login createrole createdb",
+        `do $$ begin execute format('alter database %I owner to hosted_owner', current_database()); end $$`,
+        ...before,
+        // SET SESSION AUTHORIZATION and not SET ROLE: membership is checked against the
+        // session's user, so a SET ROLE alone would not meet the fault. PGlite has one
+        // connection, so this holds for everything the database does from here on.
+        "set session authorization hosted_owner",
+      ]) {
+        await local.db.execute(sql.raw(statement));
+      }
+      return local;
+    } catch (error) {
+      await local.close().catch(() => {});
+      throw error;
+    }
+  }
+
+  async function ask<Row>(local: Database, query: SQL): Promise<Row[]> {
+    return ((await local.db.execute(query)) as unknown as { rows: Row[] }).rows;
+  }
+
+  /** Who a run in the scope of one of two customers the owner made is, and whom it sees. */
+  async function enterScope(local: Database): Promise<{ name: string | undefined; ok: boolean }> {
+    const made = await systemRun(local.db, (tx) =>
+      tx.insert(customers).values([{}, {}]).returning({ id: customers.id }),
+    );
+    const [mine, theirs] = made.map((row) => row.id);
+    const scope = customerScope(local.db, mine ?? "");
+    const run = await scope.run(async (tx) => {
+      const who = (await tx.execute(sql`select current_user::text as name`)) as unknown as {
+        rows: { name: string }[];
+      };
+      const seen = await tx.select({ id: customers.id }).from(customers);
+      return { name: who.rows[0]?.name, seen: seen.map((row) => row.id) };
+    });
+    return {
+      name: run.name,
+      ok: run.seen.length === 1 && run.seen[0] === mine && !run.seen.includes(theirs ?? ""),
+    };
+  }
+
+  it("migrates, and a run can enter its scope and see only its own customer", async () => {
+    const local = await asHostedOwner();
+    try {
+      await local.migrate();
+      const [me] = await ask<{ name: string; rolsuper: boolean }>(
+        local,
+        sql`select current_user::text as name, rolsuper from pg_roles where rolname = current_user`,
+      );
+      expect(me).toEqual({ name: "hosted_owner", rolsuper: false });
+      const memberships = await ask<{ set: boolean }>(
+        local,
+        sql`select m.set_option as set from pg_auth_members m
+             where m.roleid = 'ambaron_app'::regrole
+               and m.member = (select oid from pg_roles where rolname = current_user)`,
+      );
+      expect(memberships.some((row) => row.set)).toBe(true);
+      expect(await enterScope(local)).toEqual({ name: "ambaron_app", ok: true });
+      // And a second migration, as at the next deploy, changes nothing and still works.
+      await local.migrate();
+      expect(await enterScope(local)).toEqual({ name: "ambaron_app", ok: true });
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("fails in 0001 itself in that setup when the step before the migrations is skipped", async () => {
+    // The control: proves the test above meets the fault and does not pass by accident.
+    const local = await asHostedOwner();
+    try {
+      const folder = fileURLToPath(new URL("../drizzle", import.meta.url));
+      const drizzleOnly = migratePglite(
+        local.db as unknown as PgliteDatabase<Record<string, never>>,
+        {
+          migrationsFolder: folder,
+        },
+      );
+      expect(await refusal(drizzleOnly)).toContain("its membership must allow SET");
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("migrates when the role is there already with a membership that cannot SET it", async () => {
+    // What a first failed attempt leaves behind: the owner made the role, and the server
+    // gave it back with ADMIN and without SET.
+    const local = await asHostedOwner();
+    try {
+      await local.db.execute(sql.raw("create role ambaron_app nologin"));
+      const [before] = await ask<{ set: boolean; admin: boolean }>(
+        local,
+        sql`select m.set_option as set, m.admin_option as admin from pg_auth_members m
+             where m.roleid = 'ambaron_app'::regrole
+               and m.member = (select oid from pg_roles where rolname = current_user)`,
+      );
+      expect(before).toEqual({ set: false, admin: true });
+      await local.migrate();
+      expect(await enterScope(local)).toEqual({ name: "ambaron_app", ok: true });
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("stops in fixed words when the owner may not grant a role someone else made", async () => {
+    // Another database's owner on the same server made the role: this owner has no ADMIN
+    // on it and cannot make itself a member.
+    const local = await asHostedOwner(["create role ambaron_app nologin"]);
+    try {
+      expect(await refusal(local.migrate())).toContain(CANNOT_ENTER);
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("migrates when the owner may not grant the role and can enter it through a group", async () => {
+    // Someone else made the role and gave this owner a membership that cannot SET it, and a
+    // way in through a group. Entering the role is what counts, not who may grant it.
+    const local = await asHostedOwner([
+      "create role ambaron_app nologin",
+      "create role deploy_group nologin",
+      "grant ambaron_app to deploy_group with set true, inherit false",
+      "grant deploy_group to hosted_owner with set true, inherit false",
+      "grant ambaron_app to hosted_owner with set false, inherit false",
+    ]);
+    try {
+      await local.migrate();
+      expect(await enterScope(local)).toEqual({ name: "ambaron_app", ok: true });
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("says which refusal it was in words an entry point may print", async () => {
+    // The database gives every RAISE the same code, so the code alone would not tell the
+    // person migrating what to put right.
+    const local = await asHostedOwner(["create role ambaron_app nologin"]);
+    try {
+      const error = await local.migrate().then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      );
+      expect(error).toBeInstanceOf(RunRoleRefused);
+      expect((error as Error).message).toBe(CANNOT_ENTER);
+      expect((error as Error).cause).toBeUndefined();
+      expect(failureText(error)).toBe(CANNOT_ENTER);
+    } finally {
+      await local.close();
+    }
+  });
+});
+
+describe("the run role, checked again at every migration", () => {
+  const TOO_MANY =
+    "the role ambaron_app already exists with rights a run must not have: it must not be a superuser or have LOGIN, BYPASSRLS, CREATEROLE, CREATEDB or REPLICATION";
+
+  it("is refused when it is a member of another role", async () => {
+    const local = createDatabase();
+    try {
+      for (const statement of [
+        "create role ambaron_app nologin",
+        "create role some_group nologin",
+        "grant some_group to ambaron_app",
+      ]) {
+        await local.db.execute(sql.raw(statement));
+      }
+      expect(await refusal(local.migrate())).toContain(
+        "the role ambaron_app is a member of another role: a run must have only the rights the migrations grant it",
+      );
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("is refused at the next deploy when it was given BYPASSRLS after the first", async () => {
+    const local = createDatabase();
+    try {
+      await local.migrate();
+      await local.db.execute(sql.raw("alter role ambaron_app bypassrls"));
+      expect(await refusal(local.migrate())).toContain(TOO_MANY);
+    } finally {
+      await local.close();
+    }
+  });
+});
+
+describe("what the run role may do in effect, not only what is granted to it by name", () => {
+  // Rights reach a role directly, through PUBLIC, or through a role it is a member of. The
+  // tests above read direct grants. These ask the server what the role may do in the end.
+  const TABLE_RIGHTS = [
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "TRUNCATE",
+    "REFERENCES",
+    "TRIGGER",
+  ];
+
+  it("has on every table in public exactly the rights granted to it directly", async () => {
+    const rows = await rowsOf<{
+      table: string;
+      right: string;
+      effective: boolean;
+      direct: boolean;
+    }>(
+      sql.raw(`
+      select c.relname as table, r.right_name as right,
+             has_table_privilege('ambaron_app', c.oid, r.right_name) as effective,
+             exists (
+               select from aclexplode(c.relacl) a
+                where a.grantee = 'ambaron_app'::regrole and a.privilege_type = r.right_name
+             ) as direct
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        cross join unnest(array['${TABLE_RIGHTS.join("','")}']) as r(right_name)
+       where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
+       order by 1, 2`),
+    );
+    // Every table of a customer's rows is among those asked about, so the query found them.
+    const asked = new Set(rows.map((row) => row.table));
+    expect(SCOPED_TABLES.filter((table) => !asked.has(table))).toEqual([]);
+    expect(rows.filter((row) => row.effective !== row.direct)).toEqual([]);
+  });
+
+  it("has on every column exactly what was granted to it on the column or its table", async () => {
+    // A grant on one column, to PUBLIC or to a role, does not show in the table's own rights,
+    // so each column is asked about too.
+    const rows = await rowsOf<{ column: string; right: string }>(
+      sql.raw(`
+      select c.relname || '.' || t.attname as column, r.right_name as right
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        join pg_attribute t on t.attrelid = c.oid and t.attnum > 0 and not t.attisdropped
+        cross join unnest(array['SELECT','INSERT','UPDATE','REFERENCES']) as r(right_name)
+       where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
+         and has_column_privilege('ambaron_app', c.oid, t.attnum, r.right_name)
+             is distinct from (
+               exists (select from aclexplode(c.relacl) a
+                        where a.grantee = 'ambaron_app'::regrole and a.privilege_type = r.right_name)
+               or exists (select from aclexplode(t.attacl) a
+                           where a.grantee = 'ambaron_app'::regrole and a.privilege_type = r.right_name))
+       order by 1, 2`),
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("owns nothing in the database, and not the database", async () => {
+    // An owner may do anything to what it owns, whatever was granted.
+    const owned = await rowsOf<{ what: string }>(sql`
+      select 'relation ' || c.relname as what from pg_class c
+       where c.relowner = 'ambaron_app'::regrole
+      union all
+      select 'function ' || p.proname from pg_proc p where p.proowner = 'ambaron_app'::regrole
+      union all
+      select 'schema ' || n.nspname from pg_namespace n where n.nspowner = 'ambaron_app'::regrole
+      union all
+      select 'database ' || d.datname from pg_database d
+       where d.datdba = 'ambaron_app'::regrole and d.datname = current_database()`);
+    expect(owned).toEqual([]);
+  });
+
+  it("is a member of no role and has none of the rights that would skip row security", async () => {
+    const [role] = await rowsOf<Record<string, boolean | number>>(sql`
+      select rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication, rolcanlogin,
+             (select count(*)::int from pg_auth_members m where m.member = r.oid) as memberships
+        from pg_roles r where rolname = 'ambaron_app'`);
+    expect(role).toEqual({
+      rolsuper: false,
+      rolbypassrls: false,
+      rolcreaterole: false,
+      rolcreatedb: false,
+      rolreplication: false,
+      rolcanlogin: false,
+      memberships: 0,
+    });
+  });
+
+  it("can create nothing, reach nothing of the migrations' own, and borrow no owner's rights", async () => {
+    const [rights] = await rowsOf<Record<string, boolean>>(sql`
+      select has_schema_privilege('ambaron_app', 'public', 'CREATE') as public_create,
+             has_schema_privilege('ambaron_app', 'drizzle', 'USAGE') as drizzle_usage,
+             has_database_privilege('ambaron_app', current_database(), 'CREATE') as database_create,
+             has_database_privilege('ambaron_app', current_database(), 'CONNECT') as database_connect,
+             has_database_privilege('ambaron_app', current_database(), 'TEMPORARY') as database_temporary`);
+    expect(rights).toEqual({
+      public_create: false,
+      drizzle_usage: false,
+      database_create: false,
+      // These two come from PUBLIC, which every role is in, and were looked at on purpose.
+      // CONNECT means nothing to a role that cannot log in. TEMPORARY lets a run make a
+      // temporary table of its own, which holds only what the run itself puts there and
+      // shows it no other buyer's rows.
+      database_connect: true,
+      database_temporary: true,
+    });
+    // A function that runs with its owner's rights would let a run step outside its scope.
+    const definers = await rowsOf<{ name: string }>(sql`
+      select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.prosecdef`);
+    expect(definers).toEqual([]);
+    const sequences = await rowsOf<{
+      name: string;
+      usage: boolean;
+      read: boolean;
+      write: boolean;
+    }>(sql`
+      select c.relname as name,
+             has_sequence_privilege('ambaron_app', c.oid, 'USAGE') as usage,
+             has_sequence_privilege('ambaron_app', c.oid, 'SELECT') as read,
+             has_sequence_privilege('ambaron_app', c.oid, 'UPDATE') as write
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relkind = 'S'`);
+    expect(sequences.filter((row) => row.usage || row.read || row.write)).toEqual([]);
   });
 });
 
