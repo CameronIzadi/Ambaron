@@ -528,14 +528,17 @@ describe("the server, started with stand-ins for its parts", () => {
         http: { fetch: () => new Response() },
         migrate: async () => {},
         housekeeping: async () => ({}),
+        start: () => {},
       }),
     }));
+    // The real one would leave its listeners for stop signals on this test worker's process.
+    vi.doMock("../src/stop.js", () => ({ handleStopSignals: () => ({}) }));
     vi.doMock("../src/config.js", async (original) => ({
       ...(await original<typeof import("../src/config.js")>()),
       // A developer's .env must not reach a test.
       loadEnvFile: () => "missing",
     }));
-    // Inngest's queue, so that the server sets no housekeeping timer of its own.
+    // The app is a stand-in here, so nothing is started whichever queue is named.
     vi.stubEnv("AMBARON_ENV", "test");
     vi.stubEnv("QUEUE", "inngest");
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -555,6 +558,7 @@ describe("the server, started with stand-ins for its parts", () => {
     } finally {
       vi.doUnmock("@hono/node-server");
       vi.doUnmock("../src/app.js");
+      vi.doUnmock("../src/stop.js");
       vi.doUnmock("../src/config.js");
       vi.unstubAllEnvs();
       vi.resetModules();

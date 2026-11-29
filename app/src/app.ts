@@ -6,7 +6,7 @@ import type { MessageGate } from "./agent/gates.js";
 import type { ModelClient } from "./agent/model.js";
 import { DemoModel } from "./agent/models/demo.js";
 import { OpenAIModel } from "./agent/models/openai.js";
-import { Runner } from "./agent/runner.js";
+import { RETRY_COOLDOWN_SECONDS, RETRY_TOO_SOON, Runner } from "./agent/runner.js";
 import { optOutGate } from "./alerts/opt-out.js";
 import { Alerts } from "./alerts/runner.js";
 import type { AlertRunner } from "./alerts/types.js";
@@ -40,7 +40,9 @@ import { TimerHandlers } from "./timers/handlers.js";
 import { timerSettingsFrom } from "./timers/settings.js";
 import { TimerSweep } from "./timers/sweep.js";
 import { createWorkflows } from "./workflows/inngest.js";
+import { type PoolStopped, WorkerPool } from "./workflows/pool.js";
 import { type EventQueue, InlineQueue } from "./workflows/queue.js";
+import { Ticker } from "./workflows/ticker.js";
 
 /** Parts a test or a script may swap in. Anything left out gets its default. */
 export interface Overrides {
@@ -79,6 +81,30 @@ export interface Overrides {
    * here. Only for tests of the runner's seam. Nothing else may pass it.
    */
   gates?: readonly MessageGate[];
+  /**
+   * For the server only: with QUEUE=inline, events are run by a worker pool that answers the
+   * router at once and polls the database (src/workflows/pool.ts), in place of the inline
+   * queue, and start() and stop() run the poll and housekeeping on a schedule. Tests, the demo
+   * and the eval leave it out and keep the inline queue. A test may pass the timings.
+   */
+  background?: boolean | BackgroundTimings;
+}
+
+/** How often the background work runs. Left out, the pool's POLL_EVERY_MS and HOUSEKEEPING_EVERY_MS. */
+export interface BackgroundTimings {
+  pollEveryMs?: number;
+  housekeepingEveryMs?: number;
+  /** Where the pool's and housekeeping's fixed failure lines go. */
+  log?: (line: string) => void;
+}
+
+/** How often the server runs housekeeping when nothing else schedules it (QUEUE=inline). */
+export const HOUSEKEEPING_EVERY_MS = 60_000;
+
+/** What a stop found: how many jobs were still running at the deadline, and how many events were let go. */
+export interface StopReport {
+  stillRunning: number;
+  released: number;
 }
 
 export interface Ambaron {
@@ -114,6 +140,8 @@ export interface Ambaron {
   listingSweep: ListingSweep;
   /** The in-process queue, when one is in use. */
   inlineQueue: InlineQueue | undefined;
+  /** The server's worker pool, when it is built with `background` and QUEUE=inline. */
+  pool: WorkerPool | undefined;
   /** The stand-in providers, when no real ones are connected. */
   fakes: { messaging: FakeMessaging } | undefined;
   /** The dealer channel's stand-in, when DEALER_EMAIL is "stand-in". Never in production. */
@@ -138,6 +166,21 @@ export interface Ambaron {
   timerSweep: TimerSweep;
   /** The check of buyers' searches, by itself. For tests. */
   searchCheck: SearchCheck;
+  /**
+   * Starts the background work, when the app was built with `background`: the pool's poll and
+   * housekeeping, a pass of each at once and then on their schedules. With QUEUE=inngest it
+   * starts nothing, because Inngest calls in. A second call does nothing.
+   */
+  start(): void;
+  /**
+   * Takes no new work, ends the poll and housekeeping's schedule, and waits up to `graceMs` for
+   * running jobs and the housekeeping pass in flight. Then lets go of every event this process
+   * still holds, so another server picks it up at once. Does not close the database: the caller
+   * does that after. A second call returns the first call's promise.
+   */
+  stop(graceMs: number): Promise<StopReport>;
+  /** True from the first call of stop(). */
+  stopping(): boolean;
   migrate(): Promise<void>;
   close(): Promise<void>;
 }
@@ -405,7 +448,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
 
   let queue: EventQueue;
   let inlineQueue: InlineQueue | undefined;
+  let pool: WorkerPool | undefined;
   let inngestHandler: Handler | undefined;
+  const background: BackgroundTimings =
+    typeof overrides.background === "object" ? overrides.background : {};
 
   if (config.QUEUE === "inngest") {
     const workflows = createWorkflows(
@@ -422,6 +468,28 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     );
     queue = workflows.queue;
     inngestHandler = workflows.handler;
+  } else if (overrides.background) {
+    pool = new WorkerPool({
+      workers: config.QUEUE_WORKERS,
+      handler: async (customerId) => {
+        try {
+          await runner.processWaiting(customerId);
+        } catch (error) {
+          // Not a failure: the buyer's oldest event failed a moment ago and is left alone
+          // for its cooldown, and the poll comes back to it. Inngest needs the throw, to
+          // delay its own retry; here it would only fill the log.
+          if (!(error instanceof Error && error.message === RETRY_TOO_SOON)) {
+            throw error;
+          }
+        }
+      },
+      // The router is built below, after the queue it is handed.
+      findWaiting: () =>
+        router ? router.waitingCustomers(RETRY_COOLDOWN_SECONDS) : Promise.resolve([]),
+      ...(background.pollEveryMs !== undefined ? { pollEveryMs: background.pollEveryMs } : {}),
+      ...(background.log ? { log: background.log } : {}),
+    });
+    queue = pool;
   } else {
     inlineQueue = new InlineQueue(overrides.inlineQueueMode ?? "immediate");
     inlineQueue.setHandler((job) => runner.processWaiting(job.customerId));
@@ -435,6 +503,46 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     messaging: adapters.messaging,
     signUpRequired: config.SIGNUP_REQUIRED === "on",
   });
+
+  // The server's schedule for housekeeping, with the pool. With Inngest, Inngest runs it.
+  const housekeepingTicker = pool
+    ? new Ticker({
+        everyMs: background.housekeepingEveryMs ?? HOUSEKEEPING_EVERY_MS,
+        work: housekeeping,
+        // A database error carries the query's values, which can be the buyer's text, their
+        // number or an approval link's sealed text, so the ticker prints only its class.
+        failure: "housekeeping failed",
+        ...(background.log ? { log: background.log } : {}),
+      })
+    : undefined;
+  let started = false;
+  let stopped: Promise<StopReport> | undefined;
+  const start = () => {
+    if (started || stopped) {
+      return;
+    }
+    started = true;
+    pool?.start();
+    housekeepingTicker?.start();
+  };
+  const stop = (graceMs: number): Promise<StopReport> => {
+    stopped ??= (async () => {
+      const deadline = Date.now() + graceMs;
+      // A job finishes the event it holds and does not start the buyer's next one, which is
+      // left in the database for another server.
+      runner.stopClaiming();
+      const pass = housekeepingTicker?.stop() ?? Promise.resolve();
+      const jobs: PoolStopped = pool ? await pool.stop(graceMs) : { stillRunning: [] };
+      await settledBy(pass, deadline);
+      // With Inngest there is no pool: the runs it called in for are waited for here.
+      while (runner.holding() > 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const stillRunning = pool ? jobs.stillRunning.length : runner.holding();
+      return { stillRunning, released: await runner.releaseHeld() };
+    })();
+    return stopped;
+  };
 
   const http = createHttpApp({
     router,
@@ -473,7 +581,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
     now: () => clock.now(),
     inngestHandler,
-    health: databaseHealth(db),
+    // Unhealthy from the moment a stop begins, so the host sends this instance nothing more.
+    health: databaseHealth(db, { stopping: () => stopped !== undefined }),
   });
 
   return {
@@ -494,12 +603,29 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     fakeListings,
     listingSweep,
     inlineQueue,
+    pool,
     fakes,
     fakeDealerEmail,
     housekeeping,
     timerSweep,
     searchCheck,
+    start,
+    stop,
+    stopping: () => stopped !== undefined,
     migrate: () => database.migrate(),
     close: () => database.close(),
   };
+}
+
+/** Waits for a promise until a moment on the real clock, and no longer. */
+async function settledBy(work: Promise<unknown>, deadline: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
+  });
+  try {
+    await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

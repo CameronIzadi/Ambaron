@@ -185,7 +185,55 @@ export const RETRY_TOO_SOON =
  * from the database, lets the model propose, lets code decide, and ends.
  */
 export class Runner {
+  /** The events this process holds a claim on right now, with the attempt each was claimed at. */
+  private readonly held = new Map<string, number>();
+  /** Set when the process is stopping (stopClaiming): from then on no event is claimed here. */
+  private claimsStopped = false;
+
   constructor(private readonly deps: RunnerDeps) {}
+
+  /** How many events this process holds a claim on right now. */
+  holding(): number {
+    return this.held.size;
+  }
+
+  /**
+   * Claims nothing more in this process. A stopping server's jobs finish the event they hold
+   * and do not start the buyer's next one: that one is left in the database for another server.
+   */
+  stopClaiming(): void {
+    this.claimsStopped = true;
+  }
+
+  /**
+   * Lets go of every event this process still holds, when a stop's grace has run out: each
+   * goes back to `received` if its claim is still this run's, so another server's poll finds
+   * it at once instead of after STALE_CLAIM_MINUTES. The run it belonged to finds its claim
+   * gone at its next write (ClaimLost) and stops. The attempt stays counted: a run cut off by
+   * a stop is one of the event's tries, as a run cut off by a crash is. A text that was
+   * mid-send when the run was cut off is left as after any crash, for the outbox's sweeps
+   * (rule 3). Returns how many events were let go.
+   */
+  async releaseHeld(): Promise<number> {
+    let released = 0;
+    for (const [eventId, attempt] of [...this.held]) {
+      const rows = await systemRun(this.deps.db, (tx) =>
+        tx
+          .update(events)
+          .set({ status: "received" })
+          .where(
+            and(
+              eq(events.id, eventId),
+              eq(events.attempts, attempt),
+              eq(events.status, "processing"),
+            ),
+          )
+          .returning({ id: events.id }),
+      );
+      released += rows.length;
+    }
+    return released;
+  }
 
   /**
    * What a queue job calls. Runs this customer's unfinished events one after another,
@@ -262,6 +310,9 @@ export class Runner {
    * queue jobs go through processWaiting, which keeps the order.
    */
   async processEvent(eventId: string): Promise<RunSummary> {
+    if (this.claimsStopped) {
+      return NOTHING;
+    }
     const now = this.deps.clock.now();
     const deadClaim = new Date(now.getTime() - STALE_CLAIM_MINUTES * 60_000);
     // Claim the event in one update, so only one worker starts on it. A claim that has not
@@ -293,6 +344,7 @@ export class Runner {
       attempt: event.attempts,
       now: () => this.deps.clock.now(),
     });
+    this.held.set(event.id, event.attempts);
     try {
       if (event.attempts > MAX_ATTEMPTS) {
         await this.giveUp(scope, event, "its runs kept dying");
@@ -331,6 +383,12 @@ export class Runner {
         return NOTHING;
       }
       throw error;
+    } finally {
+      // Only this run's own entry: a run of this process may have taken the event over at a
+      // later attempt after this one went quiet.
+      if (this.held.get(event.id) === event.attempts) {
+        this.held.delete(event.id);
+      }
     }
   }
 
