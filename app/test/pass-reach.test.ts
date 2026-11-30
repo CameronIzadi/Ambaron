@@ -446,6 +446,35 @@ describe("a dealer the reach cannot settle", () => {
     expect(passReachText(counts)).toContain("at least 1");
   });
 
+  it("counts nothing unsettled as reachable when the deadline falls on dealers worked on side by side, whichever has settled", async () => {
+    // Which dealers have settled when the deadline fires depends on timing: only the floor is
+    // promised, so only what holds under any order is asserted here.
+    let asked = 0;
+    const hanging: DealerSiteReader = {
+      name: "held",
+      read: () =>
+        new Promise<SiteReading>(() => {
+          asked += 1;
+        }),
+    };
+    const s = setUp({ reader: hanging, settings: { PASS_REACH_READS_AT_ONCE: 5 } });
+    const buyer = await newBuyer();
+    await onList(dealerWithCar(s, { miles: 1 }), "published");
+    await onList(dealerWithCar(s, { miles: 2 }), "unread");
+    const working = s.reach.workOut(buyer);
+    for (let tries = 0; asked === 0 && tries < 400; tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    s.deadline.fire();
+    const counts = counted(await working);
+    expect(counts.dealersLooked).toBe(2);
+    // The dealer whose site was still being read is never counted as reachable.
+    expect(counts.reachable).toBeLessThanOrEqual(1);
+    expect(counts.notKnown).toBeGreaterThanOrEqual(1);
+    expect(counts.reachable + counts.notKnown).toBe(2);
+    expect(passReachText(counts)).toMatch(/at least 1 of them|couldn't confirm that I can email/);
+  });
+
   it("is not known while another reach holds the claim on reading its site, and that site is not read twice", async () => {
     const s = setUp();
     const buyer = await newBuyer();
