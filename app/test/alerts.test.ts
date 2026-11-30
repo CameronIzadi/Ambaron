@@ -30,7 +30,7 @@ import {
   REPLACEMENT_LINES,
 } from "../src/alerts/wording.js";
 import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
-import { isLinqOptOutKeyword, LINQ_OPT_OUT_KEYWORDS } from "../src/channels/linq.js";
+import { isLinqOptOutKeyword } from "../src/channels/linq.js";
 import { RecipientOptedOut } from "../src/channels/types.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
@@ -1296,8 +1296,15 @@ describe("the opt-out words", () => {
   });
 
   it("read every message after which the texting provider blocks the number, so no buyer it blocked is one we think wants texts", () => {
+    // Written out here, as Linq's documentation was read on 2026-11-30, and not taken from the
+    // constant: dropping a keyword from the code must fail this test, not shrink it.
     const provider = [
-      ...LINQ_OPT_OUT_KEYWORDS,
+      "STOP",
+      "UNSUBSCRIBE",
+      "OPTOUT",
+      "CANCEL",
+      "END",
+      "QUIT",
       "OPT OUT",
       "opt out",
       "Opt Out",
@@ -1634,9 +1641,33 @@ describe("the opt-out words", () => {
     expect(lines).toEqual([
       `outbox: text ${alert?.id} was refused by the texting provider as a text to a buyer who opted out, while their unasked texts are still on here`,
     ]);
-    // Nothing tries it again: not the sweep of approved actions, not a retry.
-    await h.ambaron.outbox.sweepApproved(0);
+    // Nothing tries it again: not the sweep of approved actions, once it is due to look...
+    h.clock.advanceMinutes(10);
+    await h.ambaron.outbox.sweepApproved();
     expect(h.messaging.attempts).toBe(attempts + 1);
+    // ...nor a replay of the check's event, which finds the alert recorded, failed, and asks
+    // no model.
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.type, "search.found")),
+    );
+    expect(alert?.idempotencyKey).toBe(alertTextKey(event?.id ?? ""));
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(events)
+        .set({ status: "failed", claimedAt: new Date(0) })
+        .where(eq(events.id, event?.id ?? "")),
+    );
+    await h.ambaron.runner.processEvent(event?.id ?? "");
+    expect(alertRequests(h)).toHaveLength(1);
+    expect(h.messaging.attempts).toBe(attempts + 1);
+    expect(h.messaging.refusedAsOptedOut).toHaveLength(1);
+    const [after] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(eq(actions.id, alert?.id ?? "")),
+    );
+    expect(after?.status).toBe("failed");
   });
 
   it("after STOP answer the buyer's next question, since their message lifts the provider's block, and send nothing unasked until START", async () => {
