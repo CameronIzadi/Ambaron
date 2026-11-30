@@ -1,5 +1,5 @@
 // Tables of the Buying Pass and the dealer channel: the pass and its payment, dealer threads,
-// their emails and written quotes.
+// their emails and written quotes, and Ambaron's own list of dealers with their no.
 //
 // How a table is added here, the same for every file in this folder (README, "Layout"):
 // - Declare it with pgTable, as src/db/schema.ts does. Import what it links to (customers and
@@ -100,12 +100,34 @@ export const passes = pgTable(
 
 export type DealerThreadStatus = "open" | "closed";
 
+/** How a thread's dealer was reached first: which of the addresses of reachOf (src/dealers/reach.ts). */
+export type ReachedBy = "agreed_address" | "published_sales_address" | "internet_sales_person";
+
+/**
+ * What came back from a dealer written to, in addendum 2's words. Null until the piece that reads
+ * a dealer's reply classifies it; this build sets only "opt_out" (docs/dealers.md, "A dealer's no").
+ */
+export type DealerReply =
+  | "no_reply"
+  | "full_quote"
+  | "partial_price"
+  | "asked_for_phone_or_call"
+  | "asked_to_text"
+  | "visit_required"
+  | "car_gone"
+  | "wrong_car"
+  | "opt_out";
+
+/** Why code closed a thread, in fixed words (docs/dealers.md, "A dealer's no"). */
+export type ThreadCloseReason = "opt_out" | "complaint" | "bounce";
+
 /**
  * One thread of email between one buyer and one dealer or shipper, on an address of its own
  * (src/dealers/threads.ts). The address is never reused: a closed thread keeps its row and its
  * address for good, and mail to it is still stored, marked as having come after the close. A run
- * may open a thread and read it; closing it is code's, as the owner role. What a thread is about
- * (the dealer, the car, the pass) is added by the pieces that need it.
+ * may open a thread and read it; closing it is code's, as the owner role. A dealer's thread of a
+ * Buying Pass names the pass, the car and the dealer on Ambaron's list (openDealerThread in
+ * src/dealers/open-thread.ts); one thread for a pass and a dealer, whatever the car.
  */
 export const dealerThreads = pgTable(
   "dealer_threads",
@@ -122,10 +144,25 @@ export const dealerThreads = pgTable(
     status: text("status").$type<DealerThreadStatus>().notNull().default("open"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     closedAt: timestamp("closed_at", { withTimezone: true }),
+    /** The Buying Pass the thread was opened under, paired with the customer id. */
+    passId: uuid("pass_id"),
+    /** The car the thread was opened about, paired with the customer id; null once its row is swept. */
+    listingId: uuid("listing_id"),
+    /** The dealer on Ambaron's list (dealers). */
+    dealerId: uuid("dealer_id").references(() => dealers.id),
+    /** Which wave of the pass's outreach opened it: 1 or 2. */
+    wave: integer("wave"),
+    reachedBy: text("reached_by").$type<ReachedBy>(),
+    /** What came back, once classified. */
+    reply: text("reply").$type<DealerReply>(),
+    /** Why code closed it, when code did. */
+    closeReason: text("close_reason").$type<ThreadCloseReason>(),
   },
   (t) => [
     uniqueIndex("dealer_threads_our_address").on(t.ourAddress),
     index("dealer_threads_customer").on(t.customerId),
+    uniqueIndex("dealer_threads_pass_dealer").on(t.passId, t.dealerId),
+    index("dealer_threads_dealer").on(t.dealerId),
   ],
 );
 
@@ -199,5 +236,271 @@ export const dealerEmails = pgTable(
     uniqueIndex("dealer_emails_event").on(t.eventId),
     index("dealer_emails_thread").on(t.threadId, t.seq),
     index("dealer_emails_provider_ref").on(t.providerRef),
+  ],
+);
+
+// Ambaron's own list of dealers, and a dealer's no (docs/dealers.md, "The dealer list").
+
+/** Where the reader of a dealer's site stopped when the site refused it (SiteReading.stoppedAt). */
+export type SiteStep = "robots" | "home" | "later_page";
+
+/** A field of a dealer's inquiry form, as the reader found it (FormField in src/dealers/site.ts). */
+export type StoredFormField = {
+  kind:
+    | "first_name"
+    | "last_name"
+    | "full_name"
+    | "email"
+    | "phone"
+    | "zip"
+    | "message"
+    | "consent"
+    | "other";
+  label: string;
+  required: boolean;
+};
+
+/** How a dealer's agreed address came onto the list: its invite link, a reply Cameron logged, or a thread. */
+export type OptInDoor = "invite" | "logged_reply" | "thread";
+
+/**
+ * One row a dealer: who it is as the listings provider knows it (its id, name and website, and
+ * nothing more of the provider's), what Ambaron learned from the dealer's own site, and the
+ * address the dealer agreed to, once that agreement is confirmed. No customer id: a dealer is the
+ * same for every buyer. The run role may read it and write nothing; every write is owner-role code
+ * in src/dealers/directory.ts. A dealer is stored only when a buyer's pass or a buyer's request
+ * for the reach names it, or when Cameron invites it. Nothing deletes one.
+ */
+export const dealers = pgTable(
+  "dealers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** The listings provider whose id this is, as listings.provider: "visor" or "stand-in". */
+    provider: text("provider").notNull(),
+    /** The provider's own id for the dealer. */
+    providerRef: text("provider_ref").notNull(),
+    name: text("name").notNull(),
+    /** The dealer's website as the provider gives it, held to the listings rule for an address. */
+    website: text("website"),
+    firstSeenAt: ts("first_seen_at").notNull().defaultNow(),
+    /** A sales address a visitor can see on the dealer's own site, lower case. */
+    publishedAddress: text("published_address"),
+    addressKind: text("address_kind").$type<"role" | "internet_sales_staff">(),
+    addressSourceUrl: text("address_source_url"),
+    /** True when a visitor could see it; the reader takes no other. */
+    addressVisible: boolean("address_visible"),
+    /** The words beside it, cleaned and capped: a title, never a person's name. */
+    addressTitle: text("address_title"),
+    addressFoundAt: ts("address_found_at"),
+    formUrl: text("form_url"),
+    formFields: jsonb("form_fields").$type<StoredFormField[]>(),
+    /** True when the form's page loads a known challenge script. Recorded, never acted on. */
+    formChallenge: boolean("form_challenge"),
+    /** True when a page seemed to build its form by script, so its HTML showed none. */
+    formByScript: boolean("form_by_script").notNull().default(false),
+    formFoundAt: ts("form_found_at"),
+    siteMaker: text("site_maker"),
+    siteState: text("site_state")
+      .$type<"unread" | "read" | "refused" | "unreadable">()
+      .notNull()
+      .default("unread"),
+    siteRefusedStep: text("site_refused_step").$type<SiteStep>(),
+    siteReadAt: ts("site_read_at"),
+    /** The address the dealer agreed to, set only when that agreement is confirmed. */
+    agreedAddress: text("agreed_address"),
+    agreedVia: text("agreed_via").$type<OptInDoor>(),
+    agreedAt: ts("agreed_at"),
+    /** The confirmed opt-in behind the agreed address (dealer_optins, which no run may read). */
+    agreedOptinId: uuid("agreed_optin_id"),
+    /** The one time the fixed question about future requests was put to this dealer. */
+    askedAboutFutureAt: ts("asked_about_future_at"),
+  },
+  (t) => [uniqueIndex("dealers_provider_ref").on(t.provider, t.providerRef)],
+);
+
+/**
+ * A dealer's no: an address, or a whole dealer, that is never written to again, for any buyer.
+ * Shared, as the list is: the run role may read it, so the grant and the outbox's claim can ask,
+ * and write nothing. What a suppression was read from (a buyer's email, a provider's report) is
+ * in dealer_suppression_sources, which no run may read. Nothing deletes one.
+ */
+export const dealerSuppressions = pgTable(
+  "dealer_suppressions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    scope: text("scope").$type<"address" | "dealer">().notNull(),
+    /** For scope "address": the address, lower case. */
+    address: text("address"),
+    /** For scope "dealer": the dealer. */
+    dealerId: uuid("dealer_id").references(() => dealers.id),
+    reason: text("reason").$type<"opt_out" | "complaint" | "bounce" | "manual">().notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("dealer_suppressions_address").on(t.address).where(sql`${t.scope} = 'address'`),
+    uniqueIndex("dealer_suppressions_dealer").on(t.dealerId).where(sql`${t.scope} = 'dealer'`),
+  ],
+);
+
+/**
+ * What each suppression was read from: a stored email of a buyer's (its id with its buyer's id),
+ * a provider's report by its reference, or a note of Cameron's. Owner only: the run role has no
+ * right here at all, so a buyer's run reading the do-not-contact record learns no other buyer's
+ * id or email.
+ */
+export const dealerSuppressionSources = pgTable(
+  "dealer_suppression_sources",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    suppressionId: uuid("suppression_id")
+      .notNull()
+      .references(() => dealerSuppressions.id),
+    customerId: uuid("customer_id").references(() => customers.id),
+    emailId: uuid("email_id"),
+    reportRef: text("report_ref"),
+    note: text("note"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("dealer_suppression_sources_suppression").on(t.suppressionId)],
+);
+
+/**
+ * An invite link Cameron made for one dealer, to paste into his own email. Only the token's hash
+ * is kept. One live invite a dealer: making a new one withdraws the old. Owner only.
+ */
+export const dealerInvites = pgTable(
+  "dealer_invites",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    dealerId: uuid("dealer_id")
+      .notNull()
+      .references(() => dealers.id),
+    tokenHash: text("token_hash").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    expiresAt: ts("expires_at").notNull(),
+    usedAt: ts("used_at"),
+    withdrawnAt: ts("withdrawn_at"),
+  },
+  (t) => [
+    uniqueIndex("dealer_invites_token").on(t.tokenHash),
+    uniqueIndex("dealer_invites_one_live")
+      .on(t.dealerId)
+      .where(sql`${t.usedAt} is null and ${t.withdrawnAt} is null`),
+  ],
+);
+
+/**
+ * A dealer's yes to future requests at an address it names, by one of three doors, with who
+ * agreed, when, and the evidence. Used for nobody until it is confirmed. Never deleted. Owner
+ * only: it holds a person's name, a token's hash, and, for a yes given in a thread, the stored
+ * email's id with its buyer's id (customer_id), which the run role must never read.
+ */
+export const dealerOptins = pgTable(
+  "dealer_optins",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    dealerId: uuid("dealer_id")
+      .notNull()
+      .references(() => dealers.id),
+    door: text("door").$type<OptInDoor>().notNull(),
+    /** The invite it came through, for the invite door. */
+    inviteId: uuid("invite_id").references(() => dealerInvites.id),
+    designatedAddress: text("designated_address").notNull(),
+    agreedByName: text("agreed_by_name"),
+    agreedByRole: text("agreed_by_role"),
+    agreedAt: ts("agreed_at").notNull(),
+    /** The page's submitted fields as one text, or the reply's words, cleaned and capped. */
+    evidence: text("evidence"),
+    /** For the thread door: the stored inbound email that said yes, and its buyer. */
+    evidenceEmailId: uuid("evidence_email_id"),
+    customerId: uuid("customer_id").references(() => customers.id),
+    status: text("status").$type<"unconfirmed" | "confirmed" | "withdrawn">().notNull(),
+    /** How it was confirmed: by the link in its email, by Cameron by hand, or on the record at once. */
+    confirmedHow: text("confirmed_how").$type<"link" | "by_hand" | "on_record">(),
+    confirmedAt: ts("confirmed_at"),
+    /** The confirmation email, for the invite door only: null for the others. */
+    confirmation: text("confirmation").$type<
+      "pending" | "sending" | "sent" | "failed" | "unknown"
+    >(),
+    confirmTokenHash: text("confirm_token_hash"),
+    confirmExpiresAt: ts("confirm_expires_at"),
+    confirmationClaimedAt: ts("confirmation_claimed_at"),
+    confirmationSentAt: ts("confirmation_sent_at"),
+    confirmationMessageId: text("confirmation_message_id"),
+    withdrawnAt: ts("withdrawn_at"),
+    withdrawnReason: text("withdrawn_reason").$type<
+      "opt_out" | "complaint" | "bounce" | "by_cameron" | "replaced"
+    >(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("dealer_optins_dealer").on(t.dealerId),
+    uniqueIndex("dealer_optins_confirm_token").on(t.confirmTokenHash),
+    index("dealer_optins_confirmation").on(t.confirmation),
+  ],
+);
+
+/**
+ * A provider's report of a bounce or a complaint that matched no stored outgoing email when it
+ * came: before the email's row was stored, or about a send whose outcome was unknown. Kept for a
+ * short while and applied when it matches (src/dealers/directory.ts). Owner only.
+ */
+export const dealerPendingReports = pgTable(
+  "dealer_pending_reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    provider: text("provider").notNull(),
+    providerRef: text("provider_ref").notNull(),
+    kind: text("kind").$type<"bounce" | "complaint">().notNull(),
+    permanent: boolean("permanent").notNull(),
+    /** The addresses the provider says bounced or complained, lower case, at most ten. */
+    recipients: jsonb("recipients").$type<string[]>().notNull().default([]),
+    receivedAt: ts("received_at").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    appliedAt: ts("applied_at"),
+  },
+  (t) => [
+    uniqueIndex("dealer_pending_reports_ref").on(t.provider, t.providerRef, t.kind),
+    index("dealer_pending_reports_expires").on(t.expiresAt),
+  ],
+);
+
+/** A fact the three pages may or may not show, as stored. */
+export type StoredSiteFact = "yes" | "no" | "unknown";
+
+/**
+ * Every dealer with a comparable car that a buyer's pass, or a buyer's request for the reach,
+ * looked at, and how reachOf answered for it then: the evidence for whether forms or texting are
+ * ever added (addendum 2). One row for a pass and a dealer; before the buyer has a pass, one for
+ * a search and a dealer. A buyer's own rows, under row security.
+ */
+export const passDealers = pgTable(
+  "pass_dealers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    passId: uuid("pass_id"),
+    searchId: uuid("search_id"),
+    dealerId: uuid("dealer_id")
+      .notNull()
+      .references(() => dealers.id),
+    listingId: uuid("listing_id"),
+    reach: text("reach").notNull(),
+    reachReason: text("reach_reason"),
+    refusedStep: text("refused_step").$type<SiteStep>(),
+    hasForm: text("has_form").$type<StoredSiteFact>().notNull(),
+    formDemandsPhone: text("form_demands_phone").$type<StoredSiteFact>().notNull(),
+    lookedAt: ts("looked_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("pass_dealers_pass_dealer")
+      .on(t.passId, t.dealerId)
+      .where(sql`${t.passId} is not null`),
+    uniqueIndex("pass_dealers_search_dealer")
+      .on(t.searchId, t.dealerId)
+      .where(sql`${t.passId} is null`),
+    index("pass_dealers_customer").on(t.customerId),
   ],
 );

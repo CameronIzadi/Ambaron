@@ -85,6 +85,20 @@
       "when": 1795995002489,
       "tag": "0011_dealer_channel_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795999488008,
+      "tag": "0012_dealer_list",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795999496910,
+      "tag": "0013_dealer_list_rights",
+      "breakpoints": true
     }
   ]
 }

@@ -149,12 +149,15 @@ const SCOPED_TABLES = [
   "customer_identities",
   "customers",
   "dealer_emails",
+  "dealer_optins",
+  "dealer_suppression_sources",
   "dealer_threads",
   "events",
   "listing_calls",
   "listings",
   "messages",
   "observations",
+  "pass_dealers",
   "passes",
   "run_steps",
   "runs",
@@ -164,6 +167,12 @@ const SCOPED_TABLES = [
   "timers",
   "web_sessions",
 ];
+
+/**
+ * The shared tables: no customer id, the same for every buyer, each with one policy that lets the
+ * run role read every row and nothing else (docs/dealers.md, "The dealer list").
+ */
+const SHARED_TABLES = ["dealer_suppressions", "dealers"];
 
 describe("the run role after the migrations", () => {
   it("is ambaron_app, and the user that migrated is a member of it", async () => {
@@ -182,7 +191,7 @@ describe("the run role after the migrations", () => {
     // One policy for each table with row security that holds a customer id, and each names
     // the run role alone.
     const policies = rights.filter((line) => line.startsWith("policy "));
-    expect(policies.length).toBe(SCOPED_TABLES.length);
+    expect(policies.length).toBe(SCOPED_TABLES.length + SHARED_TABLES.length);
     for (const line of policies) {
       expect(line).toMatch(/\{ambaron_app\}$/);
     }
@@ -206,8 +215,20 @@ describe("the run role after the migrations", () => {
       select tablename as table, policyname as name, cmd, roles::text as roles,
              qual, with_check as check
         from pg_policies where schemaname = 'public' order by tablename, policyname`);
-    expect(policies.map((policy) => policy.table)).toEqual(SCOPED_TABLES);
-    for (const policy of policies) {
+    const shared = policies.filter((policy) => SHARED_TABLES.includes(policy.table));
+    expect(shared).toEqual(
+      SHARED_TABLES.map((table) => ({
+        table,
+        name: "shared_read",
+        cmd: "SELECT",
+        roles: "{ambaron_app}",
+        qual: "true",
+        check: null,
+      })),
+    );
+    const scoped = policies.filter((policy) => !SHARED_TABLES.includes(policy.table));
+    expect(scoped.map((policy) => policy.table)).toEqual(SCOPED_TABLES);
+    for (const policy of scoped) {
       const column = policy.table === "customers" ? "id" : "customer_id";
       expect(policy).toEqual({
         table: policy.table,

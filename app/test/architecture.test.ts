@@ -160,13 +160,21 @@ describe("boundaries in the code", () => {
     const migrations = migrationsAsOneText();
     // Tables that are not a customer's: the same for every customer, read by runs and
     // written only by the owner role. Such a table has no customer_id, and its rule is
-    // "read, never write" instead. There is none now: the one there was, the directory of
-    // businesses connected for direct booking, was taken out with direct booking. The rule
-    // stays for the next one.
+    // "read, never write" instead.
+    //
+    // Two, an exception the lead of the Buying Pass approved on 2026-11-29 (addendum 1,
+    // section 5): Ambaron's own list of dealers and the do-not-contact record that is its other
+    // side (docs/dealers.md, "The dealer list"). A dealer, its published address, the address
+    // it agreed to and its no are facts about the dealer, the same for every buyer, and a no
+    // must hold across buyers; so they cannot be kept per buyer. Neither holds a buyer's id or
+    // a buyer's email's id: what a no was read from, and the evidence of a yes, are in
+    // dealer_suppression_sources and dealer_optins, which no run may read at all. Every
+    // buyer's own thread with a dealer stays in tables that carry the customer id. Every write
+    // is owner-role code in src/dealers/directory.ts.
     // This test reads SQL text, which can be spelled in ways it misses. The rights that are
     // actually in force are asked of a migrated database in test/db-rights.test.ts and the
     // other tests of the database.
-    const shared: string[] = [];
+    const shared: string[] = ["dealers", "dealer_suppressions"];
     // The tables behind the website that no run may touch at all. signups is nobody's yet
     // (a name waiting for a first text), so it has no customer_id and no policy to write.
     // Its rule is stricter than the shared table's: row security on, no policy, and no
@@ -179,16 +187,22 @@ describe("boundaries in the code", () => {
     // table out of the rule that it has a customer id and a policy. Whatever is on it is
     // held to "no grant" as well, because that list is made from this one, so a table
     // cannot be closed here and still be handed to the run role.
-    const closed = ["signups", "turned_away"];
+    // dealer_invites (an invite link Cameron makes for one dealer, by its token's hash) and
+    // dealer_pending_reports (a provider's report that matched no stored email yet) belong to
+    // no customer, and only owner-role code in src/dealers/directory.ts reaches them.
+    const closed = ["signups", "turned_away", "dealer_invites", "dealer_pending_reports"];
     // listing_calls (what the listings provider cost) and billing_accounts (the payment
     // provider's ids for a buyer) hold a customer id too, and only owner-role code reads or
-    // writes either.
+    // writes either. So do dealer_optins and dealer_suppression_sources: the evidence of a
+    // dealer's yes and of its no, which may name a buyer's stored email with its buyer.
     const noGrant = [
       ...closed,
       "signin_links",
       "web_sessions",
       "listing_calls",
       "billing_accounts",
+      "dealer_optins",
+      "dealer_suppression_sources",
     ];
     const everCreated = [...migrations.matchAll(/CREATE TABLE "(\w+)" \(([\s\S]*?)\n\);/g)];
     // A table that a later migration dropped is not in the database. It is left out only
