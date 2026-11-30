@@ -26,9 +26,20 @@ import {
   alertMessage,
   CANCEL_PLUS_LINE,
   OPT_IN_WORDS,
+  OPT_OUT_CORES,
+  OPT_OUT_PHRASES,
   OPT_OUT_WORDS,
+  POLITE_AFTER,
+  POLITE_BEFORE,
+  plainMessage,
   REPLACEMENT_LINES,
 } from "../src/alerts/wording.js";
+import {
+  MANAGE_PLAN_WORDS,
+  registerPlanCommands,
+  UPGRADE_WORDS,
+  WholeMessageCommands,
+} from "../src/billing/allowance.js";
 import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
 import { isLinqOptOutKeyword } from "../src/channels/linq.js";
 import { RecipientOptedOut } from "../src/channels/types.js";
@@ -47,6 +58,7 @@ import {
 } from "../src/db/schema.js";
 import { ClaimLost, customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import { cardText, dollars, dropLine } from "../src/listings/wording.js";
+import { registerSearchCommands } from "../src/searches/commands.js";
 import { alertTextKey, timerTextKey } from "../src/timers/unasked.js";
 import {
   freshDatabase,
@@ -1300,6 +1312,33 @@ describe("the alert tools", () => {
   });
 });
 
+/**
+ * Messages left out of the set on purpose (2026-11-30): a stop of some cars or one search, an
+ * answer to a car and not to the texts, the plan, "stop it", a wrong number, and a longer
+ * message that only holds a phrase of the set.
+ */
+const NOT_A_STOP = [
+  "stop sending white cars",
+  "stop sending me white cars",
+  "stop showing me hondas",
+  "stop looking",
+  "stop my search",
+  "cancel my search",
+  "end my search",
+  "pause alerts",
+  "not interested",
+  "no thanks",
+  "no",
+  "pass",
+  "cancel plus",
+  "cancel my plan",
+  "cancel my subscription",
+  "stop it",
+  "wrong number",
+  "please stop texting me about the civic",
+  "ok stop texting me now thanks",
+] as const;
+
 describe("the opt-out words", () => {
   it("read a whole message only, trimmed and in any case", () => {
     for (const word of OPT_OUT_WORDS) {
@@ -1330,19 +1369,189 @@ describe("the opt-out words", () => {
     );
     for (const words of [
       "stop sending me white cars",
-      "please stop",
-      "stop!",
       "start a new search",
       "end my search",
       "cancel my plan",
       "opt out of white cars",
-      "I want to opt out",
       "opt in to alerts please",
-      "optout?",
       "",
     ]) {
       expect(readOptOut(words), words).toBeUndefined();
     }
+    // Read as ordinary messages until the stop in ordinary words (2026-11-30): made plain,
+    // each is now one of the set, so each turns alerts off.
+    for (const words of ["please stop", "stop!", "I want to opt out", "optout?"]) {
+      expect(readOptOut(words), words).toBe("off");
+    }
+  });
+
+  it("make a message plain by its fixed steps and no others", () => {
+    expect(plainMessage("  STOP  ")).toBe("stop");
+    expect(plainMessage("Don't text me")).toBe("dont text me");
+    // The apostrophe an iPhone types.
+    expect(plainMessage("Don’t text me")).toBe("dont text me");
+    expect(plainMessage("stop,please")).toBe("stop please");
+    expect(plainMessage("Stop, please.")).toBe("stop please");
+    expect(plainMessage("stop \t\n texting   me")).toBe("stop texting me");
+    expect(plainMessage("Stop texting me!!!")).toBe("stop texting me");
+    expect(plainMessage("stop?! ")).toBe("stop");
+    expect(plainMessage("stop ! ?")).toBe("stop");
+    // Only at the end: a stop inside the message stays, and so does every other character.
+    expect(plainMessage("stop. thanks")).toBe("stop. thanks");
+    expect(plainMessage("...stop")).toBe("...stop");
+    expect(plainMessage("stop \u{1F64F}")).toBe("stop \u{1F64F}");
+    expect(plainMessage("opt-out")).toBe("opt-out");
+    expect(plainMessage("stop: texting me")).toBe("stop: texting me");
+    expect(plainMessage("")).toBe("");
+    expect(plainMessage(" ?! ")).toBe("");
+  });
+
+  it("hold every core alone and with one polite word in front or behind, never both", () => {
+    expect(POLITE_BEFORE).toEqual(["please", "pls", "plz"]);
+    expect(POLITE_AFTER).toEqual(["please", "pls", "thanks", "thank you"]);
+    // Every opt-out word is a core, so "Stop." and "please unsubscribe" count.
+    for (const word of OPT_OUT_WORDS) {
+      expect(OPT_OUT_CORES, word).toContain(word);
+    }
+    expect(new Set(OPT_OUT_CORES).size).toBe(OPT_OUT_CORES.length);
+    // Each core is already plain, so it can be met at all.
+    for (const core of OPT_OUT_CORES) {
+      expect(plainMessage(core), core).toBe(core);
+    }
+    expect(OPT_OUT_PHRASES.size).toBe(
+      OPT_OUT_CORES.length * (1 + POLITE_BEFORE.length + POLITE_AFTER.length),
+    );
+    for (const core of OPT_OUT_CORES) {
+      expect(readOptOut(core), core).toBe("off");
+      for (const before of POLITE_BEFORE) {
+        expect(readOptOut(`${before} ${core}`), `${before} ${core}`).toBe("off");
+        for (const after of POLITE_AFTER) {
+          expect(readOptOut(`${before} ${core} ${after}`), `${before} ${core} ${after}`).not.toBe(
+            "off",
+          );
+        }
+      }
+      for (const after of POLITE_AFTER) {
+        expect(readOptOut(`${core} ${after}`), `${core} ${after}`).toBe("off");
+      }
+    }
+    // As a buyer types them.
+    for (const words of [
+      "Stop.",
+      "please unsubscribe",
+      "Please stop texting me!",
+      "Don’t text me anymore.",
+      "Do not contact me",
+      "STOP SENDING ME THESE MESSAGES",
+      "Take me off your list, thanks.",
+      "can you stop texting me?",
+      "Leave me alone!!",
+      "Turn off alerts pls",
+      "no more texts, thank you",
+    ]) {
+      expect(readOptOut(words), words).toBe("off");
+    }
+  });
+
+  it("leave out a stop of some cars or one search, an answer to a car, the plan, and a longer message", () => {
+    for (const words of NOT_A_STOP) {
+      expect(readOptOut(words), words).toBeUndefined();
+    }
+    // Turning texts back on stays exact: "start." is not made plain.
+    expect(readOptOut("start.")).toBeUndefined();
+    expect(readOptOut("please start")).toBeUndefined();
+    expect(readOptOut("Start")).toBe("on");
+  });
+
+  it("hold no phrase that is one of the plan's or the searches' whole-message commands", () => {
+    // The opt-out gate runs first, so a phrase of the set would take such a command's place.
+    const commands = new WholeMessageCommands();
+    registerPlanCommands(commands, {} as Parameters<typeof registerPlanCommands>[1]);
+    registerSearchCommands(commands, {} as Parameters<typeof registerSearchCommands>[1]);
+    const words = [...commands.words(), ...MANAGE_PLAN_WORDS, ...UPGRADE_WORDS];
+    expect(words).toEqual(expect.arrayContaining(["pause", "resume", "end my search", "plus"]));
+    for (const word of words) {
+      expect(OPT_OUT_PHRASES.has(plainMessage(word)), word).toBe(false);
+      expect(readOptOut(word), word).toBeUndefined();
+    }
+  });
+
+  it("turn alerts off for a stop in ordinary words exactly as for stop, and the second in silence", async () => {
+    const { h, phone, scope } = await setup();
+    h.messaging.readsOptOutKeywords = true;
+    const asked = h.model.requests.length;
+    const texts = h.messaging.bodies(phone).length;
+    await h.text(phone, "Please stop texting me!");
+    expect(h.model.requests).toHaveLength(asked);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_OFF_TEXT);
+    expect(h.messaging.sent.at(-1)?.message.confirmsOptOut).toBe(true);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+    const [buyer] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(customers).where(eq(customers.id, scope.customerId)),
+    );
+    expect(buyer?.unaskedOffAt).toEqual(h.clock.now());
+    // A second stop, in other words, while texts are off: nothing recorded, no model run.
+    h.clock.advanceMinutes(1);
+    await h.text(phone, "Don’t text me again.");
+    expect(h.model.requests).toHaveLength(asked);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+    // "start." is an ordinary message, and START turns them back on.
+    await h.text(phone, "start.");
+    expect(h.model.requests.length).toBeGreaterThan(asked);
+    await h.text(phone, "START");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_ON_TEXT);
+    // On Plus, the same confirmation as "cancel" gets, with the line on the plan.
+    await setPlan(h, scope, "plus");
+    await h.text(phone, "cancel my alerts please");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(`${ALERTS_OFF_TEXT} ${CANCEL_PLUS_LINE}`);
+  });
+
+  it("record the confirmation of a phrase under the event's own key, as for stop", async () => {
+    const { h, scope } = await setup();
+    const gate = optOutGate({
+      outbox: h.ambaron.outbox,
+      clock: h.clock,
+      config: h.ambaron.config,
+      db: h.ambaron.db,
+    });
+    const input = await gateInput(h, scope, "Take me off your list, thanks.");
+    expect(await gate.check(input)).toBe("handled");
+    const [recorded] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(eq(actions.idempotencyKey, optOutTextKey(input.eventId))),
+    );
+    expect(recorded?.payload).toMatchObject({ body: ALERTS_OFF_TEXT, confirmsOptOut: true });
+  });
+
+  it("let every message left out of the set through to the next gate, turning nothing off", async () => {
+    const { h, phone, scope } = await setup();
+    // Plus, so the month's texts do not run out before the list does.
+    await setPlan(h, scope, "plus");
+    const gate = optOutGate({
+      outbox: h.ambaron.outbox,
+      clock: h.clock,
+      config: h.ambaron.config,
+      db: h.ambaron.db,
+    });
+    for (const words of NOT_A_STOP) {
+      expect(await gate.check(await gateInput(h, scope, words)), words).toBe("go_on");
+    }
+    for (const words of NOT_A_STOP) {
+      const asked = h.model.requests.length;
+      await h.text(phone, words);
+      // The plan's words may be answered by their own command, which code acts on at any
+      // time; every other one is answered by the model.
+      if (!MANAGE_PLAN_WORDS.some((command) => command === words)) {
+        expect(h.model.requests.length, words).toBeGreaterThan(asked);
+      }
+      expect(h.messaging.bodies(phone).at(-1), words).not.toBe(ALERTS_OFF_TEXT);
+    }
+    const [buyer] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(customers).where(eq(customers.id, scope.customerId)),
+    );
+    expect(buyer?.unaskedOffAt).toBeNull();
   });
 
   it("read the new opt-out and opt-in words in several casings", () => {

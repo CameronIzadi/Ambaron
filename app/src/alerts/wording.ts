@@ -166,7 +166,114 @@ export const OPT_OUT_WORDS: readonly string[] = [
   "opt-out",
 ];
 
-/** The whole messages that turn them back on. */
+/**
+ * A whole message made plain, for the opt-out reader's second look and nothing else:
+ * lower-cased; both apostrophes (the straight one, and U+2019, which an iPhone types) taken
+ * out; every comma made a space; runs of white space made one space; trimmed; then the full
+ * stops, exclamation marks and question marks at the end taken off (with any spaces among
+ * them), and trimmed again. That is all it does. An emoji, a name or any other word is left as
+ * it is, and leaves a different message, because a stop must be read from the whole message
+ * and never searched for inside a longer one.
+ */
+export function plainMessage(body: string): string {
+  return body
+    .toLowerCase()
+    .replace(/['’]/gu, "")
+    .replace(/,/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/[.!?\s]+$/u, "")
+    .trim();
+}
+
+/**
+ * The cores of a stop in ordinary words, already made plain: the opt-out words themselves, so
+ * that "Stop." and "please unsubscribe" count, and the ways a buyer asks for no more texts from
+ * Ambaron at all. Nothing about some cars or one search is here ("stop sending me white cars",
+ * "stop looking", "pause alerts"), nothing that answers a car ("not interested", "no thanks"),
+ * nothing about the plan ("cancel my plan"), and not "stop it", which can be about anything:
+ * those reach the model, which changes the search or tells the buyer the word.
+ */
+export const OPT_OUT_CORES: readonly string[] = [
+  ...OPT_OUT_WORDS,
+  "stop texting me",
+  "stop texting",
+  "stop messaging me",
+  "stop messaging",
+  "stop texts",
+  "stop the texts",
+  "stop all texts",
+  "stop sending me texts",
+  "stop sending me messages",
+  "stop sending texts",
+  "stop sending messages",
+  "stop sending me these",
+  "stop sending these",
+  "stop sending me these texts",
+  "stop sending me these messages",
+  "stop contacting me",
+  "stop alerts",
+  "stop the alerts",
+  "stop sending alerts",
+  "stop sending me alerts",
+  "no more alerts",
+  "turn off alerts",
+  "turn alerts off",
+  "turn off the alerts",
+  "cancel alerts",
+  "cancel my alerts",
+  "cancel the alerts",
+  "no more texts",
+  "no more messages",
+  "dont text me",
+  "dont text me anymore",
+  "dont text me again",
+  "dont message me",
+  "do not text me",
+  "do not text me anymore",
+  "do not text me again",
+  "do not message me",
+  "dont contact me",
+  "do not contact me",
+  "quit texting me",
+  "quit messaging me",
+  "can you stop texting me",
+  "could you stop texting me",
+  "can you stop",
+  "unsubscribe me",
+  "remove me",
+  "opt me out",
+  "take me off your list",
+  "take me off the list",
+  "leave me alone",
+  "i want to unsubscribe",
+  "i want to opt out",
+];
+
+/** One polite word a buyer may put in front of a core ("please stop texting me")... */
+export const POLITE_BEFORE: readonly string[] = ["please", "pls", "plz"];
+
+/** ...or one behind it ("stop thanks"), never both. */
+export const POLITE_AFTER: readonly string[] = ["please", "pls", "thanks", "thank you"];
+
+/**
+ * Every whole message, made plain, that turns unasked texts off as "stop" does: each core
+ * alone, with one polite word in front, or with one behind. Built once from the lists above,
+ * so that the lists are what a reader checks.
+ */
+export const OPT_OUT_PHRASES: ReadonlySet<string> = new Set(
+  OPT_OUT_CORES.flatMap((core) => [
+    core,
+    ...POLITE_BEFORE.map((word) => `${word} ${core}`),
+    ...POLITE_AFTER.map((word) => `${core} ${word}`),
+  ]),
+);
+
+/**
+ * The whole messages that turn them back on, compared trimmed and lower-cased, exactly: not
+ * made plain, so "start." is an ordinary message. A wrong "on" sends texts the buyer did not
+ * ask for, where a missed one costs the buyer one more word.
+ */
 export const OPT_IN_WORDS: readonly string[] = ["start", "unstop", "optin", "opt in", "opt-in"];
 
 /** What the buyer is told when unasked texts are turned off. */
