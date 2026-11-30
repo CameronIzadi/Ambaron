@@ -164,6 +164,57 @@ describe("the line on a card the outbox writes", () => {
     expect(card?.slice(-2)).toEqual(["Flags: former fleet car", NO_PHOTOS_LINE]);
   });
 
+  it("flags each brand word and each use as the provider writes it, through the desk's cleaning to the card", async () => {
+    const h = harness(database, { script: searchScript({}) });
+    const buyer = await buyerOn(h, "plus");
+    const words = [
+      ["salvage", "salvage title"],
+      ["rebuilt", "rebuilt title"],
+      ["lemon", "lemon-law title"],
+      ["flood_fire_hail", "flood, fire or hail title"],
+      ["odometer", "odometer-brand title"],
+      ["branded", "branded title"],
+      ["unknown", "title not stated"],
+      ["FLOOD_FIRE_HAIL", "flood, fire or hail title"],
+      ["Flood-Fire-Hail", "flood, fire or hail title"],
+    ] as const;
+    const ids: string[] = [];
+    for (const [title] of words) {
+      ids.push(await storedCar(h, buyer, { ...PLAIN, title_status: title }));
+    }
+    // The cleaner turns the provider's underscores into spaces: that is what is stored.
+    const [flood] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select()
+        .from(listings)
+        .where(eq(listings.id, ids[3] ?? "")),
+    );
+    expect(flood?.titleStatus).toBe("flood fire hail");
+    const cards = await cardsSent(
+      h,
+      buyer,
+      ids.map((listing) => ({ listing })),
+    );
+    expect(cards.map((card) => card.filter(isFlags))).toEqual(
+      words.map(([, line]) => [`Flags: ${line}`]),
+    );
+    const uses: string[] = [];
+    for (const use of ["rental", "Rental", "FLEET", " fleet "]) {
+      uses.push(await storedCar(h, buyer, { ...PLAIN, previous_use: use }));
+    }
+    const used = await cardsSent(
+      h,
+      buyer,
+      uses.map((listing) => ({ listing })),
+    );
+    expect(used.map((card) => card.filter(isFlags))).toEqual([
+      ["Flags: former rental"],
+      ["Flags: former rental"],
+      ["Flags: former fleet car"],
+      ["Flags: former fleet car"],
+    ]);
+  });
+
   it("names one, three, and three and how many more", async () => {
     const h = harness(database, { script: searchScript({}) });
     const buyer = await buyerOn(h, "plus");

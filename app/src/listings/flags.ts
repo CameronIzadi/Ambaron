@@ -70,7 +70,7 @@ export const FLAGS_ON_A_LINE = 3;
 
 /**
  * The listings provider's words for a branded title, as Visor documents its title statuses,
- * each with the words a card uses. Compared trimmed and lower-cased.
+ * each with the words a card uses. Compared in the one form `said` gives.
  */
 const BRANDED_TITLES: ReadonlyMap<string, string> = new Map([
   ["salvage", "salvage title"],
@@ -87,7 +87,17 @@ const BRANDED_TITLES: ReadonlyMap<string, string> = new Map([
  */
 const TITLE_UNKNOWN = "unknown";
 
-const said = (value: string | null): string => (value ?? "").trim().toLowerCase();
+/**
+ * A stored word in one form: trimmed, lower-cased, and every run of spaces, hyphens or
+ * underscores as one underscore. The desk's cleaner (cleanLabel) turns the provider's
+ * underscores into spaces, so `flood_fire_hail` is stored as "flood fire hail"; read as written,
+ * that word lost its flag (the review of 2026-11-29).
+ */
+const said = (value: string | null): string =>
+  (value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "_");
 
 function countOf(amount: number, one: string, many: string): string {
   return `${amount.toLocaleString("en-US")} ${amount === 1 ? one : many}`;

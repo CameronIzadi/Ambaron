@@ -89,6 +89,20 @@ describe("the title", () => {
     }
   });
 
+  it("reads a word with spaces or hyphens for its underscores as the same word, as the desk stores it", () => {
+    for (const written of [
+      "flood fire hail",
+      "FLOOD FIRE HAIL",
+      "flood-fire-hail",
+      "flood  fire_hail",
+    ]) {
+      expect(words(clean({ titleStatus: written })), written).toEqual([
+        "flood, fire or hail title",
+      ]);
+    }
+    expect(words(clean({ previousUse: "Rental " }))).toEqual(["former rental"]);
+  });
+
   it("flags an unknown title as not stated, and a clean or missing one not at all", () => {
     expect(words(clean({ titleStatus: "unknown" }))).toEqual(["title not stated"]);
     expect(words(clean({ titleStatus: " Unknown" }))).toEqual(["title not stated"]);
