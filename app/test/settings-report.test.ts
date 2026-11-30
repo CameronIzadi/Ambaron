@@ -161,7 +161,7 @@ describe("the settings report", () => {
       env({
         ...PRODUCTION,
         LINQ_APIKEY: "zqx60-value",
-        STOP_GRACE_SECS: "zqx61-value",
+        STOP_GRACE_SECOND: "zqx61-value",
         ambaron_vault: "zqx62-value",
         // The same name as a setting in other letters, which the host's loader does not read.
         Openai_Base_Url: "zqx63-value",
@@ -176,6 +176,12 @@ describe("the settings report", () => {
         ADMIN_DATABASE_URL: "zqx69-value",
         PROCESSOR_ARCHITECTURE: "zqx70-value",
         PUBLIC: "zqx71-value",
+        // Other programs' variables that share a first word with a setting of ours.
+        PUBLIC_CUSTOMER_PRIVATEALIAS: "zqx72-value",
+        CLIENT_ID: "zqx73-value",
+        MODEL_NAME: "zqx74-value",
+        PORT_RANGE: "zqx75-value",
+        QUEUE_NAME: "zqx76-value",
         // The first word with no underscore after it, and a name with a character no setting has.
         LINQ: "zqx72-value",
         "LINQ_API-KEY": "zqx73-value",
@@ -184,7 +190,7 @@ describe("the settings report", () => {
     expect(listedAsUnknown(report.lines)).toEqual([
       "LINQ_APIKEY",
       "Openai_Base_Url",
-      "STOP_GRACE_SECS",
+      "STOP_GRACE_SECOND",
       "ambaron_vault",
     ]);
     expect(report.lines.join("\n")).not.toContain("zqx");
@@ -218,6 +224,24 @@ describe("the settings report", () => {
       "The settings check failed: production needs PUBLIC_BASE_URL to be an https address",
     );
     expectNoValue(report.lines, { PUBLIC_BASE_URL: plain });
+  });
+
+  it("refuses what would pass the loader's shapes and stop the server at its start: a vault key of the wrong size, a port no machine has", () => {
+    // On the host the step before a deploy runs this same check, and the server starts only
+    // after it: a setting refused there and not here is a deploy that never becomes healthy.
+    const short = settingsReport(env({ ...PRODUCTION, AMBARON_VAULT_KEY: "zqx81short" }));
+    expect(short.exitCode).toBe(1);
+    expect(short.lines.at(-1)).toBe(
+      "The settings check failed: AMBARON_VAULT_KEY must be 32 random bytes, written as base64",
+    );
+    expectNoValue(short.lines, { AMBARON_VAULT_KEY: "zqx81short" });
+    const long = Buffer.alloc(48, 3).toString("base64");
+    expect(settingsReport(env({ ...PRODUCTION, AMBARON_VAULT_KEY: long })).exitCode).toBe(1);
+
+    const port = settingsReport(env({ ...PRODUCTION, PORT: "65536" }));
+    expect(port.exitCode).toBe(1);
+    expect(port.lines.at(-1)).toBe("The settings check failed: these settings are not valid: PORT");
+    expect(settingsReport(env({ ...PRODUCTION, PORT: "65535" })).exitCode).toBe(0);
   });
 
   it("prints nothing twice, also when a name is there in two cases", () => {

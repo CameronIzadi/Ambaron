@@ -121,7 +121,8 @@ const modelName = () => z.string().regex(/^[!-~]+$/);
 
 const Env = z.object({
   AMBARON_ENV: z.enum(["development", "test", "production"]).default("development"),
-  PORT: z.coerce.number().int().positive().default(3000),
+  // No port is above 65535: a larger number would pass here and fail only when the server listens.
+  PORT: z.coerce.number().int().positive().max(65535).default(3000),
   /**
    * Where approval pages and the website are reached from the buyer's phone. Only http and https
    * are taken, and in production only https: the session cookie is marked Secure exactly
@@ -779,6 +780,14 @@ export const NO_TEXTING_PROVIDER =
 
 /** The checks of the settings for going live. */
 function checkLiveSettings(config: Config): void {
+  // The vault takes a key of exactly 32 bytes and refuses any other when the server starts,
+  // which on a host is after the step before a deploy has passed. Said here, by name.
+  if (
+    config.AMBARON_VAULT_KEY !== undefined &&
+    Buffer.from(config.AMBARON_VAULT_KEY, "base64").length !== 32
+  ) {
+    throw new SettingsError("AMBARON_VAULT_KEY must be 32 random bytes, written as base64");
+  }
   if (config.AMBARON_ENV === "production" && !config.CLIENT_ADDRESS_HEADER) {
     // The connection's own address would be the proxy's, so the limit on sign-ups from one
     // address would hold every visitor together and shut real people out.
