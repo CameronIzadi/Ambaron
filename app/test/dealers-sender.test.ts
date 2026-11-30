@@ -1,50 +1,65 @@
-// The one rule for an email that is from the dealership of its thread (src/dealers/sender.ts).
-// Pure: no database, no network.
+// Whether an inbound email is the dealership's own (src/dealers/sender.ts, docs/dealers.md rule
+// 23): its address and its authentication. Every address here is invented.
 
 import { describe, expect, it } from "vitest";
+import type { DealerEmailVerdicts } from "../src/db/schema/pass.js";
 import { domainOf, isDealershipSender } from "../src/dealers/sender.js";
 
-const thread = { theirAddress: "Sales@Bayside.example" };
-const pass = { dmarc: "pass" };
+const THREAD = { theirAddress: "sales@coral-springs-honda.example" };
+const verdicts = (over: Partial<DealerEmailVerdicts> = {}): DealerEmailVerdicts => ({
+  spam: "pass",
+  virus: "pass",
+  spf: "pass",
+  dkim: "pass",
+  dmarc: "pass",
+  ...over,
+});
+const email = (fromAddress: string, v: DealerEmailVerdicts | null = verdicts()) => ({
+  direction: "in" as const,
+  fromAddress,
+  verdicts: v,
+});
 
-describe("an email from the dealership of its thread", () => {
-  it("is the thread's own address, or one on its very domain, with DMARC passed", () => {
-    expect(isDealershipSender({ from: "sales@bayside.example", verdicts: pass }, thread)).toBe(
+describe("the dealership's own email", () => {
+  it("is from the thread's address or its domain, in any case", () => {
+    expect(isDealershipSender(email("sales@coral-springs-honda.example"), THREAD)).toBe(true);
+    expect(isDealershipSender(email("Pat.Lee@Coral-Springs-Honda.example"), THREAD)).toBe(true);
+    for (const from of [
+      "sales@coral-springs-honda.example.evil.example",
+      "sales@mail.coral-springs-honda.example",
+      "coral-springs-honda.example@other.example",
+      "sales@other-dealer.example",
+      "no-at-sign",
+    ]) {
+      expect(isDealershipSender(email(from), THREAD), from).toBe(false);
+    }
+  });
+
+  it("is authenticated: DMARC passed, or, where it was not reported, SPF or DKIM", () => {
+    const from = "sales@coral-springs-honda.example";
+    expect(isDealershipSender(email(from, verdicts({ spf: "fail", dkim: "fail" })), THREAD)).toBe(
       true,
     );
-    expect(isDealershipSender({ from: "Pat@BAYSIDE.example", verdicts: pass }, thread)).toBe(true);
-  });
-
-  it("is not a stranger's, a look-alike domain's, or a subdomain's", () => {
-    for (const from of [
-      "sales@other.example",
-      "sales@bayside.example.evil.test",
-      "sales@mail.bayside.example",
-      "sales@baysideexample",
-      "not an address",
+    expect(
+      isDealershipSender(email(from, verdicts({ dmarc: "unknown", dkim: "fail" })), THREAD),
+    ).toBe(true);
+    expect(
+      isDealershipSender(email(from, verdicts({ dmarc: "unknown", spf: "fail" })), THREAD),
+    ).toBe(true);
+    for (const v of [
+      verdicts({ dmarc: "fail" }),
+      verdicts({ dmarc: "gray" }),
+      verdicts({ dmarc: "unknown", spf: "fail", dkim: "fail" }),
+      verdicts({ dmarc: "unknown", spf: "gray", dkim: "unknown" }),
     ]) {
-      expect(isDealershipSender({ from, verdicts: pass }, thread), from).toBe(false);
+      expect(isDealershipSender(email(from, v), THREAD), JSON.stringify(v)).toBe(false);
     }
-  });
-
-  it("is not taken without a DMARC pass, whatever the From says", () => {
-    for (const verdicts of [
-      { dmarc: "fail" },
-      { dmarc: "gray" },
-      { dmarc: "unknown" },
-      {},
-      undefined,
-    ]) {
-      expect(
-        isDealershipSender({ from: "sales@bayside.example", verdicts }, thread),
-        JSON.stringify(verdicts),
-      ).toBe(false);
-    }
+    expect(isDealershipSender(email(from, null), THREAD)).toBe(false);
+    expect(isDealershipSender({ ...email(from), direction: "out" }, THREAD)).toBe(false);
   });
 
   it("reads an address's domain after its last @", () => {
     expect(domainOf("a@b@Shop.example")).toBe("shop.example");
-    expect(domainOf("@x.example")).toBe("");
     expect(domainOf("nobody")).toBe("");
   });
 });

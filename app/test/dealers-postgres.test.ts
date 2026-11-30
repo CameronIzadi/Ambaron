@@ -22,7 +22,9 @@ import {
   applyPendingReports,
   DEALER_INVITE_PATH,
   makeInvite,
+  sendDealerConfirmations,
 } from "../src/dealers/directory.js";
+import { FakeDealerEmail } from "../src/dealers/fake.js";
 import { lockDealerKeys } from "../src/dealers/locks.js";
 import { openDealerThread } from "../src/dealers/open-thread.js";
 import { recordDealerEmail } from "../src/dealers/outgoing.js";
@@ -207,6 +209,48 @@ describe.skipIf(!onServer)("the dealer list on a real Postgres server", () => {
         tx.select().from(dealerOptins).where(eq(dealerOptins.dealerId, dealer.id)),
       ),
     ).toEqual([]);
+  });
+
+  it("sends a confirmation once when two servers' housekeeping claim it at the same moment", async () => {
+    const { h } = listApp(database);
+    const dealer = await listedDealer(h);
+    const store = unique("store");
+    const made = await makeInvite(database.db, {
+      dealerId: dealer.id,
+      invitedAddress: `owner@${store}.example`,
+      days: 45,
+      baseUrl: "https://ambaron.test",
+    });
+    if (made.status !== "made") {
+      throw new Error("the invite should be made");
+    }
+    const token = made.link.slice(
+      made.link.indexOf(DEALER_INVITE_PATH) + DEALER_INVITE_PATH.length,
+    );
+    const address = `quotes@${store}.example`;
+    expect(
+      await acceptDealerInvite(database.db, {
+        token,
+        designatedAddress: address,
+        agreedByName: "Pat",
+        agreedByRole: "Internet Sales Director",
+        evidence: "yes",
+      }),
+    ).toEqual({ status: "accepted" });
+    const adapter = new FakeDealerEmail();
+    const deps = {
+      adapter,
+      baseUrl: "https://ambaron.test",
+      domain: DOMAIN,
+      localPart: "dealers",
+      confirmDays: 14,
+      otherDomain: "send" as const,
+    };
+    await Promise.all([
+      sendDealerConfirmations(database.db, deps),
+      sendDealerConfirmations(database.db, deps),
+    ]);
+    expect(adapter.sent.filter((one) => one.email.to === address)).toHaveLength(1);
   });
 
   it("stores a report delivered twice at once once, and applies a held report once when two workers take it", async () => {

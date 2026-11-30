@@ -13,6 +13,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  */
 export interface Scope {
   readonly customerId: string;
+  /** The run's hold on its event, when the scope was made with one. */
+  readonly claim?: Claim | undefined;
   run<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
 }
 
@@ -38,32 +40,41 @@ export function customerScope(db: Db, customerId: string, claim?: Claim): Scope 
   }
   return {
     customerId,
+    claim,
     run: (fn) =>
       db.transaction(async (tx) => {
         await tx.execute(sql`set local role ambaron_app`);
         await tx.execute(sql`select set_config('app.customer_id', ${customerId}, true)`);
         if (claim) {
-          // A run that went quiet for too long may have been replaced. Then a second run
-          // owns the event, and this one must not write another thing. Renewing the hold
-          // here also keeps a run that is still working from being replaced.
-          const held = await tx
-            .update(events)
-            .set({ claimedAt: claim.now() })
-            .where(
-              and(
-                eq(events.id, claim.eventId),
-                eq(events.attempts, claim.attempt),
-                eq(events.status, "processing"),
-              ),
-            )
-            .returning({ id: events.id });
-          if (held.length === 0) {
-            throw new ClaimLost("another run has taken over this event");
-          }
+          await renewClaim(tx, claim);
         }
         return fn(tx);
       }),
   };
+}
+
+/**
+ * Renews a run's hold on its event inside a transaction, or throws ClaimLost when the run no
+ * longer has it. A run that went quiet for too long may have been replaced; then a second run
+ * owns the event, and this one must not write another thing. Renewing the hold also keeps a
+ * run that is still working from being replaced. Every scoped transaction does this first; an
+ * owner-role write made for a run (the written quote's, src/dealers/quote-store.ts) does it too.
+ */
+export async function renewClaim(tx: Tx, claim: Claim): Promise<void> {
+  const held = await tx
+    .update(events)
+    .set({ claimedAt: claim.now() })
+    .where(
+      and(
+        eq(events.id, claim.eventId),
+        eq(events.attempts, claim.attempt),
+        eq(events.status, "processing"),
+      ),
+    )
+    .returning({ id: events.id });
+  if (held.length === 0) {
+    throw new ClaimLost("another run has taken over this event");
+  }
 }
 
 /**

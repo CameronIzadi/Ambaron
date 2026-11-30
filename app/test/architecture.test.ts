@@ -130,6 +130,7 @@ describe("boundaries in the code", () => {
       "src/db/scope.ts", // where it is defined
       "src/dealers/directory.ts", // Ambaron's own list of dealers and their no: shared tables the run role may only read, and the invites and opt-ins it has no right on (docs/dealers.md, "The dealer list")
       "src/dealers/open-thread.ts", // opening a pass's thread with a dealer, which only the owner may write after its checks: the run role may not insert a thread
+      "src/dealers/quote-store.ts", // storing a dealer's written quote: the run role cannot write one, because the check stored with it must be code's, never a run's
       "src/events/router.ts", // matching an event to a customer
       "src/http/dev-viewer.ts", // reading conversations on the developer's machine: development only, never registered in production
       "src/listings/calls.ts", // what listings calls cost, which has no grant for the run role and caps spending across customers

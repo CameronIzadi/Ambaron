@@ -787,12 +787,13 @@ describe("a logged reply", () => {
 });
 
 describe("a yes given in a buyer's thread", () => {
-  async function threadWithQuestion(options: { ask?: boolean } = {}) {
+  async function threadWithQuestion(options: { ask?: boolean; address?: string } = {}) {
     const { h, fake } = listApp(database, {}, { mayContact: async () => true });
-    const dealer = await listedDealer(h, { address: "sales@dealer.example" });
+    const address = options.address ?? "sales@dealer.example";
+    const dealer = await listedDealer(h, { address });
     const buyer = await newBuyer(h);
     const thread = await boundThread(h.ambaron.db, buyer.scope.customerId, {
-      theirAddress: "sales@dealer.example",
+      theirAddress: address,
       dealer,
     });
     const sent = await sendInThread(h, buyer.scope, thread.id);

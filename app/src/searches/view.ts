@@ -54,8 +54,16 @@ export function carForModel(row: ListingRow) {
   };
 }
 
-/** One car in full, as car_details hands it to the model, with its page address. */
-export function carDetailsForModel(row: ListingRow) {
+/**
+ * One car in full, as car_details hands it to the model, with its page address. `flags` is the
+ * car's red flags in code's words, given only for a buyer whose plan has them; otherwise the key
+ * is absent. The raw recall columns are never handed over: what a recall count may be said to
+ * mean is in the flag's words alone (docs/recalls.md, rule 3).
+ */
+export function carDetailsForModel(
+  row: ListingRow,
+  flags?: readonly { code: string; words: string }[],
+) {
   return {
     ...carForModel(row),
     number_shown_with: row.shownSeq,
@@ -79,6 +87,7 @@ export function carDetailsForModel(row: ListingRow) {
     distance_miles: row.distanceMiles,
     photo_count: row.photoCount,
     page_url: row.pageUrl,
+    ...(flags === undefined ? {} : { flags: flags.map(({ code, words }) => ({ code, words })) }),
   };
 }
 

@@ -88,9 +88,8 @@ CREATE POLICY shared_read ON dealer_suppressions FOR SELECT TO ambaron_app USING
 GRANT SELECT (scope, address, dealer_id) ON dealer_suppressions TO ambaron_app;
 --> statement-breakpoint
 -- What a no was read from. A buyer's email is named with its buyer, paired, so a source cannot
--- name another buyer's email; and only the owner reads it.
-CREATE UNIQUE INDEX dealer_emails_customer_and_id ON dealer_emails (customer_id, id);
---> statement-breakpoint
+-- name another buyer's email (on dealer_emails_customer_and_id, which the written quotes' rights
+-- migration made); and only the owner reads it.
 ALTER TABLE dealer_suppression_sources ADD CONSTRAINT dealer_suppression_sources_email_id_same_customer
   FOREIGN KEY (customer_id, email_id) REFERENCES dealer_emails (customer_id, id);
 --> statement-breakpoint

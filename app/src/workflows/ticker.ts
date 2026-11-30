@@ -1,0 +1,93 @@
+import { failureText } from "../config.js";
+
+export interface TickerOptions {
+  /** How long from the start of one pass to the next tick. */
+  everyMs: number;
+  /** One pass. Its failure is logged and the schedule goes on. */
+  work: () => Promise<unknown>;
+  /**
+   * The fixed words a failed pass is logged with, before the error's class. Never anything
+   * from the error itself: a database error carries the values of its query, which can be a
+   * buyer's text or number.
+   */
+  failure: string;
+  log?: (line: string) => void;
+}
+
+/**
+ * Runs one piece of work at once when started and then on a schedule, never two passes at
+ * a time. A bare setInterval starts a pass while the last is still running, and two
+ * housekeeping passes side by side do every sweep twice over.
+ */
+export class Ticker {
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private inFlight: Promise<void> | undefined;
+  private ended = false;
+  /** Ticks that found the last pass still running and started nothing. */
+  skipped = 0;
+  /** Passes that have ended, whether they worked or failed. */
+  passes = 0;
+
+  constructor(private readonly options: TickerOptions) {}
+
+  /** Starts the schedule with a pass at once. A second call, or a call after stop, does nothing. */
+  start(): void {
+    if (this.timer || this.ended) {
+      return;
+    }
+    this.timer = setInterval(() => {
+      void this.tick();
+    }, this.options.everyMs);
+    // The schedule alone must not keep a process alive: a script or a test that is done
+    // would otherwise never end.
+    this.timer.unref?.();
+    void this.tick();
+  }
+
+  /**
+   * One pass now, unless one is running: then that pass, and the tick is counted as
+   * skipped. After stop it starts nothing.
+   */
+  tick(): Promise<void> {
+    if (this.ended) {
+      return this.inFlight ?? Promise.resolve();
+    }
+    if (this.inFlight) {
+      this.skipped += 1;
+      return this.inFlight;
+    }
+    const pass = this.pass();
+    this.inFlight = pass;
+    // Cleared only by this pass, and only once it has been recorded as the one in flight: a
+    // pass whose work throws at once would otherwise clear the slot before it was set.
+    void pass.finally(() => {
+      if (this.inFlight === pass) {
+        this.inFlight = undefined;
+      }
+    });
+    return pass;
+  }
+
+  /**
+   * Ends the schedule. The promise is for the pass in flight, if any, and never rejects.
+   * Nothing is cut off here: the caller decides how long to wait for it.
+   */
+  stop(): Promise<void> {
+    this.ended = true;
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    }
+    return this.inFlight ?? Promise.resolve();
+  }
+
+  private async pass(): Promise<void> {
+    try {
+      await this.options.work();
+    } catch (error) {
+      (this.options.log ?? console.error)(`${this.options.failure}: ${failureText(error)}`);
+    } finally {
+      this.passes += 1;
+    }
+  }
+}

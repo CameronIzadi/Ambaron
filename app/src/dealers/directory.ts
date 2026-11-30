@@ -918,7 +918,10 @@ export async function recordThreadOptIn(
     if (
       !event ||
       !sender ||
-      !isDealershipSender({ from: sender, verdicts: event.verdicts }, email)
+      !isDealershipSender(
+        { direction: "in", fromAddress: sender, verdicts: event.verdicts ?? null },
+        email,
+      )
     ) {
       return { status: "not_a_dealer_yes" } as const;
     }
@@ -1475,7 +1478,10 @@ export async function applyOptOutReply(
     const sender = listAddress(event.from);
     const authenticated =
       sender !== undefined &&
-      isDealershipSender({ from: sender, verdicts: event.verdicts }, thread);
+      isDealershipSender(
+        { direction: "in", fromAddress: sender, verdicts: event.verdicts ?? null },
+        thread,
+      );
     if (!authenticated) {
       await tx
         .update(dealerThreads)

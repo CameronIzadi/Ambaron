@@ -151,6 +151,8 @@ const SCOPED_TABLES = [
   "dealer_emails",
   "dealer_future_questions",
   "dealer_optins",
+  "dealer_quote_lines",
+  "dealer_quotes",
   "dealer_send_receipts",
   "dealer_suppression_sources",
   "dealer_threads",
@@ -666,10 +668,15 @@ describe("what the run role may do in effect, not only what is granted to it by 
     // which reads currval with its owner's right, since the run role has none on the sequence.
     // It is a trigger function, which nothing can call but its trigger, with a fixed search
     // path, owned by the user that migrated, and executable by nobody else (its test is below).
+    // The second gives a written quote its place in the order from the sequence, for every role
+    // (the written quotes' rights migration; its test is in test/dealers-quote-store.test.ts).
     const definers = await rowsOf<{ name: string }>(sql`
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'public' and p.prosecdef`);
-    expect(definers).toEqual([{ name: "dealer_emails_seq_given" }]);
+       where n.nspname = 'public' and p.prosecdef order by 1`);
+    expect(definers).toEqual([
+      { name: "dealer_emails_seq_given" },
+      { name: "dealer_quotes_seq_given" },
+    ]);
     const sequences = await rowsOf<{
       name: string;
       usage: boolean;
@@ -909,10 +916,17 @@ describe("the run role's rights on what listings, searches and plans need", () =
       { photoUrl: "https://example.com/a.jpg" },
       { expiresAt: new Date(Date.now() + 365 * 86_400_000) },
       { lastSeenAt: new Date() },
+      // The figure against similar cars is written when the row is inserted, or by the check:
+      // a run never changes it afterwards (drizzle/0014_listing_first_figures_and_recalls.sql).
       { similarMedian: 1 },
+      { similarCount: 99 },
       // The dealer's fee and how it is shown are facts of the car: only the check refreshes them.
       { estimatedDealerFees: 0 },
       { feeDisclosure: "no_dealer_fees" },
+      // What the safety agency lists for the car is owner-role code's to write.
+      { recallCount: 0 },
+      { recallPark: false },
+      { recallsCheckedAt: new Date() },
     ]) {
       expect(
         await refusal(scope.run((tx) => tx.update(listings).set(change).where(mine))),
@@ -926,7 +940,7 @@ describe("the run role's rights on what listings, searches and plans need", () =
     expect(kept).toMatchObject({ status: "shown", price: 25_480, shownSeq: 1 });
   });
 
-  it("lets a run store a car only as one not yet shown and with no figure against similar cars", async () => {
+  it("lets a run store a car only as one not yet shown, with or without a figure against similar cars", async () => {
     const scope = await newScope();
     const searchId = await addSearch(scope);
     const car = (values: Partial<typeof listings.$inferInsert>) => ({
@@ -944,16 +958,38 @@ describe("the run role's rights on what listings, searches and plans need", () =
     });
     for (const planted of [
       { shownPrice: 19_999 },
-      { similarMedian: 40_000 },
-      { similarCount: 12 },
       { shownAt: new Date() },
       { shownSeq: 1 },
+      // A figure beside a shown column does not carry the shown column in.
+      { shownPrice: 19_999, similarMedian: 26_000, similarCount: 12 },
     ]) {
       expect(
         await refusal(scope.run((tx) => tx.insert(listings).values(car(planted)))),
-        Object.keys(planted)[0],
-      ).toContain("a run stores a car before it is shown, and with no figure against similar cars");
+        JSON.stringify(planted),
+      ).toContain("a run stores a car before it is shown");
     }
+    // A new search's first results carry the figure the desk gave the tool that saves it
+    // (drizzle/0014_listing_first_figures_and_recalls.sql), and so may the recall columns.
+    const [figured] = await scope.run((tx) =>
+      tx
+        .insert(listings)
+        .values(car({ similarMedian: 26_000, similarCount: 12 }))
+        .returning(),
+    );
+    expect(figured).toMatchObject({
+      status: "considered",
+      origin: "saved",
+      shownAt: null,
+      similarMedian: 26_000,
+      similarCount: 12,
+    });
+    const [recalled] = await scope.run((tx) =>
+      tx
+        .insert(listings)
+        .values(car({ recallCount: 2, recallPark: false, recallsCheckedAt: new Date() }))
+        .returning(),
+    );
+    expect(recalled).toMatchObject({ recallCount: 2, recallPark: false });
     // The insert the search's first results are stored with still works.
     const found: CleanListing = {
       provider: "stand-in",
@@ -1500,6 +1536,19 @@ describe("the run role's rights on what listings, searches and plans need", () =
       await car({ feeDisclosure: word, estimatedDealerFees: 999 });
     }
     await car({ feeDisclosure: null, estimatedDealerFees: null });
+    // A count of recalls is none or 0 to 1,000, whoever writes it.
+    for (const count of [-1, 1001]) {
+      expect(await refusal(car({ recallCount: count })), String(count)).toContain(
+        "listings_recall_count_check",
+      );
+      expect(await refusal(owned({ recallCount: count })), String(count)).toContain(
+        "listings_recall_count_check",
+      );
+    }
+    for (const count of [0, 1000, null]) {
+      await car({ recallCount: count });
+      await owned({ recallCount: count });
+    }
     // One row for a car in one search.
     const vin = unique("VIN");
     await car({ vin });

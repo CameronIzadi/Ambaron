@@ -96,15 +96,43 @@
     {
       "idx": 13,
       "version": "7",
-      "when": 1796003769437,
-      "tag": "0013_dealer_list",
+      "when": 1796002303121,
+      "tag": "0013_events_unfinished",
       "breakpoints": true
     },
     {
       "idx": 14,
       "version": "7",
-      "when": 1796003770725,
-      "tag": "0014_dealer_list_rights",
+      "when": 1796004687463,
+      "tag": "0014_listing_first_figures_and_recalls",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796006110085,
+      "tag": "0015_written_quotes",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796006121213,
+      "tag": "0016_written_quote_rights",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796066515097,
+      "tag": "0017_dealer_list",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796066515850,
+      "tag": "0018_dealer_list_rights",
       "breakpoints": true
     }
   ]

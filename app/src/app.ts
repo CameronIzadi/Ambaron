@@ -6,7 +6,7 @@ import type { MessageGate } from "./agent/gates.js";
 import type { ModelClient } from "./agent/model.js";
 import { DemoModel } from "./agent/models/demo.js";
 import { OpenAIModel } from "./agent/models/openai.js";
-import { Runner } from "./agent/runner.js";
+import { RETRY_COOLDOWN_SECONDS, RETRY_TOO_SOON, Runner } from "./agent/runner.js";
 import { optOutGate } from "./alerts/opt-out.js";
 import { Alerts } from "./alerts/runner.js";
 import type { AlertRunner } from "./alerts/types.js";
@@ -21,7 +21,7 @@ import type { ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
 import { LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
-import { type Config, listingsFrom, paymentsFrom, SettingsError } from "./config.js";
+import { type Config, listingsFrom, paymentsFrom, recallsFrom, SettingsError } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import {
@@ -37,6 +37,7 @@ import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.j
 import { FakeSiteReader } from "./dealers/fake-site.js";
 import type { DealerOutreach } from "./dealers/outreach.js";
 import { OwnSiteReader } from "./dealers/own-site.js";
+import { QuoteStore } from "./dealers/quote-store.js";
 import { S3MailStore, SesDealerEmail } from "./dealers/ses.js";
 import type { SesInboundOptions } from "./dealers/ses-inbound.js";
 import { agentNameFault, type DealerSiteReader } from "./dealers/site.js";
@@ -44,12 +45,17 @@ import { SnsVerifier } from "./dealers/sns.js";
 import { Router } from "./events/router.js";
 import type { InboundEvent } from "./events/types.js";
 import { createHttpApp } from "./http/app.js";
+import { databaseHealth } from "./http/health.js";
 import { ListingCalls } from "./listings/calls.js";
 import { ListingDesk } from "./listings/desk.js";
 import { FakeListings } from "./listings/fake.js";
 import { ListingSweep } from "./listings/sweep.js";
 import type { ListingProvider } from "./listings/types.js";
 import { VisorListings } from "./listings/visor.js";
+import { RecallDesk } from "./recalls/desk.js";
+import { FakeRecalls } from "./recalls/fake.js";
+import { NhtsaRecalls } from "./recalls/nhtsa.js";
+import type { RecallProvider } from "./recalls/types.js";
 import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./searches/check.js";
 import { registerSearchCommands } from "./searches/commands.js";
 import { Vault } from "./secrets/vault.js";
@@ -57,7 +63,9 @@ import { TimerHandlers } from "./timers/handlers.js";
 import { timerSettingsFrom } from "./timers/settings.js";
 import { TimerSweep } from "./timers/sweep.js";
 import { createWorkflows } from "./workflows/inngest.js";
+import { type PoolStopped, WorkerPool } from "./workflows/pool.js";
 import { type EventQueue, InlineQueue } from "./workflows/queue.js";
+import { Ticker } from "./workflows/ticker.js";
 
 /** Parts a test or a script may swap in. Anything left out gets its default. */
 export interface Overrides {
@@ -68,6 +76,10 @@ export interface Overrides {
   listingProvider?: ListingProvider;
   /** Where the listings desk's line about the spending cap goes. For tests. */
   listingsLog?: (line: string) => void;
+  /** The recalls provider, in place of the one RECALLS names. `fakeRecalls` is then undefined. */
+  recallProvider?: RecallProvider;
+  /** Where the recalls desk's line about its daily cap goes. For tests. */
+  recallsLog?: (line: string) => void;
   clock?: Clock;
   /**
    * The time the scheduled check paces its provider requests by, in place of the real one.
@@ -97,10 +109,43 @@ export interface Overrides {
    */
   gates?: readonly MessageGate[];
   /**
+   * For the server only: with QUEUE=inline, events are run by a worker pool that answers the
+   * router at once and polls the database (src/workflows/pool.ts), in place of the inline
+   * queue, and start() and stop() run the poll and housekeeping on a schedule. Tests, the demo
+   * and the eval leave it out and keep the inline queue. A test may pass the timings.
+   */
+  background?: boolean | BackgroundTimings;
+  /**
    * Whether the Buying Pass allows dealer outreach for a buyer now, in place of the answer wired
    * here, which is the pass's own (src/billing/pass-outreach.ts). For tests.
    */
   dealerOutreach?: DealerOutreach;
+}
+
+/** How often the background work runs. Left out, the pool's POLL_EVERY_MS and HOUSEKEEPING_EVERY_MS. */
+export interface BackgroundTimings {
+  pollEveryMs?: number;
+  housekeepingEveryMs?: number;
+  /** Where the pool's and housekeeping's fixed failure lines go. */
+  log?: (line: string) => void;
+}
+
+/** How often the server runs housekeeping when nothing else schedules it (QUEUE=inline). */
+export const HOUSEKEEPING_EVERY_MS = 60_000;
+
+/** What a stop found when its grace ran out, or when the last work ended. */
+export interface StopReport {
+  /** Jobs still running at the deadline. */
+  stillRunning: number;
+  /** Events let go, for another server to take at once. */
+  released: number;
+  /**
+   * Events this process still held and did not let go, because a text of the buyer's was
+   * being sent or the row could not be reached. Each waits for its claim to go stale.
+   */
+  kept: number;
+  /** True when a housekeeping pass was still running at the deadline and was cut off. */
+  housekeepingCutOff: boolean;
 }
 
 export interface Ambaron {
@@ -154,8 +199,18 @@ export interface Ambaron {
   fakeListings: FakeListings | undefined;
   /** The listings pass of housekeeping, by itself. For tests. */
   listingSweep: ListingSweep;
+  /**
+   * The one caller of the recalls provider (docs/recalls.md). Not connected when RECALLS works
+   * out as off. Handed to the search tools and the scheduled check, which look up a Plus
+   * buyer's cars through it.
+   */
+  recalls: RecallDesk;
+  /** The stand-in recalls provider, when it is the one in use. Never in production. */
+  fakeRecalls: FakeRecalls | undefined;
   /** The in-process queue, when one is in use. */
   inlineQueue: InlineQueue | undefined;
+  /** The server's worker pool, when it is built with `background` and QUEUE=inline. */
+  pool: WorkerPool | undefined;
   /** The stand-in providers, when no real ones are connected. */
   fakes: { messaging: FakeMessaging } | undefined;
   /** The dealer channel's stand-in, when DEALER_EMAIL is "stand-in". Never in production. */
@@ -189,6 +244,21 @@ export interface Ambaron {
   timerSweep: TimerSweep;
   /** The check of buyers' searches, by itself. For tests. */
   searchCheck: SearchCheck;
+  /**
+   * Starts the background work, when the app was built with `background`: the pool's poll and
+   * housekeeping, a pass of each at once and then on their schedules. With QUEUE=inngest it
+   * starts nothing, because Inngest calls in. A second call does nothing.
+   */
+  start(): void;
+  /**
+   * Takes no new work, ends the poll and housekeeping's schedule, and waits up to `graceMs` for
+   * running jobs and the housekeeping pass in flight. Then lets go of every event this process
+   * still holds, so another server picks it up at once. Does not close the database: the caller
+   * does that after. A second call returns the first call's promise.
+   */
+  stop(graceMs: number): Promise<StopReport>;
+  /** True from the first call of stop(). */
+  stopping(): boolean;
   migrate(): Promise<void>;
   close(): Promise<void>;
 }
@@ -334,6 +404,34 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   const listingSweep = new ListingSweep({ db, clock });
 
+  // Safety recalls, in the manner of listings: NHTSA when RECALLS says so, the stand-in's
+  // made-up answers outside production, and nothing in production unless NHTSA is named.
+  // loadConfig refuses RECALLS=stand-in in production, and this refuses it again here.
+  const recallsSource = recallsFrom(config);
+  if (
+    !overrides.recallProvider &&
+    recallsSource === "stand-in" &&
+    config.AMBARON_ENV === "production"
+  ) {
+    throw new SettingsError("production needs RECALLS to be nhtsa or unset");
+  }
+  const fakeRecalls =
+    !overrides.recallProvider && recallsSource === "stand-in" ? new FakeRecalls() : undefined;
+  const recallProvider: RecallProvider | undefined =
+    overrides.recallProvider ??
+    (recallsSource === "nhtsa"
+      ? new NhtsaRecalls({
+          baseUrl: config.NHTSA_BASE_URL,
+          ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+        })
+      : fakeRecalls);
+  const recalls = new RecallDesk({
+    provider: recallProvider,
+    clock,
+    dailyMax: config.RECALLS_DAILY_MAX,
+    ...(overrides.recallsLog ? { log: overrides.recallsLog } : {}),
+  });
+
   const timerSettings = timerSettingsFrom(config);
   // Whether the Buying Pass allows dealer outreach for a buyer now (src/billing/pass-outreach.ts).
   // A test may pass its own. noOutreach stays the default of anything not wired to the pass.
@@ -347,6 +445,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // An unasked text is checked against quiet hours again when it is sent.
     quietHours: timerSettings,
     photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
+    // A Plus buyer's cards end their facts with the line of red flags.
+    planSettings: config,
+    flags: config,
     // The dealer channel asks the Buying Pass this when an email to a dealer is claimed for
     // sending: yes only while the buyer's pass is live, read on the database's clock.
     dealerOutreach,
@@ -379,6 +480,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       PRICE_DROP_MIN_DOLLARS: config.PRICE_DROP_MIN_DOLLARS,
       PRICE_DROP_MIN_PERCENT: config.PRICE_DROP_MIN_PERCENT,
     },
+    // A Plus buyer's alert run is shown each car's red flags, so that it can weigh them.
+    planSettings: config,
+    flags: config,
   });
 
   // How Ambaron is paid for Plus. Not PAY_ON_BEHALF, which is the agent paying for the buyer.
@@ -441,7 +545,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     approvals,
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
     listings,
+    recalls,
     planSettings: config,
+    // A dealer's written quotes, stored with code's own check. Only record_quote reaches it, and
+    // only a dealer's run is offered that, which nothing starts yet.
+    quotes: new QuoteStore({ db, clock, toleranceCents: config.QUOTE_TAX_TOLERANCE_CENTS }),
+    similarCallsAtSave: config.SIMILAR_CALLS_AT_SAVE,
+    recallLookupsAtSave: config.RECALL_LOOKUPS_AT_SAVE,
+    flags: config,
     timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
     alerts,
     billing,
@@ -471,6 +582,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     db,
     clock,
     listings,
+    recalls,
     settings: config,
     ingest,
     ...(overrides.checkPace ? { pace: new RequestPace(overrides.checkPace) } : {}),
@@ -557,7 +669,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
 
   let queue: EventQueue;
   let inlineQueue: InlineQueue | undefined;
+  let pool: WorkerPool | undefined;
   let inngestHandler: Handler | undefined;
+  const background: BackgroundTimings =
+    typeof overrides.background === "object" ? overrides.background : {};
 
   if (config.QUEUE === "inngest") {
     const workflows = createWorkflows(
@@ -574,6 +689,28 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     );
     queue = workflows.queue;
     inngestHandler = workflows.handler;
+  } else if (overrides.background) {
+    pool = new WorkerPool({
+      workers: config.QUEUE_WORKERS,
+      handler: async (customerId) => {
+        try {
+          await runner.processWaiting(customerId);
+        } catch (error) {
+          // Not a failure: the buyer's oldest event failed a moment ago and is left alone
+          // for its cooldown, and the poll comes back to it. Inngest needs the throw, to
+          // delay its own retry; here it would only fill the log.
+          if (!(error instanceof Error && error.message === RETRY_TOO_SOON)) {
+            throw error;
+          }
+        }
+      },
+      // The router is built below, after the queue it is handed.
+      findWaiting: () =>
+        router ? router.waitingCustomers(RETRY_COOLDOWN_SECONDS) : Promise.resolve([]),
+      ...(background.pollEveryMs !== undefined ? { pollEveryMs: background.pollEveryMs } : {}),
+      ...(background.log ? { log: background.log } : {}),
+    });
+    queue = pool;
   } else {
     inlineQueue = new InlineQueue(overrides.inlineQueueMode ?? "immediate");
     inlineQueue.setHandler((job) => runner.processWaiting(job.customerId));
@@ -587,6 +724,53 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     messaging: adapters.messaging,
     signUpRequired: config.SIGNUP_REQUIRED === "on",
   });
+
+  // The server's schedule for housekeeping, with the pool. With Inngest, Inngest runs it.
+  const housekeepingTicker = pool
+    ? new Ticker({
+        everyMs: background.housekeepingEveryMs ?? HOUSEKEEPING_EVERY_MS,
+        work: housekeeping,
+        // A database error carries the query's values, which can be the buyer's text, their
+        // number or an approval link's sealed text, so the ticker prints only its class.
+        failure: "housekeeping failed",
+        ...(background.log ? { log: background.log } : {}),
+      })
+    : undefined;
+  let started = false;
+  let stopped: Promise<StopReport> | undefined;
+  const start = () => {
+    if (started || stopped) {
+      return;
+    }
+    started = true;
+    pool?.start();
+    housekeepingTicker?.start();
+  };
+  const stop = (graceMs: number): Promise<StopReport> => {
+    stopped ??= (async () => {
+      const deadline = Date.now() + graceMs;
+      // A job finishes the event it holds and does not start the buyer's next one, which is
+      // left in the database for another server.
+      runner.stopClaiming();
+      const pass = housekeepingTicker?.stop() ?? Promise.resolve();
+      const jobs: PoolStopped = pool ? await pool.stop(graceMs) : { stillRunning: [] };
+      const passEnded = await settledBy(pass, deadline);
+      // With Inngest there is no pool: the runs it called in for are waited for here.
+      while (runner.holding() > 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const held = runner.holding();
+      const stillRunning = pool ? jobs.stillRunning.length : held;
+      const released = await runner.releaseHeld();
+      return {
+        stillRunning,
+        released,
+        kept: Math.max(0, held - released),
+        housekeepingCutOff: !passEnded,
+      };
+    })();
+    return stopped;
+  };
 
   const http = createHttpApp({
     router,
@@ -635,6 +819,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         : undefined,
     now: () => clock.now(),
     inngestHandler,
+    // Unhealthy from the moment a stop begins, so the host sends this instance nothing more.
+    health: databaseHealth(db, { stopping: () => stopped !== undefined }),
   });
 
   return {
@@ -662,16 +848,35 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     listings,
     fakeListings,
     listingSweep,
+    recalls,
+    fakeRecalls,
     inlineQueue,
+    pool,
     fakes,
     fakeDealerEmail,
     siteReader: siteReaderFrom(config),
     housekeeping,
     timerSweep,
     searchCheck,
+    start,
+    stop,
+    stopping: () => stopped !== undefined,
     migrate: () => database.migrate(),
     close: () => database.close(),
   };
+}
+
+/** Waits for a promise until a moment on the real clock, and no longer. True when it ended in time. */
+async function settledBy(work: Promise<unknown>, deadline: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()));
+  });
+  try {
+    return await Promise.race([work.then(() => true), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

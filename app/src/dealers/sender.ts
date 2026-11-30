@@ -1,11 +1,23 @@
-// Whether an email in a dealer's thread is from the dealership (docs/dealers.md, "A dealer's no").
-// One rule, in one place, for every step that lets a dealer's email decide something beyond its
-// own thread: today a dealer's no for every buyer, and a dealer's yes to future requests.
+// Whether an inbound email in a dealer's thread is the dealership's own (docs/dealers.md, rule 23).
+// Mail to a thread's address is stored whoever sent it and marked with whether its sender is the
+// thread's other side (senderMatches), but a quote, a dealer's "stop" for every buyer and a
+// dealer's yes to future requests are taken only from the dealership. One function, so the written
+// quote, the dealer's no and the thread's opt-in hold to the same rule; the database holds a
+// quote to it as well (dealer_quotes_rest_on_email).
 
-/** The part of an address after its last "@", lower case, or "" for something that is not one. */
+import type { DealerEmailVerdicts } from "../db/schema/pass.js";
+
+/** What the rule reads of an inbound email, stored or as its event carries it. */
+export interface SenderFacts {
+  direction: "in" | "out";
+  fromAddress: string;
+  verdicts: DealerEmailVerdicts | null;
+}
+
+/** The domain of an address, after its last "@", lower case, or "" when it has none. */
 export function domainOf(address: string): string {
   const at = address.lastIndexOf("@");
-  return at < 1
+  return at < 0
     ? ""
     : address
         .slice(at + 1)
@@ -14,27 +26,27 @@ export function domainOf(address: string): string {
 }
 
 /**
- * Whether an email's sender is the dealership of its thread: the provider's DMARC verdict on the
- * email, as the router stored it, is a pass; and the sender's address is the thread's dealer
- * address, or on exactly the same domain as it (compared lower case, the whole domain), as a
- * colleague at the dealership writes from.
- *
- * DMARC alone is taken, because it is the one verdict that says the From address's own domain
- * vouched for the email: SES's SPF verdict is about the envelope's sender and its DKIM verdict
- * about any signature, neither tied to the From domain, and the reader keeps neither the alignment
- * nor the signing domain (src/dealers/ses-inbound.ts). So a dealership whose domain publishes no
- * DMARC policy (SES's GRAY), and an email whose DMARC failed or was not reported, is not taken for
- * the dealership's.
+ * True when an inbound email is the dealership's: it came from the thread's own address of the
+ * dealer, or from another address on exactly that address's domain; and the provider authenticated it: DMARC passed,
+ * or, where DMARC was not reported ("unknown"), SPF or DKIM passed. A DMARC that failed or was
+ * gray is never made up for by SPF or DKIM, and an email with no verdicts is not the dealership's.
  */
-export function isDealershipSender(
-  email: { from: string; verdicts?: { dmarc?: string | undefined } | undefined },
-  thread: { theirAddress: string },
-): boolean {
-  if (email.verdicts?.dmarc !== "pass") {
+export function isDealershipSender(email: SenderFacts, thread: { theirAddress: string }): boolean {
+  if (email.direction !== "in" || email.verdicts === null) {
     return false;
   }
-  const from = email.from.trim().toLowerCase();
+  const from = email.fromAddress.trim().toLowerCase();
   const theirs = thread.theirAddress.trim().toLowerCase();
-  const domain = domainOf(from);
-  return from === theirs || (domain !== "" && domain === domainOf(theirs));
+  const domain = domainOf(theirs);
+  if (domain === "") {
+    return false;
+  }
+  if (from !== theirs && domainOf(from) !== domain) {
+    return false;
+  }
+  const { dmarc, spf, dkim } = email.verdicts;
+  if (dmarc === "pass") {
+    return true;
+  }
+  return dmarc === "unknown" && (spf === "pass" || dkim === "pass");
 }

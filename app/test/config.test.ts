@@ -9,6 +9,7 @@ import {
   loadConfig,
   loadEnvFile,
   paymentsFrom,
+  recallsFrom,
   runEntryPoint,
   SETTING_NAMES,
   SettingsError,
@@ -163,6 +164,7 @@ describe("paying on the buyer's behalf", () => {
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
+    CLIENT_ADDRESS_HEADER: "true-client-ip",
     PUBLIC_BASE_URL: "https://ambaron.example",
   };
 
@@ -530,14 +532,17 @@ describe("the server, started with stand-ins for its parts", () => {
         http: { fetch: () => new Response() },
         migrate: async () => {},
         housekeeping: async () => ({}),
+        start: () => {},
       }),
     }));
+    // The real one would leave its listeners for stop signals on this test worker's process.
+    vi.doMock("../src/stop.js", () => ({ handleStopSignals: () => ({}) }));
     vi.doMock("../src/config.js", async (original) => ({
       ...(await original<typeof import("../src/config.js")>()),
       // A developer's .env must not reach a test.
       loadEnvFile: () => "missing",
     }));
-    // Inngest's queue, so that the server sets no housekeeping timer of its own.
+    // The app is a stand-in here, so nothing is started whichever queue is named.
     vi.stubEnv("AMBARON_ENV", "test");
     vi.stubEnv("QUEUE", "inngest");
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -557,6 +562,7 @@ describe("the server, started with stand-ins for its parts", () => {
     } finally {
       vi.doUnmock("@hono/node-server");
       vi.doUnmock("../src/app.js");
+      vi.doUnmock("../src/stop.js");
       vi.doUnmock("../src/config.js");
       vi.unstubAllEnvs();
       vi.resetModules();
@@ -828,6 +834,7 @@ const PRODUCTION = {
   DATABASE_URL: "postgres://unused",
   AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
   OPENAI_API_KEY: "unused",
+  CLIENT_ADDRESS_HEADER: "true-client-ip",
   PUBLIC_BASE_URL: "https://ambaron.example",
 };
 
@@ -929,6 +936,19 @@ describe("the settings of listings, searches and plans", () => {
     }
     expect(loadConfig(env({ PRICE_DROP_MIN_PERCENT: "0.5" })).PRICE_DROP_MIN_PERCENT).toBe(0.5);
     expect(loadConfig(env({ TEXTS_GRACE_FREE: "0" })).TEXTS_GRACE_FREE).toBe(0);
+  });
+
+  it("caps a save's statistics calls at 3 unless told otherwise, from 0 to 5, by name", () => {
+    expect(loadConfig(env({})).SIMILAR_CALLS_AT_SAVE).toBe(3);
+    expect(loadConfig(env({ SIMILAR_CALLS_AT_SAVE: "0" })).SIMILAR_CALLS_AT_SAVE).toBe(0);
+    expect(loadConfig(env({ SIMILAR_CALLS_AT_SAVE: "5" })).SIMILAR_CALLS_AT_SAVE).toBe(5);
+    for (const value of ["-1", "6", "1.5", "abc", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ SIMILAR_CALLS_AT_SAVE: value })));
+      expect(said, value).toContain("these settings are not valid: SIMILAR_CALLS_AT_SAVE");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    expect(example).toContain("# SIMILAR_CALLS_AT_SAVE=3");
   });
 
   it("takes Visor's key exactly when LISTINGS is visor, and never prints it", () => {
@@ -1048,6 +1068,8 @@ describe("the settings of listings, searches and plans", () => {
       "STRIPE_PRICE_PASS",
       "PASS_PRICE_DOLLARS",
       "PASS_DAYS",
+      "QUOTE_TAX_TOLERANCE_CENTS",
+      "QUOTES_SIDE_BY_SIDE_MAX",
       "DEALER_EMAIL_DOMAIN",
       "DEALER_EMAIL_FROM_NAME",
       "SES_REGION",
@@ -1084,6 +1106,8 @@ describe("the settings of the Buying Pass", () => {
       90,
     ]);
     expect(config.STRIPE_PRICE_PASS).toBeUndefined();
+    // A written quote's tax may be $5 off either way, and four quotes are shown side by side.
+    expect([config.QUOTE_TAX_TOLERANCE_CENTS, config.QUOTES_SIDE_BY_SIDE_MAX]).toEqual([500, 4]);
     // Off is valid in production, where Free and Plus run before the pass is switched on.
     expect(loadConfig(env(PRODUCTION)).PASS_SALES).toBe("off");
   });
@@ -1138,10 +1162,100 @@ describe("the settings of the Buying Pass", () => {
       ["PASS_PRICE_DOLLARS", "199.50"],
       ["PASS_DAYS", "0"],
       ["PASS_DAYS", "366"],
+      ["QUOTE_TAX_TOLERANCE_CENTS", "-1"],
+      ["QUOTE_TAX_TOLERANCE_CENTS", "10001"],
+      ["QUOTE_TAX_TOLERANCE_CENTS", "2.5"],
+      ["QUOTES_SIDE_BY_SIDE_MAX", "1"],
+      ["QUOTES_SIDE_BY_SIDE_MAX", "11"],
     ] as const) {
       expect(whatItSays(() => loadConfig(env({ ...stripe, [name]: value })))).toContain(
         `these settings are not valid: ${name}`,
       );
+    }
+  });
+});
+
+describe("the settings of safety recalls", () => {
+  it("has the defaults the contract gives, and names each in .env.example", () => {
+    const config = loadConfig(env({}));
+    expect(config.RECALLS).toBeUndefined();
+    expect(config.NHTSA_BASE_URL).toBe("https://api.nhtsa.gov");
+    expect(config.RECALLS_DAILY_MAX).toBe(300);
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    for (const name of ["RECALLS", "NHTSA_BASE_URL", "RECALLS_DAILY_MAX"]) {
+      expect(SETTING_NAMES, name).toContain(name);
+      expect(example, name).toMatch(new RegExp(`^#? ?${name}=`, "m"));
+    }
+  });
+
+  it("uses the stand-in outside production, none in production, and refuses the stand-in there", () => {
+    expect(recallsFrom(loadConfig(env({})))).toBe("stand-in");
+    expect(recallsFrom(loadConfig(env({ RECALLS: "stand-in" })))).toBe("stand-in");
+    expect(recallsFrom(loadConfig(env({ RECALLS: "nhtsa" })))).toBe("nhtsa");
+    expect(recallsFrom(loadConfig(env(PRODUCTION)))).toBe("off");
+    expect(recallsFrom(loadConfig(env({ ...PRODUCTION, RECALLS: "nhtsa" })))).toBe("nhtsa");
+    expect(() => loadConfig(env({ ...PRODUCTION, RECALLS: "stand-in" }))).toThrow(
+      new SettingsError("production needs RECALLS to be nhtsa or unset"),
+    );
+  });
+
+  it("refuses another provider, an address that is not https and a cap out of range, by name and never by value", () => {
+    for (const value of ["NHTSA", "off", "vpic", "", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ RECALLS: value })));
+      expect(said, value).toContain("these settings are not valid: RECALLS");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    for (const value of [
+      "http://api.nhtsa.gov",
+      "api.nhtsa.gov",
+      "https://",
+      `http://${LOOKS_SECRET}`,
+    ]) {
+      const said = whatItSays(() => loadConfig(env({ NHTSA_BASE_URL: value })));
+      expect(said, value).toContain("these settings are not valid: NHTSA_BASE_URL");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    for (const value of ["-1", "10001", "1.5", "abc", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ RECALLS_DAILY_MAX: value })));
+      expect(said, value).toContain("these settings are not valid: RECALLS_DAILY_MAX");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    expect(loadConfig(env({ RECALLS_DAILY_MAX: "0" })).RECALLS_DAILY_MAX).toBe(0);
+    expect(loadConfig(env({ RECALLS_DAILY_MAX: "10000" })).RECALLS_DAILY_MAX).toBe(10_000);
+    expect(loadConfig(env({ NHTSA_BASE_URL: "https://nhtsa.example" })).NHTSA_BASE_URL).toBe(
+      "https://nhtsa.example",
+    );
+  });
+});
+
+describe("the settings of the red flags", () => {
+  const RANGES = [
+    ["FLAG_PRICE_UNDER_PERCENT", 20, 5, 90],
+    ["FLAG_PRICE_UP_MIN_DOLLARS", 250, 1, 100_000],
+    ["FLAG_DAYS_ON_MARKET", 90, 1, 3_650],
+    ["RECALL_LOOKUPS_AT_SAVE", 3, 0, 5],
+    ["RECALL_LOOKUPS_PER_CHECK", 3, 0, 10],
+  ] as const;
+
+  it("has the defaults the contract gives, and names each in .env.example", () => {
+    const config = loadConfig(env({}));
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    for (const [name, fallback] of RANGES) {
+      expect(config[name], name).toBe(fallback);
+      expect(SETTING_NAMES, name).toContain(name);
+      expect(example, name).toContain(`# ${name}=${fallback}`);
+    }
+  });
+
+  it("takes each from its lowest to its highest and refuses the rest, by name and never by value", () => {
+    for (const [name, , low, high] of RANGES) {
+      expect(loadConfig(env({ [name]: String(low) }))[name], name).toBe(low);
+      expect(loadConfig(env({ [name]: String(high) }))[name], name).toBe(high);
+      for (const value of [String(low - 1), String(high + 1), "1.5", "abc", LOOKS_SECRET]) {
+        const said = whatItSays(() => loadConfig(env({ [name]: value })));
+        expect(said, `${name}=${value}`).toContain(`these settings are not valid: ${name}`);
+        expect(said).not.toContain(LOOKS_SECRET);
+      }
     }
   });
 });
@@ -1238,6 +1352,7 @@ describe("the public address and the website's settings", () => {
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
+    CLIENT_ADDRESS_HEADER: "true-client-ip",
   };
 
   it("refuses production on a plain http address, in fixed words", () => {
@@ -1275,6 +1390,25 @@ describe("the public address and the website's settings", () => {
       new SettingsError("these settings are not valid: CLIENT_ADDRESS_HEADER"),
     );
   });
+
+  it("refuses production without the header for the visitor's address, in fixed words, and starts with it", () => {
+    const { CLIENT_ADDRESS_HEADER: _named, ...without } = {
+      ...production,
+      PUBLIC_BASE_URL: "https://ambaron.example",
+    };
+    expect(() => loadConfig(env(without))).toThrow(
+      new SettingsError(
+        "production needs CLIENT_ADDRESS_HEADER: the server sits behind the host's proxy, and without the header every visitor would share the proxy's address",
+      ),
+    );
+    for (const header of ["true-client-ip", "cf-connecting-ip"]) {
+      expect(
+        loadConfig(env({ ...without, CLIENT_ADDRESS_HEADER: header })).CLIENT_ADDRESS_HEADER,
+      ).toBe(header);
+    }
+    // Outside production the connection's own address is used, as tests and local work do.
+    expect(loadConfig(env({ AMBARON_ENV: "development" })).CLIENT_ADDRESS_HEADER).toBeUndefined();
+  });
 });
 
 describe("production is said, never assumed", () => {
@@ -1283,6 +1417,7 @@ describe("production is said, never assumed", () => {
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
+    CLIENT_ADDRESS_HEADER: "true-client-ip",
     PUBLIC_BASE_URL: "https://ambaron.example",
   };
 
@@ -1336,6 +1471,7 @@ describe("the dealer channel's settings for Amazon SES", () => {
   const withSes = { DEALER_EMAIL: "ses", DEALER_EMAIL_DOMAIN: "deals.example.org", ...SES };
   const production = {
     AMBARON_ENV: "production",
+    CLIENT_ADDRESS_HEADER: "true-client-ip",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",

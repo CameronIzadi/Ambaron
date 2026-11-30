@@ -132,10 +132,20 @@ const Env = z.object({
     .refine((value) => /^https?:\/\//i.test(value))
     .default("http://localhost:3000"),
   /**
-   * The request header that carries the visitor's network address, when the server sits
-   * behind a proxy that sets one, such as x-forwarded-for. The last address in it is used:
-   * the one the nearest proxy wrote, which a visitor cannot forge. Leave unset when
-   * nothing stands in front of the server. It is used only to limit sign-ups.
+   * The request header that carries the visitor's network address, written by the proxy in
+   * front of the server. It is used only to limit sign-ups from one address. Its last entry
+   * is taken, and only when it is a public IP address; anything else is treated as no
+   * address, and then only the limit on all sign-ups applies. Production refuses to start
+   * without it, because there the server sits behind the host's proxy, and the connection's
+   * own address is the proxy's, the same for every visitor.
+   *
+   * On Render name true-client-ip (cf-connecting-ip carries the same address). Not
+   * x-forwarded-for: on Render it arrives as whatever the visitor sent, then the visitor's
+   * address, then hops inside Cloudflare and Render, so its last entry is an address of
+   * Render's own network and every visitor would share it. This was read on 2026-11-29 from
+   * Render staff's answers on its community forum and from a public test of a Render
+   * service, not from Render's documentation, which names no header. It has not been seen
+   * on a deployed server of ours. Leave unset when nothing stands in front of the server.
    */
   CLIENT_ADDRESS_HEADER: z
     .string()
@@ -319,8 +329,63 @@ const Env = z.object({
 
   // --- The plan's features: Florida, the out-the-door estimate, the price against similar
   // cars, red flags and dealer fees, the comparison, the wording about the Buying Pass. ---
+  /**
+   * Where safety recalls come from (docs/recalls.md): "nhtsa", NHTSA's public recalls API, or
+   * "stand-in" for made-up answers. Unset means the stand-in outside production and no recall
+   * lookups at all in production, which refuses the stand-in.
+   */
+  RECALLS: z.enum(["nhtsa", "stand-in"]).optional(),
+  /** Where NHTSA's recalls API is reached. A lookup names a buyer's car, so it must be https. */
+  NHTSA_BASE_URL: z
+    .string()
+    .refine((value) => value.startsWith("https://") && URL.canParse(value))
+    .default("https://api.nhtsa.gov"),
+  /**
+   * The most requests to the recalls provider in a day (UTC). NHTSA charges nothing: the cap is
+   * there so that a fault cannot hammer a public service. Counted in memory, per process.
+   */
+  RECALLS_DAILY_MAX: wholeNumber(0, 10_000, 300),
+  /**
+   * The most statistics calls one save or change of a search makes for the figure against
+   * similar cars on its first cards (docs/searches.md, "The tools"): one for each distinct make,
+   * model, year and class among them. 0 turns it off. Each call is held to the day's listings
+   * budget like any other.
+   */
+  SIMILAR_CALLS_AT_SAVE: wholeNumber(0, 5, 3),
+  /**
+   * The red flags on Plus (docs/listings.md, "Red flags"): a price under the median of similar
+   * cars by at least this percent of the median is flagged, since a price that low can be a
+   * mistake, a branded car or a lure.
+   */
+  FLAG_PRICE_UNDER_PERCENT: wholeNumber(5, 90, 20),
+  /** A price this many dollars or more above the one the buyer was shown is flagged. */
+  FLAG_PRICE_UP_MIN_DOLLARS: wholeNumber(1, 100_000, 250),
+  /** A car this many days or more on the market is flagged. */
+  FLAG_DAYS_ON_MARKET: wholeNumber(1, 3_650, 90),
+  /**
+   * The most recall lookups one save or change of a search makes for a Plus buyer's first
+   * cards, one for each distinct model year, make and model among them (docs/recalls.md,
+   * "Where the lookups are made"). 0 turns them off. The buyer is waiting for the read-back.
+   */
+  RECALL_LOOKUPS_AT_SAVE: wholeNumber(0, 5, 3),
+  /** The most recall lookups one scheduled check makes, for the cars it will offer or tell of. */
+  RECALL_LOOKUPS_PER_CHECK: wholeNumber(0, 10, 3),
 
   // --- Going live: the hosted database, the queue, the server's stop handling, hosting. ---
+  /**
+   * How many buyers' events this process runs side by side when the queue is in the process
+   * (QUEUE=inline). One buyer's events are never run side by side, whatever this says: the
+   * database's claim on an event sees to that. Each run holds a database connection only while
+   * it reads or writes, so this is a limit on model calls in flight more than on connections.
+   */
+  QUEUE_WORKERS: z.coerce.number().int().min(1).max(32).default(4),
+  /**
+   * How long, after a stop signal, running work may take to finish before the process lets
+   * go of it and ends. Keep it under the host's own limit between its stop signal and its
+   * kill, or the host ends the process first and the work waits ten minutes for its claim
+   * to go stale.
+   */
+  STOP_GRACE_SECONDS: z.coerce.number().int().min(1).max(290).default(25),
 
   // --- The Buying Pass and the dealer channel. ---
   /**
@@ -467,6 +532,14 @@ const Env = z.object({
     .string()
     .regex(/^[a-z0-9](?:[a-z0-9.-]{0,38}[a-z0-9])?$/)
     .default("dealers"),
+  /**
+   * How far a dealer's written tax may be from the tax the estimator expects on the quote's own
+   * figures, either way, and still read as expected: for a dealer's own rounding (docs/dealers.md,
+   * "The written quote"). In cents: 500 is $5.
+   */
+  QUOTE_TAX_TOLERANCE_CENTS: wholeNumber(0, 10_000, 500),
+  /** The most current quotes shown to the buyer side by side, for one search. */
+  QUOTES_SIDE_BY_SIDE_MAX: wholeNumber(2, 10, 4),
 
   // --- Long distance: shippers' quotes and the all-in number. ---
 });
@@ -492,6 +565,14 @@ export type Config = z.infer<typeof Env>;
  */
 export function listingsFrom(config: Config): "visor" | "stand-in" | "off" {
   return config.LISTINGS ?? (config.AMBARON_ENV === "production" ? "off" : "stand-in");
+}
+
+/**
+ * Where safety recalls come from, in the same way as listings: the stand-in outside production
+ * unless set, none in production. checkFeatureSettings has refused the stand-in in production.
+ */
+export function recallsFrom(config: Config): "nhtsa" | "stand-in" | "off" {
+  return config.RECALLS ?? (config.AMBARON_ENV === "production" ? "off" : "stand-in");
 }
 
 /** How a buyer pays, in the same way: the stand-in outside production unless set, none in production. */
@@ -738,13 +819,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 }
 
 /** The checks of the plan's features' settings. Throws a SettingsError, as loadConfig does. */
-function checkFeatureSettings(_config: Config): void {
-  // None yet.
+function checkFeatureSettings(config: Config): void {
+  if (config.AMBARON_ENV === "production" && config.RECALLS === "stand-in") {
+    // Made-up recall campaigns have no place on a real buyer's card.
+    throw new SettingsError("production needs RECALLS to be nhtsa or unset");
+  }
 }
 
 /** The checks of the settings for going live. */
-function checkLiveSettings(_config: Config): void {
-  // None yet.
+function checkLiveSettings(config: Config): void {
+  if (config.AMBARON_ENV === "production" && !config.CLIENT_ADDRESS_HEADER) {
+    // The connection's own address would be the proxy's, so the limit on sign-ups from one
+    // address would hold every visitor together and shut real people out.
+    throw new SettingsError(
+      "production needs CLIENT_ADDRESS_HEADER: the server sits behind the host's proxy, and without the header every visitor would share the proxy's address",
+    );
+  }
 }
 
 /** Amazon SES's settings that are given together (the events topic and the configuration set are optional). */
