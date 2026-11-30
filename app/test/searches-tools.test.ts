@@ -23,6 +23,7 @@ import {
   searches,
 } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { STATS_OUT_OF_RANGE } from "../src/listings/desk.js";
 import { fieldsOf, NO_POSTAL_CODE, NOTHING_NAMED, type SearchRow } from "../src/searches/fields.js";
 import { FIRST_RESULTS, REPLY_FIRST } from "../src/searches/tools.js";
 import { recentlyShownCars } from "../src/searches/view.js";
@@ -777,6 +778,33 @@ describe("the figure against similar cars on a search's first cards", () => {
       "error in save_search: the figure against similar cars: the listings search failed",
     );
     expect(outcome).not.toContain("statistics down");
+  });
+
+  it("saves the search without the comparison when the statistics' count is past what the column holds", async () => {
+    const h = withSearch();
+    const { phone, scope } = await greetedBuyer(h);
+    addSimilarCrvs(h);
+    const fake = fakeListings(h);
+    // 2^31, one past a Postgres integer: stored, it aborted the whole save.
+    const stats = vi.spyOn(fake, "priceStats").mockResolvedValue({
+      data: { count: 2_147_483_648, median: 20_900 },
+      usageClass: "facet_counts",
+      costMicros: 3_000,
+    });
+    try {
+      await says(h, phone, "find me a cr-v");
+    } finally {
+      stats.mockRestore();
+    }
+    const [search] = await searchesOf(h, scope);
+    expect(search?.status).toBe("active");
+    expect(h.messaging.bodies(phone).at(-1)).not.toMatch(COMPARISON);
+    expect((await carsOf(h, search?.id ?? "")).every((row) => row.similarCount === null)).toBe(
+      true,
+    );
+    expect(await outcomes(h, scope)).toContain(
+      `error in save_search: the figure against similar cars: ${STATS_OUT_OF_RANGE}`,
+    );
   });
 
   it("saves the search without the comparison when the day's listings budget runs out at it", async () => {
