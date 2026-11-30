@@ -1,16 +1,35 @@
 // The table of what shipping a car typically costs inside Florida (src/estimate/shipping.ts;
 // docs/estimate.md, "Shipping across distance"): its bands, where the setting starts them, and
-// that every figure carries its source and the day it was read.
+// that every figure carries its source and the day it was read; then the all-in estimate of a
+// stored car, its card line and its breakdown, word for word. The figures were worked by hand.
 
 import { describe, expect, it } from "vitest";
+import { estimateOutTheDoor } from "../src/estimate/estimator.js";
+import {
+  type StoredCarFacts,
+  storedCarCardLines,
+  storedCarEstimate,
+} from "../src/estimate/listing.js";
 import {
   SHIPPING_BANDS,
   SHIPPING_SOURCES,
   shippingBand,
   shippingLine,
 } from "../src/estimate/shipping.js";
+import { estimateFault, type OutTheDoorEstimate } from "../src/estimate/types.js";
+import {
+  breakdownItems,
+  breakdownText,
+  cardEstimateLines,
+  FULL_LEAVES_OUT,
+  FULL_NOT_A_QUOTE,
+  SHIPPING_TYPICAL,
+} from "../src/estimate/wording.js";
 
 const FROM = 150;
+const NOW = new Date("2026-11-29T17:00:00Z");
+const MIAMI = "33101";
+const CAR_NAME = "2022 Honda CR-V EX";
 
 describe("the shipping bands", () => {
   it("are three, nearest first, in whole dollars, low first", () => {
@@ -101,5 +120,188 @@ describe("the shipping line", () => {
     });
     expect(shippingLine(12, FROM)).toBeUndefined();
     expect(shippingLine(null, FROM)).toBeUndefined();
+  });
+});
+
+/** A stored car at a Florida dealer that charges no fee of its own, 352 miles away. */
+const FAR: StoredCarFacts = {
+  price: 30_000,
+  priceWithFees: 30_000,
+  estimatedDealerFees: null,
+  feeDisclosure: "no_dealer_fees",
+  dealerState: "FL",
+  distanceMiles: 352,
+};
+
+const available = (estimate: OutTheDoorEstimate) => {
+  if (!estimate.available) {
+    throw new Error("expected an estimate");
+  }
+  return estimate;
+};
+const kinds = (estimate: OutTheDoorEstimate) => available(estimate).lines.map((line) => line.kind);
+const amountOf = (estimate: OutTheDoorEstimate, kind: string) =>
+  available(estimate)
+    .lines.filter((line) => line.kind === kind)
+    .map((line) => [line.low, line.high]);
+
+describe("the all-in estimate of a far-away car", () => {
+  it("adds the band as its last line, untaxed, assumed typical, with totals that are the other lines plus the band", () => {
+    const plain = available(storedCarEstimate(FAR, MIAMI, NOW));
+    const all = available(
+      storedCarEstimate(FAR, MIAMI, NOW, undefined, { shippingFromMiles: FROM }),
+    );
+    expect(estimateFault(all)).toBeUndefined();
+    expect(all.coverage).toBe("full");
+    expect(kinds(all)).toEqual(["price", "sales_tax", "county_surtax", "state_fees", "shipping"]);
+    expect(amountOf(all, "shipping")).toEqual([[450, 850]]);
+    expect(all.lines.at(-1)?.source).toEqual({ from: "input" });
+    // $30,000 + $1,800 + $50 + $80 to $391, and $450 to $850 of shipping.
+    expect([plain.low, plain.high]).toEqual([31_930, 32_241]);
+    expect([all.low, all.high]).toEqual([32_380, 33_091]);
+    expect([all.low - plain.low, all.high - plain.high]).toEqual([450, 850]);
+    // Shipping is not taxed: the tax and the surtax are what they were without it.
+    expect(amountOf(all, "sales_tax")).toEqual(amountOf(plain, "sales_tax"));
+    expect(amountOf(all, "county_surtax")).toEqual(amountOf(plain, "county_surtax"));
+    expect(all.assumptions).toEqual(["plate_unknown", "shipping_typical"]);
+  });
+
+  it("counts the plate and the dealer's fee as before, with the shipping line after them", () => {
+    const all = available(
+      storedCarEstimate(
+        { ...FAR, feeDisclosure: "not_disclosed", distanceMiles: 483 },
+        MIAMI,
+        NOW,
+        "moved",
+        { shippingFromMiles: FROM },
+      ),
+    );
+    // $30,000 + $1,000 to $1,300 + 6% of $31,000 to $31,300 ($1,860 to $1,878) + $50 + $80 to
+    // $97, and $600 to $1,000 of shipping.
+    expect([all.low, all.high]).toEqual([33_590, 34_325]);
+    expect(all.assumptions).toEqual(["dealer_fee_typical", "shipping_typical"]);
+    expect(estimateFault(all)).toBeUndefined();
+  });
+
+  it("is left out for a car nearer than the setting, one with no distance, and when no setting is given", () => {
+    for (const [car, options] of [
+      [{ ...FAR, distanceMiles: 149 }, { shippingFromMiles: FROM }],
+      [{ ...FAR, distanceMiles: null }, { shippingFromMiles: FROM }],
+      [{ ...FAR, distanceMiles: undefined }, { shippingFromMiles: FROM }],
+      [FAR, {}],
+      [FAR, { shippingFromMiles: undefined }],
+    ] as const) {
+      const estimate = storedCarEstimate(car, MIAMI, NOW, undefined, options);
+      expect(kinds(estimate)).not.toContain("shipping");
+      expect(available(estimate).assumptions).not.toContain("shipping_typical");
+    }
+  });
+
+  it("is never added to a tax-only estimate or an unavailable one", () => {
+    const shipping = { shippingFromMiles: FROM };
+    // A Florida buyer at a Georgia dealer far away: Florida's 6% alone, and no shipping.
+    const georgia = available(
+      storedCarEstimate({ ...FAR, dealerState: "GA" }, MIAMI, NOW, undefined, shipping),
+    );
+    expect(georgia.coverage).toBe("tax_only");
+    expect(kinds(georgia)).toEqual(["price", "sales_tax"]);
+    expect(georgia.assumptions).toEqual([]);
+    expect(estimateFault(georgia)).toBeUndefined();
+    // A Texas buyer at a Florida dealer far away: Texas's rate alone.
+    expect(kinds(storedCarEstimate(FAR, "75201", NOW, undefined, shipping))).toEqual([
+      "price",
+      "sales_tax",
+    ]);
+    // A dealer whose state is missing reads as not Florida.
+    expect(
+      available(storedCarEstimate({ ...FAR, dealerState: null }, MIAMI, NOW, undefined, shipping))
+        .coverage,
+    ).toBe("tax_only");
+    expect(storedCarEstimate({ ...FAR, price: null }, MIAMI, NOW, undefined, shipping)).toEqual({
+      available: false,
+      reason: "no_price",
+    });
+    expect(storedCarEstimate(FAR, "30303", NOW, undefined, shipping)).toEqual({
+      available: false,
+      reason: "no_single_rate",
+    });
+  });
+});
+
+describe("the card's all-in line", () => {
+  it("stands in place of the out-the-door line, to the nearest $100", () => {
+    expect(storedCarCardLines(FAR, MIAMI, NOW)).toEqual(["Out the door: about $31,900 to $32,200"]);
+    // $32,380 to $33,091.
+    expect(storedCarCardLines(FAR, MIAMI, NOW, { shippingFromMiles: FROM })).toEqual([
+      "All in, with shipping: about $32,400 to $33,100",
+    ]);
+    // Nearer than the setting: the out-the-door line, as before.
+    expect(
+      storedCarCardLines({ ...FAR, distanceMiles: 40 }, MIAMI, NOW, { shippingFromMiles: FROM }),
+    ).toEqual(["Out the door: about $31,900 to $32,200"]);
+    // A Georgia dealer far away keeps the two tax-only lines.
+    expect(
+      storedCarCardLines({ ...FAR, dealerState: "GA" }, MIAMI, NOW, { shippingFromMiles: FROM }),
+    ).toEqual(["With state sales tax: about $31,800", "Local taxes and fees not included"]);
+  });
+
+  it("gives one figure when both ends round alike", () => {
+    // Hamilton (2%), the plate moved, a shipping line of $500 alone: $30,000 + $1,800 + $100 +
+    // $80 to $97 + $500 is $32,480 to $32,497.
+    const estimate = estimateOutTheDoor(
+      {
+        priceDollars: 30_000,
+        buyerZip: "32052",
+        dealerState: "FL",
+        dealerFee: { kind: "none" },
+        plate: "moved",
+        extras: [{ kind: "shipping", low: 500, high: 500, taxed: false }],
+      },
+      NOW,
+    );
+    expect(cardEstimateLines(estimate)).toEqual(["All in, with shipping: about $32,500"]);
+  });
+});
+
+describe("the breakdown with shipping", () => {
+  const facts = { carName: CAR_NAME, buyerZip: MIAMI, asOf: NOW };
+
+  it("names the haul, labels the total as with shipping, and says what the figure assumes, word for word", () => {
+    const estimate = storedCarEstimate(FAR, MIAMI, NOW, undefined, { shippingFromMiles: FROM });
+    expect(breakdownText(estimate, facts)).toBe(
+      [
+        `What the ${CAR_NAME} would cost out the door:`,
+        "Price: $30,000",
+        "Florida sales tax, 6%: $1,800",
+        "County surtax, 1% of the first $5,000 (Miami-Dade County): $50",
+        "Title and registration: $80 to $97 if you move a plate you have, or $356 to $391 for a new plate",
+        "Shipping, a typical open-carrier haul of this distance: $450 to $850",
+        "Total, with shipping: $32,380 to $33,091",
+        "Title and registration cover both cases, since it is not known whether you have a plate to move.",
+        "Shipping is what an open-carrier haul of this distance typically costs inside Florida, from published rates: no shipper has been asked, so it is not an offer, and it is not taxed because you book and pay a shipper yourself. An enclosed carrier, a pickup truck or a lifted vehicle, a fixed pickup date, the Keys or a rural address, and the busy season cost more.",
+        FULL_LEAVES_OUT,
+        FULL_NOT_A_QUOTE,
+      ].join("\n"),
+    );
+    expect(SHIPPING_TYPICAL).toBe(breakdownText(estimate, facts).split("\n")[8]);
+    expect(breakdownItems(estimate, facts).map((entry) => [entry.kind, entry.label])).toEqual([
+      ["price", "Price"],
+      ["sales_tax", "Florida sales tax, 6%"],
+      ["county_surtax", "County surtax, 1% of the first $5,000 (Miami-Dade County)"],
+      ["state_fees", "Title and registration"],
+      ["shipping", "Shipping, a typical open-carrier haul of this distance"],
+      ["total", "Total, with shipping"],
+    ]);
+  });
+
+  it("says nothing of shipping for a car nearer than the setting", () => {
+    const text = breakdownText(
+      storedCarEstimate({ ...FAR, distanceMiles: 20 }, MIAMI, NOW, undefined, {
+        shippingFromMiles: FROM,
+      }),
+      facts,
+    );
+    expect(text).not.toMatch(/hipping/);
+    expect(text).toContain("\nTotal: $31,930 to $32,241\n");
   });
 });

@@ -7,6 +7,7 @@
 import { isFeeDisclosure } from "../listings/types.js";
 import { dealerFeeFromListing } from "./dealer-fee.js";
 import { estimateOutTheDoor } from "./estimator.js";
+import { shippingLine } from "./shipping.js";
 import type { OutTheDoorEstimate, OutTheDoorInput } from "./types.js";
 import { cardEstimateLines } from "./wording.js";
 
@@ -17,6 +18,17 @@ export interface StoredCarFacts {
   estimatedDealerFees: number | null;
   feeDisclosure: string | null;
   dealerState: string | null;
+  /**
+   * How far the car is, as the listing stores it: from the buyer's ZIP code, in miles, perhaps
+   * a fraction. Left out or null, not known, and no shipping line is added.
+   */
+  distanceMiles?: number | null | undefined;
+}
+
+/** What the caller decides about shipping. Left out, no shipping line is ever added. */
+export interface StoredCarOptions {
+  /** SHIPPING_FROM_MILES: from how many miles away a car's estimate counts shipping. */
+  shippingFromMiles?: number | undefined;
 }
 
 /**
@@ -34,12 +46,18 @@ export function dealerStateOf(stored: string | null): string {
  * The estimate of one stored car for a buyer's ZIP code at an instant: the price is the stored
  * price, the dealer's fee is read from the stored fee fields (a disclosure outside the provider's
  * five words counts as none given), and the plate is as the buyer said, or not known.
+ *
+ * With `shippingFromMiles`, a full estimate (buyer and dealer both in Florida) of a car at least
+ * that far away also counts what such a haul typically costs (shipping.ts), as an untaxed line,
+ * and assumes `shipping_typical`. A tax-only estimate and an unavailable one never get it: the
+ * all-in number needs both ends' rules, and only Florida's are built.
  */
 export function storedCarEstimate(
   car: StoredCarFacts,
   buyerZip: string,
   asOf: Date,
   plate?: OutTheDoorInput["plate"],
+  options: StoredCarOptions = {},
 ): OutTheDoorEstimate {
   const dealerFee = dealerFeeFromListing({
     price: car.price,
@@ -47,34 +65,51 @@ export function storedCarEstimate(
     estimatedDealerFees: car.estimatedDealerFees,
     feeDisclosure: isFeeDisclosure(car.feeDisclosure) ? car.feeDisclosure : null,
   });
-  return estimateOutTheDoor(
-    {
-      priceDollars: car.price,
-      buyerZip,
-      dealerState: dealerStateOf(car.dealerState),
-      dealerFee,
-      plate,
-    },
-    asOf,
-  );
+  const input: OutTheDoorInput = {
+    priceDollars: car.price,
+    buyerZip,
+    dealerState: dealerStateOf(car.dealerState),
+    dealerFee,
+    plate,
+  };
+  const estimate = estimateOutTheDoor(input, asOf);
+  if (
+    options.shippingFromMiles === undefined ||
+    !estimate.available ||
+    estimate.coverage !== "full"
+  ) {
+    return estimate;
+  }
+  // Asked of the estimate itself, after it is made, so that which pairs get the all-in number
+  // is the estimator's own rule and is never worked out twice.
+  const shipping = shippingLine(car.distanceMiles, options.shippingFromMiles);
+  if (shipping === undefined) {
+    return estimate;
+  }
+  const withShipping = estimateOutTheDoor({ ...input, extras: [shipping] }, asOf);
+  return withShipping.available
+    ? { ...withShipping, assumptions: [...withShipping.assumptions, "shipping_typical"] }
+    : withShipping;
 }
 
 /**
  * The card's estimate lines for one stored car: none, one or two (cardEstimateLines). None when
  * the buyer's ZIP code is not known. A stored row never holds an amount the estimator refuses,
  * but should one, the card goes without its line rather than the whole text failing: the line
- * is an addition to a card the buyer asked for.
+ * is an addition to a card the buyer asked for. With `shippingFromMiles`, a far-away car's line
+ * is the all-in one (storedCarEstimate).
  */
 export function storedCarCardLines(
   car: StoredCarFacts,
   buyerZip: string | undefined,
   asOf: Date,
+  options: StoredCarOptions = {},
 ): readonly string[] {
   if (buyerZip === undefined) {
     return [];
   }
   try {
-    return cardEstimateLines(storedCarEstimate(car, buyerZip, asOf));
+    return cardEstimateLines(storedCarEstimate(car, buyerZip, asOf, undefined, options));
   } catch (error) {
     if (error instanceof RangeError) {
       return [];
