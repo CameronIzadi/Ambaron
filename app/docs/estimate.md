@@ -174,13 +174,13 @@ Why flat bands and not a rate per mile: published figures do not fit a per-mile 
 
 **Florida buyer and Florida dealer only.** `storedCarEstimate` asks for the estimate first, and adds the line only when the estimator gave the full one: a tax-only estimate (any other pair) and an unavailable one never get it, so a Florida buyer's card for a far-away Georgia dealer keeps its two tax-only lines. The line is added by the caller, never by the estimator, together with the assumption `shipping_typical`, since the estimator cannot know where a caller's line came from.
 
-**Where the setting reaches the estimate.** The outbox's deps carry `shippingFromMiles` (set in `src/app.ts`), which `resolveCars` hands to `storedCarCardLines`; the tool context carries `longDistance` (set by the runner from its deps, which `src/app.ts` fills from the settings), which `out_the_door` hands to `storedCarEstimate`. A caller that passes no setting gets no shipping line.
+**Where the setting reaches the estimate.** The outbox's deps carry `shippingFromMiles` (set in `src/app.ts`), which `resolveCars` hands to `storedCarCardLines`; the tool context carries `longDistance` (set by the runner from its deps, which `src/app.ts` fills from the settings), which `out_the_door` hands to `storedCarEstimate` and `compare_cars` to both `storedCarCardLines` and `storedCarEstimate` (`comparedCar` in `src/listings/compare-tool.ts`). A caller that passes no setting gets no shipping line.
 
 **The yearly re-read.** The bands are read again each November, with the Florida table: carriers' rates moved by a third in one year.
 
 ### On the card and in the breakdown
 
-The card's one line, in place of the out-the-door line, rounded to the nearest $100 like it: "All in, with shipping: about $32,400 to $33,100", or one figure when both ends round alike. It is on every card that carries the estimate (a read-back, `show_matches`, an alert's new car and its price-drop card).
+The card's one line, in place of the out-the-door line, rounded to the nearest $100 like it: "All in, with shipping: about $32,400 to $33,100", or one figure when both ends round alike. It is on every card that carries the estimate (a read-back, `show_matches`, an alert's new car and its price-drop card), and in a car's block of a side-by-side comparison (`compare_cars`, `docs/listings.md`, "The side-by-side comparison"), which gets the setting from the tool's context as `out_the_door` does. There, when any compared car's estimate holds a shipping line, the difference line that names the lowest total reads "Lowest all in: the ..." in place of "Lowest out the door: the ...", holding all-in totals against out-the-door ones by the same $100 rule, since each is what getting that car costs.
 
 ```
 2022 Honda CR-V EX-L
@@ -276,6 +276,7 @@ Assumptions: "The dealer's fee is the median Florida dealers charge, since each 
 - `test/estimate-shipping.test.ts`: the three bands and every edge (149, 150, 250, 251, 450, 451), a fraction rounded as the card rounds it, a missing, negative or non-finite distance; the setting at 50, 200, 300 and 500, and one outside its range refused; every band and source with a citation and the day it was read; a full estimate with shipping that passes `estimateFault`, its totals the other lines plus the band, its tax and surtax unchanged, `shipping_typical` last among its assumptions; no line nearer than the setting, with no distance or with no setting; never on a tax-only estimate (a Georgia dealer far away, a Texas buyer, a missing dealer state) or an unavailable one; the card's all-in line, one figure when both ends round alike; the breakdown with shipping word for word.
 - `test/estimate-card.test.ts`, through the outbox: the all-in line in place of the out-the-door one and where it sits; none under 150 miles and none at a Georgia dealer far away; the setting followed; a Texas buyer's card for a far-away Florida dealer without it; the price-drop card with it.
 - `test/estimate-tool.test.ts`: the breakdown with shipping word for word and an answer that names `shipping_typical` and holds no digit; no shipping for a Georgia dealer far away or for a context with no setting; the model's own call in a buyer's run, where the runner hands the setting over.
+- `test/compare-tool.test.ts` and `test/listings-compare.test.ts`: a comparison of a near car and a far Florida car, word for word, with the far block's all-in line and "Lowest all in"; two near cars as before; a far car at a Georgia dealer with no shipping and no change; a context with no long-distance settings, with no shipping line; the "Lowest all in" label by the same $100 rule.
 - `test/config.test.ts`: `SHIPPING_FROM_MILES`'s default and range.
 
 ## Choices made here that Cameron should confirm

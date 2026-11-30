@@ -448,6 +448,85 @@ describe("a Plus buyer's comparison", () => {
   });
 });
 
+describe("a comparison with a far-away car (long distance)", () => {
+  /** A RAV4 at a Florida dealer 298 miles from the buyer's Miami ZIP code, listing no fee. */
+  const FAR = {
+    ...TOYOTA,
+    year: 2022,
+    price: 26_000,
+    price_with_fees: 26_000,
+    miles: 40_000,
+    dealer_name: "First Coast Toyota",
+    city: "Jacksonville",
+    distance_miles: 298,
+  };
+  const withShipping = (h: Harness, buyer: Buyer) =>
+    contextFor(h, buyer, { longDistance: h.ambaron.config });
+
+  it("shows the far car's all-in line, as its card does, and calls the lowest total all in", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus", [MAZDA, FAR]);
+    await compare(withShipping(h, buyer), buyer.ids);
+    // The RAV4 by hand: $26,000 + the typical $1,000 to $1,300 + 6% of $27,000 to $27,300
+    // ($1,620 to $1,638) + $50 + $80 to $391, and $450 to $850 for a haul of 251 to 450 miles:
+    // $29,200 to $30,229, rounded to $29,200 and $30,200. Its high end is more than $100 under
+    // the Mazda's low end, $32,990 out the door, so the RAV4 costs least to get, all in.
+    expect(sent(h, buyer).at(-1)).toBe(
+      [
+        "Side by side:",
+        "",
+        ...MAZDA_LINES,
+        "",
+        "2022 Toyota RAV4 XLE",
+        `$26,000${DOT}40,000 miles`,
+        "All in, with shipping: about $29,200 to $30,200",
+        "First Coast Toyota, 298 miles away",
+        "Flags: dealer fee not listed",
+        "",
+        "Lowest price: the 2022 Toyota RAV4 XLE, by $4,000.",
+        "Fewest miles: the 2025 Mazda CX-5 2.5 S Select, by 21,388 miles.",
+        "Newest: the 2025 Mazda CX-5 2.5 S Select.",
+        "Lowest all in: the 2022 Toyota RAV4 XLE.",
+        "",
+        COMPARISON_CLOSING,
+      ].join("\n"),
+    );
+  });
+
+  it("compares two near cars as before, out the door, with the setting given", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus");
+    await compare(withShipping(h, buyer), buyer.ids.slice(0, 2));
+    const text = sent(h, buyer).at(-1) ?? "";
+    expect(text).toContain("\nLowest out the door: the 2023 Toyota RAV4 XLE.\n");
+    expect(text).not.toMatch(/hipping|all in/i);
+  });
+
+  it("gives a far car at a Georgia dealer no shipping, and the three-car comparison is unchanged", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus");
+    await compare(contextFor(h, buyer), buyer.ids);
+    const without = sent(h, buyer).at(-1);
+    // The same cars for another buyer, with the setting: the same text, the Georgia CR-V's two
+    // tax-only lines in it, 352 miles away and no shipping.
+    const second = await buyerWithCars(h, "plus");
+    await compare(withShipping(h, second), second.ids);
+    expect(sent(h, second).at(-1)).toBe(without);
+    expect(without).toContain(HONDA_LINES.join("\n"));
+  });
+
+  it("counts no shipping for a run whose context has no long-distance settings, as a card", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus", [MAZDA, FAR]);
+    await compare(contextFor(h, buyer), buyer.ids);
+    const text = sent(h, buyer).at(-1) ?? "";
+    // $29,200 to $30,229 less the $450 to $850 of shipping: $28,750 to $29,379.
+    expect(text).toContain("\nOut the door: about $28,800 to $29,400\n");
+    expect(text).toContain("\nLowest out the door: the 2022 Toyota RAV4 XLE.\n");
+    expect(text).not.toMatch(/hipping|all in/i);
+  });
+});
+
 describe("what the tool refuses", () => {
   const notTheBuyers = {
     ok: false,
