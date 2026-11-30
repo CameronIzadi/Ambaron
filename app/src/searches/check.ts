@@ -38,7 +38,7 @@ import type { RecallQuery } from "../recalls/types.js";
 import { mustWait, timerSettingsFrom } from "../timers/settings.js";
 import { unaskedTextsToday } from "../timers/unasked.js";
 import { fieldsOf, queryOf, type SearchFields, type SearchRow } from "./fields.js";
-import { nextCheckAt } from "./schedule.js";
+import { lastCheckAtOrBefore, nextCheckAt } from "./schedule.js";
 import { groupOf, statsQuery } from "./similar.js";
 
 const HOUR_MS = 3_600_000;
@@ -119,8 +119,18 @@ export type CheckSettings = PlanSettings &
     | "QUIET_HOURS_START"
     | "QUIET_HOURS_END"
     | "UNASKED_TEXTS_PER_DAY"
+    | "CHECK_LATE_HOURS"
   > &
   Partial<Pick<Config, "RECALL_LOOKUPS_PER_CHECK">>;
+
+/**
+ * Whether a check, or a check's event, is too late to run: more than CHECK_LATE_HOURS after
+ * the time it was due. Its news would reach the buyer hours after the time they expect it,
+ * and a second check could follow it within minutes. On the app's clock.
+ */
+export function isTooLate(dueAt: Date | null, now: Date, lateHours: number): boolean {
+  return dueAt !== null && now.getTime() - dueAt.getTime() > lateHours * HOUR_MS;
+}
 
 /** Time for the pace of requests. The real clock unless a test passes its own. */
 export interface PaceClock {
@@ -189,7 +199,8 @@ export interface CheckPass {
   failed: number;
   /**
    * Checks claimed and moved on without a provider call: for a search over the plan's limit,
-   * or for a buyer who could not be sent an alert now (quiet hours, or the day's cap reached).
+   * for a buyer who could not be sent an alert now (quiet hours, or the day's cap reached), or
+   * for a check too long after its time (CHECK_LATE_HOURS).
    */
   held: number;
 }
@@ -457,8 +468,10 @@ export class SearchCheck {
    * time. A search past the buyer's plan's limit of active searches, oldest first, is moved on
    * here and not checked (rule 11). So is a check whose news could not be sent now: in the
    * buyer's quiet hours, once they have had the day's unasked texts, or once they turned
-   * unasked texts off. It asks the provider nothing and leaves last_checked_at where it was,
-   * so the next check that runs asks from there and nothing listed in between is missed.
+   * unasked texts off. And so is a check more than CHECK_LATE_HOURS after its time, after the
+   * server was down or behind (docs/searches.md, rule 9). It asks the provider nothing and
+   * leaves last_checked_at where it was, so the next check that runs asks from there and
+   * nothing listed in between is missed.
    *
    * The plan, the clock and the switch are read here, in the claim's own transaction, and not
    * taken from the list of due searches: a pass checks one search after another, and the
@@ -502,6 +515,34 @@ export class SearchCheck {
         return "lost";
       }
       if (buyer.unaskedOffAt) {
+        return { row, held: true, allowed };
+      }
+      // A check run long after its time is dropped, not run late: the next check on schedule
+      // asks from the last kept check, so what this one would have found is found then. It
+      // needs nothing more read, and every reason below holds the check the same way. Its time
+      // is the latest of three: the search's own as the pass found it; the plan's latest time
+      // that has passed, so a check found after a gap stands for the latest time missed and not
+      // the first (a Plus buyer back at 18:30 gets the 18:00 check); and the buyer's last resume
+      // or START, so a search resumed after its time is checked at the next pass. The resume is
+      // read from the row this claim's own update has just returned, never from the row the pass
+      // read before it: a resume that committed a moment before the claim is seen here, and one
+      // that commits after it is seen by the next pass, which finds the search still due. A
+      // resume in the future counts as now, so nothing a run writes there can do more than let
+      // the buyer's own check run. The clock is read again after the update, which may have
+      // waited for the row's lock.
+      const claimedAt = this.deps.clock.now();
+      const dueAt = new Date(
+        Math.max(
+          due.row.nextCheckAt?.getTime() ?? 0,
+          lastCheckAtOrBefore(claimedAt, {
+            times: allowed.checkTimes,
+            timezone: buyer.timezone,
+            searchId: due.row.id,
+          }).getTime(),
+          Math.min(row.resumedAt?.getTime() ?? 0, claimedAt.getTime()),
+        ),
+      );
+      if (isTooLate(dueAt, claimedAt, this.deps.settings.CHECK_LATE_HOURS)) {
         return { row, held: true, allowed };
       }
       const running = await tx

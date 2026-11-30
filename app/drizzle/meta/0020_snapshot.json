@@ -1,6 +1,6 @@
 {
-  "id": "39d0fdad-4017-4bef-b340-f465d6c672d7",
-  "prevId": "c60628a5-1511-4c6e-8e93-e984074977ff",
+  "id": "c195ee3e-b122-4b74-b1ff-cb95d27a2503",
+  "prevId": "f035c5ff-3a72-46e3-8643-08e11b7f096c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2018,6 +2018,12 @@
         },
         "last_checked_at": {
           "name": "last_checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "resumed_at": {
+          "name": "resumed_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -4792,12 +4798,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "site_claimed_until": {
-          "name": "site_claimed_until",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -4824,186 +4824,6 @@
         }
       },
       "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.pass_asks": {
-      "name": "pass_asks",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "customer_id": {
-          "name": "customer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "search_id": {
-          "name": "search_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "zip": {
-          "name": "zip",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "outcome": {
-          "name": "outcome",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "last_ask_key": {
-          "name": "last_ask_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "first_asked_at": {
-          "name": "first_asked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "last_asked_at": {
-          "name": "last_asked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "asks": {
-          "name": "asks",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "reach_at": {
-          "name": "reach_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "dealers_with_car": {
-          "name": "dealers_with_car",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "dealers_looked": {
-          "name": "dealers_looked",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reachable": {
-          "name": "reachable",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "by_agreed": {
-          "name": "by_agreed",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "by_published": {
-          "name": "by_published",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "not_reachable": {
-          "name": "not_reachable",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "said_no": {
-          "name": "said_no",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "not_known": {
-          "name": "not_known",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "pass_asks_customer": {
-          "name": "pass_asks_customer",
-          "columns": [
-            {
-              "expression": "customer_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        },
-        "pass_asks_outcome_state": {
-          "name": "pass_asks_outcome_state",
-          "columns": [
-            {
-              "expression": "outcome",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "state",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        }
-      },
-      "foreignKeys": {
-        "pass_asks_customer_id_customers_id_fk": {
-          "name": "pass_asks_customer_id_customers_id_fk",
-          "tableFrom": "pass_asks",
-          "columnsFrom": [
-            "customer_id"
-          ],
-          "tableTo": "customers",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
-        }
-      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},

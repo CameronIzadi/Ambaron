@@ -550,6 +550,11 @@ export const searches = pgTable(
     readBackActionId: uuid("read_back_action_id").references(() => actions.id),
     nextCheckAt: ts("next_check_at"),
     lastCheckedAt: ts("last_checked_at"),
+    /**
+     * When the buyer last resumed the search, or turned unasked texts back on. The check counts
+     * a late check from it (docs/searches.md, rule 9). Null until the first resume.
+     */
+    resumedAt: ts("resumed_at"),
     /** Moved on by the claim of each check, so two passes cannot run the same one. */
     checkCount: integer("check_count").notNull().default(0),
     /** Checks in a row that the provider failed. */

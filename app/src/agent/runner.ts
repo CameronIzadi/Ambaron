@@ -667,6 +667,7 @@ export class Runner {
           scope,
           eventId: event.id,
           event: found,
+          receivedAt: event.receivedAt,
           runModel: (input) =>
             this.runModel(scope, {
               eventId: event.id,

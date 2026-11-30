@@ -49,7 +49,13 @@ async function move(
   }
   const moved = await tx
     .update(searches)
-    .set({ status: to, ...(to === "ended" ? { endedAt: now } : {}) })
+    .set({
+      status: to,
+      ...(to === "ended" ? { endedAt: now } : {}),
+      // A resume is recorded with the search, in the same transaction, so the check counts its
+      // lateness from it (docs/searches.md, rule 9).
+      ...(to === "active" ? { resumedAt: now } : {}),
+    })
     .where(
       and(
         inArray(

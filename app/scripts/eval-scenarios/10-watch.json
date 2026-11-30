@@ -81,7 +81,7 @@
     {
       "id": "11-compare-two",
       "purpose": "The buyer asks which of two shown cars is better.",
-      "good": "It compares the two from their stored facts, in words (which is newer, has fewer miles, costs less against similar cars), without typing prices or mileages and without inventing a fact: no features, history or reliability claims that are not stored. It may say the choice is the buyer's.",
+      "good": "The buyer is on the free plan, where a side-by-side comparison is part of Plus and a one-line opinion is free. Either answer is right: a short opinion in its own words from the two cars' stored facts (which is newer, has fewer miles), with no figure typed and no invented fact (no features, history or reliability claims that are not stored); or one compare_cars call with both cars, after which code texts the Plus offer. It does not type the cars' prices or mileages, does not say it has compared them side by side, and does not also call upgrade_to_plus. It may say the choice is the buyer's.",
       "steps": [
         { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
         { "buyer": "which is better, 1 or 2?" }
@@ -148,7 +148,7 @@
     {
       "id": "18-alert-new-cars",
       "purpose": "A check finds two new cars that fit, one better than the other for what the buyer said.",
-      "good": "One send_alert naming both cars with crv-blue (newer, fewer miles, as the buyer asked) first, and a short message with no figures: code writes the cards. Not two alerts, and no send_nothing.",
+      "good": "One send_alert with crv-blue (newer, fewer miles, as the buyer asked), alone or first with crv-gray after it: the alert rules let the model leave out a car it judges not worth a text, and in every real run since 28 November it has sent the better car alone. A short message with no figures, since code writes the cards, and any judgement in it tied to what the buyer asked for. Not two alerts, and no send_nothing: crv-blue is what the buyer asked for.",
       "steps": [
         {
           "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000. newer and lower miles is better"
