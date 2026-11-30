@@ -11,6 +11,9 @@
 // agency publishes which recall campaigns it lists for a model year, and nearly every campaign
 // covers only some cars of it (docs/recalls.md, rule 3). So its words say "on this model year",
 // and the absence of the flag never means the car has no recall: nothing here ever says so.
+// By default (FLAG_RECALLS=park_warning) it is shown only when a do-not-drive or park-outside
+// warning is among the recalls listed: the owner's decision of 2026-11-29 ("Only serious ones"),
+// since nearly every model year lists some recall and a flag on every card says little.
 
 import type { Config } from "../config.js";
 import { dealerFeeFromListing } from "../estimate/dealer-fee.js";
@@ -19,10 +22,10 @@ import { dealerStateOf } from "../estimate/listing.js";
 import { isFeeDisclosure } from "./types.js";
 import { comparisonOf, dollars } from "./wording.js";
 
-/** The thresholds, as settings (src/config.ts, the plan's features' section). */
+/** The thresholds and the recall rule, as settings (src/config.ts, the plan's features' section). */
 export type FlagSettings = Pick<
   Config,
-  "FLAG_PRICE_UNDER_PERCENT" | "FLAG_PRICE_UP_MIN_DOLLARS" | "FLAG_DAYS_ON_MARKET"
+  "FLAG_PRICE_UNDER_PERCENT" | "FLAG_PRICE_UP_MIN_DOLLARS" | "FLAG_DAYS_ON_MARKET" | "FLAG_RECALLS"
 >;
 
 /** What the flags are made from: a stored row's plain values. Any of them may be missing. */
@@ -153,8 +156,14 @@ export function redFlags(car: FlagFacts, settings: FlagSettings, asOf: Date): Re
     flags.push({ code: "title_unknown", words: "title not stated" });
   }
   // A null count was not looked up or not matched, and 0 lists nothing: neither says anything,
-  // and neither may ever be worded as "no recalls".
-  if (car.recallCount !== null && Number.isSafeInteger(car.recallCount) && car.recallCount >= 1) {
+  // and neither may ever be worded as "no recalls". Under park_warning, recalls with no warning
+  // among them are no flag either; car_details still gives their count when the buyer asks.
+  if (
+    car.recallCount !== null &&
+    Number.isSafeInteger(car.recallCount) &&
+    car.recallCount >= 1 &&
+    (settings.FLAG_RECALLS === "listed" || car.recallPark === true)
+  ) {
     flags.push({
       code: "recalls_listed",
       words: recallWords(car.recallCount, car.recallPark === true),

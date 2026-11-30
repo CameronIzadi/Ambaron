@@ -153,7 +153,7 @@ describe("the alert run's note", () => {
     );
     fakeListings(h).sell(gone.vin);
     fakeListings(h).add({
-      year: 2022,
+      year: 2021,
       make: "Honda",
       model: "CR-V",
       price: 26_000,
@@ -179,7 +179,7 @@ describe("the alert run's note", () => {
     expect(gone).not.toHaveProperty("flags");
     expect(fresh?.flags).toEqual([
       "title not stated",
-      "3 recalls on this model year",
+      "2 recalls on this model year, with a park warning among them",
       "former rental",
       "dealer fee not listed",
     ]);

@@ -192,14 +192,11 @@ describe("the demo's journey", () => {
     }
     // The buyer is on Plus now, so a card whose car code flags ends its facts with the line. The
     // Georgia dealer's fee is not held to Florida's typical range, and the stand-in lists no
-    // recall for a RAV4, so that card has none.
+    // recall for a RAV4, so that card has none. The stand-in lists one campaign for a 2024
+    // CR-V and no park warning, so under FLAG_RECALLS=park_warning it is no flag.
     expect(
       cards.map((card) => card.split("\n").filter((line) => line.startsWith("Flags: "))),
-    ).toEqual([
-      [],
-      ["Flags: dealer fee not listed"],
-      ["Flags: 1 recall on this model year, dealer fee not listed"],
-    ]);
+    ).toEqual([[], ["Flags: dealer fee not listed"], ["Flags: dealer fee not listed"]]);
     // The buyer asks; the stand-in model calls the tool, and code texts every item.
     expect(breakdown).toBe(
       [
@@ -227,9 +224,10 @@ describe("the demo's journey", () => {
       /^Watching for: Honda CR-V\.\nUnder \$27,000\. Within 50 miles of 33101\.\n/,
     );
     // Worked by hand from the stand-ins. The 2023 CR-V the demo added is at a Florida dealer that
-    // does not disclose its fee, and the stand-in recalls list one campaign for a 2023 CR-V. The
-    // 2019 CR-V is a former rental whose dealer lists a $799 fee, inside the typical range, and
-    // three campaigns, one with a park warning, are listed for a 2019.
+    // does not disclose its fee; the stand-in recalls list one campaign for a 2023 CR-V with no
+    // park warning, which is no flag under FLAG_RECALLS=park_warning. The 2019 CR-V is a former
+    // rental whose dealer lists a $799 fee, inside the typical range, and three campaigns, one
+    // with a park warning, are listed for a 2019: the demo's one card with the recall flag.
     expect(readBack).toContain(
       [
         "4. 2023 Honda CR-V EX",
@@ -237,7 +235,7 @@ describe("the demo's journey", () => {
         "Out the door: about $29,300 to $29,900",
         `Blue${DOT}Bayside Motors`,
         `4 miles away${DOT}listed 7 days ago`,
-        "Flags: 1 recall on this model year, dealer fee not listed",
+        "Flags: dealer fee not listed",
       ].join("\n"),
     );
     expect(readBack).toContain(
@@ -285,7 +283,7 @@ describe("the demo's journey", () => {
         `$26,500${DOT}18,250 miles`,
         "Out the door: about $29,300 to $29,900",
         "Bayside Motors, 4 miles away",
-        "Flags: 1 recall on this model year, dealer fee not listed",
+        "Flags: dealer fee not listed",
         "",
         "5. 2019 Honda CR-V EX",
         `$25,920${DOT}4,000 miles`,
