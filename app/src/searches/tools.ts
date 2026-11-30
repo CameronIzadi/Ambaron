@@ -136,7 +136,7 @@ export const CAR_DETAILS_NOTE =
  * recalls_listed_for_model_year: what the number is and is not, in fixed words.
  */
 export const RECALLS_LISTED_NOTE =
-  "recalls_listed_for_model_year.count is the number of recall campaigns the US safety agency lists for this car's model year, make and model, which usually cover only some of its cars: you may give the buyer that number when they ask about recalls. It never means this car has an open recall, and null means code has no count to give, never that the car has none or is clear. park_warning_among_them is given only when a do-not-drive or park-outside warning is known to be among them; when it is absent, nothing is known either way, so never say there is no warning. Never say how many of them carry a warning. Tell the buyer to check the car's VIN with the safety agency's recall lookup, named in words and never by its web address.";
+  "recalls_listed_for_model_year.count is the number of recall campaigns the US safety agency lists for this car's model year, make and model, which usually cover only some of its cars: you may give the buyer that number when they ask about recalls. It never means this car has an open recall, and null means code has no count to give, never that the car has none or is clear. park_warning_among_them is given only when a do-not-drive or park-outside warning is known to be among them; when it is absent, nothing is known either way, so never say there is no warning. Never say how many of them carry a warning, or which of the two warnings it is: code knows neither. Tell the buyer to check the car's VIN with the safety agency's recall lookup, named in words and never by its web address.";
 
 const NOT_CONNECTED: ToolOutput = {
   ok: false,
