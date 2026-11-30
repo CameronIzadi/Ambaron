@@ -309,6 +309,32 @@ describe("a Plus buyer's comparison", () => {
     );
   });
 
+  it("reads a price of 0 as no price, as the card does: no $0, no estimate and no price difference", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus", [
+      { ...MAZDA, price: 0, price_with_fees: 0 },
+      TOYOTA,
+    ]);
+    await compare(contextFor(h, buyer), buyer.ids);
+    expect(sent(h, buyer).at(-1)).toBe(
+      [
+        "Side by side:",
+        "",
+        "2025 Mazda CX-5 2.5 S Select",
+        "18,612 miles",
+        "Example Mazda, 1 mile away",
+        "Flags: dealer fee not listed",
+        "",
+        ...TOYOTA_LINES,
+        "",
+        "Fewest miles: the 2025 Mazda CX-5 2.5 S Select, by 9,200 miles.",
+        "Newest: the 2025 Mazda CX-5 2.5 S Select.",
+        "",
+        COMPARISON_CLOSING,
+      ].join("\n"),
+    );
+  });
+
   it("gives no line of flags when the run has no thresholds, as a card gets none", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "plus");

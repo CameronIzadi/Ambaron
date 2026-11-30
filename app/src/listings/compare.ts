@@ -6,7 +6,14 @@
 // Nothing here reaches the database, a model or the outbox. Who gets a comparison is decided
 // elsewhere (entitlementsFor(...).comparisons: Plus only), by the tool in compare-tool.ts.
 
-import { carName, distanceWords, dollars, milesText, priceAndMilesLine } from "./wording.js";
+import {
+  carName,
+  distanceWords,
+  dollars,
+  listedPrice,
+  milesText,
+  priceAndMilesLine,
+} from "./wording.js";
 
 /** The most cars one comparison holds, and the fewest. */
 export const COMPARE_MOST = 3;
@@ -140,10 +147,8 @@ export function differenceLines(cars: readonly ComparedCar[]): string[] {
       lines.push(words(name));
     }
   };
-  // A price of 0 is no price, as the estimate and the flags read it.
-  const price = lowestOf(
-    cars.map((car) => (car.price !== null && car.price > 0 ? car.price : null)),
-  );
+  // A price of 0 is no price, as the card reads it (listedPrice).
+  const price = lowestOf(cars.map((car) => listedPrice(car.price)));
   if (price) {
     say(price.at, (name) => `Lowest price: ${name}, by ${dollars(price.by)}.`);
   }
