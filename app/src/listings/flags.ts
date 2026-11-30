@@ -20,7 +20,7 @@ import { dealerFeeFromListing } from "../estimate/dealer-fee.js";
 import { floridaFeeTable } from "../estimate/florida.js";
 import { dealerStateOf } from "../estimate/listing.js";
 import { isFeeDisclosure } from "./types.js";
-import { comparisonOf, dollars } from "./wording.js";
+import { comparisonOf, dollars, listedPrice } from "./wording.js";
 
 /** The thresholds and the recall rule, as settings (src/config.ts, the plan's features' section). */
 export type FlagSettings = Pick<
@@ -178,14 +178,15 @@ export function redFlags(car: FlagFacts, settings: FlagSettings, asOf: Date): Re
   if (farUnder(car, settings.FLAG_PRICE_UNDER_PERCENT)) {
     flags.push({ code: "price_far_under", words: "priced far under similar cars" });
   }
-  if (
-    car.shownPrice !== null &&
-    car.price !== null &&
-    car.price - car.shownPrice >= settings.FLAG_PRICE_UP_MIN_DOLLARS
-  ) {
+  // Both prices as a card reads a price: 0 is no price. A car shown while it had none stores a
+  // shown_price of 0, and measured from that the whole price read as a rise (the review of
+  // 2026-11-30: "price went up $25,000").
+  const now = listedPrice(car.price);
+  const settled = listedPrice(car.shownPrice);
+  if (now !== null && settled !== null && now - settled >= settings.FLAG_PRICE_UP_MIN_DOLLARS) {
     flags.push({
       code: "price_up",
-      words: `price went up ${dollars(car.price - car.shownPrice)}`,
+      words: `price went up ${dollars(now - settled)}`,
     });
   }
   if (car.daysOnMarket !== null && car.daysOnMarket >= settings.FLAG_DAYS_ON_MARKET) {

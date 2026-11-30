@@ -244,6 +244,19 @@ describe("a price that went up", () => {
     expect(codes(clean({ shownPrice: 20_000, price: null }))).toEqual([]);
   });
 
+  it("is not flagged from a price or a settled price of 0, which is no price", () => {
+    // A car shown while it had no price stores a shown_price of 0: the whole price is no rise.
+    expect(codes(clean({ shownPrice: 0, price: 25_000 }))).toEqual([]);
+    expect(codes(clean({ shownPrice: null, price: 25_000 }))).toEqual([]);
+    // And a price now of 0 is no price either.
+    expect(codes(clean({ shownPrice: 0, price: 0 }))).toEqual([]);
+    expect(codes(clean({ shownPrice: 25_000, price: 0 }))).toEqual([]);
+    // A settled price of $1 is a price, and a rise from it is one.
+    expect(words(clean({ shownPrice: 1, price: 251, similarMedian: null }))).toEqual([
+      "price went up $250",
+    ]);
+  });
+
   it("writes the difference as a card writes dollars", () => {
     expect(words(clean({ price: 31_250, shownPrice: 25_000, similarMedian: null }))).toEqual([
       "price went up $6,250",
