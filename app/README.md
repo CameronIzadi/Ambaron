@@ -302,17 +302,17 @@ The server and `npm run db:migrate` read `.env` from this folder at start; a set
 ```
 npm ci --prefix tools/local-postgres   # once: PostgreSQL's own binaries, about 115 MB, under that folder only
 npm run test:postgres                  # the whole suite
-npm run test:postgres -- npx vitest run test/postgres.test.ts
+npm run test:postgres -- npx --no -- vitest run test/postgres.test.ts
 ```
 
-`tools/local-postgres/run.mjs` starts PostgreSQL 18.7 from the `embedded-postgres` package on `127.0.0.1`, on a free port that is never 5432 or 3000, with its files in a temporary folder. It gives the command `TEST_DATABASE_URL` for a login that is not a superuser and has CREATEDB and CREATEROLE, which is what a hosted database's owner has, and stops and deletes the server when the command ends. Nothing is installed on the machine and no service is left behind. The folder has a `package.json` and a lockfile of its own, so `npm ci` for the app, and a host's build, never download a database server.
+`tools/local-postgres/run.mjs` starts PostgreSQL 18.7 from the `embedded-postgres` package on `127.0.0.1`, on a free port that is never 5432 or 3000, with its files in a temporary folder. It gives the command `TEST_DATABASE_URL` for a login that is not a superuser and has CREATEDB and CREATEROLE, which is what a hosted database's owner has, and stops and deletes the server when the command ends. Nothing is installed on the machine and no service is left behind. On Windows the script ends the server's whole process tree, and it ends itself within five seconds of its command whatever is left: before 2026-11-29 a run could print its result and then never exit, because one of PostgreSQL 18's I/O workers outlived the server and held the script open. If that is ever seen again, the suite's printed result stands; end the `postgres.exe --forkchild` process whose path is under this folder's `node_modules` and the script exits. The folder has a `package.json` and a lockfile of its own, so `npm ci` for the app, and a host's build, never download a database server.
 
 Each test file that uses a database makes one of its own on the server, migrates it and drops it (a few tests always use the in-process one, because they make roles by hand), and `test/postgres.test.ts` runs as well: what only several connections can show (two transactions for one buyer taking turns, one worker of several claiming an event, a buyer's events numbered in the order they commit) and what the postgres driver does differently from PGlite.
 
 To run them against any other server, a hosted database's test branch included:
 
 ```
-TEST_DATABASE_URL=postgres://user:password@host:5432/postgres npx vitest run
+TEST_DATABASE_URL=postgres://user:password@host:5432/postgres npx --no -- vitest run
 ```
 
 The address must be a direct connection, not a pooler: the tests create and drop databases and hold a lock for a whole session. Its user needs CREATEDB and CREATEROLE and should not be a superuser, since a superuser hides what a hosted server shows. The tests' files run side by side and each opens a pool of its own, so on a server with about a hundred connections add `--maxWorkers=4`.
