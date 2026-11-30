@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { signUpText } from "../src/account/signups.js";
 import type { ModelClient, ModelRequest, ModelResponse } from "../src/agent/model.js";
@@ -38,6 +38,7 @@ import {
   searches,
 } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { openThread } from "../src/dealers/threads.js";
 import type { FakeCar } from "../src/listings/fake.js";
 import { EvalStandIn } from "./eval-stand-in.js";
 
@@ -584,6 +585,13 @@ const Step = z.union([
      */
     pass_payment: z.enum(["paid", "expired"]),
   }),
+  z.strictObject({
+    /**
+     * A dealer has been emailed for the buyer: one email in a thread of theirs, recorded as sent,
+     * as the dealer channel leaves it once a dealer is written to. No tool writes one yet.
+     */
+    dealer_emailed: z.literal(true),
+  }),
 ]);
 export type Step = z.infer<typeof Step>;
 
@@ -603,6 +611,8 @@ const ScenarioFile = z.strictObject({
         plan: z.enum(["free", "plus"]).optional(),
         /** How many of the buyer's texts this month have already been answered by a model. */
         texts_used: z.number().int().min(0).max(1000).optional(),
+        /** "off" runs this one scenario with the Buying Pass not on sale (PASS_SALES=off). */
+        pass_sales: z.literal("off").optional(),
         steps: z.array(Step).min(1).max(12),
       }),
     )
@@ -1040,6 +1050,34 @@ async function runPayment(stage: Stage, what: "paid" | "cancelled"): Promise<str
   return `the payment provider's webhook said the buyer ${what === "paid" ? "paid for Plus" : "cancelled Plus"}, and the route answered ${answer.status}`;
 }
 
+/**
+ * A step that says a dealer has been emailed for the buyer: one thread of theirs and one email in
+ * it recorded as sent, written as the owner, as the outbox leaves them once an email goes out. Its
+ * time is the database's own, as the pass's start is.
+ */
+async function runDealerEmailed(stage: Stage, customerId: string): Promise<string> {
+  await systemRun(stage.ambaron.db, async (tx) => {
+    const thread = await openThread(tx, {
+      customerId,
+      counterparty: "dealer",
+      theirAddress: "sales@eval-dealer.example",
+      domain: "deals.ambaron.test",
+    });
+    await tx.insert(actions).values({
+      customerId,
+      kind: "email.send",
+      idempotencyKey: `eval-email-${randomUUID()}`,
+      payload: { threadId: thread.id, subject: "Out-the-door price request", text: "Hello" },
+      status: "sent",
+      policyReason: "an email the eval records as sent",
+      createdAt: sql`now()`,
+      updatedAt: sql`now()`,
+      sentAt: sql`now()`,
+    });
+  });
+  return "one email to a dealer was recorded as sent in a thread of the buyer's";
+}
+
 /** A pass payment step: the stand-in's latest pass checkout settles, and its delivery comes in. */
 async function runPassPayment(stage: Stage, what: "paid" | "expired"): Promise<string> {
   const { ambaron, clock } = stage;
@@ -1259,7 +1297,10 @@ export async function runScenario(input: {
   const clock = new EvalClock(start);
   // Events wait in the queue until the eval runs them, so that a step can hand in several texts
   // before any is answered, as a buyer who texts quickly would.
-  const ambaron = createAmbaron(input.config, {
+  // A scenario may run with the pass not on sale, as Free and Plus go live first.
+  const config: Config =
+    scenario.pass_sales === "off" ? { ...input.config, PASS_SALES: "off" } : input.config;
+  const ambaron = createAmbaron(config, {
     clock,
     inlineQueueMode: "manual",
     ...(input.standIn ? { model: input.standIn } : {}),
@@ -1520,6 +1561,8 @@ export async function runScenario(input: {
         turn.note = `housekeeping ran: ${swept.timers.planned} timers written, ${swept.timers.raised} timers raised, ${swept.checks.checked} searches checked, ${swept.checks.found} with news`;
       } else if ("pass_payment" in step) {
         turn.note = await runPassPayment(stage, step.pass_payment);
+      } else if ("dealer_emailed" in step) {
+        turn.note = await runDealerEmailed(stage, customerId);
       } else {
         turn.note = await runPayment(stage, step.payment);
       }
@@ -1738,6 +1781,9 @@ function stepWords(step: Step): string {
       ...(step.wait.hours ? [plural(step.wait.hours, "hour")] : []),
     ];
     return `**[The clock moves on ${spans.join(" and ")}, then housekeeping runs]**`;
+  }
+  if ("dealer_emailed" in step) {
+    return "**[A dealer has been emailed for the buyer]**";
   }
   if ("pass_payment" in step) {
     return step.pass_payment === "paid"

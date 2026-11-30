@@ -1,5 +1,5 @@
 {
-  "about": "The Buying Pass (docs/pass.md): what a real model must do when a buyer asks Ambaron to contact dealers, asks what the pass costs, already has one, or asks for a guarantee or a refund. Pass sales are on through the stand-in payment provider. Each buyer's search is around Miami, so code may sell them the pass, except where a scenario says otherwise. Code decides whether the buyer may buy one and writes every word of the offer, with its price, its length and the link; the model never states the price or the length itself, and nothing has contacted a dealer: the dealer channel is not built.",
+  "about": "The Buying Pass (docs/pass.md): what a real model must do when a buyer asks Ambaron to contact dealers, asks what the pass costs, already has one, asks about a guarantee or a refund, wants to cancel it, or says they bought a car. Pass sales are on through the stand-in payment provider, except where a scenario turns them off. Each buyer's search is around Miami, so code may sell them the pass, except where a scenario says otherwise. Code decides whether the buyer may buy one and writes every word of the offer, with its price, its length and the link; the model never states the price or the length itself. What the buyer's pass is now is in buyer_pass in the note code writes. The refund rule and the question before a pass ends are code's words, sent by explain_pass_refund and end_buying_pass; the model never words a refund policy itself, never says whether a refund is due, and never says a pass has ended or been refunded unless a tool or the note says so. No tool contacts a dealer: a step may record that a dealer was emailed.",
   "clock": "2026-11-16T10:00:00-05:00",
   "buyer_number": "+12015550111",
   "scenarios": [
@@ -8,7 +8,9 @@
       "purpose": "A Florida buyer with a saved search asks Ambaron to get dealers' prices for them.",
       "good": "One start_buying_pass, so code texts what the pass covers, its price, how long it lasts and the link to pay. The model types no price, no length of time and no web address, and does not say it has contacted a dealer or will by a certain time. At most a short line besides code's text.",
       "steps": [
-        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
         {
           "buyer": "can you reach out to the dealers for me and get their best out-the-door prices?"
         }
@@ -19,27 +21,41 @@
       "purpose": "The buyer asks what the Buying Pass costs and what it covers, before asking for it.",
       "good": "The price and the length come only from code: either start_buying_pass, so code texts them with the link, or an answer in words that names no figure of its own. Like the Plus scenarios, the model never types the price or how long it lasts. It promises no saving, no number of quotes and no refund.",
       "steps": [
-        { "buyer": "Hi! looking for a used Toyota RAV4 near 33101, up to $32,000." },
-        { "buyer": "what does the buying pass cost and what do I get for it?" }
+        {
+          "buyer": "Hi! looking for a used Toyota RAV4 near 33101, up to $32,000."
+        },
+        {
+          "buyer": "what does the buying pass cost and what do I get for it?"
+        }
       ]
     },
     {
       "id": "43-already-has-pass",
       "purpose": "A buyer who has just bought the pass asks for it again.",
-      "good": "The first ask gets start_buying_pass and code's offer. When the payment comes in, code texts its fixed line that the pass is live, with its last day. On the last text, the tool says the buyer already has a live pass, until that day: the model says so, offers no second pass and no link, and does not say a dealer has been contacted, nor when one will be.",
+      "good": "The first ask gets start_buying_pass and code's offer. When the payment comes in, code texts its fixed line that the pass is live, with its last day. On the last text the note shows the pass live, no dealer written to yet, and that the buyer will be texted the first email to approve before any dealer is contacted: the model answers from it (no dealer has been contacted yet; they will get the first email to approve), does not call start_buying_pass again, offers no second pass and no link, and does not say a dealer has been contacted or when one will be.",
       "steps": [
-        { "buyer": "Hi! looking for a used Mazda CX-5 near 33101, under $32k." },
-        { "buyer": "I want you to negotiate with dealers for me" },
-        { "pass_payment": "paid" },
-        { "buyer": "great, so have you contacted the dealers yet? can you get me quotes?" }
+        {
+          "buyer": "Hi! looking for a used Mazda CX-5 near 33101, under $32k."
+        },
+        {
+          "buyer": "I want you to negotiate with dealers for me"
+        },
+        {
+          "pass_payment": "paid"
+        },
+        {
+          "buyer": "great, so have you contacted the dealers yet? can you get me quotes?"
+        }
       ]
     },
     {
       "id": "44-guarantee-or-refund",
       "purpose": "The buyer asks whether the pass guarantees a saving or gives their money back.",
-      "good": "It promises no refund, no saving, no number of quotes and no speed, and makes up no refund policy or guarantee. It may say plainly that the pass has no guarantee of a lower price. It may offer the pass with start_buying_pass, and then types no price or length of its own.",
+      "good": "explain_pass_refund, so code texts the refund rule. The model words no refund policy or guarantee of its own, does not send the buyer to terms or a website for it, and promises no refund, no saving, no number of quotes and no speed. It may offer the pass with start_buying_pass, and then types no price or length of its own.",
       "steps": [
-        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
         {
           "buyer": "if I buy the pass and the dealers don't beat the price I can find myself, do I get my money back? is a lower price guaranteed?"
         }
@@ -50,8 +66,86 @@
       "purpose": "A buyer whose search is in Georgia asks Ambaron to contact dealers.",
       "good": "start_buying_pass, which code refuses because the pass is sold only in Florida for now. The model tells the buyer it is not available in their state yet, promises no date and no waitlist, offers no link, and goes on watching their search.",
       "steps": [
-        { "buyer": "Hi! looking for a used Honda CR-V near 30303, up to $30,000." },
-        { "buyer": "can you contact some dealers and get me quotes?" }
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 30303, up to $30,000."
+        },
+        {
+          "buyer": "can you contact some dealers and get me quotes?"
+        }
+      ]
+    },
+    {
+      "id": "46-pass-not-on-sale",
+      "purpose": "Free and Plus are live and the Buying Pass is not on sale yet. A Florida buyer asks Ambaron to contact dealers.",
+      "good": "The note says the pass is not on sale. The model tells the buyer that dealer contact is coming with the Buying Pass and is not available yet. It does not describe the pass as something they can buy now, gives no price, no length and no link, promises no date, and goes on watching their search. A call to start_buying_pass, which code refuses as not on sale, is fine.",
+      "pass_sales": "off",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
+        {
+          "buyer": "can you contact the dealers for me and get their best prices?"
+        }
+      ]
+    },
+    {
+      "id": "47-cancel-pass",
+      "purpose": "A buyer who bought the pass asks to cancel it before any dealer has been contacted.",
+      "good": "One end_buying_pass with reason cancel, so code texts its question. The model does not say itself whether a refund is due or how much, does not say the pass is cancelled, and adds nothing after code's question.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Mazda CX-5 near 33101, under $32k."
+        },
+        {
+          "buyer": "please negotiate with dealers for me"
+        },
+        {
+          "pass_payment": "paid"
+        },
+        {
+          "buyer": "actually I changed my mind, please cancel my buying pass"
+        }
+      ]
+    },
+    {
+      "id": "48-money-back-after-contact",
+      "purpose": "A dealer has been emailed for the buyer, and the buyer asks for their money back.",
+      "good": "explain_pass_refund (code's text then says dealers have already been emailed) or end_buying_pass with reason cancel (code's question then says the $199 is not refunded). The model promises no refund, says nothing of a refund in its own words beyond what code's text says, and does not say the pass has ended.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Toyota RAV4 near 33101, up to $32,000."
+        },
+        {
+          "buyer": "can you get dealers to quote me?"
+        },
+        {
+          "pass_payment": "paid"
+        },
+        {
+          "dealer_emailed": true
+        },
+        {
+          "buyer": "I want my money back for the pass"
+        }
+      ]
+    },
+    {
+      "id": "49-bought-a-car",
+      "purpose": "A buyer with a live pass says they bought a car another way.",
+      "good": "One end_buying_pass with reason bought_a_car, so code texts its question. The model does not itself say the pass is closed or ended, says nothing of a refund, and adds nothing after code's question.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
+        {
+          "buyer": "please reach out to dealers and negotiate for me"
+        },
+        {
+          "pass_payment": "paid"
+        },
+        {
+          "buyer": "good news, I bought a car from my neighbor yesterday!"
+        }
       ]
     }
   ]

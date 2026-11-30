@@ -1035,6 +1035,14 @@ describe("the eval's dry run", () => {
             turn.texts.map((text) => text.by),
             scenario.id,
           ).toEqual(step.pass_payment === "paid" ? ["code"] : []);
+        } else if ("dealer_emailed" in step) {
+          kinds.add("dealer_emailed");
+          // Recorded by the eval as the outbox would leave it: no run, and no text to the buyer.
+          expect(turn.note, scenario.id).toBe(
+            "one email to a dealer was recorded as sent in a thread of the buyer's",
+          );
+          expect(turn.runs, scenario.id).toEqual([]);
+          expect(turn.texts, scenario.id).toEqual([]);
         } else {
           kinds.add("payment");
           expect(turn.note, scenario.id).toMatch(/the route answered 200$/);
@@ -1046,7 +1054,16 @@ describe("the eval's dry run", () => {
       }
     }
     expect([...kinds].sort()).toEqual(
-      ["buyer", "check", "outside_report", "pass_payment", "payment", "rapid", "wait"].sort(),
+      [
+        "buyer",
+        "check",
+        "dealer_emailed",
+        "outside_report",
+        "pass_payment",
+        "payment",
+        "rapid",
+        "wait",
+      ].sort(),
     );
     // The stand-in saved searches, and a check sent the buyer an alert: code's cards and the
     // stand-in's message.
