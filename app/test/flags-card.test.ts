@@ -248,7 +248,7 @@ describe("the line on a card the outbox writes", () => {
       ["Flags: title not stated"],
       ["Flags: rebuilt title, former rental, dealer fee not listed"],
       [
-        "Flags: salvage title, 2 recalls on this model year, one with a park warning, former rental and 2 more",
+        "Flags: salvage title, 2 recalls on this model year, with a park warning among them, former rental and 2 more",
       ],
     ]);
   });

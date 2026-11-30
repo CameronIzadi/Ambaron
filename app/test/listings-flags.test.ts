@@ -124,7 +124,7 @@ describe("recalls", () => {
       "1 recall on this model year",
     ]);
     expect(words(clean({ recallCount: 3, recallPark: true }))).toEqual([
-      "3 recalls on this model year, one with a park warning",
+      "3 recalls on this model year, with a park warning among them",
     ]);
     expect(words(clean({ recallCount: 1, recallPark: true }))).toEqual([
       "1 recall on this model year, with a park warning",

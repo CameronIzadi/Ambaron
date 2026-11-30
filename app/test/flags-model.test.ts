@@ -82,7 +82,7 @@ describe("car_details", () => {
       expect(details.flags).toEqual([
         {
           code: "recalls_listed",
-          words: "3 recalls on this model year, one with a park warning",
+          words: "3 recalls on this model year, with a park warning among them",
         },
         { code: "rental", words: "former rental" },
       ]);

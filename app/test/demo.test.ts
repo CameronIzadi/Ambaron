@@ -248,7 +248,7 @@ describe("the demo's journey", () => {
         "Out the door: about $28,500 to $28,800",
         `Gray${DOT}Bayside Motors`,
         `4 miles away${DOT}listed 8 days ago`,
-        "Flags: 3 recalls on this model year, one with a park warning, former rental",
+        "Flags: 3 recalls on this model year, with a park warning among them, former rental",
         "No photos from the dealer yet",
       ].join("\n"),
     );

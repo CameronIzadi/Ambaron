@@ -108,13 +108,19 @@ function countOf(amount: number, one: string, many: string): string {
   return `${amount.toLocaleString("en-US")} ${amount === 1 ? one : many}`;
 }
 
-/** "3 recalls on this model year", with the park warning when one of them carries it. */
+/**
+ * "3 recalls on this model year", with the park warning when at least one of them carries it.
+ * The stored warning says no more than that, so the words for several campaigns say it is
+ * among them and never how many carry it.
+ */
 function recallWords(count: number, park: boolean): string {
   const listed = `${countOf(count, "recall", "recalls")} on this model year`;
   if (!park) {
     return listed;
   }
-  return count === 1 ? `${listed}, with a park warning` : `${listed}, one with a park warning`;
+  return count === 1
+    ? `${listed}, with a park warning`
+    : `${listed}, with a park warning among them`;
 }
 
 /**
