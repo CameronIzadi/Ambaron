@@ -1,17 +1,20 @@
 // The strict readers of a loan's rate and term (src/dealers/financing-terms.ts), on generated
-// inputs: every accepted form read to the right number with no floating point, a long list of
-// refused ones, and figures looked for in stored words as whole tokens only.
+// inputs, and the finder of a stated offer: every accepted form read to the right number with no
+// floating point, a long list of refused ones, and an offer found only as one stated offer in one
+// span of one message, with Sol's and the lead's strings of the review of 2026-11-30 among them.
 
 import { describe, expect, it } from "vitest";
 import {
-  countsIn,
-  figuresIn,
+  isLenderName,
+  mentionsIn,
+  type OfferFigures,
+  offerSpans,
   parseCount,
   parseRate,
   RATE_MAX_THOUSANDTHS,
-  ratesIn,
+  statesDownPayment,
+  statesOffer,
   termMonths,
-  tokensOf,
 } from "../src/dealers/financing-terms.js";
 
 /** A small seeded generator, so a failure names inputs that can be run again. */
@@ -168,56 +171,202 @@ describe("parseCount and termMonths", () => {
   });
 });
 
-describe("looking for figures in stored words", () => {
+describe("an offer as stated in words", () => {
+  const OFFER: OfferFigures = {
+    aprThousandths: 6490,
+    months: 60,
+    amountCents: 2_850_000,
+    monthlyCents: 55_750,
+  };
+  const BARE: OfferFigures = { ...OFFER, amountCents: null, monthlyCents: null };
   const SAID =
-    "Navy Federal pre-approved me at 6.49% APR for a 60-month loan on $28,500, about $557.50/mo.";
+    "Navy Federal pre-approved me at 6.49% APR for a 60-month loan on $28,500, $557.50 a month.";
 
-  it("splits words and figures at the marks between them", () => {
-    expect(tokensOf("a 60-month loan (5 years), @6.49%; done.")).toEqual([
-      "a",
-      "60",
-      "month",
-      "loan",
-      "5",
-      "years",
-      "6.49%",
-      "done",
-    ]);
-  });
-
-  it("finds a rate and a count only as a whole token", () => {
-    expect(ratesIn(SAID)).toContain(6490);
-    expect(countsIn(SAID)).toContain(60);
-    // Inside a longer token, nothing is found: no unanchored expression over the text.
-    expect(ratesIn("ref 16.49x and 6.49APR")).toEqual(new Set());
-    expect(countsIn("account 600123 or 60mo")).toEqual(new Set([]));
-    expect(countsIn("call 555 0160")).toEqual(new Set([555]));
-  });
-
-  it("holds an offer to its words: every figure given must be there", () => {
-    const figures = {
-      aprThousandths: 6490,
-      termCount: 60,
-      amountCents: 2_850_000,
-      monthlyCents: 55_750,
-    };
-    expect(figuresIn(SAID, figures)).toBe(true);
-    expect(figuresIn(SAID, { ...figures, amountCents: null, monthlyCents: null })).toBe(true);
-    expect(figuresIn(SAID, { ...figures, aprThousandths: 5900 })).toBe(false);
-    expect(figuresIn(SAID, { ...figures, termCount: 72 })).toBe(false);
-    expect(figuresIn(SAID, { ...figures, amountCents: 2_550_000 })).toBe(false);
-    expect(figuresIn(SAID, { ...figures, monthlyCents: 55_756 })).toBe(false);
-    expect(figuresIn("I want a loan for my car", figures)).toBe(false);
-  });
-
-  it("finds a term said in years by its count as written", () => {
+  it("finds one stated offer, with its lender, amount and payment told apart by their words", () => {
+    expect(statesOffer(SAID, OFFER, "Navy Federal")).toBe(true);
+    expect(statesOffer(SAID, OFFER, "navy  FEDERAL")).toBe(true);
+    expect(statesOffer(SAID, BARE, "Navy Federal")).toBe(true);
+    expect(statesOffer(SAID, OFFER, null)).toBe(true);
+    for (const said of [
+      "Navy Federal: 6.49 % for 60 months",
+      "Navy Federal: 6.49 percent over 5 years",
+      "Navy Federal APR 6.49, 60 months",
+      "Navy Federal rate: 6.49 for 60 mo",
+      "Navy Federal 6.49% for 60mo",
+      "Navy Federal, 6.49% for a 60-month term",
+      "Navy Federal (6.49%) for 60 months",
+    ]) {
+      expect(statesOffer(said, BARE, "Navy Federal"), said).toBe(true);
+    }
     expect(
-      figuresIn("5.9% over 5 years", {
-        aprThousandths: 5900,
-        termCount: 5,
-        amountCents: null,
-        monthlyCents: null,
-      }),
+      statesOffer(
+        "Navy Federal: 6.49% for 60 months, payment of $557.50 on a $28,500 loan",
+        OFFER,
+        "Navy Federal",
+      ),
     ).toBe(true);
+    expect(
+      statesOffer(
+        "Navy Federal: 6.49% for 60 months on 28500 dollars",
+        { ...BARE, amountCents: 2_850_000 },
+        "Navy Federal",
+      ),
+    ).toBe(true);
+  });
+
+  it("never takes a bare number as a rate or a term", () => {
+    for (const said of [
+      "Navy Federal 6.49 for 60 months",
+      "Navy Federal 6.49% for 60",
+      "Navy Federal said 6.49 and 60",
+      "Navy Federal gave me 6.49% for sixty months",
+    ]) {
+      expect(statesOffer(said, BARE, "Navy Federal"), said).toBe(false);
+    }
+  });
+
+  it("keeps signs and separators: a run of digits is read whole", () => {
+    for (const said of [
+      "Navy Federal -6.49% for 60 months",
+      "Navy Federal 6,49% for 60 months",
+      "Navy Federal 5.% for 60 months",
+      "Navy Federal 6.4900% for 60 months",
+      "Navy Federal 06.49% for 60 months",
+      "Navy Federal x6.49% for 60 months",
+      "Navy Federal 6.49% for -60 months",
+      "Navy Federal 6.49% for 060 months",
+      "Navy Federal 1e1% for 60 months",
+      "Navy Federal \uff16.49% for 60 months",
+    ]) {
+      expect(
+        statesOffer(
+          said,
+          { ...BARE, aprThousandths: said.includes("5.%") ? 5000 : 6490 },
+          "Navy Federal",
+        ),
+        said,
+      ).toBe(false);
+    }
+    expect(
+      statesOffer(
+        "Navy Federal 6,490% for 60 months",
+        { ...BARE, aprThousandths: 6000 },
+        "Navy Federal",
+      ),
+    ).toBe(false);
+    expect(
+      statesOffer(
+        "Navy Federal 6,49% for 60 months",
+        { ...BARE, aprThousandths: 6000 },
+        "Navy Federal",
+      ),
+    ).toBe(false);
+  });
+
+  it("takes no money that is not an amount or a payment by its words, and refuses an unclear one", () => {
+    const amount = { ...BARE, amountCents: 649_000 };
+    for (const said of [
+      // A price of 6,490, a ZIP, a year, a mileage and a phone number are not the amount.
+      "Navy Federal 6.49% for 60 months; the car is $6,490.",
+      "Navy Federal 6.49% for 60 months near 33101",
+      "Navy Federal 6.49% for 60 months on a 2023 CR-V",
+      "Navy Federal 6.49% for 60 months, 6,490 miles",
+      "Navy Federal 6.49% for 60 months, call 305-555-0123",
+      // Money with no words to say what it is.
+      "Navy Federal 6.49% for 60 months, $6,490",
+      // Money whose words say two things at once.
+      "Navy Federal 6.49% for 60 months for $6,490 a month",
+    ]) {
+      expect(statesOffer(said, amount, "Navy Federal"), said).toBe(false);
+    }
+    // The payment is not the amount, nor the amount the payment.
+    expect(
+      statesOffer(SAID, { ...OFFER, amountCents: 55_750, monthlyCents: 2_850_000 }, "Navy Federal"),
+    ).toBe(false);
+    // A score or an income is not money of the offer.
+    expect(
+      statesOffer(
+        "my score is 720, I make $85,000; Navy Federal 6.49% for 60 months",
+        { ...BARE, amountCents: 8_500_000 },
+        "Navy Federal",
+      ),
+    ).toBe(false);
+  });
+
+  it("takes one offer from one span: never figures of two offers mixed, nor spread over messages", () => {
+    const two =
+      "Navy Federal 6.49% for 60 months on $28,500, and Chase 5.90% for 72 months on $25,000";
+    expect(statesOffer(two, { ...BARE, amountCents: 2_850_000 }, "Navy Federal")).toBe(true);
+    expect(
+      statesOffer(
+        two,
+        { ...BARE, aprThousandths: 5900, months: 72, amountCents: 2_500_000 },
+        "Chase",
+      ),
+    ).toBe(true);
+    // Mixed: Navy Federal's rate with Chase's term or amount, or another lender's name.
+    expect(statesOffer(two, { ...BARE, months: 72 }, "Navy Federal")).toBe(false);
+    expect(statesOffer(two, { ...BARE, amountCents: 2_500_000 }, "Navy Federal")).toBe(false);
+    expect(statesOffer(two, BARE, "Chase")).toBe(false);
+    // Two rates with no break between them give no span at all.
+    expect(statesOffer("Navy Federal 6.49% 5.90% for 60 months", BARE, "Navy Federal")).toBe(false);
+    // One offer across two messages is in neither.
+    expect(statesOffer("Navy Federal offered 6.49%", BARE, "Navy Federal")).toBe(false);
+    expect(statesOffer("for 60 months", BARE, "Navy Federal")).toBe(false);
+    // A span with two lengths is no one offer.
+    expect(statesOffer("Navy Federal 6.49% for 60 or 72 months", BARE, "Navy Federal")).toBe(false);
+    // The lender must be named in the offer's own span, as whole words.
+    expect(statesOffer("6.49% for 60 months", BARE, "Navy Federal")).toBe(false);
+    expect(statesOffer("Navy Federally 6.49% for 60 months", BARE, "Navy Federal")).toBe(false);
+  });
+
+  it("finds a down payment only with the words that make it cash down", () => {
+    expect(statesDownPayment("I'm putting $3,000 down", 300_000)).toBe(true);
+    expect(statesDownPayment("down payment of $3,000", 300_000)).toBe(true);
+    expect(statesDownPayment("$3,000 cash down", 300_000)).toBe(true);
+    expect(statesDownPayment("my repair budget is $3,000", 300_000)).toBe(false);
+    expect(statesDownPayment("I have $3,000", 300_000)).toBe(false);
+    expect(statesDownPayment("3,000 down", 300_000)).toBe(false);
+  });
+
+  it("lists what a text states, with each figure's span", () => {
+    const { rates, terms, money } = mentionsIn(SAID);
+    expect(rates.map((rate) => rate.thousandths)).toEqual([6490]);
+    expect(terms.map((term) => term.months)).toEqual([60]);
+    expect(money.map((item) => [item.cents, item.role])).toEqual([
+      [2_850_000, "amount"],
+      [55_750, "payment"],
+    ]);
+    expect(offerSpans(SAID)).toEqual([{ start: 0, end: SAID.length }]);
+  });
+});
+
+describe("a lender's name", () => {
+  it("is letters, spaces and & . ' - only, with no digit", () => {
+    for (const name of [
+      "Navy Federal",
+      "Ally",
+      "AT&T Credit",
+      "St. Mary's Credit Union",
+      "Cr\u00e9dit Agricole",
+      "Chase-Bank",
+    ]) {
+      expect(isLenderName(name), name).toBe(true);
+    }
+    for (const name of [
+      "",
+      "   ",
+      "Chase 720",
+      "Chase 01/02/1990",
+      "Chase 123-45-6789",
+      "Chase, score 720",
+      "Chase (income)",
+      "Chase: $85,000",
+      "1st Bank",
+      "x".repeat(61),
+      "Chase\u200b",
+    ]) {
+      expect(isLenderName(name), JSON.stringify(name)).toBe(false);
+    }
   });
 });

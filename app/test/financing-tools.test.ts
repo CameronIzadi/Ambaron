@@ -165,7 +165,7 @@ describe("save_financing_offer, from the buyer's own text", () => {
       [
         "they told me 6.49% for 60 months",
         { ...SAVE, rate: "5.49%", amount: null, monthly_payment: null },
-        /not every figure you gave is in one of the buyer's own latest messages/,
+        /that offer is not stated in one of the buyer's own latest messages/,
       ],
       [
         "they told me 6.49% for 60 months",
@@ -276,7 +276,7 @@ describe("compare_financing", () => {
     await quoteFor(scope);
     await h.text(phone, OFFER_TEXT);
     await h.text(phone, "compare with $5,000 down");
-    expect(String(lastAnswer(h)?.error)).toMatch(/not in the buyer's own latest messages/);
+    expect(String(lastAnswer(h)?.error)).toMatch(/do not state that amount as a down payment/);
     await h.text(phone, "compare with $40,000 down");
     expect(String(lastAnswer(h)?.error)).toMatch(/not less than the written quote's total/);
     await h.text(phone, withDown);
@@ -450,7 +450,7 @@ describe("record_dealer_financing, in a dealer's run", () => {
       ),
     ).toMatchObject({
       ok: false,
-      error: expect.stringMatching(/not every figure you gave is in the email/),
+      error: expect.stringMatching(/those terms are not stated in one place in the email/),
     });
     // A buyer's run may not call it, and a dealer's run may not call the buyer's.
     expect(

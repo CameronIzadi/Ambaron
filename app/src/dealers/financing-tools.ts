@@ -30,12 +30,12 @@ import {
   type OfferFigures,
   parseCount,
   parseRate,
+  statesDownPayment,
   type TermUnit,
   termMonths,
 } from "./financing-terms.js";
 import { type ComparisonBasis, comparisonText } from "./financing-wording.js";
 import { parseQuoteAmount } from "./quote-amount.js";
-import { amountsIn } from "./quote-store.js";
 
 export type { FinancingRecorder };
 
@@ -86,10 +86,10 @@ const STORE_REFUSALS: Record<
     "the lender's name is empty. Give it as the buyer wrote it. Nothing was saved.",
   ),
   not_in_buyer_words: refused(
-    "not every figure you gave is in one of the buyer's own latest messages, written as you gave it, so nothing was saved. Save only an offer the buyer stated, with each figure exactly as they wrote it; do not work out or correct a figure yourself. If a figure is missing, ask the buyer for it.",
+    "that offer is not stated in one of the buyer's own latest messages as you gave it, so nothing was saved. An offer is taken only when one message states it in one place: the lender's name, the rate with a percent sign or APR, the length with months or years, and any amount or monthly payment with a dollar sign and words that say which it is. Do not work out or correct a figure yourself. If the buyer gave several offers together or one offer across messages, ask them to send that one offer in a message of its own.",
   ),
   not_in_email: refused(
-    "not every figure you gave is in the email's own words, written as you gave it, so nothing was saved. Copy each figure exactly as the dealer wrote it, or name the attachment the terms are in.",
+    "those terms are not stated in one place in the email's own words as you gave them, so nothing was saved. Copy each figure exactly as the dealer wrote it, or name the attachment the terms are in.",
   ),
   too_many: refused(
     "the buyer already has as many loan offers saved as can be compared, so nothing was saved. A corrected offer from the same lender for the same length still replaces the earlier one.",
@@ -133,7 +133,8 @@ function readFigures(args: {
   if (termCount === undefined) {
     return { refused: UNREADABLE.term };
   }
-  if (termMonths(termCount, args.term_unit) === undefined) {
+  const months = termMonths(termCount, args.term_unit);
+  if (months === undefined) {
     return { refused: STORE_REFUSALS.not_a_term };
   }
   const money = (
@@ -157,7 +158,7 @@ function readFigures(args: {
   return {
     figures: {
       aprThousandths,
-      termCount,
+      months,
       amountCents: amount.cents,
       monthlyCents: monthly.cents,
     },
@@ -247,7 +248,7 @@ const DOWN_UNREADABLE = refused(
   'the down payment could not be read. Copy it exactly as the buyer wrote it, such as "$3,000", or give null. Nothing was sent.',
 );
 const DOWN_NOT_IN_WORDS = refused(
-  "that down payment is not in the buyer's own latest messages as you gave it, so nothing was sent. Give only a down payment the buyer wrote, exactly as they wrote it, or null.",
+  "the buyer's own latest messages do not state that amount as a down payment (with a dollar sign and the word down beside it), so nothing was sent. Give only a down payment the buyer wrote as one, exactly as they wrote it, or null.",
 );
 const DOWN_TOO_LARGE = refused(
   "that down payment is not less than the written quote's total, so there is nothing to finance. Nothing was sent.",
@@ -336,7 +337,6 @@ export function financingTools(kit: ToolKit): ToolDef<any>[] {
         conversationId: ctx.conversationId,
         lender: args.lender,
         figures: read.figures,
-        termUnit: args.term_unit,
       });
       return savedAnswer(answer, "buyer");
     },
@@ -379,7 +379,6 @@ export function financingTools(kit: ToolKit): ToolDef<any>[] {
         emailId: args.email_id,
         attachmentNumber: args.attachment ?? null,
         figures: read.figures,
-        termUnit: args.term_unit,
       });
       return savedAnswer(answer, "dealer");
     },
@@ -425,7 +424,7 @@ export function financingTools(kit: ToolKit): ToolDef<any>[] {
         if (read === undefined || read < 0) {
           return DOWN_UNREADABLE;
         }
-        if (!ctx.buyerWords.some((words) => amountsIn(words).has(read))) {
+        if (!ctx.buyerWords.some((words) => statesDownPayment(words, read))) {
           return DOWN_NOT_IN_WORDS;
         }
         downCents = read === 0 ? null : read;

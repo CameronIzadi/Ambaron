@@ -30,15 +30,19 @@ import {
 import { listings, messages } from "../db/schema.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
 import { checkStatedPayment } from "./financing-math.js";
-import { figuresIn, type OfferFigures, type TermUnit, termMonths } from "./financing-terms.js";
+import {
+  LENDER_MAX,
+  type OfferFigures,
+  statesOffer,
+  TERM_MONTHS_MAX,
+  TERM_MONTHS_MIN,
+} from "./financing-terms.js";
 import { currentQuote, passes } from "./quote-facts.js";
 import { type StoredQuote, threadQuotes } from "./quote-store.js";
 import { isDealershipSender } from "./sender.js";
 
 /** How many of the buyer's own latest messages an offer's figures are looked for in. */
 export const BUYER_MESSAGES_LOOKED_AT = 6;
-/** The longest lender's name kept. */
-export const LENDER_MAX = 60;
 
 /** A stored offer, as the readers give it back. */
 export interface StoredOffer {
@@ -62,7 +66,6 @@ interface OfferToSave {
   /** The run's hold on its event: the write is made only while the run still has it. */
   claim: Claim;
   figures: OfferFigures;
-  termUnit: TermUnit;
 }
 
 /** A buyer's own offer: the lender's name as they gave it, and where their words are. */
@@ -148,6 +151,10 @@ function sameFigures(row: OfferRow, figures: OfferFigures, months: number): bool
   );
 }
 
+/** Whether a number of months is a term this comparison takes. */
+const isTerm = (months: number) =>
+  Number.isSafeInteger(months) && months >= TERM_MONTHS_MIN && months <= TERM_MONTHS_MAX;
+
 /** Stores financing offers, as the owner role, with what code established about each. */
 export class FinancingStore implements FinancingRecorder {
   constructor(
@@ -162,8 +169,8 @@ export class FinancingStore implements FinancingRecorder {
   ) {}
 
   saveBuyerOffer(input: BuyerOfferToSave): Promise<SaveAnswer> {
-    const months = termMonths(input.figures.termCount, input.termUnit);
-    if (months === undefined) {
+    const { months } = input.figures;
+    if (!isTerm(months)) {
       return Promise.resolve({ status: "not_a_term" });
     }
     const lender = cleanLabel(input.lender, LENDER_MAX);
@@ -176,8 +183,8 @@ export class FinancingStore implements FinancingRecorder {
       // was replaced finds out here and stores nothing, and two saves never race past the cap.
       await lockCustomer(tx, customerId);
       await renewClaim(tx, input.claim);
-      // The buyer's own latest messages in the run's thread, newest first: the figures must all
-      // be in one of them, read by the same strict readers that read the tool's text.
+      // The buyer's own latest messages in the run's thread, newest first: the offer must be
+      // stated in one span of one of them, with its lender's name (statesOffer).
       const said = await tx
         .select({ id: messages.id, body: messages.body })
         .from(messages)
@@ -191,7 +198,7 @@ export class FinancingStore implements FinancingRecorder {
         )
         .orderBy(desc(messages.seq))
         .limit(BUYER_MESSAGES_LOOKED_AT);
-      const found = said.find((message) => figuresIn(message.body, input.figures));
+      const found = said.find((message) => statesOffer(message.body, input.figures, lender));
       if (!found) {
         return { status: "not_in_buyer_words" };
       }
@@ -218,8 +225,8 @@ export class FinancingStore implements FinancingRecorder {
   }
 
   recordDealerOffer(input: DealerOfferToSave): Promise<SaveAnswer> {
-    const months = termMonths(input.figures.termCount, input.termUnit);
-    if (months === undefined) {
+    const { months } = input.figures;
+    if (!isTerm(months)) {
       return Promise.resolve({ status: "not_a_term" });
     }
     const { customerId } = input;
@@ -275,7 +282,7 @@ export class FinancingStore implements FinancingRecorder {
           return { status: "no_such_attachment" };
         }
         attachmentRef = listed.ref;
-      } else if (!figuresIn(email.text, input.figures)) {
+      } else if (!statesOffer(email.text, input.figures, null)) {
         // Terms read from the email's own words are held to them: code can read those words, so
         // a figure that is not there was not the dealer's.
         return { status: "not_in_email" };

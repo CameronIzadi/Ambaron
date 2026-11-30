@@ -50,7 +50,7 @@ afterAll(async () => {
 const SAID = "Navy Federal approved me at 6.49% for 60 months on $28,500, $557.50 a month.";
 const FIGURES: OfferFigures = {
   aprThousandths: 6490,
-  termCount: 60,
+  months: 60,
   amountCents: 2_850_000,
   monthlyCents: 55_750,
 };
@@ -62,7 +62,6 @@ function buyerOffer(buyer: LoanBuyer, over: Partial<BuyerOfferToSave> = {}): Buy
     conversationId: buyer.conversationId,
     lender: "Navy Federal",
     figures: FIGURES,
-    termUnit: "months",
     ...over,
   };
 }
@@ -100,7 +99,7 @@ describe("a buyer's own offer", () => {
     const buyer = await loanBuyer(database, [SAID]);
     for (const figures of [
       { ...FIGURES, aprThousandths: 5900 },
-      { ...FIGURES, termCount: 72 },
+      { ...FIGURES, months: 72 },
       { ...FIGURES, amountCents: 2_550_000 },
       { ...FIGURES, monthlyCents: 50_000 },
     ]) {
@@ -135,16 +134,12 @@ describe("a buyer's own offer", () => {
 
   it("takes a term said in years, and refuses one outside 12 to 96 months", async () => {
     const buyer = await loanBuyer(database, ["my credit union said 5.9% over 5 years"]);
-    const figures = { aprThousandths: 5900, termCount: 5, amountCents: null, monthlyCents: null };
+    const figures = { aprThousandths: 5900, months: 60, amountCents: null, monthlyCents: null };
     expect(
-      await store.saveBuyerOffer(
-        buyerOffer(buyer, { lender: "My credit union", figures, termUnit: "years" }),
-      ),
+      await store.saveBuyerOffer(buyerOffer(buyer, { lender: "My credit union", figures })),
     ).toMatchObject({ status: "saved", offer: { termMonths: 60, paymentCheck: null } });
     expect(
-      await store.saveBuyerOffer(
-        buyerOffer(buyer, { figures: { ...figures, termCount: 9 }, termUnit: "years" }),
-      ),
+      await store.saveBuyerOffer(buyerOffer(buyer, { figures: { ...figures, months: 108 } })),
     ).toEqual({ status: "not_a_term" });
     expect(await store.saveBuyerOffer(buyerOffer(buyer, { lender: "\u200b \u0007" }))).toEqual({
       status: "no_lender",
@@ -185,7 +180,7 @@ describe("a correction and the cap", () => {
     await buyerSays(database, buyer, "sorry, Navy Federal is 6.25% for 60 months, not 6.49");
     const corrected = await store.saveBuyerOffer(
       buyerOffer(buyer, {
-        figures: { aprThousandths: 6250, termCount: 60, amountCents: null, monthlyCents: null },
+        figures: { aprThousandths: 6250, months: 60, amountCents: null, monthlyCents: null },
       }),
     );
     expect(corrected).toMatchObject({ status: "saved", withdrew: current?.id });
@@ -194,11 +189,11 @@ describe("a correction and the cap", () => {
       [6250],
     );
     // Another term from the same lender is another offer, not a correction.
-    await buyerSays(database, buyer, "they also do 5.75% for 36 months");
+    await buyerSays(database, buyer, "Navy Federal also does 5.75% for 36 months");
     expect(
       await store.saveBuyerOffer(
         buyerOffer(buyer, {
-          figures: { aprThousandths: 5750, termCount: 36, amountCents: null, monthlyCents: null },
+          figures: { aprThousandths: 5750, months: 36, amountCents: null, monthlyCents: null },
         }),
       ),
     ).toMatchObject({ status: "saved", withdrew: null });
@@ -213,7 +208,7 @@ describe("a correction and the cap", () => {
     for (const [at, lender] of lenders.entries()) {
       const figures = {
         aprThousandths: (4 + at) * 1000 + 500,
-        termCount: 60,
+        months: 60,
         amountCents: null,
         monthlyCents: null,
       };
@@ -223,7 +218,7 @@ describe("a correction and the cap", () => {
       }
     }
     await buyerSays(database, buyer, "and Navy Federal 3.5% for 60 months");
-    const seventh = { aprThousandths: 3500, termCount: 60, amountCents: null, monthlyCents: null };
+    const seventh = { aprThousandths: 3500, months: 60, amountCents: null, monthlyCents: null };
     expect(await store.saveBuyerOffer(buyerOffer(buyer, { figures: seventh }))).toEqual({
       status: "too_many",
     });
@@ -232,7 +227,7 @@ describe("a correction and the cap", () => {
       await store.saveBuyerOffer(
         buyerOffer(buyer, {
           lender: "Ally",
-          figures: { aprThousandths: 3900, termCount: 60, amountCents: null, monthlyCents: null },
+          figures: { aprThousandths: 3900, months: 60, amountCents: null, monthlyCents: null },
         }),
       ),
     ).toMatchObject({ status: "saved" });
@@ -270,7 +265,7 @@ const TERMS =
   "Through our lender we can do 5.90% APR for 60 months on $28,500.00, which is $549.66 a month.";
 const DEALER_FIGURES: OfferFigures = {
   aprThousandths: 5900,
-  termCount: 60,
+  months: 60,
   amountCents: 2_850_000,
   monthlyCents: 54_966,
 };
@@ -304,7 +299,6 @@ function dealerOffer(
     emailId: email.emailId,
     attachmentNumber: null,
     figures: DEALER_FIGURES,
-    termUnit: "months",
     ...over,
   };
 }
@@ -393,7 +387,7 @@ describe("a dealer's written terms", () => {
       dealerOffer(buyer, better, {
         figures: {
           aprThousandths: 4900,
-          termCount: 60,
+          months: 60,
           amountCents: 2_850_000,
           monthlyCents: null,
         },
