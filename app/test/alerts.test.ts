@@ -1672,6 +1672,30 @@ describe("the opt-out words", () => {
     expect(h.messaging.overridesAsked).toHaveLength(1);
   });
 
+  it("fail the try, and do not answer handled, while another worker still holds the confirmation's send", async () => {
+    const { h, scope } = await setup();
+    const gate = gateOf(h);
+    const input = await gateInput(h, scope, "stop");
+    let second: unknown;
+    h.messaging.whileSending = async () => {
+      h.messaging.whileSending = undefined;
+      // A second worker with the same event, while the first is still at the provider.
+      second = await gate.check(input).then(
+        (answer) => answer,
+        (error: unknown) => error,
+      );
+    };
+    expect(await gate.check(input)).toBe("handled");
+    expect(second).toBeInstanceOf(Error);
+    expect((second as Error).message).toBe(
+      "the opt-out's confirmation is still being sent by another worker, so this try waits for it",
+    );
+    // One confirmation went out, once; asked again once it has settled, the gate answers.
+    expect(h.messaging.overridesAsked).toHaveLength(1);
+    expect(await gate.check(input)).toBe("handled");
+    expect(h.messaging.overridesAsked).toHaveLength(1);
+  });
+
   it("write nothing from a gate whose run lost its event: a stale STOP after a later START leaves alerts on and records no confirmation", async () => {
     const { h, phone, scope } = await setup();
     await h.text(phone, "stop");

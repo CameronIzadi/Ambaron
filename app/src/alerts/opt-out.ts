@@ -42,8 +42,19 @@ export function optOutGate(deps: GateDeps & { db: Db }): MessageGate {
       });
       if (text) {
         await deps.outbox.dispatch(input.scope, text.id);
+        // Read back from the stored action, as the welcome gate does: when another worker
+        // (housekeeping's sweep, or an earlier try still running) holds the send, this try
+        // fails and the event is asked again once the send has settled (AGENTS.md, "Gates").
+        const after = await input.scope.run((tx) => deps.outbox.findByKey(tx, text.idempotencyKey));
+        if (after?.status === "approved" || after?.status === "sending") {
+          throw new Error(OPT_OUT_TEXT_IN_FLIGHT);
+        }
       }
       return "handled";
     },
   };
 }
+
+/** Why a try of the opt-out gate failed: its confirmation is still being sent elsewhere. */
+export const OPT_OUT_TEXT_IN_FLIGHT =
+  "the opt-out's confirmation is still being sent by another worker, so this try waits for it";
