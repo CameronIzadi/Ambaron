@@ -1,9 +1,11 @@
-# The same checks a piece passes before it is merged, run again on GitHub after every merge.
+# The same checks a piece passes before it is merged, run again on GitHub, on Linux.
 #
-# It runs on a push to main, never on a pull request: a merge waits for nothing here. It
-# reports afterwards, as a mark on the commit and an email from GitHub when it fails. Main
-# alone, and not agent-build as well: the two are always brought to the same commit, so naming
-# both ran everything twice for one change.
+# It runs once a day on main, and whenever it is started by hand. Never on a pull request and
+# never on a push: both suites are run on the lead's machine before every merge, so what this
+# adds is the proof on another system, and that is not needed eight times a day. A run takes
+# about half an hour of the account's minutes; on every push the month's allowance was gone
+# in a week, after which nothing would run at all. It reports as an email from GitHub when it
+# fails. Start it by hand before a deploy, and read its result first (app/docs/deploy.md).
 #
 # Three jobs:
 #   check     npm run check: typecheck, lint and the tests on the in-process database.
@@ -12,26 +14,23 @@
 #   hosted    the same tests on the hosted database's test branch. It does nothing until the
 #             repository has a secret named TEST_DATABASE_URL (app/docs/deploy.md says how).
 #
-# A merge that changes nothing under app/ (a note at the top of the repository, say) does not
-# start it. Not run yet: it runs at the first push to main that carries this file,
-# and can be started by hand only once it is on the default branch.
+# A schedule runs only from the default branch, and GitHub stops a schedule in a repository
+# nobody has pushed to for sixty days.
 
-name: Checks after a merge
+name: Checks on Linux
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "app/**"
-      - "render.yaml"
-      - ".github/workflows/checks.yml"
-  # So that it can also be started by hand, from the Actions page.
+  # Once a day, at 09:17 UTC: early morning in Florida, and off the hour, when GitHub's
+  # schedules are busiest.
+  schedule:
+    - cron: "17 9 * * *"
+  # And by hand, from the Actions page or with gh workflow run.
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push to the same branch replaces a run that is still going.
+# A newer run on the same branch replaces one that is still going.
 concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
@@ -44,7 +43,15 @@ jobs:
   check:
     name: Typecheck, lint and tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Its first run took 16 minutes 53 seconds, 16 minutes 22 of them the tests: the runner has
+    # two cores, the test tool then starts one worker, and every test file makes its own
+    # in-process database, so the files ran one after another (their times add up to the
+    # run's). The second run, with more tests, was cut off at the old limit of 20. Two
+    # workers use both cores; how much that saves is not known until it has run. The limit is
+    # there to end a hang, with room for the suite to grow.
+    timeout-minutes: 45
+    env:
+      VITEST_MAX_WORKERS: "2"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
