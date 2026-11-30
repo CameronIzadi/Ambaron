@@ -5,9 +5,12 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { type ListingQuery, ListingSearchError } from "../src/listings/types.js";
 import { VisorListings } from "../src/listings/visor.js";
+import { checkFields, queryOf } from "../src/searches/fields.js";
 import { listingQuery, visorRow } from "./listing-fixtures.js";
 
 type Fetch = typeof globalThis.fetch;
+
+const NOW = new Date("2026-11-29T15:00:00.000Z");
 
 const KEY = "vk_test_0123456789abcdef";
 
@@ -169,6 +172,16 @@ describe("the query the Visor adapter builds", () => {
   ])("sends %s as Visor documents it", async (_what, over, name, value) => {
     const request = await searchOnce(over);
     expect(request.url.searchParams.getAll(name)).toEqual([value]);
+  });
+
+  it("asks for used and certified cars for a search the buyer saved as used", async () => {
+    const used = checkFields({ postal_code: "33101", models: ["CR-V"], inventory: ["used"] }, NOW);
+    if ("refused" in used) {
+      throw new Error(used.refused);
+    }
+    const { fetch, seen } = answering(200, LISTINGS_ANSWER, LISTINGS_HEADERS);
+    await adapter(fetch).search(queryOf(used, NOW, { limit: 20 }));
+    expect(seen[0]?.url.searchParams.getAll("inventory_type")).toEqual(["used,certified"]);
   });
 
   it("sends no offset for the first page", async () => {
