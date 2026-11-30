@@ -1277,6 +1277,18 @@ describe("the settings of the red flags", () => {
       }
     }
   });
+
+  it("flags recalls only with a park warning unless FLAG_RECALLS says listed, and refuses any other word by name", () => {
+    expect(loadConfig(env({})).FLAG_RECALLS).toBe("park_warning");
+    expect(loadConfig(env({ FLAG_RECALLS: "listed" })).FLAG_RECALLS).toBe("listed");
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    expect(example).toContain("# FLAG_RECALLS=park_warning");
+    for (const value of ["all", "PARK_WARNING", "", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ FLAG_RECALLS: value })));
+      expect(said, value).toContain("these settings are not valid: FLAG_RECALLS");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+  });
 });
 
 describe("the .env file", () => {

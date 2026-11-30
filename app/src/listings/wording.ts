@@ -76,6 +76,15 @@ const FALLBACK_TIMEZONE = "America/New_York";
  */
 export const NO_PHOTOS_LINE = "No photos from the dealer yet";
 
+/**
+ * The car's price as a card reads it, or null when it has none. A price of 0 is no price, as the
+ * estimate and the flags read it: "$0" on a card, and a comparison of $0 with similar cars, would
+ * be false. Every price line of a card and of a comparison of cars reads the price through this.
+ */
+export function listedPrice(price: number | null): number | null {
+  return price !== null && price > 0 ? price : null;
+}
+
 /** Whole dollars the way the buyer reads them: "$25,480". */
 export function dollars(amount: number): string {
   return `$${Math.round(amount).toLocaleString("en-US")}`;
@@ -130,13 +139,15 @@ export function comparisonLine(
   row: Pick<CardFacts, "price" | "similarMedian" | "similarCount">,
 ): string | null {
   const said = comparisonOf(row);
-  if (said === null || row.price === null || row.similarMedian === null) {
+  const price = listedPrice(row.price);
+  const median = listedPrice(row.similarMedian);
+  if (said === null || price === null || median === null) {
     return null;
   }
   if (said === "in_line") {
     return "In line with similar cars";
   }
-  const rounded = Math.round(Math.abs(row.price - row.similarMedian) / 100) * 100;
+  const rounded = Math.round(Math.abs(price - median) / 100) * 100;
   return `About ${dollars(rounded)} ${said} similar cars`;
 }
 
@@ -148,24 +159,47 @@ export function comparisonLine(
 export function comparisonOf(
   row: Pick<CardFacts, "price" | "similarMedian" | "similarCount">,
 ): "under" | "over" | "in_line" | null {
+  const price = listedPrice(row.price);
+  // A median of 0 is no median, as a price of 0 is no price: no similar car is listed for $0,
+  // and the line would say the car is its whole price over them.
+  const median = listedPrice(row.similarMedian);
   if (
-    row.price === null ||
-    row.similarMedian === null ||
+    price === null ||
+    median === null ||
     row.similarCount === null ||
     row.similarCount < SIMILAR_MIN
   ) {
     return null;
   }
-  const difference = row.price - row.similarMedian;
+  const difference = price - median;
   if (Math.abs(difference) < IN_LINE_DOLLARS) {
     return "in_line";
   }
   return difference < 0 ? "under" : "over";
 }
 
-function distanceWords(miles: number): string {
+/** "12 miles away", "under a mile away". The comparison of cars says it as a card does. */
+export function distanceWords(miles: number): string {
   const whole = Math.round(miles);
-  return whole < 1 ? "under a mile away" : `${count(whole, "mile", "miles")} away`;
+  return whole < 1 ? "under a mile away" : `${milesText(whole)} away`;
+}
+
+/** "31,204 miles", "1 mile". */
+export function milesText(miles: number): string {
+  return count(miles, "mile", "miles");
+}
+
+/**
+ * A card's line of price and miles, "$25,480 \u00b7 31,204 miles", or null when the car has
+ * neither. The comparison of cars uses it too, so the two lines cannot differ.
+ */
+export function priceAndMilesLine(row: Pick<CardFacts, "price" | "miles">): string | null {
+  const price = listedPrice(row.price);
+  const parts = [
+    price === null ? null : dollars(price),
+    row.miles === null ? null : milesText(row.miles),
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(DOT) : null;
 }
 
 /**
@@ -176,10 +210,11 @@ export function dropLine(
   price: number | null,
   shownPrice: number | null | undefined,
 ): string | null {
-  if (price === null || shownPrice === null || shownPrice === undefined || !(price < shownPrice)) {
+  const now = listedPrice(price);
+  if (now === null || shownPrice === null || shownPrice === undefined || !(now < shownPrice)) {
     return null;
   }
-  return `Down ${dollars(shownPrice - price)} from ${dollars(shownPrice)}`;
+  return `Down ${dollars(shownPrice - now)} from ${dollars(shownPrice)}`;
 }
 
 /** One car's card, as the words that follow its photo. Lines with nothing to say are left out. */
@@ -188,18 +223,16 @@ export function cardText(row: CardFacts, options: CardOptions): string {
   const name = carName(row);
   lines.push(options.number === undefined ? name : `${options.number}. ${name}`);
 
-  const priceAndMiles = [
-    row.price === null ? null : dollars(row.price),
-    row.miles === null ? null : count(row.miles, "mile", "miles"),
-  ].filter((part): part is string => part !== null);
-  if (priceAndMiles.length > 0) {
-    lines.push(priceAndMiles.join(DOT));
+  const priceAndMiles = priceAndMilesLine(row);
+  if (priceAndMiles) {
+    lines.push(priceAndMiles);
   }
   const drop = dropLine(row.price, options.dropFrom);
   if (drop) {
     lines.push(drop);
   }
-  if (row.price !== null && row.priceWithFees !== null && row.priceWithFees > row.price) {
+  const price = listedPrice(row.price);
+  if (price !== null && row.priceWithFees !== null && row.priceWithFees > price) {
     lines.push(`${dollars(row.priceWithFees)} with dealer fees`);
   }
   // With the price lines, since it is what the price comes to, and before the comparison, which

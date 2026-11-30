@@ -68,6 +68,7 @@ describe("how an optional argument is declared to the model", () => {
     expect(ALL.map((spec) => spec.name).sort()).toEqual([
       "car_details",
       "change_search",
+      "compare_cars",
       "create_task",
       "end_buying_pass",
       "end_search",
@@ -899,7 +900,7 @@ describe("ids inside a list", () => {
         (property) => property.type === "array",
       ),
     ).map((spec) => spec.name);
-    expect(names.sort()).toEqual(["change_search", "save_search", "send_alert"]);
+    expect(names.sort()).toEqual(["change_search", "compare_cars", "save_search", "send_alert"]);
   });
 
   it("refuses the all-zeros id among the listing ids of send_alert, before the tool runs", async () => {
@@ -914,6 +915,23 @@ describe("ids inside a list", () => {
           "send_alert",
           JSON.stringify({ listing_ids: ids, message: "Worth a look." }),
         ),
+        JSON.stringify(ids),
+      ).toEqual(refused("listing_ids"));
+    }
+  });
+
+  it("refuses the all-zeros id among the listing ids of compare_cars, before the tool runs", async () => {
+    // As for send_alert, the context has no scope, so any lookup would throw.
+    const ctx = contextFor("compare_cars");
+    expect(ctx.trust).toBe("customer");
+    for (const ids of [
+      [REAL, ZERO],
+      [ZERO, OTHER],
+      [REAL, OTHER, ZERO],
+      [REAL, ` ${ZERO} `],
+    ]) {
+      expect(
+        await executeTool(ctx, "compare_cars", JSON.stringify({ listing_ids: ids })),
         JSON.stringify(ids),
       ).toEqual(refused("listing_ids"));
     }

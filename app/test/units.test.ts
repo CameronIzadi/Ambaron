@@ -1324,6 +1324,7 @@ describe("tools offered by kind of run", () => {
     expect(names("customer")).toEqual([
       "car_details",
       "change_search",
+      "compare_cars",
       "create_task",
       "end_buying_pass",
       "end_search",
@@ -1349,6 +1350,7 @@ describe("tools offered by kind of run", () => {
     expect(withPayments("customer")).toEqual([
       "car_details",
       "change_search",
+      "compare_cars",
       "create_task",
       "end_buying_pass",
       "end_search",

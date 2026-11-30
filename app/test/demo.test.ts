@@ -35,8 +35,8 @@ const part = (n: number) => run.parts[n - 1];
 const DOT = " \u00b7 ";
 
 describe("the demo's journey", () => {
-  it("has the ten parts, each with a heading of one line", () => {
-    expect(run.parts).toHaveLength(10);
+  it("has the eleven parts, each with a heading of one line", () => {
+    expect(run.parts).toHaveLength(11);
     for (const each of run.parts) {
       expect(each.heading).not.toContain("\n");
       expect(printed).toContain(`${run.parts.indexOf(each) + 1}. ${each.heading}`);
@@ -192,14 +192,11 @@ describe("the demo's journey", () => {
     }
     // The buyer is on Plus now, so a card whose car code flags ends its facts with the line. The
     // Georgia dealer's fee is not held to Florida's typical range, and the stand-in lists no
-    // recall for a RAV4, so that card has none.
+    // recall for a RAV4, so that card has none. The stand-in lists one campaign for a 2024
+    // CR-V and no park warning, so under FLAG_RECALLS=park_warning it is no flag.
     expect(
       cards.map((card) => card.split("\n").filter((line) => line.startsWith("Flags: "))),
-    ).toEqual([
-      [],
-      ["Flags: dealer fee not listed"],
-      ["Flags: 1 recall on this model year, dealer fee not listed"],
-    ]);
+    ).toEqual([[], ["Flags: dealer fee not listed"], ["Flags: dealer fee not listed"]]);
     // The buyer asks; the stand-in model calls the tool, and code texts every item.
     expect(breakdown).toBe(
       [
@@ -227,9 +224,10 @@ describe("the demo's journey", () => {
       /^Watching for: Honda CR-V\.\nUnder \$27,000\. Within 50 miles of 33101\.\n/,
     );
     // Worked by hand from the stand-ins. The 2023 CR-V the demo added is at a Florida dealer that
-    // does not disclose its fee, and the stand-in recalls list one campaign for a 2023 CR-V. The
-    // 2019 CR-V is a former rental whose dealer lists a $799 fee, inside the typical range, and
-    // three campaigns, one with a park warning, are listed for a 2019.
+    // does not disclose its fee; the stand-in recalls list one campaign for a 2023 CR-V with no
+    // park warning, which is no flag under FLAG_RECALLS=park_warning. The 2019 CR-V is a former
+    // rental whose dealer lists a $799 fee, inside the typical range, and three campaigns, one
+    // with a park warning, are listed for a 2019: the demo's one card with the recall flag.
     expect(readBack).toContain(
       [
         "4. 2023 Honda CR-V EX",
@@ -237,7 +235,7 @@ describe("the demo's journey", () => {
         "Out the door: about $29,300 to $29,900",
         `Blue${DOT}Bayside Motors`,
         `4 miles away${DOT}listed 7 days ago`,
-        "Flags: 1 recall on this model year, dealer fee not listed",
+        "Flags: dealer fee not listed",
       ].join("\n"),
     );
     expect(readBack).toContain(
@@ -266,6 +264,46 @@ describe("the demo's journey", () => {
     );
     expect(part(10)?.notes).toContain(
       "the same 2019 Honda CR-V EX's card in part 2, sent on the free plan, had no flags line",
+    );
+  });
+
+  it("11: texts two cars side by side on Plus, each block as its card has it, and says what a free buyer gets", () => {
+    const [comparison, ...rest] = fromAmbaron(part(11));
+    expect(rest).toEqual([]);
+    // Worked by hand from part 10's cards, which the buyer read as 4 and 5 a few minutes before,
+    // so the numbers carry on. The 2023's estimate: $26,500 + the typical fee of $1,000 to $1,300
+    // + 6% of $27,500 to $27,800 ($1,650 to $1,668) + $50 + $80 to $391, so $29,280 to $29,909;
+    // the 2019's is part 9's, $28,452 to $28,763, whose high end is more than $100 under the
+    // 2023's low end. The 2019 is $580 cheaper and has 14,250 fewer miles.
+    expect(comparison).toBe(
+      [
+        "Side by side:",
+        "",
+        "4. 2023 Honda CR-V EX",
+        `$26,500${DOT}18,250 miles`,
+        "Out the door: about $29,300 to $29,900",
+        "Bayside Motors, 4 miles away",
+        "Flags: dealer fee not listed",
+        "",
+        "5. 2019 Honda CR-V EX",
+        `$25,920${DOT}4,000 miles`,
+        "Out the door: about $28,500 to $28,800",
+        "Bayside Motors, 4 miles away",
+        "Flags: 3 recalls on this model year, with a park warning among them, former rental",
+        "",
+        "Lowest price: the 2019 Honda CR-V EX, by $580.",
+        "Fewest miles: the 2019 Honda CR-V EX, by 14,250 miles.",
+        "Newest: the 2023 Honda CR-V EX.",
+        "Lowest out the door: the 2019 Honda CR-V EX.",
+        "",
+        "These figures are from the listings and my estimates, not a recommendation or the dealers' quotes.",
+      ].join("\n"),
+    );
+    expect(part(11)?.notes).toContain(
+      "the model called: compare_cars; (no call); code wrote every line from the two cars' stored rows, each as its card has it",
+    );
+    expect(part(11)?.notes).toContain(
+      `a buyer on the free plan who asks the same is texted, in place of the comparison: Side-by-side comparisons of your cars are part of Plus. With Plus you get two checks a day instead of one, up to five searches at once, and five times the messages. It's $20 a month, and you can cancel anytime by texting "manage plan". Start here: {{secret:plan_link}}`,
     );
   });
 

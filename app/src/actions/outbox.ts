@@ -175,6 +175,13 @@ export const MONEY_NOTICE_HELD = "kept for a buyer who turned unasked texts off"
 export const PASS_TIMER_HELD = "the Buying Pass's text was no longer due when it was to be sent";
 
 /**
+ * Why a text that needs a plan's feature (MessagePayload.needs) was not sent: the buyer's plan
+ * did not have it when the text's turn came. Fixed words, stored as the action's error.
+ */
+export const PLAN_LACKS_FEATURE =
+  "the buyer's plan no longer has what this text needs, so it was not sent";
+
+/**
  * Whether a thread is still what it was opened to (openDealerThread): a thread of the buyer's
  * pass whose row is live now (whether it still allows outreach is the seam's, asked just before),
  * with its dealer on the list, whose address reachOf gives now is the thread's. In the buyer's
@@ -1291,6 +1298,12 @@ export class Outbox {
             throw new DefiniteFailure(stale);
           }
         }
+        // A text only a plan's feature may carry (a comparison) is held to the plan as it is
+        // now, whoever sends it and however late: a buyer who left Plus after it was recorded
+        // is never sent it.
+        if (payload.needs && !(await this.planHas(tx, payload.needs))) {
+          throw new DefiniteFailure(PLAN_LACKS_FEATURE);
+        }
         const [conversation] = await tx
           .select({ channel: conversations.channel })
           .from(conversations)
@@ -1369,6 +1382,19 @@ export class Outbox {
         return undefined;
       },
     };
+  }
+
+  /**
+   * Whether the buyer's plan, read now in the buyer's scope, has this feature. An outbox given
+   * no plan settings cannot tell, and says no: a text that needs a feature fails closed.
+   */
+  private async planHas(tx: Tx, feature: NonNullable<MessagePayload["needs"]>): Promise<boolean> {
+    const settings = this.deps.planSettings;
+    if (!settings) {
+      return false;
+    }
+    const [customer] = await tx.select({ plan: customers.plan }).from(customers).limit(1);
+    return customer !== undefined && entitlementsFor(customer.plan, settings)[feature] === true;
   }
 
   /**

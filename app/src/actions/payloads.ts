@@ -43,6 +43,13 @@ export const MessagePayload = z.object({
     })
     .optional(),
   /**
+   * Set for a text that only a plan with this feature may receive: today a side-by-side
+   * comparison (docs/listings.md, "The side-by-side comparison"). The outbox reads the buyer's
+   * plan again in the step that resolves the text, before the provider is reached, and a text
+   * whose feature the plan no longer has is a definite failure, never sent.
+   */
+  needs: z.enum(["comparisons"]).optional(),
+  /**
    * Set when this text carries an approval link. The link's clock starts when the text is
    * really sent, and the text is not sent at all once its request has stopped waiting. If
    * the text clearly fails to send, its link is ended, and the request stops waiting
