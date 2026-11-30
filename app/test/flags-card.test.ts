@@ -268,6 +268,41 @@ describe("the line on a card the outbox writes", () => {
     expect(card?.join("\n")).not.toMatch(/plus|flag|recall/i);
   });
 
+  it("is decided when the card is written, by the plan then, not when the text was recorded", async () => {
+    const h = harness(database, { script: searchScript({}) });
+    const buyer = await buyerOn(h, "plus");
+    const id = await storedCar(h, buyer, { ...PLAIN, previous_use: "rental" });
+    const record = async () => {
+      const { action } = await buyer.scope.run((tx) =>
+        h.ambaron.outbox.record(tx, {
+          customerId: buyer.scope.customerId,
+          kind: "message.send",
+          idempotencyKey: `split-${Math.random()}`,
+          payload: {
+            conversationId: buyer.conversationId,
+            body: WORDS,
+            cars: { items: [{ listing: id }] },
+          },
+          status: "approved",
+          grant: allowMessageToCustomer(),
+        }),
+      );
+      return action.id;
+    };
+    const send = async (actionId: string) => {
+      expect((await h.ambaron.outbox.dispatch(buyer.scope, actionId)).status).toBe("sent");
+      return h.messaging.bodies(buyer.phone).at(-1) ?? "";
+    };
+    // Recorded on Plus, sent once the buyer is on the free plan: no line.
+    const onPlus = await record();
+    await setPlan(h, buyer.scope, "free");
+    expect(await send(onPlus)).not.toContain("Flags:");
+    // Recorded on the free plan, sent once the buyer is on Plus: the line.
+    const onFree = await record();
+    await setPlan(h, buyer.scope, "plus");
+    expect((await send(onFree)).split("\n").filter(isFlags)).toEqual(["Flags: former rental"]);
+  });
+
   it("is on the next card once the buyer is on Plus, and off once they leave it, with no stored row changed", async () => {
     const h = harness(database, { script: searchScript({}) });
     const buyer = await buyerOn(h, "free");

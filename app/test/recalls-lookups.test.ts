@@ -140,6 +140,27 @@ describe("a save or a change of a Plus buyer's search", () => {
       recallPark: null,
       checked: true,
     });
+    // Two days on, past the desk's day of cache, the same car drops in price: a check now tells
+    // of it, and would look up a car with no answer. The miss is an answer, so it is not asked.
+    const [car] = (await carsOf(h, search?.id ?? "")).filter(
+      (row) => row.year === 2019 && row.status === "shown",
+    );
+    expect(car).toBeDefined();
+    h.clock.advanceMinutes(2 * 24 * 60);
+    fakeListings(h).setPrice(car?.vin ?? "", (car?.price ?? 0) - 1_000);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(searches)
+        .set({ nextCheckAt: h.clock.now() })
+        .where(eq(searches.id, search?.id ?? "")),
+    );
+    const before = recallsOf(h).calls;
+    const pass = await checkFor(h).run();
+    expect(pass).toMatchObject({ checked: 1, found: 1 });
+    expect(recallsOf(h).calls).toBe(before);
+    expect(
+      (await recallColumns(h, search?.id ?? "")).find((row) => row.year === 2019),
+    ).toMatchObject({ recallCount: null, checked: true });
   });
 
   it("stops at a lookup that could not be made, stores nothing for it, and still saves the search", async () => {
