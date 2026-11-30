@@ -557,7 +557,7 @@ describe("the Node version", () => {
 });
 
 describe("the workflow", () => {
-  it("runs on a push to agent-build and main and by hand, and never on a pull request", () => {
+  it("runs on a push to main and by hand, and never on a pull request or a push to agent-build", () => {
     const on = topBlock("on");
     const triggers = on
       .filter(({ text }) => indent(text) === 2 && text.trim() !== "")
@@ -569,11 +569,12 @@ describe("the workflow", () => {
     ).toBe(false);
     const branches = on.find(({ text }) => /^\s+branches:/.test(text));
     const list = /^\s+branches:\s*\[([^\]]*)\]\s*$/.exec(branches?.text ?? "");
-    expect(list, "push names its branches as [agent-build, main]").not.toBeNull();
+    expect(list, "push names its branches as [main]").not.toBeNull();
     const names = (list?.[1] ?? "")
       .split(",")
       .map((name) => name.trim().replace(/^["']|["']$/g, ""));
-    expect(names.sort(), "the branches a push runs the checks on").toEqual(["agent-build", "main"]);
+    // Main alone: agent-build is always the same commit, and naming both ran everything twice.
+    expect(names.sort(), "the branches a push runs the checks on").toEqual(["main"]);
     expect(on.some(({ text }) => /branches-ignore|tags/.test(text))).toBe(false);
   });
 

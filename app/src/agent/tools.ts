@@ -30,6 +30,7 @@ import { ClaimLost, type Scope } from "../db/scope.js";
 import type { QuoteRecorder } from "../dealers/quote-store.js";
 import { dealerTools } from "../dealers/tools.js";
 import { estimateTools } from "../estimate/tools.js";
+import { compareTools } from "../listings/compare-tool.js";
 import type { ListingDesk } from "../listings/desk.js";
 import type { FlagSettings } from "../listings/flags.js";
 import type { RecallDesk } from "../recalls/desk.js";
@@ -336,6 +337,7 @@ function recordText(
     approval?: { id: string; actionId: string; ttlMinutes: number };
     cars?: MessagePayload["cars"];
     readBack?: MessagePayload["readBack"];
+    needs?: MessagePayload["needs"];
   } = {},
 ) {
   return ctx.outbox.record(tx, {
@@ -1048,9 +1050,11 @@ const ALL_TOOLS: ToolDef<any>[] = [
   // The Buying Pass's purchase (docs/pass.md).
   ...passTools(KIT),
   ...alertTools(KIT),
-  // The out-the-door estimate and the plan's features built on it, and the dealer channel
-  // with the Buying Pass. Both lists are empty until those parts add their tools.
+  // The out-the-door estimate and the plan's features built on it (the side-by-side
+  // comparison has a list of its own, docs/listings.md), and the dealer channel with the
+  // Buying Pass, which is empty until that part adds its tools.
   ...estimateTools(KIT),
+  ...compareTools(KIT),
   ...dealerTools(KIT),
 ];
 

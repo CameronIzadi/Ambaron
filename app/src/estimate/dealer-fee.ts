@@ -29,8 +29,8 @@ const wholeDollars = (amount: number | null): amount is number =>
   amount !== null && Number.isSafeInteger(amount) && amount >= 0;
 
 /**
- * The dealer's fee a listing shows, by this rule, in this order: a price with fees above the
- * price gives the difference, as disclosed; else a disclosure of `no_dealer_fees` or `included`
+ * The dealer's fee a listing shows, by this rule, in this order: a price with fees above a
+ * price above zero gives the difference, as disclosed; else a disclosure of `no_dealer_fees` or `included`
  * gives none, because a fee inside the price adds nothing to it; else an estimated fee from $1 to
  * $9,999 gives that, as disclosed; else the fee is not disclosed. An amount that is not whole
  * dollars, or is negative, is taken as missing.
@@ -41,7 +41,9 @@ const wholeDollars = (amount: number | null): amount is number =>
  */
 export function dealerFeeFromListing(fields: ListingFeeFields): DealerFee {
   const { price, priceWithFees, estimatedDealerFees, feeDisclosure } = fields;
-  if (wholeDollars(price) && wholeDollars(priceWithFees) && priceWithFees > price) {
+  // Only from a real price: a price of 0 is no price (as the estimate and the card read it), and
+  // subtracting it would call the whole price with fees the dealer's fee.
+  if (wholeDollars(price) && price > 0 && wholeDollars(priceWithFees) && priceWithFees > price) {
     return { kind: "disclosed", dollars: priceWithFees - price };
   }
   if (feeDisclosure === "no_dealer_fees" || feeDisclosure === "included") {

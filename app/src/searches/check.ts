@@ -240,8 +240,11 @@ function answeredFor(asked: Asked, vin: string): CleanListing | undefined {
   );
 }
 
-/** Whether a car the provider returned is for sale: no status, or an active one. */
-function isForSale(car: Pick<CleanListing, "inventoryStatus">): boolean {
+/**
+ * Whether a car the provider returned is for sale: no status, or an active one. compare_cars
+ * reads a stored row by it too, since a check stores "sold" before the gone alert settles it.
+ */
+export function isForSale(car: Pick<CleanListing, "inventoryStatus">): boolean {
   const status = car.inventoryStatus?.toLowerCase();
   return status === undefined || status === "active";
 }
