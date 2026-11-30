@@ -49,6 +49,8 @@ export async function unaskedTextsToday(
         eq(actions.kind, "message.send"),
         inArray(actions.status, [...COUNTED]),
         sql`(${actions.payload}->>'unasked') = 'true'`,
+        // News from a dealer's run has a cap of its own (PASS_NEWS_PER_DAY, src/dealers/news.ts).
+        sql`(${actions.payload}->>'passNews') is distinct from 'true'`,
         gte(sql`coalesce(${actions.sentAt}, ${actions.createdAt})`, since),
       ),
     );

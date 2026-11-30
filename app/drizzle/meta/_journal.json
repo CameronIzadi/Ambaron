@@ -134,6 +134,20 @@
       "when": 1796066515850,
       "tag": "0018_dealer_list_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796072598066,
+      "tag": "0019_dealer_run",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796072600869,
+      "tag": "0020_dealer_run_rights",
+      "breakpoints": true
     }
   ]
 }

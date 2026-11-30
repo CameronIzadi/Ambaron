@@ -16,6 +16,12 @@ export const MessagePayload = z.object({
    */
   unasked: z.boolean().optional(),
   /**
+   * True for a text of news from a dealer's run (docs/dealers.md, "A dealer's run"). It is
+   * `unasked` too, so the outbox holds it for STOP and quiet hours like any unasked text; this
+   * mark counts it against PASS_NEWS_PER_DAY and keeps it out of the alerts' cap.
+   */
+  passNews: z.boolean().optional(),
+  /**
    * Set for a text that only a plan with this feature may receive: today a side-by-side
    * comparison (docs/listings.md, "The side-by-side comparison"). The outbox reads the buyer's
    * plan again in the step that resolves the text, before the provider is reached, and a text

@@ -119,6 +119,22 @@ export type DealerReply =
   | "wrong_car"
   | "opt_out";
 
+/**
+ * What one inbound email was, as its dealer's run recorded it (docs/dealers.md, "A dealer's run"):
+ * the thread's classes that a model may say, "other" for anything else, and "full_quote", which
+ * only code sets. "no_reply" is a thread's, never an email's.
+ */
+export type DealerEmailClass =
+  | "full_quote"
+  | "partial_price"
+  | "asked_for_phone_or_call"
+  | "asked_to_text"
+  | "visit_required"
+  | "car_gone"
+  | "wrong_car"
+  | "opt_out"
+  | "other";
+
 /** Why code closed a thread, in fixed words (docs/dealers.md, "A dealer's no"). */
 /**
  * Why code closed a thread, in fixed words (docs/dealers.md, "A dealer's no"). "stop_unverified":
@@ -232,6 +248,17 @@ export const dealerEmails = pgTable(
     afterClose: boolean("after_close"),
     /** For an outgoing email: null, or "bounced" or "complained", as the provider reported. */
     delivery: text("delivery").$type<"bounced" | "complained">(),
+    /**
+     * For an inbound email: what it was, as the dealer's run recorded it (record_dealer_reply),
+     * or "full_quote" when code found a quote of it that passes checkQuote. Null until then.
+     * Written by the owner only (src/dealers/reply-class.ts).
+     */
+    replyClass: text("reply_class").$type<DealerEmailClass>(),
+    /**
+     * For an inbound email that started no model run: why not, in fixed words
+     * (DEALER_RUN_NOT_STARTED in src/dealers/run-gate.ts). Written by the owner only.
+     */
+    noRunReason: text("no_run_reason"),
     /** The outgoing email's action. */
     actionId: uuid("action_id").references(() => actions.id),
     /** The inbound email's event. */
@@ -694,4 +721,51 @@ export const dealerQuoteLines = pgTable(
     cents: integer("cents").notNull(),
   },
   (t) => [uniqueIndex("dealer_quote_lines_position").on(t.quoteId, t.position)],
+);
+
+// News for the buyer from a dealer's run (docs/dealers.md, "A dealer's run").
+
+/** What a dealer's run may tell the buyer, each in code's fixed words (src/dealers/news.ts). */
+export type DealerNewsKind =
+  | "asked_to_talk"
+  | "car_gone"
+  | "wrong_car"
+  | "visit_required"
+  | "quote_arrived"
+  | "needs_buyer";
+
+/**
+ * One piece of news for the buyer from a dealer's run: which thread, what kind, the email it is
+ * about, the model's guarded sentence (or null), and whether a reply to the dealer was recorded in
+ * that run. Written by the owner only (src/dealers/news.ts), once for an email and a kind. The
+ * text that carries it is recorded in the same transaction when it may go now; otherwise the row
+ * waits, with no text, until housekeeping may send it. Never sent to a buyer who said STOP.
+ */
+export const dealerNews = pgTable(
+  "dealer_news",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => dealerThreads.id),
+    emailId: uuid("email_id")
+      .notNull()
+      .references(() => dealerEmails.id),
+    kind: text("kind").$type<DealerNewsKind>().notNull(),
+    /** The model's one sentence, after the guard; null when it gave none or the guard removed it. */
+    sentence: text("sentence"),
+    /** Whether a reply to the dealer was recorded in the run that wrote this news. */
+    replied: boolean("replied").notNull().default(false),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    /** The text that carries it, and when that text was recorded; both null while it waits. */
+    actionId: uuid("action_id").references(() => actions.id),
+    textedAt: ts("texted_at"),
+  },
+  (t) => [
+    uniqueIndex("dealer_news_email_kind").on(t.emailId, t.kind),
+    index("dealer_news_waiting").on(t.customerId, t.textedAt),
+  ],
 );
