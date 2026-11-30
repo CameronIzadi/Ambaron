@@ -70,6 +70,7 @@ import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./sear
 import { registerSearchCommands } from "./searches/commands.js";
 import { Vault } from "./secrets/vault.js";
 import { TimerHandlers } from "./timers/handlers.js";
+import { pacingSettingsFrom } from "./timers/pacing.js";
 import { timerSettingsFrom } from "./timers/settings.js";
 import { TimerSweep } from "./timers/sweep.js";
 import { createWorkflows } from "./workflows/inngest.js";
@@ -454,6 +455,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
 
   const timerSettings = timerSettingsFrom(config);
+  // The ladder of unasked texts while the provider marks a chat as one-sided (docs/alerts.md,
+  // rule 13), read by the alert runner and its tool, the check and the timers.
+  const pacingSettings = pacingSettingsFrom(config);
   // Whether the Buying Pass allows dealer outreach for a buyer now (src/billing/pass-outreach.ts).
   // A test may pass its own. noOutreach stays the default of anything not wired to the pass.
   const dealerOutreach: DealerOutreach = overrides.dealerOutreach ?? passOutreach(config);
@@ -518,6 +522,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       ...timerSettings,
       PRICE_DROP_MIN_DOLLARS: config.PRICE_DROP_MIN_DOLLARS,
       PRICE_DROP_MIN_PERCENT: config.PRICE_DROP_MIN_PERCENT,
+      pacing: pacingSettings,
     },
     lateHours: config.CHECK_LATE_HOURS,
     // A Plus buyer's alert run is shown each car's red flags, so that it can weigh them.
@@ -613,7 +618,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     recallLookupsAtSave: config.RECALL_LOOKUPS_AT_SAVE,
     flags: config,
     longDistance: config,
-    timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
+    timers: new TimerHandlers({ outbox, clock, settings: timerSettings, pacing: pacingSettings }),
     alerts,
     billing,
     plans: billing,
@@ -637,6 +642,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     settings: timerSettings,
     ingest,
     idle: { askDays: config.IDLE_ASK_DAYS, pauseDays: config.IDLE_PAUSE_DAYS },
+    pacing: pacingSettings,
   });
   const searchCheck = new SearchCheck({
     db,

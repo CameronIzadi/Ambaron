@@ -36,6 +36,12 @@ import type { CleanListing } from "../listings/types.js";
 import { SIMILAR_MIN } from "../listings/wording.js";
 import type { RecallDesk } from "../recalls/desk.js";
 import type { RecallQuery } from "../recalls/types.js";
+import {
+  DEFAULT_PACING,
+  type PacingSettings,
+  pacingNow,
+  pacingSettingsFrom,
+} from "../timers/pacing.js";
 import { mustWait, timerSettingsFrom } from "../timers/settings.js";
 import { unaskedTextsToday } from "../timers/unasked.js";
 import { fieldsOf, queryOf, type SearchFields, type SearchRow } from "./fields.js";
@@ -122,7 +128,15 @@ export type CheckSettings = PlanSettings &
     | "UNASKED_TEXTS_PER_DAY"
     | "CHECK_LATE_HOURS"
   > &
-  Partial<Pick<Config, "RECALL_LOOKUPS_PER_CHECK">>;
+  Partial<
+    Pick<
+      Config,
+      | "RECALL_LOOKUPS_PER_CHECK"
+      | "PACING_FIRST_DAYS"
+      | "PACING_SECOND_DAYS"
+      | "PACING_QUESTION_DAYS"
+    >
+  >;
 
 /**
  * Whether a check, or a check's event, is too late to run: more than CHECK_LATE_HOURS after
@@ -359,10 +373,18 @@ export function isPriceDrop(
 export class SearchCheck {
   private readonly pace: RequestPace;
   private readonly log: (line: string) => void;
+  private readonly pacing: PacingSettings;
 
   constructor(private readonly deps: SearchCheckDeps) {
     this.pace = deps.pace ?? new RequestPace();
     this.log = deps.log ?? ((line) => console.warn(line));
+    const { PACING_FIRST_DAYS, PACING_SECOND_DAYS, PACING_QUESTION_DAYS } = deps.settings;
+    this.pacing =
+      PACING_FIRST_DAYS !== undefined &&
+      PACING_SECOND_DAYS !== undefined &&
+      PACING_QUESTION_DAYS !== undefined
+        ? pacingSettingsFrom({ PACING_FIRST_DAYS, PACING_SECOND_DAYS, PACING_QUESTION_DAYS })
+        : DEFAULT_PACING;
   }
 
   /** The whole pass: first check times for searches just made active, then the due checks. */
@@ -488,8 +510,8 @@ export class SearchCheck {
    * run the same check. If the process stops after this, the next check simply runs at its
    * time. A search past the buyer's plan's limit of active searches, oldest first, is moved on
    * here and not checked (rule 11). So is a check whose news could not be sent now: in the
-   * buyer's quiet hours, once they have had the day's unasked texts, or once they turned
-   * unasked texts off. And so is a check more than CHECK_LATE_HOURS after its time, after the
+   * buyer's quiet hours, once they have had the day's unasked texts, once they turned unasked
+   * texts off, or while pacing holds their alerts (docs/alerts.md, rule 13). And so is a check more than CHECK_LATE_HOURS after its time, after the
    * server was down or behind (docs/searches.md, rule 9). It asks the provider nothing and
    * leaves last_checked_at where it was, so the next check that runs asks from there and
    * nothing listed in between is missed.
@@ -577,7 +599,19 @@ export class SearchCheck {
         timezone: buyer.timezone,
         now,
       });
-      return { row, held: today >= this.deps.settings.UNASKED_TEXTS_PER_DAY, allowed };
+      if (today >= this.deps.settings.UNASKED_TEXTS_PER_DAY) {
+        return { row, held: true, allowed };
+      }
+      // Pacing (docs/alerts.md, rule 13): while the provider marks the chat as one-sided, an
+      // alert waits its turn on the ladder, and so does the check, which would only find news
+      // nobody will be sent and spend listings money on it. Held like the rest, last_checked_at
+      // stays, so the first check after the buyer replies finds everything listed meanwhile.
+      const pacing = await pacingNow(
+        tx,
+        { customerId: row.customerId, timezone: buyer.timezone, now },
+        this.pacing,
+      );
+      return { row, held: pacing.state !== "open", allowed };
     });
   }
 

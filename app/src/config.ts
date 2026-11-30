@@ -377,6 +377,15 @@ const Env = z.object({
   RECALL_LOOKUPS_AT_SAVE: wholeNumber(0, 5, 3),
   /** The most recall lookups one scheduled check makes, for the cars it will offer or tell of. */
   RECALL_LOOKUPS_PER_CHECK: wholeNumber(0, 10, 3),
+  /**
+   * The ladder of unasked texts while the texting provider marks the buyer's chat as one-sided
+   * (docs/alerts.md, rule 13), in calendar days on the buyer's clock after their latest unasked
+   * text: before the first text of a stretch, before the second, and before the one question
+   * whether they are still looking, after which nothing unasked goes until they text.
+   */
+  PACING_FIRST_DAYS: wholeNumber(1, 60, 1),
+  PACING_SECOND_DAYS: wholeNumber(1, 60, 3),
+  PACING_QUESTION_DAYS: wholeNumber(1, 60, 3),
 
   // --- Going live: the hosted database, the queue, the server's stop handling, hosting. ---
   /**

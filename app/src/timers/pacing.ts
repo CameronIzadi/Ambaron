@@ -4,9 +4,114 @@
 // customer itself, so it gives the same answer as the owner role and in the buyer's scope; read
 // it under the buyer's lock where a text is then written.
 
-import { and, eq, max } from "drizzle-orm";
+import { and, eq, inArray, max, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { conversations, messages, type ProviderHealth } from "../db/schema.js";
+import { actions, conversations, messages, type ProviderHealth } from "../db/schema.js";
+import { dayStartDaysAfter } from "../searches/schedule.js";
+import { COUNTED } from "./unasked.js";
+
+/** PACING_FIRST_DAYS, PACING_SECOND_DAYS and PACING_QUESTION_DAYS (docs/alerts.md, rule 13). */
+export interface PacingSettings {
+  firstDays: number;
+  secondDays: number;
+  questionDays: number;
+}
+
+/** The provider's ladder, as Linq's documentation of 2026-11-30 gives it, and the settings' defaults. */
+export const DEFAULT_PACING: PacingSettings = { firstDays: 1, secondDays: 3, questionDays: 3 };
+
+/** The settings as the rest of the code uses them, read from the checked configuration. */
+export function pacingSettingsFrom(config: {
+  PACING_FIRST_DAYS: number;
+  PACING_SECOND_DAYS: number;
+  PACING_QUESTION_DAYS: number;
+}): PacingSettings {
+  return {
+    firstDays: config.PACING_FIRST_DAYS,
+    secondDays: config.PACING_SECOND_DAYS,
+    questionDays: config.PACING_QUESTION_DAYS,
+  };
+}
+
+/**
+ * What may be sent to the buyer unasked now (docs/alerts.md, rule 13). Only "open" lets an alert,
+ * a check or a timer's ordinary text through. `inStretch` says whether a stretch of pacing is in
+ * force, for the alert run's note.
+ */
+export type Pacing =
+  | { state: "open"; inStretch: boolean }
+  /** A follow-up is allowed, not yet. */
+  | { state: "wait"; until: Date; inStretch: true }
+  /** Only the "still looking?" question may go, from dueAt. `pacedSince` is the stretch's start. */
+  | { state: "question"; dueAt: Date; pacedSince: Date; inStretch: true }
+  /** Nothing unasked until the buyer texts. */
+  | { state: "silent"; inStretch: true }
+  /** The provider says the buyer opted out. */
+  | { state: "opted_out"; inStretch: boolean };
+
+/**
+ * The rule, from the buyer's stored rows alone. With no stretch in force: opted_out when the
+ * stored status is opted_out, else open, as before pacing. With one in force, n the buyer's
+ * unasked texts placed after its start (the texts and states the daily cap counts) and `last`
+ * the time of their latest unasked text of all: opted_out, then critical (silent), then by n:
+ * 0 open from PACING_FIRST_DAYS after last, 1 open from PACING_SECOND_DAYS after it, 2 the
+ * question from PACING_QUESTION_DAYS after it, and silent from 3. Days are calendar days on the
+ * buyer's clock, from midnight: checks run at fixed times of the buyer's day, and an alert sent a
+ * minute after the morning's check would otherwise put "a day later" a minute past the next
+ * morning's check, a whole day further off.
+ */
+export async function pacingNow(
+  tx: Tx,
+  input: { customerId: string; timezone: string; now: Date },
+  settings: PacingSettings = DEFAULT_PACING,
+): Promise<Pacing> {
+  const stored = await storedPacing(tx, input.customerId);
+  if (!stored.inForce || !stored.pacedSince) {
+    return stored.status === "opted_out"
+      ? { state: "opted_out", inStretch: false }
+      : { state: "open", inStretch: false };
+  }
+  if (stored.status === "opted_out") {
+    return { state: "opted_out", inStretch: true };
+  }
+  if (stored.status === "critical") {
+    return { state: "silent", inStretch: true };
+  }
+  const placed = sql`coalesce(${actions.sentAt}, ${actions.createdAt})`;
+  const [texts] = await tx
+    .select({
+      after: sql<number>`count(*) filter (where ${placed} > ${stored.pacedSince.toISOString()}::timestamptz)::int`,
+      // As milliseconds, so that both drivers hand back the same plain number.
+      last: sql<number | null>`round(extract(epoch from max(${placed})) * 1000)::float8`,
+    })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.customerId, input.customerId),
+        eq(actions.kind, "message.send"),
+        inArray(actions.status, [...COUNTED]),
+        sql`(${actions.payload}->>'unasked') = 'true'`,
+      ),
+    );
+  const n = texts?.after ?? 0;
+  const last =
+    texts?.last === null || texts?.last === undefined ? null : new Date(Number(texts.last));
+  if (n >= 3) {
+    return { state: "silent", inStretch: true };
+  }
+  if (!last) {
+    // Nothing unasked was ever sent: there is nothing to wait from.
+    return { state: "open", inStretch: true };
+  }
+  const days = n === 0 ? settings.firstDays : n === 1 ? settings.secondDays : settings.questionDays;
+  const from = dayStartDaysAfter(last, input.timezone, days);
+  if (n === 2) {
+    return { state: "question", dueAt: from, pacedSince: stored.pacedSince, inStretch: true };
+  }
+  return input.now.getTime() >= from.getTime()
+    ? { state: "open", inStretch: true }
+    : { state: "wait", until: from, inStretch: true };
+}
 
 /**
  * What is stored about the buyer's chats: the provider's latest word, from the conversation

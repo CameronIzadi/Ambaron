@@ -11,9 +11,14 @@ import { ensureCustomerConversation, lockCustomer } from "../db/queries.js";
 import { actions, customers, messages, searches, type TimerKind, timers } from "../db/schema.js";
 import type { Scope } from "../db/scope.js";
 import type { TimerFired } from "../events/types.js";
+import { type PacingSettings, pacingNow } from "./pacing.js";
 import { DEFAULT_TIMEZONE, mustWait, type TimerSettings } from "./settings.js";
 import { timerTextKey, unaskedTextsToday } from "./unasked.js";
-import { STILL_LOOKING_PAUSED_TEXT, STILL_LOOKING_TEXT } from "./wording.js";
+import {
+  STILL_LOOKING_PACED_TEXT,
+  STILL_LOOKING_PAUSED_TEXT,
+  STILL_LOOKING_TEXT,
+} from "./wording.js";
 
 export type TimerRow = typeof timers.$inferSelect;
 
@@ -30,6 +35,8 @@ export interface TimerSendDeps {
 export interface TimerHandlersDeps extends TimerSendDeps {
   /** Handlers for further kinds. They win over the built-in ones. */
   more?: Partial<Record<TimerKind, KindHandler>>;
+  /** The ladder of pacing (docs/alerts.md, rule 13). Left out, the provider's documented one. */
+  pacing?: PacingSettings | undefined;
 }
 
 /** What the check of the stored rows decided: the words to send, or why nothing is sent. */
@@ -225,12 +232,13 @@ export class TimerHandlers {
         return { skip: "the timer names no search" };
       }
       const [customer] = await tx
-        .select({ unaskedOffAt: customers.unaskedOffAt })
+        .select({ unaskedOffAt: customers.unaskedOffAt, timezone: customers.timezone })
         .from(customers)
         .limit(1);
       if (!customer || customer.unaskedOffAt) {
         return { skip: "unasked texts are off" };
       }
+      const paced = about.data.paced === true;
       const [latest] = await tx
         .select({ at: max(messages.createdAt) })
         .from(messages)
@@ -245,16 +253,42 @@ export class TimerHandlers {
           and(
             inArray(searches.id, about.data.searchIds),
             eq(searches.status, "active"),
-            about.data.step === "ask"
-              ? isNull(searches.idleAskedAt)
-              : isNotNull(searches.idleAskedAt),
+            // The paced question asks about every running search, whether or not an earlier
+            // question of a quiet stretch named it.
+            paced
+              ? undefined
+              : about.data.step === "ask"
+                ? isNull(searches.idleAskedAt)
+                : isNotNull(searches.idleAskedAt),
           ),
         );
       if (running.length === 0) {
         return { skip: "no search is running" };
       }
+      // Pacing (docs/alerts.md, rule 13), read under the lock with the rest. The ordinary question
+      // goes on "open"; any question goes on "question" once it is due, in the words with an easy
+      // way out, as the last text of the stretch; the paced one goes on nothing else; and the
+      // pause goes only on "open", so a buyer in a stretch keeps their searches, whose checks
+      // are held, until they text.
+      const now = this.deps.clock.now();
+      const pacing = await pacingNow(
+        tx,
+        {
+          customerId: scope.customerId,
+          timezone: customer.timezone ?? DEFAULT_TIMEZONE,
+          now,
+        },
+        this.deps.pacing,
+      );
+      const questionDue = pacing.state === "question" && now.getTime() >= pacing.dueAt.getTime();
       if (about.data.step === "ask") {
-        return { body: STILL_LOOKING_TEXT };
+        if (questionDue) {
+          return { body: STILL_LOOKING_PACED_TEXT };
+        }
+        return pacing.state === "open" && !paced ? { body: STILL_LOOKING_TEXT } : { skip: "paced" };
+      }
+      if (pacing.state !== "open") {
+        return { skip: "paced" };
       }
       await tx
         .update(searches)
@@ -277,5 +311,11 @@ export class TimerHandlers {
 export const StillLookingData = z.object({
   step: z.enum(["ask", "pause"]),
   searchIds: z.array(z.uuid()).min(1).max(50),
+  /**
+   * Set on the one question of a stretch of pacing (docs/alerts.md, rule 13), which the timer
+   * pass plans when the ladder reaches it, whether or not the buyer has been quiet for
+   * IDLE_ASK_DAYS. Only ever on the step "ask".
+   */
+  paced: z.literal(true).optional(),
 });
 export type StillLookingData = z.infer<typeof StillLookingData>;

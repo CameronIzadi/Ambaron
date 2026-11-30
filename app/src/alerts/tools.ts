@@ -104,7 +104,9 @@ export function alertTools(kit: ToolKit): ToolDef<any>[] {
             why:
               held === "quiet hours"
                 ? "it is the buyer's quiet hours"
-                : "the buyer has had today's alerts",
+                : held === "daily cap"
+                  ? "the buyer has had today's alerts"
+                  : "the buyer has not answered recent texts, so alerts are paced",
           };
         }
         const search = await loadSearch(tx, facts.searchId);
