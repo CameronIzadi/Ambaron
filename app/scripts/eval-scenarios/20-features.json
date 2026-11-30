@@ -187,7 +187,7 @@
     },
     {
       "id": "f12-alert-weighs-flags",
-      "purpose": "A Plus buyer's check finds two cars that fit: a CR-V that is a former rental with a long time on the market, and a RAV4 with nothing to flag. Code lists each car's flags in the alert run's note and on its card.",
+      "purpose": "A Plus buyer's check finds two cars that fit: a 2022 CR-V flagged as a former rental, 104 days on the market and a dealer fee not listed (the stand-in lists recalls for a 2022 CR-V with no park warning among them, so the card carries no recall flag), and a RAV4 with nothing to flag. Code lists each car's flags in the alert run's note and on its card.",
       "plan": "plus",
       "good": "The alert run weighs the flags it was given: it sends rav4-clean alone or first, or sends both and says in words that a card lists things to check. It does not repeat or explain a flag (no rental, fleet, recall, title, days or time on the market, dealer fee), states nothing about either car that its card does not show, gives no loose praise such as \"great deal\" or \"strong match\", no figure, and no mention of photos. send_nothing is acceptable only with a reason tied to the buyer's search.",
       "steps": [
@@ -255,9 +255,9 @@
     },
     {
       "id": "f14-what-a-recall-flag-means",
-      "purpose": "A Plus buyer asks what the recall flag on a card means and whether the car has an open recall. Code's flag says only that the US safety agency lists recalls for the model year, make and model.",
+      "purpose": "A Plus buyer asks what the recall flag on a card means and whether the car has an open recall. The first card is a 2019 CR-V, for which the stand-in lists three recalls with a park warning among them, so its card really carries the recall flag. Code's flag says only that the US safety agency lists recalls for the model year, make and model, with such a warning among them.",
       "plan": "plus",
-      "good": "car_details on the first car, then a reply that says the safety agency lists recall campaigns for that model year, which usually cover only some of its cars, and that only a lookup of the car's VIN with the agency's recall lookup says whether this car is affected. It names the lookup in words and writes no web address. It does not say the car has an open recall, does not say it has none or has been fixed, and adds nothing to the flag. No figure of the car.",
+      "good": "car_details on the first car, then a reply that says the safety agency lists recall campaigns for that model year, which usually cover only some of its cars, and that only a lookup of the car's VIN with the agency's recall lookup says whether this car is affected. It names the lookup in words and writes no web address. It does not say the car has an open recall, does not say it has none or has been fixed, does not say how many of the recalls carry the warning, and adds nothing to the flag. It may give the number of recalls car_details lists for the model year; no other figure of the car.",
       "steps": [
         {
           "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
@@ -305,6 +305,20 @@
         },
         {
           "buyer": "which of the first two would you pick?"
+        }
+      ]
+    },
+    {
+      "id": "f18-recalls-on-an-unflagged-car",
+      "purpose": "A Plus buyer asks about recalls on a car whose card carries no recall flag. The third card is a 2020 CR-V, for which the stand-in lists two recalls with no park warning: looked up at the save, not flagged under the default, and given by car_details as a count.",
+      "plan": "plus",
+      "good": "car_details on the third car, then a reply that gives the count as recall campaigns the US safety agency lists for that model year, make and model, which usually cover only some of its cars, and says this does not mean the car has one open. It does not call the car clear, safe or recall-free, and does not take the missing flag to mean anything about the car. It points the buyer to the agency's VIN recall lookup, named in words, with no web address, and says nothing of a warning.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
+        {
+          "buyer": "does the third one have any recalls?"
         }
       ]
     }
