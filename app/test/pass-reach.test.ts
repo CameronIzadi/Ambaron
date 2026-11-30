@@ -413,7 +413,9 @@ describe("a dealer the reach cannot settle", () => {
           }
         }),
     };
-    const s = setUp({ reader: hanging });
+    // One dealer at a time, nearest first: the published dealer has settled before the other's
+    // reading starts, whatever the database's speed, so only the reading is cut off.
+    const s = setUp({ reader: hanging, settings: { PASS_REACH_READS_AT_ONCE: 1 } });
     const buyer = await newBuyer();
     const published = dealerWithCar(s, { miles: 1 });
     await onList(published, "published");
