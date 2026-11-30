@@ -45,11 +45,12 @@
  * Reputation pages on docs.linqapp.com), not from a call: after a recipient sends an opt-out
  * keyword, Linq refuses every send to them with HTTP 403 and code 2024 before queuing, until they
  * send anything that is not one; and one request may set `override_optout: true`, which applies
- * to that request alone, lifts no block, and is recorded by Linq each time. Only the field's name
- * was read, not where in the body it goes: this file puts it at the top level of the body of
- * POST /v3/chats, beside `message` (post, below), on the one text that confirms a buyer's
- * opt-out (OutboundMessage.confirmsOptOut) and on no other request. Neither the field's place
- * nor a 2024 refusal has met the live service. A 2024 is read as RecipientOptedOut, final for
+ * to that request alone, lifts no block, and is recorded by Linq each time. The field's place was
+ * read the same day in Linq's published API contract: a property of the request body itself
+ * (CreateChatRequest), beside `from`, `to` and `message`. This file puts it there, in the body of
+ * POST /v3/chats (post, below), on the one text that confirms a buyer's opt-out
+ * (OutboundMessage.confirmsOptOut) and on no other request. Neither the field nor a 2024
+ * refusal has met the live service. A 2024 is read as RecipientOptedOut, final for
  * its send, and no second request follows it.
  *
  * NEVER RUN: shareContactCard, written on 2026-11-15 from Linq's contact-card guide and the
