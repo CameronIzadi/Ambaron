@@ -59,7 +59,7 @@ function channel(queueMode: "immediate" | "manual" = "immediate"): {
   return { h, fake };
 }
 
-async function buyer(h: Harness): Promise<Buyer> {
+async function buyer(h: Harness, theirAddress = "sales@dealer.example"): Promise<Buyer> {
   const phone = newPhone();
   await h.text(phone, "hi");
   const scope = await h.scopeFor(phone);
@@ -67,7 +67,7 @@ async function buyer(h: Harness): Promise<Buyer> {
     openThread(tx, {
       customerId: scope.customerId,
       counterparty: "dealer",
-      theirAddress: "sales@dealer.example",
+      theirAddress,
       domain: DOMAIN,
     }),
   );
@@ -389,7 +389,9 @@ describe("a bounce or a complaint delivered to the webhook", () => {
   it("marks the outgoing email it is about", async () => {
     const { h, fake } = channel();
     for (const kind of ["Bounce", "Complaint"] as const) {
-      const b = await buyer(h);
+      // An address of its own: a bounce or a complaint suppresses its address for every buyer
+      // that shares this file's database (docs/dealers.md, "A dealer's no").
+      const b = await buyer(h, `sales-${kind.toLowerCase()}@reported.example`);
       const recorded = await b.scope.run((tx) =>
         recordDealerEmail(
           tx,

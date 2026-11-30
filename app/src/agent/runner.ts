@@ -90,6 +90,11 @@ export interface RunnerDeps {
    */
   gates?: readonly MessageGate[];
   outbox: Outbox;
+  /**
+   * What a dealer's stored email does next, as the owner: today, reading its first line for the
+   * dealer's no (applyOptOutReply in src/dealers/directory.ts). Left out, nothing.
+   */
+  dealerReply?: (input: { customerId: string; eventId: string }) => Promise<unknown>;
   approvals: Approvals;
   /**
    * True when PAY_ON_BEHALF is "stand-in": the payment tool is offered to a run the buyer's own
@@ -590,6 +595,9 @@ export class Runner {
         // them (buildContext refuses one). Code stores the email in its thread, once, and tells
         // nobody anything (docs/dealers.md).
         await storeInboundEmail(scope, { eventId: event.id, payload, clock: this.deps.clock });
+        // A reply whose own first line is a no is recorded for every buyer, by code alone
+        // (docs/dealers.md, "A dealer's no"). Asked again when the event is tried again.
+        await this.deps.dealerReply?.({ customerId: scope.customerId, eventId: event.id });
         return { status: "done", steps: 0, toolsUsed: [], replied: false };
       }
       default:

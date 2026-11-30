@@ -24,6 +24,12 @@ import type { Adapters } from "./channels/types.js";
 import { type Config, listingsFrom, paymentsFrom, SettingsError } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
+import {
+  applyDeliveryReport,
+  applyOptOutReply,
+  applyPendingReports,
+  sendDealerConfirmations,
+} from "./dealers/directory.js";
 import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
 import type { DealerOutreach } from "./dealers/outreach.js";
 import { S3MailStore, SesDealerEmail } from "./dealers/ses.js";
@@ -319,6 +325,16 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The dealer channel asks the Buying Pass this when an email to a dealer is claimed for
     // sending: yes only while the buyer's pass is live, read on the database's clock.
     dealerOutreach,
+    // The dealer list (docs/dealers.md): the day's cap asked again at the claim, and a bounce or
+    // a complaint that came before an email's row applied once the row is stored.
+    dealerEmailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,
+    onDealerEmailSent: (storedRef) => {
+      const at = storedRef.indexOf(":");
+      return applyPendingReports(db, {
+        provider: storedRef.slice(0, at),
+        providerRef: storedRef.slice(at + 1),
+      });
+    },
   });
   const approvals = new Approvals({
     db,
@@ -395,6 +411,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       dealer: config.MODEL_DEALER_EFFORT,
     },
     outbox,
+    // A dealer's no, read from its reply's first line (docs/dealers.md).
+    dealerReply: (input) => applyOptOutReply(db, input),
     approvals,
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
     listings,
@@ -448,6 +466,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     await router?.sweepTurnedAway();
     // And the stored cars whose time is up (docs/listings.md, rule 4).
     await listingSweep.run();
+    // The dealer list (docs/dealers.md): reports held back that now match, and the confirmation
+    // emails recorded and not sent, which wait while the channel is off.
+    await dealerListPass();
     // Last: the asks of the payment provider that are owed (docs/billing.md, rule 12). Each may
     // wait on the provider for its ten seconds, so nothing above waits on them. A text it
     // writes and cannot send now is sent by the outbox's sweep of the next pass.
@@ -457,6 +478,27 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       plans: await reconcileAsks("plans", () => billing.reconcile()),
       passes: await reconcileAsks("passes", () => passes.reconcile()),
     };
+  };
+  // A failure is logged in fixed words and leaves the rest of housekeeping to go on: each step
+  // here is safe to run again at the next pass.
+  const dealerListPass = async () => {
+    try {
+      await applyPendingReports(db);
+      if (dealerAdapter) {
+        await sendDealerConfirmations(db, {
+          adapter: dealerAdapter,
+          baseUrl: config.PUBLIC_BASE_URL,
+          domain: config.DEALER_EMAIL_DOMAIN ?? STAND_IN_DOMAIN,
+          localPart: config.DEALER_NOTICES_LOCAL_PART,
+          confirmDays: config.DEALER_CONFIRM_DAYS,
+        });
+      }
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `dealers: the dealer list's step of housekeeping failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+    }
   };
   // A failure of the pass is logged and leaves the rest of housekeeping done. Each ask it
   // started is already put off, so the next housekeeping runs it again.
@@ -544,14 +586,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       clientAddressHeader: config.CLIENT_ADDRESS_HEADER,
     },
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
-    // A bounce or a complaint is recorded on the stored email. Acting on it (never writing to
-    // that address again) is the next piece's, and reads what this records.
+    // A bounce or a complaint is recorded on the stored email and acted on: the dealer list's
+    // no (docs/dealers.md). One that matches no stored email yet is held and applied later.
     dealerEmail:
       dealerInbound && dealerAdapter
         ? {
             ...dealerInbound,
-            onOutcome: (outcome) =>
-              outbox.markEmailDelivery(dealerAdapter.name, outcome.providerRef, outcome.kind),
+            onOutcome: (outcome) => applyDeliveryReport(db, dealerAdapter.name, outcome),
           }
         : undefined,
     now: () => clock.now(),
