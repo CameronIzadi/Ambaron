@@ -5,7 +5,8 @@
 
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { executeTool, keyMaker, type ToolContext } from "../src/agent/tools.js";
+import { declareForStrictMode, readArguments } from "../src/agent/arguments.js";
+import { executeTool, keyMaker, type ToolContext, toolsFor } from "../src/agent/tools.js";
 import type { Database } from "../src/db/client.js";
 import { dealerEmails, dealerQuoteLines, dealerQuotes } from "../src/db/schema/pass.js";
 import { customers, events, listings, searches } from "../src/db/schema.js";
@@ -308,6 +309,40 @@ describe("record_quote, as the real model calls it", () => {
         "this email, or this attachment, already has a recorded quote with other lines or another total. The first reading stands, and nothing was stored. Do not record it again.",
     });
     expect(await storedQuotes(buyer)).toHaveLength(1);
+  });
+});
+
+describe("record_quote's arguments, as the real model is shown them", () => {
+  it("declares each line as a strict object of three required texts, and the rest as nullable", () => {
+    const [spec] = toolsFor("dealer");
+    const declared = declareForStrictMode(spec?.parameters ?? {}) as {
+      required: string[];
+      properties: Record<string, { type: unknown; items?: Record<string, unknown> }>;
+    };
+    expect(declared.required.sort()).toEqual(
+      ["attachment", "email_id", "lines", "stated_total", "vin"].sort(),
+    );
+    for (const optional of ["attachment", "stated_total", "vin"]) {
+      expect(declared.properties[optional]?.type, optional).toContain("null");
+    }
+    expect(declared.properties.lines?.items).toMatchObject({
+      type: "object",
+      required: ["kind", "label", "amount"],
+      additionalProperties: false,
+    });
+    // And a line comes back through readArguments as it went in.
+    const line = { kind: "price", label: "Selling price", amount: "28,500.00" };
+    const read = readArguments(spec?.parameters ?? {}, {
+      email_id: "11111111-1111-4111-8111-111111111111",
+      attachment: null,
+      stated_total: null,
+      vin: null,
+      lines: [line],
+    });
+    expect(read).toEqual({
+      ok: true,
+      value: { email_id: "11111111-1111-4111-8111-111111111111", lines: [line] },
+    });
   });
 });
 
