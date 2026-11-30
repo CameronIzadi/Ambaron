@@ -192,10 +192,12 @@ export function estimateTools(kit: ToolKit): ToolDef<any>[] {
             return { refused: NO_LONGER_LISTED };
           }
           // The row's own stored distance and the setting, as the card is worked out, so for the
-          // same stored row and settings the breakdown's total is the card's figure. It is the row
-          // as stored now: a check that refreshed the car's price, fees or distance since the
-          // card was sent can give a breakdown that differs from it, with shipping where the
-          // card had none or none where it had some.
+          // same stored row and settings the breakdown agrees with the card on whether shipping
+          // applies and on its band; its total is the card's only with the same plate (a card
+          // never knows it) and the same instant's rates. It is the row as stored now: a check
+          // that refreshed the car's price, fees or distance since the card was sent can give a
+          // breakdown that differs from it, with shipping where the card had none or none where
+          // it had some.
           const estimate = storedCarEstimate(found.row, found.zip, now, args.plate, {
             shippingFromMiles: ctx.longDistance?.SHIPPING_FROM_MILES,
           });
