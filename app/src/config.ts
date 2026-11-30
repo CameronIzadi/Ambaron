@@ -437,12 +437,12 @@ const Env = z.object({
   PASS_DAYS: wholeNumber(1, 365, 90),
   /**
    * How many days before a Buying Pass ends the buyer is texted that it is ending, once
-   * (docs/pass.md, "Before the end"). Fewer than PASS_DAYS.
+   * (docs/pass.md, rule 9). Fewer than PASS_DAYS.
    */
   PASS_ENDING_NOTICE_DAYS: wholeNumber(1, 60, 7),
   /**
    * The most refunds code records for one pass, a day apart, while the provider says the payment
-   * is still whole (docs/pass.md, "Refunds"). After the last, one fixed line is logged and the
+   * is still whole (docs/pass.md, rule 12). After the last, one fixed line is logged and the
    * refund needs Cameron in Stripe.
    */
   PASS_REFUND_ATTEMPTS: wholeNumber(1, 10, 3),

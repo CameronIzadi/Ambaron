@@ -38,7 +38,7 @@ const ts = (name: string) => timestamp(name, { withTimezone: true });
 export type PassStatus = "offered" | "live" | "ended";
 
 /**
- * Why a pass ended (docs/pass.md, "How a pass ends"). "checkout_expired": its checkout expired
+ * Why a pass ended (docs/pass.md, rules 7 to 13). "checkout_expired": its checkout expired
  * unpaid. "expired": it reached its end. "purchased": the buyer said they bought a car and
  * confirmed it. "cancelled": the buyer cancelled after outreach had begun, with no refund.
  * "refunded": it was refunded in full, by us (refund_case says which case) or at the provider.
@@ -56,7 +56,7 @@ export type PassEndReason =
 export type PassEndAsk = "cancel" | "bought_a_car";
 
 /**
- * Why a pass was refunded in full. The two cases code refunds (docs/pass.md, "Refunds"):
+ * Why a pass was refunded in full. The two cases code refunds (docs/pass.md, rule 12):
  * "cancel_before_outreach", the buyer cancelled before any dealer email went out, and
  * "our_failure", a failure of ours kept outreach from starting. "at_provider": the provider
  * says the payment was refunded in full and no refund of ours was decided: one made by hand.

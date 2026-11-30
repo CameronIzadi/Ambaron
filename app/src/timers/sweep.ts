@@ -54,7 +54,7 @@ const TRY_AGAIN = [
 const PASS_TIMERS_PER_PASS = 200;
 
 /**
- * The windows of the two texts about a pass's end (docs/pass.md, "Before the end"). A notice is
+ * The windows of the two texts about a pass's end (docs/pass.md, rule 9). A notice is
  * not sent once fewer than this many hours of the pass are left: a day before the end it still
  * tells the buyer something, after the end nothing. And the text that a pass has ended is not
  * sent more than this many days after it ended: later than that it is news to nobody.

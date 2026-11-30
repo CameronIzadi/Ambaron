@@ -466,7 +466,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   const housekeeping = async () => {
     const done = {
       // Before the timer pass, so the text that tells the buyer their pass has ended is planned
-      // in this same housekeeping (docs/pass.md, "When a pass ends").
+      // in this same housekeeping (docs/pass.md, rule 7).
       passEnds: await passes.endExpired(),
       // Passes a failure of ours kept from every dealer are cancelled and refunded (docs/pass.md).
       passFailures: await passes.refundOurFailures(),

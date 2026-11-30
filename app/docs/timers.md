@@ -13,7 +13,7 @@ This note is the contract for the one kind of text Ambaron sends a buyer from a 
 
 A timer is one row in `timers`: something to tell one customer at or after a time. It holds the customer, the kind, when it is due, the moment it was made for (`subject_at`), what it is about (`data`), and a key that is unique for each try at each step, so that planning the same thing twice writes one row.
 
-One kind exists, `still_looking` (docs/searches.md, "An idle search stops costing money"). Its `data` says which step it is and which searches it names:
+Three kinds exist. Two are the Buying Pass's (`docs/pass.md`, rule 9): `pass_ending`, the notice `PASS_ENDING_NOTICE_DAYS` before a live pass ends, and `pass_ended`, the text once a pass has ended at its time; their `data` names the pass, `subject_at` is the end or the moment it ended, and their handlers are in `src/billing/pass-timers.ts`, handed to `TimerHandlers` as `more`. The third is `still_looking` (docs/searches.md, "An idle search stops costing money"). Its `data` says which step it is and which searches it names:
 
 | Step    | When it is planned                                                                                                                               | What it sends                                                     |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |

@@ -63,7 +63,7 @@ export interface PaymentsAdapter {
   presentPass(input: { providerCustomerId: string; sessionId: string }): Promise<PassPresent>;
   /**
    * Refunds one payment in full, under our own key, so a repeat of the same key is the same
-   * refund (docs/pass.md, "Refunds"). Throws PaymentsRefused when the provider clearly refused
+   * refund (docs/pass.md, rule 12). Throws PaymentsRefused when the provider clearly refused
    * and refunded nothing; any other error means the outcome is not known.
    */
   refundPass(input: { providerPaymentId: string; idempotencyKey: string }): Promise<{

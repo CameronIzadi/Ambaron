@@ -1,4 +1,4 @@
-// What sends a refund of a Buying Pass's payment (docs/pass.md, "Refunds"). The outbox calls it
+// What sends a refund of a Buying Pass's payment (docs/pass.md, rule 12). The outbox calls it
 // when it sends a refund.make action that pass-store.ts recorded. It reads, as the owner, the one
 // payment the pass was bought with and refunds it in full: the action names the pass and nothing
 // more, so no amount and no payment id ever comes from a model, a tool or the payload.

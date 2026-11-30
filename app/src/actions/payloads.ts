@@ -115,7 +115,7 @@ export const PaymentPayload = z.object({
 export type PaymentPayload = z.infer<typeof PaymentPayload>;
 
 /**
- * A refund of a Buying Pass's payment, in full (docs/pass.md, "Refunds"). The pass and which of
+ * A refund of a Buying Pass's payment, in full (docs/pass.md, rule 12). The pass and which of
  * the two cases code refunds, and nothing else: no amount and no payment id. When the outbox
  * sends it, code reads the pass's stored payment and refunds that payment in full.
  */

@@ -1,7 +1,7 @@
-// A refund or a dispute made in Stripe without our code (docs/pass.md, "A refund or a dispute made
-// in Stripe"): a verified delivery about a stored pass's payment is a prompt to ask, found by the
-// payment's id alone, and the pass follows Stripe's present word: refunded in full ends it with
-// one text, refunded in part changes nothing but the amount, and a dispute ends it with one text.
+// A refund or a dispute made in Stripe without our code (docs/pass.md, rule 13): a verified
+// delivery about a stored pass's payment is a prompt to ask, found by the payment's id alone, and
+// the pass follows Stripe's present word: refunded in full ends it with one text, refunded in part
+// changes nothing but the amount, and a dispute ends it with one text.
 
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

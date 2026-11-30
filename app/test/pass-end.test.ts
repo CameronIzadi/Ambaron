@@ -1,4 +1,4 @@
-// How a Buying Pass ends (docs/pass.md, "When a pass ends"): at its time, by the database's own
+// How a Buying Pass ends (docs/pass.md, rule 7): at its time, by the database's own
 // clock, whatever its row says; housekeeping's bookkeeping of it; the dealer threads every end
 // closes; and a pass that ran out before housekeeping came round, which neither blocks a new pass
 // nor is reported as live.

@@ -1,4 +1,4 @@
-// What the two timers about a Buying Pass's end do (docs/pass.md, "Before the end"): the notice
+// What the two timers about a Buying Pass's end do (docs/pass.md, rule 9): the notice
 // PASS_ENDING_NOTICE_DAYS before a live pass ends, and the text once one has ended at its time.
 // Both are unasked texts, sent the way docs/timers.md sends one: no model is asked; the handler
 // reads the pass again in the buyer's scope, under the buyer's lock, and sends fixed words through

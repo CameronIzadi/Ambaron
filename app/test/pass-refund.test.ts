@@ -1,4 +1,4 @@
-// A refund of a Buying Pass's payment (docs/pass.md, "Refunds"): an action recorded before it is
+// A refund of a Buying Pass's payment (docs/pass.md, rule 12): an action recorded before it is
 // sent, with a grant only policy makes; one on its way at a time; an unknown outcome never sent
 // again and settled by the provider's own word; a new attempt only after the provider says the
 // payment is still whole, a day apart and PASS_REFUND_ATTEMPTS at most; and no call at all for a

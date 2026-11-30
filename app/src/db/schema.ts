@@ -46,7 +46,7 @@ export type Plan = "free" | "plus";
 export type Channel = "imessage" | "sms";
 /**
  * "email.send" is an email to a dealer or a shipper in one of the buyer's threads (docs/dealers.md).
- * "refund.make" is a refund of a Buying Pass's payment, in full (docs/pass.md, "Refunds").
+ * "refund.make" is a refund of a Buying Pass's payment, in full (docs/pass.md, rule 12).
  */
 export type ActionKind =
   | "message.send"

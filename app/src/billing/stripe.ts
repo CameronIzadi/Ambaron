@@ -44,7 +44,10 @@
  * /v1/checkout/sessions/{id}/expire`, for an open session only, and an error otherwise), "The
  * Promotion Code object" (`code`: letters, digits and dashes) and "Expanding responses" (at most
  * four levels deep, which is why a code's words are asked for in a second request). Only the
- * tests' own fetch has answered them.
+ * tests' own fetch has answered them. Nor have `refundPass`, the payment's charge that
+ * `presentPass` expands (`payment_intent.latest_charge`) and the reading of the deliveries about a
+ * pass's payment, written the same day from "Create a refund", "The Charge object", "The
+ * PaymentIntent object", "The Dispute object" and the guide "Refund and cancel payments".
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -860,8 +863,8 @@ const PASS_PROMPTS = new Set([
 ]);
 
 /**
- * The deliveries about a payment that may be a pass's (docs/pass.md, "A refund or a dispute made
- * in Stripe"), read from Stripe's guide "Refund and cancel payments" and the Dispute and Refund
+ * The deliveries about a payment that may be a pass's (docs/pass.md, rule 13), read from Stripe's
+ * guide "Refund and cancel payments" and the Dispute and Refund
  * objects on docs.stripe.com (2026-11-29): `charge.refunded` carries the charge,
  * `charge.dispute.created` and `charge.dispute.closed` a dispute, and `refund.created`,
  * `refund.updated` and `refund.failed` a refund. Each names the payment as `payment_intent`.

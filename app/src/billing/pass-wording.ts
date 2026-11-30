@@ -108,7 +108,7 @@ export function outreachFailureText(paidCents: number): string {
 
 /**
  * Sent once when the provider says a pass's payment was refunded in full and no refund of ours
- * was decided: one made by hand in Stripe (docs/pass.md, "A refund or a dispute made in Stripe").
+ * was decided: one made by hand in Stripe (docs/pass.md, rule 13).
  */
 export const PASS_REFUNDED_AT_PROVIDER_TEXT =
   "Your Buying Pass has been refunded in full and is now closed.";
@@ -118,7 +118,7 @@ export const PASS_DISPUTED_TEXT =
   "Your Buying Pass has been closed because the payment was disputed with your bank. If that wasn't you, reply here and I'll help.";
 
 /**
- * The refund rule, as explain_pass_refund texts it (docs/pass.md, "Refunds"), from the settings.
+ * The refund rule, as explain_pass_refund texts it (docs/pass.md, rule 12), from the settings.
  * With the default price: "Here's how refunds work for the Buying Pass: if you cancel before I've
  * emailed any dealer, you get your $199 back in full. Once I've emailed a dealer, it isn't
  * refunded. I can't promise a lower price or a set number of quotes." For a buyer with a live

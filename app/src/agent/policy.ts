@@ -45,7 +45,7 @@ export function isPassRefundGrant(given: Grant): boolean {
 }
 
 /**
- * The grant for one refund of a Buying Pass's payment, in full (docs/pass.md, "Refunds"). Code
+ * The grant for one refund of a Buying Pass's payment, in full (docs/pass.md, rule 12). Code
  * refunds in exactly two cases, decided from stored rows before this is asked: the buyer
  * cancelled before any dealer email went out, or a failure of ours kept outreach from starting.
  * It grants only when that case is recorded on a pass that has ended, the provider has not been

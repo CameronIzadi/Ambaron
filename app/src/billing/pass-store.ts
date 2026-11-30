@@ -88,7 +88,7 @@ export type LiveEndReason = Exclude<PassEndReason, "checkout_expired">;
 
 /**
  * The one place where a later piece records each dealer's closing note when a pass ends, in the
- * same transaction as the end (docs/pass.md, "When a pass ends"). Cameron decided on 2026-11-29
+ * same transaction as the end (docs/pass.md, rule 7). Cameron decided on 2026-11-29
  * that each dealer still in conversation gets one short note that the buyer is no longer
  * looking; its words and its sending belong with the dealer wording of a later piece, and the
  * outbox will need a narrow exception for that one kind of email then, since it sends no email
@@ -120,7 +120,7 @@ async function closeOpenThreads(tx: Tx, customerId: string): Promise<string[]> {
  * buyer's lock: the pass ends for `reason` at the database's own now(), any request to end it
  * stops waiting, a refund's case is recorded when one is decided, the buyer's open dealer
  * threads close, and the place for the dealers' closing notes is passed. Every way a pass stops
- * being live comes through here (docs/pass.md, "When a pass ends"). False when the pass was not
+ * being live comes through here (docs/pass.md, rule 7). False when the pass was not
  * live: nothing is changed then.
  */
 export async function endLivePass(
@@ -225,7 +225,7 @@ export function passRefundKey(passId: string, attempt: number): string {
   return idempotencyKey("pass-refund", passId, attempt);
 }
 
-/** The cases code refunds a pass for itself (docs/pass.md, "Refunds"). */
+/** The cases code refunds a pass for itself (docs/pass.md, rule 12). */
 export type OurRefundCase = "cancel_before_outreach" | "our_failure";
 
 /** The buyer's refund actions for a pass, the latest first. */
@@ -459,8 +459,8 @@ async function settlePaidPass(
 }
 
 /**
- * Whether dealer outreach has begun for the buyer since `since` (docs/pass.md, "Outreach
- * begun"): any email to a dealer of the buyer's recorded since then that is sent, being sent, or
+ * Whether dealer outreach has begun for the buyer since `since` (docs/pass.md, rule
+ * 11): any email to a dealer of the buyer's recorded since then that is sent, being sent, or
  * unknown, since an unknown one may have reached a dealer. One approved and not yet claimed does
  * not count: ending the pass in the same transaction under the buyer's lock is what stops it, as
  * the outbox's claim asks whether outreach is allowed under that same lock (holdDealerEmail).
@@ -917,8 +917,8 @@ export function passDisputedKey(passId: string): string {
 }
 
 /**
- * What a pass with no refund of ours does on the provider's word (docs/pass.md, "A refund or a
- * dispute made in Stripe"), in applyPassAnswer's transaction:
+ * What a pass with no refund of ours does on the provider's word (docs/pass.md, rule 13), in
+ * applyPassAnswer's transaction:
  * - refunded in full: the pass ends refunded, with the case at_provider and the refund recorded
  *   as made there, its threads closed, and one text, keyed from the pass. A pass that had already
  *   ended for another reason keeps that reason, records the refund, and gets the same one text,

@@ -333,7 +333,7 @@ export class Outbox {
         "an email to a dealer is recorded as approved only with its own grant, and that grant only for one",
       );
     }
-    // And a refund of a pass only with the grant made for one (docs/pass.md, "Refunds").
+    // And a refund of a pass only with the grant made for one (docs/pass.md, rule 12).
     if (
       input.status === "approved" &&
       (input.kind === "refund.make") !== isPassRefundGrant(input.grant)
@@ -880,7 +880,7 @@ export class Outbox {
    * Refunds a Buying Pass's payment in full. The payload names the pass and nothing else: what is
    * refunded is read from the stored pass by the refunder, never from the payload. One request,
    * under the action's own key; an unknown outcome is never sent again (rule 3), and the
-   * provider's later answer about the payment settles it (docs/pass.md, "Refunds").
+   * provider's later answer about the payment settles it (docs/pass.md, rule 12).
    */
   private async sendRefund(action: ActionRow): Promise<Sent> {
     const refunds = this.deps.refunds;

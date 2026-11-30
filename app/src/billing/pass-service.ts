@@ -332,7 +332,7 @@ export class Passes implements PassEvents, PassLinks {
   }
 
   /**
-   * Housekeeping's end of the passes that have run out (docs/pass.md, "When a pass ends"):
+   * Housekeeping's end of the passes that have run out (docs/pass.md, rule 7):
    * before the timer pass, so the text that tells the buyer is planned in the same housekeeping.
    */
   endExpired(): Promise<number> {
