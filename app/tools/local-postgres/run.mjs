@@ -2,7 +2,7 @@
 // on this machine, and removes the server afterwards.
 //
 //   npm run test:postgres                                   the whole suite
-//   npm run test:postgres -- npx vitest run test/postgres.test.ts
+//   npm run test:postgres -- npx --no -- vitest run test/postgres.test.ts
 //
 // The server is the `embedded-postgres` package: PostgreSQL's own release binaries, unpacked
 // under this folder's node_modules. Nothing is installed on the machine, no service is
@@ -86,7 +86,8 @@ function run(command, args, url) {
 
 const EmbeddedPostgres = await loadServer();
 const [command = "npx", ...args] = process.argv.slice(2);
-const commandArgs = process.argv.length > 2 ? args : ["vitest", "run"];
+// "--no" keeps npx from fetching anything: only the project's own installed vitest is run.
+const commandArgs = process.argv.length > 2 ? args : ["--no", "--", "vitest", "run"];
 
 const adminPassword = randomBytes(18).toString("hex");
 const ownerPassword = randomBytes(18).toString("hex");
@@ -97,15 +98,38 @@ let dataDir;
 let server;
 let started = false;
 let stopping;
+/** How long the runner may live after its command has ended and the server has been stopped. */
+const EXIT_WITHIN_MS = 5_000;
+
+/**
+ * Ends the server's whole process tree on Windows. The gentle stop ends the server's main
+ * process, and PostgreSQL 18 can leave one of its I/O workers alive behind it: that worker
+ * has no parent any more, holds the pipes this runner reads the server's output from, and so
+ * kept the runner from ever exiting after a suite that had passed. The data is thrown away
+ * anyway, so nothing is lost by ending the tree at once.
+ */
+function endTree(pid) {
+  return new Promise((resolve) => {
+    const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
+    killer.once("error", () => resolve());
+    killer.once("exit", () => resolve());
+  });
+}
+
 /** Stops the server if it started, and removes its files whether it did or not. Once. */
 function stop() {
   stopping ??= (async () => {
     if (started) {
+      // The package keeps the server's process to itself; its pid is all that is read here.
+      const pid = server.process?.pid;
+      if (process.platform === "win32" && pid) {
+        await endTree(pid);
+      }
       // The package's stop waits to hear that the server has gone. Bounded, so that a server
-      // that died by itself cannot hold the removal of its files up for ever.
+      // that died by itself, or was ended just above, cannot hold the rest up.
       await Promise.race([
         server.stop().catch(() => {}),
-        new Promise((resolve) => setTimeout(resolve, 20_000).unref()),
+        new Promise((resolve) => setTimeout(resolve, 3_000).unref()),
       ]);
     }
     if (dataDir) {
@@ -166,5 +190,8 @@ try {
 } finally {
   await stop();
 }
-// Set, not called: the package's own exit hook is asynchronous and must be let finish.
+// Set, not called at once: the package's own exit hook is asynchronous and is let finish.
 process.exitCode = signalled ? 130 : exitCode;
+// And whatever the server or the package left behind, the runner ends by itself, with the
+// command's own result. The timer does not keep a process alive that is ready to end.
+setTimeout(() => process.exit(process.exitCode), EXIT_WITHIN_MS).unref();

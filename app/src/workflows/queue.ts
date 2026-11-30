@@ -9,14 +9,20 @@ export interface Job {
   customerId: string;
 }
 
-/** Tells whatever runs events that a customer has one waiting: Inngest in production, a plain loop locally. */
+/**
+ * Tells whatever runs events that a customer has one waiting: the worker pool in the server
+ * (src/workflows/pool.ts), Inngest when QUEUE=inngest, and the inline queue below elsewhere.
+ */
 export interface EventQueue {
   enqueue(job: Job): Promise<void>;
 }
 
 /**
- * Runs jobs in this process, one at a time and in order. For tests and local development.
- * In "manual" mode nothing runs until drain() is called, so a test can look in between.
+ * Runs jobs in this process, one at a time and in order, and holds the caller until they are
+ * done. For tests, the demo and the eval, which want a text's whole run finished when the
+ * text has been delivered. The server does not use it: it holds a provider's webhook open
+ * for the whole run and runs every buyer's jobs in one line (src/workflows/pool.ts is what it
+ * uses). In "manual" mode nothing runs until drain() is called, so a test can look in between.
  */
 export class InlineQueue implements EventQueue {
   readonly pending: Job[] = [];

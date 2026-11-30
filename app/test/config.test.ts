@@ -163,6 +163,7 @@ describe("paying on the buyer's behalf", () => {
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
+    CLIENT_ADDRESS_HEADER: "true-client-ip",
     PUBLIC_BASE_URL: "https://ambaron.example",
   };
 
@@ -530,14 +531,17 @@ describe("the server, started with stand-ins for its parts", () => {
         http: { fetch: () => new Response() },
         migrate: async () => {},
         housekeeping: async () => ({}),
+        start: () => {},
       }),
     }));
+    // The real one would leave its listeners for stop signals on this test worker's process.
+    vi.doMock("../src/stop.js", () => ({ handleStopSignals: () => ({}) }));
     vi.doMock("../src/config.js", async (original) => ({
       ...(await original<typeof import("../src/config.js")>()),
       // A developer's .env must not reach a test.
       loadEnvFile: () => "missing",
     }));
-    // Inngest's queue, so that the server sets no housekeeping timer of its own.
+    // The app is a stand-in here, so nothing is started whichever queue is named.
     vi.stubEnv("AMBARON_ENV", "test");
     vi.stubEnv("QUEUE", "inngest");
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -557,6 +561,7 @@ describe("the server, started with stand-ins for its parts", () => {
     } finally {
       vi.doUnmock("@hono/node-server");
       vi.doUnmock("../src/app.js");
+      vi.doUnmock("../src/stop.js");
       vi.doUnmock("../src/config.js");
       vi.unstubAllEnvs();
       vi.resetModules();
@@ -828,6 +833,7 @@ const PRODUCTION = {
   DATABASE_URL: "postgres://unused",
   AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
   OPENAI_API_KEY: "unused",
+  CLIENT_ADDRESS_HEADER: "true-client-ip",
   PUBLIC_BASE_URL: "https://ambaron.example",
 };
 
@@ -1238,6 +1244,7 @@ describe("the public address and the website's settings", () => {
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
+    CLIENT_ADDRESS_HEADER: "true-client-ip",
   };
 
   it("refuses production on a plain http address, in fixed words", () => {
@@ -1275,6 +1282,25 @@ describe("the public address and the website's settings", () => {
       new SettingsError("these settings are not valid: CLIENT_ADDRESS_HEADER"),
     );
   });
+
+  it("refuses production without the header for the visitor's address, in fixed words, and starts with it", () => {
+    const { CLIENT_ADDRESS_HEADER: _named, ...without } = {
+      ...production,
+      PUBLIC_BASE_URL: "https://ambaron.example",
+    };
+    expect(() => loadConfig(env(without))).toThrow(
+      new SettingsError(
+        "production needs CLIENT_ADDRESS_HEADER: the server sits behind the host's proxy, and without the header every visitor would share the proxy's address",
+      ),
+    );
+    for (const header of ["true-client-ip", "cf-connecting-ip"]) {
+      expect(
+        loadConfig(env({ ...without, CLIENT_ADDRESS_HEADER: header })).CLIENT_ADDRESS_HEADER,
+      ).toBe(header);
+    }
+    // Outside production the connection's own address is used, as tests and local work do.
+    expect(loadConfig(env({ AMBARON_ENV: "development" })).CLIENT_ADDRESS_HEADER).toBeUndefined();
+  });
 });
 
 describe("production is said, never assumed", () => {
@@ -1283,6 +1309,7 @@ describe("production is said, never assumed", () => {
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
+    CLIENT_ADDRESS_HEADER: "true-client-ip",
     PUBLIC_BASE_URL: "https://ambaron.example",
   };
 
@@ -1336,6 +1363,7 @@ describe("the dealer channel's settings for Amazon SES", () => {
   const withSes = { DEALER_EMAIL: "ses", DEALER_EMAIL_DOMAIN: "deals.example.org", ...SES };
   const production = {
     AMBARON_ENV: "production",
+    CLIENT_ADDRESS_HEADER: "true-client-ip",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",

@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { claimSignUp, isSignUpCode, SIGNUP_CODE_SHAPE } from "../account/signups.js";
 import { DefiniteFailure, type MessagingAdapter } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
@@ -95,6 +95,14 @@ const dedupeKeyOf = (event: InboundEvent) => `${event.type}:${event.source}:${ev
 export const MAX_ATTEMPTS = 3;
 /** A run that has held an event this long without renewing its hold is taken to have died. */
 export const STALE_CLAIM_MINUTES = 10;
+/**
+ * How long a stored event is left to the server that stored it before another server's poll
+ * may start it (waitingCustomers). That server's queue starts it at once, so without this
+ * every server's poll would race it for each new text.
+ */
+export const POLL_HEAD_START_SECONDS = 5;
+/** The most buyers one poll hands back. The rest are found by the next one. */
+export const WAITING_PER_POLL = 50;
 
 const TRUST: Record<InboundEvent["type"], Trust> = {
   "message.received": "customer",
@@ -510,6 +518,48 @@ export class Router {
       }
     }
     return queued;
+  }
+
+  /**
+   * The buyers with an event nobody holds, by their oldest such event, for the worker pool's
+   * poll (src/workflows/pool.ts): an event stored more than POLL_HEAD_START_SECONDS ago that
+   * no run has claimed, one that failed longer ago than the runner's cooldown (passed in,
+   * because the runner already imports from here), and one whose run has not renewed its
+   * hold for STALE_CLAIM_MINUTES. This is what makes the events table the queue: whatever a
+   * crash, a deploy or a failed try left behind is found here, by any server.
+   *
+   * The times are the router's clock, not the database's, as in requeueStale, so a test's
+   * clock moves them.
+   */
+  async waitingCustomers(retryCooldownSeconds: number, most = WAITING_PER_POLL): Promise<string[]> {
+    const now = this.deps.clock.now().getTime();
+    const storedBefore = new Date(now - POLL_HEAD_START_SECONDS * 1000);
+    const failedBefore = new Date(now - retryCooldownSeconds * 1000);
+    const deadClaim = new Date(now - STALE_CLAIM_MINUTES * 60_000);
+    const oldest = sql`min(${events.arrival})`;
+    const found = await systemRun(this.deps.db, (tx) =>
+      tx
+        .select({ customerId: events.customerId })
+        .from(events)
+        .where(
+          and(
+            isNotNull(events.customerId),
+            or(
+              and(eq(events.status, "received"), lt(events.receivedAt, storedBefore)),
+              and(eq(events.status, "failed"), lt(events.claimedAt, failedBefore)),
+              and(eq(events.status, "processing"), lt(events.claimedAt, deadClaim)),
+            ),
+            // A buyer with an event a live run holds cannot be started now: their job would
+            // stop at that event. Left out, so that they do not fill the poll's bound and keep
+            // a buyer who can run waiting behind them.
+            sql`not exists (select 1 from ${events} held where held.customer_id = ${events.customerId} and held.status = 'processing' and held.claimed_at >= ${deadClaim.toISOString()}::timestamptz)`,
+          ),
+        )
+        .groupBy(events.customerId)
+        .orderBy(oldest)
+        .limit(most),
+    );
+    return found.flatMap((row) => (row.customerId ? [row.customerId] : []));
   }
 
   /**
