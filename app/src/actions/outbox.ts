@@ -49,6 +49,7 @@ import { activateReadBack, readBackNoLongerDue } from "../searches/store.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
 import { DEFAULT_TIMEZONE, isQuiet, type TimerSettings } from "../timers/settings.js";
+import { passNewsToday } from "../timers/unasked.js";
 import {
   ContactCardPayload,
   DealerEmailPayload,
@@ -132,6 +133,12 @@ export interface OutboxDeps {
    * across distance"). Left out, no card counts shipping.
    */
   shippingFromMiles?: number | undefined;
+  /**
+   * PASS_NEWS_PER_DAY, asked again when a text of news from a dealer's run (`passNews`) is claimed,
+   * for the buyer's calendar day it is actually sent on (docs/dealers.md, "A dealer's run"). Left
+   * out, no such cap is asked at the claim.
+   */
+  passNewsPerDay?: number | undefined;
 }
 
 /**
@@ -142,6 +149,7 @@ export interface OutboxDeps {
 export const UNASKED_HELD = {
   off: "unasked texts were turned off before it was sent",
   quiet: "it was the buyer's quiet hours when it was to be sent",
+  newsCap: "the buyer had had as many texts of news as they may that day when it was to be sent",
 } as const;
 
 /**
@@ -798,12 +806,19 @@ export class Outbox {
       .where(eq(customers.id, customerId))
       .limit(1);
     const now = this.deps.clock.now();
+    const timezone = buyer?.timezone ?? DEFAULT_TIMEZONE;
     const reason =
       !buyer || buyer.unaskedOffAt
         ? UNASKED_HELD.off
-        : isQuiet(now, buyer.timezone ?? DEFAULT_TIMEZONE, this.deps.quietHours)
+        : isQuiet(now, timezone, this.deps.quietHours)
           ? UNASKED_HELD.quiet
-          : undefined;
+          : // News from a dealer's run has its own cap, counted for the day it is sent.
+            row.payload.passNews === true &&
+              this.deps.passNewsPerDay !== undefined &&
+              (await passNewsToday(tx, { customerId, timezone, now, except: actionId })) >=
+                this.deps.passNewsPerDay
+            ? UNASKED_HELD.newsCap
+            : undefined;
     if (!reason) {
       return undefined;
     }

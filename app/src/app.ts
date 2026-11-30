@@ -453,6 +453,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     contactCard: config.CONTACT_CARD === "on",
     // An unasked text is checked against quiet hours again when it is sent.
     quietHours: timerSettings,
+    // News from a dealer's run is held at its claim once the day of its send has had its cap.
+    passNewsPerDay: config.PASS_NEWS_PER_DAY,
     photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
     // A Plus buyer's cards end their facts with the line of red flags.
     planSettings: config,

@@ -1,15 +1,20 @@
 // News for the buyer from a dealer's run (docs/dealers.md, "A dealer's run", rule 9), as the owner
 // role: a row for each piece of news, the text that carries it recorded in the same transaction
 // when it may go now, and housekeeping's sending of what waited. A text from a dealer's run is one
-// the buyer did not ask for at that moment, so it keeps the limits on unasked texts: never to a
-// buyer who said STOP, never in quiet hours or the ten minutes before them, and at most
-// PASS_NEWS_PER_DAY a calendar day of the buyer's, apart from the alerts' cap. What cannot go now
-// waits, with no text recorded, and is never lost.
+// the buyer did not ask for at that moment, so it takes the alerts' path: it is tagged `unasked`,
+// so the outbox holds it at the claim for STOP and quiet hours (docs/alerts.md, rule 11, which
+// also says what that path cannot do); it is recorded only outside quiet hours and the ten minutes
+// before them, as an alert is; and at most PASS_NEWS_PER_DAY go on a calendar day of the buyer's,
+// apart from the alerts' cap, counted again for the day the text is sent.
+//
+// A row knows where its text stands (waiting, queued, sent, unknown). A text held, expired or
+// refused puts its rows back to waiting, offered again under a new action key; a text whose
+// outcome is unknown is never offered again. News is never lost by being recorded.
 //
 // The run role may read news and write none: every write is here, on the architecture test's list
 // of systemRun users.
 
-import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import type { Clock } from "../core/clock.js";
@@ -17,7 +22,10 @@ import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import {
+  type DealerEmailClass,
   type DealerNewsKind,
+  type DealerNewsState,
+  type DealerNewsTopic,
   type DealerReply,
   dealerEmails,
   dealerNews,
@@ -28,12 +36,13 @@ import {
 import { actions, customers, listings, messages } from "../db/schema.js";
 import { type Claim, customerScope, renewClaim, systemRun } from "../db/scope.js";
 import { carName } from "../listings/wording.js";
-import { dayStartOnClock } from "../searches/schedule.js";
 import { DEFAULT_TIMEZONE, mustWait, type TimerSettings } from "../timers/settings.js";
-import { guardedSentence, NEWS_PER_TEXT, type NewsFacts, newsTexts } from "./news-wording.js";
-import { currentQuote } from "./quote-facts.js";
+import { passNewsToday } from "../timers/unasked.js";
+import { NEWS_PER_TEXT, type NewsFacts, newsTexts } from "./news-wording.js";
+import { currentQuote, passes as quotePasses } from "./quote-facts.js";
 import { type StoredQuote, threadQuotes } from "./quote-store.js";
 import { quoteText } from "./quote-wording.js";
+import type { DealerReplyKind } from "./reply-wording.js";
 
 /** Why news was kept to send later, in fixed words. */
 export const NEWS_HELD = {
@@ -42,35 +51,50 @@ export const NEWS_HELD = {
   cap: "the buyer has had as many texts of news as they may today",
 } as const;
 
+/** Why a run's news was refused, in fixed words. */
+export const NEWS_REFUSED = {
+  unclassed: "the email has no class yet",
+  noFact: "the email's class does not say what this news says",
+} as const;
+
+/**
+ * The classes each kind of news needs the run's email to have, so that a factual notice rests on
+ * what the run recorded. needs_buyer needs only a class that is not the dealer's no.
+ */
+const NEWS_NEEDS: Record<
+  Exclude<DealerNewsKind, "quote_arrived">,
+  readonly DealerEmailClass[] | "any"
+> = {
+  asked_to_talk: ["asked_for_phone_or_call", "asked_to_text"],
+  car_gone: ["car_gone"],
+  wrong_car: ["wrong_car"],
+  visit_required: ["visit_required"],
+  quote_in_attachment: ["quote_in_attachment"],
+  needs_buyer: "any",
+};
+
+/** The reply to the dealer that a piece of news may say was sent, by the news's kind. */
+const MATCHING_REPLY: Partial<Record<DealerNewsKind, DealerReplyKind>> = {
+  asked_to_talk: "email_only",
+  wrong_car: "this_car",
+  visit_required: "ask_again",
+  quote_in_attachment: "in_the_email",
+  needs_buyer: "passed_on",
+};
+
 export type NewsAnswer =
   /** Stored, and its text recorded to go now. */
   | { status: "texted"; action: ActionRow }
   /** Stored, and kept to send when it may. */
   | { status: "held"; reason: (typeof NEWS_HELD)[keyof typeof NEWS_HELD] }
-  /** Already stored for this email and kind: nothing more. */
-  | { status: "already"; action: ActionRow | undefined }
+  /** Already stored for this email and kind: where it stands. */
+  | { status: "already"; state: DealerNewsState }
+  /** Refused: the email is not classed, or its class does not support this news. */
+  | { status: "refused"; reason: (typeof NEWS_REFUSED)[keyof typeof NEWS_REFUSED] }
   /** The run has no email of its own in this thread. */
-  | { status: "no_email" }
-  /** quote_arrived with no quote of the thread's stored. */
-  | { status: "no_quote" };
+  | { status: "no_email" };
 
-/** The texts of news the buyer has had on their own calendar day, by the mark they carry. */
-async function newsTextsToday(tx: Tx, customerId: string, timezone: string, now: Date) {
-  const since = dayStartOnClock(now, timezone);
-  const [row] = await tx
-    .select({ count: sql<number>`count(*)::int` })
-    .from(actions)
-    .where(
-      and(
-        eq(actions.customerId, customerId),
-        eq(actions.kind, "message.send"),
-        inArray(actions.status, ["approved", "sending", "sent", "unknown"]),
-        sql`(${actions.payload}->>'passNews') = 'true'`,
-        gte(sql`coalesce(${actions.sentAt}, ${actions.createdAt})`, since),
-      ),
-    );
-  return Number(row?.count ?? 0);
-}
+type NewsRow = typeof dealerNews.$inferSelect;
 
 /** The buyer's thread with Ambaron: the conversation of their latest message, by their id. */
 async function buyerConversation(tx: Tx, customerId: string): Promise<string | undefined> {
@@ -84,7 +108,7 @@ async function buyerConversation(tx: Tx, customerId: string): Promise<string | u
 }
 
 /** What names a thread's news: its dealer, its car and the car's page, from stored rows. */
-async function threadNames(tx: Tx, customerId: string, threadId: string) {
+export async function threadNames(tx: Tx, customerId: string, threadId: string) {
   const [row] = await tx
     .select({
       dealerName: dealers.name,
@@ -117,9 +141,47 @@ async function threadNames(tx: Tx, customerId: string, threadId: string) {
   };
 }
 
-/** The thread's current quote as code holds it, or undefined. */
-async function threadCurrentQuote(tx: Tx, threadId: string): Promise<StoredQuote | undefined> {
-  return currentQuote(await threadQuotes(tx, threadId));
+/** The quote of an email that a quote's news is about: the latest reading that passes from its words. */
+function newsQuoteOf(quotes: readonly StoredQuote[], emailId: string): StoredQuote | undefined {
+  return quotes
+    .filter(
+      (quote) =>
+        quote.emailId === emailId && quotePasses(quote) && quote.sourceCheck === "amounts_in_text",
+    )
+    .sort((a, b) => b.seq - a.seq)[0];
+}
+
+/**
+ * Whether the reply of this kind to the email was recorded as sent: the run's reply action, by its
+ * key, with that kind and the status "sent". Recorded, skipped, failed or unknown is not sent.
+ */
+async function replySent(tx: Tx, eventId: string | null, kind: DealerReplyKind | undefined) {
+  if (!eventId || !kind) {
+    return false;
+  }
+  const [reply] = await tx
+    .select({ status: actions.status, payload: actions.payload })
+    .from(actions)
+    .where(eq(actions.idempotencyKey, idempotencyKey("dealer_reply", eventId)))
+    .limit(1);
+  return reply?.status === "sent" && (reply.payload as { replyKind?: unknown }).replyKind === kind;
+}
+
+/**
+ * Moves the news whose text has an outcome to where it now stands: sent; unknown, never offered
+ * again; or back to waiting when the text was held, expired, refused or cancelled, to be offered
+ * again under a new key. For one buyer, or for every buyer as the owner when none is named.
+ */
+export async function settleQueuedNews(tx: Tx, customerId?: string): Promise<void> {
+  const whose = customerId ? sql`and n.customer_id = ${customerId}` : sql``;
+  await tx.execute(sql`update ${dealerNews} n set state = 'sent' from ${actions} a
+    where a.id = n.action_id and n.state = 'queued' and a.status = 'sent' ${whose}`);
+  await tx.execute(sql`update ${dealerNews} n set state = 'unknown' from ${actions} a
+    where a.id = n.action_id and n.state = 'queued' and a.status = 'unknown' ${whose}`);
+  await tx.execute(sql`update ${dealerNews} n set state = 'waiting', action_id = null
+    from ${actions} a
+    where a.id = n.action_id and n.state = 'queued' and a.status in ('failed', 'cancelled')
+      ${whose}`);
 }
 
 /** Records and sends the buyer's news from dealers' runs, as the owner. */
@@ -135,7 +197,11 @@ export class DealerNewsDesk {
     },
   ) {}
 
-  /** Whether a text of news may go to the buyer now, or why not. Under the buyer's lock. */
+  /**
+   * Whether a text of news may be recorded for the buyer now, or why not, by the same tests an
+   * alert is recorded under: unasked texts on, not quiet hours nor the ten minutes before them,
+   * and the day's news under its cap. Under the buyer's lock.
+   */
   private async mayTextNow(tx: Tx, customerId: string, now: Date) {
     const [buyer] = await tx
       .select({ unaskedOffAt: customers.unaskedOffAt, timezone: customers.timezone })
@@ -149,7 +215,7 @@ export class DealerNewsDesk {
     if (mustWait(now, timezone, this.deps.timerSettings)) {
       return NEWS_HELD.quiet;
     }
-    if ((await newsTextsToday(tx, customerId, timezone, now)) >= this.deps.newsPerDay) {
+    if ((await passNewsToday(tx, { customerId, timezone, now })) >= this.deps.newsPerDay) {
       return NEWS_HELD.cap;
     }
     return undefined;
@@ -159,21 +225,29 @@ export class DealerNewsDesk {
   private async textOf(
     tx: Tx,
     customerId: string,
-    rows: readonly (typeof dealerNews.$inferSelect)[],
+    rows: readonly NewsRow[],
     now: Date,
   ): Promise<string> {
     const facts: NewsFacts[] = [];
     for (const row of rows) {
       const names = await threadNames(tx, customerId, row.threadId);
+      const [email] = await tx
+        .select({ eventId: dealerEmails.eventId, replyClass: dealerEmails.replyClass })
+        .from(dealerEmails)
+        .where(eq(dealerEmails.id, row.emailId))
+        .limit(1);
       const quote =
-        row.kind === "quote_arrived" ? await threadCurrentQuote(tx, row.threadId) : undefined;
+        row.kind === "quote_arrived" && row.quoteId
+          ? (await threadQuotes(tx, row.threadId)).find((one) => one.id === row.quoteId)
+          : undefined;
       facts.push({
         kind: row.kind,
+        topic: row.topic,
         dealer: names.dealer,
         car: names.car,
         pageUrl: names.pageUrl,
-        sentence: row.sentence,
-        replied: row.replied,
+        byText: email?.replyClass === "asked_to_text",
+        replySent: await replySent(tx, email?.eventId ?? null, MATCHING_REPLY[row.kind]),
         ...(quote
           ? { quoteCard: quoteText({ dealer: names.dealer, car: names.car, quote }, now) }
           : {}),
@@ -182,14 +256,18 @@ export class DealerNewsDesk {
     return newsTexts(facts);
   }
 
-  /** Records the text that carries these rows and marks them with it. Under the buyer's lock. */
-  private async textFor(
+  /**
+   * Records the text that carries these rows and marks them queued with it, under a key of the
+   * rows and their tries, so a text offered again after one was held is a new action. Under the
+   * buyer's lock.
+   */
+  private async queue(
     tx: Tx,
     input: {
       customerId: string;
       conversationId: string;
       runId?: string | undefined;
-      rows: readonly (typeof dealerNews.$inferSelect)[];
+      rows: readonly NewsRow[];
       now: Date;
     },
   ): Promise<ActionRow> {
@@ -198,7 +276,10 @@ export class DealerNewsDesk {
       customerId: input.customerId,
       runId: input.runId,
       kind: "message.send",
-      idempotencyKey: idempotencyKey("dealer_news", ...input.rows.map((row) => row.id)),
+      idempotencyKey: idempotencyKey(
+        "dealer_news",
+        ...input.rows.map((row) => `${row.id}:${row.tries + 1}`),
+      ),
       // Unasked, so the outbox holds it at the claim for STOP and quiet hours whoever sends it;
       // passNews, so it counts against PASS_NEWS_PER_DAY and not against the alerts' cap.
       payload: { conversationId: input.conversationId, body, unasked: true, passNews: true },
@@ -207,10 +288,11 @@ export class DealerNewsDesk {
     });
     await tx
       .update(dealerNews)
-      .set({ actionId: action.id, textedAt: input.now })
+      .set({ state: "queued", actionId: action.id, tries: sql`${dealerNews.tries} + 1` })
       .where(
         and(
           eq(dealerNews.customerId, input.customerId),
+          eq(dealerNews.state, "waiting"),
           inArray(
             dealerNews.id,
             input.rows.map((row) => row.id),
@@ -220,100 +302,192 @@ export class DealerNewsDesk {
     return action;
   }
 
+  /** Stores one row of news, once for its email and kind, and queues its text when it may go now. */
+  private async store(
+    tx: Tx,
+    input: {
+      customerId: string;
+      conversationId: string;
+      runId?: string | undefined;
+      threadId: string;
+      emailId: string;
+      kind: DealerNewsKind;
+      topic?: DealerNewsTopic | undefined;
+      quoteId?: string | undefined;
+    },
+  ): Promise<NewsAnswer> {
+    const [earlier] = await tx
+      .select({ state: dealerNews.state })
+      .from(dealerNews)
+      .where(and(eq(dealerNews.emailId, input.emailId), eq(dealerNews.kind, input.kind)))
+      .limit(1);
+    if (earlier) {
+      return { status: "already", state: earlier.state };
+    }
+    const [row] = await tx
+      .insert(dealerNews)
+      .values({
+        customerId: input.customerId,
+        threadId: input.threadId,
+        emailId: input.emailId,
+        kind: input.kind,
+        topic: input.kind === "needs_buyer" ? (input.topic ?? "other") : null,
+        quoteId: input.kind === "quote_arrived" ? (input.quoteId ?? null) : null,
+      })
+      .returning();
+    if (!row) {
+      throw new Error("the news was not stored");
+    }
+    const now = this.deps.clock.now();
+    const held = await this.mayTextNow(tx, input.customerId, now);
+    if (held) {
+      return { status: "held", reason: held };
+    }
+    const action = await this.queue(tx, {
+      customerId: input.customerId,
+      conversationId: input.conversationId,
+      runId: input.runId,
+      rows: [row],
+      now,
+    });
+    return { status: "texted", action };
+  }
+
   /**
-   * Stores one piece of news about the run's own email, under the buyer's lock and the run's claim,
-   * once for the email and the kind; and records the text that carries it in the same transaction
-   * when it may go now. The model's sentence is kept only when guardedSentence takes it.
+   * Stores one piece of news about the run's own email, chosen by the run, under the buyer's lock
+   * and the run's claim: refused until the email is classed, and for a factual kind unless its
+   * class says so (a sold car only for an email classed car_gone, and so on). Never quote_arrived,
+   * which is code's (recordAfterRun).
    */
   record(input: {
     customerId: string;
     claim: Claim;
     runId?: string | undefined;
     conversationId: string;
-    kind: DealerNewsKind;
-    message: string | null;
-    replied: boolean;
+    kind: Exclude<DealerNewsKind, "quote_arrived">;
+    topic?: DealerNewsTopic | undefined;
   }): Promise<NewsAnswer> {
     return systemRun(this.deps.db, async (tx): Promise<NewsAnswer> => {
       await lockCustomer(tx, input.customerId);
       await renewClaim(tx, input.claim);
-      const [email] = await tx
-        .select({ id: dealerEmails.id, threadId: dealerEmails.threadId })
-        .from(dealerEmails)
-        .where(
-          and(
-            eq(dealerEmails.eventId, input.claim.eventId),
-            eq(dealerEmails.customerId, input.customerId),
-            eq(dealerEmails.direction, "in"),
-          ),
-        )
-        .limit(1);
+      const email = await runEmailOf(tx, input.customerId, input.claim.eventId);
       if (!email) {
         return { status: "no_email" };
       }
-      const [earlier] = await tx
-        .select({ id: dealerNews.id, actionId: dealerNews.actionId })
-        .from(dealerNews)
-        .where(and(eq(dealerNews.emailId, email.id), eq(dealerNews.kind, input.kind)))
-        .limit(1);
-      if (earlier) {
-        const [action] = earlier.actionId
-          ? await tx.select().from(actions).where(eq(actions.id, earlier.actionId)).limit(1)
-          : [];
-        return { status: "already", action };
+      if (email.replyClass === null) {
+        return { status: "refused", reason: NEWS_REFUSED.unclassed };
       }
-      if (input.kind === "quote_arrived" && !(await threadCurrentQuote(tx, email.threadId))) {
-        return { status: "no_quote" };
+      const needs = NEWS_NEEDS[input.kind];
+      if (
+        email.replyClass === "opt_out" ||
+        (needs !== "any" && !needs.includes(email.replyClass))
+      ) {
+        return { status: "refused", reason: NEWS_REFUSED.noFact };
       }
-      const [row] = await tx
-        .insert(dealerNews)
-        .values({
-          customerId: input.customerId,
-          threadId: email.threadId,
-          emailId: email.id,
-          kind: input.kind,
-          sentence: guardedSentence(input.message),
-          replied: input.replied,
-        })
-        .returning();
-      if (!row) {
-        throw new Error("the news was not stored");
-      }
-      const now = this.deps.clock.now();
-      const held = await this.mayTextNow(tx, input.customerId, now);
-      if (held) {
-        return { status: "held", reason: held };
-      }
-      const action = await this.textFor(tx, {
+      return this.store(tx, {
         customerId: input.customerId,
         conversationId: input.conversationId,
         runId: input.runId,
-        rows: [row],
-        now,
+        threadId: email.threadId,
+        emailId: email.id,
+        kind: input.kind,
+        topic: input.topic,
       });
-      return { status: "texted", action };
     });
   }
 
   /**
-   * Housekeeping: for each buyer with news waiting, oldest first, the waiting news in one text of
-   * at most NEWS_PER_TEXT, once the buyer may be texted; then sends it. A buyer who said STOP keeps
-   * theirs waiting. Returns how many texts were recorded.
+   * Code's own news about the run's email, after the run (or before a reply that says the quote was
+   * passed on): a quote of the email that passes, read from its own words, is told once, bound to
+   * that quote, with its card; and an email classed needs_free_text that the run told the buyer
+   * nothing of is told as a question only the buyer can answer, topic "other". Under the buyer's
+   * lock and the run's claim. Returns the texts recorded to go now, for the caller to send.
+   */
+  recordAfterRun(input: {
+    customerId: string;
+    claim: Claim;
+    runId?: string | undefined;
+    conversationId: string;
+  }): Promise<ActionRow[]> {
+    return systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, input.customerId);
+      await renewClaim(tx, input.claim);
+      const email = await runEmailOf(tx, input.customerId, input.claim.eventId);
+      if (!email || email.replyClass === "opt_out") {
+        return [];
+      }
+      const texts: ActionRow[] = [];
+      const quote = newsQuoteOf(await threadQuotes(tx, email.threadId), email.id);
+      if (quote && email.replyClass !== "car_gone") {
+        const told = await this.store(tx, {
+          ...input,
+          threadId: email.threadId,
+          emailId: email.id,
+          kind: "quote_arrived",
+          quoteId: quote.id,
+        });
+        if (told.status === "texted") {
+          texts.push(told.action);
+        }
+      }
+      if (email.replyClass === "needs_free_text") {
+        const told = await this.store(tx, {
+          ...input,
+          threadId: email.threadId,
+          emailId: email.id,
+          kind: "needs_buyer",
+          topic: "other",
+        });
+        if (told.status === "texted") {
+          texts.push(told.action);
+        }
+      }
+      return texts;
+    });
+  }
+
+  /** Moves the buyer's news whose text has an outcome to where it stands (settleQueuedNews). */
+  settle(customerId: string): Promise<void> {
+    return systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, customerId);
+      await settleQueuedNews(tx, customerId);
+    });
+  }
+
+  /**
+   * Housekeeping: first, every queued row whose text has an outcome is moved to where it stands.
+   * Then, for each buyer whose waiting news may go now (unasked texts on, outside quiet hours and
+   * the ten minutes before them), oldest news first, the waiting news in one text of at most
+   * NEWS_PER_TEXT, under the buyer's lock with the day's cap asked there; then it is sent. A buyer
+   * who said STOP is not picked, so such buyers never fill the batch. Returns how many texts were
+   * recorded.
    */
   async sendWaiting(limit = 200): Promise<number> {
-    const waiting = await systemRun(this.deps.db, (tx) =>
-      tx
-        .selectDistinct({ customerId: dealerNews.customerId })
+    const now = this.deps.clock.now();
+    const candidates = await systemRun(this.deps.db, async (tx) => {
+      await settleQueuedNews(tx);
+      return tx
+        .select({
+          customerId: dealerNews.customerId,
+          timezone: customers.timezone,
+          oldest: sql<Date>`min(${dealerNews.createdAt})`,
+        })
         .from(dealerNews)
-        .where(isNull(dealerNews.textedAt))
-        .limit(limit),
-    );
+        .innerJoin(customers, eq(customers.id, dealerNews.customerId))
+        .where(and(eq(dealerNews.state, "waiting"), isNull(customers.unaskedOffAt)))
+        .groupBy(dealerNews.customerId, customers.timezone)
+        .orderBy(asc(sql`min(${dealerNews.createdAt})`))
+        .limit(limit * 4);
+    });
+    const awake = candidates
+      .filter((row) => !mustWait(now, row.timezone ?? DEFAULT_TIMEZONE, this.deps.timerSettings))
+      .slice(0, limit);
     let texted = 0;
-    for (const { customerId } of waiting) {
+    for (const { customerId } of awake) {
       const action = await systemRun(this.deps.db, async (tx) => {
         await lockCustomer(tx, customerId);
-        const now = this.deps.clock.now();
-        if (await this.mayTextNow(tx, customerId, now)) {
+        const at = this.deps.clock.now();
+        if (await this.mayTextNow(tx, customerId, at)) {
           return undefined;
         }
         const conversationId = await buyerConversation(tx, customerId);
@@ -323,24 +497,45 @@ export class DealerNewsDesk {
         const rows = await tx
           .select()
           .from(dealerNews)
-          .where(and(eq(dealerNews.customerId, customerId), isNull(dealerNews.textedAt)))
+          .where(and(eq(dealerNews.customerId, customerId), eq(dealerNews.state, "waiting")))
           .orderBy(asc(dealerNews.createdAt), asc(dealerNews.id))
           .limit(NEWS_PER_TEXT);
         if (rows.length === 0) {
           return undefined;
         }
-        return this.textFor(tx, { customerId, conversationId, rows, now });
+        return this.queue(tx, { customerId, conversationId, rows, now: at });
       });
       if (action) {
         texted += 1;
         await this.deps.outbox.dispatch(customerScope(this.deps.db, customerId), action.id);
+        await this.settle(customerId);
       }
     }
     return texted;
   }
 }
 
-/** One thread of the buyer's live pass, as the buyer's own run's note will need it. */
+/** The run's own inbound email, by its event, read in the transaction it is given. */
+async function runEmailOf(tx: Tx, customerId: string, eventId: string) {
+  const [email] = await tx
+    .select({
+      id: dealerEmails.id,
+      threadId: dealerEmails.threadId,
+      replyClass: dealerEmails.replyClass,
+    })
+    .from(dealerEmails)
+    .where(
+      and(
+        eq(dealerEmails.eventId, eventId),
+        eq(dealerEmails.customerId, customerId),
+        eq(dealerEmails.direction, "in"),
+      ),
+    )
+    .limit(1);
+  return email;
+}
+
+/** One of the buyer's dealer threads, as the buyer's own run's note will need it. */
 export interface PassThreadForNote {
   threadId: string;
   dealer: string;
@@ -348,6 +543,8 @@ export interface PassThreadForNote {
   /** The thread's reply class, as code keeps it (DealerReply), or null before any. */
   reply: DealerReply | null;
   status: "open" | "closed";
+  /** Whether the thread is of the buyer's live pass; false for one of a pass that has ended. */
+  livePass: boolean;
   /** The thread's current quote as code checked it, or null. */
   quote: {
     totalCents: number | null;
@@ -355,46 +552,71 @@ export interface PassThreadForNote {
     addsUp: boolean;
     sourceCheck: "amounts_in_text" | "not_checked";
   } | null;
-  /** News of this thread that no text has carried yet, oldest first. */
-  unsentNews: { kind: DealerNewsKind; sentence: string | null }[];
+  /**
+   * News of this thread not yet known to have reached the buyer, oldest first: waiting, queued
+   * (its text not yet recorded as sent), or unknown (its text could not be confirmed).
+   */
+  unsentNews: {
+    kind: DealerNewsKind;
+    topic: DealerNewsTopic | null;
+    state: Exclude<DealerNewsState, "sent">;
+  }[];
 }
 
 /**
  * What the note of the buyer's own run will need of the dealers (docs/dealers.md, rule 10): each
- * thread of the buyer's live pass with its dealer's name, its reply class, its current quote's
- * total and check as code holds them, and the news not yet sent. Read in the buyer's scope (the
- * run role may read every table it touches); empty with no live pass. The note itself is piece
- * 2's, and wires this in when that piece is merged.
+ * thread of the buyer's live pass, and each thread of an ended pass that still has news not sent,
+ * with its dealer's name, its reply class, its current quote's total and check as code holds them,
+ * and every piece of its news not yet recorded as sent, so the buyer who asks is told. Read in the
+ * buyer's scope (the run role may read every table it touches). The note itself is piece 2's, and
+ * wires this in when that piece is merged.
  */
 export async function passThreadsForNote(tx: Tx, customerId: string): Promise<PassThreadForNote[]> {
-  const [pass] = await tx
+  const [live] = await tx
     .select({ id: passes.id })
     .from(passes)
     .where(and(eq(passes.customerId, customerId), eq(passes.status, "live")))
     .limit(1);
-  if (!pass) {
-    return [];
-  }
+  const unsent = await tx
+    .select({
+      threadId: dealerNews.threadId,
+      kind: dealerNews.kind,
+      topic: dealerNews.topic,
+      state: dealerNews.state,
+      sent: sql<boolean>`coalesce(${actions.status} = 'sent', false)`,
+    })
+    .from(dealerNews)
+    .leftJoin(actions, eq(actions.id, dealerNews.actionId))
+    .where(and(eq(dealerNews.customerId, customerId), sql`${dealerNews.state} <> 'sent'`))
+    .orderBy(asc(dealerNews.createdAt), asc(dealerNews.id));
+  const news = unsent.filter((row) => !row.sent);
   const threads = await tx
-    .select({ id: dealerThreads.id, reply: dealerThreads.reply, status: dealerThreads.status })
+    .select({
+      id: dealerThreads.id,
+      reply: dealerThreads.reply,
+      status: dealerThreads.status,
+      passId: dealerThreads.passId,
+    })
     .from(dealerThreads)
-    .where(and(eq(dealerThreads.customerId, customerId), eq(dealerThreads.passId, pass.id)))
+    .where(eq(dealerThreads.customerId, customerId))
     .orderBy(asc(dealerThreads.createdAt), asc(dealerThreads.id));
   const out: PassThreadForNote[] = [];
   for (const thread of threads) {
+    const livePass = live !== undefined && thread.passId === live.id;
+    const own = news.filter((row) => row.threadId === thread.id);
+    if (!livePass && own.length === 0) {
+      continue;
+    }
     const names = await threadNames(tx, customerId, thread.id);
-    const quote = await threadCurrentQuote(tx, thread.id);
-    const news = await tx
-      .select({ kind: dealerNews.kind, sentence: dealerNews.sentence })
-      .from(dealerNews)
-      .where(and(eq(dealerNews.threadId, thread.id), isNull(dealerNews.textedAt)))
-      .orderBy(asc(dealerNews.createdAt), asc(dealerNews.id));
+    const quotes = await threadQuotes(tx, thread.id);
+    const quote = currentQuote(quotes);
     out.push({
       threadId: thread.id,
       dealer: names.dealer,
       car: names.car,
       reply: thread.reply,
       status: thread.status,
+      livePass,
       quote: quote
         ? {
             totalCents: quote.statedTotalCents,
@@ -403,7 +625,11 @@ export async function passThreadsForNote(tx: Tx, customerId: string): Promise<Pa
             sourceCheck: quote.sourceCheck,
           }
         : null,
-      unsentNews: news,
+      unsentNews: own.map((row) => ({
+        kind: row.kind,
+        topic: row.topic,
+        state: row.state as Exclude<DealerNewsState, "sent">,
+      })),
     });
   }
   return out;
