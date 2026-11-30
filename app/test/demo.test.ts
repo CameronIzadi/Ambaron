@@ -291,7 +291,7 @@ describe("the demo's journey", () => {
         `$25,920${DOT}4,000 miles`,
         "Out the door: about $28,500 to $28,800",
         "Bayside Motors, 4 miles away",
-        "Flags: 3 recalls on this model year, one with a park warning, former rental",
+        "Flags: 3 recalls on this model year, with a park warning among them, former rental",
         "",
         "Lowest price: the 2019 Honda CR-V EX, by $580.",
         "Fewest miles: the 2019 Honda CR-V EX, by 14,250 miles.",

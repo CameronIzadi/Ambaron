@@ -318,7 +318,7 @@ describe("the longest comparison", () => {
       dealerName: letter.repeat(80),
       distanceMiles: 20_000,
       flagsLine:
-        "Flags: flood, fire or hail title, 1,000 recalls on this model year, one with a park warning, price up $1,999,999 since I showed it and 7 more",
+        "Flags: flood, fire or hail title, 1,000 recalls on this model year, with a park warning among them, price went up $1,999,999 and 7 more",
     });
     const text = comparisonText([long("a", 97), long("b", 98), long("c", 99)]);
     expect(differenceLines([long("a", 97), long("b", 98), long("c", 99)])).toHaveLength(4);
