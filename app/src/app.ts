@@ -449,7 +449,15 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     baseUrl: config.PUBLIC_BASE_URL,
     ttlMinutes: config.APPROVAL_TTL_MINUTES,
   });
-  const account = new Account({ db, clock, vault, outbox, baseUrl: config.PUBLIC_BASE_URL });
+  // With SIGNUP_CAP set, a full email field puts the address on the waitlist (docs/waitlist.md).
+  const account = new Account({
+    db,
+    clock,
+    vault,
+    outbox,
+    baseUrl: config.PUBLIC_BASE_URL,
+    cap: config,
+  });
   // What a search.found event does: code checks the event and the limits, and the alerts
   // model may send one alert or nothing.
   const alerts: AlertRunner = new Alerts({
@@ -669,6 +677,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     clock,
     messaging: adapters.messaging,
     signUpRequired: config.SIGNUP_REQUIRED === "on",
+    // The cap holds at the first text too, where a number becomes a customer's.
+    signUpCap: config.SIGNUP_CAP,
   });
 
   // The server's schedule for housekeeping, with the pool. With Inngest, Inngest runs it.
@@ -752,6 +762,12 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       // The number the buyer texts is shown only when a real line is connected.
       lineNumber: linq?.fromNumber,
       clientAddressHeader: config.CLIENT_ADDRESS_HEADER,
+    },
+    waitlist: {
+      db,
+      now: () => clock.now(),
+      settings: config,
+      account: { baseUrl: config.PUBLIC_BASE_URL, lineNumber: linq?.fromNumber },
     },
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
     // A bounce or a complaint is recorded on the stored email. Acting on it (never writing to

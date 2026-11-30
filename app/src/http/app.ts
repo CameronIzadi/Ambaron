@@ -23,6 +23,7 @@ import { type AccountHttpDeps, registerAccount } from "./account.js";
 import { registerDevViewer } from "./dev-viewer.js";
 import type { HealthCheck } from "./health.js";
 import { registerSite } from "./site.js";
+import { registerWaitlist, type WaitlistHttpDeps } from "./waitlist.js";
 
 export interface HttpDeps {
   router: Router;
@@ -81,6 +82,8 @@ export interface HttpDeps {
     | undefined;
   /** The website: the home and pricing pages, signing up, signing in and the buyer's settings. */
   account?: AccountHttpDeps | undefined;
+  /** The waitlist's state form and invitation links (docs/waitlist.md). */
+  waitlist?: WaitlistHttpDeps | undefined;
   /** The app's clock. Defaults to the system's. */
   now?: (() => Date) | undefined;
   /** Present only when Inngest is in use: its handler for /api/inngest. */
@@ -475,6 +478,9 @@ export function createHttpApp(deps: HttpDeps): Hono {
     // The public pages and the site's files, then the private pages, which share the stylesheets.
     registerSite(app, { baseUrl: deps.account.baseUrl });
     registerAccount(app, deps.account);
+  }
+  if (deps.waitlist) {
+    registerWaitlist(app, deps.waitlist);
   }
 
   return app;

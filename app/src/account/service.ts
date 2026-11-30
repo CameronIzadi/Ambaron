@@ -34,6 +34,14 @@ import type { Vault } from "../secrets/vault.js";
 import { secretPlaceholder } from "../secrets/vault.js";
 import { maskPhone } from "./phone.js";
 import { cleanSignUpEmail, storeSignUp, sweepSignUps } from "./signups.js";
+import {
+  type CapSettings,
+  listFromForm,
+  lockCap,
+  placesTaken,
+  sweepWaitlist,
+  waitlistRowsSince,
+} from "./waitlist.js";
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -72,6 +80,8 @@ export interface AccountDeps {
   outbox: Outbox;
   /** Where the pages are served, such as https://ambaron.example. */
   baseUrl: string;
+  /** The sign-up cap's settings (docs/waitlist.md). With none, or no SIGNUP_CAP, there is no cap. */
+  cap?: CapSettings | undefined;
 }
 
 export interface Session {
@@ -80,7 +90,14 @@ export interface Session {
   formToken: string;
 }
 
-export type SignUpResult = { ok: true; code: string } | { ok: false; reason: "email" | "limit" };
+export type SignUpResult =
+  | { ok: true; code: string }
+  | { ok: false; reason: "email" | "limit" }
+  /**
+   * Every place under SIGNUP_CAP is taken, so the address is on the waitlist. The token is for
+   * the waitlist page's state form, and is kept nowhere.
+   */
+  | { ok: false; reason: "full"; stateToken: string };
 
 /** What the settings page shows. */
 export interface SettingsView {
@@ -124,7 +141,8 @@ export class Account {
         .select({ total: count() })
         .from(signups)
         .where(gt(signups.createdAt, since));
-      if ((all?.total ?? 0) >= SIGNUPS_IN_ALL) {
+      // A row the form put on the waitlist counts as a sign-up does (docs/waitlist.md).
+      if ((all?.total ?? 0) + (await waitlistRowsSince(tx, since)) >= SIGNUPS_IN_ALL) {
         return { ok: false, reason: "limit" };
       }
       if (addressHash !== undefined) {
@@ -132,8 +150,25 @@ export class Account {
           .select({ total: count() })
           .from(signups)
           .where(and(eq(signups.addressHash, addressHash), gt(signups.createdAt, since)));
-        if ((own?.total ?? 0) >= SIGNUPS_PER_ADDRESS) {
+        if (
+          (own?.total ?? 0) + (await waitlistRowsSince(tx, since, addressHash)) >=
+          SIGNUPS_PER_ADDRESS
+        ) {
           return { ok: false, reason: "limit" };
+        }
+      }
+      const cap = this.deps.cap;
+      if (cap?.SIGNUP_CAP !== undefined) {
+        // Taken after the sweep above, so that this transaction holds no sign-up's row while it
+        // waits for the cap, which a first text may hold while it waits for that row.
+        await lockCap(tx);
+        const taken = await placesTaken(tx, cap, now);
+        if (taken.customers + taken.held >= cap.SIGNUP_CAP) {
+          return {
+            ok: false,
+            reason: "full",
+            stateToken: await listFromForm(tx, { email, addressHash, now }),
+          };
         }
       }
       return { ok: true, code: await storeSignUp(tx, { email, addressHash, now }) };
@@ -427,6 +462,8 @@ export class Account {
     const now = this.deps.clock.now();
     await systemRun(this.deps.db, async (tx) => {
       await sweepSignUps(tx, now);
+      // State tokens and invitations from the waitlist that have run out. The rows stay.
+      await sweepWaitlist(tx, now);
       // A link is kept for two days after it was made, because the daily limit counts them.
       await tx
         .delete(signinLinks)

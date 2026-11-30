@@ -441,6 +441,45 @@ export const signups = pgTable(
   ],
 );
 
+/**
+ * The waitlist (docs/waitlist.md): an email address that came to sign up while every place under
+ * SIGNUP_CAP was taken. Nobody's yet, so no customer id, and never read or written by a run.
+ *
+ * Unlike signups, the address is unique here (email_key). That is about one place in a queue, not
+ * an identity: typing an address twice must not give it two places, and the page answers the same
+ * whether or not the address was on the list, so nothing tells a visitor that an address is known.
+ * The address is still unverified and never goes to customer_identities.
+ */
+export const waitlist = pgTable(
+  "waitlist",
+  {
+    id: id(),
+    /** As cleanSignUpEmail keeps it. Not verified. */
+    email: text("email").notNull(),
+    /** The whole address in lower case: one address, one place. */
+    emailKey: text("email_key").notNull(),
+    /** Two letters, from the page's list. Null until the visitor gives it. */
+    state: text("state"),
+    /** As signups.address_hash, for the limits on sign-ups. Null when not known or not from the form. */
+    addressHash: text("address_hash"),
+    /** A hash of the token the page's state form carries, and when it stops working. */
+    stateTokenHash: text("state_token_hash"),
+    stateTokenExpiresAt: ts("state_token_expires_at"),
+    /** An invitation from the list: when it was made, a hash of its token, and when it ends. */
+    invitedAt: ts("invited_at"),
+    inviteTokenHash: text("invite_token_hash"),
+    inviteExpiresAt: ts("invite_expires_at"),
+    /** The row's place in the order. */
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("waitlist_email_key").on(t.emailKey),
+    uniqueIndex("waitlist_state_token_hash").on(t.stateTokenHash),
+    uniqueIndex("waitlist_invite_token_hash").on(t.inviteTokenHash),
+    index("waitlist_created").on(t.createdAt),
+  ],
+);
+
 /** One texted sign-in link. Only a hash of its token is kept. Never read or written by a run. */
 export const signinLinks = pgTable(
   "signin_links",

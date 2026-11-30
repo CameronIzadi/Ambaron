@@ -121,6 +121,7 @@ describe("boundaries in the code", () => {
     const users = files.filter((file) => file.text.includes("systemRun")).map((file) => file.name);
     expect(users.sort()).toEqual([
       "src/account/service.ts", // the website: a sign-in link or a session is found by its hash before any customer is known, and its tables have no grant for the run role
+      "src/account/waitlist.ts", // the sign-up cap and the waitlist: the count looks across customers and sign-ups, and waitlist has no grant for the run role
       "src/actions/outbox.ts", // the sweeps, which look across customers for stuck work
       "src/agent/runner.ts", // claiming an event, before its customer's scope is opened
       "src/alerts/store.ts", // turning the buyer's unasked texts off and on: the run role cannot write unasked_off_at
@@ -180,7 +181,9 @@ describe("boundaries in the code", () => {
     // table out of the rule that it has a customer id and a policy. Whatever is on it is
     // held to "no grant" as well, because that list is made from this one, so a table
     // cannot be closed here and still be handed to the run role.
-    const closed = ["signups", "turned_away"];
+    // waitlist is the same kind again: an address waiting for a place under the sign-up cap,
+    // nobody's, touched only by owner-role code (docs/waitlist.md).
+    const closed = ["signups", "turned_away", "waitlist"];
     // listing_calls (what the listings provider cost) and billing_accounts (the payment
     // provider's ids for a buyer) hold a customer id too, and only owner-role code reads or
     // writes either.

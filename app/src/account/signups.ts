@@ -116,6 +116,20 @@ export async function claimSignUp(
   codeAsWritten: string,
   now: Date,
 ): Promise<{ email: string } | undefined> {
+  const claimed = await claimSignUpWithTime(tx, codeAsWritten, now);
+  return claimed ? { email: claimed.email } : undefined;
+}
+
+/**
+ * claimSignUp, also handing back when the sign-up was made. The router uses it: a code claimed
+ * when every place under the cap is taken puts its address on the waitlist from that moment
+ * (docs/waitlist.md). The same rules and the same one update.
+ */
+export async function claimSignUpWithTime(
+  tx: Tx,
+  codeAsWritten: string,
+  now: Date,
+): Promise<{ email: string; createdAt: Date } | undefined> {
   const code = codeAsWritten.trim().toUpperCase();
   if (!WHOLE_CODE.test(code)) {
     return undefined;
@@ -125,8 +139,8 @@ export async function claimSignUp(
     .update(signups)
     .set({ usedAt: now })
     .where(liveCode(code, now))
-    .returning({ email: signups.email });
-  return claimed ? { email: claimed.email } : undefined;
+    .returning({ email: signups.email, createdAt: signups.createdAt });
+  return claimed;
 }
 
 /**

@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
-import { claimSignUp, isSignUpCode, SIGNUP_CODE_SHAPE } from "../account/signups.js";
+import { claimSignUpWithTime, isSignUpCode, SIGNUP_CODE_SHAPE } from "../account/signups.js";
+import { capReachedAtClaim, listFromClaim } from "../account/waitlist.js";
 import { DefiniteFailure, type MessagingAdapter } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -30,12 +31,30 @@ export type IngestResult =
    * what became of the fixed answer, or "not_again" when the number was answered already
    * within the day.
    */
-  | { status: "turned_away"; answered: TurnedAwayStatus | "not_again" };
+  | {
+      status: "turned_away";
+      answered: TurnedAwayStatus | "not_again";
+      /**
+       * Present when the text held a live code but every place under SIGNUP_CAP was taken: the
+       * code was used up and its address put on the waitlist (docs/waitlist.md).
+       */
+      waitlisted?: true;
+    };
 
 /** What ingest's own transaction hands back: a result, or an answer still to be sent. */
 type Stored =
   | IngestResult
-  | { status: "to_answer"; to: string; channel: "imessage" | "sms"; key: string };
+  | {
+      status: "to_answer";
+      to: string;
+      channel: "imessage" | "sms";
+      key: string;
+      body: string;
+      waitlisted: boolean;
+    };
+
+/** What whoTexted says of a text from a number that is no customer's and is made none. */
+type NoCustomer = "not_signed_up" | "waitlisted";
 
 type Message = Extract<InboundEvent, { type: "message.received" }>;
 
@@ -45,6 +64,12 @@ type Message = Extract<InboundEvent, { type: "message.received" }>;
  */
 export const TURNED_AWAY_TEXT =
   "Hi, this is Ambaron. I can only chat with people who have signed up. Sign up on the Ambaron website, then text me from the button there.";
+/**
+ * The one text a first text with a live code is answered with when every place under SIGNUP_CAP
+ * is taken (docs/waitlist.md). Fixed, written by code, and with no web address for the same reason.
+ */
+export const WAITLISTED_TEXT =
+  "Hi, this is Ambaron. Every place is taken right now, so I've put your email address on the waiting list. You'll get an email when there is room.";
 /** A number that has not signed up is answered at most once in this long. */
 export const TURNED_AWAY_ANSWER_EVERY_MS = 24 * 60 * 60_000;
 /** What is kept about such a number is removed this long after it was last answered. */
@@ -86,6 +111,12 @@ export interface RouterDeps {
    * in development and tests: a first text from any number then makes a customer.
    */
   signUpRequired: boolean;
+  /**
+   * SIGNUP_CAP: at a first text with a live code, no customer is made once the customers who
+   * can text have reached it (docs/waitlist.md). Undefined for no cap. A first text with no code,
+   * let through while signUpRequired is false, is not held to it.
+   */
+  signUpCap?: number | undefined;
 }
 
 /** The key a second delivery of the same event is told by. */
@@ -175,10 +206,11 @@ export class Router {
       // number that has not signed up leaves no event and none of its words.
       let texter: string | undefined;
       if (input.type === "message.received") {
-        texter = await this.whoTexted(tx, input, now);
-        if (texter === undefined) {
-          return this.turnAway(tx, input, now);
+        const who = await this.whoTexted(tx, input, now);
+        if (who.customerId === undefined) {
+          return this.turnAway(tx, input, now, who.none === "waitlisted");
         }
+        texter = who.customerId;
       }
       // A dealer's email likewise: mail to an address that is no thread's leaves nothing.
       if (input.type === "dealer.message") {
@@ -207,10 +239,12 @@ export class Router {
       );
       // Rule 7: the buyer's events must take their arrival numbers in the order they become
       // visible, so this is held from before the insert numbers the event until it commits.
-      // No deadlock: an ingest takes its locks in one order (the phone lock in whoTexted, this
-      // one, then the insert, which can wait only on a concurrent insert of the same dedupe
-      // key and, for the foreign key, on the customer's row); no other code takes a phone: or
-      // arrival: key; so nothing an ingest waits on can be waiting on an ingest.
+      // No deadlock: an ingest takes its locks in one order (the phone lock in whoTexted, for a
+      // claimed code under a cap the cap's lock after it, this one, then the insert, which can
+      // wait only on a concurrent insert of the same dedupe key and, for the foreign key, on the
+      // customer's row); no other code takes a phone: or arrival: key, and code that holds the
+      // cap's lock (src/account/waitlist.ts) waits on neither, nor on a sign-up's row; so
+      // nothing an ingest waits on can be waiting on an ingest.
       const arrivalOf = texter ?? claimedCustomer(event);
       if (arrivalOf !== undefined) {
         await lockArrival(tx, arrivalOf);
@@ -243,7 +277,10 @@ export class Router {
       return { status: "accepted", eventId: stored.id, customerId };
     });
     if (stored.status === "to_answer") {
-      return { status: "turned_away", answered: await this.answerStranger(stored) };
+      const answered = await this.answerStranger(stored);
+      return stored.waitlisted
+        ? { status: "turned_away", answered, waitlisted: true }
+        : { status: "turned_away", answered };
     }
     if (stored.status === "accepted") {
       await this.deps.queue.enqueue({ eventId: stored.eventId, customerId: stored.customerId });
@@ -257,22 +294,37 @@ export class Router {
    * the buyer's sign-up code, so the buyer never has an account without their sign-up's email or a
    * used code without an account. A customer who already exists is never turned away, signed up or not.
    */
-  private async whoTexted(tx: Tx, message: Message, now: Date): Promise<string | undefined> {
+  private async whoTexted(
+    tx: Tx,
+    message: Message,
+    now: Date,
+  ): Promise<{ customerId: string; none?: never } | { customerId?: never; none: NoCustomer }> {
     const known = () => this.customerOf(tx, message.from);
     const already = await known();
     if (already) {
-      return already;
+      return { customerId: already };
     }
     // Two first texts from one number can arrive together. They take turns here, so the
     // second finds the account the first one made, or the answer the first one was given.
     await lockKey(tx, `phone:${message.from}`);
     const made = await known();
     if (made) {
-      return made;
+      return { customerId: made };
     }
     const signUp = await this.claimCodeIn(tx, message.body, now);
     if (!signUp && this.deps.signUpRequired) {
-      return undefined;
+      return { none: "not_signed_up" };
+    }
+    // The texting provider's limit is on numbers that text, so the cap holds here, where a
+    // number becomes a customer's (docs/waitlist.md). The code stays used up, and its address
+    // goes on the waitlist with its place from when the sign-up was made.
+    if (
+      signUp &&
+      this.deps.signUpCap !== undefined &&
+      (await capReachedAtClaim(tx, this.deps.signUpCap))
+    ) {
+      await listFromClaim(tx, { email: signUp.email, signedUpAt: signUp.createdAt });
+      return { none: "waitlisted" };
     }
     // The buyer's first text is their agreement to be texted. It creates the buyer's account.
     const [customer] = await tx.insert(customers).values({ createdAt: now }).returning();
@@ -292,7 +344,7 @@ export class Router {
       customerId: customer.id,
       data: signUp ? { email: signUp.email, email_verified: false } : {},
     });
-    return customer.id;
+    return { customerId: customer.id };
   }
 
   /**
@@ -352,9 +404,9 @@ export class Router {
     tx: Tx,
     body: string,
     now: Date,
-  ): Promise<{ email: string } | undefined> {
+  ): Promise<{ email: string; createdAt: Date } | undefined> {
     for (const candidate of this.codesTried(body)) {
-      const claimed = await claimSignUp(tx, candidate, now);
+      const claimed = await claimSignUpWithTime(tx, candidate, now);
       if (claimed) {
         return claimed;
       }
@@ -397,7 +449,12 @@ export class Router {
    * answer whose outcome is never learned is not sent again. The caller holds the lock
    * on this number.
    */
-  private async turnAway(tx: Tx, message: Message, now: Date): Promise<Stored> {
+  private async turnAway(
+    tx: Tx,
+    message: Message,
+    now: Date,
+    waitlisted: boolean,
+  ): Promise<Stored> {
     const [seen] = await tx
       .select({ lastAnsweredAt: turnedAway.lastAnsweredAt })
       .from(turnedAway)
@@ -408,7 +465,9 @@ export class Router {
         .update(turnedAway)
         .set({ texts: sql`${turnedAway.texts} + 1`, lastTextAt: now })
         .where(eq(turnedAway.phone, message.from));
-      return { status: "turned_away", answered: "not_again" };
+      return waitlisted
+        ? { status: "turned_away", answered: "not_again", waitlisted: true }
+        : { status: "turned_away", answered: "not_again" };
     }
     const key = idempotencyKey("turned-away", message.from, now.toISOString());
     await tx
@@ -431,7 +490,15 @@ export class Router {
           lastTextAt: now,
         },
       });
-    return { status: "to_answer", to: message.from, channel: message.channel, key };
+    return {
+      status: "to_answer",
+      to: message.from,
+      channel: message.channel,
+      key,
+      // The same row, key and once a day for both answers: only the words differ.
+      body: waitlisted ? WAITLISTED_TEXT : TURNED_AWAY_TEXT,
+      waitlisted,
+    };
   }
 
   /**
@@ -442,6 +509,7 @@ export class Router {
     to: string;
     channel: "imessage" | "sms";
     key: string;
+    body: string;
   }): Promise<TurnedAwayStatus> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tooLong = new Promise<never>((_, reject) => {
@@ -452,7 +520,7 @@ export class Router {
     try {
       await Promise.race([
         this.deps.messaging.send(
-          { to: answer.to, channel: answer.channel, body: TURNED_AWAY_TEXT },
+          { to: answer.to, channel: answer.channel, body: answer.body },
           answer.key,
         ),
         tooLong,

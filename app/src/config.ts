@@ -396,6 +396,22 @@ const Env = z.object({
    * run sends nothing either, and the next check offers its cars again. A whole number, 1 to 48.
    */
   CHECK_LATE_HOURS: z.coerce.number().int().min(1).max(48).default(6),
+  /**
+   * How many buyers can be signed up at once: customers who can text Ambaron, plus the places
+   * held by new sign-ups and by invitations from the waitlist (docs/waitlist.md). Past it, the
+   * email field puts the address on the waitlist, and a first text with a live code is turned
+   * away and listed. A whole number from 0 to 1,000,000, or unset for no cap. Written as digits
+   * only, so that a blank value is refused and never read as a cap of 0.
+   */
+  SIGNUP_CAP: z
+    .string()
+    .regex(/^(0|[1-9][0-9]{0,6})$/)
+    .transform(Number)
+    .optional(),
+  /** Minutes a new sign-up holds a place under SIGNUP_CAP before its first text, 5 to 1,440. */
+  SIGNUP_HOLD_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
+  /** Days an invitation from the waitlist holds a place, 1 to 30. */
+  WAITLIST_INVITE_DAYS: z.coerce.number().int().min(1).max(30).default(3),
 
   // --- The Buying Pass and the dealer channel. ---
   /**
@@ -864,7 +880,14 @@ function checkLiveSettings(config: Config): void {
       "production needs CLIENT_ADDRESS_HEADER: the server sits behind the host's proxy, and without the header every visitor would share the proxy's address",
     );
   }
+  // Seven digits pass the pattern, so the top of the range is said here, by name.
+  if (config.SIGNUP_CAP !== undefined && config.SIGNUP_CAP > SIGNUP_CAP_MAX) {
+    throw new SettingsError("SIGNUP_CAP must be a whole number from 0 to 1,000,000, or unset");
+  }
 }
+
+/** The largest SIGNUP_CAP the loader takes. */
+export const SIGNUP_CAP_MAX = 1_000_000;
 
 /** Amazon SES's settings that are given together (the events topic and the configuration set are optional). */
 const SES_TOGETHER = [

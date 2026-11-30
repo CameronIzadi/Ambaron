@@ -27,6 +27,7 @@ import {
   SIGNIN_LINK_PATH,
 } from "../account/service.js";
 import { signUpText } from "../account/signups.js";
+import { waitlistDocument, waitlistFullPage } from "../account/waitlist-pages.js";
 import { fromThisSite, PRIVATE_CSP, registerPagePath } from "../site/policy.js";
 
 export interface AccountHttpDeps {
@@ -228,6 +229,10 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       clientAddress(c, deps.clientAddressHeader, unread),
     );
     if (!result.ok) {
+      if (result.reason === "full") {
+        // Every place under the cap is taken: the address is on the waitlist (docs/waitlist.md).
+        return c.html(waitlistDocument(waitlistFullPage(result.stateToken)));
+      }
       return result.reason === "email"
         ? c.html(signUpForm("email"), 400)
         : c.html(signUpLimitPage(), 429);

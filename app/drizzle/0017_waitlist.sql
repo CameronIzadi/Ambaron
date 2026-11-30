@@ -1,0 +1,18 @@
+CREATE TABLE "waitlist" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"email" text NOT NULL,
+	"email_key" text NOT NULL,
+	"state" text,
+	"address_hash" text,
+	"state_token_hash" text,
+	"state_token_expires_at" timestamp with time zone,
+	"invited_at" timestamp with time zone,
+	"invite_token_hash" text,
+	"invite_expires_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX "waitlist_email_key" ON "waitlist" USING btree ("email_key");--> statement-breakpoint
+CREATE UNIQUE INDEX "waitlist_state_token_hash" ON "waitlist" USING btree ("state_token_hash");--> statement-breakpoint
+CREATE UNIQUE INDEX "waitlist_invite_token_hash" ON "waitlist" USING btree ("invite_token_hash");--> statement-breakpoint
+CREATE INDEX "waitlist_created" ON "waitlist" USING btree ("created_at");
