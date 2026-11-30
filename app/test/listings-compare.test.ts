@@ -256,6 +256,39 @@ describe("two cars with the same name", () => {
       "the 2023 Toyota RAV4 XLE",
     ]);
   });
+
+  it("reads two names that differ only in letter case as one name", () => {
+    const shouting = { ...second, trim: "Ex" };
+    expect(differenceNames([CRV, shouting])).toEqual(["car 1", "car 3"]);
+    expect(differenceLines([CRV, shouting])[0]).toBe("Lowest price: car 3, by $1,400.");
+    const [a, b] = [
+      { ...CRV, number: undefined },
+      { ...shouting, number: undefined },
+    ];
+    expect(differenceNames([a, b])).toEqual([
+      "the 2022 Honda CR-V EX at North Shore Honda",
+      "the 2022 Honda CR-V Ex at Bayside Motors",
+    ]);
+  });
+
+  it("names a car by its number only when no other block shows that number", () => {
+    // The same number on two blocks names neither: the dealers tell them apart instead.
+    const sameNumber = { ...second, number: 1 };
+    expect(differenceNames([CRV, sameNumber])).toEqual([
+      "the 2022 Honda CR-V EX at North Shore Honda",
+      "the 2022 Honda CR-V EX at Bayside Motors",
+    ]);
+    // A unique car that happens to share the number does not make the number name a twin.
+    expect(differenceNames([CRV, { ...second, number: 2 }, RAV4])).toEqual([
+      "car 1",
+      "the 2022 Honda CR-V EX at Bayside Motors",
+      "the 2023 Toyota RAV4 XLE",
+    ]);
+    // And neither a number nor a dealer: the line about that car is left out.
+    const nothing = { ...sameNumber, dealerName: "North Shore Honda" };
+    expect(differenceNames([CRV, nothing])).toEqual([undefined, undefined]);
+    expect(differenceLines([CRV, nothing])).toEqual([]);
+  });
 });
 
 describe("each block", () => {

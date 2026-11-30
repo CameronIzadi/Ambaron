@@ -97,19 +97,22 @@ const sameWords = (a: string | null, b: string | null) =>
 
 /**
  * How each car is named in a difference line, or undefined when it cannot be told apart from
- * another: "the 2022 Honda CR-V EX" when no other car compared has its name; "car 2" when one
- * does and this car carries a number, which its block shows; "the 2022 Honda CR-V EX at North
- * Shore Honda" when it carries none and its dealer is not the other's. A line whose car cannot
- * be named is left out rather than name the wrong one.
+ * another: "the 2022 Honda CR-V EX" when no other car compared has its name, read without regard
+ * to letter case (a buyer does not tell "EX" from "Ex"); "car 2" when one does and this car's
+ * number is on its block and on no other block; "the 2022 Honda CR-V EX at North Shore Honda"
+ * otherwise, when its dealer is not the other's. A line whose car cannot be named is left out
+ * rather than name the wrong one.
  */
 export function differenceNames(cars: readonly ComparedCar[]): (string | undefined)[] {
   return cars.map((car, at) => {
     const name = carName(car);
-    const twins = cars.filter((other, i) => i !== at && carName(other) === name);
+    const twins = cars.filter((other, i) => i !== at && sameWords(carName(other), name));
     if (twins.length === 0) {
       return `the ${name}`;
     }
-    if (car.number !== undefined && twins.every((other) => other.number !== car.number)) {
+    const ownNumber =
+      car.number !== undefined && cars.every((other, i) => i === at || other.number !== car.number);
+    if (ownNumber) {
       return `car ${car.number}`;
     }
     const dealer = (car.dealerName ?? "").trim();
