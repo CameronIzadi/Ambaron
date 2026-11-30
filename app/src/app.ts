@@ -54,13 +54,7 @@ import { RecallDesk } from "./recalls/desk.js";
 import { FakeRecalls } from "./recalls/fake.js";
 import { NhtsaRecalls } from "./recalls/nhtsa.js";
 import type { RecallProvider } from "./recalls/types.js";
-import {
-  type CheckPass,
-  checkResumedNow,
-  type PaceClock,
-  RequestPace,
-  SearchCheck,
-} from "./searches/check.js";
+import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./searches/check.js";
 import { registerSearchCommands } from "./searches/commands.js";
 import { Vault } from "./secrets/vault.js";
 import { TimerHandlers } from "./timers/handlers.js";
@@ -492,10 +486,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   const commands = new WholeMessageCommands();
   registerPlanCommands(commands, { outbox, plans: billing, config });
   // "pause", "resume" and "end my search" past the allowance (docs/billing.md, rule 4).
-  // A resumed search's first check counts its lateness from the resume (docs/searches.md, rule 9).
-  const checkResumed = (customerId: string, searchIds: readonly string[]) =>
-    checkResumedNow(db, clock, customerId, searchIds);
-  registerSearchCommands(commands, { outbox, clock, config, checkResumed });
+  registerSearchCommands(commands, { outbox, clock, config });
   // In this order: a buyer must always be able to stop, so the opt-out words are read before
   // the allowance can hold a text back (docs/billing.md, rule 4).
   const gateDeps = { outbox, clock, config };
@@ -527,7 +518,6 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     approvals,
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
     listings,
-    checkResumed,
     recalls,
     planSettings: config,
     // A dealer's written quotes, stored with code's own check. Only record_quote reaches it, and

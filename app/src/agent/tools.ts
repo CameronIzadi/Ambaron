@@ -94,12 +94,6 @@ export interface ToolContext {
    */
   listings?: ListingDesk | undefined;
   /**
-   * Makes searches the buyer has just resumed due now, as the owner role (checkResumedNow in
-   * src/searches/check.ts), so the first check after a resume is not dropped as late. Left
-   * out, a resumed search is checked from the time it had.
-   */
-  checkResumed?: ((customerId: string, searchIds: readonly string[]) => Promise<void>) | undefined;
-  /**
    * The one caller of the recalls provider (docs/recalls.md). The only way a tool reaches
    * safety recalls: a save or change of a Plus buyer's search looks up its first cards' model
    * years through it. Left out, none is connected.

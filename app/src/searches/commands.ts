@@ -32,12 +32,9 @@ export interface SearchCommandDeps {
   outbox: Outbox;
   clock: Clock;
   config: PlanSettings;
-  /** Makes resumed searches due now, as the owner role (checkResumedNow in ./check.ts). */
-  checkResumed?: (customerId: string, searchIds: readonly string[]) => Promise<void>;
 }
 
-/** `overdue` is filled by resume with the searches it moved whose check time had passed. */
-type Work = (tx: Tx, input: CommandInput, overdue: string[]) => Promise<string>;
+type Work = (tx: Tx, input: CommandInput) => Promise<string>;
 
 /** Moves these searches to a status, from the statuses named, and returns the ones it moved. */
 async function move(
@@ -52,7 +49,13 @@ async function move(
   }
   const moved = await tx
     .update(searches)
-    .set({ status: to, ...(to === "ended" ? { endedAt: now } : {}) })
+    .set({
+      status: to,
+      ...(to === "ended" ? { endedAt: now } : {}),
+      // A resume is recorded with the search, in the same transaction, so the check counts its
+      // lateness from it (docs/searches.md, rule 9).
+      ...(to === "active" ? { resumedAt: now } : {}),
+    })
     .where(
       and(
         inArray(
@@ -74,14 +77,13 @@ export function registerSearchCommands(
   const command = (words: string, work: Work) => {
     commands.register(words, async (input) => {
       const key = idempotencyKey("search-command", words, input.eventId);
-      const resumed: string[] = [];
       const action = await input.scope.run(async (tx) => {
         await lockCustomer(tx, input.scope.customerId);
         const earlier = await deps.outbox.findByKey(tx, key);
         if (earlier) {
           return earlier;
         }
-        const body = await work(tx, input, resumed);
+        const body = await work(tx, input);
         const { action: recorded } = await deps.outbox.record(tx, {
           customerId: input.scope.customerId,
           kind: "message.send",
@@ -92,9 +94,6 @@ export function registerSearchCommands(
         });
         return recorded;
       });
-      // After the resume has committed, so its first check is not dropped as late
-      // (checkResumedNow says why). A failure leaves the resume standing and fails nothing.
-      await deps.checkResumed?.(input.scope.customerId, resumed).catch(() => undefined);
       await deps.outbox.dispatch(input.scope, action.id);
       return "done";
     });
@@ -108,7 +107,7 @@ export function registerSearchCommands(
       : NO_SEARCH_TO_PAUSE;
   });
 
-  command("resume", async (tx, input, resumedIds) => {
+  command("resume", async (tx, input) => {
     const allowed = entitlementsFor(input.plan, deps.config);
     const paused = await buyerSearches(tx, ["paused"]);
     // Only a search whose read-back went out may run again (rule 2), newest first, inside
@@ -130,13 +129,6 @@ export function registerSearchCommands(
     );
     const room = Math.max(0, allowed.searchesMax - (await placesTaken(tx)));
     const resumed = await move(tx, runnable.slice(0, room), ["paused"], "active", deps.clock.now());
-    // Only a search whose time passed while it was paused: one resumed before its time keeps it.
-    const now = deps.clock.now().getTime();
-    resumedIds.push(
-      ...resumed
-        .filter((row) => row.nextCheckAt !== null && row.nextCheckAt.getTime() <= now)
-        .map((row) => row.id),
-    );
     if (resumed.length > 0) {
       return resumed.map((row) => resumedText(fieldsOf(row), allowed.checkTimes.length)).join("\n");
     }

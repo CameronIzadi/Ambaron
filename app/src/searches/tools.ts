@@ -668,7 +668,7 @@ async function changeStatus(
   }
   const key = ctx.nextKey(change.label);
   const done = await ctx.scope.run(
-    async (tx): Promise<{ action: ActionRow; overdue?: boolean } | { refused: ToolOutput }> => {
+    async (tx): Promise<{ action: ActionRow } | { refused: ToolOutput }> => {
       await lockCustomer(tx, ctx.scope.customerId);
       const earlier = await ctx.outbox.findByKey(tx, key);
       if (earlier) {
@@ -709,26 +709,17 @@ async function changeStatus(
         .set({
           status: change.to,
           ...(change.to === "ended" ? { endedAt: ctx.clock.now() } : {}),
+          // A resume is recorded with the search, in this same transaction, so the check counts
+          // its lateness from it (docs/searches.md, rule 9).
+          ...(change.to === "active" ? { resumedAt: ctx.clock.now() } : {}),
         })
         .where(and(eq(searches.id, row.id), inArray(searches.status, [...change.from])));
       const { action } = await kit.recordText(ctx, tx, key, change.text(fieldsOf(row), allowed));
-      // Read before the resume commits: whether the time the search kept while paused has passed.
-      const overdue =
-        change.to === "active" &&
-        row.nextCheckAt !== null &&
-        row.nextCheckAt.getTime() <= ctx.clock.now().getTime();
-      return { action, overdue };
+      return { action };
     },
   );
   if ("refused" in done) {
     return done.refused;
-  }
-  if (done.overdue) {
-    // After the resume has committed, and only for a search whose time had passed, so its first
-    // check is not dropped as late (checkResumedNow says why). A search resumed before its time
-    // keeps that time. A failure here leaves the resume standing and fails nothing; a retry that
-    // finds its text already recorded does not know, and writes nothing.
-    await ctx.checkResumed?.(ctx.scope.customerId, [searchId]).catch(() => undefined);
   }
   return reportText(await kit.dispatchText(ctx, done.action), {
     ok: true,

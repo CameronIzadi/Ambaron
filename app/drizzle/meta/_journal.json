@@ -120,6 +120,20 @@
       "when": 1796006121213,
       "tag": "0016_written_quote_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796068555687,
+      "tag": "0017_search_resumed_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796068556678,
+      "tag": "0018_search_resumed_at_rights",
+      "breakpoints": true
     }
   ]
 }

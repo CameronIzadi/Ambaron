@@ -1,0 +1,15 @@
+-- The run role's right on searches.resumed_at (docs/searches.md, rule 9). Hand-written, as
+-- 0001_row_security.sql is: drizzle-kit does not manage grants.
+--
+-- A resume, by resume_search or by the whole-message resume, runs as the run role and is
+-- recorded in the same update that makes the search active, in the same transaction as its
+-- confirmation, so it cannot be lost, made twice or written by a run that lost its claim. The
+-- check counts a late check from it, read from the row it has just claimed, and never as later
+-- than its own clock: so the most a run can do with this column is let the buyer's own check run
+-- at the next pass, which a resume asks for anyway.
+--
+-- This one column, and never next_check_at: next_check_at decides when the listings provider is
+-- asked and paid for, and only the check's claim (and the owner's schedule of a new search) may
+-- move it. The run role still may not write next_check_at, last_checked_at, check_count or
+-- failed_checks; test/db-rights.test.ts asks the server so.
+GRANT UPDATE (resumed_at) ON searches TO ambaron_app;
