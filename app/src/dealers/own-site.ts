@@ -19,6 +19,7 @@
  * read and what its answers mean, and the README of robots-parser for how it matches an agent.
  */
 
+import { FREE_MAIL_DOMAINS } from "./free-mail.js";
 import {
   agentNameFault,
   agentToken,
@@ -96,24 +97,8 @@ const NOT_SALES_LOCAL_PARTS = [
   "bodyshop",
   "collision",
 ];
-/** Free mail domains: an address on one is taken only as a published sales address. */
-const FREE_MAIL = new Set([
-  "gmail.com",
-  "googlemail.com",
-  "yahoo.com",
-  "ymail.com",
-  "hotmail.com",
-  "outlook.com",
-  "live.com",
-  "msn.com",
-  "aol.com",
-  "icloud.com",
-  "me.com",
-  "comcast.net",
-  "att.net",
-  "proton.me",
-  "protonmail.com",
-]);
+/** Free mail domains (src/dealers/free-mail.ts): an address on one is taken only as a published sales address. */
+const FREE_MAIL = new Set(FREE_MAIL_DOMAINS);
 
 /** The pages tried after the home page, by their link's words or path, in order of preference. */
 const PAGE_KINDS: { kind: "contact" | "staff" | "about" | "sales"; test: RegExp }[] = [

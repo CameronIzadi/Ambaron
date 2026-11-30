@@ -229,3 +229,6 @@ export function formDemandsPhone(reading: SiteReading): boolean | "unknown" {
   // A form read only in part may demand a phone among the fields not read: never false then.
   return reading.form.complete ? false : "unknown";
 }
+
+/** A fact the three pages may or may not show: true, false, or "unknown" when they cannot say. */
+export type SiteFact = boolean | "unknown";

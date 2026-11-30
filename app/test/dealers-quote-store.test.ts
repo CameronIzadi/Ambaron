@@ -404,6 +404,33 @@ describe("who a quote is from, and which run", () => {
     }
   });
 
+  it("on a dealer's free mail address, takes only that exact address, in code and in the database", async () => {
+    const theirAddress = "coralspringshondasales@gmail.com";
+    const colleague = await newBuyer(database, { theirAddress, from: "someone.else@gmail.com" });
+    expect(await store.record(draft(colleague))).toEqual({ status: "not_dealership" });
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx.insert(dealerQuotes).values({
+            customerId: colleague.scope.customerId,
+            threadId: colleague.threadId,
+            emailId: colleague.emailId,
+            sourceCheck: "not_checked",
+            itemised: false,
+            sums: false,
+            problems: [],
+            flags: [],
+            taxReason: "no_listing",
+            lineCount: 0,
+            recordedAt: NOW,
+          }),
+        ),
+      ),
+    ).toContain("only from the dealership's own authenticated email");
+    const dealer = await newBuyer(database, { theirAddress });
+    expect((await store.record(draft(dealer))).status).toBe("recorded");
+  });
+
   it("stores nothing for a run that has been replaced", async () => {
     const buyer = await newBuyer(database);
     await takeOver(database, buyer.eventId);

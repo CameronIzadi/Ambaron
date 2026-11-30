@@ -107,6 +107,14 @@ const CONTROL = new RegExp(
 );
 
 /**
+ * Whether an address is one this channel writes to: the same check emailFault makes of the other
+ * side's address. The dealer list holds every address it stores to it (src/dealers/directory.ts).
+ */
+export function isSendableAddress(address: string): boolean {
+  return ADDRESS.test(address) && address.length <= 254;
+}
+
+/**
  * Whether a value is a Message-ID in the form this channel stores and sends: angle brackets
  * around visible characters, one @. The inbound reader drops a dealer's id that is not.
  */

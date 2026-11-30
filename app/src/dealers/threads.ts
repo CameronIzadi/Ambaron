@@ -6,7 +6,7 @@
 import { randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { dealerThreads } from "../db/schema/pass.js";
+import { dealerThreads, type ReachedBy } from "../db/schema/pass.js";
 import type { Counterparty } from "./types.js";
 import { emailFault } from "./types.js";
 
@@ -56,7 +56,22 @@ export function comparedAddress(address: string): string {
  */
 export async function openThread(
   tx: Tx,
-  input: { customerId: string; counterparty: Counterparty; theirAddress: string; domain: string },
+  input: {
+    customerId: string;
+    counterparty: Counterparty;
+    theirAddress: string;
+    domain: string;
+    /** What a dealer's thread of a Buying Pass is about (openDealerThread in open-thread.ts). */
+    about?:
+      | {
+          passId: string;
+          listingId: string | null;
+          dealerId: string;
+          wave: 1 | 2;
+          reachedBy: ReachedBy;
+        }
+      | undefined;
+  },
 ): Promise<typeof dealerThreads.$inferSelect> {
   const theirAddress = comparedAddress(input.theirAddress);
   for (let tried = 0; tried < TRIES; tried += 1) {
@@ -78,6 +93,7 @@ export async function openThread(
         counterparty: input.counterparty,
         ourAddress,
         theirAddress,
+        ...(input.about ?? {}),
       })
       .onConflictDoNothing({ target: dealerThreads.ourAddress })
       .returning();

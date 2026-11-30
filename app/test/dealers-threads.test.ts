@@ -68,7 +68,7 @@ describe("a thread", () => {
     );
     const scope = customerScope(database.db, customer?.id ?? "");
     const open = () =>
-      scope.run((tx) =>
+      systemRun(database.db, (tx) =>
         openThread(tx, {
           customerId: scope.customerId,
           counterparty: "dealer",
@@ -92,7 +92,7 @@ describe("a thread", () => {
     expect(kept?.ourAddress).toBe(first.ourAddress);
     expect(
       await refusal(
-        scope.run((tx) =>
+        systemRun(database.db, (tx) =>
           tx.insert(dealerThreads).values({
             customerId: scope.customerId,
             counterparty: "dealer",
@@ -110,7 +110,7 @@ describe("a thread", () => {
     );
     const scope = customerScope(database.db, customer?.id ?? "");
     await expect(
-      scope.run((tx) =>
+      systemRun(database.db, (tx) =>
         openThread(tx, {
           customerId: scope.customerId,
           counterparty: "dealer",
