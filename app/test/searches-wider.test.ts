@@ -254,6 +254,36 @@ describe("save_search and change_search", () => {
     );
   });
 
+  it("make it on a change below the widest radius whose two matches were both shown already, with no new card", async () => {
+    let searchId = "";
+    const h = harness(database, {
+      script: searchScript({
+        "a forester": once("save_search", NARROW),
+        "within 100 miles": (_request, outputs) =>
+          outputs.length === 0
+            ? [call("change_search", { search_id: searchId, radius_miles: 100 })]
+            : undefined,
+      }),
+    });
+    const buyer = await greetedBuyer(h);
+    await says(h, buyer.phone, "a forester");
+    searchId = (await searchesOf(h, buyer.scope))[0]?.id ?? "";
+    await says(h, buyer.phone, "within 100 miles");
+    // Both matches were shown under the first search, so the change has no card: the condition
+    // is the provider's total of two, and the count is the two cars the change holds.
+    expect(h.messaging.bodies(buyer.phone).at(-1)).toBe(
+      [
+        [
+          "Changed. Watching for: Subaru Forester.",
+          "Under $26,000. Within 100 miles of 33101.",
+          "I check once a day and text you when something is worth a look.",
+        ].join("\n"),
+        "Only 2 cars match within 100 miles. Want me to look across Florida? For a car far away at a Florida dealer, I show the all-in price with shipping.",
+        "Nothing new to show you right now: the newest matches are cars you have already seen. They keep their numbers.",
+      ].join("\n\n"),
+    );
+  });
+
   it("make it with nothing found, after the line that says so", async () => {
     const h = harness(database, {
       script: searchScript({
