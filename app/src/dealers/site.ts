@@ -215,8 +215,9 @@ export function hasInquiryForm(reading: SiteReading): boolean {
 
 /**
  * Whether the dealer's inquiry form demands a phone number, as far as the pages read show it:
- * true or false from the form's HTML; "unknown" when the page builds its form by script, or
- * when no form was found at all. A phone field that only a script makes required is not seen.
+ * true or false from the form's HTML; "unknown" when the page builds its form by script, when
+ * no form was found at all, or when the form had more fields than are read and none of those
+ * read demands one. A phone field that only a script makes required is not seen.
  */
 export function formDemandsPhone(reading: SiteReading): boolean | "unknown" {
   if (!reading.form) {
