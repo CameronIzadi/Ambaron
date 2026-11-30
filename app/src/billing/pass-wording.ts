@@ -93,6 +93,19 @@ export const PASS_ENDED_ON_WORD_TEXT =
 export const PASS_ENDED_SINCE_CONTACTED_TEXT =
   "Your Buying Pass has ended, and I've stopped writing to dealers for you. It isn't refunded, because a dealer has been contacted since I asked.";
 
+/**
+ * Sent once when housekeeping cancels a live pass because a failure of ours kept every dealer
+ * email from going out, with its refund recorded (docs/pass.md, "When a failure of ours prevents
+ * outreach"). With $199 paid: "I couldn't reach dealers for you because of a problem on my side,
+ * so I've cancelled your Buying Pass and refunded your $199 in full. I'm sorry about that." A pass
+ * a code made free took no money, so its text says nothing of a refund.
+ */
+export function outreachFailureText(paidCents: number): string {
+  return paidCents > 0
+    ? `I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass and refunded your ${dollarsText(paidCents)} in full. I'm sorry about that.`
+    : "I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass. I'm sorry about that.";
+}
+
 /** The answer to a NO to the question: nothing changes. */
 export const PASS_STAYS_OPEN_TEXT = "Okay, your Buying Pass stays open.";
 

@@ -12,6 +12,7 @@ import { ensureCustomerConversation } from "../db/queries.js";
 import { customerScope, type Scope } from "../db/scope.js";
 import type { PassChanged } from "../events/types.js";
 import type { Vault } from "../secrets/vault.js";
+import { mustWait, timerSettingsFrom } from "../timers/settings.js";
 import {
   applyPassAnswer,
   askToEndPass,
@@ -23,7 +24,9 @@ import {
   openPasses,
   passesDue,
   passesOwed,
+  passesWithFailedEmails,
   passForSession,
+  refundForOurFailure,
   type StoredPass,
   sessionStored,
   startPassLookup,
@@ -169,7 +172,12 @@ export interface PassesDeps {
   payments?: PaymentsAdapter | undefined;
   /** The one place a buyer is bound to a provider customer (docs/billing.md, rule 8). */
   billing: { providerCustomerFor(customerId: string): Promise<string> };
-  settings: PassRefundSettings & { PASS_SALES: "on" | "off" };
+  settings: PassRefundSettings & {
+    PASS_SALES: "on" | "off";
+    PASS_OUTREACH_FAILURE_DAYS: number;
+    QUIET_HOURS_START: number;
+    QUIET_HOURS_END: number;
+  };
 }
 
 export class Passes implements PassEvents, PassLinks {
@@ -316,6 +324,41 @@ export class Passes implements PassEvents, PassLinks {
    */
   endExpired(): Promise<number> {
     return endExpiredPasses(this.deps.db);
+  }
+
+  /**
+   * Housekeeping's case (b) of the two refunds (docs/pass.md, "When a failure of ours prevents
+   * outreach"): every live pass whose buyer has a failed email to a dealer is looked at, and one
+   * that a failure of ours has kept from any dealer for PASS_OUTREACH_FAILURE_DAYS is cancelled and
+   * refunded, with one apology, outside the buyer's quiet hours. Returns how many it ended.
+   */
+  async refundOurFailures(): Promise<number> {
+    const quiet = timerSettingsFrom({
+      QUIET_HOURS_START: this.deps.settings.QUIET_HOURS_START,
+      QUIET_HOURS_END: this.deps.settings.QUIET_HOURS_END,
+      UNASKED_TEXTS_PER_DAY: 1,
+    });
+    let ended = 0;
+    for (const pass of await passesWithFailedEmails(this.deps.db)) {
+      const now = this.deps.clock.now();
+      const send = await refundForOurFailure(this.deps.db, this.deps.outbox, {
+        ...pass,
+        days: this.deps.settings.PASS_OUTREACH_FAILURE_DAYS,
+        settings: this.deps.settings,
+        awake: (timezone) => !mustWait(now, timezone, quiet),
+        now,
+      });
+      if (send.length === 0) {
+        continue;
+      }
+      ended += 1;
+      const scope = customerScope(this.deps.db, pass.customerId);
+      for (const action of send) {
+        // If a send does not happen now, the outbox's sweep sends what was recorded.
+        await this.deps.outbox.dispatch(scope, action.id);
+      }
+    }
+    return ended;
   }
 
   /** The pass event a verified delivery about this checkout is a prompt for, if a pass names it. */

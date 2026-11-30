@@ -1050,6 +1050,7 @@ describe("the settings of listings, searches and plans", () => {
       "PASS_DAYS",
       "PASS_ENDING_NOTICE_DAYS",
       "PASS_REFUND_ATTEMPTS",
+      "PASS_OUTREACH_FAILURE_DAYS",
       "DEALER_EMAIL_DOMAIN",
       "DEALER_EMAIL_FROM_NAME",
       "SES_REGION",
@@ -1090,6 +1091,8 @@ describe("the settings of the Buying Pass", () => {
     expect(config.PASS_ENDING_NOTICE_DAYS).toBe(7);
     // A refund is attempted three times at most.
     expect(config.PASS_REFUND_ATTEMPTS).toBe(3);
+    // And a failure of ours to reach any dealer cancels and refunds a pass after three days.
+    expect(config.PASS_OUTREACH_FAILURE_DAYS).toBe(3);
     // Off is valid in production, where Free and Plus run before the pass is switched on.
     expect(loadConfig(env(PRODUCTION)).PASS_SALES).toBe("off");
   });
@@ -1153,6 +1156,8 @@ describe("the settings of the Buying Pass", () => {
       ["PASS_ENDING_NOTICE_DAYS", "61"],
       ["PASS_REFUND_ATTEMPTS", "0"],
       ["PASS_REFUND_ATTEMPTS", "11"],
+      ["PASS_OUTREACH_FAILURE_DAYS", "0"],
+      ["PASS_OUTREACH_FAILURE_DAYS", "31"],
     ] as const) {
       expect(whatItSays(() => loadConfig(env({ ...stripe, [name]: value })))).toContain(
         `these settings are not valid: ${name}`,

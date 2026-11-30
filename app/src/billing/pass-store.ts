@@ -9,11 +9,12 @@
 
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
+import { DEALER_EMAIL_HELD } from "../actions/outbox.js";
 import { allowMessageToCustomer, allowPassRefund } from "../agent/policy.js";
 import { cleanLabel } from "../core/clean.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
-import { lockCustomer } from "../db/queries.js";
+import { ensureCustomerConversation, lockCustomer } from "../db/queries.js";
 import {
   dealerThreads,
   type PassEndReason,
@@ -29,6 +30,7 @@ import {
   cancelledWithRefundText,
   type EndAsk,
   endQuestionText,
+  outreachFailureText,
   PASS_CANCELLED_TEXT,
   PASS_ENDED_ON_WORD_TEXT,
   PASS_ENDED_SINCE_CONTACTED_TEXT,
@@ -460,6 +462,181 @@ export async function outreachBegun(tx: Tx, customerId: string, since: Date): Pr
     )
     .limit(1);
   return row !== undefined;
+}
+
+/**
+ * Why an email to a dealer that failed is not a failure of ours (docs/pass.md, "When a failure
+ * of ours prevents outreach"): it was held because the pass itself no longer allowed outreach,
+ * or because its thread had been closed, which only an end of the pass does. Every other failed
+ * email is: the provider refused it, the channel was off, or it waited past the outbox's six
+ * hours unsent.
+ */
+const NOT_OUR_FAILURE: readonly string[] = [DEALER_EMAIL_HELD.outreach, DEALER_EMAIL_HELD.closed];
+
+/**
+ * One way a failure of ours can keep a pass's outreach from starting: given the buyer and when
+ * the pass started, the moment of the first such failure, or undefined. The pieces that choose
+ * which dealers are written to and that take the buyer's approval of the first email add theirs
+ * to OUTREACH_FAILURES; until then this is the only one, and since no code records an email to
+ * a dealer yet, it cannot arise outside a test.
+ */
+type OutreachFailure = (
+  tx: Tx,
+  input: { customerId: string; since: Date },
+) => Promise<Date | undefined>;
+
+/** The first email to a dealer of the buyer's since the pass started that failed for a reason of ours. */
+const failedDealerEmail: OutreachFailure = async (tx, input) => {
+  const [row] = await tx
+    .select({ first: sql<Date | null>`min(${actions.updatedAt})`.mapWith(actions.updatedAt) })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.customerId, input.customerId),
+        eq(actions.kind, "email.send"),
+        eq(actions.status, "failed"),
+        sql`${actions.createdAt} >= ${input.since.toISOString()}::timestamptz`,
+        sql`coalesce(${actions.error}, '') not in (${sql.join(
+          NOT_OUR_FAILURE.map((reason) => sql`${reason}`),
+          sql`, `,
+        )})`,
+      ),
+    );
+  return row?.first ?? undefined;
+};
+
+const OUTREACH_FAILURES: readonly OutreachFailure[] = [failedDealerEmail];
+
+/**
+ * Whether a failure of ours has kept the buyer's live pass from reaching any dealer for at least
+ * `days` (case (b) of the two refunds, docs/pass.md): no dealer email since the pass started has
+ * gone out, is going out or ended unknown, and the first failure of ours was at least `days`
+ * before `now`. A buyer who approved nothing has no failure, and never meets it.
+ */
+export async function outreachFailedByUs(
+  tx: Tx,
+  input: { customerId: string; since: Date; now: Date; days: number },
+): Promise<boolean> {
+  if (await outreachBegun(tx, input.customerId, input.since)) {
+    return false;
+  }
+  for (const failure of OUTREACH_FAILURES) {
+    const first = await failure(tx, input);
+    if (first && input.now.getTime() - first.getTime() >= input.days * 86_400_000) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The key of the one apology a pass cancelled for a failure of ours may send. */
+export function passFailureTextKey(passId: string): string {
+  return idempotencyKey("pass-outreach-failure", passId);
+}
+
+/** The most live passes with a failed dealer email that one housekeeping pass looks at. */
+const FAILURE_PASSES_PER_PASS = 100;
+
+/** The live passes whose buyer has a failed email to a dealer: the ones case (b) may apply to. */
+export async function passesWithFailedEmails(
+  db: Db,
+): Promise<{ passId: string; customerId: string }[]> {
+  return systemRun(db, (tx) =>
+    tx
+      .selectDistinct({ passId: passes.id, customerId: passes.customerId })
+      .from(passes)
+      .innerJoin(
+        actions,
+        and(
+          eq(actions.customerId, passes.customerId),
+          eq(actions.kind, "email.send"),
+          eq(actions.status, "failed"),
+        ),
+      )
+      .where(eq(passes.status, "live"))
+      .limit(FAILURE_PASSES_PER_PASS),
+  );
+}
+
+/**
+ * Case (b) for one pass, as the owner role in one transaction under the buyer's lock: when the
+ * pass is still live and a failure of ours has kept it from reaching any dealer for
+ * PASS_OUTREACH_FAILURE_DAYS, it is ended refunded for the case our_failure, its threads closed,
+ * its refund recorded and the fixed apology recorded, keyed from the pass, so all of it happens
+ * once. `awake` is asked under the lock with the buyer's timezone: in their quiet hours nothing is
+ * done, and the next housekeeping looks again. Returns what to send, the refund first.
+ */
+export async function refundForOurFailure(
+  db: Db,
+  outbox: Outbox,
+  input: {
+    passId: string;
+    customerId: string;
+    days: number;
+    settings: Pick<PassRefundSettings, "PASS_REFUND_ATTEMPTS">;
+    awake: (timezone: string) => boolean;
+    now: Date;
+  },
+): Promise<ActionRow[]> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const [pass] = await tx
+      .select({
+        startsAt: passes.startsAt,
+        amountPaidCents: passes.amountPaidCents,
+        timezone: customers.timezone,
+      })
+      .from(passes)
+      .innerJoin(customers, eq(customers.id, passes.customerId))
+      .where(
+        and(
+          eq(passes.id, input.passId),
+          eq(passes.customerId, input.customerId),
+          eq(passes.status, "live"),
+        ),
+      )
+      .limit(1);
+    if (!pass?.startsAt || !input.awake(pass.timezone)) {
+      return [];
+    }
+    const failed = await outreachFailedByUs(tx, {
+      customerId: input.customerId,
+      since: pass.startsAt,
+      now: input.now,
+      days: input.days,
+    });
+    if (!failed) {
+      return [];
+    }
+    await endLivePass(tx, {
+      passId: input.passId,
+      customerId: input.customerId,
+      reason: "refunded",
+      refundCase: "our_failure",
+    });
+    const refund = await recordPassRefund(tx, outbox, {
+      passId: input.passId,
+      customerId: input.customerId,
+      refundCase: "our_failure",
+      attemptsBefore: 0,
+      settings: input.settings,
+      now: input.now,
+    });
+    const { action: text } = await outbox.record(tx, {
+      customerId: input.customerId,
+      kind: "message.send",
+      idempotencyKey: passFailureTextKey(input.passId),
+      payload: {
+        conversationId: await ensureCustomerConversation(tx, input.customerId),
+        body: outreachFailureText(pass.amountPaidCents ?? 0),
+        // About the buyer's money: told whatever the opt-out, at an hour checked above.
+        notice: true,
+      },
+      status: "approved",
+      grant: allowMessageToCustomer("the fixed apology for a Buying Pass refunded for our failure"),
+    });
+    return refund ? [refund, text] : [text];
+  });
 }
 
 /** How long the buyer's YES or NO to the question end_buying_pass sent is waited for. */

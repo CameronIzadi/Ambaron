@@ -156,6 +156,8 @@ export interface Ambaron {
   housekeeping(): Promise<{
     /** How many Buying Passes that had run out were ended (docs/pass.md). */
     passEnds: number;
+    /** How many live passes a failure of ours kept from every dealer were refunded. */
+    passFailures: number;
     timers: { planned: number; raised: number };
     /** The scheduled check of buyers' searches (docs/searches.md). */
     checks: CheckPass;
@@ -465,6 +467,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       // Before the timer pass, so the text that tells the buyer their pass has ended is planned
       // in this same housekeeping (docs/pass.md, "When a pass ends").
       passEnds: await passes.endExpired(),
+      // Passes a failure of ours kept from every dealer are cancelled and refunded (docs/pass.md).
+      passFailures: await passes.refundOurFailures(),
       // First of the rest, so that a text a timer wrote down in this pass is seen by the sweeps
       // below.
       timers: await timerSweep.run(),

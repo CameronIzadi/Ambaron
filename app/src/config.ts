@@ -446,6 +446,12 @@ const Env = z.object({
    * refund needs Cameron in Stripe.
    */
   PASS_REFUND_ATTEMPTS: wholeNumber(1, 10, 3),
+  /**
+   * How many days after the first failure of ours to reach a dealer, with no dealer email gone
+   * out since, a live pass is cancelled and refunded in full (docs/pass.md, "When a failure of
+   * ours prevents outreach").
+   */
+  PASS_OUTREACH_FAILURE_DAYS: wholeNumber(1, 30, 3),
 
   // --- Long distance: shippers' quotes and the all-in number. ---
 });
