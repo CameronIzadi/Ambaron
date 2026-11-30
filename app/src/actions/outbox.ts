@@ -408,7 +408,7 @@ async function atProvider<T>(secrets: string[], work: () => Promise<T>): Promise
 
 /** An approved action that has waited this long without being sent is too old to send. */
 const STALE_APPROVED_MS = 6 * 60 * 60_000;
-const STALE_REASON = "it waited too long to be sent";
+export const STALE_REASON = "it waited too long to be sent";
 /** How long a provider may take to answer one request. */
 const PROVIDER_TIMEOUT_MS = 60_000;
 

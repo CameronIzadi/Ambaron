@@ -29,7 +29,13 @@ import { NEWS_SENTENCES } from "../src/dealers/news-wording.js";
 import { QuoteStore } from "../src/dealers/quote-store.js";
 import { isSuppressed } from "../src/dealers/reach.js";
 import { timerSettingsFrom } from "../src/timers/settings.js";
-import { anotherEmail, type DealerBuyer, dealerBuyer, givePass } from "./dealer-run-fixtures.js";
+import {
+  anotherEmail,
+  type DealerBuyer,
+  dealerBuyer,
+  finishEvent,
+  givePass,
+} from "./dealer-run-fixtures.js";
 import { freshDatabase, harness, refusal, replyOnce } from "./helpers.js";
 import { DEALER, NOW, PRINTED, PRINTED_TOTAL } from "./quote-fixtures.js";
 
@@ -534,6 +540,7 @@ describe("news for the buyer", () => {
         "id",
         "kind",
         "quoteId",
+        "refusedAt",
         "state",
         "threadId",
         "topic",
@@ -601,6 +608,38 @@ describe("news for the buyer", () => {
     const [row] = await newsOf(buyer);
     expect([row?.state, row?.tries]).toEqual(["sent", 2]);
     expect(row?.actionId).not.toBe(answer.action.id);
+  });
+
+  it("keeps news the provider refused for the buyer's next text, and never offers it again by itself", async () => {
+    const set = setUp();
+    const buyer = await dealerBuyer(set.h, database);
+    // The provider holds an opt-out for the number that Ambaron's own switch does not know of.
+    set.h.messaging.optOutAtProvider(buyer.phone);
+    const answer = await classAndNews(set, buyer, "car_gone");
+    if (answer.status !== "texted") throw new Error("not texted");
+    expect(await set.h.ambaron.outbox.dispatch(buyer.scope, answer.action.id)).toMatchObject({
+      status: "failed",
+      optedOut: true,
+    });
+    await set.news.settle(buyer.customerId);
+    const [held] = await newsOf(buyer);
+    expect([held?.state, held?.actionId, held?.refusedAt === null]).toEqual([
+      "waiting",
+      null,
+      false,
+    ]);
+    expect(await set.news.sendWaiting()).toBe(0);
+    expect(await set.news.sendWaiting()).toBe(0);
+    const note = await buyer.scope.run((tx) => passThreadsForNote(tx, buyer.customerId));
+    expect(note[0]?.unsentNews).toEqual([{ kind: "car_gone", topic: null, state: "waiting" }]);
+    // The buyer texts again, which lifts the provider's block: the news goes, once.
+    await finishEvent(database, buyer.eventId);
+    set.h.clock.advanceMinutes(5);
+    await set.h.text(buyer.phone, "any news?");
+    expect(await set.news.sendWaiting()).toBe(1);
+    expect((await newsOf(buyer)).map((row) => [row.state, row.refusedAt])).toEqual([
+      ["sent", null],
+    ]);
   });
 
   it("never offers again news whose text's outcome is unknown", async () => {

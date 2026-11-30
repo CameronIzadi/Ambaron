@@ -9,7 +9,8 @@ CREATE TABLE "dealer_news" (
 	"state" text DEFAULT 'waiting' NOT NULL,
 	"tries" integer DEFAULT 0 NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"action_id" uuid
+	"action_id" uuid,
+	"refused_at" timestamp with time zone
 );
 --> statement-breakpoint
 ALTER TABLE "dealer_emails" ADD COLUMN "reply_class" text;--> statement-breakpoint

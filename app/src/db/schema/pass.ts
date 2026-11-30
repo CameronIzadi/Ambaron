@@ -797,6 +797,12 @@ export const dealerNews = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
     /** The latest text that carries it: set while queued, sent or unknown; null while waiting. */
     actionId: uuid("action_id").references(() => actions.id),
+    /**
+     * When the texting provider last refused a text of it (an opt-out held at the provider, or any
+     * other definite refusal): it then waits for the buyer's next text and is not offered again by
+     * itself before. Null otherwise.
+     */
+    refusedAt: ts("refused_at"),
   },
   (t) => [
     uniqueIndex("dealer_news_email_kind").on(t.emailId, t.kind),

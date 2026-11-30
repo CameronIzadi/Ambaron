@@ -15,7 +15,7 @@
 // of systemRun users.
 
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import type { ActionRow, Outbox } from "../actions/outbox.js";
+import { type ActionRow, type Outbox, STALE_REASON, UNASKED_HELD } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -167,22 +167,42 @@ async function replySent(tx: Tx, eventId: string | null, kind: DealerReplyKind |
   return reply?.status === "sent" && (reply.payload as { replyKind?: unknown }).replyKind === kind;
 }
 
+/** Why the outbox ended a text unsent before reaching the provider: its fixed words. */
+const HELD_BEFORE_THE_PROVIDER = [...Object.values(UNASKED_HELD), STALE_REASON];
+
 /**
  * Moves the news whose text has an outcome to where it now stands: sent; unknown, never offered
- * again; or back to waiting when the text was held, expired, refused or cancelled, to be offered
- * again under a new key. For one buyer, or for every buyer as the owner when none is named.
+ * again; or back to waiting, to be offered again under a new key: at once when the outbox held
+ * the text before the provider (STOP, quiet hours, the day's cap, too long waiting) or it was
+ * cancelled; and only after the buyer's next text when the provider refused it (an opt-out the
+ * provider holds, or any other definite refusal), so news never goes back by itself to a number
+ * the provider turned away. For one buyer, or for every buyer as the owner when none is named.
  */
 export async function settleQueuedNews(tx: Tx, customerId?: string): Promise<void> {
   const whose = customerId ? sql`and n.customer_id = ${customerId}` : sql``;
+  const held = sql.join(
+    HELD_BEFORE_THE_PROVIDER.map((reason) => sql`${reason}`),
+    sql`, `,
+  );
   await tx.execute(sql`update ${dealerNews} n set state = 'sent' from ${actions} a
     where a.id = n.action_id and n.state = 'queued' and a.status = 'sent' ${whose}`);
   await tx.execute(sql`update ${dealerNews} n set state = 'unknown' from ${actions} a
     where a.id = n.action_id and n.state = 'queued' and a.status = 'unknown' ${whose}`);
-  await tx.execute(sql`update ${dealerNews} n set state = 'waiting', action_id = null
+  await tx.execute(sql`update ${dealerNews} n set state = 'waiting', action_id = null,
+      refused_at = case when a.status = 'failed' and coalesce(a.error, '') not in (${held})
+        then a.updated_at else null end
     from ${actions} a
     where a.id = n.action_id and n.state = 'queued' and a.status in ('failed', 'cancelled')
       ${whose}`);
 }
+
+/**
+ * Whether a waiting row may be offered now: it was never refused by the provider, or the buyer
+ * has texted since it was.
+ */
+const offerable = sql`(${dealerNews.refusedAt} is null or exists (select 1 from ${messages} m
+  where m.customer_id = ${dealerNews.customerId} and m.direction = 'in'
+    and m.created_at > ${dealerNews.refusedAt}))`;
 
 /** Records and sends the buyer's news from dealers' runs, as the owner. */
 export class DealerNewsDesk {
@@ -288,7 +308,12 @@ export class DealerNewsDesk {
     });
     await tx
       .update(dealerNews)
-      .set({ state: "queued", actionId: action.id, tries: sql`${dealerNews.tries} + 1` })
+      .set({
+        state: "queued",
+        actionId: action.id,
+        tries: sql`${dealerNews.tries} + 1`,
+        refusedAt: null,
+      })
       .where(
         and(
           eq(dealerNews.customerId, input.customerId),
@@ -474,7 +499,7 @@ export class DealerNewsDesk {
         })
         .from(dealerNews)
         .innerJoin(customers, eq(customers.id, dealerNews.customerId))
-        .where(and(eq(dealerNews.state, "waiting"), isNull(customers.unaskedOffAt)))
+        .where(and(eq(dealerNews.state, "waiting"), isNull(customers.unaskedOffAt), offerable))
         .groupBy(dealerNews.customerId, customers.timezone)
         .orderBy(asc(sql`min(${dealerNews.createdAt})`))
         .limit(limit * 4);
@@ -497,7 +522,9 @@ export class DealerNewsDesk {
         const rows = await tx
           .select()
           .from(dealerNews)
-          .where(and(eq(dealerNews.customerId, customerId), eq(dealerNews.state, "waiting")))
+          .where(
+            and(eq(dealerNews.customerId, customerId), eq(dealerNews.state, "waiting"), offerable),
+          )
           .orderBy(asc(dealerNews.createdAt), asc(dealerNews.id))
           .limit(NEWS_PER_TEXT);
         if (rows.length === 0) {

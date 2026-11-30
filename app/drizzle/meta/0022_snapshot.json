@@ -1,6 +1,6 @@
 {
-  "id": "2dfe5614-e9f8-483d-b718-d97295b4ddac",
-  "prevId": "be025084-90ec-4ddd-b124-e83055c9e983",
+  "id": "942b42cf-02fc-4b7f-bd13-864dcd4afcc4",
+  "prevId": "6e44f5e2-8283-4094-9bd9-a1f78206fabf",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3331,6 +3331,12 @@
         "action_id": {
           "name": "action_id",
           "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refused_at": {
+          "name": "refused_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         }
