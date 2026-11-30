@@ -50,7 +50,7 @@ afterAll(async () => {
 const ZERO = "00000000-0000-0000-0000-000000000000";
 const LINK = secretPlaceholder("plan_link");
 /** The middle dot of a card's lines, written as an escape so this file stays ASCII. */
-const DOT = " · ";
+const DOT = " \u00b7 ";
 
 // Three cars, all from a Miami ZIP code's search. The first two are at Florida dealers that list
 // no fee of their own; the third is at a dealer in Georgia.

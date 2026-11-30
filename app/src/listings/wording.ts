@@ -190,7 +190,7 @@ export function milesText(miles: number): string {
 }
 
 /**
- * A card's line of price and miles, "$25,480 · 31,204 miles", or null when the car has
+ * A card's line of price and miles, "$25,480 \u00b7 31,204 miles", or null when the car has
  * neither. The comparison of cars uses it too, so the two lines cannot differ.
  */
 export function priceAndMilesLine(row: Pick<CardFacts, "price" | "miles">): string | null {

@@ -139,7 +139,7 @@ Every other state and the District of Columbia has no line, each with its reason
 
 `dealerFeeFromListing({ price, priceWithFees, estimatedDealerFees, feeDisclosure })`, all nullable plain values, gives the seam's `DealerFee` by this rule, in this order:
 
-1. `price_with_fees` above `price`: `disclosed`, with the difference.
+1. `price_with_fees` above a `price` that is itself above zero: `disclosed`, with the difference. A price of 0 is no price, so nothing is subtracted from it and the rule goes on to the next step.
 2. Else a `fee_disclosure` of `no_dealer_fees` or `included`: `none` (a fee inside the price adds nothing to it), whatever `estimated_dealer_fees` says.
 3. Else an `estimated_dealer_fees` from 1 to 9,999: `disclosed`, with it.
 4. Else `not_disclosed`.

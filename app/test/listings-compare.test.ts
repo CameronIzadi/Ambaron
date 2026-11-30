@@ -15,7 +15,7 @@ import {
 } from "../src/listings/compare.js";
 
 /** The middle dot of a card's lines, written as an escape so this file stays ASCII. */
-const DOT = " · ";
+const DOT = " \u00b7 ";
 
 const CRV: ComparedCar = {
   year: 2022,
