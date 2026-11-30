@@ -27,7 +27,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("8e54d3caaf1c3cf21a29c0509a97a2e5c5943dfa58353e9f2148dae7d60a0e8f");
+    expect(hash(RULES)).toBe("7dda50a5fc25c7c0c26c380d97a3f8fcd830fd42fda423c03b6a63c0276ba67e");
     expect(hash(ALERT_RULES)).toBe(
       "87a9f0a86fc9ba682ed844e328cf258d73ce1c05ef693453ddc6f62ce1f30d31",
     );
@@ -46,7 +46,7 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "3ecbc66aad7df348e972127170128fb2c0b3ac922368b5501e9c6ed3278b2dc5",
+      "30c1a0af549703c371d3e7b05faf24677aebed219b360119cfefcc550abe9e0b",
     );
   });
 
@@ -94,9 +94,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "3ae83c31bd8cf4b8f6a8fac2f72309d54bb80e1e56894880f41bb017e5a22e48",
-      third_party: "d203cd369bdcce68fc6f75d5deaff94da44677c336c7897e3c650a8b160700d3",
-      system: "eb3299af6d8c0c8018481d7041651a8958a8cd39bf84a3d9b8c2c9a2ae30cea3",
+      customer: "ac8d161dc37c7e67cc6343db83d7a880e35205c0082f0de8165dcd00dd103bcd",
+      third_party: "b6f8adc8ddcad1ebb02730e85275d8005dbb06bcfe8500631a01c97e4b6e97a5",
+      system: "5e6c575ea86dd2143e39d8b29b6fd0d342424c866107de94d375c4b43ec06a29",
       alert: "543f9e6c503f9cf8c0a5cc76210ebec3647d0f84bf55689ee2ce4a6254cdd80a",
     });
   });
@@ -113,7 +113,7 @@ describe("the rule lines each part of phase 1 adds", () => {
         expect(part, name).toEqual({ buyer: [], alert: [] });
       }
     }
-    expect(PASS_RULE_LINES.buyer).toHaveLength(4);
+    expect(PASS_RULE_LINES.buyer).toHaveLength(6);
     expect(PASS_RULE_LINES.alert).toEqual([]);
     expect(SHIPPING_RULE_LINES.buyer).toHaveLength(1);
     expect(SHIPPING_RULE_LINES.alert).toEqual([]);

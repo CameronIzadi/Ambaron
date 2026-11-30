@@ -539,6 +539,30 @@ describe("the buyer's plan in the note", () => {
     });
   });
 
+  it("ends with the buyer's Buying Pass in a run of the buyer's own, as the runner hands it on, and in no other run", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const phone = newPhone();
+    await h.text(phone, "what about the buying pass?");
+    const asked = knownOf(stateNoteOf(h.model.requests.at(-1) ?? { messages: [] }));
+    expect(Object.keys(asked).at(-1)).toBe("buyer_pass");
+    expect(asked.buyer_pass).toEqual({ on_sale: true, status: "none" });
+    const scope = await h.scopeFor(phone);
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    for (const trust of ["third_party", "system", "alert"] as const) {
+      const note = stateNoteOf(
+        await buildContext(scope, {
+          trust,
+          clock: h.clock,
+          conversationId,
+          pass: { onSale: true, settings: h.ambaron.config },
+        }),
+      );
+      expect(knownOf(note), trust).not.toHaveProperty("buyer_pass");
+    }
+  });
+
   it("is left out when no plan settings are given, and no limits are made up", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const phone = newPhone();

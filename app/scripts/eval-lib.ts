@@ -38,6 +38,7 @@ import {
   searches,
 } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { ensureDealer, storeSiteReading } from "../src/dealers/directory.js";
 import type { FakeCar } from "../src/listings/fake.js";
 import { FEE_DISCLOSURES } from "../src/listings/types.js";
 import { EvalStandIn } from "./eval-stand-in.js";
@@ -614,6 +615,14 @@ const ScenarioFile = z.strictObject({
         plan: z.enum(["free", "plus"]).optional(),
         /** How many of the buyer's texts this month have already been answered by a model. */
         texts_used: z.number().int().min(0).max(1000).optional(),
+        /** PASS_SALES for this scenario. Left out, on, as profileConfig has it. */
+        pass_sales: z.enum(["on", "off"]).optional(),
+        /**
+         * How many of the stand-in listings provider's made-up dealers publish a sales email when
+         * the scenario starts, in the provider's order, so the reach shown before paying can count
+         * them (docs/pass.md). Left out, none: the made-up dealers publish no address.
+         */
+        dealers_with_sales_email: z.number().int().min(0).max(6).optional(),
         steps: z.array(Step).min(1).max(12),
       }),
     )
@@ -1260,6 +1269,42 @@ function writtenByModel(body: string, written: readonly string[]): boolean {
   });
 }
 
+/**
+ * Puts the first `count` of the stand-in's made-up dealers on Ambaron's list with a sales email
+ * their site publishes, as a reading of it would store one, so the reach can count them. Their
+ * addresses are on .example and reach nobody.
+ */
+async function publishSalesEmails(ambaron: Ambaron, count: number, at: Date): Promise<void> {
+  for (const made of (ambaron.fakeListings?.dealers ?? []).slice(0, count)) {
+    const dealer = await ensureDealer(ambaron.db, {
+      provider: ambaron.fakeListings?.name ?? "stand-in",
+      providerRef: made.dealer_id,
+      name: made.name,
+      website: made.website,
+    });
+    const host = made.website
+      ? new URL(made.website).hostname.replace(/^www\./, "")
+      : "dealer.example";
+    await storeSiteReading(ambaron.db, dealer.id, {
+      state: "read",
+      stoppedAt: null,
+      reason: null,
+      pages: [made.website ?? `https://${host}/`],
+      address: {
+        address: `sales@${host}`,
+        kind: "role",
+        sourceUrl: `https://${host}/contact`,
+        title: "Sales",
+      },
+      form: null,
+      formByScript: false,
+      siteMaker: null,
+      hiddenAddressSeen: false,
+      readAt: at,
+    });
+  }
+}
+
 export async function runScenario(input: {
   file: ScenarioFile;
   scenario: Scenario;
@@ -1275,7 +1320,11 @@ export async function runScenario(input: {
   const clock = new EvalClock(start);
   // Events wait in the queue until the eval runs them, so that a step can hand in several texts
   // before any is answered, as a buyer who texts quickly would.
-  const ambaron = createAmbaron(input.config, {
+  const config: Config =
+    scenario.pass_sales === undefined
+      ? input.config
+      : { ...input.config, PASS_SALES: scenario.pass_sales };
+  const ambaron = createAmbaron(config, {
     clock,
     inlineQueueMode: "manual",
     ...(input.standIn ? { model: input.standIn } : {}),
@@ -1297,6 +1346,7 @@ export async function runScenario(input: {
     const { messaging } = ambaron.fakes;
     const queue = ambaron.inlineQueue;
     const customerId = await makeBuyer(ambaron, file, scenario, start);
+    await publishSalesEmails(ambaron, scenario.dealers_with_sales_email ?? 0, start);
     const stage: Stage = { ambaron, clock, customerId, labels: new Map() };
     // The buyer's earlier texts, if the scenario gave any, are not part of any step.
     const seenEvents = new Set(

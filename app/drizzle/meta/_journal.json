@@ -148,6 +148,20 @@
       "when": 1796070566365,
       "tag": "0020_search_resumed_at_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796077495742,
+      "tag": "0021_pass_reach",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796077496618,
+      "tag": "0022_pass_reach_rights",
+      "breakpoints": true
     }
   ]
 }

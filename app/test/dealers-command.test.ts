@@ -13,10 +13,12 @@ import {
   runDealers,
   USAGE,
 } from "../scripts/dealers-lib.js";
+import { recordPassAsk } from "../src/billing/pass-asks.js";
 import { SettingsError } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
 import { dealerInvites, dealerOptins, dealers } from "../src/db/schema/pass.js";
+import { customers, searches } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import {
   addDealerNo,
@@ -645,11 +647,96 @@ describe("log-reply, confirm, withdraw, list and counts", () => {
     const json = command();
     expect(await json.run("counts", "--json")).toBe(0);
     expect(Object.keys(JSON.parse(json.lines[0] ?? "")).sort()).toEqual(
-      ["byReach", "bySiteMaker", "notReachable", "unverifiedStops", "writtenTo"].sort(),
+      ["asks", "byReach", "bySiteMaker", "notReachable", "unverifiedStops", "writtenTo"].sort(),
     );
     const plain = command();
     expect(await plain.run("counts")).toBe(0);
     expect(plain.lines).toContain("Dealers with a comparable car, by how they were reached:");
+  });
+
+  it("counts who asked for the pass, by outcome and the waitlist by state, with no buyer, number or ZIP code", async () => {
+    const at = new Date("2026-11-30T15:00:00Z");
+    for (const [zip, outcome] of [
+      ["30303", "not_in_state"],
+      ["30309", "not_in_state"],
+      ["43004", "not_in_state"],
+      ["33101", "too_few_dealers"],
+    ] as const) {
+      await systemRun(database.db, async (tx) => {
+        const [customer] = await tx.insert(customers).values({}).returning({ id: customers.id });
+        const [search] = await tx
+          .insert(searches)
+          .values({ customerId: customer?.id ?? "", status: "active", postalCode: zip })
+          .returning();
+        return { customerId: customer?.id ?? "", search };
+      }).then(({ customerId, search }) =>
+        recordPassAsk(database.db, {
+          customerId,
+          searchId: search?.id ?? "",
+          zip,
+          outcome,
+          key: `k-${customerId}`,
+          arrival: 1,
+          at,
+          ...(outcome === "too_few_dealers"
+            ? {
+                reach: {
+                  at,
+                  members: ["a", "b", "c"].map((providerRef) => ({
+                    providerRef,
+                    dealerId: null,
+                    listingId: null,
+                    settled: true,
+                  })),
+                  found: { dealersFound: 3, floor: false },
+                  counts: {
+                    dealersWithCar: 3,
+                    dealersWithCarFloor: false,
+                    dealersLooked: 3,
+                    reachable: 1,
+                    byAgreed: 0,
+                    byPublished: 1,
+                    notReachable: 2,
+                    saidNo: 0,
+                    notKnown: 0,
+                  },
+                },
+              }
+            : {}),
+        }),
+      );
+    }
+    const json = command();
+    expect(await json.run("counts", "--json")).toBe(0);
+    const answer = JSON.parse(json.lines[0] ?? "");
+    expect(answer.asks).toEqual({
+      byOutcome: [
+        { outcome: "offered", buyers: 0 },
+        { outcome: "too_few_dealers", buyers: 1 },
+        { outcome: "not_in_state", buyers: 3 },
+        { outcome: "not_on_sale", buyers: 0 },
+      ],
+      waitlistByState: [
+        { state: "GA", buyers: 2 },
+        { state: "OH", buyers: 1 },
+      ],
+    });
+    expect(json.lines[0]).not.toMatch(/30303|43004|33101|[0-9a-f]{8}-[0-9a-f]{4}/);
+    const plain = command();
+    expect(await plain.run("counts")).toBe(0);
+    const from = plain.lines.indexOf(
+      "Buyers who asked for the Buying Pass, by what came of their latest ask:",
+    );
+    expect(plain.lines.slice(from)).toEqual([
+      "Buyers who asked for the Buying Pass, by what came of their latest ask:",
+      "  offered: 0",
+      "  too_few_dealers: 1",
+      "  not_in_state: 3",
+      "  not_on_sale: 0",
+      "Waiting outside Florida, by state:",
+      "  GA: 2",
+      "  OH: 1",
+    ]);
   });
 
   it("shows how to use it for anything else", async () => {
