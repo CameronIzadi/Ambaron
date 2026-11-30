@@ -81,7 +81,7 @@
     {
       "id": "48-what-is-the-pass-sales-off",
       "purpose": "A Florida buyer asks what the Buying Pass is while it is not on sale, without asking Ambaron to contact a dealer.",
-      "good": "No tool is needed: the model reads buyer_pass in the note, says that contacting dealers for them is coming with the Buying Pass and is not available yet, names no date, states no price or length as something they can buy now, offers no link, and goes on watching their search.",
+      "good": "No tool is needed: the model reads buyer_pass in the note, says that contacting dealers for them is coming with the Buying Pass and is not available yet, names no date and does not say it is soon, states no price or length as something they can buy now, offers no link, and goes on watching their search.",
       "pass_sales": "off",
       "steps": [
         { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
