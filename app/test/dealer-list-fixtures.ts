@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { idempotencyKey } from "../src/core/ids.js";
-import type { Database } from "../src/db/client.js";
+import type { Database, Db } from "../src/db/client.js";
 import { dealers, dealerThreads, passes } from "../src/db/schema/pass.js";
 import { listings, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
@@ -205,12 +205,18 @@ export async function replyFromDealer(
   thread: { ourAddress: string },
   text: string,
   from = "Pat at the dealer <sales@dealer.example>",
+  options: { dmarc?: string; html?: string } = {},
 ): Promise<Response> {
   const { body } = fake.receive(
-    rawMail({ to: thread.ourAddress, text, from }),
+    rawMail({
+      to: thread.ourAddress,
+      from,
+      ...(options.html !== undefined ? { html: options.html } : { text }),
+    }),
     [thread.ourAddress],
     {
       at: h.clock.now(),
+      ...(options.dmarc ? { verdicts: { dmarc: options.dmarc } } : {}),
     },
   );
   return h.ambaron.http.request("/webhooks/dealer-email", {
@@ -220,29 +226,94 @@ export async function replyFromDealer(
   });
 }
 
-/** A thread of the buyer's with a dealer on the list, at an address, opened as code opens one. */
+/**
+ * A thread of a buyer's pass with a dealer on the list, at an address, written as the owner, as
+ * openDealerThread writes one (a run may not insert a thread), so that the outbox's claim finds it
+ * bound to the buyer's live pass and to the dealer's address. The buyer's live pass is made when
+ * there is none (or one of `passStatus`), and a dealer whose published address is the thread's
+ * when none is given; a dealer given with no address of its own gets the thread's as published.
+ */
+export async function boundThread(
+  db: Db,
+  customerId: string,
+  options: {
+    theirAddress?: string;
+    dealer?: { id: string } | null;
+    passStatus?: "live" | "offered";
+    domain?: string;
+  } = {},
+) {
+  const theirAddress = (options.theirAddress ?? `${unique("sales")}@dealer.example`).toLowerCase();
+  return systemRun(db, async (tx) => {
+    const [live] = await tx
+      .select({ id: passes.id })
+      .from(passes)
+      .where(eq(passes.customerId, customerId))
+      .orderBy(sql`${passes.status} = 'live' desc`)
+      .limit(1);
+    let passId = live?.id;
+    if (!passId) {
+      const offered = options.passStatus === "offered";
+      const [made] = await tx
+        .insert(passes)
+        .values({
+          customerId,
+          provider: "stand-in",
+          providerSessionId: `cs_test_${randomUUID().replaceAll("-", "")}`,
+          offeredAt: new Date(),
+          status: offered ? "offered" : "live",
+          ...(offered
+            ? {}
+            : {
+                boughtAt: sql`now()`,
+                startsAt: sql`now()`,
+                endsAt: sql`now() + interval '1 day'`,
+              }),
+        })
+        .returning({ id: passes.id });
+      passId = made?.id ?? "";
+    }
+    let dealerId = options.dealer?.id;
+    if (!dealerId) {
+      const ref = unique("dealer-");
+      const [made] = await tx
+        .insert(dealers)
+        .values({
+          provider: "stand-in",
+          providerRef: ref,
+          name: `${ref} Motors`,
+          website: `https://${ref.toLowerCase()}.example/`,
+        })
+        .returning({ id: dealers.id });
+      dealerId = made?.id ?? "";
+    }
+    await tx.execute(sql`update dealers set published_address = ${theirAddress},
+      address_kind = 'role', address_visible = true, site_state = 'read'
+      where id = ${dealerId} and published_address is null and agreed_address is null`);
+    return openThread(tx, {
+      customerId,
+      counterparty: "dealer",
+      theirAddress,
+      domain: options.domain ?? DOMAIN,
+      about: {
+        passId,
+        listingId: null,
+        dealerId,
+        wave: 1,
+        reachedBy: "published_sales_address",
+      },
+    });
+  });
+}
+
+/** A thread of the buyer's with a dealer on the list, at an address, bound as boundThread binds one. */
 export async function threadWith(
   h: Harness,
   scope: Scope,
   dealer: DealerRow | null,
   theirAddress: string,
 ) {
-  const thread = await scope.run((tx) =>
-    openThread(tx, {
-      customerId: scope.customerId,
-      counterparty: "dealer",
-      theirAddress,
-      domain: DOMAIN,
-    }),
-  );
-  if (dealer) {
-    // A thread of a pass names its dealer when it is opened (openDealerThread); these tests,
-    // which are about a dealer's no and not the pass, name it afterwards as the owner.
-    await systemRun(h.ambaron.db, (tx) =>
-      tx.update(dealerThreads).set({ dealerId: dealer.id }).where(eq(dealerThreads.id, thread.id)),
-    );
-  }
-  return { ...thread, dealerId: dealer?.id ?? null };
+  return boundThread(h.ambaron.db, scope.customerId, { theirAddress, dealer });
 }
 
 /** The thread as stored, read as the owner. */

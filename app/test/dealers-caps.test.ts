@@ -46,18 +46,15 @@ function open(
   wave: 1 | 2 = 1,
   fullQuote?: () => Promise<boolean>,
 ) {
-  return buyer.scope.run((tx) =>
-    openDealerThread(
-      tx,
-      {
-        outreach: h.ambaron.dealerOutreach,
-        settings: h.ambaron.config,
-        domain: DOMAIN,
-        now: h.clock.now(),
-        ...(fullQuote ? { fullQuote } : {}),
-      },
-      { customerId: buyer.scope.customerId, listingId, wave },
-    ),
+  return openDealerThread(
+    h.ambaron.db,
+    {
+      settings: h.ambaron.config,
+      domain: DOMAIN,
+      now: h.clock.now(),
+      ...(fullQuote ? { fullQuote } : {}),
+    },
+    { customerId: buyer.scope.customerId, listingId, wave },
   );
 }
 
@@ -241,6 +238,73 @@ describe("opening a thread with a dealer for a pass", () => {
   });
 });
 
+describe("the record of every look, and openings at once", () => {
+  it("keeps the form's facts for a reachable dealer too, and a later look refreshes the row", async () => {
+    const { h } = listApp(database);
+    const { buyer, passId } = await ready(h);
+    const { dealer, listingId } = await carAtNewDealer(h, buyer, {
+      reading: {
+        state: "read",
+        stoppedAt: null,
+        reason: null,
+        pages: ["https://dealer.example/"],
+        address: {
+          address: `sales@${unique("form")}.example`,
+          kind: "role",
+          sourceUrl: "https://dealer.example/contact",
+          title: null,
+        },
+        form: {
+          url: "https://dealer.example/contact",
+          fields: [{ kind: "phone", label: null, required: true }],
+          challenge: false,
+          complete: true,
+        },
+        formByScript: false,
+        siteMaker: null,
+        hiddenAddressSeen: false,
+        readAt: new Date(),
+      },
+    });
+    opened(await open(h, buyer, listingId));
+    const [first] = await recordsOf(passId);
+    expect(first).toMatchObject({
+      dealerId: dealer.id,
+      reach: "published_sales_address",
+      hasForm: "yes",
+      formDemandsPhone: "yes",
+    });
+    h.clock.advanceMinutes(60);
+    expect((await open(h, buyer, listingId)).status).toBe("exists");
+    const [again] = await recordsOf(passId);
+    expect(again?.lookedAt.getTime()).toBeGreaterThan(first?.lookedAt.getTime() ?? 0);
+  });
+
+  it("opens one of two at once when the wave has room for one", async () => {
+    const { h } = listApp(database, { PASS_WAVE_SIZE: "1", PASS_SECOND_WAVE_MIN_QUOTES: "1" });
+    const { buyer } = await ready(h);
+    const a = await carAtNewDealer(h, buyer);
+    const b = await carAtNewDealer(h, buyer);
+    const both = await Promise.all([open(h, buyer, a.listingId), open(h, buyer, b.listingId)]);
+    expect(both.map((one) => one.status).sort()).toEqual(["opened", "refused"]);
+  });
+
+  it("refuses a pass whose end has passed, though its row still says live", async () => {
+    const { h } = listApp(database);
+    const { buyer, passId } = await ready(h);
+    const car = await carAtNewDealer(h, buyer);
+    await systemRun(database.db, (tx) =>
+      tx.execute(
+        sql`update passes set starts_at = now() - interval '2 days', bought_at = now() - interval '2 days', ends_at = now() - interval '1 second' where id = ${passId}`,
+      ),
+    );
+    expect(await open(h, buyer, car.listingId)).toEqual({
+      status: "refused",
+      reason: OPEN_THREAD_REFUSED.noPass,
+    });
+  });
+});
+
 describe("the caps of a pass", () => {
   it("opens five dealers in a wave and refuses the sixth", async () => {
     const { h } = listApp(database);
@@ -314,6 +378,7 @@ describe("the second wave", () => {
     const asked = (quotes: boolean) =>
       buyer.scope.run((tx) =>
         secondWaveMayOpen(tx, {
+          customerId: buyer.scope.customerId,
           passId,
           now: h.clock.now(),
           settings: h.ambaron.config,
@@ -332,6 +397,12 @@ describe("the second wave", () => {
 
 describe("business days on Florida's clock", () => {
   const at = (iso: string) => new Date(iso);
+  it("keeps milliseconds at the boundary", () => {
+    const friday = at("2026-11-13T15:00:00.500Z");
+    expect(businessDaysBetween(friday, at("2026-11-18T15:00:00.499Z"), FLORIDA_TIMEZONE)).toBe(2);
+    expect(businessDaysBetween(friday, at("2026-11-18T15:00:00.500Z"), FLORIDA_TIMEZONE)).toBe(3);
+  });
+
   it("counts Monday to Friday after the first moment, a day only once its time of day is reached", () => {
     // Friday 13 November 2026, 10:00 in Miami.
     const friday = at("2026-11-13T15:00:00Z");
@@ -383,6 +454,8 @@ describe("the counts Cameron reads", () => {
         tx.execute(sql`update dealers set website = null where id = ${noSite.dealer.id}`),
       );
       const thread = opened(await open(h, buyer, reachable.listingId));
+      // Written to only once an email of the thread went out.
+      expect((await sendInThread(h, buyer.scope, thread.id)).status).toBe("sent");
       await open(h, buyer, formOnly.listingId);
       await open(h, buyer, noSite.listingId);
       await systemRun(own.db, (tx) =>

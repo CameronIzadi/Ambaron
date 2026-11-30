@@ -3,7 +3,13 @@
 
 import { describe, expect, it } from "vitest";
 import type { StoredFormField } from "../src/db/schema/pass.js";
-import { type DealerRow, reachOf, type SuppressionRow, storedFact } from "../src/dealers/reach.js";
+import {
+  type DealerRow,
+  formFactsOf,
+  reachOf,
+  type SuppressionRow,
+  storedFact,
+} from "../src/dealers/reach.js";
 
 const DEALER_ID = "11111111-1111-4111-8111-111111111111";
 
@@ -14,37 +20,21 @@ function dealer(over: Partial<DealerRow> = {}): DealerRow {
     providerRef: "d1",
     name: "Bayside Motors",
     website: "https://bayside.example/",
-    firstSeenAt: new Date("2026-11-29T00:00:00Z"),
     publishedAddress: null,
     addressKind: null,
-    addressSourceUrl: null,
     addressVisible: null,
-    addressTitle: null,
-    addressFoundAt: null,
     formUrl: null,
     formFields: null,
-    formChallenge: null,
     formByScript: false,
-    formFoundAt: null,
-    siteMaker: null,
+    formComplete: null,
     siteState: "unread",
     siteRefusedStep: null,
-    siteReadAt: null,
     agreedAddress: null,
-    agreedVia: null,
-    agreedAt: null,
-    agreedOptinId: null,
-    askedAboutFutureAt: null,
     ...over,
   };
 }
 
-const AGREED = {
-  agreedAddress: "quotes@bayside.example",
-  agreedVia: "invite" as const,
-  agreedAt: new Date(),
-  agreedOptinId: "22222222-2222-4222-8222-222222222222",
-};
+const AGREED = { agreedAddress: "quotes@bayside.example" };
 const ROLE = {
   publishedAddress: "sales@bayside.example",
   addressKind: "role" as const,
@@ -124,11 +114,13 @@ describe("reachOf", () => {
     ).toMatchObject({ kind: "published_sales_address" });
   });
 
-  it("never uses an address stored as not visible", () => {
-    expect(reachOf(dealer({ ...ROLE, addressVisible: false }), [])).toMatchObject({
-      kind: "not_reachable",
-      reason: "no_visible_address",
-    });
+  it("uses a published address only when it is stored as visible: not visible and not known are the same", () => {
+    for (const addressVisible of [false, null]) {
+      expect(
+        reachOf(dealer({ ...ROLE, addressVisible }), []),
+        String(addressVisible),
+      ).toMatchObject({ kind: "not_reachable", reason: "no_visible_address" });
+    }
   });
 
   it("says why a dealer cannot be written to, with its form's two facts", () => {
@@ -156,7 +148,7 @@ describe("reachOf", () => {
       reason: "no_visible_address",
       refusedAt: null,
       hasForm: false,
-      formDemandsPhone: false,
+      formDemandsPhone: "unknown",
     });
     expect(reachOf(dealer({ siteState: "read", formByScript: true }), [])).toMatchObject({
       hasForm: "unknown",
@@ -167,14 +159,29 @@ describe("reachOf", () => {
       hasForm: true,
       formDemandsPhone: true,
     });
-    expect(reachOf(dealer({ ...withForm, formFields: PHONE_OPTIONAL }), [])).toMatchObject({
-      hasForm: true,
-      formDemandsPhone: false,
-    });
+    expect(
+      reachOf(dealer({ ...withForm, formFields: PHONE_OPTIONAL, formComplete: true }), []),
+    ).toMatchObject({ hasForm: true, formDemandsPhone: false });
+    // A form read only in part may demand a phone among the fields not read.
+    for (const formComplete of [false, null]) {
+      expect(
+        reachOf(dealer({ ...withForm, formFields: PHONE_OPTIONAL, formComplete }), []),
+      ).toMatchObject({ hasForm: true, formDemandsPhone: "unknown" });
+    }
     // A form found on a later page before the site refused still counts.
     expect(
       reachOf(dealer({ ...withForm, siteState: "refused", siteRefusedStep: "later_page" }), []),
     ).toMatchObject({ reason: "site_refused", refusedAt: "later_page", hasForm: true });
+  });
+
+  it("gives the form's facts for every dealer, reachable or not", () => {
+    const withForm = {
+      ...ROLE,
+      formUrl: "https://bayside.example/contact",
+      formFields: PHONE_REQUIRED,
+    };
+    expect(formFactsOf(dealer(withForm))).toEqual({ hasForm: true, formDemandsPhone: true });
+    expect(reachOf(dealer(withForm), [])).toMatchObject({ kind: "published_sales_address" });
   });
 
   it("stores each fact as yes, no or unknown", () => {

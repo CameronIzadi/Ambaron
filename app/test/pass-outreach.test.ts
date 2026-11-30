@@ -16,7 +16,7 @@ import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import { FakeDealerEmail } from "../src/dealers/fake.js";
 import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing.js";
 import { type DealerOutreach, noOutreach } from "../src/dealers/outreach.js";
-import { openThread } from "../src/dealers/threads.js";
+import { boundThread } from "./dealer-list-fixtures.js";
 import { freshDatabase, harness, newPhone, replyOnce } from "./helpers.js";
 
 let database: Database;
@@ -36,14 +36,11 @@ async function setUp() {
   const phone = newPhone();
   await h.text(phone, "hi");
   const scope = await h.scopeFor(phone);
-  const thread = await scope.run((tx) =>
-    openThread(tx, {
-      customerId: scope.customerId,
-      counterparty: "dealer",
-      theirAddress: "sales@dealer.example",
-      domain: "deals.example.org",
-    }),
-  );
+  const thread = await boundThread(h.ambaron.db, scope.customerId, {
+    theirAddress: "sales@dealer.example",
+    domain: "deals.example.org",
+    passStatus: "offered",
+  });
   const fake = h.ambaron.fakeDealerEmail ?? new FakeDealerEmail();
   return { h, scope, thread, fake };
 }
@@ -67,25 +64,25 @@ function record(s: Setup, outreach: DealerOutreach) {
   );
 }
 
-/** A live pass for the buyer, as a paid answer leaves one, ending in a day. */
+/**
+ * The buyer's pass made live, as a paid answer leaves one, ending in a day: the offered pass the
+ * thread was opened under (boundThread), so the thread stays bound to the buyer's live pass.
+ */
 async function livePass(s: Setup): Promise<string> {
   const [row] = await systemRun(database.db, (tx) =>
     tx
-      .insert(passes)
-      .values({
-        customerId: s.scope.customerId,
-        provider: "stand-in",
-        providerSessionId: `cs_test_${randomUUID().replaceAll("-", "")}`,
-        offeredAt: new Date(),
+      .update(passes)
+      .set({
         status: "live",
         boughtAt: sql`now()`,
         startsAt: sql`now()`,
         endsAt: sql`now() + interval '1 day'`,
       })
+      .where(and(eq(passes.customerId, s.scope.customerId), eq(passes.status, "offered")))
       .returning({ id: passes.id }),
   );
   if (!row) {
-    throw new Error("the pass was not stored");
+    throw new Error("the pass was not made live");
   }
   return row.id;
 }

@@ -3,19 +3,21 @@
 // reasons; one function says whether the second wave may open, over stored rows. Nothing calls
 // either yet but tests: the tool and the buyer's approval of the first email are a later piece.
 //
-// Both work in the buyer's own scope, as the run role: everything they read (the pass, the car,
-// the buyer's search, the shared list and its no) the run role may read, and the thread and the
-// record of the reach are the buyer's own rows.
+// A thread exists only by this path: the run role may not insert one (the dealer list's
+// migration), so openDealerThread writes it as the owner role, after its checks, and reads every
+// row it decides by with the buyer's id in its condition. That is why this file is among those
+// allowed systemRun (test/architecture.test.ts).
 
-import { and, count, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, count, eq, inArray, sql } from "drizzle-orm";
+import { type BuyerPass, entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import { isFloridaZip, passZipOf } from "../billing/pass-florida.js";
 import type { Config } from "../config.js";
-import type { Tx } from "../db/client.js";
-import { lockCustomer } from "../db/queries.js";
-import { dealerThreads, passes } from "../db/schema/pass.js";
-import { actions, listings } from "../db/schema.js";
-import type { DealerOutreach } from "./outreach.js";
-import { dealerByRef, type Reach, reachOfDealer, recordReach } from "./reach.js";
+import type { Db, Tx } from "../db/client.js";
+import { dealers, dealerThreads, passes } from "../db/schema/pass.js";
+import { actions, customers, listings } from "../db/schema.js";
+import { systemRun } from "../db/scope.js";
+import { lockDealerKeys } from "./locks.js";
+import { REACH_COLUMNS, type Reach, reachOfDealer, recordReach } from "./reach.js";
 import { openThread } from "./threads.js";
 
 /** Why a thread was not opened: fixed words a later text to the buyer is built from. */
@@ -61,21 +63,55 @@ export type OpenedThread =
   | { status: "refused"; reason: OpenThreadRefusal };
 
 /**
+ * The buyer's pass that allows outreach now, or undefined: read once, with the database's own
+ * clock as it is at this moment (clock_timestamp(), not the transaction's start, so a transaction
+ * that waited on the buyer's lock does not judge by when it began), and decided by
+ * entitlementsFor, the one place that says whether a pass gives outreach. Call it after the
+ * buyer's lock is held. Works as the owner and in the buyer's scope.
+ */
+export async function passAllowingOutreach(
+  tx: Tx,
+  customerId: string,
+  settings: PlanSettings,
+): Promise<string | undefined> {
+  const [buyer] = await tx
+    .select({ plan: customers.plan })
+    .from(customers)
+    .where(eq(customers.id, customerId))
+    .limit(1);
+  const [live] = await tx
+    .select({
+      id: passes.id,
+      endsAt: passes.endsAt,
+      asOf: sql<Date>`clock_timestamp()`.mapWith(passes.endsAt),
+    })
+    .from(passes)
+    .where(and(eq(passes.customerId, customerId), eq(passes.status, "live")))
+    .limit(1);
+  if (!buyer || !live?.endsAt) {
+    return undefined;
+  }
+  const pass: BuyerPass = { kind: "live", endsAt: live.endsAt, asOf: live.asOf };
+  return entitlementsFor(buyer.plan, settings, pass).outreach === "pass" ? live.id : undefined;
+}
+
+/**
  * Opens the one thread of the buyer's live pass with the dealer of one of the buyer's cars, at the
- * address reachOf chooses, in the wave asked for. Takes the buyer's lock first, so two openings
- * take turns and the caps hold. Refuses, in fixed reasons: no live pass; the car not the buyer's,
- * or its dealer not in Florida; the buyer's ZIP not in Florida; the dealer not on the list; the
- * dealer or its address said no; no address to write to; PASS_DEALERS_MAX threads already opened
- * by this pass, closed ones included and counted over its whole life; the wave's
- * PASS_WAVE_SIZE used; or, for the second wave, secondWaveMayOpen says no. A thread for this pass
- * and dealer that exists already is returned, whatever the car. Records how reachOf answered for
- * the dealer (pass_dealers) whether or not a thread is opened.
+ * address reachOf chooses, in the wave asked for, as the owner role. Takes the locks in the one
+ * order (src/dealers/locks.ts): the buyer's first, so two openings take turns and the caps hold,
+ * then the dealer's and its addresses', so no suppression commits between the check and the
+ * write. Refuses, in fixed reasons: no pass that allows outreach; the car not the buyer's, or its
+ * dealer not in Florida; the buyer's ZIP not in Florida; the dealer not on the list; the dealer or
+ * its address said no; no address to write to; PASS_DEALERS_MAX threads already opened by this
+ * pass, closed ones included and counted over its whole life; the wave's PASS_WAVE_SIZE used; or,
+ * for the second wave, secondWaveMayOpen says no. A thread for this pass and dealer that exists
+ * already is returned, whatever the car. Records how reachOf answered for the dealer
+ * (pass_dealers), refreshed at every look, whether or not a thread is opened.
  */
 export async function openDealerThread(
-  tx: Tx,
+  db: Db,
   deps: {
-    outreach: DealerOutreach;
-    settings: WaveSettings;
+    settings: WaveSettings & PlanSettings;
     /** DEALER_EMAIL_DOMAIN, which the thread's own address is on. */
     domain: string;
     now: Date;
@@ -83,120 +119,133 @@ export async function openDealerThread(
   },
   input: { customerId: string; listingId: string; wave: 1 | 2 },
 ): Promise<OpenedThread> {
-  await lockCustomer(tx, input.customerId);
-  const refused = (reason: OpenThreadRefusal) => ({ status: "refused", reason }) as const;
-  const passId = await livePassId(tx, input.customerId);
-  if (!passId || !(await deps.outreach.mayContact(tx, input.customerId))) {
-    return refused(OPEN_THREAD_REFUSED.noPass);
-  }
-  const [listing] = await tx
-    .select({
-      id: listings.id,
-      provider: listings.provider,
-      dealerRef: listings.dealerRef,
-      dealerState: listings.dealerState,
-    })
-    .from(listings)
-    .where(and(eq(listings.id, input.listingId), eq(listings.customerId, input.customerId)))
-    .limit(1);
-  if (!listing) {
-    return refused(OPEN_THREAD_REFUSED.listing);
-  }
-  if (listing.dealerState?.toUpperCase() !== "FL") {
-    return refused(OPEN_THREAD_REFUSED.dealerState);
-  }
-  const zip = await passZipOf(tx, input.customerId);
-  if (!zip || !isFloridaZip(zip)) {
-    return refused(OPEN_THREAD_REFUSED.buyerState);
-  }
-  const dealer = listing.dealerRef
-    ? await dealerByRef(tx, listing.provider, listing.dealerRef)
-    : undefined;
-  if (!dealer) {
-    return refused(OPEN_THREAD_REFUSED.notOnList);
-  }
-  const [existing] = await tx
-    .select()
-    .from(dealerThreads)
-    .where(and(eq(dealerThreads.passId, passId), eq(dealerThreads.dealerId, dealer.id)))
-    .limit(1);
-  if (existing) {
-    return { status: "exists", thread: existing };
-  }
-  const reach = await reachOfDealer(tx, dealer);
-  await recordReach(tx, {
-    customerId: input.customerId,
-    key: { passId },
-    dealerId: dealer.id,
-    listingId: listing.id,
-    reach,
-    at: deps.now,
-  });
-  if (reach.kind === "suppressed") {
-    return refused(OPEN_THREAD_REFUSED.suppressed);
-  }
-  if (reach.kind === "not_reachable") {
-    return refused(OPEN_THREAD_REFUSED.notReachable);
-  }
-  const opened = await threadCounts(tx, passId);
-  if (opened.total >= deps.settings.PASS_DEALERS_MAX) {
-    return refused(OPEN_THREAD_REFUSED.dealersMax);
-  }
-  if ((input.wave === 1 ? opened.first : opened.second) >= deps.settings.PASS_WAVE_SIZE) {
-    return refused(OPEN_THREAD_REFUSED.waveFull);
-  }
-  if (
-    input.wave === 2 &&
-    !(await secondWaveMayOpen(tx, {
-      passId,
-      now: deps.now,
-      settings: deps.settings,
-      fullQuote: deps.fullQuote,
-    }))
-  ) {
-    return refused(OPEN_THREAD_REFUSED.secondWaveClosed);
-  }
-  const thread = await openThread(tx, {
-    customerId: input.customerId,
-    counterparty: "dealer",
-    theirAddress: reach.address,
-    domain: deps.domain,
-    about: {
-      passId,
+  return systemRun(db, async (tx) => {
+    await lockDealerKeys(tx, { customerId: input.customerId });
+    const refused = (reason: OpenThreadRefusal) => ({ status: "refused", reason }) as const;
+    const passId = await passAllowingOutreach(tx, input.customerId, deps.settings);
+    if (!passId) {
+      return refused(OPEN_THREAD_REFUSED.noPass);
+    }
+    const [listing] = await tx
+      .select({
+        id: listings.id,
+        provider: listings.provider,
+        dealerRef: listings.dealerRef,
+        dealerState: listings.dealerState,
+      })
+      .from(listings)
+      .where(and(eq(listings.id, input.listingId), eq(listings.customerId, input.customerId)))
+      .limit(1);
+    if (!listing) {
+      return refused(OPEN_THREAD_REFUSED.listing);
+    }
+    if (listing.dealerState?.toUpperCase() !== "FL") {
+      return refused(OPEN_THREAD_REFUSED.dealerState);
+    }
+    const zip = await passZipOf(tx, input.customerId);
+    if (!zip || !isFloridaZip(zip)) {
+      return refused(OPEN_THREAD_REFUSED.buyerState);
+    }
+    const [found] = listing.dealerRef
+      ? await tx
+          .select(REACH_COLUMNS)
+          .from(dealers)
+          .where(
+            and(eq(dealers.provider, listing.provider), eq(dealers.providerRef, listing.dealerRef)),
+          )
+          .limit(1)
+      : [];
+    if (!found) {
+      return refused(OPEN_THREAD_REFUSED.notOnList);
+    }
+    await lockDealerKeys(tx, {
+      dealerIds: [found.id],
+      addresses: [found.agreedAddress, found.publishedAddress],
+    });
+    // Read again under the dealer's lock: a no or a bounce may have changed its row meanwhile.
+    const [dealer] = await tx
+      .select(REACH_COLUMNS)
+      .from(dealers)
+      .where(eq(dealers.id, found.id))
+      .limit(1);
+    if (!dealer) {
+      return refused(OPEN_THREAD_REFUSED.notOnList);
+    }
+    const reach = await reachOfDealer(tx, dealer);
+    await recordReach(tx, {
+      customerId: input.customerId,
+      key: { passId },
+      dealer,
       listingId: listing.id,
-      dealerId: dealer.id,
-      wave: input.wave,
-      reachedBy: reach.kind,
-    },
+      reach,
+      at: deps.now,
+    });
+    const [existing] = await tx
+      .select()
+      .from(dealerThreads)
+      .where(
+        and(
+          eq(dealerThreads.customerId, input.customerId),
+          eq(dealerThreads.passId, passId),
+          eq(dealerThreads.dealerId, dealer.id),
+        ),
+      )
+      .limit(1);
+    if (existing) {
+      return { status: "exists", thread: existing } as const;
+    }
+    if (reach.kind === "suppressed") {
+      return refused(OPEN_THREAD_REFUSED.suppressed);
+    }
+    if (reach.kind === "not_reachable") {
+      return refused(OPEN_THREAD_REFUSED.notReachable);
+    }
+    const opened = await threadCounts(tx, input.customerId, passId);
+    if (opened.total >= deps.settings.PASS_DEALERS_MAX) {
+      return refused(OPEN_THREAD_REFUSED.dealersMax);
+    }
+    if ((input.wave === 1 ? opened.first : opened.second) >= deps.settings.PASS_WAVE_SIZE) {
+      return refused(OPEN_THREAD_REFUSED.waveFull);
+    }
+    if (
+      input.wave === 2 &&
+      !(await secondWaveMayOpen(tx, {
+        customerId: input.customerId,
+        passId,
+        now: deps.now,
+        settings: deps.settings,
+        fullQuote: deps.fullQuote,
+      }))
+    ) {
+      return refused(OPEN_THREAD_REFUSED.secondWaveClosed);
+    }
+    const thread = await openThread(tx, {
+      customerId: input.customerId,
+      counterparty: "dealer",
+      theirAddress: reach.address,
+      domain: deps.domain,
+      about: {
+        passId,
+        listingId: listing.id,
+        dealerId: dealer.id,
+        wave: input.wave,
+        reachedBy: reach.kind,
+      },
+    });
+    return { status: "opened", thread, reach } as const;
   });
-  return { status: "opened", thread, reach };
-}
-
-/** The buyer's live pass, by the database's own clock, or undefined. */
-async function livePassId(tx: Tx, customerId: string): Promise<string | undefined> {
-  const [pass] = await tx
-    .select({ id: passes.id })
-    .from(passes)
-    .where(
-      and(
-        eq(passes.customerId, customerId),
-        eq(passes.status, "live"),
-        gt(passes.endsAt, sql`now()`),
-      ),
-    )
-    .limit(1);
-  return pass?.id;
 }
 
 /** How many threads a pass has opened, over its whole life: in all, and in each wave. */
 async function threadCounts(
   tx: Tx,
+  customerId: string,
   passId: string,
 ): Promise<{ total: number; first: number; second: number }> {
   const rows = await tx
     .select({ wave: dealerThreads.wave, n: count() })
     .from(dealerThreads)
-    .where(eq(dealerThreads.passId, passId))
+    .where(and(eq(dealerThreads.customerId, customerId), eq(dealerThreads.passId, passId)))
     .groupBy(dealerThreads.wave);
   const of = (wave: number) => Number(rows.find((row) => row.wave === wave)?.n ?? 0);
   return { total: of(1) + of(2), first: of(1), second: of(2) };
@@ -212,6 +261,7 @@ async function threadCounts(
 export async function secondWaveMayOpen(
   tx: Tx,
   input: {
+    customerId: string;
     passId: string;
     now: Date;
     settings: WaveSettings;
@@ -221,7 +271,13 @@ export async function secondWaveMayOpen(
   const first = await tx
     .select()
     .from(dealerThreads)
-    .where(and(eq(dealerThreads.passId, input.passId), eq(dealerThreads.wave, 1)));
+    .where(
+      and(
+        eq(dealerThreads.customerId, input.customerId),
+        eq(dealerThreads.passId, input.passId),
+        eq(dealerThreads.wave, 1),
+      ),
+    );
   if (first.length === 0) {
     return false;
   }
@@ -235,6 +291,7 @@ export async function secondWaveMayOpen(
     .from(actions)
     .where(
       and(
+        eq(actions.customerId, input.customerId),
         eq(actions.kind, "email.send"),
         inArray(actions.status, ["sent", "unknown"]),
         inArray(
@@ -279,7 +336,10 @@ function localParts(at: Date, timeZone: string) {
   return {
     // A calendar day as a count of days, so days can be stepped through and their weekday read.
     day: Math.round(Date.UTC(of("year"), of("month") - 1, of("day")) / 86_400_000),
-    secondOfDay: of("hour") * 3600 + of("minute") * 60 + of("second"),
+    // Milliseconds too, so a moment just before the boundary is never taken for one on it. An
+    // offset is whole minutes, so the milliseconds are the same on every clock.
+    msOfDay:
+      (of("hour") * 3600 + of("minute") * 60 + of("second")) * 1000 + at.getUTCMilliseconds(),
   };
 }
 
@@ -306,7 +366,7 @@ export function businessDaysBetween(from: Date, to: Date, timeZone: string): num
       days += 1;
     }
   }
-  if (end.day > start.day && weekday(end.day) && end.secondOfDay < start.secondOfDay) {
+  if (end.day > start.day && weekday(end.day) && end.msOfDay < start.msOfDay) {
     days -= 1;
   }
   return Math.max(0, days);

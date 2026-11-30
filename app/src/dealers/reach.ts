@@ -1,11 +1,13 @@
 // How a dealer on Ambaron's own list is to be reached, if at all (docs/dealers.md, "How a dealer
-// is reached"). One pure function over the dealer's row and its no, which the reach shown before
-// paying counts, the buyer is shown, and openDealerThread obeys; the one check of a dealer's no,
-// which every channel asks; and the buyer's record of what the answer was for each dealer with a
-// comparable car, the evidence for whether forms or texting are ever added.
+// is reached"). One pure function over the dealer's routing facts and its no, which the reach
+// shown before paying counts, the buyer is shown, openDealerThread obeys and the outbox's claim
+// asks again; the one check of a dealer's no, which every channel asks; and the buyer's record of
+// what the answer was for each dealer with a comparable car, the evidence for whether forms or
+// texting are ever added.
 //
-// Everything here reads only what the run role may read (the shared list and the do-not-contact
-// record) or writes only the buyer's own rows, so it works in a buyer's scope and as the owner.
+// Everything here reads only the columns the run role may read of the shared list and the
+// do-not-contact record (REACH_COLUMNS; the dealer list's migration says why each), or writes only
+// the buyer's own rows, so it works in a buyer's scope and as the owner.
 
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
@@ -18,7 +20,35 @@ import {
 } from "../db/schema/pass.js";
 import type { SiteFact } from "./site.js";
 
-export type DealerRow = typeof dealers.$inferSelect;
+/**
+ * The columns of a dealer a buyer's run may read: its identity and its routing facts, and nothing
+ * that says when or through whom anything happened. Every read of a dealer in a buyer's scope
+ * selects these and no more, since the run role has no right on the others.
+ */
+export const REACH_COLUMNS = {
+  id: dealers.id,
+  provider: dealers.provider,
+  providerRef: dealers.providerRef,
+  name: dealers.name,
+  website: dealers.website,
+  publishedAddress: dealers.publishedAddress,
+  addressKind: dealers.addressKind,
+  addressVisible: dealers.addressVisible,
+  agreedAddress: dealers.agreedAddress,
+  siteState: dealers.siteState,
+  siteRefusedStep: dealers.siteRefusedStep,
+  formUrl: dealers.formUrl,
+  formFields: dealers.formFields,
+  formByScript: dealers.formByScript,
+  formComplete: dealers.formComplete,
+};
+
+/** A dealer's routing facts, as a buyer's run reads them. A whole row of dealers is one too. */
+export type DealerRow = {
+  [K in keyof typeof REACH_COLUMNS]: (typeof dealers.$inferSelect)[K];
+};
+/** A whole dealer's row, as only owner-role code reads it. */
+export type DealerRecord = typeof dealers.$inferSelect;
 export type SuppressionRow = Pick<
   typeof dealerSuppressions.$inferSelect,
   "scope" | "address" | "dealerId"
@@ -35,6 +65,12 @@ export type NotReachableReason =
 /** The addresses a dealer can be written to at, in the order they are preferred. */
 export type ReachKind = "agreed_address" | "published_sales_address" | "internet_sales_person";
 
+/** Whether the dealer's site has an inquiry form, and whether it demands a phone number. */
+export interface FormFacts {
+  hasForm: SiteFact;
+  formDemandsPhone: SiteFact;
+}
+
 export type Reach =
   | { kind: ReachKind; address: string }
   | {
@@ -42,7 +78,6 @@ export type Reach =
       reason: NotReachableReason;
       /** For site_refused: where the reader was refused. */
       refusedAt: SiteStep | null;
-      /** Whether the dealer's site has an inquiry form, and whether it demands a phone number. */
       hasForm: SiteFact;
       formDemandsPhone: SiteFact;
     }
@@ -52,10 +87,11 @@ export type Reach =
  * How a dealer is to be reached, in this order of preference: the address it agreed to on
  * Ambaron's list (set only once that agreement is confirmed); its own published sales address; a
  * person it lists as internet sales manager or director, at an address a visitor can see. The two
- * kinds of published address are kept apart because the counts are wanted apart. An address that
- * said no is passed over for the next; a dealer that said no, or whose every address did, is
- * "suppressed". A dealer with none is not reachable, for one reason, with the two facts about its
- * form beside it.
+ * kinds of published address are kept apart because the counts are wanted apart. A published
+ * address is used only when it is stored as visible: not visible and not known are the same here.
+ * An address that said no is passed over for the next; a dealer that said no, or whose every
+ * address did, is "suppressed". A dealer with none is not reachable, for one reason, with the two
+ * facts about its form beside it.
  */
 export function reachOf(dealer: DealerRow, suppressions: readonly SuppressionRow[]): Reach {
   if (suppressions.some((row) => row.scope === "dealer" && row.dealerId === dealer.id)) {
@@ -70,8 +106,7 @@ export function reachOf(dealer: DealerRow, suppressions: readonly SuppressionRow
   if (dealer.agreedAddress) {
     candidates.push({ kind: "agreed_address", address: dealer.agreedAddress });
   }
-  // The reader keeps only an address a visitor can see; one stored as not visible is never used.
-  if (dealer.publishedAddress && dealer.addressVisible !== false) {
+  if (dealer.publishedAddress && dealer.addressVisible === true) {
     candidates.push({
       kind:
         dealer.addressKind === "internet_sales_staff"
@@ -87,17 +122,11 @@ export function reachOf(dealer: DealerRow, suppressions: readonly SuppressionRow
   if (candidates.length > 0) {
     return { kind: "suppressed" };
   }
-  const hasForm = formOf(dealer);
-  const formDemandsPhone: SiteFact =
-    hasForm === true
-      ? (dealer.formFields ?? []).some((field) => field.kind === "phone" && field.required)
-      : hasForm;
   return {
     kind: "not_reachable",
     reason: whyNotReachable(dealer),
     refusedAt: dealer.siteState === "refused" ? (dealer.siteRefusedStep ?? null) : null,
-    hasForm,
-    formDemandsPhone,
+    ...formFactsOf(dealer),
   };
 }
 
@@ -117,15 +146,26 @@ function whyNotReachable(dealer: DealerRow): NotReachableReason {
   }
 }
 
-/** Whether the stored reading showed an inquiry form, as hasInquiryForm says of a reading. */
-function formOf(dealer: DealerRow): SiteFact {
-  if (dealer.formUrl) {
-    return true;
+/**
+ * What the stored reading says of the dealer's form, as the reader says it of a reading
+ * (hasInquiryForm and formDemandsPhone in src/dealers/site.ts): a form found is a form; a site read
+ * to the end with none, and no sign of one built by script, has none; anything else is not known.
+ * A phone is demanded when a required phone field was read, not demanded when the form was read
+ * whole without one, and not known otherwise.
+ */
+export function formFactsOf(dealer: DealerRow): FormFacts {
+  const hasForm: SiteFact = dealer.formUrl
+    ? true
+    : dealer.siteState === "read" && !dealer.formByScript
+      ? false
+      : "unknown";
+  if (hasForm !== true) {
+    return { hasForm, formDemandsPhone: "unknown" };
   }
-  if (dealer.siteState !== "read") {
-    return "unknown";
+  if ((dealer.formFields ?? []).some((field) => field.kind === "phone" && field.required)) {
+    return { hasForm, formDemandsPhone: true };
   }
-  return dealer.formByScript ? "unknown" : false;
+  return { hasForm, formDemandsPhone: dealer.formComplete === true ? false : "unknown" };
 }
 
 /** A fact as the evidence stores it. */
@@ -137,7 +177,8 @@ export function storedFact(fact: SiteFact): StoredSiteFact {
  * Whether a dealer, or an address, asked not to be contacted: the one check of a dealer's no, in
  * the transaction it is given. Every channel asks it before anything goes to a dealer: the grant
  * of an email and the outbox's claim of one today, and whatever channel is added later. Either
- * part may be left out.
+ * part may be left out. Take the dealer's and the address's locks first (lockDealerKeys in
+ * src/dealers/locks.ts) wherever its answer decides a write.
  */
 export async function isSuppressed(
   tx: Tx,
@@ -161,7 +202,7 @@ export async function isSuppressed(
     return false;
   }
   const [row] = await tx
-    .select({ id: dealerSuppressions.id })
+    .select({ scope: dealerSuppressions.scope })
     .from(dealerSuppressions)
     .where(or(...conditions))
     .limit(1);
@@ -193,17 +234,23 @@ export async function suppressionsFor(tx: Tx, dealer: DealerRow): Promise<Suppre
     );
 }
 
-/** A dealer on the list by the listings provider's id for it, read where the run role may. */
+/** A dealer on the list by the listings provider's id for it, its routing facts only. */
 export async function dealerByRef(
   tx: Tx,
   provider: string,
   providerRef: string,
 ): Promise<DealerRow | undefined> {
   const [row] = await tx
-    .select()
+    .select(REACH_COLUMNS)
     .from(dealers)
     .where(and(eq(dealers.provider, provider), eq(dealers.providerRef, providerRef)))
     .limit(1);
+  return row;
+}
+
+/** A dealer on the list by its id, its routing facts only. */
+export async function dealerById(tx: Tx, id: string): Promise<DealerRow | undefined> {
+  const [row] = await tx.select(REACH_COLUMNS).from(dealers).where(eq(dealers.id, id)).limit(1);
   return row;
 }
 
@@ -213,37 +260,37 @@ export async function reachOfDealer(tx: Tx, dealer: DealerRow): Promise<Reach> {
 }
 
 /**
- * Records, for the buyer whose scope the transaction is in, how reachOf answered for one dealer
- * with a comparable car: one row for a pass and a dealer, or, before the buyer has a pass, one for
- * a search and a dealer. A later look at the same dealer replaces what an earlier one found.
- * Called when the pass works out whom it can contact: the reach shown before paying, and the
- * start of outreach (openDealerThread).
+ * Records, for the buyer named, how reachOf answered for one dealer with a comparable car, with
+ * the form's two facts whatever the answer: one row for a pass and a dealer, or, before the buyer
+ * has a pass, one for a search and a dealer. A later look at the same dealer refreshes what an
+ * earlier one found. Called when the pass works out whom it can contact: the reach shown before
+ * paying, and every opening of a thread (openDealerThread).
  */
 export async function recordReach(
   tx: Tx,
   input: {
     customerId: string;
     key: { passId: string } | { searchId: string };
-    dealerId: string;
+    dealer: DealerRow;
     listingId: string | null;
     reach: Reach;
     at: Date;
   },
 ): Promise<void> {
   const reach = input.reach;
+  const facts = formFactsOf(input.dealer);
   const found = {
     listingId: input.listingId,
     reach: reach.kind,
     reachReason: reach.kind === "not_reachable" ? reach.reason : null,
     refusedStep: reach.kind === "not_reachable" ? reach.refusedAt : null,
-    hasForm: reach.kind === "not_reachable" ? storedFact(reach.hasForm) : ("unknown" as const),
-    formDemandsPhone:
-      reach.kind === "not_reachable" ? storedFact(reach.formDemandsPhone) : ("unknown" as const),
+    hasForm: storedFact(facts.hasForm),
+    formDemandsPhone: storedFact(facts.formDemandsPhone),
     lookedAt: input.at,
   };
   const values = {
     customerId: input.customerId,
-    dealerId: input.dealerId,
+    dealerId: input.dealer.id,
     ...("passId" in input.key
       ? { passId: input.key.passId }
       : { passId: null, searchId: input.key.searchId }),
@@ -254,7 +301,7 @@ export async function recordReach(
       .insert(passDealers)
       .values(values)
       .onConflictDoUpdate({
-        target: [passDealers.passId, passDealers.dealerId],
+        target: [passDealers.customerId, passDealers.passId, passDealers.dealerId],
         targetWhere: isNotNull(passDealers.passId),
         set: found,
       });
@@ -263,7 +310,7 @@ export async function recordReach(
       .insert(passDealers)
       .values(values)
       .onConflictDoUpdate({
-        target: [passDealers.searchId, passDealers.dealerId],
+        target: [passDealers.customerId, passDealers.searchId, passDealers.dealerId],
         targetWhere: isNull(passDealers.passId),
         set: found,
       });
