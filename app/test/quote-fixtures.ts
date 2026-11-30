@@ -88,7 +88,12 @@ export async function addInbound(
   scope: Scope,
   threadId: string,
   to: string,
-  over: { text?: string; from?: string; verdicts?: DealerEmailVerdicts | null } = {},
+  over: {
+    text?: string;
+    from?: string;
+    verdicts?: DealerEmailVerdicts | null;
+    theirAddress?: string;
+  } = {},
 ): Promise<{ eventId: string; emailId: string }> {
   const eventId = await addEvent(database, scope.customerId, to);
   const [email] = await scope.run((tx) =>
@@ -108,7 +113,7 @@ export async function addInbound(
         ],
         eventId,
         verdicts: over.verdicts === undefined ? PASS : over.verdicts,
-        senderMatches: (over.from ?? DEALER) === DEALER,
+        senderMatches: (over.from ?? DEALER) === (over.theirAddress ?? DEALER),
         afterClose: false,
       })
       .returning({ id: dealerEmails.id }),
@@ -153,28 +158,34 @@ export async function addListing(
 /** A buyer with a thread, one dealer email with the example quote, and the car it names. */
 export async function newBuyer(
   database: Database,
-  over: { text?: string; from?: string; verdicts?: DealerEmailVerdicts | null; vin?: string } = {},
+  over: {
+    text?: string;
+    from?: string;
+    verdicts?: DealerEmailVerdicts | null;
+    vin?: string;
+    /** The thread's dealer address, when not DEALER. */
+    theirAddress?: string;
+  } = {},
 ): Promise<Buyer> {
   const [customer] = await systemRun(database.db, (tx) =>
     tx.insert(customers).values({}).returning({ id: customers.id }),
   );
   const customerId = customer?.id ?? "";
   const scope = customerScope(database.db, customerId);
-  const thread = await scope.run((tx) =>
+  // Opened as the owner, as openDealerThread opens a pass's thread: a run may not insert one.
+  const theirAddress = over.theirAddress ?? DEALER;
+  const thread = await systemRun(database.db, (tx) =>
     openThread(tx, {
       customerId,
       counterparty: "dealer",
-      theirAddress: DEALER,
+      theirAddress,
       domain: "deals.example.org",
     }),
   );
-  const { eventId, emailId } = await addInbound(
-    database,
-    scope,
-    thread.id,
-    thread.ourAddress,
-    over,
-  );
+  const { eventId, emailId } = await addInbound(database, scope, thread.id, thread.ourAddress, {
+    ...over,
+    from: over.from ?? theirAddress,
+  });
   const { listingId, searchId } = await addListing(database, customerId, {
     ...(over.vin ? { vin: over.vin } : {}),
   });

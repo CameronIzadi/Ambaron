@@ -12,6 +12,12 @@ const APPROVAL_LINK = /\/a\/[A-Za-z0-9_-]{20,}/g;
 // 32 bytes in base64url, with no such character after them. An address with /s/ in it,
 // of any length, is a shop's and comes through whole.
 const SIGNIN_LINK = /\/sign-in-link\/[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
+// A dealer's invite link and its confirmation link (docs/dealers.md, "How a dealer comes onto the
+// list"), read in exactly the sign-in link's way: the path, then exactly the 43 characters of a
+// token, with no such character after them. Whoever holds either can opt a store in or confirm
+// its address, so one forwarded into a buyer's chat or a dealer's thread is not kept.
+const DEALER_INVITE_LINK = /\/dealer-invite\/[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
+const DEALER_CONFIRM_LINK = /\/dealer-confirm\/[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
 // A link to pay for Plus or to change the plan, on the payment provider's own pages
 // (docs/billing.md, rule 5). Whoever holds a checkout link can pay on the buyer's account, so one
 // pasted back into the chat is not kept. The whole address goes, from the host to the first
@@ -329,6 +335,8 @@ export function redactInbound(text: string): string {
     text
       .replace(APPROVAL_LINK, "/a/[link removed]")
       .replace(SIGNIN_LINK, "/sign-in-link/[link removed]")
+      .replace(DEALER_INVITE_LINK, "/dealer-invite/[link removed]")
+      .replace(DEALER_CONFIRM_LINK, "/dealer-confirm/[link removed]")
       .replace(PAYMENT_LINK, PAYMENT_LINK_REMOVED)
       .replace(CHECKOUT_SESSION, PAYMENT_LINK_REMOVED),
   );
