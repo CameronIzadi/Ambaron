@@ -1,6 +1,6 @@
 {
-  "id": "bd042186-8b43-4109-b3de-ecf75575b5f4",
-  "prevId": "cd644f72-def2-4bbe-8ac5-a43a88077e7d",
+  "id": "7f2339ca-9dff-41f5-a08e-1706a3d346df",
+  "prevId": "1a8b0b6c-74fc-40df-932e-420495e52305",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -5197,6 +5197,24 @@
         },
         "refund_requested_at": {
           "name": "refund_requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paid_another_way_by": {
+          "name": "paid_another_way_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paid_another_way_how": {
+          "name": "paid_another_way_how",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paid_another_way_at": {
+          "name": "paid_another_way_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

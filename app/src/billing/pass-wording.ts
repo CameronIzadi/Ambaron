@@ -152,6 +152,18 @@ export type RefundStanding =
   | { kind: "live"; outreachBegun: boolean; paidCents: number }
   | { kind: "ended"; refund: string; amountCents: number; paidCents: number };
 
+/**
+ * WAITS FOR CAMERON'S APPROVAL, AND NOTHING SENDS IT: the draft text for a buyer whose bank sent
+ * their refund back (a refund Stripe marks failed, with a reason such as a lost or closed card).
+ * Stripe's page says that when a refund fails the business is to "arrange an alternative way" to
+ * pay ("Refund and cancel payments", read 2026-11-30); whether Ambaron can promise that is his to
+ * say. Until he approves the words, the case is listed for him by `npm run passes -- owed`, with
+ * the buyer's customer id, and no text goes to the buyer.
+ */
+export function refundReturnedDraftText(cents: number): string {
+  return `Your bank sent back your ${dollarsText(cents)} refund, which can happen when a card has been closed or replaced. Reply here and I'll get it to you another way.`;
+}
+
 /** The one sentence about a bank, only after a refund has gone through (Cameron, 2026-11-30). */
 export const ASK_YOUR_BANK_TEXT =
   "If you can't see it after 10 business days, ask your bank: it can usually find it, even for a closed card.";

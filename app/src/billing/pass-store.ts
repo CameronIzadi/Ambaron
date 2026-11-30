@@ -33,6 +33,7 @@ import {
   type PassEndReason,
   type PassRefundCase,
   type PassStatus,
+  type RefundReason,
   passes,
 } from "../db/schema/pass.js";
 import { actions, billingAccounts, customers, events, OUR_FAILURE_CODES } from "../db/schema.js";
@@ -1155,6 +1156,94 @@ export async function tellHeldMoneyNotices(
   });
 }
 
+/** A refund of a pass's that is the company's to act on, as `npm run passes -- owed` lists it. */
+export interface RefundForOwner {
+  passId: string;
+  /** Our own id for the buyer: never their email address or phone number. */
+  customerId: string;
+  reason: RefundReason;
+  amountCents: number;
+  /** When the refund last changed. */
+  since: Date;
+}
+
+/**
+ * Every refund that is the company's to act on (docs/pass.md, the outcomes table): its state is
+ * needs_owner, and its reason says why (the balance at Stripe is short, the bank returned it,
+ * Stripe refused it or needs an action, its record does not match the pass, or a day passed with
+ * none at Stripe). Read as the owner, oldest first. Nothing else is listed: not a queue of every
+ * buyer's refund.
+ */
+export async function refundsForOwner(db: Db): Promise<RefundForOwner[]> {
+  const rows = await systemRun(db, (tx) =>
+    tx
+      .select({
+        passId: passes.id,
+        customerId: passes.customerId,
+        reason: passes.refundReason,
+        amountCents: passes.refundAmountCents,
+        since: passes.updatedAt,
+      })
+      .from(passes)
+      .where(eq(passes.refundState, "needs_owner"))
+      .orderBy(asc(passes.updatedAt)),
+  );
+  return rows.flatMap((row) =>
+    row.reason ? [{ ...row, reason: row.reason, amountCents: row.amountCents ?? 0 }] : [],
+  );
+}
+
+/** What recording a refund paid another way did. */
+export type PaidAnotherWay = "recorded" | "no_such_pass" | "not_returned";
+
+/**
+ * Records that the owner paid a buyer another way for a refund their bank returned: who and how,
+ * in his own words, and when. It moves no money and asks no one; it closes the obligation (state
+ * stopped, reason paid_another_way). Only a refund the bank returned may be closed this way: Stripe's
+ * page says to arrange an alternative way for that case alone ("Refund and cancel payments",
+ * read 2026-11-30). As the owner, under the buyer's lock.
+ */
+export async function recordPaidAnotherWay(
+  db: Db,
+  input: { passId: string; by: string; how: string },
+): Promise<PaidAnotherWay> {
+  return systemRun(db, async (tx) => {
+    const [found] = await tx
+      .select({ customerId: passes.customerId })
+      .from(passes)
+      .where(eq(passes.id, input.passId))
+      .limit(1);
+    if (!found) {
+      return "no_such_pass";
+    }
+    await lockCustomer(tx, found.customerId);
+    const [done] = await tx
+      .update(passes)
+      .set({
+        refundState: "stopped",
+        refundReason: "paid_another_way",
+        paidAnotherWayBy: input.by,
+        paidAnotherWayHow: input.how,
+        paidAnotherWayAt: sql`now()`,
+        reconcileDueAt: null,
+        updatedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(passes.id, input.passId),
+          eq(passes.refundState, "needs_owner"),
+          eq(passes.refundReason, "returned"),
+        ),
+      )
+      .returning({ id: passes.id });
+    if (!done) {
+      return "not_returned";
+    }
+    console.info(`pass: a returned refund was recorded as paid another way (pass ${input.passId})`);
+    return "recorded";
+  });
+}
+
 /** The buyer's Buying Pass as the account page shows it: codes and dates only. */
 export interface PassForAccount {
   status: "none" | "offered" | "live" | "ended";
@@ -1214,7 +1303,10 @@ export async function passForAccount(db: Db, customerId: string): Promise<PassFo
     return { ...none, status: "offered" };
   }
   const refund: PassForAccount["refund"] =
-    pass.refundState === "gone_through" || pass.refundCase === "at_provider"
+    pass.refundState === "gone_through" ||
+    pass.refundCase === "at_provider" ||
+    pass.refundReason === "paid_another_way" ||
+    pass.refundReason === "refunded_elsewhere"
       ? "gone_through"
       : pass.refundReason === "returned"
         ? "returned_by_bank"

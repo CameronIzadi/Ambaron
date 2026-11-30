@@ -41,6 +41,14 @@ ALTER TABLE passes ADD CONSTRAINT passes_refund_state_check
     AND (provider_refund_status IS NULL OR provider_refund_status IN ('pending', 'requires_action',
       'succeeded', 'failed', 'canceled')));
 --> statement-breakpoint
+-- A refund the owner paid another way names who, how and when, all three, only with that reason.
+ALTER TABLE passes ADD CONSTRAINT passes_paid_another_way_check
+  CHECK ((paid_another_way_at IS NULL) = (paid_another_way_by IS NULL)
+    AND (paid_another_way_at IS NULL) = (paid_another_way_how IS NULL)
+    AND (paid_another_way_at IS NULL) = (refund_reason IS DISTINCT FROM 'paid_another_way')
+    AND (paid_another_way_by IS NULL OR length(paid_another_way_by) BETWEEN 1 AND 100)
+    AND (paid_another_way_how IS NULL OR length(paid_another_way_how) BETWEEN 1 AND 500));
+--> statement-breakpoint
 -- "The payment cannot be found" is ruled out, not a state (the changes of 2026-11-30, B.4): a pass
 -- that was ever bought (live, or ended after being live) has its payment's id, unless a code made it
 -- free.

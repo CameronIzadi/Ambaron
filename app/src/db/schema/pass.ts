@@ -164,6 +164,14 @@ export const passes = pgTable(
     providerRefundId: text("provider_refund_id"),
     providerRefundStatus: text("provider_refund_status").$type<ProviderRefundStatus>(),
     refundRequestedAt: ts("refund_requested_at"),
+    /**
+     * For a refund the bank returned, that the owner paid the buyer another way: who, how, in
+     * his own words, and when it was recorded (`npm run passes -- paid-another-way`). No money
+     * moves with it; it closes the obligation.
+     */
+    paidAnotherWayBy: text("paid_another_way_by"),
+    paidAnotherWayHow: text("paid_another_way_how"),
+    paidAnotherWayAt: ts("paid_another_way_at"),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [

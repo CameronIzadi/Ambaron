@@ -15,5 +15,8 @@ ALTER TABLE "passes" ADD COLUMN "refund_amount_cents" integer;--> statement-brea
 ALTER TABLE "passes" ADD COLUMN "provider_refund_id" text;--> statement-breakpoint
 ALTER TABLE "passes" ADD COLUMN "provider_refund_status" text;--> statement-breakpoint
 ALTER TABLE "passes" ADD COLUMN "refund_requested_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "passes" ADD COLUMN "paid_another_way_by" text;--> statement-breakpoint
+ALTER TABLE "passes" ADD COLUMN "paid_another_way_how" text;--> statement-breakpoint
+ALTER TABLE "passes" ADD COLUMN "paid_another_way_at" timestamp with time zone;--> statement-breakpoint
 CREATE UNIQUE INDEX "passes_payment" ON "passes" USING btree ("provider","provider_payment_id") WHERE "passes"."provider_payment_id" is not null;--> statement-breakpoint
 CREATE INDEX "passes_live_ends" ON "passes" USING btree ("ends_at") WHERE "passes"."status" = 'live';

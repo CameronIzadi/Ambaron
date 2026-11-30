@@ -1,0 +1,112 @@
+// What `npm run passes -- <verb>` does (docs/pass.md, "The owner's command"): Cameron's own tool
+// for the Buying Pass's refunds that are the company's to act on, run by hand. Not a web page and
+// not a tool of any run. It moves no money and texts no one.
+//
+//   owed                                  lists every refund that needs him, with why
+//   paid-another-way <pass id> --by <who> <how>
+//                                         records that he paid a buyer whose bank returned the
+//                                         refund another way, in his words; it closes the refund
+//
+// It prints no error object, no setting's value, no address of the database, no provider id and
+// nothing of a buyer's but our own customer id: only fixed words, ids, an amount and a date.
+// scripts/passes.ts runs it inside runEntryPoint.
+
+import { parseArgs } from "node:util";
+import { recordPaidAnotherWay, refundsForOwner } from "../src/billing/pass-store.js";
+import type { Db } from "../src/db/client.js";
+import type { RefundReason } from "../src/db/schema/pass.js";
+
+/** Why a refund needs him, in the list's fixed words, with what to do. */
+export const OWED_BECAUSE: Partial<Record<RefundReason, string>> = {
+  balance_short:
+    "Stripe holds it until the balance can cover it: add funds in Stripe, and Stripe completes it",
+  returned:
+    "the buyer's bank returned it: pay them another way, then record it with paid-another-way",
+  refused: "Stripe refused it: look at the payment in Stripe",
+  requires_action: "Stripe needs an action on it: look at the refund in Stripe",
+  mismatch: "Stripe's record of the payment does not match the pass: look at the payment in Stripe",
+  unknown_after_a_day:
+    "no refund of ours was found at Stripe a day after it was sent: look at the payment in Stripe",
+};
+
+export interface PassesDeps {
+  db: Db;
+  out: (line: string) => void;
+  err: (line: string) => void;
+}
+
+const USAGE = [
+  "Usage:",
+  "  npm run passes -- owed",
+  "  npm run passes -- paid-another-way <pass id> --by <who> <how, in your words>",
+];
+
+const PASS_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** One line of text with no line break or control character, at most `max` characters. */
+function plainWords(value: string, max: number): string | undefined {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it removes.
+  const words = value
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return words.length >= 1 && words.length <= max ? words : undefined;
+}
+
+function dollars(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+/** Runs one verb. Answers the exit code. */
+export async function runPasses(argv: readonly string[], deps: PassesDeps): Promise<number> {
+  const [verb, ...rest] = argv;
+  if (verb === "owed") {
+    const owed = await refundsForOwner(deps.db);
+    if (owed.length === 0) {
+      deps.out("No refund needs you.");
+      return 0;
+    }
+    for (const row of owed) {
+      deps.out(
+        `pass ${row.passId}  customer ${row.customerId}  ${dollars(row.amountCents)}  since ${row.since.toISOString().slice(0, 10)}  ${OWED_BECAUSE[row.reason] ?? "look at the payment in Stripe"}`,
+      );
+    }
+    return 0;
+  }
+  if (verb === "paid-another-way") {
+    let parsed: ReturnType<typeof parseArgs>;
+    try {
+      parsed = parseArgs({
+        args: [...rest],
+        options: { by: { type: "string" } },
+        allowPositionals: true,
+        strict: true,
+      });
+    } catch {
+      USAGE.forEach((line) => deps.err(line));
+      return 2;
+    }
+    const [passId, ...how] = parsed.positionals;
+    const by = typeof parsed.values.by === "string" ? plainWords(parsed.values.by, 100) : undefined;
+    const words = plainWords(how.join(" "), 500);
+    if (!passId || !PASS_ID.test(passId) || !by || !words) {
+      USAGE.forEach((line) => deps.err(line));
+      return 2;
+    }
+    const done = await recordPaidAnotherWay(deps.db, { passId, by, how: words });
+    if (done === "recorded") {
+      deps.out(
+        `Recorded: pass ${passId} was paid another way. No money was moved by this command.`,
+      );
+      return 0;
+    }
+    deps.err(
+      done === "no_such_pass"
+        ? "There is no such pass."
+        : "That pass has no refund returned by the bank, so nothing was recorded.",
+    );
+    return 1;
+  }
+  USAGE.forEach((line) => deps.err(line));
+  return 2;
+}

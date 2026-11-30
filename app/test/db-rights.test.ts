@@ -1581,6 +1581,16 @@ describe("the run role's rights on what listings, searches and plans need", () =
         "passes_bought_has_payment",
       ],
       [{ ...live(), refundedCents: -1 }, "passes_refund_check"],
+      // Paid another way: who, how and when together, and only with that reason.
+      [
+        {
+          ...live(),
+          paidAnotherWayBy: "Cameron",
+          paidAnotherWayHow: "Zelle",
+          paidAnotherWayAt: new Date(),
+        },
+        "passes_paid_another_way_check",
+      ],
     ];
     for (const [row, check] of refused) {
       expect(await refusal(insert(row)), check).toContain(check);
@@ -1604,6 +1614,33 @@ describe("the run role's rights on what listings, searches and plans need", () =
       "checkout_expired",
     ]) {
       await insert({ ...base(), status: "ended", endReason: reason, endedAt: new Date() });
+    }
+  });
+
+  it("keeps a failure code to a failed email to a dealer, in one of its four words", async () => {
+    const scope = await newScope();
+    const insert = (values: Partial<typeof actions.$inferInsert>) =>
+      systemRun(database.db, (tx) =>
+        tx.insert(actions).values({
+          customerId: scope.customerId,
+          kind: "email.send",
+          idempotencyKey: unique("email"),
+          payload: {},
+          status: "failed",
+          policyReason: "for a test",
+          ...values,
+        }),
+      );
+    await insert({ failureCode: "provider_refused" });
+    await insert({ failureCode: null });
+    for (const values of [
+      { failureCode: "the dealer's fault" as never },
+      { failureCode: "channel_off" as const, status: "sent" as const },
+      { failureCode: "waited_too_long" as const, kind: "message.send" as const },
+    ]) {
+      expect(await refusal(insert(values)), JSON.stringify(values)).toContain(
+        "actions_failure_code_check",
+      );
     }
   });
 
