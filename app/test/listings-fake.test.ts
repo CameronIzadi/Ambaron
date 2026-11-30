@@ -8,6 +8,7 @@ import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
 import { ListingDesk } from "../src/listings/desk.js";
 import { FAKE_COSTS, FAKE_POSTAL_CODE, FakeListings } from "../src/listings/fake.js";
+import { redFlags } from "../src/listings/flags.js";
 import { VisorListings } from "../src/listings/visor.js";
 import { freshDatabase } from "./helpers.js";
 import { listingQuery, MemoryLedger } from "./listing-fixtures.js";
@@ -172,6 +173,43 @@ describe("the stand-in listings provider", () => {
       estimated_dealer_fees: 999,
       fee_disclosure: "itemized",
     });
+  });
+
+  it("gives its made-up cars the red flags their fields make, and lets an added car keep its own days on the market", async () => {
+    const { fake, desk, clock } = standIn();
+    const found = await desk.search(listingQuery({ postalCode: FAKE_POSTAL_CODE, limit: 100 }));
+    const settings = loadConfig({ AMBARON_ENV: "test" } as NodeJS.ProcessEnv);
+    const counts: Record<string, number> = {};
+    for (const car of found.listings) {
+      // No recall is stored and no car has been shown, as on a card before either.
+      const flags = redFlags(
+        {
+          ...car,
+          recallCount: null,
+          recallPark: null,
+          similarMedian: null,
+          similarCount: null,
+          shownPrice: null,
+        },
+        settings,
+        clock.now(),
+      );
+      for (const flag of flags) {
+        counts[flag.code] = (counts[flag.code] ?? 0) + 1;
+      }
+    }
+    // Every made-up Honda CR-V (the 0th, 7th, ... car) is a former rental. Every dealer is in
+    // Florida, so the 22 cars whose fee is neither shown nor given as a figure (20 that say
+    // not_disclosed and 2 that say added) are flagged for it; the 2 not_disclosed with a figure of
+    // $799 are not. No fee is above the typical range, no title is branded or unknown, and none
+    // has been listed long.
+    expect(counts).toEqual({ rental: 6, fee_not_listed: 22 });
+    const kept = fake.add({ make: "Honda", model: "CR-V", days_on_market: 97 });
+    const [stored] = (await desk.search(listingQuery({ vins: [kept.vin] }))).listings;
+    expect(stored?.daysOnMarket).toBe(97);
+    const counted = fake.add({ make: "Honda", model: "CR-V" });
+    const [fresh] = (await desk.search(listingQuery({ vins: [counted.vin] }))).listings;
+    expect(fresh?.daysOnMarket).toBe(0);
   });
 
   it("works out the median price of what a query matches", async () => {

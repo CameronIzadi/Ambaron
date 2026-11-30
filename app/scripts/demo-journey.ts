@@ -497,7 +497,40 @@ async function journey(
   await buyerTexts("What would the 2019 CR-V cost out the door?");
   note(`the model called: ${answersSince(asked).join("; ")}; code texted every figure`);
 
+  // 10. Red flags on Plus: the same car's card, then and now.
+  later(30);
+  begin("On Plus, a second search: each card ends with the flags code found");
+  await buyerTexts("I'm also looking for a Honda CR-V under $27,000 near 33101.");
+  note(
+    "code looked up the recalls the US safety agency lists for each card's model year, make and model when the search was saved; a recall flag is about the model year, never this one car",
+  );
+  const name = "2019 Honda CR-V EX";
+  const onFree = parts[1] ? cardOf(parts[1], name) : [];
+  const onPlus = part ? cardOf(part, name) : [];
+  const flagsOf = (card: string[]) => card.find((line) => line.startsWith("Flags: "));
+  note(
+    onFree.length > 0 && onPlus.length > 0 && !flagsOf(onFree) && flagsOf(onPlus)
+      ? `the same ${name}'s card in part 2, sent on the free plan, had no flags line`
+      : "the demo expected the free plan's card to have no flags line and this one to have one",
+  );
+
   return { parts, modelAnswers: answersSince(0) };
+}
+
+/**
+ * The lines of the first card in a part's texts whose name line ends with this car's name: from
+ * that line to the blank line or the photo that ends it.
+ */
+function cardOf(part: DemoPart, name: string): string[] {
+  for (const text of part.texts) {
+    const at = text.lines.findIndex((line) => line === name || line.endsWith(`. ${name}`));
+    if (at >= 0) {
+      const rest = text.lines.slice(at);
+      const end = rest.findIndex((line, i) => i > 0 && (line === "" || line.startsWith("[photo:")));
+      return end < 0 ? rest : rest.slice(0, end);
+    }
+  }
+  return [];
 }
 
 /**

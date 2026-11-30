@@ -35,8 +35,8 @@ const part = (n: number) => run.parts[n - 1];
 const DOT = " \u00b7 ";
 
 describe("the demo's journey", () => {
-  it("has the nine parts, each with a heading of one line", () => {
-    expect(run.parts).toHaveLength(9);
+  it("has the ten parts, each with a heading of one line", () => {
+    expect(run.parts).toHaveLength(10);
     for (const each of run.parts) {
       expect(each.heading).not.toContain("\n");
       expect(printed).toContain(`${run.parts.indexOf(each) + 1}. ${each.heading}`);
@@ -81,6 +81,8 @@ describe("the demo's journey", () => {
       `2. 2020 Toyota RAV4 LE\n$29,049${DOT}11,331 miles\nOut the door: about $30,900 to $31,200\n`,
     );
     expect(readBack?.match(/^Out the door: about /gm)).toHaveLength(3);
+    // The buyer is on the free plan: no card carries a line of flags.
+    expect(readBack).not.toContain("Flags:");
   });
 
   it("3: answers about one car in words with no figure, then texts the next cards with pages", () => {
@@ -188,6 +190,16 @@ describe("the demo's journey", () => {
         card.includes("Peach State Toyota") ? /\nWith state sales tax: / : /\nOut the door: about /,
       );
     }
+    // The buyer is on Plus now, so a card whose car code flags ends its facts with the line. The
+    // Georgia dealer's fee is not held to Florida's typical range, and the stand-in lists no
+    // recall for a RAV4, so that card has none.
+    expect(
+      cards.map((card) => card.split("\n").filter((line) => line.startsWith("Flags: "))),
+    ).toEqual([
+      [],
+      ["Flags: dealer fee not listed"],
+      ["Flags: 1 recall on this model year, dealer fee not listed"],
+    ]);
     // The buyer asks; the stand-in model calls the tool, and code texts every item.
     expect(breakdown).toBe(
       [
@@ -205,6 +217,55 @@ describe("the demo's journey", () => {
     );
     expect(part(9)?.notes).toContain(
       "the model called: out_the_door; (no call); code texted every figure",
+    );
+  });
+
+  it("10: ends each card of a Plus buyer's new search with the flags code found, where the free plan's had none", () => {
+    const [readBack, ...rest] = fromAmbaron(part(10));
+    expect(rest).toEqual([]);
+    expect(readBack).toMatch(
+      /^Watching for: Honda CR-V\.\nUnder \$27,000\. Within 50 miles of 33101\.\n/,
+    );
+    // Worked by hand from the stand-ins. The 2023 CR-V the demo added is at a Florida dealer that
+    // does not disclose its fee, and the stand-in recalls list one campaign for a 2023 CR-V. The
+    // 2019 CR-V is a former rental whose dealer lists a $799 fee, inside the typical range, and
+    // three campaigns, one with a park warning, are listed for a 2019.
+    expect(readBack).toContain(
+      [
+        "4. 2023 Honda CR-V EX",
+        `$26,500${DOT}18,250 miles`,
+        "Out the door: about $29,300 to $29,900",
+        `Blue${DOT}Bayside Motors`,
+        `4 miles away${DOT}listed 7 days ago`,
+        "Flags: 1 recall on this model year, dealer fee not listed",
+      ].join("\n"),
+    );
+    expect(readBack).toContain(
+      [
+        "5. 2019 Honda CR-V EX",
+        `$25,920${DOT}4,000 miles`,
+        "$26,719 with dealer fees",
+        "Out the door: about $28,500 to $28,800",
+        `Gray${DOT}Bayside Motors`,
+        `4 miles away${DOT}listed 8 days ago`,
+        "Flags: 3 recalls on this model year, one with a park warning, former rental",
+        "No photos from the dealer yet",
+      ].join("\n"),
+    );
+    // The same 2019 CR-V's card on the free plan, in part 2.
+    expect(fromAmbaron(part(2))[0]).toContain(
+      [
+        "1. 2019 Honda CR-V EX",
+        `$25,920${DOT}4,000 miles`,
+        "$26,719 with dealer fees",
+        "Out the door: about $28,500 to $28,800",
+        `Gray${DOT}Bayside Motors`,
+        `4 miles away${DOT}listed today`,
+        "No photos from the dealer yet",
+      ].join("\n"),
+    );
+    expect(part(10)?.notes).toContain(
+      "the same 2019 Honda CR-V EX's card in part 2, sent on the free plan, had no flags line",
     );
   });
 
