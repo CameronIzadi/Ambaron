@@ -18,6 +18,7 @@ import { ManualClock } from "../src/core/clock.js";
 import { createDatabase, type Database } from "../src/db/client.js";
 import { customerCards, customerIdentities, events } from "../src/db/schema.js";
 import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
+import type { DealerOutreach } from "../src/dealers/outreach.js";
 import type { IngestResult } from "../src/events/router.js";
 import { Vault } from "../src/secrets/vault.js";
 
@@ -195,6 +196,8 @@ export function harness(
     welcome?: boolean;
     /** Gates for the buyer's texts, in place of the ones the app wires. For tests of that seam. */
     gates?: readonly MessageGate[];
+    /** Whether the Buying Pass allows dealer outreach, in place of the app's answer, which is no. */
+    dealerOutreach?: DealerOutreach;
   } = {},
 ): Harness {
   const clock = new ManualClock();
@@ -228,6 +231,7 @@ export function harness(
     nothingSaidLine: options.nothingSaidLine === true,
     welcome: options.welcome === true,
     ...(options.gates ? { gates: options.gates } : {}),
+    ...(options.dealerOutreach ? { dealerOutreach: options.dealerOutreach } : {}),
   });
   if (!ambaron.fakes) {
     throw new Error("the test harness expects the stand-in providers");

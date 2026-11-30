@@ -107,6 +107,14 @@ const CONTROL = new RegExp(
 );
 
 /**
+ * Whether a value is a Message-ID in the form this channel stores and sends: angle brackets
+ * around visible characters, one @. The inbound reader drops a dealer's id that is not.
+ */
+export function isMessageId(value: string): boolean {
+  return MESSAGE_ID.test(value);
+}
+
+/**
  * What is wrong with an email before it is offered to a provider, in fixed words, or undefined
  * when nothing is. Every adapter asks this first.
  */

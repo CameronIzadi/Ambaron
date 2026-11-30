@@ -12,6 +12,7 @@ import { Alerts } from "./alerts/runner.js";
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
+import { passOutreach } from "./billing/pass-outreach.js";
 import { Passes } from "./billing/pass-service.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
@@ -23,7 +24,14 @@ import type { Adapters } from "./channels/types.js";
 import { type Config, listingsFrom, paymentsFrom, recallsFrom, SettingsError } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
-import { FakeDealerEmail } from "./dealers/fake.js";
+import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
+import { FakeSiteReader } from "./dealers/fake-site.js";
+import type { DealerOutreach } from "./dealers/outreach.js";
+import { OwnSiteReader } from "./dealers/own-site.js";
+import { S3MailStore, SesDealerEmail } from "./dealers/ses.js";
+import type { SesInboundOptions } from "./dealers/ses-inbound.js";
+import { agentNameFault, type DealerSiteReader } from "./dealers/site.js";
+import { SnsVerifier } from "./dealers/sns.js";
 import { Router } from "./events/router.js";
 import type { InboundEvent } from "./events/types.js";
 import { createHttpApp } from "./http/app.js";
@@ -87,6 +95,11 @@ export interface Overrides {
    * here. Only for tests of the runner's seam. Nothing else may pass it.
    */
   gates?: readonly MessageGate[];
+  /**
+   * Whether the Buying Pass allows dealer outreach for a buyer now, in place of the answer wired
+   * here, which is the pass's own (src/billing/pass-outreach.ts). For tests.
+   */
+  dealerOutreach?: DealerOutreach;
 }
 
 export interface Ambaron {
@@ -106,6 +119,12 @@ export interface Ambaron {
   billing: Billing;
   /** What a pass.changed event does, and the maker of the Buying Pass's checkouts (docs/pass.md). */
   passes: Passes;
+  /**
+   * Whether the Buying Pass allows dealer outreach for a buyer now: the one seam the dealer
+   * channel asks, wired to the pass (src/billing/pass-outreach.ts). Hand it to whatever records
+   * an email to a dealer.
+   */
+  dealerOutreach: DealerOutreach;
   /**
    * The whole messages code acts on by itself past the allowance's grace. A later slice
    * registers its own words here (docs/billing.md, rule 4).
@@ -136,6 +155,11 @@ export interface Ambaron {
   fakes: { messaging: FakeMessaging } | undefined;
   /** The dealer channel's stand-in, when DEALER_EMAIL is "stand-in". Never in production. */
   fakeDealerEmail: FakeDealerEmail | undefined;
+  /**
+   * The reader of a dealer's own site, when DEALER_SITE_READER names one (docs/dealers.md,
+   * "Reading a dealer's own site"). Nothing calls it yet: the piece that stores readings will.
+   */
+  siteReader: DealerSiteReader | undefined;
   /**
    * Recovers what a crash left half done: actions stuck mid-send, actions approved but
    * never sent, and events that never finished. Safe to run at any time, and often.
@@ -215,9 +239,44 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           }),
         }
       : (fakes as Adapters));
-  const adapters: Adapters = fakeDealerEmail
-    ? { ...texting, dealerEmail: fakeDealerEmail }
-    : texting;
+  // Which addresses are our threads', asked by the dealer channel's reader before it fetches a
+  // mail. The router is built further down; the lookup is only called when a delivery comes in.
+  let router: Router | undefined;
+  const threadsOf = (addresses: readonly string[]): Promise<ReadonlySet<string>> =>
+    router ? router.threadAddresses(addresses) : Promise.resolve(new Set());
+  // Amazon SES, when DEALER_EMAIL is ses. loadConfig has let it through only with every SES
+  // setting and the domain.
+  const ses =
+    !overrides.adapters && config.DEALER_EMAIL === "ses"
+      ? sesFrom(config, overrides, threadsOf)
+      : undefined;
+  const dealerAdapter = ses?.adapter ?? fakeDealerEmail;
+  const adapters: Adapters = dealerAdapter ? { ...texting, dealerEmail: dealerAdapter } : texting;
+  // How the dealer channel's webhook checks and reads a delivery: SNS's check through the network
+  // for SES, and through the stand-in's own fetch, with its own certificate, for the stand-in.
+  const dealerInbound = ses
+    ? ses.inbound
+    : fakeDealerEmail
+      ? {
+          verifier: new SnsVerifier({
+            region: STAND_IN_SES.region,
+            topics: [STAND_IN_SES.topicArn],
+            // Only here is the stand-in's own certificate taken: SES's verifier refuses it.
+            acceptStandIn: true,
+            fetch: fakeDealerEmail.fetch,
+            now: () => clock.now(),
+          }),
+          inbound: {
+            domain: config.DEALER_EMAIL_DOMAIN ?? STAND_IN_DOMAIN,
+            bucket: STAND_IN_SES.bucket,
+            inboundTopic: STAND_IN_SES.topicArn,
+            eventsTopic: STAND_IN_SES.topicArn,
+            store: fakeDealerEmail.store,
+            source: fakeDealerEmail.name,
+            threads: threadsOf,
+          },
+        }
+      : undefined;
 
   const model: ModelClient =
     overrides.model ??
@@ -297,6 +356,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
 
   const timerSettings = timerSettingsFrom(config);
+  // Whether the Buying Pass allows dealer outreach for a buyer now (src/billing/pass-outreach.ts).
+  // A test may pass its own. noOutreach stays the default of anything not wired to the pass.
+  const dealerOutreach: DealerOutreach = overrides.dealerOutreach ?? passOutreach(config);
   const outbox = new Outbox({
     db,
     adapters,
@@ -309,6 +371,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // A Plus buyer's cards end their facts with the line of red flags.
     planSettings: config,
     flags: config,
+    // The dealer channel asks the Buying Pass this when an email to a dealer is claimed for
+    // sending: yes only while the buyer's pass is live, read on the database's clock.
+    dealerOutreach,
   });
   const approvals = new Approvals({
     db,
@@ -406,8 +471,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     ...(overrides.nothingSaidLine === false ? { nothingSaidLine: false } : {}),
   });
 
-  // The router is built after the queue, and housekeeping needs the router, hence the late binding.
-  let router: Router | undefined;
+  // The router is built after the queue, and housekeeping needs the router, hence the late binding
+  // (`router` is declared above, with the dealer channel's lookup of thread addresses).
   const ingest = (event: InboundEvent) => {
     if (!router) {
       throw new Error("the router is not built yet");
@@ -542,6 +607,16 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       clientAddressHeader: config.CLIENT_ADDRESS_HEADER,
     },
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
+    // A bounce or a complaint is recorded on the stored email. Acting on it (never writing to
+    // that address again) is the next piece's, and reads what this records.
+    dealerEmail:
+      dealerInbound && dealerAdapter
+        ? {
+            ...dealerInbound,
+            onOutcome: (outcome) =>
+              outbox.markEmailDelivery(dealerAdapter.name, outcome.providerRef, outcome.kind),
+          }
+        : undefined,
     now: () => clock.now(),
     inngestHandler,
   });
@@ -559,6 +634,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     alerts,
     billing,
     passes,
+    dealerOutreach,
     commands,
     fakePayments,
     listings,
@@ -569,10 +645,99 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     inlineQueue,
     fakes,
     fakeDealerEmail,
+    siteReader: siteReaderFrom(config),
     housekeeping,
     timerSweep,
     searchCheck,
     migrate: () => database.migrate(),
     close: () => database.close(),
+  };
+}
+
+/**
+ * The reader of dealers' sites DEALER_SITE_READER names, from settings loadConfig has checked.
+ * The real one reaches the network through its own pinned fetch and Node's lookup, so nothing
+ * here gives it a test's fetch: its tests build it themselves.
+ */
+function siteReaderFrom(config: Config): DealerSiteReader | undefined {
+  if (config.DEALER_SITE_READER === "stand-in") {
+    if (config.AMBARON_ENV === "production") {
+      throw new SettingsError("production needs DEALER_SITE_READER to be off or own-site");
+    }
+    return new FakeSiteReader();
+  }
+  if (config.DEALER_SITE_READER === "own-site") {
+    if (!config.DEALER_SITE_USER_AGENT) {
+      throw new SettingsError("DEALER_SITE_READER=own-site needs DEALER_SITE_USER_AGENT");
+    }
+    // A Config built by hand has not been through loadConfig, so the name is checked here as
+    // well, by the same test, before the reader's constructor checks it a last time.
+    const fault = agentNameFault(config.DEALER_SITE_USER_AGENT);
+    if (fault) {
+      throw new SettingsError(`DEALER_SITE_USER_AGENT ${fault}`);
+    }
+    return new OwnSiteReader({
+      userAgent: config.DEALER_SITE_USER_AGENT,
+      pageMaxBytes: config.DEALER_SITE_PAGE_MAX_BYTES,
+      pauseMs: config.DEALER_SITE_PAUSE_MS,
+    });
+  }
+  return undefined;
+}
+
+/**
+ * Amazon SES for the dealer channel, from settings loadConfig has checked: the adapter, and what
+ * its webhook checks and reads deliveries with. Requests go through the fetch a test passes.
+ */
+function sesFrom(
+  config: Config,
+  overrides: Overrides,
+  threads: (addresses: readonly string[]) => Promise<ReadonlySet<string>>,
+): {
+  adapter: SesDealerEmail;
+  inbound: { verifier: SnsVerifier; inbound: SesInboundOptions };
+} {
+  const {
+    SES_REGION: region,
+    SES_ACCESS_KEY_ID: accessKeyId,
+    SES_SECRET_ACCESS_KEY: secretAccessKey,
+    SES_INBOUND_BUCKET: bucket,
+    SES_INBOUND_TOPIC_ARN: inboundTopic,
+    DEALER_EMAIL_DOMAIN: domain,
+  } = config;
+  if (!region || !accessKeyId || !secretAccessKey || !bucket || !inboundTopic || !domain) {
+    throw new SettingsError(
+      "DEALER_EMAIL=ses needs all of the SES_ settings and DEALER_EMAIL_DOMAIN",
+    );
+  }
+  const options = {
+    region,
+    accessKeyId,
+    secretAccessKey,
+    fromName: config.DEALER_EMAIL_FROM_NAME,
+    configurationSet: config.SES_CONFIGURATION_SET,
+    inboundBucket: bucket,
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+  };
+  const eventsTopic = config.SES_EVENTS_TOPIC_ARN ?? inboundTopic;
+  return {
+    adapter: new SesDealerEmail(options),
+    inbound: {
+      verifier: new SnsVerifier({
+        region,
+        topics: [...new Set([inboundTopic, eventsTopic])],
+        ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+        ...(overrides.clock ? { now: () => (overrides.clock as Clock).now() } : {}),
+      }),
+      inbound: {
+        domain,
+        bucket,
+        inboundTopic,
+        eventsTopic,
+        store: new S3MailStore(options),
+        source: "ses",
+        threads,
+      },
+    },
   };
 }
