@@ -1,8 +1,13 @@
 // The network layer of the reader of dealers' sites (src/dealers/site-net.ts): which addresses a
-// request may go to. Nothing here makes a connection: the addresses are only classified.
+// request may go to, and the real transport. Nothing here makes a connection: addresses are only
+// classified, and the transport is given a TLS connector that cannot dial, which hands undici one
+// end of an in-memory socket pair while the test plays the site on the other.
 
+import type { Socket } from "node:net";
+import { type Duplex, duplexPair } from "node:stream";
+import type { ConnectionOptions, TLSSocket } from "node:tls";
 import { describe, expect, it } from "vitest";
-import { isPublicAddress } from "../src/dealers/site-net.js";
+import { isPublicAddress, pinnedTransport } from "../src/dealers/site-net.js";
 
 /**
  * Every IANA special-purpose block, written here from the registries themselves (both last updated
@@ -164,5 +169,142 @@ describe("the addresses a request may go to", () => {
     ]) {
       expect(isPublicAddress(address), address).toBe(false);
     }
+  });
+});
+
+const PINNED = { address: "93.184.215.14", family: 4 } as const;
+
+/**
+ * A TLS connector that dials nothing. Each connection it is asked for is recorded; when `site` is
+ * given it hands back one end of an in-memory pair and plays the site on the other, and when it is
+ * not, the connection fails at once, as an address that cannot be reached would.
+ */
+function noDial(site?: (written: () => string, theirs: Duplex) => void) {
+  const asked: ConnectionOptions[] = [];
+  const ours: Duplex[] = [];
+  let written = "";
+  const connect = (options: ConnectionOptions): TLSSocket => {
+    asked.push(options);
+    const [mine, theirs] = duplexPair();
+    // The few socket methods undici calls on a connection it is handed.
+    for (const name of ["setNoDelay", "setKeepAlive", "setTimeout", "ref", "unref"]) {
+      (mine as unknown as Record<string, () => unknown>)[name] = () => mine;
+    }
+    ours.push(mine);
+    setImmediate(() => {
+      if (!site) {
+        mine.emit("error", new Error("this test connects to nothing"));
+        return;
+      }
+      theirs.on("data", (chunk: Buffer) => {
+        written += chunk.toString("latin1");
+      });
+      site(() => written, theirs);
+      mine.emit("secureConnect");
+    });
+    return mine as unknown as TLSSocket & Socket;
+  };
+  return { connect, asked, ours, written: () => written };
+}
+
+const init = () => ({
+  headers: {
+    "User-Agent": "AmbaronBot/1.0 (+https://example.org/bot)",
+    "Accept-Encoding": "identity",
+  },
+  signal: new AbortController().signal,
+});
+
+/** Answers once, when a whole request has arrived. */
+function answering(answer: string) {
+  return (written: () => string, theirs: Duplex) => {
+    const check = () => {
+      if (written().includes("\r\n\r\n")) {
+        theirs.off("data", check);
+        theirs.write(answer);
+      }
+    };
+    theirs.on("data", check);
+  };
+}
+
+describe("the real transport, on a connection that dials nothing", () => {
+  it("connects to the checked address under the site's own name, and sends its headers as given", async () => {
+    const site = noDial(answering("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi"));
+    const answer = await pinnedTransport(site.connect)(
+      "https://northside-motors.example/contact/",
+      init(),
+      PINNED,
+    );
+    let body = "";
+    for await (const chunk of answer.body) {
+      body += Buffer.from(chunk).toString();
+    }
+    await answer.release();
+    expect(answer.status).toBe(200);
+    expect(body).toBe("hi");
+    expect(site.asked).toHaveLength(1);
+    expect(site.asked[0]).toMatchObject({
+      host: PINNED.address,
+      port: 443,
+      servername: "northside-motors.example",
+    });
+    expect(site.written()).toContain("GET /contact/ HTTP/1.1\r\n");
+    expect(site.written().toLowerCase()).toContain("host: northside-motors.example\r\n");
+    expect(site.written().toLowerCase()).toContain("accept-encoding: identity\r\n");
+  });
+
+  it("sends a request once, and a 421 is that one request's answer", async () => {
+    const site = noDial(answering("HTTP/1.1 421 Misdirected Request\r\ncontent-length: 0\r\n\r\n"));
+    const answer = await pinnedTransport(site.connect)(
+      "https://northside-motors.example/",
+      init(),
+      PINNED,
+    );
+    await answer.release();
+    // Leave undici time to send again, as its fetch would after a 421.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(answer.status).toBe(421);
+    expect(site.written().split("GET ").length - 1).toBe(1);
+    expect(site.asked).toHaveLength(1);
+  });
+
+  it("fails without dialling when the address cannot be reached, having asked only for it", async () => {
+    const site = noDial();
+    await expect(
+      pinnedTransport(site.connect)("https://northside-motors.example/", init(), PINNED),
+    ).rejects.toThrow();
+    expect(site.asked.map((options) => options.host)).toEqual([PINNED.address]);
+  });
+
+  it("lets the connection go when a body is cut off, and when it is released while still open", async () => {
+    const cut = noDial((written, theirs) => {
+      answering("HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nonly part")(written, theirs);
+      theirs.on("data", () => setTimeout(() => theirs.destroy(), 10));
+    });
+    const answer = await pinnedTransport(cut.connect)(
+      "https://northside-motors.example/",
+      init(),
+      PINNED,
+    );
+    await expect(
+      (async () => {
+        for await (const _ of answer.body) {
+          // Read until it fails.
+        }
+      })(),
+    ).rejects.toThrow();
+    await answer.release();
+    expect(cut.ours.every((socket) => socket.destroyed)).toBe(true);
+
+    const open = noDial(answering("HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nslow"));
+    const held = await pinnedTransport(open.connect)(
+      "https://northside-motors.example/",
+      init(),
+      PINNED,
+    );
+    await held.release();
+    await held.release();
+    expect(open.ours.every((socket) => socket.destroyed)).toBe(true);
   });
 });

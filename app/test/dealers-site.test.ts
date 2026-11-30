@@ -1,8 +1,8 @@
 // The reader of a dealer's own site (src/dealers/own-site.ts), against pages these tests hold,
 // modelled on what the research of 2026-11-29 saw on real dealers' sites. Every dealer, person and
 // address here is invented, on .example and .test names. Nothing reaches the network: the fetch
-// and the name lookup are the tests' own, and each test checks that nothing it did not hold was
-// asked for.
+// and the name lookup are the tests' own, they answer only the names and pages a test declares,
+// and the shared guard fails a test that asked for anything else or left an answer held.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -17,6 +17,7 @@ import {
 } from "../src/dealers/site.js";
 import { isPublicAddress } from "../src/dealers/site-net.js";
 import {
+  guardHeldWebs,
   type HeldAnswer,
   heldWeb,
   html,
@@ -24,6 +25,8 @@ import {
   PUBLIC_V6,
   ROBOTS_OPEN,
 } from "./site-fixtures.js";
+
+guardHeldWebs();
 
 const SITE = "https://northside-motors.example";
 const AGENT = "AmbaronBot/1.0 (+https://example.org/bot)";
@@ -39,6 +42,21 @@ function homeLinking(links: Record<string, string>, extra = ""): HeldAnswer {
   return { body: html("Northside Motors", `<nav>${anchors}</nav>${extra}`) };
 }
 
+/** The names this file's sites live at; a test declares any other, or overrides these. */
+const NAMES: Record<string, readonly string[]> = {
+  "northside-motors.example": [PUBLIC_V4],
+  "www.northside-motors.example": [PUBLIC_V4],
+};
+
+/** A held web answering this file's names and any the test declares. */
+function siteWeb(
+  answers: Record<string, HeldAnswer>,
+  names: Record<string, readonly string[]> = {},
+  options: { lookupDelayMs?: number } = {},
+) {
+  return heldWeb(answers, { ...NAMES, ...names }, options);
+}
+
 function reader(
   web: ReturnType<typeof heldWeb>,
   over: Partial<{ pageMaxBytes: number; timeoutMs: number; pauseMs: number }> = {},
@@ -51,6 +69,8 @@ function reader(
     fetch: web.fetch,
     lookup: web.lookup,
     now: () => NOW,
+    // The test's own clock: each pause is recorded among the web's events and takes no time.
+    sleep: web.clock,
   });
 }
 
@@ -64,7 +84,7 @@ async function readSite(
     home?: HeldAnswer;
   } = {},
 ) {
-  const web = heldWeb(
+  const web = siteWeb(
     {
       [`${SITE}/robots.txt`]: options.robots ?? robots(),
       [`${SITE}/`]: options.home ?? homeLinking(links),
@@ -500,7 +520,7 @@ describe("the robots file", () => {
       "User-agent: *\nDisallow: /\n",
       "User-agent: AmbaronBot\nDisallow: /\n\nUser-agent: *\nAllow: /\n",
     ]) {
-      const web = heldWeb({ [`${SITE}/robots.txt`]: robots(text) });
+      const web = siteWeb({ [`${SITE}/robots.txt`]: robots(text) });
       const reading = await reader(web).read({ website: SITE });
       expect(reading, text).toMatchObject({
         state: "refused",
@@ -509,7 +529,7 @@ describe("the robots file", () => {
         pages: [],
       });
       expect(web.requests.map((request) => request.url)).toEqual([`${SITE}/robots.txt`]);
-      expect(web.requests[0]?.userAgent).toBe(AGENT);
+      expect(web.requests[0]?.headers["User-Agent"]).toBe(AGENT);
       expect(web.unexpected).toEqual([]);
     }
   });
@@ -536,7 +556,7 @@ describe("the robots file", () => {
         SITE_REASONS.challenge,
       ],
     ] as const) {
-      const web = heldWeb({ [`${SITE}/robots.txt`]: answer });
+      const web = siteWeb({ [`${SITE}/robots.txt`]: answer });
       const reading = await reader(web).read({ website: SITE });
       expect(reading, JSON.stringify(answer)).toMatchObject({ state, stoppedAt: "robots", reason });
       expect(web.requests).toHaveLength(1);
@@ -547,8 +567,8 @@ describe("the robots file", () => {
   });
 
   it("is never fetched for a robots file that times out, and the reading is unreadable", async () => {
-    const web = heldWeb({ [`${SITE}/robots.txt`]: { silent: true } });
-    const reading = await reader(web, { timeoutMs: 20 }).read({ website: SITE });
+    const web = siteWeb({ [`${SITE}/robots.txt`]: { silent: true } });
+    const reading = await reader(web, { timeoutMs: 200 }).read({ website: SITE });
     expect(reading).toMatchObject({
       state: "unreadable",
       stoppedAt: "robots",
@@ -559,7 +579,7 @@ describe("the robots file", () => {
 
 describe("a site that refuses", () => {
   it("on the home page is recorded with its step, and nothing more is asked", async () => {
-    const web = heldWeb({ [`${SITE}/robots.txt`]: robots(), [`${SITE}/`]: { status: 403 } });
+    const web = siteWeb({ [`${SITE}/robots.txt`]: robots(), [`${SITE}/`]: { status: 403 } });
     const reading = await reader(web).read({ website: SITE });
     expect(reading).toMatchObject({
       state: "refused",
@@ -598,7 +618,7 @@ describe("a site that refuses", () => {
 
   it("with a challenge page served as 200 is refused, home or later", async () => {
     for (const title of ["Just a moment...", "Access Denied", "Attention Required! | Cloudflare"]) {
-      const web = heldWeb({
+      const web = siteWeb({
         [`${SITE}/robots.txt`]: robots(),
         [`${SITE}/`]: { body: html(title, "<p>Please wait</p>") },
       });
@@ -609,7 +629,7 @@ describe("a site that refuses", () => {
         reason: SITE_REASONS.challenge,
       });
     }
-    const script = heldWeb({
+    const script = siteWeb({
       [`${SITE}/robots.txt`]: robots(),
       [`${SITE}/`]: {
         body: html(
@@ -641,19 +661,31 @@ describe("the bounds on a reading", () => {
     expect(web.mostInFlight).toBe(1);
   });
 
-  it("pauses between requests", async () => {
-    const web = heldWeb({
+  it("pauses before every request but the first, on the test's own clock", async () => {
+    const web = siteWeb({
       [`${SITE}/robots.txt`]: robots(),
-      [`${SITE}/`]: homeLinking({ "/contact/": "Contact" }),
+      [`${SITE}/`]: homeLinking({ "/contact/": "Contact", "/staff/": "Staff" }),
       [`${SITE}/contact/`]: { body: html("Contact", "<p>x</p>") },
+      [`${SITE}/staff/`]: { body: html("Staff", "<p>x</p>") },
     });
-    const started = Date.now();
-    await reader(web, { pauseMs: 40 }).read({ website: SITE });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(75);
+    await reader(web, { pauseMs: 2000 }).read({ website: SITE });
+    expect(web.events.filter((event) => !event.startsWith("lookup"))).toEqual([
+      `fetch ${SITE}/robots.txt`,
+      `let go ${SITE}/robots.txt`,
+      "pause 2000",
+      `fetch ${SITE}/`,
+      `let go ${SITE}/`,
+      "pause 2000",
+      `fetch ${SITE}/contact/`,
+      `let go ${SITE}/contact/`,
+      "pause 2000",
+      `fetch ${SITE}/staff/`,
+      `let go ${SITE}/staff/`,
+    ]);
   });
 
   it("reads no page over the cap, and no page that is not HTML", async () => {
-    const large = heldWeb({
+    const large = siteWeb({
       [`${SITE}/robots.txt`]: robots(),
       [`${SITE}/`]: { body: html("Northside", "x".repeat(5000)) },
     });
@@ -662,7 +694,7 @@ describe("the bounds on a reading", () => {
       stoppedAt: "home",
       reason: SITE_REASONS.tooLarge,
     });
-    const pdf = heldWeb({
+    const pdf = siteWeb({
       [`${SITE}/robots.txt`]: robots(),
       [`${SITE}/`]: { body: "%PDF-1.7", type: "application/pdf" },
     });
@@ -675,13 +707,118 @@ describe("the bounds on a reading", () => {
 
   it("calls a home page that does not answer in time, or fails, unreadable", async () => {
     for (const answer of [{ silent: true }, { status: 502 }]) {
-      const web = heldWeb({ [`${SITE}/robots.txt`]: robots(), [`${SITE}/`]: answer });
-      expect(await reader(web, { timeoutMs: 20 }).read({ website: SITE })).toMatchObject({
+      const web = siteWeb({ [`${SITE}/robots.txt`]: robots(), [`${SITE}/`]: answer });
+      expect(await reader(web, { timeoutMs: 200 }).read({ website: SITE })).toMatchObject({
         state: "unreadable",
         stoppedAt: "home",
         reason: SITE_REASONS.failed,
       });
     }
+  });
+});
+
+describe("one request, inside one deadline", () => {
+  it("dispatches nothing when the name's lookup answers after the deadline", async () => {
+    const web = siteWeb({ [`${SITE}/robots.txt`]: robots() }, {}, { lookupDelayMs: 150 });
+    const reading = await reader(web, { timeoutMs: 30 }).read({ website: SITE });
+    expect(reading).toMatchObject({
+      state: "unreadable",
+      stoppedAt: "robots",
+      reason: SITE_REASONS.robotsFailed,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(web.requests).toEqual([]);
+  });
+
+  it("calls a body that stalls after its headers unreadable, and lets the connection go", async () => {
+    const web = siteWeb({
+      [`${SITE}/robots.txt`]: robots(),
+      [`${SITE}/`]: { chunks: ["<html><body><p>Hel"], stall: true },
+    });
+    expect(await reader(web, { timeoutMs: 200 }).read({ website: SITE })).toMatchObject({
+      state: "unreadable",
+      stoppedAt: "home",
+      reason: SITE_REASONS.failed,
+    });
+    expect(web.inFlight).toBe(0);
+    expect(web.events).toContain(`let go ${SITE}/`);
+  });
+
+  it("lets the connection go when a body fails part way", async () => {
+    const web = siteWeb({
+      [`${SITE}/robots.txt`]: robots(),
+      [`${SITE}/`]: { chunks: ["<html>"], failBody: true },
+    });
+    expect(await reader(web).read({ website: SITE })).toMatchObject({
+      state: "unreadable",
+      reason: SITE_REASONS.failed,
+    });
+    expect(web.inFlight).toBe(0);
+  });
+
+  it("asks for an uncompressed answer and reads no compressed one", async () => {
+    const web = siteWeb({
+      [`${SITE}/robots.txt`]: robots(),
+      [`${SITE}/`]: { body: "\u001f\u008b...", headers: { "content-encoding": "gzip" } },
+    });
+    expect(await reader(web).read({ website: SITE })).toMatchObject({
+      state: "unreadable",
+      stoppedAt: "home",
+      reason: SITE_REASONS.compressed,
+    });
+    expect(web.requests.map((request) => request.headers["Accept-Encoding"])).toEqual([
+      "identity",
+      "identity",
+    ]);
+  });
+
+  it("stops reading a streamed body whose chunk carries it over the cap, and keeps none of it", async () => {
+    const web = siteWeb({
+      [`${SITE}/robots.txt`]: robots(),
+      [`${SITE}/`]: {
+        chunks: ["<p>".padEnd(600, "x"), "sales@northside-motors.example".padEnd(600, " ")],
+      },
+    });
+    const reading = await reader(web, { pageMaxBytes: 1000 }).read({ website: SITE });
+    expect(reading).toMatchObject({
+      state: "unreadable",
+      stoppedAt: "home",
+      reason: SITE_REASONS.tooLarge,
+      pages: [],
+      address: null,
+    });
+  });
+
+  it("takes the media type exactly, its parameters aside", async () => {
+    for (const [type, read] of [
+      ["text/html; charset=utf-8", true],
+      ["application/xhtml+xml", true],
+      ["TEXT/HTML", true],
+      ["text/html-extra", false],
+      ["text/htmlx; charset=utf-8", false],
+      ["text/plain", false],
+    ] as const) {
+      const web = siteWeb({
+        [`${SITE}/robots.txt`]: robots(),
+        [`${SITE}/`]: { body: html("Northside", "<p>Hi</p>"), type },
+      });
+      expect((await reader(web).read({ website: SITE })).state, type).toBe(
+        read ? "read" : "unreadable",
+      );
+    }
+  });
+
+  it("has one request in flight at a time, counted to the end of each body", async () => {
+    const slow = (text: string): HeldAnswer => ({ chunks: [text.slice(0, 20), text.slice(20)] });
+    const web = siteWeb({
+      [`${SITE}/robots.txt`]: { ...slow(ROBOTS_OPEN.padEnd(40, "\n")), type: "text/plain" },
+      [`${SITE}/`]: slow(homeLinking({ "/contact/": "Contact", "/staff/": "Staff" }).body ?? ""),
+      [`${SITE}/contact/`]: slow(html("Contact", "<p>x</p>")),
+      [`${SITE}/staff/`]: slow(html("Staff", "<p>x</p>")),
+    });
+    const reading = await reader(web).read({ website: SITE });
+    expect(reading.pages).toHaveLength(3);
+    expect(web.mostInFlight).toBe(1);
   });
 });
 
@@ -696,7 +833,7 @@ describe("the public web, before every request and after every redirect", () => 
       "https://intranet.local",
       "not a website",
     ]) {
-      const web = heldWeb({});
+      const web = siteWeb({});
       expect(await reader(web).read({ website }), website).toMatchObject({
         state: "unreadable",
         stoppedAt: "home",
@@ -720,7 +857,7 @@ describe("the public web, before every request and after every redirect", () => 
       ["::ffff:127.0.0.1"],
       [PUBLIC_V4, "10.0.0.1"],
     ]) {
-      const web = heldWeb({}, { "northside-motors.example": addresses });
+      const web = siteWeb({}, { "northside-motors.example": addresses });
       expect(await reader(web).read({ website: SITE }), addresses.join()).toMatchObject({
         state: "unreadable",
         reason: SITE_REASONS.notPublic,
@@ -767,14 +904,16 @@ describe("the public web, before every request and after every redirect", () => 
       ],
     ];
     for (const [home, more, names, reason] of cases) {
-      const web = heldWeb({ [`${SITE}/robots.txt`]: robots(), [`${SITE}/`]: home, ...more }, names);
+      const web = siteWeb({ [`${SITE}/robots.txt`]: robots(), [`${SITE}/`]: home, ...more }, names);
       const reading = await reader(web).read({ website: SITE });
       expect(reading, reason).toMatchObject({ state: "unreadable", stoppedAt: "home", reason });
-      expect(web.requests.every((request) => request.redirect === "manual")).toBe(true);
+      expect(
+        web.requests.every((request) => request.headers["Accept-Encoding"] === "identity"),
+      ).toBe(true);
       expect(web.unexpected).toEqual([]);
     }
     // To the www. host of the same site it is followed, and that host's robots file is read.
-    const web = heldWeb({
+    const web = siteWeb({
       [`${SITE}/robots.txt`]: robots(),
       [`${SITE}/`]: redirect("https://www.northside-motors.example/"),
       "https://www.northside-motors.example/robots.txt": robots(),
@@ -791,7 +930,7 @@ describe("the public web, before every request and after every redirect", () => 
     ]);
     expect(web.unexpected).toEqual([]);
     // And not followed when that host's rules forbid the page.
-    const forbidden = heldWeb({
+    const forbidden = siteWeb({
       [`${SITE}/robots.txt`]: robots(),
       [`${SITE}/`]: redirect("https://www.northside-motors.example/"),
       "https://www.northside-motors.example/robots.txt": robots("User-agent: *\nDisallow: /\n"),

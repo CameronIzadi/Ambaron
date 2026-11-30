@@ -6,8 +6,9 @@
 // that answers differently a moment later cannot send the server to an inner address.
 
 import { lookup as dnsLookup } from "node:dns/promises";
-import { BlockList, isIP } from "node:net";
-import { Agent, fetch as undiciFetch } from "undici";
+import { BlockList, isIP, type Socket } from "node:net";
+import { type ConnectionOptions, type TLSSocket, connect as tlsConnect } from "node:tls";
+import { Agent, type buildConnector, request as undiciRequest } from "undici";
 import { cleanListingAddress } from "../listings/desk.js";
 
 /** One address a name led to, as Node's lookup gives it. */
@@ -19,15 +20,31 @@ export interface ResolvedAddress {
 /** Looks a name up. Tests pass their own, so nothing reaches the network. */
 export type SiteLookup = (hostname: string) => Promise<readonly ResolvedAddress[]>;
 
+/** What one request sends besides its address: its headers and the signal that ends it. */
+export interface SiteRequestInit {
+  headers: Record<string, string>;
+  signal: AbortSignal;
+}
+
+/** One answer, its body not yet read. */
+export interface SiteResponse {
+  status: number;
+  headers: Headers;
+  body: AsyncIterable<Uint8Array>;
+  /** Lets the connection go. Never rejects, and may be called more than once. */
+  release(): Promise<void>;
+}
+
 /**
- * One request to a page, made to the checked address `pinned` while the request still names the
- * site's own host (for TLS and the Host header). Tests pass their own.
+ * One request to a page, made once to the checked address `pinned` while the request still names
+ * the site's own host (for TLS and the Host header). It follows no redirect and sends nothing a
+ * second time. Tests pass their own.
  */
 export type SiteFetch = (
   url: string,
-  init: RequestInit,
+  init: SiteRequestInit,
   pinned: ResolvedAddress,
-) => Promise<Response>;
+) => Promise<SiteResponse>;
 
 /**
  * The IPv4 blocks of IANA's IPv4 Special-Purpose Address Registry (last updated 2025-10-09, read
@@ -145,96 +162,142 @@ export const systemLookup: SiteLookup = async (hostname) => {
   return found.map((entry) => ({ address: entry.address, family: entry.family === 6 ? 6 : 4 }));
 };
 
-/**
- * A request made through a connection to the checked address alone. undici's Agent is given a
- * lookup that answers with that address whatever it is asked, so the socket goes there while
- * the URL, and so TLS's server name and the Host header, stay the site's own. Node's built-in
- * fetch takes no such option, which is why undici is a dependency.
- */
-export const pinnedFetch: SiteFetch = async (url, init, pinned) => {
-  const agent = new Agent({
-    connect: {
-      lookup: (_hostname, options, callback) => {
-        if ((options as { all?: boolean }).all) {
-          (callback as (error: null, addresses: { address: string; family: number }[]) => void)(
-            null,
-            [{ address: pinned.address, family: pinned.family }],
-          );
-        } else {
-          callback(null, pinned.address, pinned.family);
-        }
-      },
-    },
-  });
-  let response: Awaited<ReturnType<typeof undiciFetch>>;
-  try {
-    response = await undiciFetch(url, {
-      ...(init as Parameters<typeof undiciFetch>[1]),
-      dispatcher: agent,
-    });
-  } catch (error) {
-    await agent.destroy();
-    throw error;
-  }
-  const headers = new Headers([...response.headers]);
-  const source = response.body;
-  // A Response with one of these statuses may not have a body at all.
-  if (!source || [204, 205, 304].includes(response.status)) {
-    await source?.cancel();
-    await agent.close();
-    return new Response(null, { status: response.status, headers });
-  }
-  // The body is handed on as a stream, so the caller's cap holds while it is read, and the
-  // connection is let go once the body ends or the caller stops reading it.
-  const reader = source.getReader();
-  const body = new ReadableStream<Uint8Array>(
-    {
-      async pull(controller) {
-        const { done, value } = await reader.read();
-        if (done) {
-          controller.close();
-          void agent.close();
-          return;
-        }
-        controller.enqueue(value);
-      },
-      async cancel() {
-        await reader.cancel();
-        await agent.destroy();
-      },
-    },
-    { highWaterMark: 0 },
-  );
-  return new Response(body, { status: response.status, headers });
-};
+/** How a TLS connection is opened. Tests pass one that cannot dial. */
+export type TlsConnect = (options: ConnectionOptions) => TLSSocket;
 
 /**
- * A body of at most `max` bytes. One that says it is longer is refused before any of it is read,
- * and one that says nothing is read only up to the limit. Undefined when it is over.
+ * A connector for undici that opens TLS to the checked address alone, with the site's own name as
+ * the server name, so the certificate is checked for the site and no lookup is made. Every socket
+ * it opens is kept in `sockets`, so the request's release can end one still connecting.
  */
-export async function readCapped(response: Response, max: number): Promise<Uint8Array | undefined> {
+export function pinnedConnector(
+  pinned: ResolvedAddress,
+  connect: TlsConnect,
+  sockets: Set<Socket>,
+): buildConnector.connector {
+  return (options, callback) => {
+    let answered = false;
+    const answer = (error: Error | null, socket: TLSSocket | null) => {
+      if (!answered) {
+        answered = true;
+        if (error) {
+          callback(error, null);
+        } else {
+          callback(null, socket as TLSSocket);
+        }
+      }
+    };
+    try {
+      const socket = connect({
+        host: pinned.address,
+        port: Number(options.port) || 443,
+        servername: options.servername || options.hostname,
+        ALPNProtocols: ["http/1.1"],
+      });
+      sockets.add(socket);
+      socket.once("secureConnect", () => answer(null, socket));
+      socket.once("error", (error: Error) => answer(error, null));
+    } catch (error) {
+      answer(
+        error instanceof Error ? error : new Error("the connection could not be opened"),
+        null,
+      );
+    }
+  };
+}
+
+/**
+ * The real transport: one GET through undici's `request`, which dispatches once and follows no
+ * redirect (undici's fetch sends a GET again after a 421, which is why it is not used), over a
+ * connection made by `pinnedConnector` to the checked address. Its own Agent per request, one
+ * connection, released on every way out.
+ */
+export function pinnedTransport(connect: TlsConnect = tlsConnect): SiteFetch {
+  return async (url, init, pinned) => {
+    const sockets = new Set<Socket>();
+    const agent = new Agent({
+      connect: pinnedConnector(pinned, connect, sockets),
+      connections: 1,
+      pipelining: 1,
+    });
+    let released = false;
+    const release = async () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      try {
+        await agent.destroy();
+      } catch {
+        // The connection is gone either way.
+      }
+    };
+    try {
+      const answer = await undiciRequest(url, {
+        method: "GET",
+        headers: init.headers,
+        signal: init.signal,
+        dispatcher: agent,
+        idempotent: false,
+      });
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(answer.headers)) {
+        for (const one of Array.isArray(value) ? value : [value]) {
+          if (one !== undefined) {
+            headers.append(name, one);
+          }
+        }
+      }
+      return {
+        status: answer.statusCode,
+        headers,
+        body: answer.body,
+        release: async () => {
+          // A body let go unread errors as it is torn down; nobody is reading it any more.
+          answer.body.on("error", () => {});
+          answer.body.destroy();
+          await release();
+        },
+      };
+    } catch (error) {
+      await release();
+      throw error;
+    }
+  };
+}
+
+/** The transport the reader uses unless a test passes its own. */
+export const pinnedFetch: SiteFetch = pinnedTransport();
+
+/** The media type of a Content-Type header, lower case, without its parameters. */
+export function mediaType(contentType: string | null): string {
+  return (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
+/**
+ * A body of at most `max` bytes, or "tooLarge". One that says it is longer is refused before any
+ * of it is read, and one that says nothing is read only up to the limit: a chunk that carries it
+ * over ends the reading, and nothing of it is kept.
+ */
+export async function readCapped(
+  response: SiteResponse,
+  max: number,
+): Promise<Uint8Array | "tooLarge"> {
   const length = Number(response.headers.get("content-length") ?? Number.NaN);
   if (Number.isFinite(length) && length > max) {
-    await response.body?.cancel();
-    return undefined;
+    return "tooLarge";
   }
-  if (!response.body) {
-    return new Uint8Array();
-  }
-  const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    total += value.byteLength;
+  for await (const chunk of response.body) {
+    total += chunk.byteLength;
     if (total > max) {
-      await reader.cancel();
-      return undefined;
+      return "tooLarge";
     }
-    chunks.push(value);
+    chunks.push(chunk);
   }
   return new Uint8Array(Buffer.concat(chunks));
 }

@@ -31,12 +31,13 @@ import {
 } from "./site.js";
 import {
   isPublicAddress,
+  mediaType,
   pinnedFetch,
   publicSiteUrl,
-  type ResolvedAddress,
   readCapped,
   type SiteFetch,
   type SiteLookup,
+  type SiteResponse,
   sameSite,
   systemLookup,
 } from "./site-net.js";
@@ -149,10 +150,17 @@ export interface OwnSiteOptions {
   fetch?: SiteFetch;
   lookup?: SiteLookup;
   now?: () => Date;
+  /** The pause itself. Tests pass a clock of their own, to see each pause between requests. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 type Stop = { state: "refused" | "unreadable"; reason: string };
-type Got = { body: Uint8Array; contentType: string; url: string };
+type Got = { body: Uint8Array; contentType: string | null; url: string };
+/** What one request came back with. */
+type Answer =
+  | { kind: "stop"; stop: Stop }
+  | { kind: "status"; status: number; location: string | null }
+  | { kind: "body"; status: number; contentType: string | null; body: Uint8Array };
 type Rules = { isAllowed(url: string, ua?: string): boolean | undefined };
 
 export class OwnSiteReader implements DealerSiteReader {
@@ -160,12 +168,14 @@ export class OwnSiteReader implements DealerSiteReader {
   private readonly fetch: SiteFetch;
   private readonly lookup: SiteLookup;
   private readonly now: () => Date;
+  private readonly sleep: (ms: number) => Promise<void>;
   private readonly token: string;
 
   constructor(private readonly options: OwnSiteOptions) {
     this.fetch = options.fetch ?? pinnedFetch;
     this.lookup = options.lookup ?? systemLookup;
     this.now = options.now ?? (() => new Date());
+    this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     // The settings check passed this name already; the reader checks it a last time with the
     // same test, so no way of building it can give it a browser's name.
     const fault = agentNameFault(options.userAgent);
@@ -217,122 +227,137 @@ export class OwnSiteReader implements DealerSiteReader {
     let at = url;
     for (let redirects = 0; ; redirects += 1) {
       if (!first || redirects > 0) {
-        await new Promise((resolve) => setTimeout(resolve, this.options.pauseMs));
+        await this.sleep(this.options.pauseMs);
       }
-      const checked = publicSiteUrl(at.href);
-      if (!checked) {
-        return { state: "unreadable", reason: SITE_REASONS.notHttps };
+      const answer = await this.once(at, accept, maxBytes);
+      if (answer.kind === "stop") {
+        return answer.stop;
       }
-      let found: readonly ResolvedAddress[];
-      try {
-        found = await this.lookup(checked.hostname);
-      } catch {
-        return { state: "unreadable", reason: SITE_REASONS.noName };
+      if (answer.kind === "status") {
+        const { status, location } = answer;
+        if (status >= 300 && status < 400 && location !== null) {
+          if (redirects >= REDIRECTS_MAX) {
+            return { state: "unreadable", reason: SITE_REASONS.tooManyRedirects };
+          }
+          let next: URL;
+          try {
+            next = new URL(location, at);
+          } catch {
+            return { state: "unreadable", reason: SITE_REASONS.redirectAway };
+          }
+          if (next.protocol !== "https:" || !sameSite(next.hostname, url.hostname)) {
+            return { state: "unreadable", reason: SITE_REASONS.redirectAway };
+          }
+          next.hash = "";
+          // The page it leads to is read only when that host's robots rules allow it too.
+          const held = await mayFollow(next);
+          if (held) {
+            return held;
+          }
+          at = next;
+          continue;
+        }
+        return status === 401 || status === 403 || status === 429
+          ? { state: "refused", reason: `status:${status}` }
+          : { state: "unreadable", reason: `status:${status}` };
+      }
+      return { body: answer.body, contentType: answer.contentType, url: at.href };
+    }
+  }
+
+  /**
+   * One request and what came back, inside one deadline that covers the name's lookup, the
+   * connection, the headers and the body: the address held to the public web, its name looked up
+   * and every address it leads to checked, one dispatch to a checked address, and the body read
+   * under the cap. A lookup that answers after the deadline dispatches nothing. Nothing here
+   * retries, a status is decided before anything is cleaned up, and the connection is let go on
+   * every way out.
+   */
+  async once(url: URL, accept: string, maxBytes: number): Promise<Answer> {
+    const checked = publicSiteUrl(url.href);
+    if (!checked) {
+      return { kind: "stop", stop: { state: "unreadable", reason: SITE_REASONS.notHttps } };
+    }
+    const failed: Answer = {
+      kind: "stop",
+      stop: { state: "unreadable", reason: SITE_REASONS.failed },
+    };
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => {
+        abort.abort();
+        resolve("late");
+      }, this.options.timeoutMs ?? TIMEOUT_MS);
+    });
+    let response: SiteResponse | undefined;
+    try {
+      const looked = this.lookup(checked.hostname).catch(() => "noName" as const);
+      const found = await Promise.race([looked, late]);
+      if (found === "late" || abort.signal.aborted) {
+        return failed;
+      }
+      if (found === "noName") {
+        return { kind: "stop", stop: { state: "unreadable", reason: SITE_REASONS.noName } };
       }
       // Every address the name leads to must be public, and the request goes to one of them.
       const pinned = found[0];
       if (!pinned || !found.every((entry) => isPublicAddress(entry.address))) {
-        return { state: "unreadable", reason: SITE_REASONS.notPublic };
+        return { kind: "stop", stop: { state: "unreadable", reason: SITE_REASONS.notPublic } };
       }
-      const answer = await this.request(checked, accept, maxBytes, pinned);
-      if ("state" in answer) {
-        return answer;
-      }
-      if (answer.status >= 300 && answer.status < 400 && answer.location !== null) {
-        if (redirects >= REDIRECTS_MAX) {
-          return { state: "unreadable", reason: SITE_REASONS.tooManyRedirects };
-        }
-        let next: URL;
-        try {
-          next = new URL(answer.location, checked);
-        } catch {
-          return { state: "unreadable", reason: SITE_REASONS.redirectAway };
-        }
-        if (next.protocol !== "https:" || !sameSite(next.hostname, url.hostname)) {
-          return { state: "unreadable", reason: SITE_REASONS.redirectAway };
-        }
-        next.hash = "";
-        // The page it leads to is read only when that host's robots rules allow it too.
-        const held = await mayFollow(next);
-        if (held) {
-          return held;
-        }
-        at = next;
-        continue;
-      }
-      return { body: answer.body, contentType: answer.contentType, url: checked.href };
-    }
-  }
-
-  /** One request and what its answer means. Nothing here retries. */
-  private async request(
-    url: URL,
-    accept: string,
-    maxBytes: number,
-    pinned: ResolvedAddress,
-  ): Promise<
-    { status: number; location: string | null; body: Uint8Array; contentType: string } | Stop
-  > {
-    const timeoutMs = this.options.timeoutMs ?? TIMEOUT_MS;
-    const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const tooLong = new Promise<"timeout">((resolve) => {
-      timer = setTimeout(() => {
-        abort.abort();
-        resolve("timeout");
-      }, timeoutMs);
-    });
-    try {
-      const work = (async () => {
-        const response = await this.fetch(
-          url.href,
-          {
-            method: "GET",
-            headers: { "User-Agent": this.options.userAgent, Accept: accept },
-            redirect: "manual",
-            signal: abort.signal,
+      const sent = this.fetch(
+        checked.href,
+        {
+          headers: {
+            "User-Agent": this.options.userAgent,
+            Accept: accept,
+            // A compressed body would be larger than the bytes the cap counts.
+            "Accept-Encoding": "identity",
           },
-          pinned,
+          signal: abort.signal,
+        },
+        pinned,
+      );
+      const answered = await Promise.race([sent, late]);
+      if (answered === "late") {
+        // An answer that comes after the deadline is let go unread.
+        sent.then(
+          (later) => later.release(),
+          () => {},
         );
-        const status = response.status;
-        if (status >= 300 && status < 400) {
-          await response.body?.cancel();
-          return {
-            status,
-            location: response.headers.get("location"),
-            body: new Uint8Array(),
-            contentType: "",
-          };
-        }
-        if (status === 401 || status === 403 || status === 429) {
-          await response.body?.cancel();
-          return { state: "refused" as const, reason: `status:${status}` };
-        }
-        if (status < 200 || status >= 300) {
-          await response.body?.cancel();
-          return { state: "unreadable" as const, reason: `status:${status}` };
-        }
-        const body = await readCapped(response, maxBytes);
-        if (!body) {
-          return { state: "unreadable" as const, reason: SITE_REASONS.tooLarge };
-        }
-        return {
-          status,
-          location: null,
-          body,
-          contentType: (response.headers.get("content-type") ?? "").toLowerCase(),
-        };
-      })();
-      const answer = await Promise.race([work, tooLong]);
-      if (answer === "timeout") {
-        work.catch(() => {});
-        return { state: "unreadable", reason: SITE_REASONS.failed };
+        return failed;
       }
-      return answer;
+      response = answered;
+      const status = response.status;
+      if (status < 200 || status >= 300) {
+        const location = status >= 300 && status < 400 ? response.headers.get("location") : null;
+        return { kind: "status", status, location };
+      }
+      const encoding = (response.headers.get("content-encoding") ?? "").trim().toLowerCase();
+      if (encoding !== "" && encoding !== "identity") {
+        return { kind: "stop", stop: { state: "unreadable", reason: SITE_REASONS.compressed } };
+      }
+      const reading = readCapped(response, maxBytes);
+      reading.catch(() => {});
+      const body = await Promise.race([reading, late]);
+      if (body === "late") {
+        return failed;
+      }
+      if (body === "tooLarge") {
+        return { kind: "stop", stop: { state: "unreadable", reason: SITE_REASONS.tooLarge } };
+      }
+      return { kind: "body", status, contentType: response.headers.get("content-type"), body };
     } catch {
-      return { state: "unreadable", reason: SITE_REASONS.failed };
+      return failed;
     } finally {
       clearTimeout(timer);
+      if (response) {
+        try {
+          await response.release();
+        } catch {
+          // Letting go never changes what the answer was.
+        }
+      }
     }
   }
 
@@ -410,7 +435,7 @@ class Visit {
       return got.reason === "status:404" || got.reason === "status:410" ? null : got;
     }
     const text = new TextDecoder().decode(got.body);
-    if (got.contentType.includes("html")) {
+    if (mediaType(got.contentType).includes("html")) {
       // A challenge served in the robots file's place is a refusal; any other HTML is no rules.
       return bodyShowsChallenge(text) ? { state: "refused", reason: SITE_REASONS.challenge } : null;
     }
@@ -483,7 +508,8 @@ class Visit {
       }
       return undefined;
     }
-    if (!/^(?:text\/html|application\/xhtml\+xml)\b/.test(got.contentType)) {
+    // The media type exactly, its parameters aside: "text/html-extra" is not HTML.
+    if (!["text/html", "application/xhtml+xml"].includes(mediaType(got.contentType))) {
       if (step === "home") {
         this.stop(step, { state: "unreadable", reason: SITE_REASONS.notHtml });
       }

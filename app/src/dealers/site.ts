@@ -120,6 +120,7 @@ export const SITE_REASONS = {
   failed: "the page could not be read: the site failed or did not answer in time",
   tooLarge: "the page is larger than the most that is read",
   tooComplex: "the page is built more deeply or more densely than the most that is read",
+  compressed: "the site answered in a compressed form, which is not read",
   notHtml: "the page is not an HTML page",
   redirectAway: "the page sent the reader to another site, or to an address that is not https",
   tooManyRedirects: "the page sent the reader on more than twice",
