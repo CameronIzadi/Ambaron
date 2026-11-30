@@ -126,6 +126,12 @@ export interface OutboxDeps {
    * src/dealers/directory.ts). Housekeeping applies it otherwise. Its failure changes nothing.
    */
   onDealerEmailSent?: ((storedRef: string) => Promise<unknown>) | undefined;
+  /**
+   * SHIPPING_FROM_MILES, so a far-away car's card at a Florida dealer for a Florida buyer
+   * carries the all-in number with a typical cost of shipping (docs/estimate.md, "Shipping
+   * across distance"). Left out, no card counts shipping.
+   */
+  shippingFromMiles?: number | undefined;
 }
 
 /**
@@ -1290,7 +1296,9 @@ export class Outbox {
             photosMinForReal: this.deps.photosMinForReal,
             // Worked out now, from the row as stored and the ZIP code of the row's own search,
             // and never stored: a card sent next year uses next year's rates.
-            estimateLines: storedCarCardLines(row, zips.get(row.searchId), now),
+            estimateLines: storedCarCardLines(row, zips.get(row.searchId), now, {
+              shippingFromMiles: this.deps.shippingFromMiles,
+            }),
             // The same: worked out from the row as stored, and never stored.
             flagsLine: flagsFor?.(row),
           },

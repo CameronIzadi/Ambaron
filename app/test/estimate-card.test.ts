@@ -312,6 +312,100 @@ describe("which cards carry it", () => {
   });
 });
 
+describe("the all-in line of a far-away car (long distance)", () => {
+  const allInOf = (card: readonly string[]) =>
+    card.filter((line) => line.startsWith("All in, with shipping:"));
+
+  it("replaces the out-the-door line on a Florida buyer's card for a Florida dealer from 150 miles, in its place", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerAt(h, "33101");
+    // $30,000 + $1,800 + $50 + $80 to $391, and $450 to $850 for 352 miles: $32,380 to $33,091.
+    const card = await oneCard(h, buyer, {
+      ...CAR,
+      fee_disclosure: "no_dealer_fees",
+      city: "Jacksonville",
+      distance_miles: 352,
+    });
+    expect(card.slice(1, 5)).toEqual([
+      `$30,000${DOT}18,612 miles`,
+      "All in, with shipping: about $32,400 to $33,100",
+      `Red${DOT}Example Mazda`,
+      `352 miles away${DOT}listed today`,
+    ]);
+    expect(estimateLinesOf(card)).toEqual([]);
+  });
+
+  it("is not on the card of a car nearer than 150 miles, nor at a Georgia dealer far away", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerAt(h, "33101");
+    const near = await oneCard(h, buyer, {
+      ...CAR,
+      fee_disclosure: "no_dealer_fees",
+      distance_miles: 149.4,
+    });
+    expect(allInOf(near)).toEqual([]);
+    expect(estimateLinesOf(near)).toEqual(["Out the door: about $31,900 to $32,200"]);
+    const georgia = await oneCard(h, buyer, {
+      ...CAR,
+      state: "GA",
+      fee_disclosure: "itemized",
+      distance_miles: 352,
+    });
+    expect(allInOf(georgia)).toEqual([]);
+    expect(estimateLinesOf(georgia)).toEqual([
+      "With state sales tax: about $31,800",
+      "Local taxes and fees not included",
+    ]);
+  });
+
+  it("follows the setting, and a Texas buyer's card for a far-away Florida dealer has none", async () => {
+    const h = harness(database, {
+      script: replyOnce("Hello."),
+      settings: { SHIPPING_FROM_MILES: "400" },
+    });
+    const buyer = await buyerAt(h, "33101");
+    const at352 = await oneCard(h, buyer, {
+      ...CAR,
+      fee_disclosure: "no_dealer_fees",
+      distance_miles: 352,
+    });
+    expect(allInOf(at352)).toEqual([]);
+    // 420 miles is past the setting, in the second band.
+    const at420 = await oneCard(h, buyer, {
+      ...CAR,
+      fee_disclosure: "no_dealer_fees",
+      distance_miles: 420,
+    });
+    expect(allInOf(at420)).toEqual(["All in, with shipping: about $32,400 to $33,100"]);
+    const texan = await buyerAt(h, "75201");
+    const texas = await oneCard(h, texan, { ...CAR, distance_miles: 420 });
+    expect(allInOf(texas)).toEqual([]);
+  });
+
+  it("is on a price drop's card too, at the price now", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerAt(h, "33101");
+    const id = await storedCar(h, buyer, {
+      ...CAR,
+      fee_disclosure: "no_dealer_fees",
+      distance_miles: 500,
+    });
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(listings)
+        .set({ status: "shown", shownAt: h.clock.now(), shownSeq: 1, shownPrice: 31_000 })
+        .where(eq(listings.id, id)),
+    );
+    const [card] = await cardsSent(h, buyer, [{ listing: id, drop: true }]);
+    // $31,930 to $32,241, and $600 to $1,000 for 500 miles: $32,530 to $33,241.
+    expect(card?.slice(1, 4)).toEqual([
+      `$30,000${DOT}18,612 miles`,
+      "Down $1,000 from $31,000",
+      "All in, with shipping: about $32,500 to $33,200",
+    ]);
+  });
+});
+
 describe("the card's words, handed the lines", () => {
   const facts: CardFacts = {
     year: 2022,

@@ -6,6 +6,7 @@ import type { Approvals } from "../approvals/service.js";
 import type { PlanSettings } from "../billing/entitlements.js";
 import type { PassEvents, PassLinks } from "../billing/pass-service.js";
 import type { BillingEvents, PlanLinks } from "../billing/types.js";
+import type { LongDistanceSettings } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db } from "../db/client.js";
@@ -121,6 +122,8 @@ export interface RunnerDeps {
   recallLookupsAtSave?: number;
   /** The thresholds of the red flags, for car_details. Left out, it gives no flags. */
   flags?: FlagSettings;
+  /** Long distance's settings, for the estimate's tool and the search tools. Left out, unused. */
+  longDistance?: LongDistanceSettings;
   /** What a timer.fired event does: fixed wording from stored rows, with no model run. */
   timers: TimerHandlers;
   clock: Clock;
@@ -791,6 +794,7 @@ export class Runner {
       similarCallsAtSave: this.deps.similarCallsAtSave,
       recallLookupsAtSave: this.deps.recallLookupsAtSave,
       flagSettings: this.deps.flags,
+      longDistance: this.deps.longDistance,
       payOnBehalf: this.deps.payOnBehalf === true,
       buyerWords: input.buyerWords,
       nextKey: keyMaker(input.eventId),

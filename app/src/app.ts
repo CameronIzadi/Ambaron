@@ -461,6 +461,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         providerRef: storedRef.slice(at + 1),
       });
     },
+    shippingFromMiles: config.SHIPPING_FROM_MILES,
   });
   const approvals = new Approvals({
     db,
@@ -553,6 +554,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     similarCallsAtSave: config.SIMILAR_CALLS_AT_SAVE,
     recallLookupsAtSave: config.RECALL_LOOKUPS_AT_SAVE,
     flags: config,
+    longDistance: config,
     timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
     alerts,
     billing,

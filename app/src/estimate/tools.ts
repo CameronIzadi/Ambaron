@@ -191,7 +191,11 @@ export function estimateTools(kit: ToolKit): ToolDef<any>[] {
           if (found.row.status === "gone") {
             return { refused: NO_LONGER_LISTED };
           }
-          const estimate = storedCarEstimate(found.row, found.zip, now, args.plate);
+          // The row's own stored distance and the setting, as the card is worked out, so the
+          // breakdown's total is the card's all-in number.
+          const estimate = storedCarEstimate(found.row, found.zip, now, args.plate, {
+            shippingFromMiles: ctx.longDistance?.SHIPPING_FROM_MILES,
+          });
           const body = breakdownText(estimate, {
             carName: carName(found.row),
             buyerZip: found.zip,
