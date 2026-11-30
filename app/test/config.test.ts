@@ -1083,6 +1083,8 @@ describe("the settings of listings, searches and plans", () => {
       "DEALER_SITE_USER_AGENT",
       "DEALER_SITE_PAGE_MAX_BYTES",
       "DEALER_SITE_PAUSE_MS",
+      "SHIPPING_FROM_MILES",
+      "WIDER_OFFER_UNDER",
     ]) {
       expect(SETTING_NAMES, name).toContain(name);
       expect(example, name).toMatch(new RegExp(`^#? ?${name}=`, "m"));
@@ -1268,6 +1270,41 @@ describe("the settings of the red flags", () => {
       const said = whatItSays(() => loadConfig(env({ FLAG_RECALLS: value })));
       expect(said, value).toContain("these settings are not valid: FLAG_RECALLS");
       expect(said).not.toContain(LOOKS_SECRET);
+    }
+  });
+});
+
+describe("the settings of long distance", () => {
+  it("count shipping from 150 miles and offer to look across Florida under 3 matches, unless set", () => {
+    const config = loadConfig(env({}));
+    expect([config.SHIPPING_FROM_MILES, config.WIDER_OFFER_UNDER]).toEqual([150, 3]);
+    expect(loadConfig(env(PRODUCTION)).SHIPPING_FROM_MILES).toBe(150);
+  });
+
+  it("take whole numbers at each end of their ranges", () => {
+    for (const [name, value, read] of [
+      ["SHIPPING_FROM_MILES", "50", 50],
+      ["SHIPPING_FROM_MILES", "500", 500],
+      ["WIDER_OFFER_UNDER", "0", 0],
+      ["WIDER_OFFER_UNDER", "20", 20],
+    ] as const) {
+      expect(loadConfig(env({ [name]: value }))[name], `${name}=${value}`).toBe(read);
+    }
+  });
+
+  it("refuse a value outside its range, or not whole, by the setting's name alone", () => {
+    for (const [name, value] of [
+      ["SHIPPING_FROM_MILES", "49"],
+      ["SHIPPING_FROM_MILES", "501"],
+      ["SHIPPING_FROM_MILES", "150.5"],
+      ["SHIPPING_FROM_MILES", "far"],
+      ["WIDER_OFFER_UNDER", "-1"],
+      ["WIDER_OFFER_UNDER", "21"],
+      ["WIDER_OFFER_UNDER", "2.5"],
+    ] as const) {
+      const said = whatItSays(() => loadConfig(env({ [name]: value })));
+      expect(said, `${name}=${value}`).toContain(`these settings are not valid: ${name}`);
+      expect(said).not.toContain(`=${value}`);
     }
   });
 });

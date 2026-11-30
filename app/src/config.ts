@@ -548,6 +548,18 @@ const Env = z.object({
   QUOTES_SIDE_BY_SIDE_MAX: wholeNumber(2, 10, 4),
 
   // --- Long distance: shippers' quotes and the all-in number. ---
+  /**
+   * From how many miles away a car's card counts a typical cost of shipping it, for a Florida
+   * buyer at a Florida dealer (docs/estimate.md, "Shipping across distance"). A nearer car gets
+   * no shipping line: the buyer can fetch it. The bands of src/estimate/shipping.ts start here.
+   */
+  SHIPPING_FROM_MILES: wholeNumber(50, 500, 150),
+  /**
+   * A Florida buyer's search whose provider matched fewer cars than this, and whose radius is
+   * below the most a search can reach, is read back with code's one offer to look across Florida
+   * (docs/searches.md, "The offer to look across Florida"). 0 turns the offer off.
+   */
+  WIDER_OFFER_UNDER: wholeNumber(0, 20, 3),
 });
 
 /**
@@ -564,6 +576,9 @@ const STRIPE_TOGETHER = [
 ] as const;
 /** The settings as the rest of the code sees them. */
 export type Config = z.infer<typeof Env>;
+
+/** Long distance's settings, as the tools and the outbox are handed them. */
+export type LongDistanceSettings = Pick<Config, "SHIPPING_FROM_MILES" | "WIDER_OFFER_UNDER">;
 
 /**
  * Where car listings come from, with the default for an unset LISTINGS worked out: the
@@ -951,7 +966,11 @@ function checkDealerListSettings(config: Config): void {
   }
 }
 
-/** The checks of long distance's settings. */
+/**
+ * The checks of long distance's settings. SHIPPING_FROM_MILES and WIDER_OFFER_UNDER are each
+ * held to their whole-number range by the schema above, and neither depends on another setting,
+ * so nothing more is checked here.
+ */
 function checkLongDistanceSettings(_config: Config): void {
-  // None yet.
+  // None needed.
 }
