@@ -960,6 +960,13 @@ describe("where the eval writes its results", () => {
   });
 });
 
+// The two tests below with a limit of fifteen minutes run every scenario, each on a fresh
+// in-process database of its own, with the stand-in model: minutes of work on one core, whatever
+// database the rest of the suite uses. They never touch the server TEST_DATABASE_URL names. On
+// GitHub the same work took more than five minutes beside a PostgreSQL container and three other
+// test workers, and here it has come within a minute of five under load. The limit is there to
+// end a hang, not to measure speed. It is written as a number in each call, not as a constant,
+// because the formatter lays out a test with a named limit differently.
 describe("the eval's dry run", () => {
   it("covers every scenario and every kind of step with the stand-in model, and reaches nothing", async () => {
     const { out, lines, deps } = setUp(undefined, {});
@@ -1066,7 +1073,7 @@ describe("the eval's dry run", () => {
       expect(report).toContain(`#### ${scenario.id} / ${DRY}`);
     }
     expect(lines.at(-1)).toMatch(/Nothing was spent/);
-  }, 300_000);
+  }, 900_000);
 
   it("starts each scenario with its buyer already made, so a report can come before any text", async () => {
     const { out, deps } = setUp(undefined, {});
@@ -1142,7 +1149,7 @@ describe("the eval's dry run", () => {
     }
     // And the conversations show no opening of their own: none went otherwise.
     expect(report).not.toContain("The opening went otherwise");
-  }, 300_000);
+  }, 900_000);
 
   it("names an opening whose fixed texts differ from the rest, and shows it in full", () => {
     const openingWith = (texts: string[]) => ({
