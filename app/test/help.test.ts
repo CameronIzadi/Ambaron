@@ -4,7 +4,14 @@
 
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { HELP_WORDS, helpGate, helpKey, helpText, siteForText } from "../src/account/help.js";
+import {
+  HELP_TEXT_FIRST,
+  HELP_WORDS,
+  helpGate,
+  helpKey,
+  helpText,
+  siteForText,
+} from "../src/account/help.js";
 import { WELCOME_TEXT } from "../src/account/welcome.js";
 import type { MessageGate } from "../src/agent/gates.js";
 import { ALERTS_OFF_TEXT } from "../src/alerts/wording.js";
@@ -83,31 +90,86 @@ describe("the answer to HELP", () => {
     expect(HELP_WORDS).toEqual(["help", "info"]);
   });
 
-  it("records the answer once and sends it once when the event is run twice", async () => {
+  it("records the answer once and sends it once when the runner tries the event a second time", async () => {
     let h: Harness | undefined;
-    const twice: MessageGate = {
-      name: "help, asked twice",
+    let tries = 0;
+    // The real help gate, asked once by each try of the runner. The first try dies after the gate
+    // has recorded and sent its answer, as a worker that crashed there would.
+    const crashesOnce: MessageGate = {
+      name: "help, then a crash on the first try",
       async check(input) {
         if (!h) {
           throw new Error("no app yet");
         }
-        const gate = helpGate({
+        const answer = await helpGate({
           outbox: h.ambaron.outbox,
           clock: h.clock,
           config: h.ambaron.config,
-        });
-        await gate.check(input);
-        return gate.check(input);
+        }).check(input);
+        if (answer !== "handled") {
+          return answer;
+        }
+        tries += 1;
+        if (tries === 1) {
+          throw new Error("the worker stopped after the help gate");
+        }
+        return answer;
       },
     };
-    h = harness(database, { script: replyOnce("ok"), gates: [twice] });
+    h = harness(database, { script: replyOnce("ok"), gates: [crashesOnce] });
     const phone = newPhone();
-    await texts(h, phone, ["help"]);
-    expect(h.messaging.bodies(phone)).toEqual([HELP]);
+    await texts(h, phone, ["hello"]);
+    const taken = await h.text(phone, "help");
+    if (taken.status !== "accepted") {
+      throw new Error("the text was not accepted");
+    }
+    expect(await h.eventStatus(taken.eventId)).toBe("failed");
+    expect(h.messaging.bodies(phone)).toEqual(["ok", HELP]);
+    h.clock.advanceMinutes(1);
+    await h.ambaron.runner.processEvent(taken.eventId);
+    expect(tries).toBe(2);
+    expect(await h.eventStatus(taken.eventId)).toBe("done");
+    expect(h.messaging.bodies(phone)).toEqual(["ok", HELP]);
     const recorded = await helpActions(h, phone);
     expect(recorded).toHaveLength(1);
     expect(recorded[0]?.idempotencyKey).toMatch(/^[0-9a-f]{40}$/);
+    expect(h.model.requests).toHaveLength(1);
+  });
+
+  it("leaves the web address out when the welcome was refused, so it is not the chat's first text with one", async () => {
+    const h = harness(database, { script: replyOnce("ok"), welcome: true });
+    h.messaging.whileSending = async (message) => {
+      h.messaging.mode = message.body === WELCOME_TEXT ? "refuse" : "ok";
+    };
+    const phone = newPhone();
+    await texts(h, phone, ["HELP"]);
+    expect(h.messaging.bodies(phone)).toEqual([HELP_TEXT_FIRST]);
+    expect(HELP_TEXT_FIRST).not.toMatch(/terms|ambaron\.test|\//i);
+    expect(await helpActions(h, phone, HELP_TEXT_FIRST)).toHaveLength(1);
     expect(h.model.requests).toHaveLength(0);
+    // Once a text of ours is in the thread, HELP carries the address again.
+    await texts(h, phone, ["help"]);
+    expect(h.messaging.bodies(phone)).toEqual([HELP_TEXT_FIRST, HELP]);
+  });
+
+  it("leaves the web address out for a known buyer's HELP in a new thread on another channel", async () => {
+    const h = harness(database, { script: replyOnce("ok") });
+    const phone = newPhone();
+    await texts(h, phone, ["hello"]);
+    const taken = await h.text(phone, "help", { channel: "sms" });
+    expect(taken.status).toBe("accepted");
+    expect(h.messaging.bodies(phone)).toEqual(["ok", HELP_TEXT_FIRST]);
+    // Back in the first thread, which holds a text of ours, the address is there.
+    await texts(h, phone, ["help"]);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", HELP_TEXT_FIRST, HELP]);
+  });
+
+  it("carries the address in the ordinary case, a thread that already holds a text of ours", async () => {
+    const h = harness(database, { script: replyOnce("ok") });
+    const phone = newPhone();
+    await texts(h, phone, ["hello", "help"]);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", HELP]);
+    expect(HELP).toBe(`${HELP_TEXT_FIRST} Terms: ambaron.test/terms Privacy: ambaron.test/privacy`);
   });
 
   it("keys the answer from the event's id", () => {
@@ -149,7 +211,11 @@ describe("the answer to HELP", () => {
     await texts(h, phone, ["hello", "help"]);
     const said = h.messaging.bodies(phone).at(-1) ?? "";
     expect(said).toBe(helpText("https://cars.example.test/start/"));
-    expect(said.endsWith(" Terms and privacy: cars.example.test/start/terms")).toBe(true);
+    expect(
+      said.endsWith(
+        " Terms: cars.example.test/start/terms Privacy: cars.example.test/start/privacy",
+      ),
+    ).toBe(true);
     expect(said).not.toContain("https://");
     expect(said).not.toContain("ambaron.test");
 
@@ -157,7 +223,7 @@ describe("the answer to HELP", () => {
     expect(siteForText("https://ambaron.ai/")).toBe("ambaron.ai");
     expect(siteForText("http://localhost:3000")).toBe("localhost:3000");
     expect(HELP).toBe(
-      "Ambaron here, the AI advocate for car buyers. Text me the car you want and I'll watch the listings and text you matches. Message frequency varies. Message and data rates may apply. Reply STOP to stop. Terms and privacy: ambaron.test/terms",
+      "Ambaron here, the AI advocate for car buyers. Text me the car you want and I'll watch the listings and text you matches. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts. Terms: ambaron.test/terms Privacy: ambaron.test/privacy",
     );
   });
 

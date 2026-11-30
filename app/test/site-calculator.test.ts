@@ -188,9 +188,9 @@ describe("an estimate (POST)", () => {
     expect(html.indexOf('id="result"')).toBeLessThan(html.indexOf('action="/signup"'));
   });
 
-  it("reads a price with a dollar sign, commas and spaces as the same price written plainly", async () => {
+  it("reads a price with a dollar sign, commas in the thousands and spaces around as the same price written plainly", async () => {
     const plain = receipt((await post({ price: "28500", zip: "33101" })).html);
-    for (const typed of ["$28,500", " $28,500 ", "28 500", "$ 28,500"]) {
+    for (const typed of ["$28,500", " $28,500 ", "$ 28,500", "28500 ", "\t$28500"]) {
       const { status, html } = await post({ price: typed, zip: "33101" });
       expect(status, typed).toBe(200);
       expect(receipt(html), typed).toBe(plain);
@@ -201,6 +201,13 @@ describe("an estimate (POST)", () => {
 describe("what the page refuses", () => {
   const cases: [string, Record<string, string>, string[]][] = [
     ["a price that is not whole dollars", { price: "28,500.00", zip: "33101" }, [PRICE_PROBLEM]],
+    ["a comma out of a thousands place", { price: "28,50", zip: "33101" }, [PRICE_PROBLEM]],
+    ["commas in the wrong groups", { price: "2,85,00", zip: "33101" }, [PRICE_PROBLEM]],
+    ["a leading comma", { price: ",28500", zip: "33101" }, [PRICE_PROBLEM]],
+    ["a trailing comma", { price: "28500,", zip: "33101" }, [PRICE_PROBLEM]],
+    ["a space inside the figure", { price: "28 500", zip: "33101" }, [PRICE_PROBLEM]],
+    ["two dollar signs", { price: "$$28500", zip: "33101" }, [PRICE_PROBLEM]],
+    ["a dollar sign after the figure", { price: "28500$", zip: "33101" }, [PRICE_PROBLEM]],
     ["a price with words in it", { price: "28k", zip: "33101" }, [PRICE_PROBLEM]],
     ["a price of nothing", { price: "$0", zip: "33101" }, [PRICE_PROBLEM]],
     ["a negative price", { price: "-5000", zip: "33101" }, [PRICE_PROBLEM]],
@@ -270,6 +277,7 @@ describe("the POST's answer", () => {
   it("carries the private class's headers and holds no script, whatever the outcome", async () => {
     for (const fields of [
       { price: "30000", zip: "33101" },
+      { price: "30000", zip: "48226" },
       { price: "30000", zip: "30301" },
       { price: "bad", zip: "bad" },
     ]) {
@@ -295,6 +303,8 @@ describe("the POST's answer", () => {
     for (const one of [cross, large]) {
       expect(one.response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
       expect(one.response.headers.get("cache-control")).toBe("no-store");
+      expect(one.response.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(one.response.headers.get("x-content-type-options")).toBe("nosniff");
       expect(one.html).not.toMatch(/<script/i);
     }
   });

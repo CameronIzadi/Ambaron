@@ -3,11 +3,11 @@
 // home and pricing pages must and must not carry, and what the one script may not do.
 
 import { readdirSync, readFileSync } from "node:fs";
-import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Database } from "../src/db/client.js";
-import { SITE_FOLDER, siteAssets } from "../src/site/assets.js";
-import { PRIVATE_CSP, PUBLIC_CSP, registerPagePath } from "../src/site/policy.js";
+import { SITE_FOLDER, siteAssets, siteFolderTouched } from "../src/site/assets.js";
+import { PRIVATE_CSP, PUBLIC_CSP } from "../src/site/policy.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
 
 let database: Database;
@@ -104,37 +104,111 @@ describe("the headers of each class of page", () => {
     }
   });
 
-  it("go on an error answer too, for a path of either class", async () => {
+  it("go on an error answer too, an ordinary error's and an HTTPException's, through the real app", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    for (const kind of ["public", "private"] as const) {
-      const app = new Hono();
-      app.onError((_error, c) => c.json({ error: "internal error" }, 500));
-      registerPagePath(app, "/broken", kind, {
-        baseUrl: "https://ambaron.test",
-        refused: () => "",
-      });
-      app.get("/broken", () => {
-        throw new Error("the page could not be made");
-      });
-      const response = await app.request("/broken");
-      expect(response.status, kind).toBe(500);
-      expect(response.headers.get("content-security-policy"), kind).toBe(
-        kind === "public" ? PUBLIC_CSP : PRIVATE_CSP,
-      );
-      expect(response.headers.get("x-content-type-options"), kind).toBe("nosniff");
-      expect(response.headers.get("referrer-policy"), kind).toBe("no-referrer");
-      expect(response.headers.get("cache-control"), kind).toBe(
-        kind === "public" ? null : "no-store",
-      );
-    }
+    // The sign-up form's dependency fails, once with an ordinary error and once with Hono's own
+    // exception, whose answer is a raw response that carries none of the headers set before it.
+    const signUp = vi
+      .spyOn(h.ambaron.account, "signUp")
+      .mockRejectedValueOnce(new Error("the database is gone"))
+      .mockRejectedValueOnce(new HTTPException(503, { message: "busy" }));
+    const failed = await h.ambaron.http.request("/signup", form({ email: "a@example.com" }));
+    expect(failed.status).toBe(500);
+    expectPrivate(failed, "an error");
+    const raw = await h.ambaron.http.request("/signup", form({ email: "a@example.com" }));
+    expect(raw.status).toBe(503);
+    expectPrivate(raw, "an HTTPException");
+    expect(signUp).toHaveBeenCalledTimes(2);
+    signUp.mockRestore();
     logged.mockRestore();
   });
 
-  it("leave the app's other routes as they were", async () => {
-    const response = await h.ambaron.http.request("/health");
-    expect(response.headers.get("content-security-policy")).toBe(null);
+  it("go on a 404 for any path nobody registered, a trailing slash among them", async () => {
+    for (const path of [
+      "/no-such-page",
+      "/calculator/",
+      "/waitlist/state/",
+      "/pricing/",
+      "/signup/",
+      "/account/",
+      "/assets/",
+    ]) {
+      for (const method of ["GET", "POST"]) {
+        const response = await h.ambaron.http.request(path, { method });
+        expect(response.status, `${method} ${path}`).toBe(404);
+        expectPrivate(response, `${method} ${path}`);
+      }
+    }
+  });
+
+  it("go on a HEAD, of a public page with the public class's and of a private one with the private's", async () => {
+    for (const path of PUBLIC_PATHS) {
+      const response = await h.ambaron.http.request(path, { method: "HEAD" });
+      expect(response.status, path).toBe(200);
+      expectPublic(response, `HEAD ${path}`);
+    }
+    for (const path of PRIVATE_GETS) {
+      expectPrivate(await h.ambaron.http.request(path, { method: "HEAD" }), `HEAD ${path}`);
+    }
+  });
+
+  it("go on a method a route does not take", async () => {
+    // A public page's path keeps the public class's headers on its 404; a private one's, the private.
+    for (const path of ["/", "/pricing", "/terms", "/privacy"]) {
+      const response = await h.ambaron.http.request(path, form({}));
+      expect(response.status, `POST ${path}`).toBe(404);
+      expectPublic(response, `POST ${path}`);
+    }
+    const patched = await h.ambaron.http.request("/calculator", { method: "PATCH" });
+    expect(patched.status).toBe(404);
+    expectPublic(patched, "PATCH /calculator");
+    for (const [method, path] of [
+      ["PUT", "/signup"],
+      ["DELETE", "/account"],
+      ["POST", "/account"],
+      ["PUT", "/waitlist/state"],
+    ] as const) {
+      const response = await h.ambaron.http.request(path, { method });
+      expect(response.status, `${method} ${path}`).toBe(404);
+      expectPrivate(response, `${method} ${path}`);
+    }
+  });
+
+  it("leave the health check and the webhooks as they were", async () => {
+    const health = await h.ambaron.http.request("/health");
+    expect(health.headers.get("content-security-policy")).toBe(null);
+    expect(health.headers.get("referrer-policy")).toBe(null);
+    expect(health.headers.get("cache-control")).toBe("no-store");
+    // No texting provider is connected here, so nothing answers the webhook's path: its 404 is
+    // still a machine's answer and gets nothing of the pages'.
+    const webhook = await h.ambaron.http.request("/webhooks/linq", { method: "POST" });
+    expect(webhook.status).toBe(404);
+    for (const name of [
+      "content-security-policy",
+      "referrer-policy",
+      "x-content-type-options",
+      "cache-control",
+    ]) {
+      expect(webhook.headers.get(name), name).toBe(null);
+    }
   });
 });
+
+/** The private class's four headers on an answer. */
+function expectPrivate(response: Response, label: string): void {
+  expect(response.headers.get("content-security-policy"), label).toBe(PRIVATE_CSP);
+  expect(response.headers.get("x-content-type-options"), label).toBe("nosniff");
+  expect(response.headers.get("referrer-policy"), label).toBe("no-referrer");
+  expect(response.headers.get("cache-control"), label).toBe("no-store");
+}
+
+/** The public class's headers on an answer: a browser may keep it. */
+function expectPublic(response: Response, label: string): void {
+  expect(response.headers.get("content-security-policy"), label).toBe(PUBLIC_CSP);
+  expect(response.headers.get("x-content-type-options"), label).toBe("nosniff");
+  expect(response.headers.get("referrer-policy"), label).toBe("no-referrer");
+  expect(response.headers.get("cache-control"), label).toBe(null);
+}
 
 describe("a public page as served", () => {
   it("loads exactly one script, from a file, and holds no inline script or style", async () => {
@@ -329,7 +403,7 @@ describe("a form refused as from another site", () => {
 describe("the footer's line about examples", () => {
   const COPYRIGHT = `${String.fromCharCode(0xa9)} 2026 Ambaron.`;
   const EXAMPLES =
-    '<span class="kt-foot__examples">All vehicle listings, quotes, and deal sheets shown on this page are illustrative examples.</span>';
+    '<span class="kt-foot__examples">All vehicle listings, messages, quotes and deal sheets shown on this page are illustrative examples.</span>';
 
   function legal(html: string): string {
     return /<p class="kt-foot__legal">([\s\S]*?)<\/p>/.exec(html)?.[1] ?? "";
@@ -386,15 +460,16 @@ describe("the footer's line about examples", () => {
     const signUp = (await page("/signup")).html;
     const signIn = (await page("/signin")).html;
     for (const line of [
-      "2022 or newer compact SUV, under $28,000 out the door, not white",
-      "Got it. Watching dealer listings within 50 miles.",
-      "$25,480 &#183; about $900 under market",
-      "Listed today. Want written quotes from three dealers?",
+      "2022 or newer compact SUV under $28,000, not white, near 33130",
+      "Watching for: 2022 or newer compact SUVs. Under $28,000. Any colour but white. Within 50 miles of 33130.",
+      "$25,480 &#183; 31,204 mi",
+      "About $900 under similar cars",
+      "Listed today, and under your budget.",
     ]) {
       expect(home.replaceAll(String.fromCharCode(0xb7), "&#183;"), line).toContain(line);
       expect(signUp, line).toContain(line);
     }
-    expect(signIn).toContain("Listed today. Want written quotes from three dealers?");
+    expect(signIn).toContain("Listed today, and under your budget.");
     for (const html of [signUp, signIn]) {
       expect(html).not.toMatch(/every listing|\b9 ?m(?:in)? ago\b/i);
     }
@@ -426,7 +501,7 @@ describe("the home page's words", () => {
   it("says what the design says, with its links made real", async () => {
     const { html } = await page("/");
     expect(html).toContain(
-      "The right car, a fair price in writing, and every quote checked line by line.",
+      "The cars that match your search, texted to you with an estimate of what they may cost out the door.",
     );
     expect(html).toContain('href="/signin">Log in</a>');
     expect(html).toContain('<a class="btn btn--sm" href="#start">Get started</a>');
@@ -525,14 +600,14 @@ describe("the home page shows only what launches", () => {
       }
     }
     const { html } = await page("/");
-    expect(html).toContain("Listed today.");
-    expect(html).toContain("dealer listings across the country");
+    expect(html).toContain("Listed today,");
+    expect(html).toContain("intelligent checks of dealer listings");
   });
 
   it("accepts a quote by a tap on a texted link, never by a typed YES", async () => {
     const { html } = await page("/");
     expect(html).not.toMatch(/Reply YES|>\s*YES\s*</);
-    expect(html).toContain("To lock it in, tap the link in this text.");
+    expect(html).toContain("To accept this quote, tap the link in this text.");
     expect(html).toContain('<span class="kt-how__lockpill">Accept by the texted link</span>');
   });
 
@@ -559,11 +634,47 @@ describe("the home page shows only what launches", () => {
         name,
       ).toBe(false);
     }
+    // And what was read, not only what is served: every folder listed and every file read under
+    // site/ goes through one reader, which keeps the list. By now the app has been built and every
+    // page of each class asked for, so the list is the whole of what a start and its pages touch.
+    for (const path of [...PUBLIC_PATHS, ...PRIVATE_GETS]) {
+      await page(path);
+    }
+    const touched = siteFolderTouched();
+    expect(touched).toContain("parts/home/10-hero.html");
+    expect(touched).toContain("parts/shared/foot.html");
+    expect(touched).toContain("css/base.css");
+    expect(touched).toContain("fonts/");
+    for (const path of touched) {
+      expect(path, path).toMatch(/^(?:css|js|img|fonts|parts)\//);
+    }
+    // The reader is the only way in: no other source file names the site's folder.
+    const sources = readdirSync(`${SITE_FOLDER}../src`, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
+      .map((entry) => `${entry.parentPath}/${entry.name}`.replaceAll("\\", "/"));
+    const naming = sources.filter((file) => readFileSync(file, "utf8").includes("SITE_FOLDER"));
+    expect(naming.map((file) => file.slice(file.indexOf("/src/") + 1))).toEqual([
+      "src/site/assets.ts",
+    ]);
   });
 });
 
 describe("the one script", () => {
   const script = readFileSync(`${SITE_FOLDER}js/site.js`, "utf8");
+
+  it("is what keeps the nav at the top: without it the bar scrolls away and never lies over the text", async () => {
+    // Only the script gives the bar its ground as the page scrolls, so the bar is sticky only
+    // once the script has marked it. A private page has no script; a public one may run without.
+    const nav = new TextDecoder().decode(siteAssets().get("css/nav.css")?.body);
+    const base = /\.kt-nav \{([^}]*)\}/.exec(nav)?.[1] ?? "";
+    expect(base).toContain("position: relative;");
+    expect(base).not.toMatch(/sticky|(?:^|\s)top:/);
+    expect(nav).toMatch(
+      /\.kt-nav\.is-live \{\s*position: sticky;\s*top: env\(safe-area-inset-top, 0px\);\s*\}/,
+    );
+    expect(nav.match(/sticky/g)).toHaveLength(1);
+    expect(script).toContain('nav.classList.add("is-live");');
+  });
 
   it("cannot send anything anywhere or run code it was not shipped with", () => {
     expect(script).not.toMatch(

@@ -93,7 +93,7 @@ ${action}
 <span class="kt-account__fig">${figure(used, allowed)}</span>
 </div>
 <div class="kt-account__bar" role="img" aria-label="${used.toLocaleString("en-US")} of ${allowed.toLocaleString("en-US")} texts used this month"><span class="kt-account__w${barStep(used, allowed)}"></span></div>
-<p class="kt-account__note">Alerts are not counted, and they keep coming after the limit.</p>
+<p class="kt-account__note">Alerts are not counted, and reaching the limit does not stop them.</p>
 </div>
 <div class="kt-account__prow">
 <span>Running searches</span>
@@ -127,7 +127,7 @@ function searchBlock(search: SearchFacts): string {
       ? `<ul class="kt-account__cars" aria-label="Cars shown so far">
 ${search.cars.map(carItem).join("\n")}
 </ul>`
-      : `<p class="kt-account__empty">${watching ? "No matches yet. Ambaron texts you when one fits." : "No cars shown yet."}</p>`;
+      : `<p class="kt-account__empty">${watching ? "No cars shown yet. Ambaron texts you when one is worth a look." : "No cars shown yet."}</p>`;
   return `<div class="kt-account__search">
 <div class="kt-account__searchhead">
 <p class="kt-account__ask">${escapeHtml(search.title)}</p>
@@ -138,12 +138,21 @@ ${cars}
 </div>`;
 }
 
-function searchesGroup(searches: readonly SearchFacts[]): string {
+/** Said under the list when the buyer keeps more searches than the page lists. */
+export function moreSearchesSentence(shown: number, kept: number): string {
+  return `This page shows ${shown} of your ${kept} searches, the running ones first.`;
+}
+
+function searchesGroup(searches: readonly SearchFacts[], kept: number): string {
   // The page shows searches and never changes them: only the buyer's own text does.
+  const more =
+    kept > searches.length
+      ? `\n<p class="kt-account__foot">${escapeHtml(moreSearchesSentence(searches.length, kept))}</p>`
+      : "";
   const inside =
     searches.length === 0
       ? '<p class="kt-account__none">No searches yet: text Ambaron the car you want, your budget and your ZIP code.</p>'
-      : `${searches.map(searchBlock).join("\n")}
+      : `${searches.map(searchBlock).join("\n")}${more}
 <p class="kt-account__foot">To change or stop a search, text Ambaron.</p>`;
   return `<section class="kt-account__group" aria-labelledby="account-cars">
 <h2 class="kt-account__label" id="account-cars">Cars you asked Ambaron to find</h2>
@@ -216,7 +225,7 @@ export function accountPage(view: AccountView): string {
 <p class="kt-account__who">Signed in as <span class="kt-account__mono">${escapeHtml(view.maskedPhone ?? "(no number on file)")}</span></p>
 </header>
 ${planGroup(view.plan)}
-${searchesGroup(view.searches)}
+${searchesGroup(view.searches, view.searchesKept)}
 ${privacyGroup(view.improvementOn, token)}
 ${accountGroup(view, token)}
 </div>

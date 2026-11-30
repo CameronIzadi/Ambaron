@@ -56,11 +56,34 @@ interface Store {
 
 let store: Store | undefined;
 
+/**
+ * Every folder listed and every file read under site/, as paths inside it, in the order it was
+ * done. Every read of the site's folder goes through readSiteFile and listSiteFolder, so this is
+ * the whole of it, and a test can hold that nothing under site/parked/ was ever touched.
+ */
+const touched: string[] = [];
+
+/** What this process has listed and read under site/ so far. */
+export function siteFolderTouched(): readonly string[] {
+  return touched;
+}
+
+/** A file under site/, by its path inside it. The one way anything reads the site's files. */
+export function readSiteFile(path: string): Buffer {
+  touched.push(path);
+  return readFileSync(join(SITE_FOLDER, path));
+}
+
+function listSiteFolder(path: string): string[] {
+  touched.push(`${path}/`);
+  return readdirSync(join(SITE_FOLDER, path)).sort();
+}
+
 /** The files under one served folder, as paths inside site/, in a fixed order. Dot files are skipped. */
 function listFiles(folder: string): string[] {
   const out: string[] = [];
   const walk = (inside: string) => {
-    for (const entry of readdirSync(join(SITE_FOLDER, inside)).sort()) {
+    for (const entry of listSiteFolder(inside)) {
       if (entry.startsWith(".")) {
         continue;
       }
@@ -92,12 +115,17 @@ function addressed(file: string, body: Uint8Array): Asset {
  * A stylesheet, without its comments, with each url() replaced by the address of the file it names, which must be one the
  * site serves, named relative to the sheet ("../fonts/x.woff2"). A url() that names anything else (a
  * data: address, another host, a missing file) stops the start: the pages' headers would block it.
+ * CSS reads `url(` in any case, so this does too. An @import, which names a sheet without url(),
+ * stops the start whatever it names: no sheet uses one.
  */
 function withAddresses(file: string, text: string, served: ReadonlyMap<string, Asset>): string {
   // The sheets' comments are for whoever edits them, and one may well mention url(): they are
   // left out of what is served, so only a real url() is read.
   const bare = text.replace(/\/\*[\s\S]*?\*\//g, "");
-  return bare.replace(/url\(\s*(["']?)([^"')]*)\1\s*\)/g, (_whole, _quote, target: string) => {
+  if (/@import/i.test(bare)) {
+    throw new SiteFileError(`site: ${file} has an @import, which the site does not allow`);
+  }
+  return bare.replace(/url\(\s*(["']?)([^"')]*)\1\s*\)/gi, (_whole, _quote, target: string) => {
     const named = posix.normalize(posix.join(posix.dirname(file), target));
     const asset = served.get(named);
     if (asset === undefined || /^[a-z][a-z0-9+.-]*:|^\//i.test(target)) {
@@ -125,10 +153,10 @@ function load(): Store {
   const files = SERVED_FOLDERS.flatMap((folder) => listFiles(folder));
   // Everything but the stylesheets first, so a stylesheet can be given the addresses it names.
   for (const file of files.filter((f) => posix.extname(f) !== ".css")) {
-    add(addressed(file, new Uint8Array(readFileSync(join(SITE_FOLDER, file)))));
+    add(addressed(file, new Uint8Array(readSiteFile(file))));
   }
   for (const file of files.filter((f) => posix.extname(f) === ".css")) {
-    const text = withAddresses(file, readFileSync(join(SITE_FOLDER, file), "utf8"), byFile);
+    const text = withAddresses(file, readSiteFile(file).toString("utf8"), byFile);
     add(addressed(file, new TextEncoder().encode(text)));
   }
   return { byFile, byName };

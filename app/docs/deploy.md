@@ -9,6 +9,7 @@ Settings are named here and never shown. No value of a setting belongs in this f
 - **One server** on Render, in Virginia: the web service `ambaron` that `render.yaml` at the top of the repository describes. It serves the website, takes Linq's and Stripe's webhooks, runs buyers' events and runs the scheduled work on its own timer. Nothing else runs anywhere: no queue service, no second process.
 - **One database** on Neon, in N. Virginia (`aws-us-east-1`), with two branches: `production`, which the server uses, and `test`, which only the tests use.
 - **The domain** `ambaron.ai`, pointing at the server. Dealer email, when the Buying Pass is switched on, uses the subdomain `deals.ambaron.ai`. Every address is a setting, so another domain is a change of settings and DNS, not of code.
+- **The website,** served by the same server (`docs/site.md`, `docs/account.md`): the home page `/`, the pricing page `/pricing`, the out-the-door calculator `/calculator`, the privacy policy `/privacy` and the terms `/terms`, sign-up `/signup`, sign-in `/signin` and the buyer's account page `/account`. The two policy pages are **drafts**: each opens with a draft notice and is sent with `X-Robots-Tag: noindex` until the owner turns `POLICIES_DRAFT` off, which is a constant in `app/src/site/policies.ts` and not a setting, so it goes off by a change to the code, once he and counsel have approved the words (`docs/policies.md`). The pages' fonts, pictures, stylesheets and one script are files the server serves itself, under `/assets/`: nothing is loaded from a font host or any other site.
 
 Free and Plus go live first. The Buying Pass, dealer email and dealer invites come later and have their own steps at the end, each marked with what it waits on.
 
@@ -36,21 +37,23 @@ About $27 to $29 a month for the server and the database at launch.
 
 ## The settings
 
-Set on the server's Environment page in Render. The first seven are asked for when the service is first created, because `render.yaml` lists them as `sync: false`. The fixed ones (`AMBARON_ENV`, `QUEUE`, `QUEUE_WORKERS`, `STOP_GRACE_SECONDS`, `CLIENT_ADDRESS_HEADER`, `SIGNUP_REQUIRED`, `NODE_VERSION`) are in `render.yaml` with their values and need no typing.
+Set on the server's Environment page in Render. The first seven are asked for when the service is first created, because `render.yaml` lists them as `sync: false`. The fixed ones (`AMBARON_ENV`, `QUEUE`, `QUEUE_WORKERS`, `STOP_GRACE_SECONDS`, `CLIENT_ADDRESS_HEADER`, `SIGNUP_REQUIRED`, `SIGNUP_CAP`, `NODE_VERSION`) are in `render.yaml` with their values and need no typing.
 
-| Setting                                                                       | What it is                                                                       | Where it comes from                                                                                                        | Set at step |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| `PUBLIC_BASE_URL`                                                             | the server's public address, `https://` and the domain, with no slash at the end | the domain of step 1                                                                                                       | 4           |
-| `DATABASE_URL`                                                                | the database's address                                                           | Neon, the `production` branch, the **direct** address (step 2)                                                             | 4           |
-| `AMBARON_VAULT_KEY`                                                           | the key that seals sign-in links, approval links and plan links                  | made on Cameron's own machine in step 3. Made once and kept: with a different key, every link already texted stops working | 4           |
-| `OPENAI_API_KEY`                                                              | the models                                                                       | OpenAI's dashboard: a key made for the server, not the one on the laptop                                                   | 4           |
-| `LINQ_API_KEY`                                                                | texting                                                                          | Linq's dashboard                                                                                                           | 4           |
-| `LINQ_FROM_NUMBER`                                                            | Ambaron's own number, with `+` and the country code                              | Linq's dashboard                                                                                                           | 4           |
-| `LINQ_WEBHOOK_SECRET`                                                         | proves a delivery came from Linq                                                 | a stand-in made in step 3 at first; then the secret Linq returns when the webhook of step 6 is made                        | 4, then 6   |
-| `LISTINGS`, `VISOR_API_KEY`                                                   | car listings. `LISTINGS` is `visor`                                              | Visor's dashboard                                                                                                          | 9           |
-| `PAYMENTS`, `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PLUS`, `STRIPE_WEBHOOK_SECRET` | Plus. `PAYMENTS` is `stripe`. All four together or none                          | Stripe's dashboard; the last comes from the endpoint of step 10                                                            | 10          |
-| `CONTACT_CARD`                                                                | `on` only once Ambaron's contact card has been set up with Linq                  | Linq                                                                                                                       | later       |
-| `TEST_DATABASE_URL`                                                           | not a setting of the server: a secret of the GitHub repository, for the tests    | Neon, the `test` branch, the direct address (step 2)                                                                       | 8           |
+| Setting                                                                       | What it is                                                                               | Where it comes from                                                                                                        | Set at step |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `PUBLIC_BASE_URL`                                                             | the server's public address, `https://` and the domain, with no slash at the end         | the domain of step 1                                                                                                       | 4           |
+| `DATABASE_URL`                                                                | the database's address                                                                   | Neon, the `production` branch, the **direct** address (step 2)                                                             | 4           |
+| `AMBARON_VAULT_KEY`                                                           | the key that seals sign-in links, approval links and plan links                          | made on Cameron's own machine in step 3. Made once and kept: with a different key, every link already texted stops working | 4           |
+| `OPENAI_API_KEY`                                                              | the models                                                                               | OpenAI's dashboard: a key made for the server, not the one on the laptop                                                   | 4           |
+| `LINQ_API_KEY`                                                                | texting                                                                                  | Linq's dashboard                                                                                                           | 4           |
+| `LINQ_FROM_NUMBER`                                                            | Ambaron's own number, with `+` and the country code                                      | Linq's dashboard                                                                                                           | 4           |
+| `LINQ_WEBHOOK_SECRET`                                                         | proves a delivery came from Linq                                                         | a stand-in made in step 3 at first; then the secret Linq returns when the webhook of step 6 is made                        | 4, then 6   |
+| `LISTINGS`, `VISOR_API_KEY`                                                   | car listings. `LISTINGS` is `visor`                                                      | Visor's dashboard                                                                                                          | 9           |
+| `PAYMENTS`, `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PLUS`, `STRIPE_WEBHOOK_SECRET` | Plus. `PAYMENTS` is `stripe`. All four together or none                                  | Stripe's dashboard; the last comes from the endpoint of step 10                                                            | 10          |
+| `CONTACT_CARD`                                                                | `on` only once Ambaron's contact card has been set up with Linq                          | Linq                                                                                                                       | later       |
+| `SIGNUP_CAP`                                                                  | how many buyers can be signed up at once: 20 for the pilot, the size of Linq's free tier | `render.yaml`, with the value 20. Production refuses to start without it                                                   | 4           |
+| `WAITLIST_INVITE_DAYS`                                                        | how many days an invitation from the waitlist lasts                                      | its default, 3; set it only to change that                                                                                 | later       |
+| `TEST_DATABASE_URL`                                                           | not a setting of the server: a secret of the GitHub repository, for the tests            | Neon, the `test` branch, the direct address (step 2)                                                                       | 8           |
 
 Every other setting has a default that suits launch. `app/.env.example` lists them all with what each does.
 
@@ -147,7 +150,7 @@ Check:
 curl.exe -sS https://ambaron.ai/health
 ```
 
-answers `{"ok":true}`, and `https://ambaron.ai` in a browser shows the home page with its one email field.
+answers `{"ok":true}`, and `https://ambaron.ai` in a browser shows the home page with its one email field. Then open each page of the website once: `/pricing`, `/calculator` (type a price and a ZIP code, and an estimate appears under the form), `/privacy` and `/terms` (each opens with its draft notice), `/signup` and `/signin` (each shows its form), and `/account`, which sends a browser that is not signed in to `/signin`. Each page is drawn with its own fonts and pictures: a page in a plain browser font means a file under `/assets/` did not load, and goes to the lead session.
 
 ### 6. The Linq webhook
 
@@ -174,6 +177,8 @@ These are the lead session's to run, with Cameron's go-ahead for each, because t
 
 Check: the welcome and one answer arrive on the phone, the log line is absent, and the two marks differ.
 
+**When the pilot is full.** `SIGNUP_CAP` is 20: once the pilot's places are taken (`docs/waitlist.md` says exactly what takes one), the next person to type an email address is put on the waitlist instead. They see a page that says every place is taken and asks which state they live in, and no new customer is made. Nothing is sent to an address on the list. The command that invites people from the list, in order, **is not built yet**, so until it is, a full pilot stays full: raising `SIGNUP_CAP` on the Environment page (which starts a deploy) lets the next sign-ups in, and does not reach the people already on the list.
+
 ### 8. The checks on GitHub
 
 `.github/workflows/checks.yml` runs the tests on GitHub after every merge into `main` that changes the app (`main` alone: `agent-build` is always brought to the same commit, so one run covers both): once on the in-process database, once on a PostgreSQL the job starts for itself. Neither needs anything from you. A third job runs them on Neon's `test` branch once the repository knows its address. In your own terminal:
@@ -183,6 +188,8 @@ gh secret set TEST_DATABASE_URL -R CameronIzadi/Ambaron
 ```
 
 It asks for the value: paste the **`test`** branch's direct address from step 2, never production's. The value is encrypted on your machine before it is sent and cannot be read back.
+
+The two jobs on a real server leave out one test file, `test/eval.test.ts`, and each prints one line that names it and says why: the eval's own tests make in-process databases of their own and never ask the server, so a server run proves nothing more by them, and they took nine minutes there. They still run in the first job, as in every `npm run check` (`vitest.config.ts`, `test/left-out.ts`).
 
 Check: after the next merge that changes the app, the Actions page of the repository shows "Checks after a merge" with three green jobs. Open the third, "Tests on the hosted test branch": its step "Run the tests on the hosted test branch" must have run. Before the secret is set that job is green too, and its one step says the hosted database was NOT tested: green there means nothing by itself. A failure sends an email from GitHub and never holds a merge.
 
@@ -270,6 +277,7 @@ Everything in this file past the laptop. In particular:
 - **Linq's command for the webhook.** What `linq webhooks create` prints, and whether Linq needs the address to answer when the webhook is made, were not seen. The steps are ordered so that the address answers first.
 - **Render's plan against these steps.** That the 512 MB service gets the step before a deploy and the Shell page was read on Render's pages, not seen.
 - **Node 26.13.1 on Render.** It is the version every test here ran on. If Render cannot install it, the build fails at once and says so: set `NODE_VERSION` in `render.yaml` and the line in `app/.node-version` to Render's own default (24.22.1 on 2026-11-29), and run the tests on that version before deploying.
+- **The website on a real phone, in Safari and in Firefox.** Its pages were looked at only in Chromium on this machine, as a desktop window and as a phone the browser stood in for.
 - **Whether a setting added by hand survives a later sync of the Blueprint.** Steps 9 and 10 add settings on the Environment page that `render.yaml` does not list. After the next deploy, look that they are still there.
 
 ## Choices made here that Cameron should confirm

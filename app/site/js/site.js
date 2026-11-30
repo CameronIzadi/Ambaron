@@ -12,6 +12,8 @@
 (() => {
   const nav = document.getElementById("nav");
   if (!nav) return;
+  // The bar stays at the top only while this script runs to give it its ground (nav.css).
+  nav.classList.add("is-live");
   const stuck = () => nav.classList.toggle("is-stuck", window.scrollY > 24);
   window.addEventListener("scroll", stuck, { passive: true });
   stuck();

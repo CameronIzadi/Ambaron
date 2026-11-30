@@ -8,12 +8,18 @@
 // decides with: the plan's limits from entitlementsFor, the month's texts as the allowance gate
 // counts them, the searches as the search tools count places taken.
 
-import { and, asc, desc, eq, gt } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray } from "drizzle-orm";
 import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import { monthStartOnClock, textsRunSince } from "../billing/meter.js";
 import type { Tx } from "../db/client.js";
 import { customerPhone } from "../db/queries.js";
-import { customerCards, customers, listings, type Plan } from "../db/schema.js";
+import {
+  customerCards,
+  customers,
+  listings,
+  type Plan,
+  searches as searchesTable,
+} from "../db/schema.js";
 import type { ListingRow } from "../listings/store.js";
 import { cardText } from "../listings/wording.js";
 import { fieldsOf, type SearchFields } from "../searches/fields.js";
@@ -70,9 +76,14 @@ export interface AccountFacts {
   email: string | undefined;
   improvementOn: boolean;
   plan: PlanFacts;
-  /** Active and paused, newest first. */
+  /** Active ones newest first, then paused ones newest first, at most SEARCHES_SHOWN. */
   searches: SearchFacts[];
+  /** How many active and paused searches the buyer has, shown or not. */
+  searchesKept: number;
 }
+
+/** At most this many searches are listed on the page: running ones first, then paused ones. */
+export const SEARCHES_SHOWN = 20;
 
 /** The fixed opening of a read-back's first line, which the page leaves to the search's state. */
 const READ_BACK_OPENING = "Watching for: ";
@@ -176,8 +187,17 @@ export async function readAccountView(
   });
   const allowed = entitlementsFor(buyer.plan, input.plans);
 
+  // The running searches first and then the paused, each newest first, at most SEARCHES_SHOWN in
+  // all: paused searches take no place, so a buyer can have any number, and newer paused ones
+  // must never push a running one off the page. When more are kept than shown, the page says so.
+  const running = await buyerSearches(tx, ["active"], SEARCHES_SHOWN);
+  const paused = await buyerSearches(tx, ["paused"], SEARCHES_SHOWN - running.length);
+  const [kept] = await tx
+    .select({ total: count() })
+    .from(searchesTable)
+    .where(inArray(searchesTable.status, ["active", "paused"]));
   const searches: SearchFacts[] = [];
-  for (const row of await buyerSearches(tx, ["active", "paused"])) {
+  for (const row of [...running, ...paused]) {
     const cars = await tx
       .select()
       .from(listings)
@@ -213,5 +233,6 @@ export async function readAccountView(
       textsAllowed: allowed.textsPerMonth,
     },
     searches,
+    searchesKept: Math.max(Number(kept?.total ?? 0), searches.length),
   };
 }

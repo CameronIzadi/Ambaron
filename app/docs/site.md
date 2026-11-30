@@ -24,7 +24,7 @@ A private page has no script at all, no `<style>` and no `style` attribute, and 
 
 Every page is built with `sitePage(...)` (`src/site/layout.ts`): the head, the nav, the page's body in `<main>`, the closing with the email field when the page has one, and the footer. The head loads, in order, `fonts.css`, `base.css`, `nav.css`, `foot.css`, `close.css` with a closing, then the page's own sheets, then the script on a public page only.
 
-**The footer's line about examples.** The footer ends "© 2026 Ambaron." on every page. Only a page built with `sitePage({ examples: true })` adds "All vehicle listings, quotes, and deal sheets shown on this page are illustrative examples.": the home page (its thread, How it works and the deal sheet are made up) and the three sign-in pages whose drawn phone shows the example listing (`/signup`'s form, `/signin`'s form and "Check your texts"). The sentence is in `<span class="kt-foot__examples">`, which `signin.css` hides below 960px, where the drawn phone is hidden too, so a phone that shows no example does not read it. The pricing, calculator and policy pages, the account page, "One step left", the waitlist's and the dealers' pages show no example and do not carry it.
+**The footer's line about examples.** The footer ends "© 2026 Ambaron." on every page. Only a page built with `sitePage({ examples: true })` adds "All vehicle listings, messages, quotes and deal sheets shown on this page are illustrative examples.": the home page (its thread, How it works and the deal sheet are made up) and the three sign-in pages whose drawn phone shows the example listing (`/signup`'s form, `/signin`'s form and "Check your texts"). The sentence is in `<span class="kt-foot__examples">`, which `signin.css` hides below 960px, where the drawn phone is hidden too, so a phone that shows no example does not read it. The pricing, calculator and policy pages, the account page, "One step left", the waitlist's and the dealers' pages show no example and do not carry it.
 
 ## The site's files (`/assets/`)
 
@@ -38,7 +38,7 @@ The files are in `app/site/`, found from the module (`SITE_FOLDER` in `src/site/
 
 ## The home and pricing pages (`/`, `/pricing`)
 
-Both are public, have no values and are built once at start (`src/site/home.ts`, `src/site/pricing.ts`), so every request gets the same bytes.
+Both are public, hold nothing of anyone's and are built once at start (`src/site/home.ts`, `src/site/pricing.ts`), so every request gets the same bytes. The pricing page's prices and each plan's numbers are filled from the settings the server runs with (`src/site/settings.ts`, given to `registerSite` as `settings`; the loader's defaults when a test builds the website without them), by `{{name}}` words as the policy pages are, and `{{#payments}}...{{/payments}}` and `{{^payments}}...{{/payments}}` blocks are kept or dropped by whether a buyer can pay for Plus (`paymentsOn`, the same answer as `paymentsFrom`): while payments are off the Plus card says "Not on sale yet." and the page says nothing of moving to Plus or managing it. The home page labels the Buying Pass's work with one quiet line (`.soon` in `base.css`), "The Buying Pass is not on sale yet. It opens first in Florida.", in each section that shows it.
 
 - **Home:** the parts `site/parts/home/10-hero.html`, `15-points.html`, `20-how.html`, `30-sheet.html`, `40-proof.html`, `50-channels.html`, in that order, each with its own sheet (`hero.css`, `points.css`, `how.css`, `sheet.css`, `proof.css`, `channels.css`), then the closing.
 - **Pricing:** `site/parts/pricing/10-pricing.html` with `pricing.css`, then the closing.
@@ -86,7 +86,7 @@ The instant is the app's clock (`HttpDeps.now`, handed to `registerSite`), so a 
 
 `<form method="post" action="/calculator#result">` with two fields and one button, and no script of its own. The anchor is the answer's own id, so the browser scrolls to the total, which on a small phone is below the fold; it is not sent to the server, and nothing typed is in the address:
 
-- **Price** (`price`): whole dollars. A dollar sign at the start, commas and spaces are let through and nothing else: "$28,500", "28500" and "28 500" are one price; "28,500.00", "28k", "-5000" and "$0" are refused. At most 20 characters. From $1 to `CALCULATOR_PRICE_MAX` ($10,000,000); the page checks it before it asks, since the function throws `RangeError` outside that.
+- **Price** (`price`): whole dollars, as digits or as digits with a comma before each group of three, after an optional dollar sign, with spaces around and nothing else: "$28,500", "28500" and " $ 28,500 " are one price; "28,50", "2,85,00", "28 500", "28,500.00", "28k", "-5000" and "$0" are refused, so no typing is read as some other price. At most 20 characters. From $1 to `CALCULATOR_PRICE_MAX` ($10,000,000); the page checks it before it asks, since the function throws `RangeError` outside that.
 - **ZIP code** (`zip`): five digits, with spaces around them let through.
 - A field the page cannot take gets its fixed sentence under it (`aria-invalid`, `aria-describedby`), the answer is 400, and nothing is worked out. An empty form gets both sentences.
 
@@ -109,8 +109,8 @@ The GET is a public page (the site's one script, for the nav and the reveals; bu
 Every sentence a visitor reads that is the page's own, in `src/site/calculator.ts`; everything in the answer is the estimate's (`src/estimate/wording.ts`):
 
 - Title: "Out-the-door calculator | Ambaron".
-- Head: "What a car costs out the door."
-- Line under it: "Enter the price and your ZIP code to see an estimate of the total, line by line, where Ambaron can work one out."
+- Head: "What a car may cost out the door."
+- Line under it: "Enter the price and your ZIP code to see an estimate of the total, line by line, where Ambaron can work one out. It assumes the dealer is in your state."
 - Labels: "Price", "ZIP code". Button: "Estimate".
 - A price the page cannot take: "Enter the price in whole dollars, from $1 to $10,000,000."
 - A ZIP code the page cannot take: "Enter a five-digit ZIP code."
@@ -139,4 +139,4 @@ In the design's language, against the pricing page, one reference section a part
 
 ## The privacy policy and the terms (`/privacy`, `/terms`)
 
-Two public pages of text, linked from the footer of every page and from the texting consent line on the sign-up pages: the site's nav and footer, no form and no closing email field. Code: `src/site/policies.ts`, words in `site/parts/policies/`, style in `site/css/policies.css`, routes in `src/http/site.ts`. They are drafts: each opens with a draft notice and is sent with `X-Robots-Tag: noindex`, both from `POLICIES_DRAFT`. The figures on them come from the settings' defaults, the sentences the product already says come from the code that says them, and every period the privacy page states is held to the code by `test/site-policies.test.ts`. What each statement rests on, what is true only once a later piece is merged, the questions for counsel and what the owner must supply are in `docs/policies.md`.
+Two public pages of text, linked from the footer of every page and from the texting consent line on the sign-up pages: the site's nav and footer, no form and no closing email field. Code: `src/site/policies.ts`, words in `site/parts/policies/`, style in `site/css/policies.css`, routes in `src/http/site.ts`. They are drafts: each opens with a draft notice and is sent with `X-Robots-Tag: noindex`, both from `POLICIES_DRAFT`. The figures on them come from the settings the server runs with, as the pricing page's do, the sentences the product already says come from the code that says them, and every period the privacy page states is held to the code by `test/site-policies.test.ts`. What each statement rests on, what is true only once a later piece is merged, the questions for counsel and what the owner must supply are in `docs/policies.md`.

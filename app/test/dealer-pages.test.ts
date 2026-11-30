@@ -118,7 +118,7 @@ describe("the invite page", () => {
       expect(html).toContain('name="name"');
       expect(html).toContain('name="role"');
       expect(html).toContain("an AI assistant writes to dealers for a buyer");
-      expect(html).toContain('replying "stop" to any request');
+      expect(html).toContain('"stop" alone on the first line');
     }
     expect(await optinsOf(dealer.id)).toEqual([]);
     const [invite] = await systemRun(database.db, (tx) =>
@@ -142,8 +142,10 @@ describe("the invite page", () => {
     const { dealer, token } = await invited();
     const { status, html } = await ask(`${DEALER_INVITE_PATH}${token}`, form(YES));
     expect(status).toBe(200);
-    expect(html).toContain("No price request goes to <strong>quotes@bayside.example</strong>");
-    expect(html).toContain("until that address is confirmed from an email sent to it.");
+    expect(html).toContain(
+      "Ambaron does not use <strong>quotes@bayside.example</strong> as your dealership's address for price requests until that address is confirmed.",
+    );
+    expect(html).not.toContain("an email is on its way");
     // The directory's answer cannot tell whether a confirmation email will go, so the page never
     // says that one is on its way.
     expect(html).not.toMatch(/on its way|Check your email/);
@@ -236,7 +238,8 @@ describe("the confirmation page", () => {
     expect(first.status).toBe(200);
     expect(first.html).toContain("Address confirmed");
     expect(first.html).toContain(`<strong>${escapeHtml(dealer.name)}</strong>`);
-    expect(first.html).toContain('replying "stop" to any request');
+    expect(first.html).toContain('"stop" alone on the first line');
+    expect(first.html).toContain("Ambaron is an AI assistant writing for car buyers.");
     expect((await dealerNow(dealer.id))?.agreedAddress).toBe(address);
     const second = await ask(`${DEALER_CONFIRM_PATH}${confirmToken}`, form({}));
     expect(second.status).toBe(404);
@@ -270,6 +273,33 @@ describe("a link that does not work", () => {
     });
     const usedConfirm = await confirmable();
     await ask(`${DEALER_CONFIRM_PATH}${usedConfirm.confirmToken}`, form({}));
+    const expiredConfirm = await confirmable();
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerOptins)
+        .set({ confirmExpiresAt: sql`now() - interval '1 minute'` })
+        .where(eq(dealerOptins.dealerId, expiredConfirm.dealer.id)),
+    );
+    const withdrawnConfirm = await confirmable();
+    await withdrawDealer(database.db, withdrawnConfirm.dealer.id);
+    const liveConfirm = await confirmable();
+
+    // A confirmation link's GET reads nothing, so it is the same page, byte for byte, whatever
+    // state its token is in: live, used, expired, withdrawn or unknown.
+    const confirmGets = await Promise.all(
+      [
+        liveConfirm.confirmToken,
+        usedConfirm.confirmToken,
+        expiredConfirm.confirmToken,
+        withdrawnConfirm.confirmToken,
+        unknown,
+      ].map((token) => ask(`${DEALER_CONFIRM_PATH}${token}`)),
+    );
+    for (const [index, answer] of confirmGets.entries()) {
+      expect(answer.status, `GET ${index}`).toBe(200);
+      expect(answer.html, `GET ${index}`).toBe(confirmGets[0]?.html);
+    }
+    expect(confirmGets[0]?.html).toContain("Confirm this address");
 
     const answers = [
       await ask(`${DEALER_INVITE_PATH}${unknown}`),
@@ -286,6 +316,8 @@ describe("a link that does not work", () => {
       await ask(`${DEALER_INVITE_PATH}${replaced.token}`),
       await ask(`${DEALER_CONFIRM_PATH}${unknown}`, form({})),
       await ask(`${DEALER_CONFIRM_PATH}${usedConfirm.confirmToken}`, form({})),
+      await ask(`${DEALER_CONFIRM_PATH}${expiredConfirm.confirmToken}`, form({})),
+      await ask(`${DEALER_CONFIRM_PATH}${withdrawnConfirm.confirmToken}`, form({})),
       await ask(`${DEALER_CONFIRM_PATH}`, form({})),
     ];
     const [first] = answers;
@@ -300,6 +332,13 @@ describe("a link that does not work", () => {
     // Nothing was used up or confirmed by any of it.
     expect(await optinsOf(expired.dealer.id)).toEqual([]);
     expect(await optinsOf(withdrawn.dealer.id)).toEqual([]);
+    for (const made of [expiredConfirm, withdrawnConfirm, liveConfirm]) {
+      expect((await dealerNow(made.dealer.id))?.agreedAddress).toBe(null);
+    }
+    // The live one still confirms on its button: the GETs above used nothing up.
+    expect((await ask(`${DEALER_CONFIRM_PATH}${liveConfirm.confirmToken}`, form({}))).status).toBe(
+      200,
+    );
   });
 });
 

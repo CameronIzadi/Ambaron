@@ -31,7 +31,7 @@ The same server that takes the webhooks serves them. There is no separate site. 
 ## Rules
 
 1. **A sign-in link goes only to a number that is already a customer's.** The buyer's first text to Ambaron is what made them a customer and is their agreement to be texted. Ambaron never texts a number that has not texted it, so the form cannot be used to make Ambaron text a stranger.
-2. **The form never says whether a number is a customer's.** Whatever is typed, the answer is one fixed page: if that number has texted Ambaron, a link is on its way. The answer takes the same path through the code either way, and nothing about the number is logged.
+2. **The form never says whether a number is a customer's.** Whatever is typed, the answer is one fixed page: if that is the number of an Ambaron account, Ambaron will try to text it a link. The answer takes the same path through the code either way, and nothing about the number is logged.
 3. **The link is made and sent the way an approval link is.** A random token of at least 32 bytes. Only its hash is stored. The text that carries it is fixed wording written by code, recorded once as an outgoing action before it is sent (rule 3 of `AGENTS.md`), and the link is sealed and put into the text by code at send time, so it never reaches the model, the message history, the run trace or a stored error (rule 6 of `AGENTS.md`). No model run is started by asking for a link, and no tool can make one.
 4. **The link works once and for ten minutes.** Opening it (`GET`) uses nothing up: messaging apps and scanners fetch a link to draw its preview. Only the button's `POST` signs the buyer in. A used, expired or unknown link gets one fixed page that does not say which it was.
 5. **Limits.** At most three links for one customer in an hour and ten in a day, counted in the database. Asking again inside the limit sends nothing and shows the same page. A link is not sent while the buyer's line is paused by an opt-out, or when the texting provider reported their last text as not delivered: those sends would fail, and the page still says the same thing.
@@ -90,7 +90,7 @@ The text the sign-up button prepares, with the code put in by code:
 
 - **Plan.** The plan's name (Ambaron Free or Ambaron Plus) from `customers.plan`, and one line built from the plan's own limits and `PLUS_PRICE_DOLLARS`. On Free, one link, "See Plus", to `/pricing`. On Plus, no button, and one line on how the plan is changed today: by texting "manage plan". A comment in the page function marks where the button to manage Plus goes, and another where the Buying Pass's block goes.
 - **The month's use.** Texts this month against the plan's allowance: `textsRunSince` (`src/billing/meter.ts`) from `monthStartOnClock` on the buyer's timezone, the same two functions the allowance gate counts with, so the page and the gate cannot disagree. Running searches against the plan's limit: `placesTaken` (`src/searches/store.ts`), as the search tools count them, so a paused search takes no place and a search whose read-back is on its way does. Listing checks a day: the length of the plan's check times. Every limit is from `entitlementsFor`. The bar under the texts is drawn in steps of five per cent (a class, since the page has no style attribute), empty only at none and full only at the allowance.
-- **Cars you asked Ambaron to find.** The buyer's active and paused searches, newest first, each in the words of its read-back: `readBackText` over the search's stored fields, which are what the read-back was written from (a change is a new row), first line without "Watching for:" and second line as it is. The search's state is beside it, "Watching" or "Paused". The buyer's free-text wishes are never shown, as no text shows them. Under each, the cars shown for it that Ambaron still keeps (`listings` rows with status `shown` and an end still ahead), at most three, the latest text's first and the cars of one text in the order the buyer read them, each in its card's own words (`cardText`): the name, then price and miles, then the dealer's town and state. No photo: a car's photo is at an address on another host, and the page loads nothing from another site. No link to the dealer's page. The page shows searches and never changes them, and says that the buyer changes or stops one by texting Ambaron.
+- **Cars you asked Ambaron to find.** The buyer's active searches newest first, then the paused ones newest first, at most twenty in all (`SEARCHES_SHOWN`): a paused search takes no place, so a buyer can keep any number, and newer paused ones never push a running one off the page. When more are kept than listed, one fixed line says so under the list ("This page shows {n} of your {total} searches, the running ones first."). A search whose read-back is still on its way is counted in "Running searches" and listed only once its read-back has gone. Each search is in the words of its read-back: `readBackText` over the search's stored fields, which are what the read-back was written from (a change is a new row), first line without "Watching for:" and second line as it is. The search's state is beside it, "Watching" or "Paused". The buyer's free-text wishes are never shown, as no text shows them. Under each, the cars shown for it that Ambaron still keeps (`listings` rows with status `shown` and an end still ahead), at most three, the latest text's first and the cars of one text in the order the buyer read them, each in its card's own words (`cardText`): the name, then price and miles, then the dealer's town and state. No photo: a car's photo is at an address on another host, and the page loads nothing from another site. No link to the dealer's page. The page shows searches and never changes them, and says that the buyer changes or stops one by texting Ambaron.
 - **Privacy.** The switch is the form it always was (`POST /account/improve`, the session's form token and `use`), with its submit button drawn as the design's switch. A screen reader hears what pressing it does: "Turn off" or "Turn on". After a change the route sends the buyer back to `/account#privacy`, the id of the block that holds the switch, so a phone does not land at the top of the page; nothing else is in the address.
 - **Account.** The phone number, masked, and the email from sign-up beside a "Not verified" tag, or "(no email on file)". Sign out is the form it was.
 - **Not on the page yet:** managing Plus, the Buying Pass, deleting the buyer's data, and Google sign-in (the design's "Verified by Google" and "Sign-in" row).
@@ -101,11 +101,11 @@ The fixed words, besides the design's labels:
 
 > $20 a month. Up to five saved searches, checked twice a day
 
-> Alerts are not counted, and they keep coming after the limit.
+> Alerts are not counted, and reaching the limit does not stop them.
 
 > To change or cancel Plus, text "manage plan".
 
-> No matches yet. Ambaron texts you when one fits.
+> No cars shown yet. Ambaron texts you when one is worth a look.
 
 > No cars shown yet.
 
@@ -135,13 +135,17 @@ The pages of signing up and signing in are the design's sign-in page (`prototype
 
 "One step left" carries one small line under the ways to send the first text, for every visitor, a phone and a wide screen alike, and with a texting line or without one. It must stay on that page, at no smaller a size than the page's small text (14.5px), and it is on no other page: the home page keeps nothing under its email field. On a wide screen it follows all three ways; on a phone it follows the button and the written-out text, before the QR code meant for a computer, so that it is on the first screen where there is room. "Terms" links to `/terms` and "Privacy" to `/privacy`. Wording for the owner to approve and for counsel (`CONSENT_LINE` in `src/account/pages.ts`):
 
-> By texting Ambaron you agree to get texts about your car search. Message frequency varies. Message and data rates may apply. Reply STOP to stop, HELP for help. Terms and Privacy.
+> By texting Ambaron you agree to get texts about your car search, your account and your plan. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts, HELP for help. Terms and Privacy.
 
 ## The answer to HELP
 
 23. **A buyer whose whole message, trimmed and lower-cased, is `help` or `info` is answered by code alone,** in fixed words, with no model run (the help gate, `src/account/help.ts`). It compares the whole message with that list and parses nothing: "help me find a car" goes to the model. It is asked after the opt-out gate and the welcome gate, so a first text of HELP gets the welcome and then this, and before the allowance gate, so a buyer past their month's texts and its grace is answered, and the answer is not counted against the month. It records one text keyed from the event's id under the buyer's lock, so a retry finds it and sends nothing twice. The text answers the buyer's own word, so it is not tagged as unasked and is sent whether or not the buyer has said STOP: the texting provider lifts its block when a buyer texts anything that is not a stop word. The site's address is put in by code from `PUBLIC_BASE_URL`, as host and path with no scheme, and never typed. Wording for the owner to approve and for counsel:
 
-> Ambaron here, the AI advocate for car buyers. Text me the car you want and I'll watch the listings and text you matches. Message frequency varies. Message and data rates may apply. Reply STOP to stop. Terms and privacy: {site}/terms
+> Ambaron here, the AI advocate for car buyers. Text me the car you want and I'll watch the listings and text you matches. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts. Terms: {site}/terms Privacy: {site}/privacy
+
+When no text of Ambaron's is stored as sent in the thread the HELP came in (`threadHasOurText`, the question that keeps a text with cars from being a chat's first, `AGENTS.md` rule 8), the answer goes without its two last lines, because the texting provider refuses a web address in the first message of a chat. That happens when the welcome to a first text of HELP was refused, and when a known buyer writes HELP first in a new thread on another channel. It is the second fixed form (`HELP_TEXT_FIRST`), keyed and recorded the same way:
+
+> Ambaron here, the AI advocate for car buyers. Text me the car you want and I'll watch the listings and text you matches. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts.
 
 ## How the code differs from this file, and what it chose
 
@@ -190,6 +194,7 @@ Written by the implementer of the pages (rules 1 to 14, 16 and 18), 2026-11-15. 
 - Verifying the email address, sending anything to it, and changing it on the account page.
 - A privacy policy and terms. The site's footer links to `/terms` and `/privacy`, which a later piece builds.
 - Asking for the link in the chat.
+- **Known limit: a search over the plan's limit still reads "Watching".** After a move from Plus to Free, a buyer can have more active searches than Free allows; the scheduled check skips every one past the plan's limit, counted oldest first (`src/searches/check.ts`, in the claim), but that rule is written inside the claim and is no function the page can call, so the page does not copy it and still tags those searches "Watching". The tag the page would give them, once the rule is a function both can use, is "Not checked on Free".
 
 ## What cannot be tried on a developer's machine
 

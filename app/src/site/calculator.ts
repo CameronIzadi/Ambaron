@@ -14,9 +14,9 @@ import { escapeHtml } from "./html.js";
 import { sitePage } from "./layout.js";
 
 /** The page's head and the line under it. */
-const HEAD = "What a car costs out the door.";
+const HEAD = "What a car may cost out the door.";
 const LEAD =
-  "Enter the price and your ZIP code to see an estimate of the total, line by line, where Ambaron can work one out.";
+  "Enter the price and your ZIP code to see an estimate of the total, line by line, where Ambaron can work one out. It assumes the dealer is in your state.";
 
 /** The fixed sentence for a price the page cannot take. */
 export const PRICE_PROBLEM = `Enter the price in whole dollars, from ${dollarText(1)} to ${dollarText(CALCULATOR_PRICE_MAX)}.`;
@@ -44,14 +44,22 @@ function field(fields: Record<string, unknown>, name: string): string {
 }
 
 /**
- * The price in whole dollars, or undefined. A dollar sign, commas and spaces are let through and
- * nothing else: "$28,500" and "28500" are the same price, and "28,500.00" or "28k" are refused.
+ * A price as a person writes one: digits, or digits with a comma before each group of three, after
+ * an optional dollar sign, with spaces around. Nothing else, so "28,50" or "2,85,00" is never read
+ * as some other price.
+ */
+const PRICE_SHAPE = /^\s*\$?\s*(\d+|\d{1,3}(?:,\d{3})+)\s*$/;
+
+/**
+ * The price in whole dollars, or undefined: "$28,500", "28500" and " $ 28,500 " are the same price,
+ * and "28,50", "28 500", "28,500.00" or "28k" are refused.
  */
 export function readPrice(raw: string): number | undefined {
-  if (raw.length > PRICE_MAX_LENGTH || !/^\s*\$?[\d,\s]+$/.test(raw)) {
+  const shape = raw.length > PRICE_MAX_LENGTH ? null : PRICE_SHAPE.exec(raw);
+  if (!shape) {
     return undefined;
   }
-  const digits = raw.replace(/[$,\s]/g, "");
+  const digits = String(shape[1]).replaceAll(",", "");
   if (!/^\d{1,8}$/.test(digits)) {
     return undefined;
   }

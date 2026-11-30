@@ -86,6 +86,25 @@ describe("the site's files", () => {
     ]) {
       expect(() => addressStylesheet("css/x.css", bad), bad).toThrow(SiteFileError);
     }
+    // CSS reads url( in any case, and so does the loader: a capital URL( is held to the same rule,
+    // and a good one is rewritten like any other.
+    for (const bad of [
+      'a { background: URL("https://fonts.gstatic.com/x.woff2") }',
+      'a { background: Url("../fonts/missing.woff2") }',
+      "a { background: URL(data:image/png;base64,AAAA) }",
+    ]) {
+      expect(() => addressStylesheet("css/x.css", bad), bad).toThrow(SiteFileError);
+    }
+    const good = addressStylesheet("css/x.css", 'a { background: URL("../img/grain.svg") }');
+    expect(good).toMatch(/^a \{ background: url\("\/assets\/grain\.[0-9a-f]{10}\.svg"\) \}$/);
+    // An @import names a sheet without url(): any one stops the start, whatever it names.
+    for (const bad of [
+      '@import "https://fonts.googleapis.com/css2?family=Inter";',
+      "@import url(../css/base.css);",
+      '@IMPORT "base.css";',
+    ]) {
+      expect(() => addressStylesheet("css/x.css", bad), bad).toThrow(SiteFileError);
+    }
     // A comment that mentions url() is not read as one.
     expect(addressStylesheet("css/x.css", "/* url() */ a { color: red }")).not.toContain("url(");
   });

@@ -346,6 +346,7 @@ describe("the pages' headers (rules 11 and 12)", () => {
           cars: [{ name: nasty, priceAndMiles: nasty, town: nasty }],
         },
       ],
+      searchesKept: 1,
     });
     expect(account).not.toContain("<script>");
     expect(account).not.toContain(`value="${nasty}"`);
@@ -545,7 +546,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
   it("carries the texting consent line on One step left, for every visitor, and on no other page", async () => {
     const h = harness(database);
     const line =
-      "By texting Ambaron you agree to get texts about your car search. Message frequency varies. Message and data rates may apply. Reply STOP to stop, HELP for help. " +
+      "By texting Ambaron you agree to get texts about your car search, your account and your plan. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts, HELP for help. " +
       '<a class="kt-link" href="/terms">Terms</a> and <a class="kt-link" href="/privacy">Privacy</a>.';
     // With no texting line, and with one, on a laptop and on a phone.
     const standIn = await (
@@ -1146,7 +1147,7 @@ describe("asking for a sign-in link (rules 1, 2, 3 and 5)", () => {
     const bodies = await Promise.all(answers.map((answer) => answer.text()));
     expect(new Set(bodies).size).toBe(1);
     expect(new Set(answers.map((answer) => answer.status))).toEqual(new Set([200]));
-    expect(bodies[0]).toContain("If that number has texted Ambaron");
+    expect(bodies[0]).toContain("If that is the number of an Ambaron account");
     expect(bodies[0]).not.toContain(phone.slice(-4));
 
     // One text, to the buyer. Nothing to the stranger, and no link stored for anyone else.
@@ -1228,7 +1229,7 @@ describe("asking for a sign-in link (rules 1, 2, 3 and 5)", () => {
       await h.ambaron.outbox.markUndelivered("fake-messaging", String(last?.providerRef)),
     ).toBe(true);
     const response = await askForLink(h, phone);
-    expect(await response.text()).toContain("If that number has texted Ambaron");
+    expect(await response.text()).toContain("If that is the number of an Ambaron account");
     expect(linkTokens(h, phone)).toEqual([]);
     // Once a later text has reached the buyer, a link goes out again.
     h.clock.advanceMinutes(1);

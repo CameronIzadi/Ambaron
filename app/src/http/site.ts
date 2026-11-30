@@ -11,19 +11,26 @@ import { homePage } from "../site/home.js";
 import { policyPages } from "../site/policies.js";
 import { PRIVATE_CSP, registerPagePath } from "../site/policy.js";
 import { pricingPage } from "../site/pricing.js";
+import { defaultSiteSettings, type SiteSettings } from "../site/settings.js";
 
 export interface SiteHttpDeps {
   /** Where the pages are served, which a posted form's Origin is compared with. */
   baseUrl: string;
   /** The app's clock, for the calculator's estimate. Defaults to the system's. */
   now?: (() => Date) | undefined;
+  /**
+   * The settings the server runs with, which the pricing and policy pages state. Left out (a test
+   * that builds the website by hand), the pages state the loader's defaults.
+   */
+  settings?: SiteSettings | undefined;
 }
 
 /** Adds the public pages and the site's files to the app. */
 export function registerSite(app: Hono, deps: SiteHttpDeps): void {
   siteAssets();
+  const settings = deps.settings ?? defaultSiteSettings();
   const home = homePage();
-  const pricing = pricingPage();
+  const pricing = pricingPage(settings);
   const policy = { baseUrl: deps.baseUrl, refused: refusedPage };
 
   registerPagePath(app, "/", "public", policy);
@@ -33,7 +40,7 @@ export function registerSite(app: Hono, deps: SiteHttpDeps): void {
   app.get("/pricing", (c) => c.html(pricing));
 
   // The privacy policy and the terms (docs/policies.md): public pages, drafts sent with noindex.
-  for (const page of policyPages()) {
+  for (const page of policyPages(settings)) {
     registerPagePath(app, page.path, "public", policy);
     app.get(page.path, (c) => c.html(page.html, 200, page.headers));
   }

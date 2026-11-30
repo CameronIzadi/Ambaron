@@ -19,11 +19,12 @@ import { readSesNotice, type SendOutcome, type SesInboundOptions } from "../deal
 import { SNS_MAX_BODY_BYTES, type SnsVerifier } from "../dealers/sns.js";
 import type { Router } from "../events/router.js";
 import { InboundEvent, type PassChanged } from "../events/types.js";
+import { registerEveryAnswersHeaders } from "../site/policy.js";
 import { type AccountHttpDeps, registerAccount } from "./account.js";
 import { type DealerPagesDeps, registerDealerPages } from "./dealer-pages.js";
 import { registerDevViewer } from "./dev-viewer.js";
 import type { HealthCheck } from "./health.js";
-import { registerSite } from "./site.js";
+import { registerSite, type SiteHttpDeps } from "./site.js";
 import { registerWaitlist, type WaitlistHttpDeps } from "./waitlist.js";
 
 export interface HttpDeps {
@@ -89,6 +90,8 @@ export interface HttpDeps {
   dealerPages?: DealerPagesDeps | undefined;
   /** The app's clock. Defaults to the system's. */
   now?: (() => Date) | undefined;
+  /** The settings the pricing and policy pages state. Left out, they state the defaults. */
+  siteSettings?: SiteHttpDeps["settings"];
   /** Present only when Inngest is in use: its handler for /api/inngest. */
   inngestHandler?: Handler | undefined;
   /** Whether this process can reach its database, for GET /health (src/http/health.ts). */
@@ -113,6 +116,11 @@ const DevOutsideReport = z.object({
 
 export function createHttpApp(deps: HttpDeps): Hono {
   const app = new Hono();
+
+  // First, so it runs around every route, and around the error and not-found answers too: every
+  // answer but the webhooks' and the health check's leaves with the private class's headers
+  // unless its route set the public class's (src/site/policy.ts).
+  registerEveryAnswersHeaders(app);
 
   // One place for every failure in a handler. An error from the database carries the row
   // it was writing, which can be the buyer's text and number, and a path can hold an approval
@@ -479,7 +487,11 @@ export function createHttpApp(deps: HttpDeps): Hono {
 
   if (deps.account) {
     // The public pages and the site's files, then the private pages, which share the stylesheets.
-    registerSite(app, { baseUrl: deps.account.baseUrl, now: deps.now });
+    registerSite(app, {
+      baseUrl: deps.account.baseUrl,
+      now: deps.now,
+      settings: deps.siteSettings,
+    });
     registerAccount(app, deps.account);
     if (deps.dealerPages) {
       registerDealerPages(app, { ...deps.dealerPages, baseUrl: deps.account.baseUrl });

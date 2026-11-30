@@ -6,14 +6,15 @@
 // not an unasked text, and the texting provider lifts its block when a buyer texts anything that
 // is not a stop word.
 //
-// The answer comes from the stored message alone, and the text is keyed from the event's id, so a
-// retry of the event finds the text it recorded and sends nothing twice.
+// The answer comes from the stored message and the thread, and the text is keyed from the event's
+// id, so a retry of the event finds the text it recorded, in whichever of its two forms, and sends
+// nothing twice.
 
 import type { GateAnswer, GateDeps, MessageGate } from "../agent/gates.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { wholeMessage } from "../billing/allowance.js";
 import { idempotencyKey } from "../core/ids.js";
-import { lockCustomer } from "../db/queries.js";
+import { lockCustomer, threadHasOurText } from "../db/queries.js";
 
 /** The whole messages that ask for help, trimmed and lower-cased. Compared whole, never parsed. */
 export const HELP_WORDS: readonly string[] = ["help", "info"];
@@ -27,9 +28,20 @@ export function siteForText(baseUrl: string): string {
   return `${url.host}${url.pathname}`.replace(/\/+$/, "");
 }
 
+/**
+ * The answer when no text of ours has gone out in the buyer's thread yet: the same words without the
+ * two last lines, because they hold web addresses and the texting provider refuses an address in
+ * the first message of a chat (rule 8 holds a text with cars to the same question). STOP is named
+ * for what it turns off in code: the texts Ambaron sends first (src/alerts/opt-out.ts). Wording for
+ * the owner and counsel.
+ */
+export const HELP_TEXT_FIRST =
+  "Ambaron here, the AI advocate for car buyers. Text me the car you want and I'll watch the listings and text you matches. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts.";
+
 /** The fixed answer, with the site's address put in by code. Wording for the owner and counsel. */
 export function helpText(baseUrl: string): string {
-  return `Ambaron here, the AI advocate for car buyers. Text me the car you want and I'll watch the listings and text you matches. Message frequency varies. Message and data rates may apply. Reply STOP to stop. Terms and privacy: ${siteForText(baseUrl)}/terms`;
+  const site = siteForText(baseUrl);
+  return `${HELP_TEXT_FIRST} Terms: ${site}/terms Privacy: ${site}/privacy`;
 }
 
 /** Whether a stored message is a request for help and nothing more. */
@@ -62,13 +74,18 @@ export function helpGate(deps: GateDeps): MessageGate {
         if (done) {
           return done;
         }
+        // Asked of this thread, as for a card: the welcome may have been refused, and a known
+        // buyer may write HELP first in a new thread on another channel.
+        const body = (await threadHasOurText(tx, input.message.conversationId))
+          ? text
+          : HELP_TEXT_FIRST;
         const { action } = await deps.outbox.record(tx, {
           customerId: input.scope.customerId,
           kind: "message.send",
           idempotencyKey: key,
           payload: {
             conversationId: input.message.conversationId,
-            body: text,
+            body,
             // A failure raises no second text.
             notice: true,
           },

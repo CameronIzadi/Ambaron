@@ -5,7 +5,12 @@
 
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type AccountView, accountPage, barStep } from "../src/account/account-page.js";
+import {
+  type AccountView,
+  accountPage,
+  barStep,
+  moreSearchesSentence,
+} from "../src/account/account-page.js";
 import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
 import type { Database } from "../src/db/client.js";
 import { customers, listings, searches } from "../src/db/schema.js";
@@ -267,6 +272,78 @@ describe("the account page of a buyer on Plus", () => {
   });
 });
 
+describe("the searches the page lists", () => {
+  it("lists the running search first however many newer paused ones there are, and says when not all are shown", async () => {
+    const h = buyerHarness();
+    const { phone, scope } = await greeted(h);
+    await says(h, phone, "find me a cr-v");
+    const [running] = await searchesOf(h, scope);
+    expect(running?.status).toBe("active");
+    // Twenty-two paused searches, every one newer than the running one. A paused search takes no
+    // place, so nothing in the plan stops a buyer having this many. Written as the owner, from the
+    // running one's own fields, with a model's make so each block can be told apart.
+    await systemRun(h.ambaron.db, async (tx) => {
+      for (let n = 1; n <= 22; n += 1) {
+        const { id: _id, ...fields } = running as NonNullable<typeof running>;
+        await tx.insert(searches).values({
+          ...fields,
+          makes: [`Paused${n}`],
+          status: "paused",
+          createdAt: new Date((running?.createdAt ?? new Date()).getTime() + n * 60_000),
+        });
+      }
+    });
+    const html = await accountHtml(h, await signIn(h, phone));
+    const blocks = html.match(/<div class="kt-account__search">/g) ?? [];
+    expect(blocks).toHaveLength(20);
+    const first = /<p class="kt-account__ask">([^<]*)<\/p>\n<span class="tagc">(\w+)<\/span>/.exec(
+      html,
+    );
+    expect(first?.slice(1)).toEqual(["Honda CR-V", "Watching"]);
+    expect(html).toContain(figureRow("Running searches", 1, 1));
+    // Then the paused ones, newest first.
+    expect(html.indexOf("Paused22")).toBeLessThan(html.indexOf("Paused21"));
+    expect(html).not.toContain("Paused3 ");
+    expect(html).toContain(`<p class="kt-account__foot">${moreSearchesSentence(20, 23)}</p>`);
+    expect(moreSearchesSentence(20, 23)).toBe(
+      "This page shows 20 of your 23 searches, the running ones first.",
+    );
+  });
+
+  it("says nothing of more searches when every one is listed", async () => {
+    const h = buyerHarness();
+    const { phone } = await greeted(h);
+    await says(h, phone, "find me a cr-v");
+    const html = await accountHtml(h, await signIn(h, phone));
+    expect(html).not.toContain("This page shows");
+  });
+
+  it("counts a search whose read-back is still on its way, and lists it only once it has gone", async () => {
+    const h = buyerHarness();
+    const { phone, scope } = await greeted(h);
+    const cookie = await signIn(h, phone);
+    let during: string | undefined;
+    h.messaging.whileSending = async (message) => {
+      if (message.body.startsWith("Watching for:") && during === undefined) {
+        during = await accountHtml(h, cookie);
+      }
+    };
+    await says(h, phone, "find me a cr-v");
+    h.messaging.whileSending = undefined;
+    // While the read-back was with the provider the search was pending: it took its place, as
+    // the search tools count places, and the page did not list it yet.
+    expect(during).toBeDefined();
+    expect(during).toContain(figureRow("Running searches", 1, 1));
+    expect(during).not.toContain('<p class="kt-account__ask">Honda CR-V</p>');
+    expect(during).toContain("No searches yet");
+    const [search] = await searchesOf(h, scope);
+    expect(search?.status).toBe("active");
+    const after = await accountHtml(h, cookie);
+    expect(after).toContain('<p class="kt-account__ask">Honda CR-V</p>');
+    expect(after).toContain(figureRow("Running searches", 1, 1));
+  });
+});
+
 describe("the account page of a buyer with no search and no email", () => {
   it("says there is no search yet, and that there is no email on file", async () => {
     const h = buyerHarness();
@@ -478,6 +555,7 @@ describe("the page as a function of its view", () => {
       textsAllowed: 30,
     },
     searches: [],
+    searchesKept: 0,
     ...over,
   });
 
@@ -531,7 +609,7 @@ describe("the page as a function of its view", () => {
       '<p class="kt-account__empty">No cars shown yet.</p>',
     );
     expect(blockOf(html, "Toyota RAV4")).toContain(
-      '<p class="kt-account__empty">No matches yet. Ambaron texts you when one fits.</p>',
+      '<p class="kt-account__empty">No cars shown yet. Ambaron texts you when one is worth a look.</p>',
     );
   });
 

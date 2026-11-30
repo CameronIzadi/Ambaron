@@ -1,10 +1,17 @@
 /* Nav: Granola floating pill. Transparent over the hero scene, morphing smoothly into a frosted white pill on scroll. */
+/* The bar stays at the top only once the site's script has marked it (is-live): only the script
+   gives it its frosted ground as the page scrolls (is-stuck). A page with no script, every private
+   page and a public one with script off, keeps the bar where it is, and it scrolls away with the
+   page instead of lying, transparent, over the text. */
 .kt-nav {
-  position: sticky;
-  top: env(safe-area-inset-top, 0px);
+  position: relative;
   z-index: 40;
   padding-top: 0;
   transition: padding-top 0.3s var(--ease);
+}
+.kt-nav.is-live {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
 }
 .kt-nav__in {
   display: grid;

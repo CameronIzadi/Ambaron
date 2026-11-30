@@ -25,6 +25,59 @@ export const MAX_FORM_BYTES = 8 * 1024;
 /** The whole answer to a form that is larger than that. Fixed words. */
 export const FORM_TOO_LARGE = "That form is too large.";
 
+/**
+ * The answers that keep the headers they have: the host's health check and the providers'
+ * webhooks, whose callers are machines and whose answers are their own contracts; and the
+ * approval page under /a/, which was not part of the website's two classes before this and
+ * draws itself with an inline style the private policy would block. Only the stand-in payment
+ * tool makes an approval link, and production refuses that tool (README, known limits).
+ */
+function keepsItsOwnHeaders(path: string): boolean {
+  return (
+    path === "/health" ||
+    path.startsWith("/webhooks/") ||
+    path === "/api/inngest" ||
+    path.startsWith("/a/")
+  );
+}
+
+/**
+ * The one place that gives every other answer of the app the private class's headers, whatever
+ * made it: a page, a 404 for a path nobody registered (a trailing slash among them), a method a
+ * route does not take, a HEAD, or an error, Hono's own HTTPException included, whose answer is a
+ * raw response that carries none of the headers a route had set. Registered first, so it runs
+ * around everything, error and not-found answers included. A header the route already set is kept:
+ * a public page keeps the public class's headers and is not made no-store, a file keeps its long
+ * caching, and the development pages keep their own policy.
+ */
+export function registerEveryAnswersHeaders(app: Hono): void {
+  app.use("*", async (c, next) => {
+    await next();
+    if (keepsItsOwnHeaders(c.req.path)) {
+      return;
+    }
+    let headers = c.res.headers;
+    try {
+      // A raw response can hold headers that may not be changed: it is copied first.
+      headers.set("X-Content-Type-Options", headers.get("X-Content-Type-Options") ?? "nosniff");
+    } catch {
+      c.res = new Response(c.res.body, c.res);
+      headers = c.res.headers;
+    }
+    const set = (name: string, value: string) => {
+      if (!headers.has(name)) {
+        headers.set(name, value);
+      }
+    };
+    set("X-Content-Type-Options", "nosniff");
+    set("Referrer-Policy", "no-referrer");
+    set("Content-Security-Policy", PRIVATE_CSP);
+    if (headers.get("Content-Security-Policy") !== PUBLIC_CSP) {
+      set("Cache-Control", "no-store");
+    }
+  });
+}
+
 export interface PagePolicy {
   /** Where the pages are served, which a form's Origin is compared with. */
   baseUrl: string;

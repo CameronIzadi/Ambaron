@@ -853,6 +853,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           }
         : undefined,
     now: () => clock.now(),
+    siteSettings: config,
     inngestHandler,
     // Unhealthy from the moment a stop begins, so the host sends this instance nothing more.
     health: databaseHealth(db, { stopping: () => stopped !== undefined }),
