@@ -6,7 +6,8 @@
 import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
-import { outreachFailureText } from "../src/billing/pass-wording.js";
+import { REFUND_READ_AFTER_MINUTES } from "../src/billing/pass-refund-store.js";
+import { outreachFailureText, refundGoneThroughText } from "../src/billing/pass-wording.js";
 import type { Database } from "../src/db/client.js";
 import { type ActionStatus, actions } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
@@ -73,16 +74,23 @@ describe("a pass a failure of ours kept from every dealer", () => {
       endReason: "refunded",
       refundCase: "our_failure",
     });
-    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([outreachFailureText(19_900)]);
-    expect(outreachFailureText(19_900)).toBe(
-      "I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass and refunded your $199 in full. I'm sorry about that.",
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([outreachFailureText(19_900, false)]);
+    expect(outreachFailureText(19_900, false)).toBe(
+      "I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass and started a full refund of your $199. I'll text you when it has gone through.",
     );
     expect(fake(h).refunds).toHaveLength(1);
+    // Asked again once the refund has had time: Stripe's record says it went through, and the
+    // buyer is told so once.
+    h.clock.advanceMinutes(REFUND_READ_AFTER_MINUTES + 1);
     await h.ambaron.housekeeping();
     h.clock.advanceMinutes(DAY_MINUTES);
     await h.ambaron.housekeeping();
-    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([outreachFailureText(19_900)]);
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([
+      outreachFailureText(19_900, false),
+      refundGoneThroughText(19_900),
+    ]);
     expect(await refunds(h, who.customerId)).toHaveLength(1);
+    expect(fake(h).refunds).toHaveLength(1);
   });
 
   it("counts the channel being off and an email that waited too long as failures of ours", async () => {
@@ -117,14 +125,20 @@ describe("a pass a failure of ours kept from every dealer", () => {
     }
   });
 
-  it("waits through the buyer's quiet hours and acts once they are over", async () => {
+  it("refunds at once in the buyer's quiet hours, and holds the apology to the morning", async () => {
     const h = harness(database);
     const who = await bought(h);
     await email(h, who, "failed", "the provider refused the email");
-    // Three days on, and 03:00 in New York.
+    // Three days on, and 03:00 in New York: the money goes back now; the text waits.
     h.clock.advanceMinutes(3 * DAY_MINUTES + 17 * 60);
-    expect((await h.ambaron.housekeeping()).passFailures).toBe(0);
-    h.clock.advanceMinutes(6 * 60);
+    const from = h.messaging.bodies(who.phone).length;
     expect((await h.ambaron.housekeeping()).passFailures).toBe(1);
+    expect((await passRow(h, who.passId)).refundCase).toBe("our_failure");
+    expect(fake(h).refunds).toHaveLength(1);
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([]);
+    h.clock.advanceMinutes(6 * 60);
+    await h.ambaron.housekeeping();
+    expect(h.messaging.bodies(who.phone).slice(from)[0]).toBe(outreachFailureText(19_900, false));
+    expect(fake(h).refunds).toHaveLength(1);
   });
 });

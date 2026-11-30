@@ -5,8 +5,12 @@
 
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { passRefundKey } from "../src/billing/pass-store.js";
-import { PASS_DISPUTED_TEXT, PASS_REFUNDED_AT_PROVIDER_TEXT } from "../src/billing/pass-wording.js";
+import { passRefundProviderKey } from "../src/billing/pass-store.js";
+import {
+  PASS_DISPUTED_TEXT,
+  PASS_REFUNDED_AT_PROVIDER_TEXT,
+  refundGoneThroughText,
+} from "../src/billing/pass-wording.js";
 import { readPassPrompt } from "../src/billing/stripe.js";
 import type { Database } from "../src/db/client.js";
 import { dealerThreads, passes } from "../src/db/schema/pass.js";
@@ -146,9 +150,10 @@ describe("a refund or a dispute made in Stripe", () => {
     // A pass refunded by us: Stripe's word marks our refund made, and sends nothing more.
     const ours = await bought(h);
     await h.text(ours.phone, "hello again");
-    const { endLivePass, recordPassRefund } = await import("../src/billing/pass-store.js");
+    const { endLivePass } = await import("../src/billing/pass-store.js");
+    const { openRefund } = await import("../src/billing/pass-refund-store.js");
     const { lockCustomer } = await import("../src/db/queries.js");
-    const refund = await systemRun(h.ambaron.db, async (tx) => {
+    await systemRun(h.ambaron.db, async (tx) => {
       await lockCustomer(tx, ours.customerId);
       await endLivePass(tx, {
         passId: ours.passId,
@@ -156,23 +161,21 @@ describe("a refund or a dispute made in Stripe", () => {
         reason: "refunded",
         refundCase: "cancel_before_outreach",
       });
-      return recordPassRefund(tx, h.ambaron.outbox, {
+      await openRefund(tx, {
         passId: ours.passId,
         customerId: ours.customerId,
-        refundCase: "cancel_before_outreach",
-        attemptsBefore: 0,
-        settings: h.ambaron.config,
         now: h.clock.now(),
       });
     });
-    await h.ambaron.outbox.dispatch(ours.scope, refund?.id ?? "");
+    await h.ambaron.passes.workOwed(ours.customerId);
     const oursFrom = h.messaging.bodies(ours.phone).length;
     await deliver(h, aboutPayment("charge.refunded", ours.paymentId));
     expect((await passRow(h, ours.passId)).refundMadeAt).toBeInstanceOf(Date);
     expect((await passRow(h, ours.passId)).refundCase).toBe("cancel_before_outreach");
-    expect(h.messaging.bodies(ours.phone).slice(oursFrom)).toEqual([]);
+    // Ours went through: the one text says so; the charge's own refund is not told twice.
+    expect(h.messaging.bodies(ours.phone).slice(oursFrom)).toEqual([refundGoneThroughText(19_900)]);
     expect(fake(h).refunds.map((entry) => entry.idempotencyKey)).toEqual([
-      passRefundKey(ours.passId, 1),
+      passRefundProviderKey(ours.passId),
     ]);
   });
 

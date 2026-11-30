@@ -12,7 +12,7 @@ import { ensureCustomerConversation } from "../db/queries.js";
 import { customerScope, type Scope } from "../db/scope.js";
 import type { PassChanged } from "../events/types.js";
 import type { Vault } from "../secrets/vault.js";
-import { mustWait, timerSettingsFrom } from "../timers/settings.js";
+
 import {
   applyPassAnswer,
   askToEndPass,
@@ -34,17 +34,13 @@ import {
   startPassLookup,
   storeOffer,
 } from "./pass-store.js";
-import {
-  type EndAsk,
-  type PassRefundSettings,
-  type PassSettings,
-  passOfferText,
-} from "./pass-wording.js";
+import { type EndAsk, type PassSettings, passOfferText } from "./pass-wording.js";
 import {
   type PassCheckout,
   type PassPresent,
   type PaymentsAdapter,
   PaymentsError,
+  type ProviderRefundRecord,
 } from "./payments.js";
 import {
   RECONCILE_AGAIN_MINUTES,
@@ -179,11 +175,9 @@ export interface PassesDeps {
   payments?: PaymentsAdapter | undefined;
   /** The one place a buyer is bound to a provider customer (docs/billing.md, rule 8). */
   billing: { providerCustomerFor(customerId: string): Promise<string> };
-  settings: PassRefundSettings & {
+  settings: PassSettings & {
     PASS_SALES: "on" | "off";
     PASS_OUTREACH_FAILURE_DAYS: number;
-    QUIET_HOURS_START: number;
-    QUIET_HOURS_END: number;
   };
 }
 
@@ -235,14 +229,7 @@ export class Passes implements PassEvents, PassLinks {
         continue;
       }
       const done = await this.askAndApply(payments, pass, lookupSeq, conversationId);
-      if (done.refund) {
-        await this.deps.outbox.dispatch(scope, done.refund.id);
-      }
-      if (done.text) {
-        // If this send does not happen now, the outbox's sweep sends the recorded text.
-        const sent = await this.deps.outbox.dispatch(scope, done.text.id);
-        replied ||= sent.status === "sent";
-      }
+      replied = (await this.sendWhatWasRecorded(scope, done)) || replied;
     }
     return { replied };
   }
@@ -292,14 +279,7 @@ export class Passes implements PassEvents, PassLinks {
         if (result.applied) {
           done.applied += 1;
         }
-        if (result.refund) {
-          // If this send does not happen now, the outbox's sweep sends the recorded refund.
-          await this.deps.outbox.dispatch(scope, result.refund.id);
-        }
-        if (result.text) {
-          // If this send does not happen now, the outbox's sweep sends the recorded text.
-          await this.deps.outbox.dispatch(scope, result.text.id);
-        }
+        await this.sendWhatWasRecorded(scope, result);
       } catch {
         // Claiming the ask has put it off already, so a later pass tries again.
         done.postponed += 1;
@@ -346,20 +326,12 @@ export class Passes implements PassEvents, PassLinks {
    * refunded, with one apology, outside the buyer's quiet hours. Returns how many it ended.
    */
   async refundOurFailures(): Promise<number> {
-    const quiet = timerSettingsFrom({
-      QUIET_HOURS_START: this.deps.settings.QUIET_HOURS_START,
-      QUIET_HOURS_END: this.deps.settings.QUIET_HOURS_END,
-      UNASKED_TEXTS_PER_DAY: 1,
-    });
     let ended = 0;
     for (const pass of await passesWithFailedEmails(this.deps.db)) {
-      const now = this.deps.clock.now();
       const send = await refundForOurFailure(this.deps.db, this.deps.outbox, {
         ...pass,
         days: this.deps.settings.PASS_OUTREACH_FAILURE_DAYS,
-        settings: this.deps.settings,
-        awake: (timezone) => !mustWait(now, timezone, quiet),
-        now,
+        now: this.deps.clock.now(),
       });
       if (send.length === 0) {
         continue;
@@ -367,11 +339,66 @@ export class Passes implements PassEvents, PassLinks {
       ended += 1;
       const scope = customerScope(this.deps.db, pass.customerId);
       for (const action of send) {
-        // If a send does not happen now, the outbox's sweep sends what was recorded.
+        // The apology is a money notice: the outbox holds it through the night and keeps it for a
+        // buyer who said STOP. If a send does not happen now, the outbox's sweep sends it.
         await this.deps.outbox.dispatch(scope, action.id);
       }
+      // The refund it opened is worked now, once the payment's present state is read.
+      await this.workOwed(pass.customerId);
     }
     return ended;
+  }
+
+  /**
+   * Asks the provider about every pass of the buyer's that is owed an ask, at most five, and
+   * sends what the answers record: a refund's one request, money notices, a live text. The pass's
+   * gate calls it after a YES opens a refund, so the refund need not wait for housekeeping.
+   */
+  async workOwed(customerId: string): Promise<void> {
+    const payments = this.deps.payments;
+    if (!payments) {
+      return;
+    }
+    const scope = customerScope(this.deps.db, customerId);
+    const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
+    const owed = await passesOwed(this.deps.db, {
+      customerId,
+      provider: payments.name,
+      limit: PASSES_PER_EVENT,
+    });
+    for (const pass of owed) {
+      const lookupSeq = await startPassLookup(this.deps.db, {
+        passId: pass.id,
+        customerId,
+        due: minutesFrom(this.deps.clock.now(), RECONCILE_FIRST_MINUTES),
+      });
+      if (lookupSeq === undefined) {
+        continue;
+      }
+      const done = await this.askAndApply(payments, pass, lookupSeq, conversationId);
+      await this.sendWhatWasRecorded(scope, done);
+    }
+  }
+
+  /** Sends what applying an answer recorded: the refund's request first, then the texts. */
+  private async sendWhatWasRecorded(
+    scope: Scope,
+    done: {
+      refund?: ActionRow | undefined;
+      text?: ActionRow | undefined;
+      texts?: ActionRow[] | undefined;
+    },
+  ): Promise<boolean> {
+    let replied = false;
+    if (done.refund) {
+      await this.deps.outbox.dispatch(scope, done.refund.id);
+    }
+    for (const text of [...(done.texts ?? []), ...(done.text ? [done.text] : [])]) {
+      // If this send does not happen now, the outbox's sweep sends the recorded text.
+      const sent = await this.deps.outbox.dispatch(scope, text.id);
+      replied ||= sent.status === "sent";
+    }
+    return replied;
   }
 
   /**
@@ -503,6 +530,7 @@ export class Passes implements PassEvents, PassLinks {
     present?: PassPresent;
     text?: ActionRow | undefined;
     refund?: ActionRow | undefined;
+    texts?: ActionRow[] | undefined;
   }> {
     const binding = await providerCustomerOf(this.deps.db, pass.customerId);
     // A pass's checkout is the bound customer's; ids of another provider mean nothing here.
@@ -517,10 +545,20 @@ export class Passes implements PassEvents, PassLinks {
       sessionId: pass.providerSessionId,
     };
     let present: PassPresent;
+    let refunds: ProviderRefundRecord[] | undefined;
     try {
       present = await payments.presentPass(ask);
       if (options.expireOpen && present.kind === "open") {
         present = await payments.expireCheckout(ask);
+      }
+      // The payment's refunds, read beside its state: a refund of ours is settled by Stripe's own
+      // record of it (docs/pass.md, rule 12). Unreadable, nothing about a refund is decided.
+      const paymentId =
+        present.kind === "paid" ? (present.providerPaymentId ?? pass.providerPaymentId) : null;
+      if (paymentId) {
+        refunds = await payments
+          .listRefunds({ providerPaymentId: paymentId })
+          .catch(() => undefined);
       }
     } catch {
       // The error's words are not kept: they can quote an address or a key.
@@ -536,6 +574,7 @@ export class Passes implements PassEvents, PassLinks {
       provider: payments.name,
       providerCustomerId: binding.providerCustomerId,
       present,
+      refunds,
       lookupSeq,
       conversationId,
       settings: this.deps.settings,

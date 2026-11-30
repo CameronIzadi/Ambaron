@@ -8,7 +8,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
 import { toolsFor } from "../src/agent/tools.js";
-import { answerEndQuestion, passEndAnswerKey } from "../src/billing/pass-store.js";
+import {
+  answerEndQuestion,
+  passEndAnswerKey,
+  passRefundProviderKey,
+} from "../src/billing/pass-store.js";
 import {
   cancelledWithRefundText,
   endQuestionText,
@@ -141,18 +145,24 @@ describe("the buyer's YES or NO", () => {
     await h.text(who.phone, CANCEL);
     const from = h.messaging.bodies(who.phone).length;
     await h.text(who.phone, "  YES ");
-    expect(since(h, who, from)).toEqual([cancelledWithRefundText(19_900)]);
-    expect(cancelledWithRefundText(19_900)).toBe(
-      "Your Buying Pass is cancelled and your $199 refund is on its way to the card you paid with. Banks usually take 5 to 10 business days to show it.",
+    expect(since(h, who, from)).toEqual([cancelledWithRefundText(19_900, false)]);
+    expect(cancelledWithRefundText(19_900, false)).toBe(
+      "Your Buying Pass is cancelled. I've started your $199 refund and will text you when it has gone through.",
+    );
+    expect(cancelledWithRefundText(19_900, true)).toBe(
+      "Your Buying Pass is cancelled, and I've started your $199 refund. You can see when it has gone through on your account page, or ask me anytime.",
     );
     expect(await passRow(h, who.passId)).toMatchObject({
       status: "ended",
       endReason: "refunded",
       refundCase: "cancel_before_outreach",
       endAskedReason: null,
-      refundAttempts: 1,
+      // One request for the whole amount, under the key made from the pass.
+      refundAmountCents: 19_900,
+      providerRefundId: expect.any(String),
     });
     expect(fake(h).refunds).toHaveLength(1);
+    expect(fake(h).refunds[0]?.idempotencyKey).toBe(passRefundProviderKey(who.passId));
     // A second YES has no question to answer: the model gets it, and nothing more is refunded.
     await h.text(who.phone, "yes");
     expect(fake(h).refunds).toHaveLength(1);
@@ -200,16 +210,14 @@ describe("the buyer's YES or NO", () => {
     const again = await answerEndQuestion(h.ambaron.db, h.ambaron.outbox, {
       customerId: who.customerId,
       eventId: found ?? "",
-      message: {
-        id: yes?.id ?? "",
-        conversationId: yes?.conversationId ?? "",
-        createdAt: yes?.createdAt ?? new Date(),
-      },
+      message: { conversationId: yes?.conversationId ?? "" },
       yes: true,
       settings: h.ambaron.config,
       now: h.clock.now(),
     });
-    expect(again?.map((action) => action.kind)).toEqual(["message.send"]);
+    expect(again.kind === "answered" ? again.send.map((action) => action.kind) : again).toEqual([
+      "message.send",
+    ]);
     expect(fake(h).refunds).toHaveLength(1);
     const refunds = await systemRun(h.ambaron.db, (tx) =>
       tx.select().from(actions).where(eq(actions.kind, "refund.make")),

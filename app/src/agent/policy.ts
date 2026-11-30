@@ -48,24 +48,17 @@ export function isPassRefundGrant(given: Grant): boolean {
  * The grant for one refund of a Buying Pass's payment, in full (docs/pass.md, rule 12). Code
  * refunds in exactly two cases, decided from stored rows before this is asked: the buyer
  * cancelled before any dealer email went out, or a failure of ours kept outreach from starting.
- * It grants only when that case is recorded on a pass that has ended, the provider has not been
- * found to have refunded it, no refund of it is on its way, and an attempt is left. No model's
- * word is among the facts, and no amount: the refund is always of the whole payment.
+ * It grants only when that case is recorded on a pass that has ended, the refund is still owed
+ * (not gone through, stopped or the owner's), and no send of it is on its way. No model's word
+ * is among the facts, and no amount: what is refunded is the amount fixed when it was decided.
  */
 export function allowPassRefund(facts: {
   refundCase: "cancel_before_outreach" | "our_failure" | undefined;
   passEnded: boolean;
-  refundMade: boolean;
+  refundOwed: boolean;
   refundInFlight: boolean;
-  attemptsLeft: boolean;
 }): Grant | undefined {
-  if (
-    !facts.refundCase ||
-    !facts.passEnded ||
-    facts.refundMade ||
-    facts.refundInFlight ||
-    !facts.attemptsLeft
-  ) {
+  if (!facts.refundCase || !facts.passEnded || !facts.refundOwed || facts.refundInFlight) {
     return undefined;
   }
   const made = grant(

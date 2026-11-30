@@ -14,7 +14,7 @@ import { secretPlaceholder } from "../secrets/vault.js";
 export type PassSettings = Pick<Config, "PASS_PRICE_DOLLARS" | "PASS_DAYS">;
 
 /** The settings the pass's refunds are decided by, beside its texts'. */
-export type PassRefundSettings = PassSettings & Pick<Config, "PASS_REFUND_ATTEMPTS">;
+export type PassRefundSettings = PassSettings;
 
 /**
  * Sent once, PASS_ENDING_NOTICE_DAYS before a live pass ends, as an unasked text (the
@@ -75,8 +75,35 @@ export function endQuestionText(reason: EndAsk, outreachBegun: boolean, paidCent
  * the bank. Sent only when code has decided the refund and recorded it (the brief's rule that a
  * text states a refund only then).
  */
-export function cancelledWithRefundText(paidCents: number): string {
-  return `Your Buying Pass is cancelled and your ${dollarsText(paidCents)} refund is on its way to the card you paid with. Banks usually take 5 to 10 business days to show it.`;
+export function cancelledWithRefundText(paidCents: number, saidStop: boolean): string {
+  // A buyer who said STOP is promised no later text: Ambaron does not text them first.
+  return saidStop
+    ? `Your Buying Pass is cancelled, and I've started your ${dollarsText(paidCents)} refund. You can see when it has gone through on your account page, or ask me anytime.`
+    : `Your Buying Pass is cancelled. I've started your ${dollarsText(paidCents)} refund and will text you when it has gone through.`;
+}
+
+/**
+ * A money notice, sent when Stripe's own record shows the refund succeeded. "Banks usually take
+ * 5 to 10 business days to show it" rests on Stripe's "Trace a refund" (docs.stripe.com/refunds,
+ * read 2026-11-29 and 2026-11-30): the customer sees the credit approximately 5 to 10 business
+ * days later, depending on the bank.
+ */
+export function refundGoneThroughText(refundedCents: number): string {
+  return `Your ${dollarsText(refundedCents)} refund has gone through. Banks usually take 5 to 10 business days to show it.`;
+}
+
+/**
+ * The answer to a YES or NO about a pass that had already run out by its time when the answer
+ * came: nothing is cancelled and nothing is refunded (Sol's finding 2). With a pass that ended on
+ * 27 February: "Your Buying Pass had already ended on February 27, so there's nothing left to
+ * cancel."
+ */
+export function passAlreadyEndedText(
+  endsAt: Date,
+  timezone: string,
+  settings: PassSettings,
+): string {
+  return `Your Buying Pass had already ended on ${passEndDate(endsAt, timezone, settings)}, so there's nothing left to cancel.`;
 }
 
 /** The answer to a YES that cancels a pass a code made free: there is nothing to refund. */
@@ -100,10 +127,13 @@ export const PASS_ENDED_SINCE_CONTACTED_TEXT =
  * so I've cancelled your Buying Pass and refunded your $199 in full. I'm sorry about that." A pass
  * a code made free took no money, so its text says nothing of a refund.
  */
-export function outreachFailureText(paidCents: number): string {
-  return paidCents > 0
-    ? `I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass and refunded your ${dollarsText(paidCents)} in full. I'm sorry about that.`
-    : "I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass. I'm sorry about that.";
+export function outreachFailureText(paidCents: number, saidStop: boolean): string {
+  if (paidCents === 0) {
+    return "I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass. I'm sorry about that.";
+  }
+  const started = `I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass and started a full refund of your ${dollarsText(paidCents)}.`;
+  // Told to a buyer who said STOP only when they next text: no promise of a later text.
+  return saidStop ? started : `${started} I'll text you when it has gone through.`;
 }
 
 /**
@@ -142,6 +172,12 @@ export function passRefundRuleText(
       : "No dealer has been emailed yet.";
   return `${rule} ${where}`;
 }
+
+/**
+ * The line that opens the one text telling a buyer who said STOP, at their next text, what
+ * happened to their money while Ambaron was silent; each kept notice follows in its own words.
+ */
+export const HELD_NOTICES_OPENING = "While I wasn't texting you:";
 
 /** The answer to a NO to the question: nothing changes. */
 export const PASS_STAYS_OPEN_TEXT = "Okay, your Buying Pass stays open.";

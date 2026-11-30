@@ -1069,7 +1069,7 @@ describe("the settings of listings, searches and plans", () => {
       "PASS_PRICE_DOLLARS",
       "PASS_DAYS",
       "PASS_ENDING_NOTICE_DAYS",
-      "PASS_REFUND_ATTEMPTS",
+      "PASS_NOTICES_AFTER_STOP",
       "PASS_OUTREACH_FAILURE_DAYS",
       "QUOTE_TAX_TOLERANCE_CENTS",
       "QUOTES_SIDE_BY_SIDE_MAX",
@@ -1111,8 +1111,8 @@ describe("the settings of the Buying Pass", () => {
     expect(config.STRIPE_PRICE_PASS).toBeUndefined();
     // The notice before the end goes a week before it.
     expect(config.PASS_ENDING_NOTICE_DAYS).toBe(7);
-    // A refund is attempted three times at most.
-    expect(config.PASS_REFUND_ATTEMPTS).toBe(3);
+    // The money notices wait on counsel for a buyer who said STOP.
+    expect(config.PASS_NOTICES_AFTER_STOP).toBe("off");
     // And a failure of ours to reach any dealer cancels and refunds a pass after three days.
     expect(config.PASS_OUTREACH_FAILURE_DAYS).toBe(3);
     // A written quote's tax may be $5 off either way, and four quotes are shown side by side.
@@ -1178,8 +1178,7 @@ describe("the settings of the Buying Pass", () => {
       ["PASS_DAYS", "366"],
       ["PASS_ENDING_NOTICE_DAYS", "0"],
       ["PASS_ENDING_NOTICE_DAYS", "61"],
-      ["PASS_REFUND_ATTEMPTS", "0"],
-      ["PASS_REFUND_ATTEMPTS", "11"],
+      ["PASS_NOTICES_AFTER_STOP", "yes"],
       ["PASS_OUTREACH_FAILURE_DAYS", "0"],
       ["PASS_OUTREACH_FAILURE_DAYS", "31"],
       ["QUOTE_TAX_TOLERANCE_CENTS", "-1"],

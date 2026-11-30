@@ -7,14 +7,14 @@
 // (docs/billing.md, rule 12): each ask takes the next `lookup_seq` under the buyer's lock, and
 // an answer is applied only while that number is still the latest.
 
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
-import { DEALER_EMAIL_HELD } from "../actions/outbox.js";
-import { allowMessageToCustomer, allowPassRefund } from "../agent/policy.js";
+import { DEALER_EMAIL_HELD, MONEY_NOTICE_HELD } from "../actions/outbox.js";
+import { allowMessageToCustomer } from "../agent/policy.js";
 import { cleanLabel } from "../core/clean.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
-import { ensureCustomerConversation, lockCustomer } from "../db/queries.js";
+import { lockCustomer } from "../db/queries.js";
 import {
   dealerThreads,
   type PassEndReason,
@@ -22,14 +22,23 @@ import {
   type PassStatus,
   passes,
 } from "../db/schema/pass.js";
-import { actions, billingAccounts, customers, messages } from "../db/schema.js";
-import { systemRun } from "../db/scope.js";
+import { actions, billingAccounts, customers, events } from "../db/schema.js";
+import { type Claim, renewClaim, systemRun } from "../db/scope.js";
 import type { PassChanged } from "../events/types.js";
 import type { BuyerPass } from "./entitlements.js";
+import {
+  type MoneyNoticeKind,
+  openRefund,
+  type RefundRow,
+  recordMoneyNotice,
+  saidStop,
+  settleRefund,
+} from "./pass-refund-store.js";
 import {
   cancelledWithRefundText,
   type EndAsk,
   endQuestionText,
+  HELD_NOTICES_OPENING,
   outreachFailureText,
   PASS_CANCELLED_TEXT,
   PASS_DISPUTED_TEXT,
@@ -38,10 +47,11 @@ import {
   PASS_LINK,
   PASS_REFUNDED_AT_PROVIDER_TEXT,
   PASS_STAYS_OPEN_TEXT,
-  type PassRefundSettings,
+  type PassSettings,
+  passAlreadyEndedText,
   passLiveText,
 } from "./pass-wording.js";
-import type { PassPresent } from "./payments.js";
+import type { PassPresent, ProviderRefundRecord } from "./payments.js";
 
 /** The longest promotion code kept, after cleanLabel. The CHECK on the column says the same. */
 const PROMOTION_CODE_MAX = 60;
@@ -62,9 +72,10 @@ export async function readBuyerPass(tx: Tx, customerId: string): Promise<BuyerPa
     .select({
       status: passes.status,
       endsAt: passes.endsAt,
-      // now() is the transaction's start on the database's clock: never the app's clock, an
-      // event's time or a model's (the comment on BuyerPass says why).
-      asOf: sql<Date>`now()`.mapWith(passes.endsAt),
+      // The database's clock read at this statement (clock_timestamp(), not the transaction's
+      // start): never the app's clock, an event's time or a model's (the comment on BuyerPass
+      // says why), and never stale for a claim that waited for the buyer's lock across the end.
+      asOf: sql<Date>`clock_timestamp()`.mapWith(passes.endsAt),
     })
     .from(passes)
     .where(and(eq(passes.customerId, customerId), inArray(passes.status, ["live", "ended"])));
@@ -175,7 +186,8 @@ export async function endExpiredIn(tx: Tx, customerId: string): Promise<number> 
       and(
         eq(passes.customerId, customerId),
         eq(passes.status, "live"),
-        lte(passes.endsAt, sql`now()`),
+        // Read fresh inside the buyer's lock, not at the transaction's start (Sol's finding 2).
+        lte(passes.endsAt, sql`clock_timestamp()`),
       ),
     );
   let ended = 0;
@@ -215,137 +227,37 @@ export async function endExpiredPasses(db: Db): Promise<number> {
   return ended;
 }
 
-/** How long after a refund attempt ended, unconfirmed, a new one may be recorded. */
-const REFUND_AGAIN_MS = 24 * 60 * 60_000;
-/** When a pass whose refund is on its way is asked about again. */
-const REFUND_ASK_MINUTES = 15;
-
-/** The key of the refund action of one attempt for a pass: attempt 1, 2 and so on. */
-export function passRefundKey(passId: string, attempt: number): string {
-  return idempotencyKey("pass-refund", passId, attempt);
-}
-
-/** The cases code refunds a pass for itself (docs/pass.md, rule 12). */
-export type OurRefundCase = "cancel_before_outreach" | "our_failure";
-
-/** The buyer's refund actions for a pass, the latest first. */
-async function refundActionsOf(tx: Tx, customerId: string, passId: string) {
-  return tx
-    .select({ status: actions.status, updatedAt: actions.updatedAt })
-    .from(actions)
-    .where(
-      and(
-        eq(actions.customerId, customerId),
-        eq(actions.kind, "refund.make"),
-        sql`${actions.payload} ->> 'passId' = ${passId}`,
-      ),
-    )
-    .orderBy(sql`${actions.createdAt} desc`);
-}
-
-/**
- * Records the next refund of a pass's payment, in the caller's owner-role transaction under the
- * buyer's lock, when policy grants one (allowPassRefund): the pass has ended with one of the two
- * cases code refunds recorded, no refund of it has been found made, none is on its way, and an
- * attempt of PASS_REFUND_ATTEMPTS is left. The action names the pass and the case only, its key is
- * the attempt's, and the pass is owed an ask in fifteen minutes, so the provider's word settles
- * the refund whatever becomes of the send. A pass that took no money (a code made it free) has
- * nothing to refund: the refund is marked made and no action is recorded. Returns the action to
- * send, or undefined.
- */
-export async function recordPassRefund(
-  tx: Tx,
-  outbox: Outbox,
-  input: {
-    passId: string;
-    customerId: string;
-    refundCase: OurRefundCase;
-    /**
-     * How many attempts the caller found recorded: 0 for the first. Nothing is recorded when the
-     * pass has another count, so a second caller with the same view records nothing twice.
-     */
-    attemptsBefore: number;
-    settings: Pick<PassRefundSettings, "PASS_REFUND_ATTEMPTS">;
-    now: Date;
-  },
-): Promise<ActionRow | undefined> {
-  const [pass] = await tx
-    .select({
-      status: passes.status,
-      refundCase: passes.refundCase,
-      refundMadeAt: passes.refundMadeAt,
-      refundAttempts: passes.refundAttempts,
-      amountPaidCents: passes.amountPaidCents,
-      providerPaymentId: passes.providerPaymentId,
-    })
-    .from(passes)
-    .where(and(eq(passes.id, input.passId), eq(passes.customerId, input.customerId)))
-    .limit(1);
-  if (
-    !pass ||
-    pass.refundCase !== input.refundCase ||
-    pass.refundAttempts !== input.attemptsBefore
-  ) {
-    return undefined;
-  }
-  if ((pass.amountPaidCents ?? 0) === 0 && pass.status === "ended" && !pass.refundMadeAt) {
-    // Nothing was charged, so nothing is owed back, and no call is made.
-    await tx
-      .update(passes)
-      .set({ refundMadeAt: sql`now()`, updatedAt: sql`now()` })
-      .where(eq(passes.id, input.passId));
-    return undefined;
-  }
-  if (!pass.providerPaymentId) {
-    console.error(
-      `pass: a refund was decided for a pass with no payment on record, so it needs a refund by hand (pass ${input.passId})`,
-    );
-    return undefined;
-  }
-  const earlier = await refundActionsOf(tx, input.customerId, input.passId);
-  const grant = allowPassRefund({
-    refundCase: input.refundCase,
-    passEnded: pass.status === "ended",
-    refundMade: pass.refundMadeAt !== null,
-    refundInFlight: earlier.some((row) => row.status === "approved" || row.status === "sending"),
-    attemptsLeft: pass.refundAttempts < input.settings.PASS_REFUND_ATTEMPTS,
-  });
-  if (!grant) {
-    return undefined;
-  }
-  const attempt = pass.refundAttempts + 1;
-  await tx
-    .update(passes)
-    .set({
-      refundAttempts: attempt,
-      reconcileDueAt: new Date(input.now.getTime() + REFUND_ASK_MINUTES * 60_000),
-      updatedAt: sql`now()`,
-    })
-    .where(eq(passes.id, input.passId));
-  const { action } = await outbox.record(tx, {
-    customerId: input.customerId,
-    kind: "refund.make",
-    idempotencyKey: passRefundKey(input.passId, attempt),
-    payload: { passId: input.passId, case: input.refundCase },
-    status: "approved",
-    grant,
-  });
-  return action;
-}
+export {
+  type OurRefundCase,
+  passRefundKey,
+  passRefundProviderKey,
+} from "./pass-refund-store.js";
 
 /** What the refunder may refund for a pass: its one payment, while a refund of ours is owed. */
 export async function refundTarget(
   db: Db,
   input: { customerId: string; passId: string },
-): Promise<{ provider: string; providerPaymentId: string } | undefined> {
+): Promise<
+  | {
+      provider: string;
+      providerPaymentId: string;
+      sessionId: string;
+      amountCents: number;
+      paidCents: number;
+    }
+  | undefined
+> {
   const [row] = await systemRun(db, (tx) =>
     tx
       .select({
         provider: passes.provider,
         providerPaymentId: passes.providerPaymentId,
+        sessionId: passes.providerSessionId,
         status: passes.status,
         refundCase: passes.refundCase,
-        refundMadeAt: passes.refundMadeAt,
+        refundState: passes.refundState,
+        refundAmountCents: passes.refundAmountCents,
+        paidCents: passes.amountPaidCents,
       })
       .from(passes)
       .where(and(eq(passes.id, input.passId), eq(passes.customerId, input.customerId)))
@@ -355,107 +267,59 @@ export async function refundTarget(
     !row?.providerPaymentId ||
     row.status !== "ended" ||
     (row.refundCase !== "cancel_before_outreach" && row.refundCase !== "our_failure") ||
-    row.refundMadeAt
+    row.refundState !== "requested" ||
+    !row.refundAmountCents ||
+    !row.paidCents
   ) {
     return undefined;
   }
-  return { provider: row.provider, providerPaymentId: row.providerPaymentId };
+  return {
+    provider: row.provider,
+    providerPaymentId: row.providerPaymentId,
+    sessionId: row.sessionId,
+    amountCents: row.refundAmountCents,
+    paidCents: row.paidCents,
+  };
 }
 
 /**
- * What the provider's paid answer about a pass that is live or has ended settles, in the
- * owner-role transaction of applyPassAnswer: what it says has been refunded is recorded, and a
- * refund of ours that is owed is recorded as made once the provider says the payment is refunded
- * in full. While it says the payment is still whole, a new attempt is recorded when the last one
- * ended unconfirmed or refused at least a day ago and an attempt is left; after the last attempt
- * one fixed line is logged and nothing more is tried. Returns when to ask again, and the refund
- * to send when one was recorded.
+ * What a send of a pass's refund learned, written by the refunder as the owner under the buyer's
+ * lock (docs/pass.md, the outcomes table): Stripe's record of the refund when it answered; a
+ * refusal with a reason, which stops or hands the refund to the owner and is never sent again; or
+ * nothing, when the outcome is not known. Either way the pass is owed an ask, at `askAt`, so the
+ * payment's refunds at Stripe say what became of it.
  */
-async function settlePaidPass(
-  tx: Tx,
-  outbox: Outbox,
+export async function recordRefundOutcome(
+  db: Db,
   input: {
     passId: string;
     customerId: string;
-    conversationId: string;
-    present: Extract<PassPresent, { kind: "paid" }>;
-    settings: Pick<PassRefundSettings, "PASS_REFUND_ATTEMPTS">;
-    now: Date;
+    record?: ProviderRefundRecord | undefined;
+    stop?: "disputed" | "refused" | undefined;
+    askAt: Date;
   },
-): Promise<{ again: Date | null; refund?: ActionRow | undefined; text?: ActionRow | undefined }> {
-  const { present } = input;
-  const [pass] = await tx
-    .select({
-      status: passes.status,
-      refundCase: passes.refundCase,
-      refundMadeAt: passes.refundMadeAt,
-      refundAttempts: passes.refundAttempts,
-      disputedAt: passes.disputedAt,
-    })
-    .from(passes)
-    .where(eq(passes.id, input.passId))
-    .limit(1);
-  if (!pass) {
-    return { again: null };
-  }
-  await tx
-    .update(passes)
-    .set({ refundedCents: present.refundedCents })
-    .where(eq(passes.id, input.passId));
-  const refundedInFull =
-    present.amountPaidCents > 0 && present.refundedCents >= present.amountPaidCents;
-  if (present.disputed && !pass.disputedAt) {
-    await tx.update(passes).set({ disputedAt: sql`now()` }).where(eq(passes.id, input.passId));
-  }
-  const ours =
-    pass.refundCase === "cancel_before_outreach" || pass.refundCase === "our_failure"
-      ? pass.refundCase
-      : undefined;
-  if (!ours) {
-    // No refund of ours was decided: what the provider says was done there is followed.
-    return {
-      again: null,
-      text: await followProvider(tx, outbox, { ...input, pass, refundedInFull }),
-    };
-  }
-  if (pass.refundMadeAt) {
-    return { again: null };
-  }
-  if (refundedInFull) {
-    await tx.update(passes).set({ refundMadeAt: sql`now()` }).where(eq(passes.id, input.passId));
-    return { again: null };
-  }
-  const [latest] = await refundActionsOf(tx, input.customerId, input.passId);
-  const later = (from: Date) => new Date(from.getTime() + REFUND_AGAIN_MS);
-  const soon = (from: Date) => new Date(from.getTime() + REFUND_ASK_MINUTES * 60_000);
-  if (!latest) {
-    // Decided and never recorded (a crash between the two): the first attempt now.
-    const refund = await recordPassRefund(tx, outbox, {
-      ...input,
-      refundCase: ours,
-      attemptsBefore: pass.refundAttempts,
-    });
-    return { again: refund ? soon(input.now) : later(input.now), refund };
-  }
-  if (latest.status === "approved" || latest.status === "sending") {
-    return { again: soon(input.now) };
-  }
-  if (input.now.getTime() < later(latest.updatedAt).getTime()) {
-    // A day apart: a refund the provider took may take a while to show on the payment.
-    return { again: later(latest.updatedAt) };
-  }
-  if (pass.refundAttempts >= input.settings.PASS_REFUND_ATTEMPTS) {
-    console.error(
-      `pass: the provider still says a pass's payment is whole after every refund attempt, so it needs a refund by hand (pass ${input.passId})`,
-    );
-    return { again: null };
-  }
-  const refund = await recordPassRefund(tx, outbox, {
-    ...input,
-    refundCase: ours,
-    attemptsBefore: pass.refundAttempts,
+): Promise<void> {
+  await systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    await tx
+      .update(passes)
+      .set({
+        reconcileDueAt: dueBy(input.askAt),
+        ...(input.record
+          ? { providerRefundId: input.record.id, providerRefundStatus: input.record.status }
+          : {}),
+        ...(input.stop === "disputed" ? { refundState: "stopped", refundReason: "disputed" } : {}),
+        ...(input.stop === "refused"
+          ? { refundState: "needs_owner", refundReason: "refused" }
+          : {}),
+      })
+      .where(and(eq(passes.id, input.passId), eq(passes.customerId, input.customerId)));
   });
-  return { again: refund ? soon(input.now) : later(input.now), refund };
+  if (input.stop === "refused") {
+    console.error(
+      `pass: Stripe refused a refund with a reason, and it is listed by npm run passes -- owed (pass ${input.passId})`,
+    );
+  }
 }
 
 /**
@@ -587,25 +451,16 @@ export async function passesWithFailedEmails(
 export async function refundForOurFailure(
   db: Db,
   outbox: Outbox,
-  input: {
-    passId: string;
-    customerId: string;
-    days: number;
-    settings: Pick<PassRefundSettings, "PASS_REFUND_ATTEMPTS">;
-    awake: (timezone: string) => boolean;
-    now: Date;
-  },
+  input: { passId: string; customerId: string; days: number; now: Date },
 ): Promise<ActionRow[]> {
   return systemRun(db, async (tx) => {
     await lockCustomer(tx, input.customerId);
+    // A pass past its end is ended as expired first, on the clock read now: case (b) never
+    // refunds a pass that had already run out (Sol's finding 2).
+    await endExpiredIn(tx, input.customerId);
     const [pass] = await tx
-      .select({
-        startsAt: passes.startsAt,
-        amountPaidCents: passes.amountPaidCents,
-        timezone: customers.timezone,
-      })
+      .select({ startsAt: passes.startsAt, amountPaidCents: passes.amountPaidCents })
       .from(passes)
-      .innerJoin(customers, eq(customers.id, passes.customerId))
       .where(
         and(
           eq(passes.id, input.passId),
@@ -614,7 +469,7 @@ export async function refundForOurFailure(
         ),
       )
       .limit(1);
-    if (!pass?.startsAt || !input.awake(pass.timezone)) {
+    if (!pass?.startsAt) {
       return [];
     }
     const failed = await outreachFailedByUs(tx, {
@@ -632,28 +487,17 @@ export async function refundForOurFailure(
       reason: "refunded",
       refundCase: "our_failure",
     });
-    const refund = await recordPassRefund(tx, outbox, {
+    await openRefund(tx, { passId: input.passId, customerId: input.customerId, now: input.now });
+    // An unasked text about the buyer's money (docs/pass.md, rule 14): held through the night,
+    // and kept for a buyer who said STOP, in words that promise no later text.
+    const stopped = await saidStop(tx, input.customerId);
+    const text = await recordMoneyNotice(tx, outbox, {
+      customerId: input.customerId,
       passId: input.passId,
-      customerId: input.customerId,
-      refundCase: "our_failure",
-      attemptsBefore: 0,
-      settings: input.settings,
-      now: input.now,
+      kind: "our_failure",
+      body: outreachFailureText(pass.amountPaidCents ?? 0, stopped),
     });
-    const { action: text } = await outbox.record(tx, {
-      customerId: input.customerId,
-      kind: "message.send",
-      idempotencyKey: passFailureTextKey(input.passId),
-      payload: {
-        conversationId: await ensureCustomerConversation(tx, input.customerId),
-        body: outreachFailureText(pass.amountPaidCents ?? 0),
-        // About the buyer's money: told whatever the opt-out, at an hour checked above.
-        notice: true,
-      },
-      status: "approved",
-      grant: allowMessageToCustomer("the fixed apology for a Buying Pass refunded for our failure"),
-    });
-    return refund ? [refund, text] : [text];
+    return [text];
   });
 }
 
@@ -760,18 +604,31 @@ export async function askToEndPass(
   });
 }
 
+/** What the pass's gate does with a buyer's YES or NO (src/billing/pass-end-gate.ts). */
+export type EndAnswer =
+  | { kind: "not_ours" }
+  | { kind: "answered"; send: ActionRow[] }
+  /** The event's own answer is still in another worker's hands: the try must fail. */
+  | { kind: "in_flight" };
+
 /**
  * The buyer's whole-message YES or NO to the question end_buying_pass sent, as the pass's gate
- * hands it over (src/billing/pass-end-gate.ts), decided in one owner-role transaction under the
- * buyer's lock. Undefined, changing nothing, unless the buyer has a live pass with a request
- * waiting, the message came within END_QUESTION_HOURS of the request, the question was sent, and
- * it is the latest text of ours in the thread before this message. Then:
- * - NO clears the request and answers PASS_STAYS_OPEN_TEXT.
- * - YES ends the pass, deciding the outcome now from the rows as they are: a cancel with no
- *   outreach begun ends it refunded and records the refund; a cancel after outreach began ends
- *   it cancelled, with no refund; bought a car ends it purchased, with no refund.
- * The answer is keyed from the event, so a retry of the event finds it and changes nothing more;
- * the texts to send are returned, the refund before the answer.
+ * hands it over, decided in one owner-role transaction under the buyer's lock and fenced by the
+ * event's claim, renewed inside it (Sol's finding 11). In order:
+ * - The event's own keyed answer, if a try already wrote it: sent or settled, it is the answer;
+ *   still being sent, the try fails (the Gates convention).
+ * - A live pass past its end is ended as expired first, on the clock read now (finding 2). A
+ *   request it had is answered with the fixed words that the pass had already ended, YES or NO,
+ *   and no refund.
+ * - Otherwise the reply answers the question only when it is that exact question's: the
+ *   question was sent (and not later reported undelivered), the buyer's message was received
+ *   after it was sent and within END_QUESTION_HOURS, and no other text of ours to the buyer was
+ *   sent, is being sent or has an unknown outcome between the two (finding 1). A request that can
+ *   no longer be answered is cleared when it is read.
+ * - NO clears the request. YES ends the pass, deciding now from the rows as they are: a cancel
+ *   with no outreach begun ends it refunded and opens the refund obligation, which is sent once
+ *   the payment's present state has been read; a cancel after outreach began ends it cancelled;
+ *   bought a car ends it purchased. The answer to a buyer who said STOP promises no later text.
  */
 export async function answerEndQuestion(
   db: Db,
@@ -779,44 +636,24 @@ export async function answerEndQuestion(
   input: {
     customerId: string;
     eventId: string;
-    message: { id: string; conversationId: string; createdAt: Date };
+    claim?: Claim | undefined;
+    message: { conversationId: string };
     yes: boolean;
-    settings: Pick<PassRefundSettings, "PASS_REFUND_ATTEMPTS">;
     now: Date;
+    settings: PassSettings;
   },
-): Promise<ActionRow[] | undefined> {
-  return systemRun(db, async (tx) => {
+): Promise<EndAnswer> {
+  return systemRun(db, async (tx): Promise<EndAnswer> => {
     await lockCustomer(tx, input.customerId);
+    if (input.claim) {
+      await renewClaim(tx, input.claim);
+    }
     const key = passEndAnswerKey(input.eventId);
     const answered = await outbox.findByKey(tx, key);
     if (answered) {
-      return [answered];
-    }
-    const [pass] = await tx
-      .select({
-        id: passes.id,
-        startsAt: passes.startsAt,
-        amountPaidCents: passes.amountPaidCents,
-        reason: passes.endAskedReason,
-        askedAt: passes.endAskedAt,
-        questionKey: passes.endQuestionKey,
-      })
-      .from(passes)
-      .where(and(eq(passes.customerId, input.customerId), eq(passes.status, "live")))
-      .limit(1);
-    if (!pass?.reason || !pass.askedAt || !pass.questionKey || !pass.startsAt) {
-      return undefined;
-    }
-    const age = input.message.createdAt.getTime() - pass.askedAt.getTime();
-    if (age < 0 || age >= END_QUESTION_HOURS * 3_600_000) {
-      return undefined;
-    }
-    const question = await outbox.findByKey(tx, pass.questionKey);
-    if (question?.status !== "sent" || !question.providerRef) {
-      return undefined;
-    }
-    if (!(await isLatestOurs(tx, input.message, question.providerRef))) {
-      return undefined;
+      return answered.status === "approved" || answered.status === "sending"
+        ? { kind: "in_flight" }
+        : { kind: "answered", send: [answered] };
     }
     const record = async (body: string) =>
       (
@@ -831,8 +668,37 @@ export async function answerEndQuestion(
           ),
         })
       ).action;
-    if (!input.yes) {
-      await tx
+    const [asked] = await tx
+      .select({
+        id: passes.id,
+        startsAt: passes.startsAt,
+        endsAt: passes.endsAt,
+        amountPaidCents: passes.amountPaidCents,
+        reason: passes.endAskedReason,
+        questionKey: passes.endQuestionKey,
+        timezone: customers.timezone,
+      })
+      .from(passes)
+      .innerJoin(customers, eq(customers.id, passes.customerId))
+      .where(
+        and(
+          eq(passes.customerId, input.customerId),
+          eq(passes.status, "live"),
+          isNotNull(passes.endAskedReason),
+        ),
+      )
+      .limit(1);
+    if (!asked?.reason || !asked.questionKey || !asked.startsAt || !asked.endsAt) {
+      return { kind: "not_ours" };
+    }
+    if ((await endExpiredIn(tx, input.customerId)) > 0) {
+      return {
+        kind: "answered",
+        send: [await record(passAlreadyEndedText(asked.endsAt, asked.timezone, input.settings))],
+      };
+    }
+    const clear = () =>
+      tx
         .update(passes)
         .set({
           endAskedReason: null,
@@ -840,95 +706,127 @@ export async function answerEndQuestion(
           endQuestionKey: null,
           updatedAt: sql`now()`,
         })
-        .where(eq(passes.id, pass.id));
-      return [await record(PASS_STAYS_OPEN_TEXT)];
+        .where(eq(passes.id, asked.id));
+    const [event] = await tx
+      .select({ receivedAt: events.receivedAt })
+      .from(events)
+      .where(and(eq(events.id, input.eventId), eq(events.customerId, input.customerId)))
+      .limit(1);
+    const question = await outbox.findByKey(tx, asked.questionKey);
+    if (!event || !question) {
+      return { kind: "not_ours" };
     }
-    const paid = pass.amountPaidCents ?? 0;
-    if (pass.reason === "bought_a_car") {
-      await endLivePass(tx, { passId: pass.id, customerId: input.customerId, reason: "purchased" });
-      return [await record(PASS_ENDED_ON_WORD_TEXT)];
+    const sentAt = question.sentAt;
+    if (
+      question.status !== "sent" ||
+      !sentAt ||
+      question.undeliveredAt ||
+      input.now.getTime() - sentAt.getTime() >= END_QUESTION_HOURS * 3_600_000
+    ) {
+      // Never sent, reported undelivered, or older than a day: it can no longer be answered.
+      if (question.status !== "approved" && question.status !== "sending") {
+        await clear();
+      }
+      return { kind: "not_ours" };
     }
-    if (await outreachBegun(tx, input.customerId, pass.startsAt)) {
-      await endLivePass(tx, { passId: pass.id, customerId: input.customerId, reason: "cancelled" });
+    const receivedAt = event.receivedAt.getTime();
+    if (
+      receivedAt < sentAt.getTime() ||
+      receivedAt - sentAt.getTime() >= END_QUESTION_HOURS * 3_600_000
+    ) {
+      // Received before the question went out: a reply to something else. The same instant is
+      // taken as after: the question's send is recorded before the reply can be stored.
+      return { kind: "not_ours" };
+    }
+    if (await anotherTextBetween(tx, input.customerId, question.id, sentAt, event.receivedAt)) {
+      return { kind: "not_ours" };
+    }
+    if (!input.yes) {
+      await clear();
+      return { kind: "answered", send: [await record(PASS_STAYS_OPEN_TEXT)] };
+    }
+    const paid = asked.amountPaidCents ?? 0;
+    if (asked.reason === "bought_a_car") {
+      await endLivePass(tx, {
+        passId: asked.id,
+        customerId: input.customerId,
+        reason: "purchased",
+      });
+      return { kind: "answered", send: [await record(PASS_ENDED_ON_WORD_TEXT)] };
+    }
+    if (await outreachBegun(tx, input.customerId, asked.startsAt)) {
+      await endLivePass(tx, {
+        passId: asked.id,
+        customerId: input.customerId,
+        reason: "cancelled",
+      });
       // Whether the question offered a refund is read from the question itself, so the answer
       // says why there is none when a dealer was emailed after it was asked.
       const offered = paid > 0 && question.payload.body === endQuestionText("cancel", false, paid);
-      return [await record(offered ? PASS_ENDED_SINCE_CONTACTED_TEXT : PASS_ENDED_ON_WORD_TEXT)];
+      return {
+        kind: "answered",
+        send: [await record(offered ? PASS_ENDED_SINCE_CONTACTED_TEXT : PASS_ENDED_ON_WORD_TEXT)],
+      };
     }
     await endLivePass(tx, {
-      passId: pass.id,
+      passId: asked.id,
       customerId: input.customerId,
       reason: "refunded",
       refundCase: "cancel_before_outreach",
     });
-    const refund = await recordPassRefund(tx, outbox, {
-      passId: pass.id,
-      customerId: input.customerId,
-      refundCase: "cancel_before_outreach",
-      attemptsBefore: 0,
-      settings: input.settings,
-      now: input.now,
-    });
-    const text = await record(paid > 0 ? cancelledWithRefundText(paid) : PASS_CANCELLED_TEXT);
-    return refund ? [refund, text] : [text];
+    await openRefund(tx, { passId: asked.id, customerId: input.customerId, now: input.now });
+    const stopped = await saidStop(tx, input.customerId);
+    return {
+      kind: "answered",
+      send: [await record(paid > 0 ? cancelledWithRefundText(paid, stopped) : PASS_CANCELLED_TEXT)],
+    };
   });
 }
 
 /**
- * Whether the latest text of ours in the thread before this message is the one the provider
- * took under this reference: a YES answers only the question it came straight after.
+ * Whether a text of ours other than the question was sent to the buyer, is being sent, or has an
+ * outcome not known, between the question going out and the buyer's reply being received: then
+ * the reply may answer that text, not the question.
  */
-async function isLatestOurs(
+async function anotherTextBetween(
   tx: Tx,
-  message: { id: string; conversationId: string },
-  providerRef: string,
+  customerId: string,
+  questionId: string,
+  sentAt: Date,
+  receivedAt: Date,
 ): Promise<boolean> {
-  const [own] = await tx
-    .select({ seq: messages.seq })
-    .from(messages)
-    .where(eq(messages.id, message.id))
-    .limit(1);
-  if (!own) {
-    return false;
-  }
-  const [latest] = await tx
-    .select({ externalId: messages.externalId })
-    .from(messages)
+  const from = sentAt.toISOString();
+  const to = receivedAt.toISOString();
+  const [other] = await tx
+    .select({ id: actions.id })
+    .from(actions)
     .where(
       and(
-        eq(messages.conversationId, message.conversationId),
-        eq(messages.direction, "out"),
-        lt(messages.seq, own.seq),
+        eq(actions.customerId, customerId),
+        inArray(actions.kind, ["message.send", "contact.share"]),
+        ne(actions.id, questionId),
+        sql`(
+          (${actions.status} in ('sending', 'unknown') and ${actions.updatedAt} >= ${from}::timestamptz)
+          or (${actions.status} = 'sent' and ${actions.sentAt} >= ${from}::timestamptz
+            and ${actions.sentAt} <= ${to}::timestamptz)
+        )`,
       ),
     )
-    .orderBy(desc(messages.seq))
     .limit(1);
-  return latest?.externalId?.endsWith(`:${providerRef}`) === true;
-}
-
-/** The key of the one text that tells the buyer their pass was refunded at the provider. */
-export function passRefundedAtProviderKey(passId: string): string {
-  return idempotencyKey("pass-refunded-at-provider", passId);
-}
-
-/** The key of the one text that tells the buyer their pass was closed for a dispute. */
-export function passDisputedKey(passId: string): string {
-  return idempotencyKey("pass-disputed", passId);
+  return other !== undefined;
 }
 
 /**
  * What a pass with no refund of ours does on the provider's word (docs/pass.md, rule 13), in
  * applyPassAnswer's transaction:
- * - refunded in full: the pass ends refunded, with the case at_provider and the refund recorded
- *   as made there, its threads closed, and one text, keyed from the pass. A pass that had already
- *   ended for another reason keeps that reason, records the refund, and gets the same one text,
- *   since no text of ours about a refund was sent for it.
- * - disputed: a live pass ends disputed, its threads closed, and one text, keyed from the pass.
- *   An ended pass records the dispute and nothing more. A dispute later closed in our favour
- *   does not bring the pass back.
- * - refunded in part: what was refunded is recorded, and nothing else (Cameron's goodwill short
- *   of a full refund does not end a pass).
- * Returns the text to send, if one was recorded.
+ * - refunded in full: a live pass ends refunded, with the case at_provider and the refund recorded
+ *   as made there, its threads closed, and one money notice. A pass that had already ended for
+ *   another reason keeps that reason (an expired pass stays expired), records the refund, and
+ *   gets the same one notice, since no text of ours about a refund was sent for it.
+ * - disputed: a live pass ends disputed, its threads closed, and one money notice. An ended pass
+ *   records the dispute and nothing more. A dispute later closed does not bring the pass back.
+ * - refunded in part: what was refunded is recorded, and nothing else.
+ * The notices are unasked texts (rule 14). Returns the one to send, if one was recorded.
  */
 async function followProvider(
   tx: Tx,
@@ -936,23 +834,18 @@ async function followProvider(
   input: {
     passId: string;
     customerId: string;
-    conversationId: string;
     present: Extract<PassPresent, { kind: "paid" }>;
     pass: { status: PassStatus; refundCase: PassRefundCase | null };
     refundedInFull: boolean;
   },
 ): Promise<ActionRow | undefined> {
-  const text = async (key: string, body: string) =>
-    (
-      await outbox.record(tx, {
-        customerId: input.customerId,
-        kind: "message.send",
-        idempotencyKey: key,
-        payload: { conversationId: input.conversationId, body, notice: true },
-        status: "approved",
-        grant: allowMessageToCustomer("the fixed text about a Buying Pass the provider changed"),
-      })
-    ).action;
+  const notice = (kind: MoneyNoticeKind, body: string) =>
+    recordMoneyNotice(tx, outbox, {
+      customerId: input.customerId,
+      passId: input.passId,
+      kind,
+      body,
+    });
   if (input.refundedInFull) {
     if (input.pass.refundCase === "at_provider") {
       return undefined;
@@ -973,7 +866,7 @@ async function followProvider(
       return undefined;
     }
     await tx.update(passes).set({ refundMadeAt: sql`now()` }).where(eq(passes.id, input.passId));
-    return text(passRefundedAtProviderKey(input.passId), PASS_REFUNDED_AT_PROVIDER_TEXT);
+    return notice("refunded_elsewhere", PASS_REFUNDED_AT_PROVIDER_TEXT);
   }
   if (input.present.disputed && input.pass.status === "live") {
     await endLivePass(tx, {
@@ -981,7 +874,7 @@ async function followProvider(
       customerId: input.customerId,
       reason: "disputed",
     });
-    return text(passDisputedKey(input.passId), PASS_DISPUTED_TEXT);
+    return notice("disputed", PASS_DISPUTED_TEXT);
   }
   return undefined;
 }
@@ -1057,6 +950,172 @@ export async function passEndTextsOwed(
   return rows.flatMap((row) => (row.at ? [{ ...row, at: row.at }] : []));
 }
 
+/** The columns a pass's refund is settled from. */
+const REFUND_ROW = {
+  passId: passes.id,
+  customerId: passes.customerId,
+  status: passes.status,
+  refundCase: passes.refundCase,
+  refundState: passes.refundState,
+  refundReason: passes.refundReason,
+  refundAmountCents: passes.refundAmountCents,
+  refundRequestedAt: passes.refundRequestedAt,
+  amountPaidCents: passes.amountPaidCents,
+  providerPaymentId: passes.providerPaymentId,
+} satisfies Record<keyof RefundRow, unknown>;
+
+/**
+ * The money notices kept unsent for a buyer who said STOP, told once at their next text (docs/
+ * pass.md, rule 14): one text, oldest first, each in its own fixed words, after one fixed line,
+ * keyed from the event so a retry adds nothing, and marking each notice told by naming it. As the
+ * owner under the buyer's lock, fenced by the event's claim. Undefined when nothing waits.
+ */
+export async function tellHeldMoneyNotices(
+  db: Db,
+  outbox: Outbox,
+  input: { customerId: string; eventId: string; claim?: Claim | undefined; conversationId: string },
+): Promise<ActionRow | undefined> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    if (input.claim) {
+      await renewClaim(tx, input.claim);
+    }
+    const key = idempotencyKey("held-money-notices", input.eventId);
+    const earlier = await outbox.findByKey(tx, key);
+    if (earlier) {
+      return earlier;
+    }
+    const held = await tx
+      .select({ id: actions.id, payload: actions.payload })
+      .from(actions)
+      .where(
+        and(
+          eq(actions.customerId, input.customerId),
+          eq(actions.kind, "message.send"),
+          eq(actions.status, "failed"),
+          eq(actions.error, MONEY_NOTICE_HELD),
+        ),
+      )
+      .orderBy(asc(actions.createdAt));
+    if (held.length === 0) {
+      return undefined;
+    }
+    const told = await tx
+      .select({ tells: sql<string[] | null>`${actions.payload} -> 'tells'` })
+      .from(actions)
+      .where(
+        and(
+          eq(actions.customerId, input.customerId),
+          eq(actions.kind, "message.send"),
+          sql`${actions.payload} ? 'tells'`,
+          ne(actions.status, "failed"),
+        ),
+      );
+    const toldIds = new Set(told.flatMap((row) => row.tells ?? []));
+    const untold = held.filter((row) => !toldIds.has(row.id));
+    if (untold.length === 0) {
+      return undefined;
+    }
+    const lines = untold.map((row) => String(row.payload.body ?? "")).filter(Boolean);
+    const { action } = await outbox.record(tx, {
+      customerId: input.customerId,
+      kind: "message.send",
+      idempotencyKey: key,
+      payload: {
+        conversationId: input.conversationId,
+        body: [HELD_NOTICES_OPENING, ...lines].join("\n"),
+        notice: true,
+        tells: untold.map((row) => row.id),
+      },
+      status: "approved",
+      grant: allowMessageToCustomer("what happened to the buyer's money while Ambaron was silent"),
+    });
+    return action;
+  });
+}
+
+/** The buyer's Buying Pass as the account page shows it: codes and dates only. */
+export interface PassForAccount {
+  status: "none" | "offered" | "live" | "ended";
+  liveUntil: Date | null;
+  endedOn: Date | null;
+  endedBecause: "expired" | "purchased" | "cancelled" | "refunded" | "disputed" | null;
+  refund: "none" | "started" | "gone_through" | "returned_by_bank";
+  refundChangedOn: Date | null;
+  paidCents: number | null;
+}
+
+/**
+ * What the account page shows of the buyer's latest Buying Pass (the going-live stream's page),
+ * read as the owner: its status; the day it runs to, or ended and why; and its refund's state, in
+ * codes and dates and no sentence, with no provider id and no promotion code. An offered pass is
+ * its status alone. A checkout that expired unpaid is no pass.
+ */
+export async function passForAccount(db: Db, customerId: string): Promise<PassForAccount> {
+  const none: PassForAccount = {
+    status: "none",
+    liveUntil: null,
+    endedOn: null,
+    endedBecause: null,
+    refund: "none",
+    refundChangedOn: null,
+    paidCents: null,
+  };
+  const [pass] = await systemRun(db, (tx) =>
+    tx
+      .select({
+        status: passes.status,
+        endReason: passes.endReason,
+        endsAt: passes.endsAt,
+        endedAt: passes.endedAt,
+        refundCase: passes.refundCase,
+        refundState: passes.refundState,
+        refundReason: passes.refundReason,
+        refundDecidedAt: passes.refundDecidedAt,
+        refundMadeAt: passes.refundMadeAt,
+        paidCents: passes.amountPaidCents,
+        updatedAt: passes.updatedAt,
+      })
+      .from(passes)
+      .where(
+        and(
+          eq(passes.customerId, customerId),
+          sql`${passes.endReason} is distinct from 'checkout_expired'`,
+        ),
+      )
+      .orderBy(desc(passes.offeredAt))
+      .limit(1),
+  );
+  if (!pass) {
+    return none;
+  }
+  if (pass.status === "offered") {
+    return { ...none, status: "offered" };
+  }
+  const refund: PassForAccount["refund"] =
+    pass.refundState === "gone_through" || pass.refundCase === "at_provider"
+      ? "gone_through"
+      : pass.refundReason === "returned"
+        ? "returned_by_bank"
+        : pass.refundState === "owed" ||
+            pass.refundState === "requested" ||
+            pass.refundState === "needs_owner"
+          ? "started"
+          : "none";
+  const ended = pass.status === "ended";
+  const because = pass.endReason === "checkout_expired" ? null : pass.endReason;
+  return {
+    status: ended ? "ended" : "live",
+    liveUntil: ended ? null : pass.endsAt,
+    endedOn: ended ? pass.endedAt : null,
+    endedBecause: ended ? because : null,
+    refund,
+    refundChangedOn:
+      refund === "none" ? null : (pass.refundMadeAt ?? pass.refundDecidedAt ?? pass.updatedAt),
+    paidCents: pass.paidCents,
+  };
+}
+
 /** What the owner keeps of one pass that an ask needs. */
 export interface StoredPass {
   id: string;
@@ -1064,6 +1123,8 @@ export interface StoredPass {
   status: PassStatus;
   provider: string;
   providerSessionId: string;
+  /** The payment's id, when the pass has one: its refunds are read with every ask about it. */
+  providerPaymentId: string | null;
 }
 
 const STORED = {
@@ -1072,6 +1133,7 @@ const STORED = {
   status: passes.status,
   provider: passes.provider,
   providerSessionId: passes.providerSessionId,
+  providerPaymentId: passes.providerPaymentId,
 };
 
 /** The buyer's pass that is offered or live, if there is one: at most one of each is stored. */
@@ -1084,6 +1146,12 @@ export async function openPasses(db: Db, customerId: string): Promise<StoredPass
       .orderBy(asc(passes.offeredAt)),
   );
 }
+
+/**
+ * How long after a pass goes live it is asked about once more: a delivery about its payment that
+ * arrived before the payment's id was stored found no pass, and is read by that ask (Sol's finding 8).
+ */
+export const PAID_ASK_AGAIN_MINUTES = 15;
 
 /** `reconcile_due_at` set to `at`, or kept when it is already set earlier. */
 function dueBy(at: Date) {
@@ -1266,8 +1334,10 @@ export interface PassApplied {
   status?: PassStatus | undefined;
   /** The text that tells the buyer their pass is live, when this answer made it live. */
   text?: ActionRow | undefined;
-  /** A refund of the pass that this answer recorded, to send now. */
+  /** A send of the pass's refund that this answer recorded, to send now. */
   refund?: ActionRow | undefined;
+  /** The money notices this answer recorded, to send now. */
+  texts?: ActionRow[] | undefined;
 }
 
 /** The key of the text that tells the buyer a pass is live: from the pass, so it is written once. */
@@ -1301,9 +1371,11 @@ export async function applyPassAnswer(
     provider: string;
     providerCustomerId: string;
     present: PassPresent;
+    /** The payment's refunds at Stripe, read with the answer; undefined when they could not be. */
+    refunds?: readonly ProviderRefundRecord[] | undefined;
     lookupSeq: number;
     conversationId: string;
-    settings: PassRefundSettings;
+    settings: PassSettings;
     /** When to ask again after an answer that the checkout is still open or processing. */
     again: Date;
     now: Date;
@@ -1312,6 +1384,9 @@ export async function applyPassAnswer(
   const { present } = input;
   return systemRun(db, async (tx): Promise<PassApplied> => {
     await lockCustomer(tx, input.customerId);
+    // A live pass past its end is ended as expired before anything the provider says is applied,
+    // so a later answer never changes its reason (Sol's finding 2).
+    await endExpiredIn(tx, input.customerId);
     const [row] = await tx
       .select({ status: passes.status, lookupSeq: passes.lookupSeq })
       .from(passes)
@@ -1372,18 +1447,61 @@ export async function applyPassAnswer(
       return { applied: true, status: "ended" };
     }
     if (row.status !== "offered") {
-      // Live or ended: the payment is told again. What it says of refunds settles a refund of
-      // ours that is owed, and a refund owed is asked about again until it is.
-      const done = await settlePaidPass(tx, outbox, {
+      // Live or ended: the payment is told again. What Stripe says of refunds and a dispute is
+      // recorded, a refund of ours is settled by Stripe's own record of it, and a pass with no
+      // refund of ours follows what was done at Stripe.
+      await tx
+        .update(passes)
+        .set({
+          refundedCents: present.refundedCents,
+          ...(present.disputed ? { disputedAt: sql`coalesce(${passes.disputedAt}, now())` } : {}),
+        })
+        .where(own);
+      const [pass] = await tx
+        .select(REFUND_ROW)
+        .from(passes)
+        .where(eq(passes.id, input.passId))
+        .limit(1);
+      if (!pass) {
+        return { applied: false };
+      }
+      const ours =
+        pass.refundCase === "cancel_before_outreach" || pass.refundCase === "our_failure";
+      if (ours) {
+        if (!input.refunds) {
+          // The refunds could not be read: nothing is decided, and the ask stays owed.
+          await tx
+            .update(passes)
+            .set({ reconcileDueAt: input.again, updatedAt: input.now })
+            .where(own);
+          return { applied: true, status: row.status };
+        }
+        const done = await settleRefund(tx, outbox, {
+          pass,
+          present,
+          refunds: input.refunds,
+          now: input.now,
+        });
+        await tx
+          .update(passes)
+          .set({ reconcileDueAt: done.again, updatedAt: input.now })
+          .where(own);
+        return { applied: true, status: row.status, refund: done.refund, texts: done.texts };
+      }
+      const refundedInFull =
+        present.amountPaidCents > 0 && present.refundedCents >= present.amountPaidCents;
+      const text = await followProvider(tx, outbox, {
         passId: input.passId,
         customerId: input.customerId,
-        conversationId: input.conversationId,
         present,
-        settings: input.settings,
-        now: input.now,
+        pass: {
+          status: pass.status as PassStatus,
+          refundCase: pass.refundCase as PassRefundCase | null,
+        },
+        refundedInFull,
       });
-      await tx.update(passes).set({ reconcileDueAt: done.again, updatedAt: input.now }).where(own);
-      return { applied: true, status: row.status, refund: done.refund, text: done.text };
+      await tx.update(passes).set(settled).where(own);
+      return { applied: true, status: row.status, texts: text ? [text] : [] };
     }
     const [otherLive] = await tx
       .select({ id: passes.id })
@@ -1407,6 +1525,44 @@ export async function applyPassAnswer(
       return { applied: true, status: row.status };
     }
     const code = present.promotionCode ? cleanLabel(present.promotionCode, PROMOTION_CODE_MAX) : "";
+    if (present.amountPaidCents > 0 && !present.providerPaymentId) {
+      // A payment that took money names its payment: a pass never goes live without it.
+      console.error(
+        `pass: a paid answer named no payment, so the pass was not made live (pass ${input.passId})`,
+      );
+      return { applied: false };
+    }
+    const refundedInFull =
+      present.amountPaidCents > 0 && present.refundedCents >= present.amountPaidCents;
+    if (refundedInFull || present.disputed) {
+      // The first paid answer already shows the money back or disputed: the pass never goes live
+      // and no live text is sent; it ends at once with that reason and its one notice (Sol's
+      // finding 8).
+      await tx
+        .update(passes)
+        .set({
+          ...settled,
+          status: "ended",
+          endReason: refundedInFull ? "refunded" : "disputed",
+          endedAt: sql`now()`,
+          boughtAt: sql`now()`,
+          providerPaymentId: present.providerPaymentId,
+          amountPaidCents: present.amountPaidCents,
+          refundedCents: present.refundedCents,
+          promotionCode: code === "" ? null : code,
+          ...(refundedInFull
+            ? { refundCase: "at_provider", refundDecidedAt: sql`now()`, refundMadeAt: sql`now()` }
+            : { disputedAt: sql`now()` }),
+        })
+        .where(own);
+      const text = await recordMoneyNotice(tx, outbox, {
+        customerId: input.customerId,
+        passId: input.passId,
+        kind: refundedInFull ? "refunded_elsewhere" : "disputed",
+        body: refundedInFull ? PASS_REFUNDED_AT_PROVIDER_TEXT : PASS_DISPUTED_TEXT,
+      });
+      return { applied: true, status: "ended", texts: [text] };
+    }
     const [made] = await tx
       .update(passes)
       .set({
@@ -1418,6 +1574,9 @@ export async function applyPassAnswer(
         providerPaymentId: present.providerPaymentId,
         amountPaidCents: present.amountPaidCents,
         promotionCode: code === "" ? null : code,
+        // Asked once more a little later: a delivery about this payment that came before its id
+        // was stored found no pass, and is read this way (Sol's finding 8).
+        reconcileDueAt: new Date(input.now.getTime() + PAID_ASK_AGAIN_MINUTES * 60_000),
       })
       .where(own)
       .returning({ endsAt: passes.endsAt });

@@ -438,28 +438,27 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
       const conversationId = await who.scope.run((tx) =>
         ensureCustomerConversation(tx, who.customerId),
       );
+      // The YES as the router stores it, received a minute after the question went out.
+      h.clock.advanceMinutes(1);
       const [yes] = await systemRun(h.ambaron.db, (tx) =>
         tx
-          .insert(messages)
+          .insert(events)
           .values({
             customerId: who.customerId,
-            conversationId,
-            direction: "in",
-            senderKind: "customer",
-            body: "yes",
-            createdAt: h.clock.now(),
+            type: "message.received",
+            source: "test",
+            dedupeKey: `yes-${first}-${who.customerId}`,
+            trust: "customer",
+            payload: {},
+            receivedAt: h.clock.now(),
           })
-          .returning(),
+          .returning({ id: events.id }),
       );
       const cancel = () =>
         answerEndQuestion(h.ambaron.db, h.ambaron.outbox, {
           customerId: who.customerId,
-          eventId: `yes-${first}`,
-          message: {
-            id: yes?.id ?? "",
-            conversationId,
-            createdAt: yes?.createdAt ?? h.clock.now(),
-          },
+          eventId: yes?.id ?? "",
+          message: { conversationId },
           yes: true,
           settings: h.ambaron.config,
           now: h.clock.now(),

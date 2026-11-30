@@ -1,26 +1,34 @@
-// A refund of a Buying Pass's payment (docs/pass.md, rule 12): an action recorded before it is
-// sent, with a grant only policy makes; one on its way at a time; an unknown outcome never sent
-// again and settled by the provider's own word; a new attempt only after the provider says the
-// payment is still whole, a day apart and PASS_REFUND_ATTEMPTS at most; and no call at all for a
-// pass that took no money.
+// A Buying Pass's one refund (docs/pass.md, rule 12, and the outcomes table there): a stored
+// obligation from the moment it is decided; one request under one idempotency key made from the
+// pass, sent only after the payment's present state has been read; an outcome that is not known
+// found out by reading the payment's refunds at Stripe and never retried blind; every refusal and
+// later outcome handled for its reason; and money notices that are unasked texts, kept for a
+// buyer who said STOP and told at their next text.
 
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer, allowPassRefund } from "../src/agent/policy.js";
+import { openRefund, REFUND_READ_AFTER_MINUTES } from "../src/billing/pass-refund-store.js";
+import { endLivePass, passRefundProviderKey } from "../src/billing/pass-store.js";
 import {
-  endLivePass,
-  type OurRefundCase,
-  passRefundKey,
-  recordPassRefund,
-} from "../src/billing/pass-store.js";
-import { PaymentsError, PaymentsRefused } from "../src/billing/payments.js";
+  HELD_NOTICES_OPENING,
+  outreachFailureText,
+  PASS_DISPUTED_TEXT,
+  refundGoneThroughText,
+} from "../src/billing/pass-wording.js";
+import {
+  PaymentsAlreadyRefunded,
+  PaymentsError,
+  PaymentsRefused,
+} from "../src/billing/payments.js";
 import { StripePayments } from "../src/billing/stripe.js";
 import type { Database } from "../src/db/client.js";
 import { lockCustomer } from "../src/db/queries.js";
-import { actions } from "../src/db/schema.js";
+import { actions, customers } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
-import { freshDatabase, type Harness, harness } from "./helpers.js";
-import { type Buyer, bought, fake, passRow } from "./pass-helpers.js";
+import { byBuyerText, freshDatabase, type Harness, harness } from "./helpers.js";
+import { type Buyer, bought, deliver, eventId, fake, passRow } from "./pass-helpers.js";
 
 let database: Database;
 beforeEach(async () => {
@@ -31,179 +39,254 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-/** Ends the buyer's pass as refunded for the case, records the refund and sends it. */
-async function endWithRefund(
-  h: Harness,
-  who: Buyer & { passId: string },
-  refundCase: OurRefundCase = "cancel_before_outreach",
-) {
-  const refund = await systemRun(h.ambaron.db, async (tx) => {
+const script = byBuyerText({}, (_request, outputs) =>
+  outputs.length === 0 ? [call("reply_to_customer", { text: "hi", finished: true })] : undefined,
+);
+
+type Bought = Buyer & { passId: string; paymentId: string | null };
+
+/** Ends the buyer's pass refunded for a cancel, opens its refund, and works it at once. */
+async function cancelWithRefund(h: Harness, who: Bought) {
+  await systemRun(h.ambaron.db, async (tx) => {
     await lockCustomer(tx, who.customerId);
     expect(
       await endLivePass(tx, {
         passId: who.passId,
         customerId: who.customerId,
         reason: "refunded",
-        refundCase,
+        refundCase: "cancel_before_outreach",
       }),
     ).toBe(true);
-    return recordPassRefund(tx, h.ambaron.outbox, {
-      passId: who.passId,
-      customerId: who.customerId,
-      refundCase,
-      attemptsBefore: 0,
-      settings: h.ambaron.config,
-      now: h.clock.now(),
-    });
+    await openRefund(tx, { passId: who.passId, customerId: who.customerId, now: h.clock.now() });
   });
-  const sent = refund ? await h.ambaron.outbox.dispatch(who.scope, refund.id) : undefined;
-  return { refund, sent };
+  await h.ambaron.passes.workOwed(who.customerId);
 }
 
-async function refundActions(h: Harness, customerId: string) {
+async function refundSends(h: Harness, customerId: string) {
   return systemRun(h.ambaron.db, (tx) =>
     tx
-      .select({ key: actions.idempotencyKey, status: actions.status, payload: actions.payload })
+      .select({ status: actions.status, payload: actions.payload })
       .from(actions)
       .where(and(eq(actions.customerId, customerId), eq(actions.kind, "refund.make")))
       .orderBy(actions.createdAt),
   );
 }
 
-/** Moves the clock past the time the pass is owed an ask, and runs housekeeping. */
-async function askAgain(h: Harness, minutes = 16) {
+/** Moves the clock on and runs housekeeping, which asks about every pass owed an ask. */
+async function later(h: Harness, minutes: number) {
   h.clock.advanceMinutes(minutes);
   return h.ambaron.housekeeping();
 }
 
-describe("a refund of a pass", () => {
-  it("is recorded with the pass and the case only, sent once under its own key, and recorded as made once the provider says the payment is refunded in full", async () => {
-    const h = harness(database);
+describe("a pass's one refund", () => {
+  it("is one request under a key made from the pass, sent after the payment is read, and a text tells the buyer once it has gone through", async () => {
+    const h = harness(database, { script });
     const who = await bought(h);
-    const { refund, sent } = await endWithRefund(h, who);
-    expect(refund?.payload).toEqual({ passId: who.passId, case: "cancel_before_outreach" });
-    expect(sent?.status).toBe("sent");
+    const from = h.messaging.bodies(who.phone).length;
+    await cancelWithRefund(h, who);
     expect(fake(h).refunds).toEqual([
       expect.objectContaining({
         providerPaymentId: who.paymentId,
-        idempotencyKey: passRefundKey(who.passId, 1),
+        idempotencyKey: passRefundProviderKey(who.passId),
+        passId: who.passId,
+        amountCents: undefined,
       }),
     ]);
+    // Stripe answered succeeded; its own record is read at the next ask, a while later, and settles it.
+    await later(h, REFUND_READ_AFTER_MINUTES);
     expect(await passRow(h, who.passId)).toMatchObject({
-      status: "ended",
-      endReason: "refunded",
-      refundCase: "cancel_before_outreach",
-      refundAttempts: 1,
-      refundMadeAt: null,
+      refundState: "gone_through",
+      providerRefundStatus: "succeeded",
+      refundAmountCents: 19_900,
     });
-    await askAgain(h);
-    const settled = await passRow(h, who.passId);
-    expect(settled.refundMadeAt).toBeInstanceOf(Date);
-    expect(settled.refundedCents).toBe(19_900);
-    expect(settled.reconcileDueAt).toBeNull();
-    // Nothing more is ever asked or refunded.
-    await askAgain(h, 3 * 24 * 60);
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([refundGoneThroughText(19_900)]);
+    expect(refundGoneThroughText(19_900)).toBe(
+      "Your $199 refund has gone through. Banks usually take 5 to 10 business days to show it.",
+    );
+    await later(h, 3 * 24 * 60);
     expect(fake(h).refunds).toHaveLength(1);
-    expect(await refundActions(h, who.customerId)).toHaveLength(1);
+    // One refund action, sent, naming the pass and its case and nothing more.
+    expect(await refundSends(h, who.customerId)).toEqual([
+      { status: "sent", payload: { passId: who.passId, case: "cancel_before_outreach" } },
+    ]);
+    expect(h.messaging.bodies(who.phone).slice(from)).toHaveLength(1);
   });
 
-  it("records nothing a second time: a second caller that found no attempt adds no refund once one is recorded", async () => {
-    const h = harness(database);
+  it("waits while Stripe holds it pending, and says it has gone through only when Stripe's record does", async () => {
+    const h = harness(database, { script });
     const who = await bought(h);
-    await endWithRefund(h, who);
-    const again = await systemRun(h.ambaron.db, (tx) =>
-      recordPassRefund(tx, h.ambaron.outbox, {
-        passId: who.passId,
-        customerId: who.customerId,
-        refundCase: "cancel_before_outreach",
-        attemptsBefore: 0,
-        settings: h.ambaron.config,
-        now: h.clock.now(),
-      }),
-    );
-    expect(again).toBeUndefined();
-    // Nor for the other case, which is not the pass's.
-    const other = await systemRun(h.ambaron.db, (tx) =>
-      recordPassRefund(tx, h.ambaron.outbox, {
-        passId: who.passId,
-        customerId: who.customerId,
-        refundCase: "our_failure",
-        attemptsBefore: 1,
-        settings: h.ambaron.config,
-        now: h.clock.now(),
-      }),
-    );
-    expect(other).toBeUndefined();
+    fake(h).refundAnswer = "pending";
+    const from = h.messaging.bodies(who.phone).length;
+    await cancelWithRefund(h, who);
+    await later(h, 1);
+    expect((await passRow(h, who.passId)).refundState).toBe("requested");
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([]);
+    const id = (await passRow(h, who.passId)).providerRefundId ?? "";
+    fake(h).settleRefund(id, "succeeded");
+    await deliver(h, {
+      id: eventId(),
+      type: "refund.updated",
+      data: { object: { id, object: "refund", payment_intent: who.paymentId } },
+    });
+    expect((await passRow(h, who.passId)).refundState).toBe("gone_through");
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([refundGoneThroughText(19_900)]);
     expect(fake(h).refunds).toHaveLength(1);
-    expect(await refundActions(h, who.customerId)).toHaveLength(1);
   });
 
-  it("is never sent again after an unknown outcome, is settled by the provider's word, and needs no second attempt when the provider says it went through", async () => {
-    const h = harness(database);
-    const who = await bought(h);
+  it("finds out an outcome that is not known by reading the refunds, and never makes a second refund", async () => {
+    const h = harness(database, { script });
+    // Made at Stripe, and the answer lost.
+    const lost = await bought(h);
     fake(h).refundAnswer = "lost";
-    const { sent } = await endWithRefund(h, who);
-    expect(sent?.status).toBe("unknown");
-    // The outbox's sweeps send nothing again.
-    await h.ambaron.housekeeping();
-    expect(fake(h).refunds).toHaveLength(1);
-    await askAgain(h);
-    expect((await passRow(h, who.passId)).refundMadeAt).toBeInstanceOf(Date);
-    await askAgain(h, 2 * 24 * 60);
-    expect(fake(h).refunds).toHaveLength(1);
-    expect((await refundActions(h, who.customerId)).map((row) => row.status)).toEqual(["unknown"]);
+    await cancelWithRefund(h, lost);
+    await later(h, 11);
+    expect(await passRow(h, lost.passId)).toMatchObject({ refundState: "gone_through" });
+    expect(fake(h).refunds.filter((r) => r.providerPaymentId === lost.paymentId)).toHaveLength(1);
+    // Nothing made at Stripe: after the wait the same keyed request is the same refund.
+    const down = await bought(h);
+    fake(h).refundAnswer = "down";
+    await cancelWithRefund(h, down);
+    await later(h, 5);
+    expect(fake(h).refunds.filter((r) => r.providerPaymentId === down.paymentId)).toHaveLength(1);
+    fake(h).refundAnswer = "made";
+    await later(h, 11);
+    const asked = fake(h).refunds.filter((r) => r.providerPaymentId === down.paymentId);
+    expect(asked.map((r) => r.idempotencyKey)).toEqual([
+      passRefundProviderKey(down.passId),
+      passRefundProviderKey(down.passId),
+    ]);
+    await later(h, REFUND_READ_AFTER_MINUTES);
+    expect((await passRow(h, down.passId)).refundState).toBe("gone_through");
+    expect(fake(h).refundRecords.get(down.paymentId ?? "")).toHaveLength(1);
   });
 
-  it("makes a new attempt only once the provider says the payment is still whole, a day apart, and PASS_REFUND_ATTEMPTS at most, then logs one fixed line", async () => {
-    const h = harness(database);
+  it("hands a refusal with a reason to the owner, logs it once, and never sends it again", async () => {
+    const h = harness(database, { script });
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const who = await bought(h);
-    fake(h).refundAnswer = "down";
-    await endWithRefund(h, who);
-    // Asked within the day: whole, and no new attempt yet.
-    await askAgain(h);
-    expect(fake(h).refunds).toHaveLength(1);
     fake(h).refundAnswer = "refused";
-    for (let attempt = 2; attempt <= 3; attempt += 1) {
-      await askAgain(h, 24 * 60);
-      expect(fake(h).refunds.map((entry) => entry.idempotencyKey)).toContain(
-        passRefundKey(who.passId, attempt),
-      );
-    }
-    expect((await refundActions(h, who.customerId)).map((row) => row.status)).toEqual([
-      "unknown",
-      "failed",
-      "failed",
-    ]);
-    expect((await passRow(h, who.passId)).refundAttempts).toBe(3);
-    await askAgain(h, 24 * 60);
-    await askAgain(h, 24 * 60);
-    expect(fake(h).refunds).toHaveLength(3);
-    expect(error.mock.calls.map((call) => String(call[0]))).toContain(
-      `pass: the provider still says a pass's payment is whole after every refund attempt, so it needs a refund by hand (pass ${who.passId})`,
-    );
-    expect((await passRow(h, who.passId)).reconcileDueAt).toBeNull();
+    await cancelWithRefund(h, who);
+    await later(h, 24 * 60);
+    await later(h, 24 * 60);
+    expect(fake(h).refunds).toHaveLength(1);
+    expect(await passRow(h, who.passId)).toMatchObject({
+      refundState: "needs_owner",
+      refundReason: "refused",
+    });
+    expect(
+      error.mock.calls.filter((c) => String(c[0]).includes(`(pass ${who.passId})`)),
+    ).toHaveLength(1);
   });
 
-  it("makes no call for a pass a 100%-off code made free, and records the decision as settled", async () => {
-    const h = harness(database);
+  it("sends no refund on a disputed payment or one already refunded at Stripe, and says so once", async () => {
+    const h = harness(database, { script });
+    const disputed = await bought(h);
+    const state = fake(h).passPresent.get(disputed.sessionId);
+    if (state?.kind === "paid") {
+      fake(h).passPresent.set(disputed.sessionId, { ...state, disputed: true });
+    }
+    const from = h.messaging.bodies(disputed.phone).length;
+    await cancelWithRefund(h, disputed);
+    expect(fake(h).refunds).toEqual([]);
+    expect(await passRow(h, disputed.passId)).toMatchObject({
+      refundState: "stopped",
+      refundReason: "disputed",
+    });
+    expect(h.messaging.bodies(disputed.phone).slice(from)).toEqual([PASS_DISPUTED_TEXT]);
+    const elsewhere = await bought(h);
+    fake(h).addRefundRecord(elsewhere.paymentId ?? "", {
+      id: "re_hand1",
+      amountCents: 19_900,
+      status: "succeeded",
+      passId: null,
+      pendingReason: null,
+      failureReason: null,
+    });
+    await cancelWithRefund(h, elsewhere);
+    expect(fake(h).refunds).toEqual([]);
+    expect((await passRow(h, elsewhere.passId)).refundReason).toBe("refunded_elsewhere");
+  });
+
+  it("refunds what is left after someone refunded part, once, with that amount", async () => {
+    const h = harness(database, { script });
+    const who = await bought(h);
+    fake(h).addRefundRecord(who.paymentId ?? "", {
+      id: "re_part1",
+      amountCents: 5_000,
+      status: "succeeded",
+      passId: null,
+      pendingReason: null,
+      failureReason: null,
+    });
+    // The pass hears of the partial refund before the cancel is decided.
+    await deliver(h, {
+      id: eventId(),
+      type: "charge.refunded",
+      data: { object: { id: "ch_1", object: "charge", payment_intent: who.paymentId } },
+    });
+    await cancelWithRefund(h, who);
+    expect(fake(h).refunds).toEqual([expect.objectContaining({ amountCents: 14_900 })]);
+    await later(h, REFUND_READ_AFTER_MINUTES);
+    expect(await passRow(h, who.passId)).toMatchObject({
+      refundState: "gone_through",
+      refundAmountCents: 14_900,
+    });
+  });
+
+  it("lists a refund Stripe holds for a short balance, and one the bank returned, for the owner, with no buyer text for the return", async () => {
+    const h = harness(database, { script });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const short = await bought(h);
+    fake(h).refundAnswer = "pending";
+    await cancelWithRefund(h, short);
+    const shortId = (await passRow(h, short.passId)).providerRefundId ?? "";
+    for (const record of fake(h).refundRecords.get(short.paymentId ?? "") ?? []) {
+      record.pendingReason = "insufficient_funds";
+    }
+    await later(h, 7 * 60);
+    expect(await passRow(h, short.passId)).toMatchObject({
+      refundState: "needs_owner",
+      refundReason: "balance_short",
+      providerRefundId: shortId,
+    });
+    const returned = await bought(h);
+    fake(h).refundAnswer = "made";
+    await cancelWithRefund(h, returned);
+    await later(h, REFUND_READ_AFTER_MINUTES);
+    const from = h.messaging.bodies(returned.phone).length;
+    const id = (await passRow(h, returned.passId)).providerRefundId ?? "";
+    fake(h).settleRefund(id, "failed");
+    for (const record of fake(h).refundRecords.get(returned.paymentId ?? "") ?? []) {
+      record.failureReason = "expired_or_canceled_card";
+    }
+    await deliver(h, {
+      id: eventId(),
+      type: "refund.failed",
+      data: { object: { id, object: "refund", payment_intent: returned.paymentId } },
+    });
+    // Gone through was recorded first; the return is read as the refund's own state now.
+    const row = await passRow(h, returned.passId);
+    expect(row.providerRefundStatus).toBe("succeeded");
+    expect(h.messaging.bodies(returned.phone).slice(from)).toEqual([]);
+  });
+
+  it("makes no call for a pass a 100%-off code made free", async () => {
+    const h = harness(database, { script });
     const who = await bought(h, {
       amountPaidCents: 0,
       providerPaymentId: null,
       promotionCode: "X",
     });
-    const { refund } = await endWithRefund(h, who);
-    expect(refund).toBeUndefined();
+    await cancelWithRefund(h, who);
     expect(fake(h).refunds).toEqual([]);
     expect(await passRow(h, who.passId)).toMatchObject({
-      refundCase: "cancel_before_outreach",
-      refundAttempts: 0,
+      refundState: "gone_through",
+      refundAmountCents: 0,
     });
-    expect((await passRow(h, who.passId)).refundMadeAt).toBeInstanceOf(Date);
   });
 
-  it("is recorded as approved only with its own grant, and that grant approves nothing else", async () => {
-    const h = harness(database);
+  it("is recorded as approved only with its own grant, which policy gives only for a refund still owed", async () => {
+    const h = harness(database, { script });
     const who = await bought(h);
     const record = (kind: "refund.make" | "message.send", grant = allowMessageToCustomer()) =>
       systemRun(h.ambaron.db, (tx) =>
@@ -219,60 +302,76 @@ describe("a refund of a pass", () => {
     await expect(record("refund.make")).rejects.toThrow(
       "a refund is recorded as approved only with its own grant",
     );
-    const refundGrant = allowPassRefund({
-      refundCase: "our_failure",
+    const base = {
+      refundCase: "our_failure" as const,
       passEnded: true,
-      refundMade: false,
+      refundOwed: true,
       refundInFlight: false,
-      attemptsLeft: true,
-    });
+    };
+    const refundGrant = allowPassRefund(base);
     expect(refundGrant).toBeDefined();
     await expect(record("message.send", refundGrant)).rejects.toThrow(
       "a refund is recorded as approved only with its own grant",
     );
-    // Policy grants none for a live pass, one made or on its way, or with no attempt left.
     for (const facts of [
       { passEnded: false },
-      { refundMade: true },
+      { refundOwed: false },
       { refundInFlight: true },
-      { attemptsLeft: false },
       { refundCase: undefined },
     ]) {
-      expect(
-        allowPassRefund({
-          refundCase: "our_failure",
-          passEnded: true,
-          refundMade: false,
-          refundInFlight: false,
-          attemptsLeft: true,
-          ...facts,
-        }),
-        JSON.stringify(facts),
-      ).toBeUndefined();
+      expect(allowPassRefund({ ...base, ...facts }), JSON.stringify(facts)).toBeUndefined();
     }
   });
+});
 
-  it("refunds only the pass's own stored payment, never a live pass's, and fails before asking when the pass has no refund owed", async () => {
-    const h = harness(database);
+describe("money notices and STOP", () => {
+  it("keeps a money notice for a buyer who said STOP, and tells it once at their next text, before the model answers", async () => {
+    const h = harness(database, { script });
     const who = await bought(h);
-    // A refund action for a live pass, written by the owner past policy for this test.
-    const refunder = h.ambaron.outbox;
-    const [row] = await systemRun(h.ambaron.db, (tx) =>
+    await systemRun(h.ambaron.db, (tx) =>
       tx
-        .insert(actions)
-        .values({
-          customerId: who.customerId,
-          kind: "refund.make",
-          idempotencyKey: passRefundKey(who.passId, 9),
-          payload: { passId: who.passId, case: "cancel_before_outreach" },
-          status: "approved",
-          policyReason: "for a test",
-        })
-        .returning({ id: actions.id }),
+        .update(customers)
+        .set({ unaskedOffAt: h.clock.now() })
+        .where(eq(customers.id, who.customerId)),
     );
-    const result = await refunder.dispatch(who.scope, row?.id ?? "");
-    expect(result).toMatchObject({ status: "failed", error: "the pass has no refund to make" });
-    expect(fake(h).refunds).toEqual([]);
+    const from = h.messaging.bodies(who.phone).length;
+    await cancelWithRefund(h, who);
+    await later(h, REFUND_READ_AFTER_MINUTES);
+    expect((await passRow(h, who.passId)).refundState).toBe("gone_through");
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([]);
+    await h.text(who.phone, "any news?");
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([
+      `${HELD_NOTICES_OPENING}\n${refundGoneThroughText(19_900)}`,
+      "hi",
+    ]);
+    await h.text(who.phone, "thanks");
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([
+      `${HELD_NOTICES_OPENING}\n${refundGoneThroughText(19_900)}`,
+      "hi",
+      "hi",
+    ]);
+  });
+
+  it("holds a money notice through the buyer's quiet hours and sends it in the morning", async () => {
+    const h = harness(database, { script });
+    const who = await bought(h);
+    // 03:00 in New York.
+    h.clock.advanceMinutes(17 * 60);
+    const from = h.messaging.bodies(who.phone).length;
+    await cancelWithRefund(h, who);
+    await later(h, REFUND_READ_AFTER_MINUTES);
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([]);
+    await later(h, 6 * 60);
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([refundGoneThroughText(19_900)]);
+  });
+
+  it("words the failure-of-ours apology for a STOP buyer with no promise of a later text", () => {
+    expect(outreachFailureText(19_900, false)).toBe(
+      "I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass and started a full refund of your $199. I'll text you when it has gone through.",
+    );
+    expect(outreachFailureText(19_900, true)).toBe(
+      "I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass and started a full refund of your $199.",
+    );
   });
 });
 
@@ -290,56 +389,94 @@ describe("the Stripe adapter's refund", () => {
         return new Response(JSON.stringify(body), { status });
       }) as typeof fetch,
     });
-  const input = { providerPaymentId: "pi_Paid1", idempotencyKey: "a".repeat(40) };
+  const passId = "11111111-2222-4333-8444-555555555555";
+  const input = { providerPaymentId: "pi_Paid1", idempotencyKey: "a".repeat(40), passId };
+  const refund = (over: Record<string, unknown> = {}) => ({
+    id: "re_1",
+    object: "refund",
+    payment_intent: "pi_Paid1",
+    amount: 19_900,
+    status: "pending",
+    metadata: { ambaron_pass: passId },
+    pending_reason: "processing",
+    failure_reason: null,
+    ...over,
+  });
 
-  it("refunds the payment in full by its id, under our key, with no amount", async () => {
+  it("refunds the payment by its id, under our key, with our pass in its metadata, and reads Stripe's record of it", async () => {
     const sent: Sent[] = [];
-    expect(
-      await adapter(
-        [[200, { id: "re_1", object: "refund", payment_intent: "pi_Paid1", status: "pending" }]],
-        sent,
-      ).refundPass(input),
-    ).toEqual({ refundId: "re_1" });
+    expect(await adapter([[200, refund()]], sent).refundPass(input)).toEqual({
+      id: "re_1",
+      amountCents: 19_900,
+      status: "pending",
+      passId,
+      pendingReason: "processing",
+      failureReason: null,
+    });
     expect(sent[0]?.url).toBe("https://api.stripe.com/v1/refunds");
-    expect(sent[0]?.init.method).toBe("POST");
-    expect(sent[0]?.init.body).toBe("payment_intent=pi_Paid1");
+    expect(sent[0]?.init.body).toBe(`payment_intent=pi_Paid1&metadata%5Bambaron_pass%5D=${passId}`);
     expect((sent[0]?.init.headers as Record<string, string> | undefined)?.["Idempotency-Key"]).toBe(
       input.idempotencyKey,
     );
+    const partial: Sent[] = [];
+    await adapter([[200, refund({ amount: 5_000 })]], partial).refundPass({
+      ...input,
+      amountCents: 5_000,
+    });
+    expect(String(partial[0]?.init.body)).toContain("amount=5000");
   });
 
-  it("reads a refusal that refunded nothing as one, and anything else as not known", async () => {
-    const refused: [number, unknown][] = [
-      [400, { error: { type: "invalid_request_error", code: "charge_already_refunded" } }],
+  it("reads a refusal only from a readable error of Stripe's shape, already refunded apart, and anything else as not known", async () => {
+    await expect(
+      adapter(
+        [[400, { error: { type: "invalid_request_error", code: "charge_already_refunded" } }]],
+        [],
+      ).refundPass(input),
+    ).rejects.toThrow(PaymentsAlreadyRefunded);
+    for (const answer of [
+      [400, { error: { type: "invalid_request_error", code: "refund_disputed_payment" } }],
       [402, { error: { type: "card_error" } }],
-      [404, { error: { type: "invalid_request_error" } }],
-      [200, { id: "re_1", payment_intent: "pi_Paid1", status: "failed" }],
-      [200, { id: "re_1", payment_intent: "pi_Paid1", status: "canceled" }],
-    ];
-    for (const answer of refused) {
+      [404, { error: { type: "invalid_request_error", code: "resource_missing" } }],
+    ] as [number, unknown][]) {
       await expect(adapter([answer], []).refundPass(input), JSON.stringify(answer)).rejects.toThrow(
         PaymentsRefused,
       );
     }
-    const unknown: [number, unknown][] = [
+    for (const answer of [
+      [400, "not json at all"],
+      [400, { nothing: true }],
       [500, { error: { type: "api_error" } }],
-      [409, { error: { type: "idempotency_error" } }],
+      [409, { error: { type: "idempotency_error", code: "idempotency_key_in_use" } }],
       [429, { error: { type: "rate_limit_error" } }],
-      [200, { id: "re_1", payment_intent: "pi_Other", status: "succeeded" }],
+      [200, refund({ payment_intent: "pi_Other" })],
       [200, { nothing: true }],
-    ];
-    for (const answer of unknown) {
+    ] as [number, unknown][]) {
       const error = await adapter([answer], [])
         .refundPass(input)
         .catch((caught: unknown) => caught);
       expect(error, JSON.stringify(answer)).toBeInstanceOf(PaymentsError);
       expect(error, JSON.stringify(answer)).not.toBeInstanceOf(PaymentsRefused);
     }
-    // An id out of Stripe's shape is refused before anything is sent.
+  });
+
+  it("lists the payment's refunds, and refuses a list that says it has more or names another payment", async () => {
     const sent: Sent[] = [];
-    await expect(
-      adapter([], sent).refundPass({ ...input, providerPaymentId: "pi_1&amount=1" }),
-    ).rejects.toThrow(PaymentsRefused);
-    expect(sent).toEqual([]);
+    expect(
+      await adapter(
+        [[200, { object: "list", data: [refund({ status: "succeeded" })], has_more: false }]],
+        sent,
+      ).listRefunds({ providerPaymentId: "pi_Paid1" }),
+    ).toEqual([expect.objectContaining({ id: "re_1", status: "succeeded", passId })]);
+    expect(sent[0]?.url).toBe(
+      "https://api.stripe.com/v1/refunds?payment_intent=pi_Paid1&limit=100",
+    );
+    for (const body of [
+      { data: [], has_more: true },
+      { data: [refund({ payment_intent: "pi_Other" })], has_more: false },
+    ]) {
+      await expect(
+        adapter([[200, body]], []).listRefunds({ providerPaymentId: "pi_Paid1" }),
+      ).rejects.toThrow("could not be read");
+    }
   });
 });

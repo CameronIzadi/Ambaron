@@ -506,11 +506,12 @@ const Env = z.object({
    */
   PASS_ENDING_NOTICE_DAYS: wholeNumber(1, 60, 7),
   /**
-   * The most refunds code records for one pass, a day apart, while the provider says the payment
-   * is still whole (docs/pass.md, rule 12). After the last, one fixed line is logged and the
-   * refund needs Cameron in Stripe.
+   * Whether the money notices about a pass (a refund gone through, a dispute, a failure of ours)
+   * go to a buyer who said STOP (docs/pass.md, rule 14). Off unless set, and nothing turns it on:
+   * it waits on counsel's answer about what a STOP revokes. Off, they are kept and told at the
+   * buyer's next text.
    */
-  PASS_REFUND_ATTEMPTS: wholeNumber(1, 10, 3),
+  PASS_NOTICES_AFTER_STOP: z.enum(["off", "on"]).default("off"),
   /**
    * How many days after the first failure of ours to reach a dealer, with no dealer email gone
    * out since, a live pass is cancelled and refunded in full (docs/pass.md, "When a failure of

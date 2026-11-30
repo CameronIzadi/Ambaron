@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import {
   allowContactCard,
   allowMessageToCustomer,
@@ -19,7 +19,7 @@ import {
   lockCustomer,
   threadHasOurText,
 } from "../db/queries.js";
-import { dealerEmails } from "../db/schema/pass.js";
+import { dealerEmails, passes } from "../db/schema/pass.js";
 import {
   type ActionKind,
   actions,
@@ -120,6 +120,11 @@ export interface OutboxDeps {
    * (src/billing/pass-refunds.ts). Left out, every refund fails before anything is asked.
    */
   refunds?: PassRefunds | undefined;
+  /**
+   * PASS_NOTICES_AFTER_STOP: true lets the money notices go to a buyer who said STOP. Off unless
+   * set, and nothing turns it on: it waits on counsel's answer about what a STOP revokes.
+   */
+  moneyNoticesAfterStop?: boolean | undefined;
 }
 
 /**
@@ -141,6 +146,15 @@ export const DEALER_EMAIL_HELD = {
   off: "the dealer channel is off, so the email was not sent",
   closed: "the email's thread was closed, or is not the buyer's, when it was to be sent",
 } as const;
+
+/**
+ * Why a money notice was not sent: the buyer had said STOP. It is kept, as this failed action,
+ * and told at their next text (docs/pass.md, rule 14).
+ */
+export const MONEY_NOTICE_HELD = "kept for a buyer who turned unasked texts off";
+
+/** Why a pass's timer text was not sent when its turn came: its pass or its moment had gone. */
+export const PASS_TIMER_HELD = "the Buying Pass's text was no longer due when it was to be sent";
 
 /** The one line sent after the contact card has been shared. Fixed, written by code. */
 export const CONTACT_CARD_LINE =
@@ -416,6 +430,17 @@ export class Outbox {
       if (held) {
         return { held };
       }
+      const timerHeld = await this.holdPassTimer(tx, actionId);
+      if (timerHeld) {
+        return { held: timerHeld };
+      }
+      const money = await this.holdMoneyNotice(tx, scope.customerId, actionId);
+      if (money === "wait") {
+        return { waiting: true as const };
+      }
+      if (money) {
+        return { held: money };
+      }
       const heldEmail = await this.holdDealerEmail(tx, scope.customerId, actionId);
       if (heldEmail) {
         return { held: heldEmail };
@@ -431,7 +456,9 @@ export class Outbox {
           and(
             eq(actions.id, actionId),
             eq(actions.status, "approved"),
-            gt(actions.updatedAt, tooOld),
+            // A money notice is never dropped for its wait (docs/pass.md, rule 14): it is held
+            // through quiet hours however long they, or an outage, last.
+            or(gt(actions.updatedAt, tooOld), sql`${actions.payload} ? 'moneyNotice'`),
           ),
         )
         .returning();
@@ -451,6 +478,10 @@ export class Outbox {
       return { expired: true as const, notice: await this.settleFailure(tx, stale, "failed") };
     });
     if (!claim) {
+      return { status: "skipped" };
+    }
+    if ("waiting" in claim) {
+      // A billing notice in the buyer's quiet hours: left approved for the sweep to send later.
       return { status: "skipped" };
     }
     if (claim.held !== undefined) {
@@ -736,6 +767,83 @@ export class Outbox {
       .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
       .returning({ id: actions.id });
     return ended ? reason : undefined;
+  }
+
+  /**
+   * Ends an approved text a pass's timer wrote unsent when its moment has gone (docs/pass.md,
+   * rule 9): a notice before the end for a pass that is no longer live or whose last moment has
+   * passed, and the text after the end past its window. Read in the claim's own transaction.
+   */
+  private async holdPassTimer(tx: Tx, actionId: string): Promise<string | undefined> {
+    const [row] = await tx
+      .select({ kind: actions.kind, payload: actions.payload })
+      .from(actions)
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .limit(1);
+    const carried =
+      row?.kind === "message.send" ? MessagePayload.safeParse(row.payload) : undefined;
+    const timer = carried?.success ? carried.data.passTimer : undefined;
+    if (!timer) {
+      return undefined;
+    }
+    const now = this.deps.clock.now();
+    const [pass] = await tx
+      .select({ status: passes.status })
+      .from(passes)
+      .where(eq(passes.id, timer.passId))
+      .limit(1);
+    const late = now.getTime() > new Date(timer.until).getTime();
+    const gone = timer.kind === "pass_ending" && pass?.status !== "live";
+    if (!late && !gone) {
+      return undefined;
+    }
+    const [ended] = await tx
+      .update(actions)
+      .set({ status: "failed", error: PASS_TIMER_HELD, updatedAt: now })
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .returning({ id: actions.id });
+    return ended ? PASS_TIMER_HELD : undefined;
+  }
+
+  /**
+   * What an approved money notice may do now (docs/pass.md, rule 14), read under the buyer's lock
+   * on the clock read now. To a buyer who said STOP it is not sent: it is ended with
+   * MONEY_NOTICE_HELD and kept, to be told at their next text (unless PASS_NOTICES_AFTER_STOP is
+   * on, which waits on counsel). In their quiet hours it waits: left approved and sent by the sweep
+   * of approved actions once the quiet hours are over. It is never dropped: the six hours an
+   * approved action may wait do not apply to it.
+   */
+  private async holdMoneyNotice(
+    tx: Tx,
+    customerId: string,
+    actionId: string,
+  ): Promise<"wait" | string | undefined> {
+    const [row] = await tx
+      .select({ kind: actions.kind, payload: actions.payload })
+      .from(actions)
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .limit(1);
+    if (row?.kind !== "message.send" || !row.payload.moneyNotice) {
+      return undefined;
+    }
+    await lockCustomer(tx, customerId);
+    const [buyer] = await tx
+      .select({ timezone: customers.timezone, unaskedOffAt: customers.unaskedOffAt })
+      .from(customers)
+      .where(eq(customers.id, customerId))
+      .limit(1);
+    const now = this.deps.clock.now();
+    if (buyer?.unaskedOffAt && !this.deps.moneyNoticesAfterStop) {
+      const [ended] = await tx
+        .update(actions)
+        .set({ status: "failed", error: MONEY_NOTICE_HELD, updatedAt: now })
+        .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+        .returning({ id: actions.id });
+      return ended ? MONEY_NOTICE_HELD : undefined;
+    }
+    return isQuiet(now, buyer?.timezone ?? DEFAULT_TIMEZONE, this.deps.quietHours)
+      ? "wait"
+      : undefined;
   }
 
   /**

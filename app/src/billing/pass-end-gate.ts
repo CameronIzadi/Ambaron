@@ -11,8 +11,8 @@
 import type { GateDeps, MessageGate } from "../agent/gates.js";
 import type { Db } from "../db/client.js";
 import { wholeMessage } from "./allowance.js";
-import { answerEndQuestion } from "./pass-store.js";
-import type { PassRefundSettings } from "./pass-wording.js";
+import { answerEndQuestion, tellHeldMoneyNotices } from "./pass-store.js";
+import type { PassSettings } from "./pass-wording.js";
 
 /** The whole messages that confirm the question. */
 export const PASS_END_YES_WORDS: readonly string[] = ["yes", "y", "yes please", "confirm"];
@@ -20,7 +20,12 @@ export const PASS_END_YES_WORDS: readonly string[] = ["yes", "y", "yes please", 
 export const PASS_END_NO_WORDS: readonly string[] = ["no", "n", "no thanks", "not yet"];
 
 export function passEndGate(
-  deps: GateDeps & { db: Db; settings: Pick<PassRefundSettings, "PASS_REFUND_ATTEMPTS"> },
+  deps: GateDeps & {
+    db: Db;
+    settings: PassSettings;
+    /** Works the refund a YES opened, at once, so the buyer's refund need not wait for housekeeping. */
+    afterEnd?: ((customerId: string) => Promise<unknown>) | undefined;
+  },
 ): MessageGate {
   return {
     name: "pass-end",
@@ -30,24 +35,57 @@ export function passEndGate(
       if (!yes && !PASS_END_NO_WORDS.includes(words)) {
         return "go_on";
       }
-      // The buyer's scope renews the event's hold first, so a run that was replaced stops here,
-      // before the owner's writes.
-      await input.scope.run(async () => undefined);
-      const send = await answerEndQuestion(deps.db, deps.outbox, {
+      const answer = await answerEndQuestion(deps.db, deps.outbox, {
         customerId: input.scope.customerId,
         eventId: input.eventId,
+        claim: input.scope.claim,
         message: input.message,
         yes,
-        settings: deps.settings,
         now: deps.clock.now(),
+        settings: deps.settings,
       });
-      if (!send) {
+      if (answer.kind === "not_ours") {
         return "go_on";
       }
-      for (const action of send) {
+      if (answer.kind === "in_flight") {
+        // Another worker is still sending this event's own answer: the try fails and the event
+        // is asked again (AGENTS.md, "Gates").
+        throw new Error(PASS_END_ANSWER_IN_FLIGHT);
+      }
+      for (const action of answer.send) {
         await deps.outbox.dispatch(input.scope, action.id);
       }
+      await deps.afterEnd?.(input.scope.customerId);
       return "handled";
+    },
+  };
+}
+
+/** Why a try of the pass's gate failed: its own answer was still being sent by another worker. */
+export const PASS_END_ANSWER_IN_FLIGHT =
+  "the answer to the buyer's word on their pass is still being sent";
+
+/**
+ * The gate that tells a buyer who said STOP, at their next text, what happened to their money
+ * while Ambaron was silent (docs/pass.md, rule 14). Every money notice that was kept unsent for
+ * the opt-out goes in one text, oldest first, each in its own fixed words, opened by one fixed
+ * line, keyed from the event so a retry adds nothing. It never handles the message: the next
+ * gate, then the model, answers it as usual.
+ */
+export function heldMoneyNoticesGate(deps: GateDeps & { db: Db }): MessageGate {
+  return {
+    name: "held-money-notices",
+    async check(input) {
+      const text = await tellHeldMoneyNotices(deps.db, deps.outbox, {
+        customerId: input.scope.customerId,
+        eventId: input.eventId,
+        claim: input.scope.claim,
+        conversationId: input.message.conversationId,
+      });
+      if (text) {
+        await deps.outbox.dispatch(input.scope, text.id);
+      }
+      return "go_on";
     },
   };
 }

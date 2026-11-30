@@ -59,13 +59,15 @@ export async function deliver(h: Harness, event: unknown): Promise<Response> {
 export function paidState(
   over: Partial<Extract<PassPresent, { kind: "paid" }>> = {},
 ): Extract<PassPresent, { kind: "paid" }> {
+  const amountPaidCents = over.amountPaidCents ?? 19_900;
   return {
     kind: "paid",
     providerPaymentId: "pi_Paid1",
-    amountPaidCents: 19_900,
+    amountPaidCents,
     promotionCode: null,
     refundedCents: 0,
     disputed: false,
+    capturedCents: amountPaidCents,
     ...over,
   };
 }
@@ -124,6 +126,9 @@ export async function bought(
   if (row?.status !== "live") {
     throw new Error("the pass did not become live");
   }
+  // A minute passes, as it would: the texts of the buying are earlier than whatever follows, so a
+  // YES is matched to a question sent after them (answerEndQuestion orders by time).
+  h.clock.advanceMinutes(1);
   return { ...who, passId: row.id, sessionId: checkout.sessionId, paymentId };
 }
 

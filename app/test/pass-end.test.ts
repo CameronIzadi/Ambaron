@@ -64,7 +64,8 @@ async function livePass(h: Harness, customerId: string, endsIn: string): Promise
         customerId,
         provider: "stand-in",
         providerSessionId: `cs_${customerId.slice(0, 8)}_${Math.random().toString(36).slice(2)}`,
-        providerPaymentId: "pi_Paid1",
+        // One payment is one pass's (the unique index `passes_payment`).
+        providerPaymentId: `pi_${Math.random().toString(36).slice(2)}`,
         offeredAt: new Date(),
         status: "live",
         boughtAt: sql`now() - interval '90 days'`,
