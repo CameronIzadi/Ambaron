@@ -30,6 +30,27 @@ describe("the dealer's fee from a listing", () => {
     });
   });
 
+  it("takes no fee by subtraction from a price of 0, and falls through as for no price with fees", () => {
+    const atZero = (over: Partial<ListingFeeFields>) =>
+      dealerFeeFromListing(fields({ price: 0, priceWithFees: 29_000, ...over }));
+    // Not "a fee of $29,000": the disclosure and the estimated fee decide, in their order.
+    expect(atZero({})).toEqual({ kind: "not_disclosed" });
+    expect(atZero({ feeDisclosure: "included" })).toEqual({ kind: "none" });
+    expect(atZero({ feeDisclosure: "no_dealer_fees" })).toEqual({ kind: "none" });
+    expect(atZero({ estimatedDealerFees: 899 })).toEqual({ kind: "disclosed", dollars: 899 });
+    // Each the same as with no price with fees at all.
+    for (const over of [{}, { feeDisclosure: "included" }, { estimatedDealerFees: 899 }]) {
+      expect(atZero(over)).toEqual(
+        dealerFeeFromListing(fields({ price: 0, priceWithFees: null, ...over })),
+      );
+    }
+    // A price of $1 is a price.
+    expect(dealerFeeFromListing(fields({ price: 1, priceWithFees: 800 }))).toEqual({
+      kind: "disclosed",
+      dollars: 799,
+    });
+  });
+
   it("gives none when the dealer charges none or puts its fee inside the price, next", () => {
     for (const feeDisclosure of ["no_dealer_fees", "included"]) {
       expect(dealerFeeFromListing(fields({ feeDisclosure })), feeDisclosure).toEqual({

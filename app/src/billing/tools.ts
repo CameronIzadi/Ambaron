@@ -53,8 +53,11 @@ export function reportSent(status: TextStatus): ToolOutput {
   }
 }
 
-/** Why no link can be texted in this run, if there is a reason. Asked before a key is taken. */
-async function whyNoLink(ctx: ToolContext, kit: ToolKit): Promise<ToolOutput | undefined> {
+/**
+ * Why no link can be texted in this run, if there is a reason. Asked before a key is taken.
+ * compare_cars asks it too before it texts a free buyer the Plus offer.
+ */
+export async function whyNoLink(ctx: ToolContext, kit: ToolKit): Promise<ToolOutput | undefined> {
   if (!ctx.plans?.connected) {
     return {
       ok: false,

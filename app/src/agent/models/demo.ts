@@ -97,8 +97,8 @@ export class DemoModel implements ModelClient {
             )
           : reply("I could not find that car. Which one do you mean?");
       }
-      // save_search, change_search, show_matches, out_the_door and upgrade_to_plus text the
-      // buyer themselves. When one was
+      // save_search, change_search, show_matches, out_the_door, compare_cars and upgrade_to_plus
+      // text the buyer themselves. When one was
       // refused, say so in a line rather than go quiet.
       if (result.ok === false) {
         return reply("Sorry, that did not work. Could you say it another way?");
@@ -174,6 +174,23 @@ export class DemoModel implements ModelClient {
         return {
           toolCalls: [toolCall("out_the_door", { listing_id: car.listing_id, plate: null })],
         };
+      }
+    }
+
+    // "Compare the 2023 CR-V and the 2019 CR-V side by side": code texts the two cars side by
+    // side on Plus, and the Plus offer on the free plan. The stand-in types no figure of either.
+    const compared = /\bcompare the (\d{4}) ([\w-]+) and the (\d{4}) ([\w-]+)\b/i.exec(text);
+    if (offered.has("compare_cars") && compared) {
+      const shown = listOf(known.cars_shown_recently);
+      const pick = (year: string | undefined, model: string | undefined) =>
+        shown.find(
+          (entry) =>
+            String(entry.year) === year &&
+            String(entry.model ?? "").toLowerCase() === (model ?? "").toLowerCase(),
+        )?.listing_id;
+      const ids = [pick(compared[1], compared[2]), pick(compared[3], compared[4])];
+      if (ids.every((id) => typeof id === "string")) {
+        return { toolCalls: [toolCall("compare_cars", { listing_ids: ids })] };
       }
     }
 
