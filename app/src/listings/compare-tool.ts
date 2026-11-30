@@ -24,6 +24,7 @@ import type { Tx } from "../db/client.js";
 import { lockCustomer, threadHasOurText } from "../db/queries.js";
 import { searches } from "../db/schema.js";
 import { storedCarCardLines, storedCarEstimate } from "../estimate/listing.js";
+import { isForSale } from "../searches/check.js";
 import { planOf } from "../searches/store.js";
 import { REPLY_FIRST } from "../searches/tools.js";
 import { COMPARE_FEWEST, COMPARE_MOST, type ComparedCar, comparisonText } from "./compare.js";
@@ -329,7 +330,9 @@ export function compareTools(kit: ToolKit): ToolDef<any>[] {
           if (rows.length !== ids.length) {
             return { refused: NOT_THE_BUYERS };
           }
-          if (rows.some((row) => row.status === "gone")) {
+          // A check stores the provider's "sold" on a shown row before the alert that tells the
+          // buyer settles it as gone, so the provider's word is read as the check reads it.
+          if (rows.some((row) => row.status === "gone" || !isForSale(row))) {
             return { refused: NO_LONGER_LISTED };
           }
           if (new Set(rows.map((row) => row.vin)).size !== rows.length) {

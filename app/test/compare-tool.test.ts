@@ -394,6 +394,38 @@ describe("what the tool refuses", () => {
     expect(await comparisonsOf(second)).toEqual([]);
   });
 
+  it("refuses a shown car the provider has reported sold, before the gone alert has settled it", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus");
+    const [a = "", b = ""] = buyer.ids;
+    const texts = sent(h, buyer).length;
+    for (const [word, refused] of [
+      ["sold", true],
+      ["pending", true],
+      ["ACTIVE", false],
+    ] as const) {
+      // As a check leaves it: the provider's word stored, the row still shown.
+      await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .update(listings)
+          .set({ status: "shown", inventoryStatus: word })
+          .where(eq(listings.id, b)),
+      );
+      const answer = await compare(contextFor(h, buyer, {}, randomUUID()), [a, b]);
+      if (refused) {
+        expect(answer, word).toEqual({
+          ok: false,
+          status: "no_longer_listed",
+          error:
+            "one of those cars is no longer listed, so nothing was compared and nothing was sent. Tell the buyer it is no longer for sale; its status in cars_shown_recently says which.",
+        });
+      } else {
+        expect(answer, word).toMatchObject({ ok: true, status: "texted" });
+      }
+    }
+    expect(sent(h, buyer).length - texts).toBe(1);
+  });
+
   it("refuses one id, four ids, a repeated id and the all-zeros id among them, as the real model sends them", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "plus", [MAZDA, TOYOTA, HONDA, MAZDA]);
