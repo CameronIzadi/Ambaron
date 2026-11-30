@@ -47,12 +47,22 @@ const PASS_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** One line of text with no line break or control character, at most `max` characters. */
 function plainWords(value: string, max: number): string | undefined {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it removes.
-  const words = value
-    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+  // Every control character becomes a space, so nothing he types can break a line of the list.
+  const words = [...value]
+    .map((char) => {
+      const code = char.charCodeAt(0);
+      return code < 32 || code === 127 ? " " : char;
+    })
+    .join("")
     .replace(/\s+/g, " ")
     .trim();
   return words.length >= 1 && words.length <= max ? words : undefined;
+}
+
+function usage(deps: PassesDeps): void {
+  for (const line of USAGE) {
+    deps.err(line);
+  }
 }
 
 function dollars(cents: number): string {
@@ -85,14 +95,14 @@ export async function runPasses(argv: readonly string[], deps: PassesDeps): Prom
         strict: true,
       });
     } catch {
-      USAGE.forEach((line) => deps.err(line));
+      usage(deps);
       return 2;
     }
     const [passId, ...how] = parsed.positionals;
     const by = typeof parsed.values.by === "string" ? plainWords(parsed.values.by, 100) : undefined;
     const words = plainWords(how.join(" "), 500);
     if (!passId || !PASS_ID.test(passId) || !by || !words) {
-      USAGE.forEach((line) => deps.err(line));
+      usage(deps);
       return 2;
     }
     const done = await recordPaidAnotherWay(deps.db, { passId, by, how: words });
@@ -109,6 +119,6 @@ export async function runPasses(argv: readonly string[], deps: PassesDeps): Prom
     );
     return 1;
   }
-  USAGE.forEach((line) => deps.err(line));
+  usage(deps);
   return 2;
 }
