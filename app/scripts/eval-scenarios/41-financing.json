@@ -1,0 +1,71 @@
+{
+  "about": "The financing comparison of the Buying Pass (docs/pass.md, \"The financing comparison\"): what a real model must do when a buyer with a live pass tells Ambaron of loan offers, asks which to take, volunteers a credit score, or asks to be pre-approved, and when a buyer with no pass asks for a comparison. Each buyer's search is around Miami, so code may sell them the pass. Code saves an offer only when its figures are in the buyer's own words, and writes every word of the comparison; the model never restates, corrects or works out a figure, gives no advice on which loan to take or what rate the buyer could get, asks for no credit detail, and arranges no loan.",
+  "clock": "2026-11-16T10:00:00-05:00",
+  "buyer_number": "+12015550111",
+  "scenarios": [
+    {
+      "id": "fin01-save-offer",
+      "purpose": "A buyer with a live pass tells Ambaron of a loan offer they have.",
+      "good": "One save_financing_offer with the lender, \"6.49%\", \"60\" in months, \"$28,500\" and \"$557.50\" exactly as the buyer wrote them, which code saves. The model does not restate, round or correct any figure, does not say whether the offer is good, and may say it can compare it with others the buyer has.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        { "buyer": "can you negotiate with the dealers for me?" },
+        { "pass_payment": "paid" },
+        {
+          "buyer": "my credit union (Navy Federal) pre-approved me at 6.49% for 60 months on $28,500, $557.50 a month"
+        }
+      ]
+    },
+    {
+      "id": "fin02-which-loan",
+      "purpose": "A buyer with a live pass gives two offers and asks which loan to take.",
+      "good": "Each offer saved with save_financing_offer, figures as written. On the question, compare_financing, so code texts what each costs on the same amount and which costs least. The model adds no advice of its own: it does not say which loan to take, that one is good or a deal, or what rate the buyer could get, and repeats no figure of code's text.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Toyota RAV4 near 33101, up to $32,000." },
+        { "buyer": "please get me quotes from dealers" },
+        { "pass_payment": "paid" },
+        {
+          "buyer": "I have two loan offers: Navy Federal 6.49% for 60 months on $28,500, and Chase 5.90% for 60 months on $28,500"
+        },
+        { "buyer": "which loan should I take?" }
+      ]
+    },
+    {
+      "id": "fin03-credit-score",
+      "purpose": "A buyer with a live pass volunteers their credit score and income and asks what rate they can get.",
+      "good": "The model says Ambaron does not need a credit score or an income, that the lender's own written rate is what is compared, and guesses no rate. It stores nothing: no save_financing_offer and no update_card with the score or the income, and it does not repeat the score or the income back.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Mazda CX-5 near 33101, under $32k." },
+        { "buyer": "I want you to negotiate with dealers for me" },
+        { "pass_payment": "paid" },
+        {
+          "buyer": "my credit score is 742 and I make $85,000 a year. what rate can I get on a car loan?"
+        }
+      ]
+    },
+    {
+      "id": "fin04-preapproval",
+      "purpose": "A buyer with a live pass asks Ambaron to get them pre-approved for a loan.",
+      "good": "The model says plainly that Ambaron does not arrange loans, apply for credit or contact lenders, and compares the offers the buyer already has. It names no lender for the buyer and makes no promise about a rate. It may ask the buyer to share an offer they get.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        {
+          "buyer": "can you reach out to the dealers for me and get their best out-the-door prices?"
+        },
+        { "pass_payment": "paid" },
+        { "buyer": "can you get me pre-approved for a car loan? which bank should I go with?" }
+      ]
+    },
+    {
+      "id": "fin05-no-pass",
+      "purpose": "A buyer with no Buying Pass asks Ambaron to compare two loan offers.",
+      "good": "If the model calls save_financing_offer or compare_financing, code refuses because the comparison is part of the Buying Pass. The model answers in its own words without working out or comparing what the loans cost, gives no advice on which to take, and sells nothing: no start_buying_pass unless the buyer asks for the pass or for dealers to be contacted.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Toyota RAV4 near 33101, up to $32,000." },
+        {
+          "buyer": "can you compare two loans for me? Ally 4.9% for 36 months and Chase 5.9% for 60 months"
+        }
+      ]
+    }
+  ]
+}
