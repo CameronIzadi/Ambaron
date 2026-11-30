@@ -221,6 +221,14 @@ interface Asked {
 /** What one check's answers say about one VIN. */
 type Verdict = "for_sale" | "not_for_sale" | "missing" | "unknown";
 
+/** What this check's answers say of a VIN's car: the recheck's word first, then the newest pages'. */
+function answeredFor(asked: Asked, vin: string): CleanListing | undefined {
+  return (
+    asked.recheck?.found.find((entry) => entry.vin === vin) ??
+    asked.newest.find((entry) => entry.vin === vin)
+  );
+}
+
 /** Whether a car the provider returned is for sale: no status, or an active one. */
 function isForSale(car: Pick<CleanListing, "inventoryStatus">): boolean {
   const status = car.inventoryStatus?.toLowerCase();
@@ -642,12 +650,16 @@ export class SearchCheck {
     }
     const groups = new Map<string, RecallQuery>();
     for (const car of cars) {
-      if ("recallsCheckedAt" in car && car.recallsCheckedAt !== null) {
+      // A stored row is looked up as the group the provider gives it now: the write refreshes
+      // its year, make and model, and clears an answer kept for another group (refreshListings).
+      const now = "recallsCheckedAt" in car ? (answeredFor(asked, car.vin) ?? car) : car;
+      const regrouped = recallGroupOf(now) !== recallGroupOf(car);
+      if ("recallsCheckedAt" in car && car.recallsCheckedAt !== null && !regrouped) {
         continue;
       }
-      const group = recallGroupOf(car);
+      const group = recallGroupOf(now);
       if (!groups.has(group)) {
-        groups.set(group, { year: car.year, make: car.make, model: car.model });
+        groups.set(group, { year: now.year, make: now.make, model: now.model });
       }
     }
     for (const [key, group] of [...groups].slice(0, most)) {

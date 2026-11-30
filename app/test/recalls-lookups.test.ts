@@ -388,6 +388,96 @@ describe("a Plus buyer's scheduled check", () => {
     ]);
   });
 
+  /**
+   * A shown 2019 CR-V stored with 2019's answer, which the provider now lists as a 2025 at a
+   * lower price: a price drop the check will tell of, of another model year.
+   */
+  async function regroupedCar(h: Harness, scope: Scope, searchId: string) {
+    const car = newCrv(h, 2019, 25_000);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.insert(listings).values({
+        customerId: scope.customerId,
+        searchId,
+        provider: "stand-in",
+        providerRef: car.id,
+        vin: car.vin,
+        year: 2019,
+        make: "Honda",
+        model: "CR-V",
+        trim: "EX",
+        price: 25_000,
+        status: "shown",
+        origin: "saved",
+        firstSeenAt: h.clock.now(),
+        lastSeenAt: h.clock.now(),
+        shownAt: h.clock.now(),
+        shownPrice: 25_000,
+        recallCount: 3,
+        recallPark: true,
+        recallsCheckedAt: h.clock.now(),
+        expiresAt: new Date(h.clock.now().getTime() + 30 * 86_400_000),
+      }),
+    );
+    fakeListings(h).remove(car.vin);
+    fakeListings(h).add({ ...car, year: 2025, price: 24_000, price_with_fees: 24_000 });
+    return car.vin;
+  }
+
+  it("looks a car up again as its new model year when the provider changes it, and keeps no other year's answer", async () => {
+    const { h, scope, searchId } = await due("plus");
+    // The stand-in lists one campaign for a 2025 CR-V here.
+    recallsOf(h).setAnswer({ year: 2025, make: "Honda", model: "CR-V" }, [
+      { NHTSACampaignNumber: "25V990701", ReportReceivedDate: "01/02/2025" },
+    ]);
+    await regroupedCar(h, scope, searchId);
+    const before = recallsOf(h).calls;
+    const pass = await checkFor(h).run();
+    expect(pass).toMatchObject({ found: 1 });
+    expect(recallsOf(h).queries.slice(before)).toEqual([
+      { year: 2025, make: "Honda", model: "CR-V" },
+    ]);
+    expect(await recallColumns(h, searchId)).toEqual([
+      expect.objectContaining({ year: 2025, recallCount: 1, recallPark: false, checked: true }),
+    ]);
+  });
+
+  it("clears the answer of a car whose model year changed when no lookup is made for it", async () => {
+    const h = harness(database, {
+      script: searchScript({}),
+      settings: { RECALL_LOOKUPS_PER_CHECK: "0" },
+    });
+    const buyer = await greetedBuyer(h);
+    await setPlan(h, buyer.scope, "plus");
+    h.clock.advanceMinutes(PAST_OVERLAP_MINUTES);
+    const searchId = await runningSearch(h, buyer.scope, { nextCheckAt: h.clock.now() });
+    await regroupedCar(h, buyer.scope, searchId);
+    await checkFor(h).run();
+    expect(await recallColumns(h, searchId)).toEqual([
+      expect.objectContaining({ year: 2025, recallCount: null, recallPark: null, checked: false }),
+    ]);
+  });
+
+  it("keeps the answer of a car whose model year, make and model the provider did not change", async () => {
+    const { h, scope, searchId } = await due("plus");
+    const vin = await regroupedCar(h, scope, searchId);
+    // Back to a 2019, still at the lower price: the same group as stored.
+    fakeListings(h).remove(vin);
+    fakeListings(h).add({
+      vin,
+      year: 2019,
+      make: "Honda",
+      model: "CR-V",
+      price: 24_000,
+      price_with_fees: 24_000,
+    });
+    const before = recallsOf(h).calls;
+    await checkFor(h).run();
+    expect(recallsOf(h).calls).toBe(before);
+    expect(await recallColumns(h, searchId)).toEqual([
+      expect.objectContaining({ year: 2019, recallCount: 3, recallPark: true, checked: true }),
+    ]);
+  });
+
   it("makes no lookup for a Free buyer", async () => {
     const { h, searchId } = await due("free");
     newCrv(h, 2021);

@@ -177,7 +177,8 @@ export async function storeListings(
 /**
  * Brings the stored rows of one search up to date with what a provider just returned for
  * them: the facts, when they were last seen and when they end. A car the provider answered
- * for is no longer missing, so its missing_since is cleared. Rows are matched by VIN; a car
+ * for is no longer missing, so its missing_since is cleared. A car whose model year, make or
+ * model changed loses its stored recall answer, which was for the group it had. Rows are matched by VIN; a car
  * this search does not hold is skipped. The status is left to the caller. Owner role only:
  * the run role may not change these columns.
  */
@@ -190,7 +191,13 @@ export async function refreshListings(
   const refreshed: ListingRow[] = [];
   for (const listing of found) {
     const [stored] = await tx
-      .select({ id: listings.id, shownAt: listings.shownAt })
+      .select({
+        id: listings.id,
+        shownAt: listings.shownAt,
+        year: listings.year,
+        make: listings.make,
+        model: listings.model,
+      })
       .from(listings)
       .where(and(eq(listings.searchId, searchId), eq(listings.vin, listing.vin)))
       .limit(1)
@@ -198,6 +205,10 @@ export async function refreshListings(
     if (!stored) {
       continue;
     }
+    // A recall answer is for one model year, make and model. When the provider now says the car
+    // is of another, the answer kept would be another model year's recalls, so it is cleared in
+    // the same write and the car is looked up again as its new group (the review of 2026-11-29).
+    const regrouped = recallGroupOf(stored) !== recallGroupOf(listing);
     const [row] = await tx
       .update(listings)
       .set({
@@ -205,6 +216,7 @@ export async function refreshListings(
         lastSeenAt: now,
         missingSince: null,
         expiresAt: listingExpiry(now, stored.shownAt !== null),
+        ...(regrouped ? { recallCount: null, recallPark: null, recallsCheckedAt: null } : {}),
       })
       .where(eq(listings.id, stored.id))
       .returning();
