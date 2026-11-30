@@ -236,7 +236,7 @@ describe.skipIf(!onServer)("the dealer list on a real Postgres server", () => {
         agreedByRole: "Internet Sales Director",
         evidence: "yes",
       }),
-    ).toEqual({ status: "accepted" });
+    ).toEqual({ status: "accepted", confirmation: "channel_off" });
     const adapter = new FakeDealerEmail();
     const deps = {
       adapter,

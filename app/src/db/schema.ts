@@ -575,9 +575,11 @@ export type ListingStatus = "considered" | "shown" | "passed" | "gone";
 /**
  * Where a stored car came from. "saved" is a first result, stored when a search was saved or
  * changed: the buyer's to ask for, never news. "check" is a car a scheduled check found: news
- * until an alert settles it.
+ * until an alert settles it. "reach" is the one car the reach shown before paying keeps at a
+ * dealer (docs/pass.md): the check neither counts it as held nor offers it as news, and takes it
+ * over as its own find when its newest cars name it, so the reach never changes an alert.
  */
-export type ListingOrigin = "saved" | "check";
+export type ListingOrigin = "saved" | "check" | "reach";
 
 /**
  * One car in one buyer's search, as cleaned by the listing desk (docs/listings.md). Only cars

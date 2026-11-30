@@ -20,6 +20,7 @@ import type { IngestResult } from "../events/router.js";
 import { type InboundEvent, MOST_FOUND_ITEMS, type SearchFound } from "../events/types.js";
 import { type ListingDesk, MOST_VINS } from "../listings/desk.js";
 import {
+  adoptReachCars,
   type ListingRow,
   markListingsGone,
   markListingsPassed,
@@ -622,7 +623,9 @@ export class SearchCheck {
 
     // New: no row for that VIN in this search (rule 8), and for sale. A car the provider lists
     // as sold or pending is not stored: it could only ever be news that it is gone.
-    const known = new Set(stored.map((row) => row.vin));
+    // A car the reach shown before paying kept (origin "reach") is not held for this: the reach
+    // must not stop a new car's alert, so its row is taken over below as this check's find.
+    const known = new Set(stored.filter((row) => row.origin !== "reach").map((row) => row.vin));
     const fresh = newest.filter((car) => isForSale(car) && !known.has(car.vin));
     const asked: Asked = { at, newest, recheck, fresh, similar: new Map(), recalls: new Map() };
 
@@ -848,6 +851,13 @@ export class SearchCheck {
       const drops = this.priceDrops(refreshed.filter((row) => !goneIds.has(row.id)));
       // Every fresh car is stored, whether or not this event names it: those it leaves out are
       // the search's backlog, offered by a later check until they run out.
+      // A fresh car the reach had kept becomes this check's find, as if the reach never ran.
+      await adoptReachCars(
+        tx,
+        search.id,
+        asked.fresh.map((car) => car.vin),
+        now,
+      );
       await storeListings(tx, search.customerId, search.id, asked.fresh, now, "check");
       // After the fresh cars are stored, so that they take the answer too. Only rows with no
       // answer are written: one stored is never replaced.

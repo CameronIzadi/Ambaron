@@ -324,6 +324,13 @@ export const dealers = pgTable(
     agreedOptinId: uuid("agreed_optin_id"),
     /** The one time the fixed question about future requests was put to this dealer. */
     askedAboutFutureAt: ts("asked_about_future_at"),
+    /**
+     * Until when a reach has claimed the reading of this dealer's site, so two reaches never read
+     * it at once (docs/pass.md, "The reach shown before paying"). A lease: it lapses by itself.
+     */
+    siteClaimedUntil: ts("site_claimed_until"),
+    /** Whose claim it is: storing the reading and letting the claim go both need it. */
+    siteClaimToken: uuid("site_claim_token"),
   },
   (t) => [uniqueIndex("dealers_provider_ref").on(t.provider, t.providerRef)],
 );
@@ -694,4 +701,82 @@ export const dealerQuoteLines = pgTable(
     cents: integer("cents").notNull(),
   },
   (t) => [uniqueIndex("dealer_quote_lines_position").on(t.quoteId, t.position)],
+);
+
+// Who asked for the pass (docs/pass.md, "Who asked, and the waitlist by state").
+
+/** What came of a buyer's latest ask for the pass. */
+export type PassAskOutcome = "not_on_sale" | "not_in_state" | "too_few_dealers" | "offered";
+
+/** One dealer a reach looked at, as pass_asks keeps it. */
+export interface ReachMember {
+  /** The provider's id for the dealer. */
+  providerRef: string;
+  /** The dealer on Ambaron's list, or null when it could not be put on it. */
+  dealerId: string | null;
+  /** The car the reach kept at the dealer, or null. */
+  listingId: string | null;
+  /** Whether the reach settled this dealer; one not settled stays not known when counted again. */
+  settled: boolean;
+}
+
+/**
+ * One row for each buyer who asked start_buying_pass for the pass, of their latest ask: the search
+ * it was about, the state and ZIP code of that search, what came of it, and the reach's numbers
+ * when one was worked out. Read by state for not_in_state, it is the waitlist by state. Written
+ * only by owner-role code (src/billing/pass-asks.ts); a buyer's run may read its own row and write
+ * none. It goes with the buyer's customers row (ON DELETE CASCADE).
+ */
+export const passAsks = pgTable(
+  "pass_asks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    /** The search of the latest ask; null only once that search's row is gone. */
+    searchId: uuid("search_id"),
+    /** The search's state, two letters, from its ZIP code; null when the ZIP code is not known. */
+    state: text("state"),
+    zip: text("zip").notNull(),
+    outcome: text("outcome").$type<PassAskOutcome>().notNull(),
+    /** The tool's key of the latest ask, so a second try of the same event is not counted twice. */
+    lastAskKey: text("last_ask_key").notNull(),
+    /**
+     * The order of the latest ask's event (events.arrival): an older attempt never overwrites a
+     * newer ask.
+     */
+    lastAskArrival: bigint("last_ask_arrival", { mode: "number" }).notNull(),
+    firstAskedAt: ts("first_asked_at").notNull(),
+    lastAskedAt: ts("last_asked_at").notNull(),
+    asks: integer("asks").notNull().default(1),
+    /** When the reach below was worked out, for the search named here; null when none was. */
+    reachAt: ts("reach_at"),
+    dealersWithCar: integer("dealers_with_car"),
+    dealersLooked: integer("dealers_looked"),
+    reachable: integer("reachable"),
+    byAgreed: integer("by_agreed"),
+    byPublished: integer("by_published"),
+    notReachable: integer("not_reachable"),
+    saidNo: integer("said_no"),
+    notKnown: integer("not_known"),
+    /** True when the provider's answer was cut at its page: dealers_with_car is then a floor. */
+    dealersWithCarFloor: boolean("dealers_with_car_floor"),
+    /**
+     * The distinct Florida dealers with a matching car for sale in the provider's answer, before
+     * dealers found to be one store were counted once: what dealers_with_car is counted again
+     * from.
+     */
+    dealersFound: integer("dealers_found"),
+    /**
+     * The dealers the reach looked at, as owner code recorded them: each dealer on the list (or
+     * none, when it could not be put on it), its car, and whether it was settled. A fresh reach
+     * is counted again from these alone.
+     */
+    reachMembers: jsonb("reach_members").$type<ReachMember[]>(),
+  },
+  (t) => [
+    uniqueIndex("pass_asks_customer").on(t.customerId),
+    index("pass_asks_outcome_state").on(t.outcome, t.state),
+  ],
 );
