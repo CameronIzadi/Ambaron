@@ -1278,6 +1278,7 @@ describe("tools offered by kind of run", () => {
     expect(names("customer")).toEqual([
       "car_details",
       "change_search",
+      "compare_financing",
       "create_task",
       "end_search",
       "manage_plan",
@@ -1286,6 +1287,7 @@ describe("tools offered by kind of run", () => {
       "remember_observation",
       "reply_to_customer",
       "resume_search",
+      "save_financing_offer",
       "save_search",
       "show_matches",
       "start_buying_pass",
@@ -1301,6 +1303,7 @@ describe("tools offered by kind of run", () => {
     expect(withPayments("customer")).toEqual([
       "car_details",
       "change_search",
+      "compare_financing",
       "create_task",
       "end_search",
       "manage_plan",
@@ -1310,6 +1313,7 @@ describe("tools offered by kind of run", () => {
       "remember_observation",
       "reply_to_customer",
       "resume_search",
+      "save_financing_offer",
       "save_search",
       "show_matches",
       "start_buying_pass",
@@ -1333,13 +1337,14 @@ describe("tools offered by kind of run", () => {
           .sort(),
       ).toEqual(["send_alert", "send_nothing"]);
     }
-    // A run a dealer's email started is offered record_quote and nothing else.
+    // A run a dealer's email started is offered record_quote and record_dealer_financing and
+    // nothing else.
     for (const on of [{}, { payOnBehalf: true }]) {
       expect(
         toolsFor("dealer", on)
           .map((tool) => tool.name)
           .sort(),
-      ).toEqual(["record_quote"]);
+      ).toEqual(["record_dealer_financing", "record_quote"]);
     }
   });
 });

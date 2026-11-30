@@ -68,6 +68,7 @@ describe("how an optional argument is declared to the model", () => {
     expect(ALL.map((spec) => spec.name).sort()).toEqual([
       "car_details",
       "change_search",
+      "compare_financing",
       "create_task",
       "end_search",
       "manage_plan",
@@ -77,6 +78,7 @@ describe("how an optional argument is declared to the model", () => {
       "remember_observation",
       "reply_to_customer",
       "resume_search",
+      "save_financing_offer",
       "save_search",
       "send_alert",
       "send_nothing",
@@ -261,6 +263,9 @@ describe("every tool's arguments go through that one step", () => {
     const seen: string[] = [];
     for (const spec of ALL) {
       const ctx = contextFor(spec.name);
+      // A tool whose every argument is optional (compare_financing) is not refused by its
+      // schema for a missing one: it runs, and refuses in its own words in this bare context.
+      const allOptional = (flatShape(spec.parameters)?.required ?? []).length === 0;
       for (const [key, property] of optionalsOf(spec.parameters)) {
         const nothings: unknown[] = [null];
         if (property.type === "string") {
@@ -275,7 +280,11 @@ describe("every tool's arguments go through that one step", () => {
           // about this one: it never saw it.
           const output = await executeTool(ctx, spec.name, JSON.stringify({ [key]: nothing }));
           const label = `${spec.name}.${key} = ${JSON.stringify(nothing)}`;
-          expect(String(output.error), label).toMatch(/^invalid arguments: /);
+          if (allOptional) {
+            expect(String(output.error), label).not.toMatch(/^invalid arguments: /);
+          } else {
+            expect(String(output.error), label).toMatch(/^invalid arguments: /);
+          }
           expect(String(output.error), label).not.toContain(`at ${key}`);
           checked += 1;
         }
@@ -309,8 +318,11 @@ describe("every tool's arguments go through that one step", () => {
       "change_search.wishes",
       "change_search.year_max",
       "change_search.year_min",
+      "compare_financing.down_payment",
       "create_task.due_at",
       "out_the_door.plate",
+      "save_financing_offer.amount",
+      "save_financing_offer.monthly_payment",
       "save_search.body_types",
       "save_search.colors",
       "save_search.drivetrains",
@@ -331,9 +343,10 @@ describe("every tool's arguments go through that one step", () => {
       "save_search.year_min",
       "show_matches.count",
     ]);
-    // Null for each, and a blank and spaces as well for the five that are text (out_the_door's
-    // plate among them: a list of allowed words is text to the model).
-    expect(checked).toBe(seen.length + 2 * 5);
+    // Null for each, and a blank and spaces as well for the eight that are text (out_the_door's
+    // plate among them: a list of allowed words is text to the model; and the financing
+    // comparison's down payment, amount and monthly payment).
+    expect(checked).toBe(seen.length + 2 * 8);
   });
 
   it("refuses the all-zeros id for every required id of every tool, before the tool runs", async () => {

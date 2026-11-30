@@ -26,7 +26,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("ca9d7f06f4098b9d1f470403272c6fe51b647ab09c6caa820994ef3b4c35dd9a");
+    expect(hash(RULES)).toBe("7fdbf5f3c7b5482c7a5cfe97af66befb6693e0dc789435b6cdac576b5437b475");
     expect(hash(ALERT_RULES)).toBe(
       "87a9f0a86fc9ba682ed844e328cf258d73ce1c05ef693453ddc6f62ce1f30d31",
     );
@@ -45,13 +45,13 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "d34544c4c7d363607b6feb505243ed76db4c5501b39907996b731a9e89616f49",
+      "df97b1a224152c726e6df09d015f75ff4578de2deb10144b0fc68ba67f5e167b",
     );
   });
 
-  it("offers a dealer's run record_quote alone, declared to the model the same way", () => {
+  it("offers a dealer's run record_quote and record_dealer_financing alone, declared to the model the same way", () => {
     // A dealer's run has no rules yet and nothing starts one, so it is pinned apart from KINDS:
-    // its one tool, with the payment stand-in on and off, as the model is sent it: after
+    // its two tools, with the payment stand-in on and off, as the model is sent them: after
     // declareForStrictMode, which makes every argument required and the optional ones nullable.
     const declared = (payOnBehalf: boolean) =>
       toolsFor("dealer", { payOnBehalf }).map((tool) => ({
@@ -62,9 +62,12 @@ describe("what the model is sent that does not vary", () => {
       ["dealer", declared(false)],
       ["dealer+pay", declared(true)],
     ];
-    expect(toolsFor("dealer").map((tool) => tool.name)).toEqual(["record_quote"]);
+    expect(toolsFor("dealer").map((tool) => tool.name)).toEqual([
+      "record_quote",
+      "record_dealer_financing",
+    ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "c2e85154c7b569cb59280763f2a2926ba99a6621c5fd7902a88e034e474f7639",
+      "f0a48e70fa1db54ed9536da45fd674cab5cc662832636c1791442c69d11e4f0f",
     );
   });
 });
@@ -92,9 +95,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "0451199862ca875346dc6db5732775a095be66e31b2015bceb053dfb19c2f3f2",
-      third_party: "83f1f7e877e31a6f95739373c28d939eb71b692a0ca332aef41cf0a2cdaf3d08",
-      system: "923b291d4b1c4f5fbee62f0d64244cb53a3b658bb9c7811e6d0fde119d1670da",
+      customer: "9d91a6987cac34c3f275a2ae6a3d446b0fddbe29a8e6b3c05f401e5a61aaf43f",
+      third_party: "7186e604774958b83552a744a1a8abe90255b17b5389b2ca825618b6f9341199",
+      system: "47f53310f73d6020e1e8bbdaa02d4554cfdd21ab7bdeaad9128d0f37818ea8d3",
       alert: "543f9e6c503f9cf8c0a5cc76210ebec3647d0f84bf55689ee2ce4a6254cdd80a",
     });
   });
@@ -111,7 +114,8 @@ describe("the rule lines each part of phase 1 adds", () => {
         expect(part, name).toEqual({ buyer: [], alert: [] });
       }
     }
-    expect(PASS_RULE_LINES.buyer).toHaveLength(4);
+    // Four about the pass, and five about its financing comparison.
+    expect(PASS_RULE_LINES.buyer).toHaveLength(9);
     expect(PASS_RULE_LINES.alert).toEqual([]);
     expect(RULES).toBe(
       [BASE_RULES, ...FEATURE_RULE_LINES.buyer, ...PASS_RULE_LINES.buyer].join("\n"),

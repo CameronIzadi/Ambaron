@@ -23,6 +23,7 @@ import {
   type Trust,
 } from "../db/schema.js";
 import { ClaimLost, customerScope, type Scope, systemRun } from "../db/scope.js";
+import type { FinancingRecorder } from "../dealers/financing-store.js";
 import { storeInboundEmail } from "../dealers/inbound.js";
 import type { QuoteRecorder } from "../dealers/quote-store.js";
 import { MAX_ATTEMPTS, STALE_CLAIM_MINUTES } from "../events/router.js";
@@ -110,6 +111,11 @@ export interface RunnerDeps {
    * "The written quote"). Left out, no quote can be recorded.
    */
   quotes?: QuoteRecorder;
+  /**
+   * Stores the loan offers a buyer has for the financing comparison, with what code found of
+   * their figures (docs/pass.md, "The financing comparison"). Left out, none can be saved.
+   */
+  financing?: FinancingRecorder;
   /** SIMILAR_CALLS_AT_SAVE, for the search tools. Left out, a save asks for no statistics. */
   similarCallsAtSave?: number;
   /** RECALL_LOOKUPS_AT_SAVE, for the search tools. Left out, a save looks up no recalls. */
@@ -780,6 +786,7 @@ export class Runner {
       recalls: this.deps.recalls,
       planSettings: this.deps.planSettings,
       quotes: this.deps.quotes,
+      financing: this.deps.financing,
       similarCallsAtSave: this.deps.similarCallsAtSave,
       recallLookupsAtSave: this.deps.recallLookupsAtSave,
       flagSettings: this.deps.flags,

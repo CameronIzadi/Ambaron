@@ -27,6 +27,8 @@ import {
   tasks,
 } from "../db/schema.js";
 import { ClaimLost, type Scope } from "../db/scope.js";
+import type { FinancingRecorder } from "../dealers/financing-store.js";
+import { financingTools } from "../dealers/financing-tools.js";
 import type { QuoteRecorder } from "../dealers/quote-store.js";
 import { dealerTools } from "../dealers/tools.js";
 import { estimateTools } from "../estimate/tools.js";
@@ -111,6 +113,12 @@ export interface ToolContext {
    * (docs/dealers.md, "The written quote"). The only way a tool stores one. Left out, none can be.
    */
   quotes?: QuoteRecorder | undefined;
+  /**
+   * Stores the loan offers a buyer has, from the buyer's own words or a dealer's email, with what
+   * code found of their figures (docs/pass.md, "The financing comparison"). The only way a tool
+   * stores one. Left out, none can be.
+   */
+  financing?: FinancingRecorder | undefined;
   /**
    * The thresholds of the red flags (docs/listings.md, "Red flags"). Given with planSettings,
    * car_details hands a buyer whose plan has red flags each car's flags in code's words. Left
@@ -1052,6 +1060,8 @@ const ALL_TOOLS: ToolDef<any>[] = [
   // with the Buying Pass. Both lists are empty until those parts add their tools.
   ...estimateTools(KIT),
   ...dealerTools(KIT),
+  // The Buying Pass's financing comparison (docs/pass.md, "The financing comparison").
+  ...financingTools(KIT),
 ];
 
 /**

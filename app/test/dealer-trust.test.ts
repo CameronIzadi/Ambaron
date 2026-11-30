@@ -34,18 +34,20 @@ const contextAt = (trust: Trust, payOnBehalf: boolean): ToolContext =>
 const everyTool = () => toolMarks().map((tool) => tool.name);
 
 describe("a run a dealer's email starts", () => {
-  it("is offered record_quote alone, with or without the payment stand-in", () => {
+  it("is offered record_quote and record_dealer_financing alone, with or without the payment stand-in", () => {
     for (const payOnBehalf of [false, true]) {
       expect(toolsFor("dealer", { payOnBehalf }).map((tool) => tool.name)).toEqual([
         "record_quote",
+        "record_dealer_financing",
       ]);
     }
   });
 
   it("is refused every other tool there is by executeTool, before anything runs", async () => {
     expect(everyTool().length).toBeGreaterThan(10);
+    const its = ["record_quote", "record_dealer_financing"];
     for (const payOnBehalf of [false, true]) {
-      for (const name of everyTool().filter((tool) => tool !== "record_quote")) {
+      for (const name of everyTool().filter((tool) => !its.includes(tool))) {
         const ctx = contextAt("dealer", payOnBehalf);
         expect(await executeTool(ctx, name, "{}"), name).toEqual({
           ok: false,
@@ -56,17 +58,19 @@ describe("a run a dealer's email starts", () => {
     }
   });
 
-  it("is the only kind of run offered record_quote", async () => {
+  it("is the only kind of run offered record_quote and record_dealer_financing", async () => {
     for (const trust of ["customer", "third_party", "system", "alert"] as const) {
       for (const payOnBehalf of [false, true]) {
-        expect(
-          toolsFor(trust, { payOnBehalf }).map((tool) => tool.name),
-          `${trust} ${payOnBehalf}`,
-        ).not.toContain("record_quote");
-        expect(
-          await executeTool(contextAt(trust, payOnBehalf), "record_quote", "{}"),
-          trust,
-        ).toEqual({ ok: false, error: `the tool "record_quote" is not available in this run` });
+        for (const name of ["record_quote", "record_dealer_financing"]) {
+          expect(
+            toolsFor(trust, { payOnBehalf }).map((tool) => tool.name),
+            `${trust} ${payOnBehalf}`,
+          ).not.toContain(name);
+          expect(
+            await executeTool(contextAt(trust, payOnBehalf), name, "{}"),
+            `${trust} ${name}`,
+          ).toEqual({ ok: false, error: `the tool "${name}" is not available in this run` });
+        }
       }
     }
   });

@@ -26,6 +26,7 @@ import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
 import { FakeSiteReader } from "./dealers/fake-site.js";
+import { FinancingStore } from "./dealers/financing-store.js";
 import type { DealerOutreach } from "./dealers/outreach.js";
 import { OwnSiteReader } from "./dealers/own-site.js";
 import { QuoteStore } from "./dealers/quote-store.js";
@@ -515,6 +516,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // A dealer's written quotes, stored with code's own check. Only record_quote reaches it, and
     // only a dealer's run is offered that, which nothing starts yet.
     quotes: new QuoteStore({ db, clock, toleranceCents: config.QUOTE_TAX_TOLERANCE_CENTS }),
+    // The loan offers a buyer has, for the Buying Pass's financing comparison: saved only from
+    // figures found in the buyer's own words or a dealer's own email.
+    financing: new FinancingStore({
+      db,
+      clock,
+      offersMax: config.FINANCING_OFFERS_MAX,
+      toleranceCents: config.FINANCING_PAYMENT_TOLERANCE_CENTS,
+    }),
     similarCallsAtSave: config.SIMILAR_CALLS_AT_SAVE,
     recallLookupsAtSave: config.RECALL_LOOKUPS_AT_SAVE,
     flags: config,
