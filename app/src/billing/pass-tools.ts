@@ -14,7 +14,7 @@ import { threadHasOurText } from "../db/queries.js";
 import { customers } from "../db/schema.js";
 import { isFloridaZip, passZipOf } from "./pass-florida.js";
 import { readBuyerPass } from "./pass-store.js";
-import { passEndDate } from "./pass-wording.js";
+import { type EndAsk, passEndDate } from "./pass-wording.js";
 import { LINK_REPLY_FIRST, reportSent } from "./tools.js";
 
 /** What the model is told when PASS_SALES is off or payments are not connected. */
@@ -68,7 +68,21 @@ function alreadyLive(until: string | undefined): ToolOutput {
   };
 }
 
-/** The tools of the Buying Pass's purchase. */
+/** What the model is told when the buyer has no live pass to end. */
+export const PASS_NONE_TO_END: ToolOutput = {
+  ok: false,
+  error:
+    "the buyer has no live Buying Pass, so there is nothing to end. Tell the buyer, and do not say anything about a refund.",
+};
+
+/** What the model is told once the question is on its way: the buyer's own YES decides. */
+const QUESTION_SENT: ToolOutput = {
+  ok: true,
+  status: "sent",
+  note: "Code has texted the buyer one question that says what ending the pass would mean. Nothing has changed yet: the pass ends only if they reply YES. Do not repeat the question or say the pass is ended.",
+};
+
+/** The tools of the Buying Pass. */
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds tools with different argument types.
 export function passTools(kit: ToolKit): ToolDef<any>[] {
   const startBuyingPass: ToolDef<Record<string, never>> = {
@@ -164,5 +178,44 @@ export function passTools(kit: ToolKit): ToolDef<any>[] {
     },
   };
 
-  return [startBuyingPass];
+  const endBuyingPass: ToolDef<{ reason: EndAsk }> = {
+    name: "end_buying_pass",
+    description:
+      "Text the buyer one question, in words code writes, that says what ending their Buying Pass now would mean, and asks them to reply YES. It changes nothing by itself: the pass ends only on their YES. Use with reason cancel when the buyer asks to cancel or end their pass or to stop dealer contact, and with reason bought_a_car when the buyer says they bought a car.",
+    args: z.strictObject({
+      reason: z
+        .enum(["cancel", "bought_a_car"])
+        .describe(
+          "cancel when the buyer asks to cancel or end the pass; bought_a_car when they say they bought a car.",
+        ),
+    }),
+    trust: ["customer"],
+    label: "plan",
+    // The question must be the buyer's latest text from Ambaron for their YES to count, so the run
+    // says nothing after it.
+    endsRun: true,
+    async run(ctx, args) {
+      const passes = ctx.passes;
+      if (!passes) {
+        return PASS_NONE_TO_END;
+      }
+      if (!kit.mayText(ctx)) {
+        return { ok: false, error: "no more texts can go to the buyer in this run. Stop here." };
+      }
+      const asked = await passes.askToEnd({
+        customerId: ctx.scope.customerId,
+        reason: args.reason,
+        textKey: ctx.nextKey("end_buying_pass"),
+        runId: ctx.runId,
+        conversationId: ctx.conversationId,
+      });
+      if ("refused" in asked) {
+        return PASS_NONE_TO_END;
+      }
+      const status = await kit.dispatchText(ctx, asked.action);
+      return status === "sent" || status === "already_sent" ? QUESTION_SENT : reportSent(status);
+    },
+  };
+
+  return [startBuyingPass, endBuyingPass];
 }

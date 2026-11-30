@@ -69,6 +69,7 @@ describe("how an optional argument is declared to the model", () => {
       "car_details",
       "change_search",
       "create_task",
+      "end_buying_pass",
       "end_search",
       "manage_plan",
       "out_the_door",

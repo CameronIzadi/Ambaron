@@ -7,7 +7,7 @@
 // (docs/billing.md, rule 12): each ask takes the next `lookup_seq` under the buyer's lock, and
 // an answer is applied only while that number is still the latest.
 
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer, allowPassRefund } from "../agent/policy.js";
 import { cleanLabel } from "../core/clean.js";
@@ -21,11 +21,22 @@ import {
   type PassStatus,
   passes,
 } from "../db/schema/pass.js";
-import { actions, billingAccounts, customers } from "../db/schema.js";
+import { actions, billingAccounts, customers, messages } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import type { PassChanged } from "../events/types.js";
 import type { BuyerPass } from "./entitlements.js";
-import { PASS_LINK, type PassRefundSettings, passLiveText } from "./pass-wording.js";
+import {
+  cancelledWithRefundText,
+  type EndAsk,
+  endQuestionText,
+  PASS_CANCELLED_TEXT,
+  PASS_ENDED_ON_WORD_TEXT,
+  PASS_ENDED_SINCE_CONTACTED_TEXT,
+  PASS_LINK,
+  PASS_STAYS_OPEN_TEXT,
+  type PassRefundSettings,
+  passLiveText,
+} from "./pass-wording.js";
 import type { PassPresent } from "./payments.js";
 
 /** The longest promotion code kept, after cleanLabel. The CHECK on the column says the same. */
@@ -425,6 +436,252 @@ async function settlePaidPass(
     attemptsBefore: pass.refundAttempts,
   });
   return { again: refund ? soon(input.now) : later(input.now), refund };
+}
+
+/**
+ * Whether dealer outreach has begun for the buyer since `since` (docs/pass.md, "Outreach
+ * begun"): any email to a dealer of the buyer's recorded since then that is sent, being sent, or
+ * unknown, since an unknown one may have reached a dealer. One approved and not yet claimed does
+ * not count: ending the pass in the same transaction under the buyer's lock is what stops it, as
+ * the outbox's claim asks whether outreach is allowed under that same lock (holdDealerEmail).
+ * Read in the caller's transaction, which holds the buyer's lock.
+ */
+export async function outreachBegun(tx: Tx, customerId: string, since: Date): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: actions.id })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.customerId, customerId),
+        eq(actions.kind, "email.send"),
+        inArray(actions.status, ["sending", "sent", "unknown"]),
+        sql`${actions.createdAt} >= ${since.toISOString()}::timestamptz`,
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+/** How long the buyer's YES or NO to the question end_buying_pass sent is waited for. */
+export const END_QUESTION_HOURS = 24;
+
+/** The key of the fixed answer a gate gives to one event's YES or NO: one answer an event. */
+export function passEndAnswerKey(eventId: string): string {
+  return idempotencyKey("pass-end-answer", eventId);
+}
+
+/** Why end_buying_pass could not ask its question. */
+export type EndAskRefused = "no_live_pass";
+
+/**
+ * What end_buying_pass does (docs/pass.md, "Ending on the buyer's word"), as the owner role under
+ * the buyer's lock: a pass that has run out is ended first; then, for the buyer's live pass, the
+ * question that says exactly what ending it now would mean, chosen from stored rows (whether
+ * outreach has begun, and what was paid), is recorded with the tool's key, and the request is
+ * stored with its reason, the moment and that key. Nothing else about the pass changes. A second
+ * ask replaces the first: only the latest question can be answered.
+ */
+export async function askToEndPass(
+  db: Db,
+  outbox: Outbox,
+  input: {
+    customerId: string;
+    reason: EndAsk;
+    textKey: string;
+    runId: string;
+    conversationId: string;
+    now: Date;
+  },
+): Promise<{ action: ActionRow } | { refused: EndAskRefused }> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const earlier = await outbox.findByKey(tx, input.textKey);
+    if (earlier) {
+      return { action: earlier };
+    }
+    await endExpiredIn(tx, input.customerId);
+    const [pass] = await tx
+      .select({
+        id: passes.id,
+        startsAt: passes.startsAt,
+        amountPaidCents: passes.amountPaidCents,
+      })
+      .from(passes)
+      .where(and(eq(passes.customerId, input.customerId), eq(passes.status, "live")))
+      .limit(1);
+    if (!pass?.startsAt) {
+      return { refused: "no_live_pass" as const };
+    }
+    const begun = await outreachBegun(tx, input.customerId, pass.startsAt);
+    const { action } = await outbox.record(tx, {
+      customerId: input.customerId,
+      runId: input.runId,
+      kind: "message.send",
+      idempotencyKey: input.textKey,
+      payload: {
+        conversationId: input.conversationId,
+        body: endQuestionText(input.reason, begun, pass.amountPaidCents ?? 0),
+      },
+      status: "approved",
+      grant: allowMessageToCustomer("the fixed question before a Buying Pass is ended"),
+    });
+    await tx
+      .update(passes)
+      .set({
+        endAskedReason: input.reason,
+        endAskedAt: input.now,
+        endQuestionKey: input.textKey,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(passes.id, pass.id));
+    return { action };
+  });
+}
+
+/**
+ * The buyer's whole-message YES or NO to the question end_buying_pass sent, as the pass's gate
+ * hands it over (src/billing/pass-end-gate.ts), decided in one owner-role transaction under the
+ * buyer's lock. Undefined, changing nothing, unless the buyer has a live pass with a request
+ * waiting, the message came within END_QUESTION_HOURS of the request, the question was sent, and
+ * it is the latest text of ours in the thread before this message. Then:
+ * - NO clears the request and answers PASS_STAYS_OPEN_TEXT.
+ * - YES ends the pass, deciding the outcome now from the rows as they are: a cancel with no
+ *   outreach begun ends it refunded and records the refund; a cancel after outreach began ends
+ *   it cancelled, with no refund; bought a car ends it purchased, with no refund.
+ * The answer is keyed from the event, so a retry of the event finds it and changes nothing more;
+ * the texts to send are returned, the refund before the answer.
+ */
+export async function answerEndQuestion(
+  db: Db,
+  outbox: Outbox,
+  input: {
+    customerId: string;
+    eventId: string;
+    message: { id: string; conversationId: string; createdAt: Date };
+    yes: boolean;
+    settings: Pick<PassRefundSettings, "PASS_REFUND_ATTEMPTS">;
+    now: Date;
+  },
+): Promise<ActionRow[] | undefined> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const key = passEndAnswerKey(input.eventId);
+    const answered = await outbox.findByKey(tx, key);
+    if (answered) {
+      return [answered];
+    }
+    const [pass] = await tx
+      .select({
+        id: passes.id,
+        startsAt: passes.startsAt,
+        amountPaidCents: passes.amountPaidCents,
+        reason: passes.endAskedReason,
+        askedAt: passes.endAskedAt,
+        questionKey: passes.endQuestionKey,
+      })
+      .from(passes)
+      .where(and(eq(passes.customerId, input.customerId), eq(passes.status, "live")))
+      .limit(1);
+    if (!pass?.reason || !pass.askedAt || !pass.questionKey || !pass.startsAt) {
+      return undefined;
+    }
+    const age = input.message.createdAt.getTime() - pass.askedAt.getTime();
+    if (age < 0 || age >= END_QUESTION_HOURS * 3_600_000) {
+      return undefined;
+    }
+    const question = await outbox.findByKey(tx, pass.questionKey);
+    if (question?.status !== "sent" || !question.providerRef) {
+      return undefined;
+    }
+    if (!(await isLatestOurs(tx, input.message, question.providerRef))) {
+      return undefined;
+    }
+    const record = async (body: string) =>
+      (
+        await outbox.record(tx, {
+          customerId: input.customerId,
+          kind: "message.send",
+          idempotencyKey: key,
+          payload: { conversationId: input.message.conversationId, body, notice: true },
+          status: "approved",
+          grant: allowMessageToCustomer(
+            "the fixed answer to the buyer's word on their Buying Pass",
+          ),
+        })
+      ).action;
+    if (!input.yes) {
+      await tx
+        .update(passes)
+        .set({
+          endAskedReason: null,
+          endAskedAt: null,
+          endQuestionKey: null,
+          updatedAt: sql`now()`,
+        })
+        .where(eq(passes.id, pass.id));
+      return [await record(PASS_STAYS_OPEN_TEXT)];
+    }
+    const paid = pass.amountPaidCents ?? 0;
+    if (pass.reason === "bought_a_car") {
+      await endLivePass(tx, { passId: pass.id, customerId: input.customerId, reason: "purchased" });
+      return [await record(PASS_ENDED_ON_WORD_TEXT)];
+    }
+    if (await outreachBegun(tx, input.customerId, pass.startsAt)) {
+      await endLivePass(tx, { passId: pass.id, customerId: input.customerId, reason: "cancelled" });
+      // Whether the question offered a refund is read from the question itself, so the answer
+      // says why there is none when a dealer was emailed after it was asked.
+      const offered = paid > 0 && question.payload.body === endQuestionText("cancel", false, paid);
+      return [await record(offered ? PASS_ENDED_SINCE_CONTACTED_TEXT : PASS_ENDED_ON_WORD_TEXT)];
+    }
+    await endLivePass(tx, {
+      passId: pass.id,
+      customerId: input.customerId,
+      reason: "refunded",
+      refundCase: "cancel_before_outreach",
+    });
+    const refund = await recordPassRefund(tx, outbox, {
+      passId: pass.id,
+      customerId: input.customerId,
+      refundCase: "cancel_before_outreach",
+      attemptsBefore: 0,
+      settings: input.settings,
+      now: input.now,
+    });
+    const text = await record(paid > 0 ? cancelledWithRefundText(paid) : PASS_CANCELLED_TEXT);
+    return refund ? [refund, text] : [text];
+  });
+}
+
+/**
+ * Whether the latest text of ours in the thread before this message is the one the provider
+ * took under this reference: a YES answers only the question it came straight after.
+ */
+async function isLatestOurs(
+  tx: Tx,
+  message: { id: string; conversationId: string },
+  providerRef: string,
+): Promise<boolean> {
+  const [own] = await tx
+    .select({ seq: messages.seq })
+    .from(messages)
+    .where(eq(messages.id, message.id))
+    .limit(1);
+  if (!own) {
+    return false;
+  }
+  const [latest] = await tx
+    .select({ externalId: messages.externalId })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.conversationId, message.conversationId),
+        eq(messages.direction, "out"),
+        lt(messages.seq, own.seq),
+      ),
+    )
+    .orderBy(desc(messages.seq))
+    .limit(1);
+  return latest?.externalId?.endsWith(`:${providerRef}`) === true;
 }
 
 /** A pass a timer about its end is owed for, and the moment the timer is about. */

@@ -26,6 +26,77 @@ export function passEndingText(endsAt: Date, timezone: string, settings: PassSet
 }
 
 /**
+ * A pass's price as the texts write an amount paid: "$199", or "$99.50" when it has cents. The
+ * amount is what the provider said was paid, so a promotion code's discount is never stated as
+ * the full price.
+ */
+export function dollarsText(cents: number): string {
+  const dollars = cents / 100;
+  return Number.isInteger(dollars)
+    ? `$${dollars.toLocaleString("en-US")}`
+    : `$${dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** Why the buyer asked end_buying_pass to end their pass. */
+export type EndAsk = "cancel" | "bought_a_car";
+
+/**
+ * The one question end_buying_pass texts, chosen by code from stored rows (docs/pass.md, "Ending
+ * on the buyer's word"). It says exactly what ending now would mean, and asks for a YES; nothing
+ * changes until the buyer gives one. With $199 paid:
+ * - cancel, no dealer email gone out: "I can cancel your Buying Pass and refund your $199 in full,
+ *   because no dealer has been contacted yet. Reply YES to cancel it."
+ * - cancel, outreach begun: "I can end your Buying Pass and stop writing to dealers for you.
+ *   Dealers have already been contacted, so the $199 isn't refunded. Reply YES to end it."
+ * - bought a car: "Did you buy the car? Reply YES and I'll close your Buying Pass and stop writing
+ *   to dealers for you. Reply NO if you're still looking." Worded so that keeping the pass means
+ *   saying they did not buy (Cameron, 2026-11-29).
+ * A pass a code made free took no money, so its two cancel questions say nothing of a refund.
+ */
+export function endQuestionText(reason: EndAsk, outreachBegun: boolean, paidCents: number): string {
+  if (reason === "bought_a_car") {
+    return "Did you buy the car? Reply YES and I'll close your Buying Pass and stop writing to dealers for you. Reply NO if you're still looking.";
+  }
+  if (!outreachBegun) {
+    return paidCents > 0
+      ? `I can cancel your Buying Pass and refund your ${dollarsText(paidCents)} in full, because no dealer has been contacted yet. Reply YES to cancel it.`
+      : "I can cancel your Buying Pass, since no dealer has been contacted yet. Reply YES to cancel it.";
+  }
+  return paidCents > 0
+    ? `I can end your Buying Pass and stop writing to dealers for you. Dealers have already been contacted, so the ${dollarsText(paidCents)} isn't refunded. Reply YES to end it.`
+    : "I can end your Buying Pass and stop writing to dealers for you. Reply YES to end it.";
+}
+
+/**
+ * The answer to a YES that cancels a pass before any dealer email went out, with its refund
+ * recorded. "Banks usually take 5 to 10 business days to show it" rests on Stripe's guide
+ * "Refund and cancel payments" (docs.stripe.com/refunds, "Trace a refund", read 2026-11-29): the
+ * customer sees the refund as a credit approximately 5 to 10 business days later, depending on
+ * the bank. Sent only when code has decided the refund and recorded it (the brief's rule that a
+ * text states a refund only then).
+ */
+export function cancelledWithRefundText(paidCents: number): string {
+  return `Your Buying Pass is cancelled and your ${dollarsText(paidCents)} refund is on its way to the card you paid with. Banks usually take 5 to 10 business days to show it.`;
+}
+
+/** The answer to a YES that cancels a pass a code made free: there is nothing to refund. */
+export const PASS_CANCELLED_TEXT = "Your Buying Pass is cancelled.";
+
+/** The answer to a YES that ends a pass after outreach began, or because the buyer bought a car. */
+export const PASS_ENDED_ON_WORD_TEXT =
+  "Your Buying Pass has ended, and I've stopped writing to dealers for you.";
+
+/**
+ * The answer to a YES to cancel when the question offered a refund and a dealer has been emailed
+ * since: the outcome is decided at the YES, from the rows as they are then.
+ */
+export const PASS_ENDED_SINCE_CONTACTED_TEXT =
+  "Your Buying Pass has ended, and I've stopped writing to dealers for you. It isn't refunded, because a dealer has been contacted since I asked.";
+
+/** The answer to a NO to the question: nothing changes. */
+export const PASS_STAYS_OPEN_TEXT = "Okay, your Buying Pass stays open.";
+
+/**
  * Sent once after a pass has ended at its time, as an unasked text (the pass_ended timer). It
  * offers no new pass and no refund.
  */

@@ -1,8 +1,11 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { call } from "../src/agent/models/scripted.js";
+import { answerEndQuestion } from "../src/billing/pass-store.js";
 import type { Database } from "../src/db/client.js";
-import { lockArrival, lockCustomer } from "../src/db/queries.js";
+import { ensureCustomerConversation, lockArrival, lockCustomer } from "../src/db/queries.js";
 import {
+  actions,
   customerIdentities,
   customers,
   events,
@@ -12,7 +15,8 @@ import {
 } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { openThread } from "../src/dealers/threads.js";
-import { freshDatabase, harness, newPhone, replyOnce } from "./helpers.js";
+import { byBuyerText, freshDatabase, harness, newPhone, replyOnce } from "./helpers.js";
+import { bought, passRow } from "./pass-helpers.js";
 
 // What only a real Postgres server can show: several connections at the same moment.
 // PGlite has one connection, so there every transaction already waits for the one before.
@@ -349,6 +353,111 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
       await Promise.allSettled([email]);
     }
     expect((await email)?.status).toBe("accepted");
+  });
+
+  it("never lets a cancel and the claim of an email to a dealer interleave: whichever takes the buyer's lock first decides", async () => {
+    // The cancel's YES decides under the buyer's lock whether outreach has begun, and ends the
+    // pass; the outbox's claim of an email asks whether outreach is allowed under the same lock,
+    // in the step that moves it to sending. Each is held at the lock behind a holder, the two
+    // queued in a known order, and released together.
+    const script = byBuyerText({
+      "cancel my pass": (_request, outputs) =>
+        outputs.length === 0 ? [call("end_buying_pass", { reason: "cancel" })] : undefined,
+    });
+    for (const first of ["cancel", "claim"] as const) {
+      const h = harness(database, {
+        script,
+        settings: { DEALER_EMAIL: "stand-in", DEALER_EMAIL_DOMAIN: "deals.ambaron.test" },
+      });
+      const who = await bought(h);
+      const { actionId } = await systemRun(h.ambaron.db, async (tx) => {
+        const thread = await openThread(tx, {
+          customerId: who.customerId,
+          counterparty: "dealer",
+          theirAddress: "sales@dealer.example",
+          domain: "deals.ambaron.test",
+        });
+        const [row] = await tx
+          .insert(actions)
+          .values({
+            customerId: who.customerId,
+            kind: "email.send",
+            idempotencyKey: `email-${first}-${who.customerId}`,
+            payload: { threadId: thread.id, subject: "A price, please", text: "Hello" },
+            status: "approved",
+            policyReason: "for a test",
+            createdAt: sql`now()`,
+            updatedAt: sql`now()`,
+          })
+          .returning({ id: actions.id });
+        return { actionId: row?.id ?? "" };
+      });
+      await h.text(who.phone, "cancel my pass");
+      const conversationId = await who.scope.run((tx) =>
+        ensureCustomerConversation(tx, who.customerId),
+      );
+      const [yes] = await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .insert(messages)
+          .values({
+            customerId: who.customerId,
+            conversationId,
+            direction: "in",
+            senderKind: "customer",
+            body: "yes",
+            createdAt: h.clock.now(),
+          })
+          .returning(),
+      );
+      const cancel = () =>
+        answerEndQuestion(h.ambaron.db, h.ambaron.outbox, {
+          customerId: who.customerId,
+          eventId: `yes-${first}`,
+          message: {
+            id: yes?.id ?? "",
+            conversationId,
+            createdAt: yes?.createdAt ?? h.clock.now(),
+          },
+          yes: true,
+          settings: h.ambaron.config,
+          now: h.clock.now(),
+        });
+      const claim = () => h.ambaron.outbox.dispatch(who.scope, actionId);
+      const held = gate();
+      const letGo = gate();
+      const holder = systemRun(h.ambaron.db, async (tx) => {
+        await lockCustomer(tx, who.customerId);
+        held.open();
+        await letGo.opened;
+      });
+      let both: [Promise<unknown>, Promise<unknown>] | undefined;
+      try {
+        await held.opened;
+        const one = first === "cancel" ? cancel() : claim();
+        await until(async () => (await waitingForLock()) === 1, `the ${first} waits`);
+        const two = first === "cancel" ? claim() : cancel();
+        await until(async () => (await waitingForLock()) === 2, "both wait");
+        both = [one, two];
+      } finally {
+        letGo.open();
+        await holder;
+      }
+      await Promise.all(both ?? []);
+      const [email] = await systemRun(h.ambaron.db, (tx) =>
+        tx.select({ status: actions.status }).from(actions).where(eq(actions.id, actionId)),
+      );
+      const pass = await passRow(h, who.passId);
+      if (first === "cancel") {
+        // Cancelled first: nothing had begun, so it is refunded, and the email is not sent.
+        expect(pass.endReason).toBe("refunded");
+        expect(email?.status).toBe("failed");
+      } else {
+        // Claimed first: the email went, so outreach had begun and nothing is refunded.
+        expect(email?.status).toBe("sent");
+        expect(pass.endReason).toBe("cancelled");
+        expect(pass.refundCase).toBeNull();
+      }
+    }
   });
 
   it("never shows a later event of a buyer before an earlier one", async () => {

@@ -12,6 +12,7 @@ import { Alerts } from "./alerts/runner.js";
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
+import { passEndGate } from "./billing/pass-end-gate.js";
 import { passOutreach } from "./billing/pass-outreach.js";
 import { PassRefunder } from "./billing/pass-refunds.js";
 import { Passes } from "./billing/pass-service.js";
@@ -384,6 +385,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   const gates: readonly MessageGate[] = overrides.gates ?? [
     optOutGate({ ...gateDeps, db }),
     ...(overrides.welcome === false ? [] : [welcomeGate(gateDeps)]),
+    // The buyer's YES or NO to the question before a Buying Pass ends: before the allowance, so a
+    // buyer past their month's messages can still end a pass (docs/pass.md).
+    passEndGate({ ...gateDeps, db, settings: config }),
     allowanceGate({ ...gateDeps, plans: billing, commands }),
   ];
   const runner = new Runner({

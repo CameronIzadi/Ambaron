@@ -14,7 +14,9 @@ import type { PassChanged } from "../events/types.js";
 import type { Vault } from "../secrets/vault.js";
 import {
   applyPassAnswer,
+  askToEndPass,
   claimPassLookup,
+  type EndAskRefused,
   endExpiredFor,
   endExpiredPasses,
   type OfferRefused,
@@ -27,7 +29,12 @@ import {
   startPassLookup,
   storeOffer,
 } from "./pass-store.js";
-import { type PassRefundSettings, type PassSettings, passOfferText } from "./pass-wording.js";
+import {
+  type EndAsk,
+  type PassRefundSettings,
+  type PassSettings,
+  passOfferText,
+} from "./pass-wording.js";
 import {
   type PassCheckout,
   type PassPresent,
@@ -130,6 +137,17 @@ export interface PassLinks {
    * reported as live.
    */
   endIfOver(customerId: string): Promise<void>;
+  /**
+   * Records the one question that says what ending the buyer's live pass now would mean, and the
+   * request it answers (docs/pass.md, "Ending on the buyer's word"). Changes nothing else.
+   */
+  askToEnd(input: {
+    customerId: string;
+    reason: EndAsk;
+    textKey: string;
+    runId: string;
+    conversationId: string;
+  }): Promise<{ action: ActionRow } | { refused: EndAskRefused }>;
   /**
    * Makes a pass checkout for the buyer and stores it as an offered pass, with the text that
    * offers it, in one transaction (docs/pass.md, rule 2). Throws when the provider fails.
@@ -276,6 +294,16 @@ export class Passes implements PassEvents, PassLinks {
       }
     }
     return done;
+  }
+
+  askToEnd(input: {
+    customerId: string;
+    reason: EndAsk;
+    textKey: string;
+    runId: string;
+    conversationId: string;
+  }): Promise<{ action: ActionRow } | { refused: EndAskRefused }> {
+    return askToEndPass(this.deps.db, this.deps.outbox, { ...input, now: this.deps.clock.now() });
   }
 
   async endIfOver(customerId: string): Promise<void> {
