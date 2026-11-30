@@ -26,7 +26,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("6cc1eeaec1b69cd3ca8b4fa5ddfe6ea10d7a9c46333a6ee5ba433e47ff0c0913");
+    expect(hash(RULES)).toBe("0f79b6dc43390fb14c2fff5e3be8278ca179561cb2696365108bb1bc80e5bd2b");
     expect(hash(ALERT_RULES)).toBe(
       "87a9f0a86fc9ba682ed844e328cf258d73ce1c05ef693453ddc6f62ce1f30d31",
     );
@@ -45,7 +45,7 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "f0b81f5ce3bdb821f30201907051a10e08d9243e4f63a0d34d704d49c41ff46b",
+      "30c1a0af549703c371d3e7b05faf24677aebed219b360119cfefcc550abe9e0b",
     );
   });
 
@@ -93,9 +93,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "e7e3a158b21b1df2e805bc32dd73b9d5e4fe38aced90f7e2aaecaa6de0052aaa",
-      third_party: "dd64707af106875d856977c890cfdd804967ea25f2c16419f34caa43a241dfdd",
-      system: "a871e3c18944899b1c8527944131db48db74a2bf04c7614e76f0345cd0393c8f",
+      customer: "ba2ed8c35f91c7dc97eb74c8546a8f257bd12cab921dd3244ddce3bd603ef1a7",
+      third_party: "dff9b12b4f72dc32635db6f4cf9bc9b7cfec80f848d383b9e0b89bcc7ce8500d",
+      system: "561bfefb21283b431d0253d99a5a6bede78955393e9a33902c52e14cb719bb6f",
       alert: "543f9e6c503f9cf8c0a5cc76210ebec3647d0f84bf55689ee2ce4a6254cdd80a",
     });
   });
@@ -112,7 +112,7 @@ describe("the rule lines each part of phase 1 adds", () => {
         expect(part, name).toEqual({ buyer: [], alert: [] });
       }
     }
-    expect(PASS_RULE_LINES.buyer).toHaveLength(7);
+    expect(PASS_RULE_LINES.buyer).toHaveLength(6);
     expect(PASS_RULE_LINES.alert).toEqual([]);
     expect(RULES).toBe(
       [BASE_RULES, ...FEATURE_RULE_LINES.buyer, ...PASS_RULE_LINES.buyer].join("\n"),

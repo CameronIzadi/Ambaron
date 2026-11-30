@@ -14,8 +14,9 @@ import { passEndDate } from "../src/billing/pass-wording.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { passes } from "../src/db/schema/pass.js";
-import { customers } from "../src/db/schema.js";
+import { type ActionStatus, actions, customers } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
+import { ensureDealer } from "../src/dealers/directory.js";
 import { openThread } from "../src/dealers/threads.js";
 import { byBuyerText, freshDatabase, harness, newPhone } from "./helpers.js";
 
@@ -64,6 +65,47 @@ async function threadOf(customerId: string, counterparty: "dealer" | "shipper") 
   );
 }
 
+/** A thread of the live pass with a dealer of its own on the list. */
+async function passThread(customerId: string, passId: string) {
+  const ref = randomUUID();
+  const dealer = await ensureDealer(database.db, {
+    provider: "stand-in",
+    providerRef: ref,
+    name: `Dealer ${ref.slice(0, 4)}`,
+    website: null,
+  });
+  const thread = await systemRun(database.db, (tx) =>
+    openThread(tx, {
+      customerId,
+      counterparty: "dealer",
+      theirAddress: `sales-${ref.slice(0, 6)}@dealer.example`,
+      domain: "deals.example.org",
+      about: {
+        passId,
+        listingId: null,
+        dealerId: dealer.id,
+        wave: 1,
+        reachedBy: "published_sales_address",
+      },
+    }),
+  );
+  return { threadId: thread.id, dealerId: dealer.id };
+}
+
+/** An email.send action of one thread, in the status given. */
+async function emailOn(customerId: string, threadId: string, status: ActionStatus) {
+  await systemRun(database.db, (tx) =>
+    tx.insert(actions).values({
+      customerId,
+      kind: "email.send",
+      idempotencyKey: `email-${randomUUID()}`,
+      payload: { threadId, subject: "Quote", text: "Hello" },
+      status,
+      policyReason: "test",
+    }),
+  );
+}
+
 const forModel = (customerId: string, onSale: boolean) =>
   customerScope(database.db, customerId).run((tx) =>
     passForModel(tx, { customerId, onSale, settings: SETTINGS, timezone: "America/New_York" }),
@@ -76,26 +118,63 @@ describe("buyer_pass", () => {
     expect(await forModel(buyer, false)).toEqual({ on_sale: false, status: "none" });
   });
 
-  it("gives a live pass's last day on the buyer's clock, the dealers written to and what happens next", async () => {
+  it("gives a live pass's last day on the buyer's clock, and what happens next while no dealer has been written to", async () => {
     const buyer = await newCustomer();
     await givePass(buyer, "live");
-    await threadOf(buyer, "dealer");
-    await threadOf(buyer, "dealer");
-    // A shipper's thread is not a dealer written to.
-    await threadOf(buyer, "shipper");
+    // The control: threads with a dealer that have sent nothing, and an email only approved, are
+    // no dealer written to.
     const [pass] = await systemRun(database.db, (tx) =>
-      tx.select({ endsAt: passes.endsAt }).from(passes).where(eq(passes.customerId, buyer)),
+      tx
+        .select({ id: passes.id, endsAt: passes.endsAt })
+        .from(passes)
+        .where(eq(passes.customerId, buyer)),
     );
+    const one = await passThread(buyer, pass?.id ?? "");
+    await passThread(buyer, pass?.id ?? "");
+    await threadOf(buyer, "dealer");
+    await emailOn(buyer, one.threadId, "approved");
     expect(await forModel(buyer, true)).toEqual({
       on_sale: true,
       status: "live",
       live_until: passEndDate(pass?.endsAt as Date, "America/New_York", SETTINGS),
-      dealers_written_to: 2,
+      dealers_written_to: 0,
       next_step: PASS_NEXT_STEP,
     });
     expect(PASS_NEXT_STEP).toBe(
       "No dealer is emailed until the buyer approves the first email, which code texts them first.",
     );
+  });
+
+  it("counts the distinct dealers of the live pass with an email sending, sent or unknown, and then gives no next step", async () => {
+    const buyer = await newCustomer();
+    await givePass(buyer, "live");
+    const [pass] = await systemRun(database.db, (tx) =>
+      tx.select({ id: passes.id }).from(passes).where(eq(passes.customerId, buyer)),
+    );
+    const passId = pass?.id ?? "";
+    const sent = await passThread(buyer, passId);
+    const unknown = await passThread(buyer, passId);
+    const sending = await passThread(buyer, passId);
+    const failed = await passThread(buyer, passId);
+    await emailOn(buyer, sent.threadId, "sent");
+    // Two emails to one dealer are one dealer.
+    await emailOn(buyer, sent.threadId, "sent");
+    await emailOn(buyer, unknown.threadId, "unknown");
+    await emailOn(buyer, sending.threadId, "sending");
+    await emailOn(buyer, failed.threadId, "failed");
+    // A shipper's thread is not a dealer written to, whatever it sent.
+    const shipper = await systemRun(database.db, (tx) =>
+      openThread(tx, {
+        customerId: buyer,
+        counterparty: "shipper",
+        theirAddress: `shipper-${randomUUID().slice(0, 6)}@ship.example`,
+        domain: "deals.example.org",
+      }),
+    );
+    await emailOn(buyer, shipper.id, "sent");
+    const note = await forModel(buyer, true);
+    expect(note).toMatchObject({ status: "live", dealers_written_to: 3 });
+    expect(note).not.toHaveProperty("next_step");
   });
 
   it("gives an ended pass as ended, and a live row past its end as ended too", async () => {
