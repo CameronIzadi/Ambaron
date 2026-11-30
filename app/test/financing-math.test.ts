@@ -1,8 +1,10 @@
-// The financing comparison's arithmetic (src/dealers/financing-math.ts) against figures worked
-// out by hand. Each payment below was worked with the formula
-//   payment = A * r / (1 - (1 + r)^-n),   r = APR / 12,
-// in 60-digit decimal arithmetic outside this code, and rounded half up to the cent; the exact
-// value is written beside it, so the rounding can be seen.
+// The financing comparison's arithmetic (src/dealers/financing-math.ts), held two ways that do not
+// call it. The table's figures were worked outside this code with Python's exact fractions: the
+// regular payment is the amortisation formula rounded half up to the cent, and the interest is the
+// schedule's, each month's interest on the balance rounded half up and the last payment whatever
+// clears the balance. And a second working in this file, by another form of the formula (the
+// amount over the sum of each month's discount) and a schedule written apart, is compared with the
+// code on generated loans.
 
 import { describe, expect, it } from "vitest";
 import {
@@ -12,70 +14,98 @@ import {
   monthlyPaymentCents,
 } from "../src/dealers/financing-math.js";
 
-describe("the monthly payment, against hand-worked figures", () => {
-  it.each([
-    // $28,500 at 6.49% for 60 months: 557.5017... -> $557.50; 60 payments $33,450.00.
-    [2_850_000, 6490, 60, 55_750, 3_345_000, 495_000],
-    // $28,500 at 5.90% for 60 months: 549.6606... -> $549.66; $32,979.60; interest $4,479.60.
-    [2_850_000, 5900, 60, 54_966, 3_297_960, 447_960],
-    // A rate of zero: the amount over the term, $475.00, and no interest.
-    [2_850_000, 0, 60, 47_500, 2_850_000, 0],
-    // 96 months: $20,000 at 7.25%: 275.1692... -> $275.17; $26,416.32; interest $6,416.32.
-    [2_000_000, 7250, 96, 27_517, 2_641_632, 641_632],
-    // A small amount: $500 at 3.5% for 12 months: 42.4608... -> $42.46; interest $9.52.
-    [50_000, 3500, 12, 4246, 50_952, 952],
-    // $35,000 at 12.99% for 72 months: 702.4089... -> $702.41; interest $15,573.52.
-    [3_500_000, 12_990, 72, 70_241, 5_057_352, 1_557_352],
-    // A third decimal: $28,500 at 6.125% for 48 months: 670.9578... -> $670.96.
-    [2_850_000, 6125, 48, 67_096, 3_220_608, 370_608],
-    // The top rate: $10,000 at 29.999% for 36 months: 424.5102... -> $424.51.
-    [1_000_000, 29_999, 36, 42_451, 1_528_236, 528_236],
-    // $28,500 at 6.49% for 72 months: 478.9473... -> $478.95.
-    [2_850_000, 6490, 72, 47_895, 3_448_440, 598_440],
-  ])(
-    "%i cents at %i thousandths of a percent for %i months",
-    (amount, apr, months, monthly, total, interest) => {
-      expect(loanCost(amount, apr, months)).toEqual({
-        monthlyCents: monthly,
-        totalCents: total,
-        interestCents: interest,
-      });
-    },
-  );
+const Q = 1_200_000n;
+const halfUp = (num: bigint, den: bigint) => (2n * num + den) / (2n * den);
 
-  it("never lets the payments fall short of the amount", () => {
-    // $1.00 at 0.001% for 96 months: the formula gives 1.0417 cents, nearest is 1 cent, which
-    // would pay back 96 cents. The least covering payment, 2 cents, is taken instead.
-    expect(monthlyPaymentCents(100, 1, 96)).toBe(2);
-    // $1.00 at zero for 96 months: 1.0417 cents rounded up.
-    expect(monthlyPaymentCents(100, 0, 96)).toBe(2);
-    // A zero rate that divides evenly is exact.
-    expect(loanCost(1_200_000, 0, 48)).toEqual({
-      monthlyCents: 25_000,
-      totalCents: 1_200_000,
-      interestCents: 0,
+/**
+ * The regular payment by another form: the exact payment X makes the amount equal the payments
+ * discounted, A = X * sum over k of (1 + r)^-k, so X = A * (q + p)^n over the sum of
+ * q^k * (q + p)^(n - k), for k from 1 to n.
+ */
+function paymentBySum(amount: number, apr: number, months: number): bigint {
+  const a = BigInt(amount);
+  const p = BigInt(apr);
+  const n = BigInt(months);
+  if (p === 0n) {
+    return halfUp(a, n);
+  }
+  let sum = 0n;
+  for (let k = 1n; k <= n; k += 1n) {
+    sum += Q ** k * (Q + p) ** (n - k);
+  }
+  return halfUp(a * (Q + p) ** n, sum);
+}
+
+/** The schedule, written apart from the code's. */
+function interestBySchedule(amount: number, apr: number, months: number, payment: bigint) {
+  let balance = BigInt(amount);
+  let interest = 0n;
+  for (let month = 1; month <= months; month += 1) {
+    const due = halfUp(balance * BigInt(apr), Q);
+    interest += due;
+    const owed = balance + due;
+    if (month === months || owed <= payment) {
+      return { interest: Number(interest), last: Number(owed) };
+    }
+    balance = owed - payment;
+  }
+  throw new Error("unreachable");
+}
+
+describe("what a loan costs, against figures worked outside the code", () => {
+  it.each([
+    // amount, rate (thousandths of a percent), months, monthly, interest, last payment
+    // $28,500 at 6.49% for 60 months: $557.50 a month, $4,950.12 of interest, the last $557.62.
+    [2_850_000, 6490, 60, 55_750, 495_012, 55_762],
+    [2_850_000, 5900, 60, 54_966, 447_972, 54_978],
+    // A rate of zero: no interest, and the payments add up to the amount exactly.
+    [2_850_000, 0, 60, 47_500, 0, 47_500],
+    [2_850_001, 0, 60, 47_500, 0, 47_501],
+    // 96 months, and the highest rate.
+    [2_850_000, 6490, 96, 38_137, 811_116, 38_101],
+    [2_850_000, 30_000, 60, 92_207, 2_682_444, 92_231],
+    // One cent: a payment of nothing and one last cent, with no interest.
+    [1, 6490, 60, 0, 0, 1],
+    // The largest amount at the highest rate for the longest term.
+    [100_000_000, 30_000, 96, 2_757_662, 164_735_442, 2_757_552],
+    // Half-cent edges a float gets wrong: $10,000.21 at 0.001% for 60, $77,999.87 at 0.001% for 13.
+    [1_000_021, 1, 60, 16_667, 25, 16_693],
+    [7_799_987, 1, 13, 600_002, 47, 600_010],
+    [2_000_000, 7250, 96, 27_517, 641_616, 27_501],
+    [50_000, 3500, 12, 4246, 954, 4248],
+    [3_500_000, 12_990, 72, 70_241, 1_557_338, 70_227],
+    [2_850_000, 6125, 48, 67_096, 370_597, 67_085],
+    [1_000_000, 29_999, 36, 42_451, 528_234, 42_449],
+  ])("%i cents at %i for %i months", (amount, apr, months, monthly, interest, last) => {
+    expect(loanCost(amount, apr, months)).toEqual({
+      monthlyCents: monthly,
+      interestCents: interest,
+      totalCents: amount + interest,
+      lastPaymentCents: last,
     });
   });
 
-  it("pays back at least the amount for every loan, generated", () => {
-    let state = 7;
+  it("agrees with a second working on generated loans, and interest is never below zero", () => {
+    let state = 11;
     const next = (below: number) => {
       state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
       return Math.floor((state / 2_147_483_648) * below);
     };
-    for (let at = 0; at < 5000; at += 1) {
+    for (let at = 0; at < 400; at += 1) {
       const amount = 1 + next(at % 3 === 0 ? 10_000 : 100_000_000);
       const apr = at % 7 === 0 ? 0 : next(30_001);
       const months = 12 + next(85);
+      const payment = paymentBySum(amount, apr, months);
       const cost = loanCost(amount, apr, months);
-      expect(cost.totalCents, `${amount} ${apr} ${months}`).toBeGreaterThanOrEqual(amount);
-      expect(cost.interestCents).toBeGreaterThanOrEqual(0);
-      expect(Number.isSafeInteger(cost.monthlyCents)).toBe(true);
-      // A higher rate never costs less.
-      if (apr < 30_000) {
-        expect(loanCost(amount, apr + 1, months).totalCents).toBeGreaterThanOrEqual(
-          cost.totalCents,
-        );
+      const label = `${amount} ${apr} ${months}`;
+      expect(BigInt(cost.monthlyCents), label).toBe(payment);
+      const schedule = interestBySchedule(amount, apr, months, payment);
+      expect(cost.interestCents, label).toBe(schedule.interest);
+      expect(cost.lastPaymentCents, label).toBe(schedule.last);
+      expect(cost.interestCents, label).toBeGreaterThanOrEqual(0);
+      expect(cost.totalCents, label).toBe(amount + cost.interestCents);
+      if (apr === 0) {
+        expect(cost.interestCents, label).toBe(0);
       }
     }
   });
