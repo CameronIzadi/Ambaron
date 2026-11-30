@@ -243,11 +243,12 @@ export function breakdownItems(
       case "state_fees":
         return stateFeesItem(line, estimate.assumptions);
       case "shipping":
-        // A line from the shipping table says what it is. A caller's own line (none yet) is
-        // named only as shipping, since code cannot say more of it.
+        // Chosen by the line itself: one from the shipping table carries the table's source and
+        // says what it is; a caller's own line (none yet) is named only as shipping, since code
+        // cannot say more of it, whatever else the estimate assumes.
         return item(
           "shipping",
-          estimate.assumptions.includes("shipping_typical")
+          line.source.from === "table"
             ? "Shipping, a typical open-carrier haul of this distance"
             : "Shipping",
           rangeText(line.low, line.high),
@@ -341,6 +342,13 @@ export function breakdownText(estimate: OutTheDoorEstimate, facts: BreakdownFact
     return [heading, ...items, TAX_ONLY_LEAVES_OUT, TAX_ONLY_NOT_A_QUOTE].join("\n");
   }
   const heading = `What ${car} would cost out the door:`;
-  const assumed = estimate.assumptions.map((assumption) => assumptionText(assumption, estimate));
+  // The shipping sentence describes the table's line, so it is said only when that line is in
+  // the estimate: an estimate that assumes shipping_typical without it says nothing of shipping.
+  const tableShipping = estimate.lines.some(
+    (line) => line.kind === "shipping" && line.source.from === "table",
+  );
+  const assumed = estimate.assumptions
+    .filter((assumption) => assumption !== "shipping_typical" || tableShipping)
+    .map((assumption) => assumptionText(assumption, estimate));
   return [heading, ...items, ...assumed, FULL_LEAVES_OUT, FULL_NOT_A_QUOTE].join("\n");
 }

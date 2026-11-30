@@ -89,6 +89,12 @@ export interface ExtraLine {
   high: number;
   /** Whether sales tax and the surtax apply to it. The caller decides, from the rules of the case. */
   taxed: boolean;
+  /**
+   * Where the amount came from, when it is a figure of a table in code (long distance's shipping
+   * table, shipping.ts). The line is then marked as from that table, with this source, and the
+   * wording can say what it is. Left out, the line is the caller's own (`{ from: "input" }`).
+   */
+  source?: FigureSource | undefined;
 }
 
 export interface OutTheDoorInput {

@@ -136,7 +136,15 @@ export function shippingLine(
   fromMiles: number,
 ): ExtraLine | undefined {
   const band = shippingBand(distanceMiles, fromMiles);
+  // The band's source goes with the line, so the estimate marks it as the table's and the
+  // wording names it as a typical haul from the line itself.
   return band === undefined
     ? undefined
-    : { kind: "shipping", low: band.cost.value.low, high: band.cost.value.high, taxed: false };
+    : {
+        kind: "shipping",
+        low: band.cost.value.low,
+        high: band.cost.value.high,
+        taxed: false,
+        source: band.cost.source,
+      };
 }

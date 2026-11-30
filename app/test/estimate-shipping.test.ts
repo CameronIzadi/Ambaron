@@ -111,12 +111,13 @@ describe("the shipping bands", () => {
 });
 
 describe("the shipping line", () => {
-  it("is the band as an untaxed line of the seam, or nothing", () => {
+  it("is the band as an untaxed line of the seam, with the band's source, or nothing", () => {
     expect(shippingLine(352, FROM)).toEqual({
       kind: "shipping",
       low: 450,
       high: 850,
       taxed: false,
+      source: SHIPPING_BANDS[1]?.cost.source,
     });
     expect(shippingLine(12, FROM)).toBeUndefined();
     expect(shippingLine(null, FROM)).toBeUndefined();
@@ -155,7 +156,11 @@ describe("the all-in estimate of a far-away car", () => {
     expect(all.coverage).toBe("full");
     expect(kinds(all)).toEqual(["price", "sales_tax", "county_surtax", "state_fees", "shipping"]);
     expect(amountOf(all, "shipping")).toEqual([[450, 850]]);
-    expect(all.lines.at(-1)?.source).toEqual({ from: "input" });
+    // Marked as the table's, with the band's own source.
+    expect(all.lines.at(-1)?.source).toEqual({
+      from: "table",
+      source: SHIPPING_BANDS[1]?.cost.source,
+    });
     // $30,000 + $1,800 + $50 + $80 to $391, and $450 to $850 of shipping.
     expect([plain.low, plain.high]).toEqual([31_930, 32_241]);
     expect([all.low, all.high]).toEqual([32_380, 33_091]);
@@ -303,5 +308,63 @@ describe("the breakdown with shipping", () => {
     );
     expect(text).not.toMatch(/hipping/);
     expect(text).toContain("\nTotal: $31,930 to $32,241\n");
+  });
+
+  it("says nothing of shipping when the estimate assumes it but has no shipping line", () => {
+    const plain = available(storedCarEstimate({ ...FAR, distanceMiles: 20 }, MIAMI, NOW));
+    const odd: OutTheDoorEstimate = {
+      ...plain,
+      assumptions: [...plain.assumptions, "shipping_typical"],
+    };
+    const text = breakdownText(odd, facts);
+    expect(text).not.toMatch(/hipping/);
+    expect(text).toBe(breakdownText(plain, facts));
+  });
+
+  it("names a caller's own shipping line plainly, and gives it no typical-haul sentence, whatever the estimate assumes", () => {
+    const own = available(
+      estimateOutTheDoor(
+        {
+          priceDollars: 30_000,
+          buyerZip: MIAMI,
+          dealerState: "FL",
+          dealerFee: { kind: "none" },
+          extras: [{ kind: "shipping", low: 400, high: 800, taxed: false }],
+        },
+        NOW,
+      ),
+    );
+    expect(own.lines.at(-1)?.source).toEqual({ from: "input" });
+    const claimed: OutTheDoorEstimate = {
+      ...own,
+      assumptions: [...own.assumptions, "shipping_typical"],
+    };
+    const lines = breakdownText(claimed, facts).split("\n");
+    expect(lines).toContain("Shipping: $400 to $800");
+    expect(lines).toContain("Total, with shipping: $32,330 to $33,041");
+    expect(lines.some((line) => line.includes("haul"))).toBe(false);
+    expect(lines).not.toContain(SHIPPING_TYPICAL);
+  });
+
+  it("labels the table's line by its own source, even with the assumption missing", () => {
+    const line = shippingLine(352, FROM);
+    if (line === undefined) {
+      throw new Error("expected a shipping line");
+    }
+    const estimate = estimateOutTheDoor(
+      {
+        priceDollars: 30_000,
+        buyerZip: MIAMI,
+        dealerState: "FL",
+        dealerFee: { kind: "none" },
+        extras: [line],
+      },
+      NOW,
+    );
+    expect(breakdownItems(estimate, facts).find((entry) => entry.kind === "shipping")?.label).toBe(
+      "Shipping, a typical open-carrier haul of this distance",
+    );
+    // The sentence goes with the assumption, which only storedCarEstimate adds.
+    expect(breakdownText(estimate, facts)).not.toContain(SHIPPING_TYPICAL);
   });
 });
