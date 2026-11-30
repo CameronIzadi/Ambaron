@@ -659,6 +659,57 @@ export async function acceptDealerInvite(
   });
 }
 
+/**
+ * Which dealership and address a confirmation link is for, read only, for the page the link opens
+ * (its GET): it confirms nothing and writes nothing. The address is given because whoever holds the
+ * token got it at that address. A token that would not confirm, for whatever reason (unknown,
+ * used, expired, withdrawn, never sent, or the dealer or the address has said no since), answers
+ * "invalid", one answer for all, as confirmDealerAddress would refuse it. Looked up by its hash.
+ */
+export async function readDealerConfirmation(
+  db: Db,
+  token: string,
+): Promise<
+  | { status: "valid"; dealershipName: string; address: string; expiresAt: Date }
+  | { status: "invalid" }
+> {
+  const hash = hashOf(token);
+  return systemRun(db, async (tx) => {
+    const [row] = await tx
+      .select({
+        tokenHash: dealerOptins.confirmTokenHash,
+        dealerId: dealerOptins.dealerId,
+        address: dealerOptins.designatedAddress,
+        status: dealerOptins.status,
+        confirmation: dealerOptins.confirmation,
+        expiresAt: dealerOptins.confirmExpiresAt,
+        live: sql<boolean>`${dealerOptins.confirmExpiresAt} > now()`,
+        name: dealers.name,
+      })
+      .from(dealerOptins)
+      .innerJoin(dealers, eq(dealers.id, dealerOptins.dealerId))
+      .where(eq(dealerOptins.confirmTokenHash, hash))
+      .limit(1);
+    // Every answer takes the lookup's path; the stored hash is compared in constant time after it.
+    if (
+      row?.status !== "unconfirmed" ||
+      !sameHash(row.tokenHash ?? "", hash) ||
+      (row.confirmation !== "sent" && row.confirmation !== "unknown") ||
+      row.live !== true ||
+      row.expiresAt === null ||
+      (await isSuppressed(tx, { dealerId: row.dealerId, address: row.address }))
+    ) {
+      return INVALID;
+    }
+    return {
+      status: "valid",
+      dealershipName: row.name,
+      address: row.address,
+      expiresAt: row.expiresAt,
+    } as const;
+  });
+}
+
 /** The click on the confirmation email's link. The page must call it from a button's POST, never from the GET of the link, so a mail scanner that opens links cannot confirm. */
 export async function confirmDealerAddress(
   db: Db,

@@ -38,6 +38,7 @@ import {
   applyOptOutReply,
   applyPendingReports,
   confirmDealerAddress,
+  readDealerConfirmation,
   readDealerInvite,
   sendDealerConfirmations,
 } from "./dealers/directory.js";
@@ -193,6 +194,7 @@ export interface Ambaron {
     acceptDealerInvite: (
       input: Parameters<typeof acceptDealerInvite>[1],
     ) => ReturnType<typeof acceptDealerInvite>;
+    readDealerConfirmation: (token: string) => ReturnType<typeof readDealerConfirmation>;
     confirmDealerAddress: (token: string) => ReturnType<typeof confirmDealerAddress>;
   };
   /**
@@ -878,6 +880,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           // Housekeeping sends the confirmations only while the dealer channel has an adapter.
           channelOn: dealerAdapter !== undefined,
         }),
+      readDealerConfirmation: (token) => readDealerConfirmation(db, token),
       confirmDealerAddress: (token) => confirmDealerAddress(db, token),
     },
     commands,

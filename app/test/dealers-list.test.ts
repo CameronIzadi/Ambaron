@@ -29,6 +29,7 @@ import {
   OPT_IN_REFUSED,
   openItems,
   REPLY_HELD,
+  readDealerConfirmation,
   readDealerInvite,
   recordThreadOptIn,
   sendDealerConfirmations,
@@ -530,6 +531,79 @@ describe("the confirmation email", () => {
     // Once: a second pass sends nothing more for it.
     await sendDealerConfirmations(database.db, deps(fake));
     expect(sentTo(fake, address)).toHaveLength(1);
+  });
+
+  it("is read by its link's page, which confirms nothing and writes nothing, and answers one invalid for every token that will not confirm", async () => {
+    const { dealer, address } = await accepted();
+    // Not yet sent: its link does not exist, so nothing is valid.
+    const [pending] = await optinsOf(dealer.id);
+    expect(pending?.confirmTokenHash).toBeNull();
+    const fake = new FakeDealerEmail();
+    await sendDealerConfirmations(database.db, deps(fake));
+    const text = sentTo(fake, address).at(-1)?.email.text ?? "";
+    const token = tokenOf(/https:\/\/\S+/.exec(text)?.[0] ?? "", DEALER_CONFIRM_PATH);
+    const [before] = await optinsOf(dealer.id);
+    const read = await readDealerConfirmation(database.db, token);
+    expect(read).toEqual({
+      status: "valid",
+      dealershipName: dealer.name,
+      address,
+      expiresAt: before?.confirmExpiresAt,
+    });
+    // Read twice, and nothing of the opt-in or the dealer changed.
+    await readDealerConfirmation(database.db, token);
+    expect(await optinsOf(dealer.id)).toEqual([before]);
+    expect((await dealerNow(dealer.id))?.agreedAddress).toBeNull();
+    // The app's page reads it the same.
+    const { h } = listApp(database);
+    expect(await h.ambaron.dealerInvitePage.readDealerConfirmation(token)).toEqual(read);
+    for (const bad of ["x".repeat(43), "not/a token", "", "a".repeat(200), "b".repeat(43)]) {
+      expect(await readDealerConfirmation(database.db, bad), bad).toEqual({ status: "invalid" });
+    }
+    // A no given since: invalid, as confirming would refuse it.
+    await systemRun(database.db, (tx) =>
+      tx.execute(
+        sql`insert into dealer_suppressions (scope, address, reason) values ('address', ${address}, 'opt_out')`,
+      ),
+    );
+    expect(await readDealerConfirmation(database.db, token)).toEqual({ status: "invalid" });
+    // Used: confirmed once, then invalid.
+    const used = await accepted();
+    await sendDealerConfirmations(database.db, deps(fake));
+    const usedToken = tokenOf(
+      /https:\/\/\S+/.exec(sentTo(fake, used.address).at(-1)?.email.text ?? "")?.[0] ?? "",
+      DEALER_CONFIRM_PATH,
+    );
+    expect((await readDealerConfirmation(database.db, usedToken)).status).toBe("valid");
+    expect(await confirmDealerAddress(database.db, usedToken)).toMatchObject({
+      status: "confirmed",
+    });
+    expect(await readDealerConfirmation(database.db, usedToken)).toEqual({ status: "invalid" });
+    // Expired.
+    const expired = await accepted();
+    await sendDealerConfirmations(database.db, deps(fake));
+    const expiredToken = tokenOf(
+      /https:\/\/\S+/.exec(sentTo(fake, expired.address).at(-1)?.email.text ?? "")?.[0] ?? "",
+      DEALER_CONFIRM_PATH,
+    );
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerOptins)
+        .set({ confirmExpiresAt: sql`now() - interval '1 minute'` })
+        .where(eq(dealerOptins.dealerId, expired.dealer.id)),
+    );
+    expect(await readDealerConfirmation(database.db, expiredToken)).toEqual({ status: "invalid" });
+    // Withdrawn with its dealer.
+    const withdrawn = await accepted();
+    await sendDealerConfirmations(database.db, deps(fake));
+    const withdrawnToken = tokenOf(
+      /https:\/\/\S+/.exec(sentTo(fake, withdrawn.address).at(-1)?.email.text ?? "")?.[0] ?? "",
+      DEALER_CONFIRM_PATH,
+    );
+    await withdrawDealer(database.db, withdrawn.dealer.id);
+    expect(await readDealerConfirmation(database.db, withdrawnToken)).toEqual({
+      status: "invalid",
+    });
   });
 
   it("goes to an address on another domain with DEALER_CONFIRM_OTHER_DOMAIN=send, and waits for Cameron with hold", async () => {
