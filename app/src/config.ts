@@ -451,6 +451,14 @@ const Env = z.object({
   /** How many days the link in a dealer's confirmation email works. */
   DEALER_CONFIRM_DAYS: wholeNumber(1, 60, 14),
   /**
+   * For the invite page's door only (Cameron's decision of 2026-11-29): "send" sends the
+   * confirmation email to whatever address the store designated on the page, once for each
+   * invite, and only marks one on another domain than the invited address's and the website's;
+   * "hold", the stricter value, sends none to such an address and leaves it for Cameron. A logged
+   * reply is held by its own rule, whatever this says (docs/dealers.md).
+   */
+  DEALER_CONFIRM_OTHER_DOMAIN: z.enum(["send", "hold"]).default("send"),
+  /**
    * The local part of our one fixed address on DEALER_EMAIL_DOMAIN that a dealer's confirmation
    * email comes from ("dealers" gives dealers@<domain>). Never "q-" and more, which is the form of
    * a thread's address. Mail to it is no thread's, and is dropped as any such mail is.
@@ -837,6 +845,13 @@ function checkDealerListSettings(config: Config): void {
   if (config.DEALER_NOTICES_LOCAL_PART.startsWith("q-")) {
     // That is the form of a thread's address, and mail to one finds a buyer.
     throw new SettingsError("DEALER_NOTICES_LOCAL_PART must not start with q-");
+  }
+  const domain = config.DEALER_EMAIL_DOMAIN;
+  if (domain && `${config.DEALER_NOTICES_LOCAL_PART}@${domain}`.length > 254) {
+    // The two together make the address confirmations come from, which must fit an address.
+    throw new SettingsError(
+      "DEALER_NOTICES_LOCAL_PART and DEALER_EMAIL_DOMAIN together must fit 254 characters",
+    );
   }
 }
 

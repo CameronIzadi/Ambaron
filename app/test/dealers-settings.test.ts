@@ -18,7 +18,28 @@ describe("the dealer list's settings", () => {
       DEALER_INVITE_DAYS: 45,
       DEALER_CONFIRM_DAYS: 14,
       DEALER_NOTICES_LOCAL_PART: "dealers",
+      // Decided by Cameron on 2026-11-29: an invite page's address on another domain still gets
+      // its confirmation email; "hold" is the stricter choice.
+      DEALER_CONFIRM_OTHER_DOMAIN: "send",
     });
+    expect(env({ DEALER_CONFIRM_OTHER_DOMAIN: "hold" }).DEALER_CONFIRM_OTHER_DOMAIN).toBe("hold");
+    expect(() => env({ DEALER_CONFIRM_OTHER_DOMAIN: "maybe" })).toThrow(
+      new SettingsError("these settings are not valid: DEALER_CONFIRM_OTHER_DOMAIN"),
+    );
+  });
+
+  it("refuses a notices address longer than an address may be", () => {
+    const domain = `${["a", "b", "c"].map((c) => c.repeat(60)).join(".")}.${"d".repeat(40)}.example`;
+    expect(
+      env({ DEALER_EMAIL_DOMAIN: domain, DEALER_NOTICES_LOCAL_PART: "dealers" }),
+    ).toMatchObject({ DEALER_EMAIL_DOMAIN: domain });
+    expect(() =>
+      env({ DEALER_EMAIL_DOMAIN: domain, DEALER_NOTICES_LOCAL_PART: "x".repeat(30) }),
+    ).toThrow(
+      new SettingsError(
+        "DEALER_NOTICES_LOCAL_PART and DEALER_EMAIL_DOMAIN together must fit 254 characters",
+      ),
+    );
   });
 
   it("refuses settings that disagree, and a notices address shaped like a thread's", () => {
