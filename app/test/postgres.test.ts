@@ -19,7 +19,7 @@ import { recordDealerEmail } from "../src/dealers/outgoing.js";
 import { QuoteStore } from "../src/dealers/quote-store.js";
 import { openThread } from "../src/dealers/threads.js";
 import { byBuyerText, freshDatabase, harness, newPhone, replyOnce } from "./helpers.js";
-import { bought, passRow, passThread } from "./pass-helpers.js";
+import { bought, fake, passRow, passThread } from "./pass-helpers.js";
 import { NOW, newBuyer, PRINTED, PRINTED_TOTAL, takeOver } from "./quote-fixtures.js";
 
 // What only a real Postgres server can show: several connections at the same moment.
@@ -407,7 +407,7 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
       "cancel my pass": (_request, outputs) =>
         outputs.length === 0 ? [call("end_buying_pass", { reason: "cancel" })] : undefined,
     });
-    for (const first of ["cancel", "claim"] as const) {
+    for (const first of ["cancel", "claim", "sending"] as const) {
       const h = harness(database, {
         script,
         settings: { DEALER_EMAIL: "stand-in", DEALER_EMAIL_DOMAIN: "deals.ambaron.test" },
@@ -467,6 +467,45 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
           now: h.clock.now(),
         });
       const claim = () => h.ambaron.outbox.dispatch(who.scope, actionId);
+      if (first === "sending") {
+        // The email's transport held open: claimed and sending, it has not yet reached the
+        // provider when the YES decides. Sending is the cutoff, so outreach has begun.
+        const transport = gate();
+        const inTransport = gate();
+        const dealerEmail = h.ambaron.fakeDealerEmail;
+        if (!dealerEmail) {
+          throw new Error("the harness should have the stand-in dealer email");
+        }
+        const send = dealerEmail.send.bind(dealerEmail);
+        const spy = vi.spyOn(dealerEmail, "send").mockImplementationOnce(async (...args) => {
+          inTransport.open();
+          await transport.opened;
+          return send(...args);
+        });
+        const sending = claim();
+        try {
+          await inTransport.opened;
+          const [during] = await systemRun(h.ambaron.db, (tx) =>
+            tx.select({ status: actions.status }).from(actions).where(eq(actions.id, actionId)),
+          );
+          expect(during?.status).toBe("sending");
+          await cancel();
+        } finally {
+          transport.open();
+          await sending;
+          spy.mockRestore();
+        }
+        await h.ambaron.passes.workOwed(who.customerId);
+        const pass = await passRow(h, who.passId);
+        expect(pass.endReason).toBe("cancelled");
+        expect(pass.refundCase).toBeNull();
+        expect(fake(h).refunds).toEqual([]);
+        const [email] = await systemRun(h.ambaron.db, (tx) =>
+          tx.select({ status: actions.status }).from(actions).where(eq(actions.id, actionId)),
+        );
+        expect(email?.status).toBe("sent");
+        continue;
+      }
       const held = gate();
       const letGo = gate();
       const holder = systemRun(h.ambaron.db, async (tx) => {
@@ -491,15 +530,22 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
         tx.select({ status: actions.status }).from(actions).where(eq(actions.id, actionId)),
       );
       const pass = await passRow(h, who.passId);
+      // The YES driven through to the provider: the refund's one request, or none.
+      await h.ambaron.passes.workOwed(who.customerId);
       if (first === "cancel") {
         // Cancelled first: nothing had begun, so it is refunded, and the email is not sent.
         expect(pass.endReason).toBe("refunded");
         expect(email?.status).toBe("failed");
+        expect(fake(h).refunds).toEqual([
+          expect.objectContaining({ providerPaymentId: who.paymentId, amountCents: 19_900 }),
+        ]);
+        expect(fake(h).passCalls.slice(-3)).toEqual(["present", "list", "refund"]);
       } else {
         // Claimed first: the email went, so outreach had begun and nothing is refunded.
         expect(email?.status).toBe("sent");
         expect(pass.endReason).toBe("cancelled");
         expect(pass.refundCase).toBeNull();
+        expect(fake(h).refunds).toEqual([]);
       }
     }
   });
