@@ -552,7 +552,7 @@ describe("change_search", () => {
       models: ["CR-V"],
     });
     expect(h.messaging.bodies(phone).at(-1)).toContain(
-      "Changed. Watching for: Honda CR-V.\nUnder $25,000. Within 50 miles of 33101.",
+      "Changed. Watching for: Honda CR-V.\nUnder $25,000 before taxes and fees. Within 50 miles of 33101.",
     );
     SEARCH_ID.value = changed?.id ?? "";
     await says(h, phone, "the same");
@@ -997,7 +997,7 @@ describe("a changed search keeps the cars already shown", () => {
     expect(cards.some((car) => seenVins.includes(car.vin))).toBe(false);
     const sent = h.messaging.bodies(phone).at(-1) ?? "";
     expect(sent).toMatch(
-      /^Changed\. Watching for: Honda CR-V\.\nUnder \$50,000\. Within 50 miles of 33101\.\n[^\n]+\n\nHere are the newest matches you have not seen yet\. The cars I already showed you keep their numbers\.\n\n4\. /,
+      /^Changed\. Watching for: Honda CR-V\.\nUnder \$50,000 before taxes and fees\. Within 50 miles of 33101\.\n[^\n]+\n\nHere are the newest matches you have not seen yet\. The cars I already showed you keep their numbers\.\n\n4\. /,
     );
     expect(sent).toContain("\n\n6. ");
     expect(sent).not.toMatch(/^[123]\. /m);

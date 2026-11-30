@@ -60,7 +60,7 @@ describe("the demo's journey", () => {
     const [readBack] = fromAmbaron(part(2));
     expect(fromAmbaron(part(2))).toHaveLength(1);
     expect(readBack).toMatch(/^Watching for: CR-V or RAV4 from Honda or Toyota\.\n/);
-    expect(readBack).toContain("Under $30,000. Within 50 miles of 33101.");
+    expect(readBack).toContain("Under $30,000 before taxes and fees. Within 50 miles of 33101.");
     expect(readBack).toContain(
       "I check once a day and text you when something is worth a look.\n\nHere are the newest matches.",
     );
@@ -242,7 +242,7 @@ describe("the demo's journey", () => {
     const [readBack, ...rest] = fromAmbaron(part(10));
     expect(rest).toEqual([]);
     expect(readBack).toMatch(
-      /^Watching for: Honda CR-V\.\nUnder \$27,000\. Within 50 miles of 33101\.\n/,
+      /^Watching for: Honda CR-V\.\nUnder \$27,000 before taxes and fees\. Within 50 miles of 33101\.\n/,
     );
     // Worked by hand from the stand-ins. The 2023 CR-V the demo added is at a Florida dealer that
     // does not disclose its fee; the stand-in recalls list one campaign for a 2023 CR-V with no

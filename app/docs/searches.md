@@ -52,7 +52,7 @@ The read-back, in fixed wording built from the stored fields. Its words come fir
 
 ```
 Watching for: 2022 or newer CR-V, RAV4 or CX-5 from Honda, Toyota or Mazda.
-Under $28,000. Any colour but white. Within 50 miles of 33101.
+Under $28,000 before taxes and fees. Any colour but white. Within 50 miles of 33101.
 I check once a day and text you when something is worth a look.
 
 Here are the newest matches.
@@ -88,7 +88,7 @@ Whether the offer is made rests on the provider's total; **the count it states r
 
 ```
 Watching for: used Subaru Forester.
-Under $26,000. Within 50 miles of 33101.
+Under $26,000 before taxes and fees. Within 50 miles of 33101.
 I check once a day and text you when something is worth a look.
 
 Only 2 cars match within 50 miles. Want me to look across Florida? For a car far away at a Florida dealer, I show the all-in price with shipping.
