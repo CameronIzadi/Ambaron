@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { eq, like, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
 import { customerCards, customerIdentities, events, messages } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { openThread } from "../src/dealers/threads.js";
+import type { InboundEvent } from "../src/events/types.js";
 import {
   everythingTheModelSaw,
   freshDatabase,
@@ -271,6 +273,141 @@ describe("event router", () => {
       "second request",
     ]);
     expect(everythingTheModelSaw(h.model)).toContain("second request");
+  });
+
+  it("stores every kind of event that names a customer under the arrival lock, and drops one for a customer nobody has as before", async () => {
+    // Nothing is run: only what the router stored and answered is looked at.
+    const h = harness(database, { queueMode: "manual" });
+    const textPhone = newPhone();
+    const text = await h.text(textPhone, "hi");
+    if (text.status !== "accepted") {
+      throw new Error("expected the text to be accepted");
+    }
+    const naming = (customerId: string, id: string): InboundEvent[] => [
+      {
+        type: "outside.report",
+        source: "test",
+        externalId: `lock-${id}`,
+        customerId,
+        summary: "Your order has shipped.",
+      },
+      {
+        type: "timer.fired",
+        source: "schedule",
+        externalId: `lock-${id}`,
+        customerId,
+        kind: "still_looking",
+        data: { timerId: randomUUID() },
+      },
+      {
+        type: "approval.granted",
+        source: "approval",
+        externalId: `lock-${id}`,
+        customerId,
+        actionId: randomUUID(),
+      },
+      {
+        type: "search.found",
+        source: "check",
+        externalId: `lock-${id}`,
+        customerId,
+        searchId: randomUUID(),
+        checkCount: 1,
+        items: [{ listingId: randomUUID(), kind: "new" }],
+      },
+      {
+        type: "billing.changed",
+        source: "billing",
+        externalId: `lock-${id}`,
+        customerId,
+        provider: "stripe",
+        providerCustomerId: null,
+        providerSubscriptionId: null,
+      },
+      // The Buying Pass's event names a customer too, and has been taken in since its payment
+      // was built (docs/pass.md): stored under the same lock as the rest.
+      {
+        type: "pass.changed",
+        source: "pass",
+        externalId: `lock-${id}`,
+        customerId,
+        provider: "stripe",
+        providerCustomerId: null,
+        providerPaymentId: null,
+      },
+    ];
+    // A dealer's email names its buyer by its thread's address, found before it is stored: it is
+    // stored under the same lock, and after the events stored before it.
+    const scope = await h.scopeFor(textPhone);
+    const thread = await scope.run((tx) =>
+      openThread(tx, {
+        customerId: text.customerId,
+        counterparty: "dealer",
+        theirAddress: "sales@dealer.example",
+        domain: "deals.example.com",
+      }),
+    );
+    const dealerEmail: InboundEvent = {
+      type: "dealer.message",
+      source: "stand-in",
+      externalId: "lock-known-email",
+      to: thread.ourAddress.toUpperCase(),
+      from: "sales@dealer.example",
+      subject: "Re: the CR-V",
+      text: "Out the door is $27,412.50.",
+      attachments: [],
+      verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "pass" },
+    };
+    const arrivals: number[] = [];
+    for (const event of [...naming(text.customerId, "known"), dealerEmail]) {
+      const result = await h.ambaron.router.ingest(event);
+      if (result.status !== "accepted") {
+        throw new Error(`expected ${event.type} to be accepted, got ${result.status}`);
+      }
+      expect(result.customerId).toBe(text.customerId);
+      const stored = await storedEvent(h, result.eventId);
+      expect(stored?.type).toBe(event.type);
+      expect(stored?.customerId).toBe(text.customerId);
+      expect(stored?.status).toBe("received");
+      arrivals.push(stored?.arrival ?? Number.NaN);
+    }
+    expect(arrivals).toEqual([...arrivals].sort((a, b) => a - b));
+
+    const nobody = randomUUID();
+    for (const event of naming(nobody, "nobody")) {
+      expect(await h.ambaron.router.ingest(event)).toEqual({
+        status: "dropped",
+        reason: "no customer matched this event",
+      });
+    }
+    const dropped = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ type: events.type, status: events.status, error: events.error })
+        .from(events)
+        .where(like(events.dedupeKey, "%:lock-nobody")),
+    );
+    expect(dropped.map((row) => row.type).sort()).toEqual(
+      naming(nobody, "nobody")
+        .map((event) => event.type)
+        .sort(),
+    );
+    for (const row of dropped) {
+      expect(row).toMatchObject({ status: "dropped", error: "no customer matched this event" });
+    }
+  });
+
+  it("hands out arrival numbers one at a time, with none set aside for a connection", async () => {
+    // The order of a buyer's events rests on it: a connection that kept a few numbers for
+    // itself could use a lower one after another connection had committed a higher.
+    const result: unknown = await systemRun(database.db, (tx) =>
+      tx.execute(
+        sql`select seqcache::int as cache from pg_sequence where seqrelid = 'events_arrival_seq'::regclass`,
+      ),
+    );
+    const found = (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as {
+      cache: number;
+    }[];
+    expect(found).toEqual([{ cache: 1 }]);
   });
 
   it("numbers events in the order they were stored, and lets no run change the number", async () => {

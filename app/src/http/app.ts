@@ -6,6 +6,7 @@ import { z } from "zod";
 import { renderApprovalPage, renderResultPage } from "../approvals/page.js";
 import type { Approvals } from "../approvals/service.js";
 import {
+  readPassPrompt,
   readStripeEvent,
   STRIPE_MAX_BODY_BYTES,
   verifyStripeSignature,
@@ -17,7 +18,7 @@ import type { Db } from "../db/client.js";
 import { readSesNotice, type SendOutcome, type SesInboundOptions } from "../dealers/ses-inbound.js";
 import { SNS_MAX_BODY_BYTES, type SnsVerifier } from "../dealers/sns.js";
 import type { Router } from "../events/router.js";
-import { InboundEvent } from "../events/types.js";
+import { InboundEvent, type PassChanged } from "../events/types.js";
 import { type AccountHttpDeps, registerAccount } from "./account.js";
 import { registerDevViewer } from "./dev-viewer.js";
 
@@ -49,6 +50,14 @@ export interface HttpDeps {
         webhookSecret: string;
         provider: string;
         buyerFor: (change: ProviderChange) => Promise<BillingBuyer>;
+        /**
+         * The Buying Pass's event for a delivery about a checkout a stored pass names, found from
+         * the checkout's id alone, or undefined when no pass names it (docs/pass.md, "The
+         * webhook"). Left out, every checkout goes the way a plan's does.
+         */
+        passFor?:
+          | ((prompt: { eventId: string; sessionId: string }) => Promise<PassChanged | undefined>)
+          | undefined;
       }
     | undefined;
   /**
@@ -260,6 +269,22 @@ export function createHttpApp(deps: HttpDeps): Hono {
           payload = JSON.parse(Buffer.from(body).toString("utf8"));
         } catch {
           return c.json(refused, 400);
+        }
+        // A checkout a stored pass names is the pass's, and raises its event alone: not also a
+        // plan's. Found by the checkout's id and nothing else in the delivery. Any other checkout
+        // goes on below, as it always did.
+        const passPrompt = stripe.passFor ? readPassPrompt(payload) : undefined;
+        if (passPrompt && stripe.passFor) {
+          const passEvent = await stripe.passFor(passPrompt);
+          if (passEvent) {
+            // If this throws, onError answers 500 and Stripe retries; the router's dedupe key
+            // drops the repeat if the first try was stored after all.
+            const result = await deps.router.ingest(passEvent);
+            console.info(
+              `stripe: pass event ${result.status}${result.status === "dropped" ? `: ${result.reason}` : ""}`,
+            );
+            return c.json({ status: result.status === "dropped" ? "ignored" : "received" });
+          }
         }
         const read = readStripeEvent(payload, stripe.provider);
         if (read.kind === "ignored") {

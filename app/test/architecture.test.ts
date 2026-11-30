@@ -125,6 +125,7 @@ describe("boundaries in the code", () => {
       "src/agent/runner.ts", // claiming an event, before its customer's scope is opened
       "src/alerts/store.ts", // turning the buyer's unasked texts off and on: the run role cannot write unasked_off_at
       "src/approvals/service.ts", // finding an approval by its token
+      "src/billing/pass-store.ts", // writing a Buying Pass and reading the provider's ids for it: the run role cannot write the pass, nor read its provider ids
       "src/billing/store.ts", // changing a buyer's plan and reading their provider ids: the run role can write neither the plan nor billing_accounts
       "src/db/scope.ts", // where it is defined
       "src/events/router.ts", // matching an event to a customer
@@ -245,6 +246,20 @@ describe("boundaries in the code", () => {
     const security = migrationsAsOneText();
     expect(security).toContain("GRANT SELECT, INSERT ON messages TO ambaron_app;");
     expect(security).not.toMatch(/GRANT[^;]*(UPDATE|DELETE)[^;]* ON messages/);
+  });
+
+  it("lets the run role change only the four columns that record a stored car was shown", () => {
+    // A car's facts, its dealer's fee and how the fee is shown among them, come from the
+    // provider and are refreshed by the check alone (docs/listings.md, "Stored rows"). A
+    // later migration that granted more, a column at a time or the whole table, fails here.
+    const security = migrationsAsOneText();
+    const grants = [...security.matchAll(/GRANT[^;]* ON "?listings"?(?!\w)[^;]*;/g)].map(
+      (match) => match[0],
+    );
+    expect(grants.sort()).toEqual([
+      "GRANT SELECT, INSERT ON listings TO ambaron_app;",
+      "GRANT UPDATE (status, shown_at, shown_seq, shown_price) ON listings TO ambaron_app;",
+    ]);
   });
 
   it("marks every tool that can propose an outside action as one that acts", () => {

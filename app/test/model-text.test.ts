@@ -10,6 +10,8 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildContext, TRUST_NOTE } from "../src/agent/context.js";
 import { BASE_ALERT_RULES, BASE_RULES } from "../src/agent/rules/base.js";
+import { FEATURE_RULE_LINES } from "../src/agent/rules/features.js";
+import { PASS_RULE_LINES } from "../src/agent/rules/pass.js";
 import { ALERT_RULES, RULE_PARTS, RULES, withPartLines } from "../src/agent/rules.js";
 import { toolsFor } from "../src/agent/tools.js";
 import type { Database } from "../src/db/client.js";
@@ -23,9 +25,9 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("1f4a8508e1210b7929a1f659821c3ceb905372fe4a0f85a1f42102abefe4b346");
+    expect(hash(RULES)).toBe("b92b2977ba4ba5c4a9dd404d2a1796c635cfd36a2177a47dbe901029b8acce6e");
     expect(hash(ALERT_RULES)).toBe(
-      "bc342cad83ba0ba9d081bbf24d202c023860545d056ee93f733885f700abc2e3",
+      "ec96f2cb80c42cc90bda63cce636a813b83971cb35ca1b9a355e2d41a5c7c666",
     );
   });
 
@@ -42,7 +44,7 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "bedf0408fb00ae5032ab05def09afbfce2fb1efa1787500d06e242903e738351",
+      "d34544c4c7d363607b6feb505243ed76db4c5501b39907996b731a9e89616f49",
     );
   });
 });
@@ -70,10 +72,10 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "8f950ccd2d48221f0c985f611969a7d60f3e6b3b9767bcdb9c7cc76a1aa7735f",
-      third_party: "c4aa486908b95cf12d402130c2ac585491df6e10297f993ebbe8044dfe3afc4c",
-      system: "c8c0d694add93658b70b509cf3ce36a143f238e22a5ee058ad91da56feaf2d1f",
-      alert: "857f7fb5bb44e9f6807964ab4ece0f97dd8083a0842e253d80a0f9a298588284",
+      customer: "f14accbcd6b2e9a77059d339f2589f376fedb3506df4f699692b871b0268d06a",
+      third_party: "67067e77dcce6d31d40579a7bd5e0c78462dcf73bf3be1650fa544f8c1141a61",
+      system: "139b0394b553732930612ea0c27d4bf4e0ec7bff75c81690c1e2991a6d50aae2",
+      alert: "650dc1cc3f3a9b5de7e36910c64e60c5bde60eb78250ccba9cc2ac04ccfa37af",
     });
   });
 });
@@ -83,12 +85,20 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(RULE_PARTS.map(([name]) => name)).toEqual(["features", "pass", "dealers", "shipping"]);
   });
 
-  it("are none yet, so the rules are the base's word for word", () => {
+  it("are the features' and the Buying Pass's so far, after the base word for word, and none yet for the other parts", () => {
     for (const [name, part] of RULE_PARTS) {
-      expect(part, name).toEqual({ buyer: [], alert: [] });
+      if (name !== "features" && name !== "pass") {
+        expect(part, name).toEqual({ buyer: [], alert: [] });
+      }
     }
-    expect(RULES).toBe(BASE_RULES);
-    expect(ALERT_RULES).toBe(BASE_ALERT_RULES);
+    expect(PASS_RULE_LINES.buyer).toHaveLength(4);
+    expect(PASS_RULE_LINES.alert).toEqual([]);
+    expect(RULES).toBe(
+      [BASE_RULES, ...FEATURE_RULE_LINES.buyer, ...PASS_RULE_LINES.buyer].join("\n"),
+    );
+    expect(ALERT_RULES).toBe([BASE_ALERT_RULES, ...FEATURE_RULE_LINES.alert].join("\n"));
+    // Nothing in the pass's lines that varies: no price, no length and no date.
+    expect(PASS_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
   });
 
   it("each go on a line of their own after the base, in the parts' order", () => {

@@ -4,6 +4,7 @@ import { parseEnv } from "node:util";
 import { z } from "zod";
 import type { ReasoningEffort } from "./agent/model.js";
 import { decodeLinqSecret, LINQ_DEFAULT_BASE_URL } from "./channels/linq.js";
+import { RunRoleRefused } from "./db/run-role.js";
 import { agentNameFault } from "./dealers/site.js";
 
 /** Every effort the Responses API reference lists. A given model accepts only some. */
@@ -414,6 +415,26 @@ const Env = z.object({
   DEALER_SITE_PAGE_MAX_BYTES: wholeNumber(64 * 1024, 5 * 1024 * 1024, 1024 * 1024),
   /** The pause between two requests to one dealer's site, in milliseconds. */
   DEALER_SITE_PAUSE_MS: wholeNumber(0, 60_000, 2000),
+  /**
+   * Whether the Buying Pass is sold (docs/pass.md): "off" or "on". Off unless it is set.
+   * Production refuses "on" until dealer outreach is built: Free and Plus run there first. While
+   * it is off nothing about the pass is offered and no checkout for one can be made. On needs
+   * payments connected, and with PAYMENTS=stripe it needs STRIPE_PRICE_PASS.
+   */
+  PASS_SALES: z.enum(["off", "on"]).default("off"),
+  /** The id of the Buying Pass's one-time price in Stripe. Given only with PAYMENTS=stripe. */
+  STRIPE_PRICE_PASS: z
+    .string()
+    .regex(/^[A-Za-z0-9_]{1,200}$/)
+    .optional(),
+  /**
+   * The price of the Buying Pass, in whole dollars, as the texts about it state it. What is
+   * really charged is the provider's price object (STRIPE_PRICE_PASS): the two are kept the same
+   * by hand, as PLUS_PRICE_DOLLARS is, and nothing checks one against the other.
+   */
+  PASS_PRICE_DOLLARS: wholeNumber(1, 10_000, 199),
+  /** How many days a Buying Pass lasts from the moment it becomes live. */
+  PASS_DAYS: wholeNumber(1, 365, 90),
 
   // --- Long distance: shippers' quotes and the all-in number. ---
 });
@@ -457,7 +478,7 @@ export class SettingsError extends Error {
 
 /**
  * What may be printed about an error that stopped the server or a script. A settings
- * problem is shown in its own words. Anything else is shown as its class, plus a code when
+ * problem is shown in its own words, and so is a refusal of the run role before a migration. Anything else is shown as its class, plus a code when
  * it has one of two fixed kinds: the database's five characters (42501 is "permission
  * denied") or the system's own name for what went wrong (EADDRINUSE, ECONNREFUSED). Never
  * its message, its stack or its cause: a driver's error can quote the whole connection
@@ -468,7 +489,9 @@ export class SettingsError extends Error {
  */
 export function failureText(error: unknown): string {
   try {
-    if (error instanceof SettingsError) {
+    // The second is the refusal of the step before the migrations: one of four fixed
+    // sentences of ours about the run role (src/db/run-role.ts), with no value in it.
+    if (error instanceof SettingsError || error instanceof RunRoleRefused) {
       return String(error.message);
     }
     const kind = error instanceof Error ? error.constructor.name : typeof error;
@@ -706,6 +729,28 @@ function checkPassSettings(config: Config): void {
   if (config.AMBARON_ENV === "production" && config.DEALER_EMAIL === "stand-in") {
     // A dealer must never be told that an email went out when none did.
     throw new SettingsError("production needs DEALER_EMAIL to be off or a real provider");
+  }
+  // A pass price with no Stripe to charge it, or a pass sold with no price to charge, would be
+  // ignored in silence or fail at the buyer's first ask. Each is refused at start.
+  if (config.STRIPE_PRICE_PASS && config.PAYMENTS !== "stripe") {
+    throw new SettingsError("STRIPE_PRICE_PASS is given, but PAYMENTS is not stripe");
+  }
+  if (config.PASS_SALES === "on") {
+    // The pass's texts say Ambaron emails dealers, asks for written prices and negotiates, and
+    // this build does none of it yet. So production does not sell it at all for now: the piece
+    // that completes dealer outreach removes this refusal (docs/pass.md, "Settings").
+    if (config.AMBARON_ENV === "production") {
+      throw new SettingsError(
+        "production needs PASS_SALES to be off until dealer outreach is built",
+      );
+    }
+    // Payments are off only in production today, so this holds once the refusal above goes.
+    if (paymentsFrom(config) === "off") {
+      throw new SettingsError("PASS_SALES=on needs payments connected");
+    }
+    if (config.PAYMENTS === "stripe" && !config.STRIPE_PRICE_PASS) {
+      throw new SettingsError("PASS_SALES=on with PAYMENTS=stripe needs STRIPE_PRICE_PASS");
+    }
   }
   const domain = config.DEALER_EMAIL_DOMAIN;
   if (domain !== undefined && (domain === "ambaron.com" || domain.endsWith(".ambaron.com"))) {

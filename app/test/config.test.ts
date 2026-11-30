@@ -1044,6 +1044,10 @@ describe("the settings of listings, searches and plans", () => {
       "TEXTS_GRACE_FREE",
       "TEXTS_GRACE_PLUS",
       "DEALER_EMAIL",
+      "PASS_SALES",
+      "STRIPE_PRICE_PASS",
+      "PASS_PRICE_DOLLARS",
+      "PASS_DAYS",
       "DEALER_EMAIL_DOMAIN",
       "DEALER_EMAIL_FROM_NAME",
       "SES_REGION",
@@ -1060,6 +1064,84 @@ describe("the settings of listings, searches and plans", () => {
     ]) {
       expect(SETTING_NAMES, name).toContain(name);
       expect(example, name).toMatch(new RegExp(`^#? ?${name}=`, "m"));
+    }
+  });
+});
+
+describe("the settings of the Buying Pass", () => {
+  const stripe = {
+    PAYMENTS: "stripe",
+    STRIPE_SECRET_KEY: LOOKS_SECRET,
+    STRIPE_WEBHOOK_SECRET: SIGNING,
+    STRIPE_PRICE_PLUS: "price_1AbC",
+  };
+
+  it("has the pass off, at $199 for 90 days, unless set", () => {
+    const config = loadConfig(env({}));
+    expect([config.PASS_SALES, config.PASS_PRICE_DOLLARS, config.PASS_DAYS]).toEqual([
+      "off",
+      199,
+      90,
+    ]);
+    expect(config.STRIPE_PRICE_PASS).toBeUndefined();
+    // Off is valid in production, where Free and Plus run before the pass is switched on.
+    expect(loadConfig(env(PRODUCTION)).PASS_SALES).toBe("off");
+  });
+
+  it("sells the pass with the stand-in outside production, and with Stripe only with the pass's price", () => {
+    expect(loadConfig(env({ PASS_SALES: "on" })).PASS_SALES).toBe("on");
+    const withPrice = loadConfig(
+      env({ ...stripe, PASS_SALES: "on", STRIPE_PRICE_PASS: "price_Pass1" }),
+    );
+    expect(withPrice.STRIPE_PRICE_PASS).toBe("price_Pass1");
+    expect(() => loadConfig(env({ ...stripe, PASS_SALES: "on" }))).toThrow(
+      new SettingsError("PASS_SALES=on with PAYMENTS=stripe needs STRIPE_PRICE_PASS"),
+    );
+    // The price may be given ahead of the switch.
+    expect(loadConfig(env({ ...stripe, STRIPE_PRICE_PASS: "price_Pass1" })).PASS_SALES).toBe("off");
+  });
+
+  it("refuses every bad combination in fixed words that name settings and print no value", () => {
+    const cases: [Record<string, string>, string][] = [
+      [
+        { ...PRODUCTION, PASS_SALES: "on" },
+        "production needs PASS_SALES to be off until dealer outreach is built",
+      ],
+      // Even with every Stripe setting and the pass's price: this build cannot deliver it yet.
+      [
+        { ...PRODUCTION, ...stripe, STRIPE_PRICE_PASS: "price_Pass1", PASS_SALES: "on" },
+        "production needs PASS_SALES to be off until dealer outreach is built",
+      ],
+      [
+        { STRIPE_PRICE_PASS: "price_Pass1" },
+        "STRIPE_PRICE_PASS is given, but PAYMENTS is not stripe",
+      ],
+      [
+        { PAYMENTS: "stand-in", STRIPE_PRICE_PASS: "price_Pass1" },
+        "STRIPE_PRICE_PASS is given, but PAYMENTS is not stripe",
+      ],
+      [
+        { ...stripe, PASS_SALES: "on" },
+        "PASS_SALES=on with PAYMENTS=stripe needs STRIPE_PRICE_PASS",
+      ],
+    ];
+    for (const [values, words] of cases) {
+      const said = whatItSays(() => loadConfig(env(values)));
+      expect(said, words).toContain(words);
+      expect(said).not.toContain(LOOKS_SECRET);
+      expect(said).not.toContain(SIGNING);
+    }
+    for (const [name, value] of [
+      ["PASS_SALES", "yes"],
+      ["STRIPE_PRICE_PASS", "price pass"],
+      ["PASS_PRICE_DOLLARS", "0"],
+      ["PASS_PRICE_DOLLARS", "199.50"],
+      ["PASS_DAYS", "0"],
+      ["PASS_DAYS", "366"],
+    ] as const) {
+      expect(whatItSays(() => loadConfig(env({ ...stripe, [name]: value })))).toContain(
+        `these settings are not valid: ${name}`,
+      );
     }
   });
 });

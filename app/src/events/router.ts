@@ -4,7 +4,7 @@ import { DefiniteFailure, type MessagingAdapter } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
-import { lockKey } from "../db/queries.js";
+import { lockArrival, lockKey } from "../db/queries.js";
 import { dealerThreads } from "../db/schema/pass.js";
 import {
   customerCards,
@@ -114,11 +114,12 @@ const TRUST: Record<InboundEvent["type"], Trust> = {
 
 /**
  * Kinds of event the router does not take in yet, and drops before anything of them is
- * stored: no event, no message, no run. The Buying Pass takes each off this list when it wires
- * what handles it. A dealer's email was taken off by the dealer channel
- * (drizzle/0009_dealer_channel_rights.sql allows its trust on events and runs).
+ * stored: no event, no message, no run. Nothing is on it now: the Buying Pass's payment took
+ * "pass.changed" off it (docs/pass.md), and the dealer channel took "dealer.message" off it
+ * (docs/dealers.md, whose migration allows its trust on events and runs). It is kept for the
+ * next kind of event that is shaped before what handles it is built.
  */
-export const NOT_TAKEN_IN: ReadonlySet<InboundEvent["type"]> = new Set(["pass.changed"]);
+export const NOT_TAKEN_IN: ReadonlySet<InboundEvent["type"]> = new Set<InboundEvent["type"]>();
 /** What the router answers for one of them. */
 export const NOT_TAKEN_IN_REASON = "this kind of event is not taken in yet";
 /** What the router answers for a dealer's email to an address that is no thread's. */
@@ -134,6 +135,10 @@ export const NO_THREAD_REASON = "no thread has this address";
  * A text from a number that is not a customer's makes one only if it holds a live sign-up
  * code. Otherwise, while sign-up is required, it is turned away: nothing of it is stored,
  * and code answers it with one fixed text at most once a day.
+ *
+ * One buyer's events are stored one at a time, under a lock of their own (lockArrival), so
+ * each takes its arrival number only after the one before it has committed and a run never
+ * sees a later event of the buyer's without the earlier ones.
  *
  * It does not check that an event is genuine. Each provider's webhook route must verify
  * the provider's signature before calling ingestExternal.
@@ -151,8 +156,7 @@ export class Router {
   }
 
   async ingest(input: InboundEvent): Promise<IngestResult> {
-    // Before anything is opened or written: nothing handles these yet, and a dealer's words
-    // must not be kept until the channel that reads them is built.
+    // Before anything is opened or written: a kind of event nothing handles yet is not kept.
     if (NOT_TAKEN_IN.has(input.type)) {
       return { status: "dropped", reason: NOT_TAKEN_IN_REASON };
     }
@@ -176,7 +180,8 @@ export class Router {
           console.info("router: a dealer email to an address that is no thread's was not kept");
           return { status: "dropped", reason: NO_THREAD_REASON };
         }
-        // The buyer is known here, before the event is inserted: the buyer's arrival lock goes here.
+        // The buyer is known here, from the thread, before the event is inserted: the buyer's
+        // arrival lock is taken on it below, as for a text, in this same transaction.
       }
       // Cleaned before anything is written, so the stored event never holds these.
       // A dealer's email may hold a forwarded sign-up code: it is removed from its subject and
@@ -192,6 +197,16 @@ export class Router {
               }
             : input,
       );
+      // Rule 7: the buyer's events must take their arrival numbers in the order they become
+      // visible, so this is held from before the insert numbers the event until it commits.
+      // No deadlock: an ingest takes its locks in one order (the phone lock in whoTexted, this
+      // one, then the insert, which can wait only on a concurrent insert of the same dedupe
+      // key and, for the foreign key, on the customer's row); no other code takes a phone: or
+      // arrival: key; so nothing an ingest waits on can be waiting on an ingest.
+      const arrivalOf = texter ?? claimedCustomer(event);
+      if (arrivalOf !== undefined) {
+        await lockArrival(tx, arrivalOf);
+      }
       const [stored] = await tx
         .insert(events)
         .values({
@@ -542,6 +557,29 @@ export class Router {
         return customer?.id;
       }
     }
+  }
+}
+
+/**
+ * The customer an event says it is for, as it claims it and before anything checks that the
+ * customer exists: the arrival lock is taken on it, and a lock on an id nobody has is harmless.
+ */
+function claimedCustomer(event: InboundEvent): string | undefined {
+  switch (event.type) {
+    case "message.received":
+      // Known from whoTexted, never from the event.
+      return undefined;
+    case "dealer.message":
+      // Known from the thread its address names (threadOwner), never from the event: the
+      // arrival lock is taken on that buyer, as on a texter.
+      return undefined;
+    case "pass.changed":
+    case "outside.report":
+    case "timer.fired":
+    case "approval.granted":
+    case "search.found":
+    case "billing.changed":
+      return event.customerId;
   }
 }
 

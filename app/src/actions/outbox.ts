@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import {
   allowContactCard,
   allowMessageToCustomer,
@@ -24,12 +24,14 @@ import {
   conversations,
   customers,
   messages,
+  searches,
   type Trust,
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
 import { dealerEmailFor } from "../dealers/outgoing.js";
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
 import { threadById } from "../dealers/threads.js";
+import { storedCarCardLines } from "../estimate/listing.js";
 import {
   type ListingRow,
   loadListings,
@@ -38,7 +40,7 @@ import {
   nextListNumber,
 } from "../listings/store.js";
 import { cardText, goneCardText } from "../listings/wording.js";
-import { activateReadBack } from "../searches/store.js";
+import { activateReadBack, readBackNoLongerDue } from "../searches/store.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
 import { DEFAULT_TIMEZONE, isQuiet, type TimerSettings } from "../timers/settings.js";
@@ -174,13 +176,15 @@ const MOST_PARTS = 100;
 
 /**
  * The parts of a text that carries cars: for each car its photo, when it has one, and its
- * card, and then the text's own words. Linq refuses two text parts in a row, so words that
- * would follow a text part go into it, after a blank line: the card of a car with no photo
- * that follows another card, and the closing words after the last card.
+ * card, and then the text's own words, or, with `wordsFirst`, the words and then the cars.
+ * Linq refuses two text parts in a row, so words that would follow a text part go into it,
+ * after a blank line: the card of a car with no photo that follows another card or the
+ * opening words, and the closing words after the last card.
  */
 export function carParts(
   cards: readonly { photo: string | null; text: string }[],
-  closing: string,
+  words: string,
+  wordsFirst = false,
 ): OutboundPart[] {
   const parts: OutboundPart[] = [];
   const addText = (value: string) => {
@@ -191,17 +195,55 @@ export function carParts(
       parts.push({ type: "text", value });
     }
   };
+  if (wordsFirst) {
+    addText(words);
+  }
   for (const card of cards) {
     if (card.photo !== null) {
       parts.push({ type: "media", url: card.photo });
     }
     addText(card.text);
   }
-  addText(closing);
+  if (!wordsFirst) {
+    addText(words);
+  }
   if (parts.length > MOST_PARTS) {
     throw new DefiniteFailure("a text with cars has more parts than the provider takes");
   }
   return parts;
+}
+
+/**
+ * The words of a text with cars, in the order its parts have: the cards and then the text's
+ * words, or the words first. Used for the body sent and the body stored, so both read in the
+ * order the buyer sees.
+ */
+export function inCarOrder(
+  cards: readonly { text: string }[],
+  words: string,
+  wordsFirst = false,
+): string {
+  const cardWords = cards.map((card) => card.text);
+  return (wordsFirst ? [words, ...cardWords] : [...cardWords, words]).join("\n\n");
+}
+
+/**
+ * The ZIP code of each row's own search, by search id, read in the buyer's scope: the estimate
+ * on a card is for the place the buyer searched from (docs/estimate.md, "The card and the tool").
+ */
+async function searchZips(
+  tx: Tx,
+  rows: readonly Pick<ListingRow, "searchId">[],
+): Promise<Map<string, string>> {
+  const ids = [...new Set(rows.map((row) => row.searchId))];
+  if (ids.length === 0) {
+    return new Map();
+  }
+  const found = await tx
+    .select({ id: searches.id, postalCode: searches.postalCode })
+    .from(searches)
+    .where(inArray(searches.id, ids));
+  return new Map(found.map((search) => [search.id, search.postalCode]));
 }
 
 /**
@@ -945,6 +987,15 @@ export class Outbox {
         if (payload.approval) {
           await this.startApprovalClock(tx, action.customerId, payload.approval);
         }
+        // A read-back sent late, by housekeeping or a second worker, must not start a search
+        // the buyer has since ended, or a change of one: once the provider has it, the step
+        // that records it as sent would make the search active.
+        if (payload.readBack) {
+          const stale = await readBackNoLongerDue(tx, payload.readBack);
+          if (stale) {
+            throw new DefiniteFailure(stale);
+          }
+        }
         const [conversation] = await tx
           .select({ channel: conversations.channel })
           .from(conversations)
@@ -963,10 +1014,11 @@ export class Outbox {
       // Secrets go in here, at send time. The stored body keeps its placeholders.
       const words = insertSecrets(payload.body, payload.sealed, this.deps.vault);
       const cars = target.cars;
+      const wordsFirst = payload.cars?.wordsFirst === true;
       // A text with cars is its parts, in order. Its body is then what it says for the
-      // record: the cards and then the words.
-      const parts = cars ? carParts(cars.cards, words) : undefined;
-      const body = cars ? [...cars.cards.map((card) => card.text), words].join("\n\n") : words;
+      // record, in the same order: the cards and then the words, or the words first.
+      const parts = cars ? carParts(cars.cards, words, wordsFirst) : undefined;
+      const body = cars ? inCarOrder(cars.cards, words, wordsFirst) : words;
       const secrets = Object.values(payload.sealed ?? {}).flatMap((sealed) => {
         const value = this.deps.vault.open(sealed);
         // The last part of a link is its token. A provider's error may repeat the token
@@ -985,9 +1037,7 @@ export class Outbox {
         shownCars: cars?.shown ?? [],
         goneCars: cars?.gone ?? [],
         // What the thread keeps: the cards and the words with their placeholders.
-        stored: cars
-          ? [...cars.cards.map((card) => card.text), payload.body].join("\n\n")
-          : payload.body,
+        stored: cars ? inCarOrder(cars.cards, payload.body, wordsFirst) : payload.body,
       };
     });
     const { providerRef, picturesLeftOut } = await atProvider(outgoing.secrets, () =>
@@ -1050,6 +1100,7 @@ export class Outbox {
     }
     const [customer] = await tx.select({ timezone: customers.timezone }).from(customers).limit(1);
     const timezone = customer?.timezone ?? "America/New_York";
+    const zips = await searchZips(tx, rows);
     let number = named.numbered ? await nextListNumber(tx, now) : undefined;
     const cards: ResolvedCars["cards"] = [];
     const shown: ResolvedCars["shown"] = [];
@@ -1082,6 +1133,9 @@ export class Outbox {
             // Both figures of the drop are the stored row's, read at this moment.
             dropFrom: item.drop ? row.shownPrice : undefined,
             photosMinForReal: this.deps.photosMinForReal,
+            // Worked out now, from the row as stored and the ZIP code of the row's own search,
+            // and never stored: a card sent next year uses next year's rates.
+            estimateLines: storedCarCardLines(row, zips.get(row.searchId), now),
           },
         ),
       });

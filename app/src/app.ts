@@ -12,6 +12,8 @@ import { Alerts } from "./alerts/runner.js";
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
+import { passOutreach } from "./billing/pass-outreach.js";
+import { Passes } from "./billing/pass-service.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
 import { StripePayments } from "./billing/stripe.js";
@@ -24,7 +26,7 @@ import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
 import { FakeSiteReader } from "./dealers/fake-site.js";
-import { type DealerOutreach, noOutreach } from "./dealers/outreach.js";
+import type { DealerOutreach } from "./dealers/outreach.js";
 import { OwnSiteReader } from "./dealers/own-site.js";
 import { S3MailStore, SesDealerEmail } from "./dealers/ses.js";
 import type { SesInboundOptions } from "./dealers/ses-inbound.js";
@@ -87,7 +89,7 @@ export interface Overrides {
   gates?: readonly MessageGate[];
   /**
    * Whether the Buying Pass allows dealer outreach for a buyer now, in place of the answer wired
-   * here, which is no until the pass is merged (src/dealers/outreach.ts). For tests.
+   * here, which is the pass's own (src/billing/pass-outreach.ts). For tests.
    */
   dealerOutreach?: DealerOutreach;
 }
@@ -107,6 +109,14 @@ export interface Ambaron {
   alerts: AlertRunner;
   /** What a billing.changed event does, and the maker of the buyer's plan links. */
   billing: Billing;
+  /** What a pass.changed event does, and the maker of the Buying Pass's checkouts (docs/pass.md). */
+  passes: Passes;
+  /**
+   * Whether the Buying Pass allows dealer outreach for a buyer now: the one seam the dealer
+   * channel asks, wired to the pass (src/billing/pass-outreach.ts). Hand it to whatever records
+   * an email to a dealer.
+   */
+  dealerOutreach: DealerOutreach;
   /**
    * The whole messages code acts on by itself past the allowance's grace. A later slice
    * registers its own words here (docs/billing.md, rule 4).
@@ -146,6 +156,8 @@ export interface Ambaron {
     checks: CheckPass;
     /** The pass that asks the payment provider again for a buyer's plan (docs/billing.md). */
     plans: ReconcilePass;
+    /** The same for the Buying Pass's checkouts (docs/pass.md). */
+    passes: ReconcilePass;
     stuck: number;
     released: number;
     requeued: number;
@@ -300,6 +312,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   const listingSweep = new ListingSweep({ db, clock });
 
   const timerSettings = timerSettingsFrom(config);
+  // Whether the Buying Pass allows dealer outreach for a buyer now (src/billing/pass-outreach.ts).
+  // A test may pass its own. noOutreach stays the default of anything not wired to the pass.
+  const dealerOutreach: DealerOutreach = overrides.dealerOutreach ?? passOutreach(config);
   const outbox = new Outbox({
     db,
     adapters,
@@ -310,8 +325,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     quietHours: timerSettings,
     photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
     // The dealer channel asks the Buying Pass this when an email to a dealer is claimed for
-    // sending. Until the pass is wired the answer is no, so nothing goes out.
-    dealerOutreach: overrides.dealerOutreach ?? noOutreach,
+    // sending: yes only while the buyer's pass is live, read on the database's clock.
+    dealerOutreach,
   });
   const approvals = new Approvals({
     db,
@@ -345,6 +360,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     payments = new StripePayments({
       secretKey: config.STRIPE_SECRET_KEY,
       pricePlus: config.STRIPE_PRICE_PLUS,
+      pricePass: config.STRIPE_PRICE_PASS,
       returnUrl: config.PUBLIC_BASE_URL,
       ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
     });
@@ -354,6 +370,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     throw new SettingsError("production needs PAYMENTS to be stripe or unset");
   }
   const billing = new Billing({ db, outbox, vault, clock, payments, settings: config });
+  const passes = new Passes({ db, outbox, vault, clock, payments, billing, settings: config });
   const commands = new WholeMessageCommands();
   registerPlanCommands(commands, { outbox, plans: billing, config });
   // "pause", "resume" and "end my search" past the allowance (docs/billing.md, rule 4).
@@ -394,6 +411,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     alerts,
     billing,
     plans: billing,
+    passes,
     gates,
     clock,
     ...(overrides.nothingSaidLine === false ? { nothingSaidLine: false } : {}),
@@ -441,17 +459,25 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // Last: the asks of the payment provider that are owed (docs/billing.md, rule 12). Each may
     // wait on the provider for its ten seconds, so nothing above waits on them. A text it
     // writes and cannot send now is sent by the outbox's sweep of the next pass.
-    return { ...done, plans: await reconcilePlans() };
+    // The Buying Pass's checkouts are asked about in the same step and by the same rules.
+    return {
+      ...done,
+      plans: await reconcileAsks("plans", () => billing.reconcile()),
+      passes: await reconcileAsks("passes", () => passes.reconcile()),
+    };
   };
   // A failure of the pass is logged and leaves the rest of housekeeping done. Each ask it
   // started is already put off, so the next housekeeping runs it again.
-  const reconcilePlans = async (): Promise<ReconcilePass> => {
+  const reconcileAsks = async (
+    what: "plans" | "passes",
+    run: () => Promise<ReconcilePass>,
+  ): Promise<ReconcilePass> => {
     try {
-      return await billing.reconcile();
+      return await run();
     } catch (error) {
       const kind = error instanceof Error ? error.constructor.name : typeof error;
       console.error(
-        `billing: the pass that asks the payment provider again failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+        `${what === "plans" ? "billing: the pass that asks the payment provider again" : "pass: the pass that asks the payment provider again about Buying Passes"} failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
       );
       return { asked: 0, applied: 0, postponed: 0 };
     }
@@ -514,6 +540,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
             webhookSecret,
             provider: payments.name,
             buyerFor: (change: ProviderChange) => billing.buyerFor(change),
+            passFor: (prompt: { eventId: string; sessionId: string }) => passes.passFor(prompt),
           }
         : undefined;
     })(),
@@ -551,6 +578,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     vault,
     alerts,
     billing,
+    passes,
+    dealerOutreach,
     commands,
     fakePayments,
     listings,

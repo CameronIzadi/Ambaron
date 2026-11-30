@@ -1,15 +1,16 @@
 // The two events the Buying Pass handles: a dealer's email in (dealer.message) and a payment
-// provider's word about a pass (pass.changed). Their shapes are fixed. The dealer channel takes a
-// dealer's email in (test/dealers-route.test.ts); until the pass wires a pass's change, the
-// router drops one before anything of it is stored. A dealer's email to an address that is no
-// thread's is dropped the same way.
+// provider's word about a pass (pass.changed). Their shapes are fixed, and the router takes
+// both in: a pass's change asks no model (docs/pass.md), and a dealer's email is stored in its
+// thread (test/dealers-route.test.ts). A dealer's email to an address that is no thread's is
+// dropped before anything of it is stored.
 
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
 import { events, messages, runs } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
-import { NO_THREAD_REASON, NOT_TAKEN_IN, NOT_TAKEN_IN_REASON } from "../src/events/router.js";
+import { NO_THREAD_REASON, NOT_TAKEN_IN } from "../src/events/router.js";
 import {
   DEALER_TEXT_MAX,
   DealerMessage,
@@ -97,9 +98,9 @@ describe("the shape of a dealer's email and of a pass's change", () => {
   });
 });
 
-describe("the router, before the Buying Pass wires a pass's change", () => {
-  it("lists only a pass's change as not taken in: the dealer channel takes a dealer's email", () => {
-    expect([...NOT_TAKEN_IN].sort()).toEqual(["pass.changed"]);
+describe("the router, now that it takes both in", () => {
+  it("has nothing on the list of kinds it does not take in yet", () => {
+    expect([...NOT_TAKEN_IN]).toEqual([]);
   });
 
   it("drops a dealer's email to an address that is no thread's, and stores no event, no message and no run", async () => {
@@ -119,7 +120,7 @@ describe("the router, before the Buying Pass wires a pass's change", () => {
     expect(h.messaging.sent).toEqual([]);
   });
 
-  it("drops a pass's change for a real buyer, and stores nothing", async () => {
+  it("takes in a pass's change for a real buyer, as a system event that asks no model and, with no pass to ask about, sends nothing", async () => {
     const h = harness(database, { script: replyOnce("hello") });
     const accepted = await h.text(newPhone(), "hi");
     if (accepted.status !== "accepted") {
@@ -137,8 +138,13 @@ describe("the router, before the Buying Pass wires a pass's change", () => {
         providerCustomerId: null,
         providerPaymentId: null,
       }),
-    ).toEqual({ status: "dropped", reason: NOT_TAKEN_IN_REASON });
-    expect(await counts(h.ambaron.db)).toEqual(before);
+    ).toMatchObject({ status: "accepted", customerId: accepted.customerId });
+    const after = await counts(h.ambaron.db);
+    expect(after).toEqual({ ...before, events: before.events + 1 });
+    const [stored] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.type, "pass.changed")),
+    );
+    expect(stored).toMatchObject({ trust: "system", status: "done" });
     expect(h.messaging.sent).toHaveLength(sentBefore);
   });
 

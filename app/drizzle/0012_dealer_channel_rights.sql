@@ -1,5 +1,5 @@
 -- The dealer channel (docs/dealers.md): the values, links, grants, policies and triggers of
--- dealer_threads and dealer_emails, which 0008_dealer_threads.sql makes; the new kind of action,
+-- dealer_threads and dealer_emails, which 0011_dealer_threads.sql makes; the new kind of action,
 -- an email to a dealer; and the trust of a run a dealer's email starts. Hand-written, as
 -- 0001_row_security.sql is: drizzle-kit does not manage these.
 --
@@ -136,16 +136,29 @@ GRANT SELECT, INSERT ON dealer_emails TO ambaron_app;
 -- would refuse every insert Drizzle writes, since it names seq with DEFAULT, and DEFAULT needs
 -- the grant too. So seq is unique, and a run's email must carry the number the sequence has
 -- just given it in this session: one written with OVERRIDING SYSTEM VALUE carries another, or
--- the same one again, and is refused. currval needs SELECT on the sequence, and nothing more.
+-- the same one again, and is refused.
+--
+-- currval needs a right on the sequence, and the run role has none on any sequence (rule 15 of
+-- AGENTS.md; test/db-rights.test.ts). So this trigger function runs with its owner's rights, the
+-- user that migrates, who owns the sequence (SECURITY DEFINER, with every name it uses qualified
+-- and a search_path of pg_catalog and then pg_temp alone, so that no schema a run may write to is
+-- searched, and pg_temp, named last, is not searched first). It does one thing with those rights: compare the row's seq with
+-- currval, which is this session's own last number from the sequence, not the role's, and so is
+-- the number the identity just gave this insert. Inside it current_user is the owner, so the run
+-- role is told by the role this session has set (SET LOCAL ROLE in src/db/scope.ts), which a
+-- definer function does not change. A trigger function cannot be called but as a trigger, so a
+-- run can learn nothing from it by calling it; EXECUTE is taken from PUBLIC all the same, which
+-- the trigger does not need, since a trigger's function is not checked for EXECUTE when it fires.
 CREATE UNIQUE INDEX dealer_emails_seq_unique ON dealer_emails (seq);
---> statement-breakpoint
-GRANT SELECT ON SEQUENCE dealer_emails_seq_seq TO ambaron_app;
 --> statement-breakpoint
 CREATE FUNCTION dealer_emails_seq_given() RETURNS trigger
   LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path = pg_catalog, pg_temp
   AS $$
 BEGIN
-  IF current_user = 'ambaron_app' AND NEW.seq IS DISTINCT FROM currval('dealer_emails_seq_seq') THEN
+  IF pg_catalog.current_setting('role', true) = 'ambaron_app'
+     AND NEW.seq IS DISTINCT FROM pg_catalog.currval('public.dealer_emails_seq_seq'::pg_catalog.regclass) THEN
     RAISE EXCEPTION 'an email''s place in the order is the database''s to give';
   END IF;
   RETURN NEW;
@@ -154,6 +167,8 @@ EXCEPTION WHEN object_not_in_prerequisite_state THEN
   RAISE EXCEPTION 'an email''s place in the order is the database''s to give';
 END
 $$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION dealer_emails_seq_given() FROM PUBLIC;
 --> statement-breakpoint
 CREATE TRIGGER dealer_emails_seq_given BEFORE INSERT ON dealer_emails
   FOR EACH ROW EXECUTE FUNCTION dealer_emails_seq_given();

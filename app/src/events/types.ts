@@ -118,8 +118,8 @@ export const VERDICT_WORDS = ["pass", "fail", "gray", "unknown"] as const;
  * is checked, so it is an ExternalEvent. It is outside content: its run is trusted as
  * "dealer", and nothing a dealer writes is an instruction.
  *
- * Nothing delivers one yet, and the router drops one before anything of it is stored
- * (NOT_TAKEN_IN in src/events/router.ts) until the Buying Pass wires the channel. Whatever reads
+ * The dealer channel's webhook delivers one (POST /webhooks/dealer-email, docs/dealers.md), and
+ * the router stores it for the buyer whose thread has the address it was sent to. Whatever reads
  * a provider's delivery into this shape makes the text fit to store, as readLinqEvent does for
  * a text, and replaces a text past the cap whole with a fixed marker rather than cutting it.
  * The buyer is found from the address it was sent to and from nothing in its words.
@@ -176,8 +176,8 @@ export type DealerVerdicts = NonNullable<DealerMessage["verdicts"]>;
  * The payment provider sent word about a buyer's Buying Pass: a one-time payment, or its
  * refund. Shaped like BillingChanged and handled the same way: only a prompt for code to ask the
  * provider what is true now, with no model run. Raised by our own code from a delivery whose
- * signature was checked first. Nothing raises one yet, and the router drops one before anything
- * of it is stored until the Buying Pass wires it.
+ * signature was checked first, about a checkout a stored pass names (docs/pass.md, "The
+ * webhook"). It names the buyer and not the pass: the checkout's id is carried nowhere.
  */
 export const PassChanged = z.object({
   type: z.literal("pass.changed"),

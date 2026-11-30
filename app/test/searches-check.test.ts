@@ -5,6 +5,7 @@
 
 import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { call } from "../src/agent/models/scripted.js";
 import type { Database } from "../src/db/client.js";
 import { customers, events, listingCalls, listings, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
@@ -502,6 +503,46 @@ describe("a check", () => {
     expect(waiting.every((car) => car.status === "considered")).toBe(true);
   });
 
+  it("rechecks a car a change carried over as one shown: a drop from the price the buyer saw, and never news", async () => {
+    const SEARCH_ID = { value: "" };
+    const h = harness(database, {
+      script: searchScript({
+        "find me a cr-v": once("save_search", CRV),
+        "any price": (_request, outputs) =>
+          outputs.length === 0
+            ? [call("change_search", { search_id: SEARCH_ID.value, price_max: 50_000 })]
+            : undefined,
+      }),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    h.clock.advanceMinutes(PAST_OVERLAP_MINUTES);
+    await says(h, phone, "find me a cr-v");
+    const [first] = await searchesOf(h, scope);
+    SEARCH_ID.value = first?.id ?? "";
+    h.clock.advanceMinutes(5);
+    await says(h, phone, "any price");
+    const changed = (await searchesOf(h, scope)).find((row) => row.replaces === first?.id);
+    expect(changed?.status).toBe("active");
+    const id = changed?.id ?? "";
+    const carried = (await carsOf(h, id)).find((row) => row.shownSeq === 1);
+    expect(carried).toMatchObject({ status: "shown", origin: "saved" });
+    const seenAt = carried?.shownPrice ?? 0;
+    // The price falls by $500 from the price on the card the buyer was shown under the old search.
+    fakeListings(h).setPrice(carried?.vin ?? "", seenAt - 500);
+    h.clock.advanceMinutes(60);
+    await makeDue(h, id);
+    expect(await checkFor(h).run()).toMatchObject({ checked: 1, found: 1 });
+    const [event] = await alertsHandled(h);
+    expect(event?.searchId).toBe(id);
+    expect(event?.items).toEqual([{ listingId: carried?.id, kind: "price_drop" }]);
+    // None of the new search's first results, carried or not, is news.
+    expect(event?.items.some((item) => item.kind === "new")).toBe(false);
+    expect((await carsOf(h, id)).find((row) => row.id === carried?.id)).toMatchObject({
+      price: seenAt - 500,
+      shownPrice: seenAt,
+    });
+  });
+
   it("reports a price lower by $300 as a drop until an alert settles it, and one lower by $100 as nothing", async () => {
     const { h, scope } = await setup();
     const id = await runningSearch(h, scope);
@@ -536,6 +577,36 @@ describe("a check", () => {
     await makeDue(h, id);
     expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
     expect(await alertsHandled(h)).toHaveLength(2);
+  });
+
+  it("refreshes a shown car's dealer fee and how the listing shows it from the recheck, and reports neither as news", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    const car = await shownCar(h, scope, id, 25_000);
+    expect((await carsOf(h, id))[0]).toMatchObject({
+      estimatedDealerFees: null,
+      feeDisclosure: "not_disclosed",
+    });
+    const check = checkFor(h);
+    fakeListings(h).setFees(car.vin, { estimated_dealer_fees: 999, fee_disclosure: "added" });
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    expect((await carsOf(h, id))[0]).toMatchObject({
+      estimatedDealerFees: 999,
+      feeDisclosure: "added",
+      shownPrice: 25_000,
+    });
+
+    // The dealer stops giving a figure: the row follows the provider back to none.
+    h.clock.advanceMinutes(60);
+    fakeListings(h).setFees(car.vin, { estimated_dealer_fees: null, fee_disclosure: null });
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    expect((await carsOf(h, id))[0]).toMatchObject({
+      estimatedDealerFees: null,
+      feeDisclosure: null,
+    });
+    expect(await alertsHandled(h)).toEqual([]);
   });
 
   it("reports a shown car missing from the recheck as gone once it has stayed missing for 20 hours, and leaves it shown until an alert settles it", async () => {

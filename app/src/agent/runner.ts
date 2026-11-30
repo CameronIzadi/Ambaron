@@ -4,6 +4,7 @@ import type { Outbox } from "../actions/outbox.js";
 import type { AlertFacts, AlertRunner } from "../alerts/types.js";
 import type { Approvals } from "../approvals/service.js";
 import type { PlanSettings } from "../billing/entitlements.js";
+import type { PassEvents, PassLinks } from "../billing/pass-service.js";
 import type { BillingEvents, PlanLinks } from "../billing/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -29,6 +30,7 @@ import {
   BillingChanged,
   MessageReceived,
   OutsideReport,
+  PassChanged,
   SearchFound,
   TimerFired,
 } from "../events/types.js";
@@ -77,6 +79,11 @@ export interface RunnerDeps {
   billing: BillingEvents;
   /** Makes the buyer's plan links for the plan tools, sealed. Left out, none can be made. */
   plans?: PlanLinks;
+  /**
+   * What a pass.changed event does (docs/pass.md), with no model asked, and the Buying Pass's
+   * checkouts for its tool. Left out, no pass can be bought and a pass event changes nothing.
+   */
+  passes?: PassEvents & PassLinks;
   /**
    * Asked in order about each of the buyer's texts, after it is stored and before any model
    * is. The first that answers "handled" ends the event (src/agent/gates.ts).
@@ -565,6 +572,19 @@ export class Runner {
         const applied = await this.deps.billing.apply({ scope, eventId: event.id, event: changed });
         return { status: "done", steps: 0, toolsUsed: [], replied: applied.replied };
       }
+      case "pass.changed": {
+        // No model here. Code asks the provider, applies its answer to the pass and sends fixed
+        // wording (docs/pass.md).
+        const changed = PassChanged.parse(payload);
+        if (!this.deps.passes) {
+          console.warn(
+            "pass: a pass event came in with nothing wired to handle it, so nothing changed",
+          );
+          return { status: "done", steps: 0, toolsUsed: [], replied: false };
+        }
+        const applied = await this.deps.passes.apply({ scope, eventId: event.id, event: changed });
+        return { status: "done", steps: 0, toolsUsed: [], replied: applied.replied };
+      }
       case "dealer.message": {
         // No model here yet: a dealer's run has no rules or tools until a later piece gives it
         // them (buildContext refuses one). Code stores the email in its thread, once, and tells
@@ -645,6 +665,7 @@ export class Runner {
       outbox: this.deps.outbox,
       approvals: this.deps.approvals,
       plans: this.deps.plans,
+      passes: this.deps.passes,
       listings: this.deps.listings,
       planSettings: this.deps.planSettings,
       payOnBehalf: this.deps.payOnBehalf === true,

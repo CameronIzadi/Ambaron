@@ -47,6 +47,13 @@ export interface CardOptions {
    * photo, as it always did.
    */
   photosMinForReal?: number | undefined;
+  /**
+   * The out-the-door estimate's lines for this car (cardEstimateLines in
+   * src/estimate/wording.ts), worked out by the caller from the stored row when the card is
+   * written. They go straight after the price lines. This file does not work them out, so that
+   * the card's words stay a plain function of what it is handed. Left out, the card has none.
+   */
+  estimateLines?: readonly string[] | undefined;
 }
 
 /** The comparison is shown only over at least this many similar cars (rule 7). */
@@ -171,6 +178,9 @@ export function cardText(row: CardFacts, options: CardOptions): string {
   if (row.price !== null && row.priceWithFees !== null && row.priceWithFees > row.price) {
     lines.push(`${dollars(row.priceWithFees)} with dealer fees`);
   }
+  // With the price lines, since it is what the price comes to, and before the comparison, which
+  // is about the price alone.
+  lines.push(...(options.estimateLines ?? []));
   const comparison = comparisonLine(row);
   if (comparison) {
     lines.push(comparison);

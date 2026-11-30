@@ -274,6 +274,17 @@ export function yearsOf(fields: Pick<SearchFields, "yearMin" | "yearMax">, now: 
 }
 
 /**
+ * The inventory classes the provider is asked for. A buyer who says "used" means any car that
+ * is not new, and a certified pre-owned car is one (decided 2026-11-29, after a live search for
+ * used cars left out every certified one). So "used" also asks for certified, while the stored
+ * field and its read-back keep the buyer's own word. "certified" alone stays certified only.
+ */
+export function inventoryAsked(inventory: readonly Inventory[]): Inventory[] {
+  const asked = inventory.includes("used") ? [...inventory, "certified" as const] : inventory;
+  return cleanInventory(asked);
+}
+
+/**
  * The provider's query for a search. Built from the stored fields and nothing else: the
  * buyer's wishes are not in it (rule 1), and only the check and the tools choose the rest.
  */
@@ -287,7 +298,7 @@ export function queryOf(
     models: fields.models,
     trims: fields.trims,
     years: yearsOf(fields, now),
-    inventory: fields.inventory,
+    inventory: inventoryAsked(fields.inventory),
     bodyTypes: fields.bodyTypes,
     drivetrains: fields.drivetrains,
     fuelTypes: fields.fuelTypes,

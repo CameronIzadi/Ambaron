@@ -6,6 +6,7 @@
 // and the figure against similar cars) needs the owner role, which the check runs as.
 
 import { and, desc, eq, gt, inArray, isNotNull, lt, max, ne, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { Tx } from "../db/client.js";
 import { type ListingOrigin, type ListingStatus, listings } from "../db/schema.js";
 import type { CleanListing } from "./types.js";
@@ -44,6 +45,8 @@ function facts(listing: CleanListing) {
     miles: listing.miles,
     price: listing.price,
     priceWithFees: listing.priceWithFees,
+    estimatedDealerFees: listing.estimatedDealerFees,
+    feeDisclosure: listing.feeDisclosure,
     daysOnMarket: listing.daysOnMarket,
     listedAt: listing.listedAt,
     inventoryType: listing.inventoryType,
@@ -67,6 +70,10 @@ function facts(listing: CleanListing) {
  * says is changed only by refreshListings. `origin` says where they came from: "saved" for a
  * search's first results, stored by the tool that saved it in the buyer's scope (the only
  * origin a run may store), and "check" for what a scheduled check found, as the owner role.
+ *
+ * `shownLife` names VINs to store with a shown car's life: a changed search's first results
+ * that the buyer was shown under the search it replaces, which become shown when the change
+ * takes effect (carryShown). The run role cannot change `expires_at` later, so it is set here.
  */
 export async function storeListings(
   tx: Tx,
@@ -75,6 +82,7 @@ export async function storeListings(
   found: readonly CleanListing[],
   now: Date,
   origin: ListingOrigin = "saved",
+  options: { shownLife?: ReadonlySet<string> } = {},
 ): Promise<ListingRow[]> {
   if (found.length === 0) {
     return [];
@@ -91,7 +99,7 @@ export async function storeListings(
         origin,
         firstSeenAt: now,
         lastSeenAt: now,
-        expiresAt: listingExpiry(now, false),
+        expiresAt: listingExpiry(now, options.shownLife?.has(listing.vin) === true),
       })),
     )
     .onConflictDoNothing({ target: [listings.searchId, listings.vin] })
@@ -247,6 +255,80 @@ export async function markListingsShown(
       })
       .where(and(eq(listings.id, car.id), ne(listings.status, "gone")));
   }
+}
+
+/**
+ * The VINs of one search's cars the buyer has been shown that have not run out, each with when
+ * it was last shown. A car told gone is not among them. In the buyer's scope.
+ */
+export async function shownVins(
+  tx: Tx,
+  searchId: string,
+  now: Date,
+): Promise<Map<string, Date | null>> {
+  const rows = await tx
+    .select({ vin: listings.vin, shownAt: listings.shownAt })
+    .from(listings)
+    .where(
+      and(
+        eq(listings.searchId, searchId),
+        eq(listings.status, "shown"),
+        gt(listings.expiresAt, now),
+      ),
+    );
+  return new Map(rows.map((row) => [row.vin, row.shownAt]));
+}
+
+/**
+ * Whether a number a car was shown with still carries on at `now`: list numbers carry on for
+ * LIST_NUMBERS_CARRY_MS from when the car was last shown, and then the next list starts again
+ * at 1 (nextListNumber), so an older number could be another car's.
+ */
+export function numberStillCarries(shownAt: Date | null, now: Date): boolean {
+  return shownAt !== null && shownAt.getTime() > now.getTime() - LIST_NUMBERS_CARRY_MS;
+}
+
+/**
+ * Carries the cars the buyer was shown under one search into the search that replaces it
+ * (docs/searches.md, "A changed search"): each row of `to` still considered whose VIN has a
+ * shown row in `from` that has not run out takes that row's status, when it was shown and the
+ * price it was shown at, exactly as stored, and its number while that number still carries on
+ * (numberStillCarries), as markListingsShown keeps one. So "number 2" still names the car and
+ * the next list's numbers carry on past it; past two days the number is cleared, since the
+ * next list starts again at 1 and two shown cars would otherwise both be "1". A price drop is
+ * measured from the price last settled for the car. A gone row is neither read nor written: only shown rows are read and only
+ * considered rows are written. One UPDATE ... FROM, which the run role may make, since it
+ * writes only the four columns granted to it. Run role or owner.
+ */
+export async function carryShown(
+  tx: Tx,
+  carry: { from: string; to: string },
+  now: Date,
+): Promise<number> {
+  const before = alias(listings, "shown_before");
+  const carriedSince = new Date(now.getTime() - LIST_NUMBERS_CARRY_MS);
+  const carried = await tx
+    .update(listings)
+    .set({
+      status: "shown",
+      shownAt: sql`${before.shownAt}`,
+      shownSeq: sql`case when ${before.shownAt} > ${carriedSince.toISOString()}::timestamptz then ${before.shownSeq} else null end`,
+      shownPrice: sql`${before.shownPrice}`,
+    })
+    .from(before)
+    .where(
+      and(
+        eq(listings.searchId, carry.to),
+        eq(listings.status, "considered"),
+        eq(before.searchId, carry.from),
+        eq(before.status, "shown"),
+        gt(before.expiresAt, now),
+        eq(before.vin, listings.vin),
+        eq(before.customerId, listings.customerId),
+      ),
+    )
+    .returning({ id: listings.id });
+  return carried.length;
 }
 
 /**

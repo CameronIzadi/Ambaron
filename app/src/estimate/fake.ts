@@ -169,6 +169,7 @@ export class FakeEstimator implements Estimator {
 
     return {
       available: true,
+      coverage: "full",
       low: lines.reduce((sum, line) => sum + line.low, 0),
       high: lines.reduce((sum, line) => sum + line.high, 0),
       lines,
