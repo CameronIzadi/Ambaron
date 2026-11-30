@@ -28,7 +28,7 @@ import { type DealerOutreach, noOutreach } from "./dealers/outreach.js";
 import { OwnSiteReader } from "./dealers/own-site.js";
 import { S3MailStore, SesDealerEmail } from "./dealers/ses.js";
 import type { SesInboundOptions } from "./dealers/ses-inbound.js";
-import type { DealerSiteReader } from "./dealers/site.js";
+import { agentNameFault, type DealerSiteReader } from "./dealers/site.js";
 import { SnsVerifier } from "./dealers/sns.js";
 import { Router } from "./events/router.js";
 import type { InboundEvent } from "./events/types.js";
@@ -583,6 +583,12 @@ function siteReaderFrom(config: Config): DealerSiteReader | undefined {
   if (config.DEALER_SITE_READER === "own-site") {
     if (!config.DEALER_SITE_USER_AGENT) {
       throw new SettingsError("DEALER_SITE_READER=own-site needs DEALER_SITE_USER_AGENT");
+    }
+    // A Config built by hand has not been through loadConfig, so the name is checked here as
+    // well, by the same test, before the reader's constructor checks it a last time.
+    const fault = agentNameFault(config.DEALER_SITE_USER_AGENT);
+    if (fault) {
+      throw new SettingsError(`DEALER_SITE_USER_AGENT ${fault}`);
     }
     return new OwnSiteReader({
       userAgent: config.DEALER_SITE_USER_AGENT,

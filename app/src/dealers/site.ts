@@ -117,6 +117,85 @@ export const SITE_REASONS = {
   other: "the site could not be read",
 } as const;
 
+/**
+ * Words no agent name of ours may hold anywhere, in any case: the names browsers, search engines,
+ * other crawlers and common tools give themselves. The reader says what it is and never borrows
+ * another's name, so a site's rules for those never apply to it by mistake.
+ */
+export const AGENT_NAME_REFUSED_WORDS = [
+  "mozilla",
+  "chrome",
+  "chromium",
+  "safari",
+  "firefox",
+  "edg",
+  "opera",
+  "applewebkit",
+  "gecko",
+  "googlebot",
+  "bingbot",
+  "msnbot",
+  "yandex",
+  "baiduspider",
+  "duckduckbot",
+  "slurp",
+  "applebot",
+  "facebookexternalhit",
+  "ahrefsbot",
+  "semrushbot",
+  "petalbot",
+  "gptbot",
+  "ccbot",
+  "curl",
+  "wget",
+  "python",
+  "node",
+] as const;
+
+/** One product token and its version, then one parenthesised https address, and nothing else. */
+const AGENT_NAME =
+  /^([A-Za-z][A-Za-z0-9-]{1,30})\/([0-9]{1,4}(?:\.[0-9]{1,4}){0,3}) \(\+([^\s()]{12,200})\)$/;
+
+/**
+ * What is wrong with an agent name for the reader of dealers' sites, in fixed words, or undefined
+ * when it is one: the shape "AmbaronBot/1.0 (+https://ambaron.ai/bot)", an address that parses
+ * as https with a host and no credentials, none of AGENT_NAME_REFUSED_WORDS, and not ambaron.com.
+ * The settings check and the reader's constructor both use this one test.
+ */
+export function agentNameFault(value: string): string | undefined {
+  const match = AGENT_NAME.exec(value);
+  if (!match) {
+    return "must be one product token and its version, then (+https://...) and nothing else";
+  }
+  const lower = value.toLowerCase();
+  if (AGENT_NAME_REFUSED_WORDS.some((word) => lower.includes(word))) {
+    return "must be our own name, not a browser's, a search engine's, another crawler's or a tool's";
+  }
+  if (/ambaron\.com/.test(lower)) {
+    return "must not name ambaron.com";
+  }
+  const address = match[3] ?? "";
+  if (!URL.canParse(address)) {
+    return "must give an https address that parses";
+  }
+  const url = new URL(address);
+  if (
+    url.protocol !== "https:" ||
+    !url.hostname.includes(".") ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.port !== ""
+  ) {
+    return "must give an https address with a host name, no credentials and no port";
+  }
+  return undefined;
+}
+
+/** The product token of an agent name agentNameFault passed: what robots files name it by. */
+export function agentToken(value: string): string {
+  return AGENT_NAME.exec(value)?.[1] ?? "";
+}
+
 /** Whether the reading found an inquiry form in a page's own HTML. */
 export function hasInquiryForm(reading: SiteReading): boolean {
   return reading.form !== null;

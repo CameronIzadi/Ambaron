@@ -4,6 +4,7 @@ import { parseEnv } from "node:util";
 import { z } from "zod";
 import type { ReasoningEffort } from "./agent/model.js";
 import { decodeLinqSecret, LINQ_DEFAULT_BASE_URL } from "./channels/linq.js";
+import { agentNameFault } from "./dealers/site.js";
 
 /** Every effort the Responses API reference lists. A given model accepts only some. */
 const REASONING_EFFORTS = [
@@ -406,10 +407,9 @@ const Env = z.object({
    * and an address for more, such as "AmbaronBot/1.0 (+https://example.org/bot)", and never a
    * browser's. Needed with DEALER_SITE_READER=own-site.
    */
-  DEALER_SITE_USER_AGENT: z
-    .string()
-    .regex(/^[A-Za-z][A-Za-z0-9-]{1,30}\/[0-9][0-9.]{0,9} \(\+https:\/\/[!-'*-~]{4,200}\)$/)
-    .optional(),
+  // Its shape and words are checked by agentNameFault in checkPassSettings, the one test the
+  // reader's constructor uses too.
+  DEALER_SITE_USER_AGENT: z.string().optional(),
   /** The most bytes one page of a dealer's site may have; a larger one is not read. */
   DEALER_SITE_PAGE_MAX_BYTES: wholeNumber(64 * 1024, 5 * 1024 * 1024, 1024 * 1024),
   /** The pause between two requests to one dealer's site, in milliseconds. */
@@ -748,14 +748,10 @@ function checkPassSettings(config: Config): void {
   if (config.DEALER_SITE_READER === "own-site" && !agent) {
     throw new SettingsError("DEALER_SITE_READER=own-site needs DEALER_SITE_USER_AGENT");
   }
-  if (agent && /mozilla|chrome|safari|googlebot/i.test(agent)) {
+  const fault = agent === undefined ? undefined : agentNameFault(agent);
+  if (fault) {
     // The reader says honestly what it is: never a browser's name, nor a search engine's.
-    throw new SettingsError(
-      "DEALER_SITE_USER_AGENT must be our own name, not a browser's or a search engine's",
-    );
-  }
-  if (agent && /ambaron\.com/i.test(agent)) {
-    throw new SettingsError("DEALER_SITE_USER_AGENT must not name ambaron.com");
+    throw new SettingsError(`DEALER_SITE_USER_AGENT ${fault}`);
   }
 }
 

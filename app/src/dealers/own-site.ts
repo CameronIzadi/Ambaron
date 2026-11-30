@@ -19,6 +19,8 @@
 
 import robotsModule from "robots-parser";
 import {
+  agentNameFault,
+  agentToken,
   type DealerSiteReader,
   type FormField,
   SITE_REASONS,
@@ -161,8 +163,14 @@ export class OwnSiteReader implements DealerSiteReader {
     this.fetch = options.fetch ?? pinnedFetch;
     this.lookup = options.lookup ?? systemLookup;
     this.now = options.now ?? (() => new Date());
+    // The settings check passed this name already; the reader checks it a last time with the
+    // same test, so no way of building it can give it a browser's name.
+    const fault = agentNameFault(options.userAgent);
+    if (fault) {
+      throw new Error(`the reader's agent name ${fault}`);
+    }
     // robots files name an agent by its product token, the part before its version.
-    this.token = options.userAgent.split("/")[0]?.trim() || options.userAgent;
+    this.token = agentToken(options.userAgent);
   }
 
   async read(site: { website: string }): Promise<SiteReading> {
