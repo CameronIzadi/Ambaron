@@ -119,6 +119,12 @@ type PassPresent =
 
 After each text code sent, the model is told it went, not to repeat it, and not to state or guess a number of dealers.
 
+## What the model is told
+
+A run of the buyer's own is given, last in the note code writes, `buyer_pass` (`passForModel` in `src/billing/pass-note.ts`, read in the run's own scope): `on_sale` (whether `PASS_SALES` is on and payments are connected); `status` (`live`, `ended` or `none`; a live row past its end is `ended`); and for a live pass `live_until` (its last day on the buyer's clock, by `passEndDate`), `dealers_written_to` (the buyer's threads with a dealer) and `next_step` (`PASS_NEXT_STEP`: "No dealer is emailed until the buyer approves the first email, which code texts them first."). A buyer with no pass gets `{ on_sale, status: "none" }`. No other kind of run is given it, and nothing of it is in the rules. The pass's end and refunds add the reason a pass ended and a question waiting, in their fuller version of the file, with these names kept.
+
+Two rule lines go with it: the model answers questions about the pass from `buyer_pass` and does not call `start_buying_pass` for a buyer whose pass is live; and while it is not on sale, a buyer who asks Ambaron to contact dealers still gets `start_buying_pass` (code records the ask and texts its words, which the model does not repeat), while a buyer who only asks what the pass is is told that contacting dealers is coming with the Buying Pass and is not available yet, with no date, and not as something they can buy now.
+
 ## Fixed wording
 
 With the default settings. The price and the length come from `PASS_PRICE_DOLLARS` and `PASS_DAYS`, so a changed setting cannot make a text false.
