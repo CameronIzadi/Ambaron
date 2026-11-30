@@ -842,6 +842,10 @@ describe("a chat's health, as Linq gives it", () => {
       updatedAt: at,
     });
     expect(readLinqHealth(healthOf("HEALTHY", "2026-02-05T19:52:17Z"))?.updatedAt).toEqual(at);
+    // A date that exists only in a leap year is read in one.
+    expect(readLinqHealth(healthOf("HEALTHY", "2028-02-29T12:00:00Z"))?.updatedAt).toEqual(
+      new Date("2028-02-29T12:00:00.000Z"),
+    );
   });
 
   it.each([
@@ -855,6 +859,11 @@ describe("a chat's health, as Linq gives it", () => {
     ["a time with no offset", healthOf("HEALTHY", "2026-02-05T19:52:17")],
     ["a date alone", healthOf("HEALTHY", "2026-02-05")],
     ["a time that is no date", healthOf("HEALTHY", "2026-13-45T99:99:99Z")],
+    // The runtime itself reads these as 2 March, the next day's midnight and 1 March.
+    ["a day the month does not have", healthOf("HEALTHY", "2026-02-30T00:00:00Z")],
+    ["the hour 24", healthOf("HEALTHY", "2026-02-05T24:00:00Z")],
+    ["29 February in a year that has none", healthOf("HEALTHY", "2026-02-29T12:00:00.000Z")],
+    ["an offset that is no offset", healthOf("HEALTHY", "2026-02-05T19:52:17+24:00")],
     ["words for a time", healthOf("HEALTHY", "yesterday")],
     ["null", null],
     ["a list", ["HEALTHY"]],

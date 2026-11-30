@@ -225,12 +225,41 @@ const LINQ_HEALTH: ReadonlyMap<string, ProviderHealth> = new Map([
 ]);
 
 /** An instant as Linq writes one ("2026-02-05T19:52:17.000Z"), with its offset always given. */
-const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+const ISO_INSTANT =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+/**
+ * Whether the date and time an instant is written with exist: the runtime reads 30 February as 2
+ * March, and 24:00 as the next day's midnight, so the written fields are put together again and
+ * must come back the same. The offset's hours and minutes must be a real offset too.
+ */
+function realInstant(written: string): boolean {
+  const parts = ISO_INSTANT.exec(written);
+  if (!parts) {
+    return false;
+  }
+  const [year, month, day, hour, minute, second, offsetHours, offsetMinutes] = parts
+    .slice(1)
+    .map((part) => (part === undefined ? 0 : Number(part)));
+  const at = new Date(
+    Date.UTC(year ?? 0, (month ?? 0) - 1, day ?? 0, hour ?? 0, minute ?? 0, second ?? 0),
+  );
+  return (
+    at.getUTCFullYear() === year &&
+    at.getUTCMonth() + 1 === month &&
+    at.getUTCDate() === day &&
+    at.getUTCHours() === hour &&
+    at.getUTCMinutes() === minute &&
+    at.getUTCSeconds() === second &&
+    (offsetHours ?? 0) <= 23 &&
+    (offsetMinutes ?? 0) <= 59
+  );
+}
 
 /**
  * Reads Linq's `health_status` object whole, or not at all: `status` exactly one of Linq's four
- * words, and `updated_at` ("when the status last changed") an instant with its offset that the
- * runtime reads as a real date. Anything else, a status in another case or an unknown one, a
+ * words, and `updated_at` ("when the status last changed") an instant with its offset whose date
+ * and time exist as written (realInstant). Anything else, a status in another case or an unknown one, a
  * missing or unreadable time, is no reading: a guessed status could hold a buyer's alerts back,
  * or let them through, on nothing. `doc_url` is not read. NEVER RUN against Linq: written from its
  * documentation as read on 2026-11-30, which marks the field BETA on a send's answer.
@@ -240,7 +269,7 @@ export function readLinqHealth(raw: unknown): ChatHealth | undefined {
     return undefined;
   }
   const status = LINQ_HEALTH.get(raw.status);
-  if (!status || !ISO_INSTANT.test(raw.updated_at)) {
+  if (!status || !realInstant(raw.updated_at)) {
     return undefined;
   }
   const at = Date.parse(raw.updated_at);
