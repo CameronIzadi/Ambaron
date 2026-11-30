@@ -8,7 +8,9 @@
 //   @@href:start@@          the page's email field: #start on the home page, #close on a page
 //                           with the closing, /#start anywhere else
 //   <!--@if flag-->...<!--@end-->, <!--@if !flag-->...<!--@end-->
-//                           kept only on a page that has (or has not) the flag
+//                           kept only on a page that has (or has not) the flag: a page's own
+//                           name, has-close, signed-in, or examples (the page shows made-up
+//                           listings, quotes or deal sheets)
 //
 // A part is read and checked once. A token it cannot fill, a flag nobody sets or an @if left open
 // throws by the part's name, when the page is built at start.
@@ -32,7 +34,7 @@ export const PAGE_PATHS = {
 export type SitePageName = keyof typeof PAGE_PATHS;
 
 /** The flags a page may set besides its own name. */
-const OTHER_FLAGS = ["has-close", "signed-in"] as const;
+const OTHER_FLAGS = ["has-close", "signed-in", "examples"] as const;
 
 const KNOWN_FLAGS: ReadonlySet<string> = new Set([...Object.keys(PAGE_PATHS), ...OTHER_FLAGS]);
 
@@ -44,6 +46,8 @@ export interface PartContext {
   closing: boolean;
   /** Whether a buyer is signed in on this page. */
   signedIn: boolean;
+  /** Whether the page shows made-up listings, quotes or deal sheets, which the footer then says. */
+  examples?: boolean | undefined;
 }
 
 const IMG = /@@img:([a-z0-9-]+)@@/g;
@@ -139,6 +143,9 @@ export function fillPart(part: string, context: PartContext): string {
   }
   if (context.signedIn) {
     flags.add("signed-in");
+  }
+  if (context.examples === true) {
+    flags.add("examples");
   }
   let text = readPart(part);
   // Innermost blocks first, so a block can sit inside another.

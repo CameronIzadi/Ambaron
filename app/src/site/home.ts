@@ -12,7 +12,6 @@ const SECTIONS = [
   { part: "home/30-sheet.html", style: "css/sheet.css" },
   { part: "home/40-proof.html", style: "css/proof.css" },
   { part: "home/50-channels.html", style: "css/channels.css" },
-  { part: "home/60-after.html", style: "css/after.css" },
 ] as const;
 
 /** The whole page. Throws for a part, a picture or a stylesheet the site does not have. */
@@ -23,6 +22,8 @@ export function homePage(): string {
     kind: "public",
     current: "home",
     closing: true,
+    // The hero's thread, How it works and the deal sheet are made up.
+    examples: true,
     body: SECTIONS.map((section) => fillPart(section.part, context)).join("\n"),
     styles: SECTIONS.map((section) => section.style),
   });

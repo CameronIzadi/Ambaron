@@ -1,4 +1,4 @@
-// The site's one script, for its public pages (the home page and the pricing page). It is the
+// The site's one script, for its public pages (home, pricing, the calculator, the policies). It is the
 // design's motion (prototypes/build-17/source), each block finding its own part of the page and
 // doing nothing when that part is absent. Every page works without it: links are links, forms
 // post, nothing is hidden waiting for it, and the phone menu is a <details> the browser opens.
@@ -116,7 +116,7 @@
   }
 })();
 
-/* How it works: the steps become tabs beside one panel, advancing once through the four while
+/* How it works: the steps become tabs beside one panel, advancing once through them while
    the stage is in view, from 960px up */
 (() => {
   const sec = document.getElementById("how");
@@ -197,7 +197,7 @@
     if (focus) tabs[active].focus();
   }
 
-  // One pass through the four steps, ending back on the first, only while at least VISIBLE of the
+  // One pass through the steps, ending back on the first, only while at least VISIBLE of the
   // stage is in view. It has no timers of its own: the progress line is a CSS animation, and its
   // animationend opens the next step.
   const VISIBLE = 0.35;
@@ -463,7 +463,8 @@
   const whole = items.every(
     (it) => it.querySelector(".kt-reach__word") && it.querySelector(".kt-reach__desc"),
   );
-  if (!chan || items.length !== 3 || imgs.length !== 3 || !whole) return;
+  const count = items.length;
+  if (!chan || count < 2 || imgs.length !== count || !whole) return;
 
   // The static word and description pairs become a vertical tab list and one panel slot.
   const list = document.createElement("div");
@@ -499,7 +500,7 @@
   let cur = 0;
   function show(i) {
     cur = i;
-    for (let j = 0; j < 3; j++) {
+    for (let j = 0; j < count; j++) {
       const on = j === i;
       tabs[j].setAttribute("aria-selected", on ? "true" : "false");
       tabs[j].tabIndex = on ? 0 : -1;
@@ -512,7 +513,7 @@
   }
   show(0);
 
-  // One pass through the three words and back to the first, only while 40% visible, paused on hover and
+  // One pass through the words and back to the first, only while 40% visible, paused on hover and
   // focus, stopped for good by the first choice or any touch in the section, never under reduced
   // motion.
   let stopped = false;
@@ -536,8 +537,8 @@
     timer = setTimeout(() => {
       timer = null;
       steps += 1;
-      show((cur + 1) % 3);
-      if (steps >= 3) {
+      show((cur + 1) % count);
+      if (steps >= count) {
         stop();
         return;
       }
@@ -624,10 +625,10 @@
     let n = null;
     let from = tabs.indexOf(e.target);
     if (from < 0) from = cur;
-    if (e.key === "ArrowDown" || e.key === "ArrowRight") n = (from + 1) % 3;
-    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") n = (from + 2) % 3;
+    if (e.key === "ArrowDown" || e.key === "ArrowRight") n = (from + 1) % count;
+    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") n = (from + count - 1) % count;
     else if (e.key === "Home") n = 0;
-    else if (e.key === "End") n = 2;
+    else if (e.key === "End") n = count - 1;
     if (n === null) return;
     e.preventDefault();
     cancelIntent();
@@ -671,74 +672,6 @@
     { threshold: [0, 0.2, 0.4, 0.6] },
   );
   io.observe(grid);
-})();
-
-/* After you buy: the tabs of "Works wherever you start", and the cards' one-time draw on scroll */
-(() => {
-  const root = document.getElementById("after");
-  if (!root) return;
-
-  const tabs = Array.from(root.querySelectorAll(".kt-after__tab"));
-  function activateTab(tab, moveFocus) {
-    for (const t of tabs) {
-      const selected = t === tab;
-      t.setAttribute("aria-selected", selected ? "true" : "false");
-      t.setAttribute("tabindex", selected ? "0" : "-1");
-      const panelId = t.getAttribute("aria-controls");
-      const panel = panelId ? document.getElementById(panelId) : null;
-      if (panel) panel.hidden = !selected;
-    }
-    if (moveFocus) tab.focus();
-  }
-  tabs.forEach((tab, idx) => {
-    tab.addEventListener("click", () => activateTab(tab, false));
-    tab.addEventListener("keydown", (e) => {
-      let next = -1;
-      if (e.key === "ArrowRight") next = (idx + 1) % tabs.length;
-      else if (e.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
-      else if (e.key === "Home") next = 0;
-      else if (e.key === "End") next = tabs.length - 1;
-      if (next !== -1) {
-        e.preventDefault();
-        activateTab(tabs[next], true);
-      }
-    });
-  });
-  const current = root.querySelector('.kt-after__tab[aria-selected="true"]') || tabs[0];
-  if (current) activateTab(current, false);
-
-  // The cards' visuals are finished at rest; they draw once as they scroll in.
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  if (!("IntersectionObserver" in window)) return;
-  root.classList.add("js");
-  const AT = 0.25;
-  const io = new IntersectionObserver(
-    (entries) => {
-      for (const e of entries) {
-        const c = e.target;
-        const seen = e.isIntersecting && e.intersectionRatio >= AT;
-        if (!c.getAttribute("data-kt-draw")) {
-          if (seen || document.hidden) {
-            c.setAttribute("data-kt-draw", "done");
-            io.unobserve(c);
-            continue;
-          }
-          c.setAttribute("data-kt-draw", "armed");
-          continue;
-        }
-        if (!seen) continue;
-        c.setAttribute("data-kt-draw", "done");
-        io.unobserve(c);
-        if (document.hidden) continue;
-        c.classList.add("is-wait");
-        void c.offsetWidth;
-        c.classList.remove("is-wait");
-        c.classList.add("is-draw");
-      }
-    },
-    { threshold: AT },
-  );
-  for (const card of root.querySelectorAll(".kt-after__card")) io.observe(card);
 })();
 
 /* The closing: the sunrise rises into view */

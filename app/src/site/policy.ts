@@ -2,7 +2,7 @@
 // gets. A path is registered with its class before its routes are added, so that the headers are
 // set before any handler runs and an error answer the app makes for that path carries them too.
 //
-// Public pages (home, pricing; later the calculator and the policy pages) hold nothing of anyone's.
+// Public pages (home, pricing, the calculator's GET, the policy pages) hold nothing of anyone's.
 // They may load one script file of the site's own, and its stylesheets, pictures and fonts, and
 // nothing else: no inline script or style, and the script cannot send anything anywhere.
 // Private pages (everything that answers a form or sits behind a token or a session) load no

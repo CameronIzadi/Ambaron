@@ -31,7 +31,23 @@ export interface SitePageOptions {
   closing?: boolean | undefined;
   /** The page's own stylesheets, as paths inside site/ ("css/pricing.css"), after the shared ones. */
   styles?: readonly string[] | undefined;
+  /** False for a page that is not for buyers (a dealer's invite): the nav shows the brand alone. */
+  navLinks?: boolean | undefined;
+  /**
+   * True for a page that shows made-up listings, quotes or deal sheets (the home page's thread, the
+   * drawn phone on the sign-in pages): only then does the footer say they are examples.
+   */
+  examples?: boolean | undefined;
 }
+
+/** The nav with the brand alone, for a page whose reader is not a buyer. */
+const BRAND_NAV = `<header class="kt-nav" id="nav" data-look="dawn">
+  <div class="wrap">
+    <div class="kt-nav__in">
+      <a class="kt-nav__brand" href="/" aria-label="Ambaron home">Ambaron</a>
+    </div>
+  </div>
+</header>`;
 
 function stylesheet(file: string): string {
   return `<link rel="stylesheet" href="${assetPath(file)}">`;
@@ -43,6 +59,7 @@ export function sitePage(options: SitePageOptions): string {
     page: options.current,
     closing: options.closing === true,
     signedIn: options.signedIn === true,
+    examples: options.examples === true,
   };
   const styles = [
     ...SHARED_STYLES,
@@ -67,7 +84,7 @@ export function sitePage(options: SitePageOptions): string {
 ${head.join("\n")}
 </head>
 <body>
-${fillPart("shared/nav.html", context)}
+${options.navLinks === false ? BRAND_NAV : fillPart("shared/nav.html", context)}
 <main>
 ${options.body}
 ${context.closing ? fillPart("shared/close.html", context) : ""}

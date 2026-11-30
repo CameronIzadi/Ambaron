@@ -151,7 +151,7 @@
     0 2px 4px rgba(20, 20, 18, 0.03),
     0 28px 56px -28px rgba(20, 20, 18, 0.26);
 }
-/* Front objects: one card style for all four steps */
+/* Front objects: one card style for every step */
 .kt-how .kt-how__card {
   position: relative;
   z-index: 2;
@@ -644,81 +644,6 @@
   white-space: nowrap;
 }
 
-/* 4. Close: checklist + delivery card */
-.kt-how .kt-how__check {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
-  column-gap: 12px;
-  align-items: start;
-  padding: 15px 18px;
-  border-bottom: 1px solid var(--line);
-}
-.kt-how .kt-how__check:last-child {
-  border-bottom: 0;
-}
-.kt-how .kt-how__chkicon {
-  width: 20px;
-  height: 20px;
-  color: var(--accent);
-  margin-top: 1px;
-}
-.kt-how .kt-how__check--track .kt-how__chkicon {
-  color: var(--ink-3);
-}
-.kt-how .kt-how__chkcopy {
-  min-width: 0;
-  display: grid;
-  gap: 3px;
-}
-.kt-how .kt-how__chktop {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-}
-.kt-how .kt-how__chktitle {
-  font: 500 15px / 1.3 var(--sans);
-  letter-spacing: -0.012em;
-  color: var(--ink);
-}
-.kt-how .kt-how__chktop .tagc {
-  font-size: 12px;
-  padding: 2px 8px;
-}
-.kt-how .kt-how__chksub {
-  font-size: 13.5px;
-  line-height: 1.35;
-  color: var(--ink-3);
-}
-.kt-how .kt-how__deliv {
-  overflow: hidden;
-}
-.kt-how .kt-how__dimg {
-  aspect-ratio: 16 / 10;
-  background: var(--bg-3);
-}
-.kt-how .kt-how__dimg img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.kt-how .kt-how__dbody {
-  padding: 14px 16px 16px;
-  display: grid;
-  gap: 2px;
-}
-.kt-how .kt-how__dwhen {
-  font: 500 17px / 1.3 var(--sans);
-  letter-spacing: -0.015em;
-  color: var(--ink);
-}
-.kt-how .kt-how__dwhere {
-  font-size: 14px;
-  line-height: 1.4;
-  color: var(--ink-3);
-}
-
 /* Below 960: stacked, small or no overlap; front cards sit under their main object */
 @media (max-width: 959px) {
   .kt-how .kt-how__comp .kt-how__card {
@@ -920,24 +845,7 @@
     margin-top: calc(8px - var(--tail) - var(--beside));
   }
 
-  /* Close: checklist on the left, delivery card over its lower right, off the right edge */
-  .kt-how .kt-how__checklist {
-    width: 80%;
-  }
-  .kt-how .kt-how__deliv {
-    right: -12%;
-    bottom: 0;
-    width: 54%;
-  }
-  .kt-how .kt-how__deliv .kt-how__dbody {
-    padding-right: calc(22% + 16px);
-  }
-  .kt-how .kt-how__checklist .kt-how__check {
-    padding-block: 17px;
-  }
-
-  /* 960 to 1279: a taller stage; the result card sits under the thread, the delivery card under
-     the checklist (overlapping only its bottom padding) */
+  /* 960 to 1279: a taller stage; the result card sits under the thread */
   @media (max-width: 1279px) {
     .kt-how .kt-how__panel {
       height: 660px;
@@ -951,33 +859,6 @@
     .kt-how .kt-how__comp .kt-how__result {
       width: max(60%, 340px);
     }
-    .kt-how .kt-how__comp--close {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto 10px auto;
-      align-content: start;
-      height: auto;
-    }
-    .kt-how .kt-how__checklist {
-      grid-area: 1 / 1 / 3 / 2;
-      align-self: start;
-    }
-    .kt-how .kt-how__checklist .kt-how__check {
-      padding-block: 13px;
-    }
-    .kt-how .kt-how__comp .kt-how__deliv {
-      position: relative;
-      grid-area: 2 / 1 / 4 / 2;
-      align-self: start;
-      justify-self: end;
-      right: auto;
-      bottom: auto;
-      width: 46%;
-      margin-right: -8%;
-    }
-    .kt-how .kt-how__deliv .kt-how__dbody {
-      padding-right: calc(17% + 16px);
-    }
   }
   /* 960 to 1099: the radar's rows wrap, so the stage grows again */
   @media (max-width: 1099px) {
@@ -986,12 +867,6 @@
     }
     .kt-how .kt-how__panel .kt-how__sheet {
       min-height: 520px;
-    }
-    .kt-how .kt-how__comp .kt-how__deliv {
-      width: 56%;
-    }
-    .kt-how .kt-how__deliv .kt-how__dbody {
-      padding-right: calc(14% + 16px);
     }
   }
 }
