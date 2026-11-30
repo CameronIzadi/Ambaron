@@ -16,6 +16,7 @@ import { ensureCustomerConversation } from "../src/db/queries.js";
 import { actions, conversations, type ProviderHealth, timers } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { pacingNow } from "../src/timers/pacing.js";
+import { healthCountLine, TimerSweep } from "../src/timers/sweep.js";
 import {
   STILL_LOOKING_PACED_TEXT,
   STILL_LOOKING_PAUSED_TEXT,
@@ -385,6 +386,42 @@ describe("the timers while pacing holds the buyer", () => {
     await housekeep(h);
     expect(h.messaging.bodies(phone)).toContain(STILL_LOOKING_PAUSED_TEXT);
     expect(h.messaging.bodies(phone)).not.toContain(STILL_LOOKING_PACED_TEXT);
+  });
+});
+
+describe("the owner's count", () => {
+  it("is one fixed line a day of conversations by stored status and in a stretch, with no id", async () => {
+    const { h, phone, scope } = await setup();
+    const second = await greetedBuyer(h);
+    const lines: string[] = [];
+    const sweep = new TimerSweep({
+      db: h.ambaron.db,
+      clock: h.clock,
+      settings: { quietStartHour: 21, quietEndHour: 8, unaskedPerDay: 3 },
+      ingest: (event) => h.ambaron.router.ingest(event),
+      log: (line) => lines.push(line),
+    });
+    await setHealth(h, scope, { status: "at_risk", pacedSince: h.clock.now() });
+    await setHealth(h, second.scope, { status: "healthy" });
+    await sweep.run();
+    await sweep.run();
+    expect(lines).toEqual([
+      healthCountLine({ healthy: 1, atRisk: 1, critical: 0, optedOut: 0, none: 0, paced: 1 }),
+    ]);
+    expect(lines[0]).toBe(
+      "timers: conversations by the texting provider's status: healthy 1, at risk 1, critical 0, opted out 0, none yet 0; in a stretch of pacing 1",
+    );
+    expect(lines.join()).not.toContain(scope.customerId);
+    expect(lines.join()).not.toContain(phone);
+    // The next day, once; the buyer's text has ended their stretch.
+    h.clock.advanceMinutes(5);
+    await h.text(phone, "hi");
+    await h.ambaron.inlineQueue?.drain();
+    advanceTo(h, ny("2026-11-14", "10:00"));
+    await sweep.run();
+    await sweep.run();
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toMatch(/at risk 1, .*in a stretch of pacing 0$/);
   });
 });
 

@@ -86,16 +86,71 @@ export interface TimerSweepDeps {
   idle?: IdleSettings | undefined;
   /** The ladder of pacing (docs/alerts.md, rule 13). Left out, the provider's documented one. */
   pacing?: PacingSettings | undefined;
+  /** Where the owner's daily count goes. The console unless a test says otherwise. */
+  log?: ((line: string) => void) | undefined;
+}
+
+/** The owner's daily line: fixed words and counts, never an id. */
+export function healthCountLine(counts: {
+  healthy: number;
+  atRisk: number;
+  critical: number;
+  optedOut: number;
+  none: number;
+  paced: number;
+}): string {
+  return `timers: conversations by the texting provider's status: healthy ${counts.healthy}, at risk ${counts.atRisk}, critical ${counts.critical}, opted out ${counts.optedOut}, none yet ${counts.none}; in a stretch of pacing ${counts.paced}`;
 }
 
 export class TimerSweep {
+  /** The UTC day the owner's count was last logged, in this process's memory. */
+  private countedOn: string | undefined;
+
   constructor(private readonly deps: TimerSweepDeps) {}
 
-  /** The whole timer pass, in the order docs/timers.md gives. */
+  /** The whole timer pass, in the order docs/timers.md gives, and the owner's count once a day. */
   async run(): Promise<{ planned: number; raised: number }> {
     const planned = await this.plan();
     const raised = await this.raise();
+    await this.countHealth();
     return { planned, raised };
+  }
+
+  /**
+   * One fixed line a day for the owner (docs/alerts.md, rule 13): how many customer conversations
+   * are in each stored status of the texting provider's, and how many are in a stretch of pacing
+   * in force. Counts only, never an id. "Once a day" is kept in this process's memory, so a
+   * restart logs it again; a failure is logged in fixed words and the count is tried at the next
+   * pass.
+   */
+  private async countHealth(): Promise<void> {
+    const day = this.deps.clock.now().toISOString().slice(0, 10);
+    if (this.countedOn === day) {
+      return;
+    }
+    const log = this.deps.log ?? ((line: string) => console.info(line));
+    try {
+      const [row] = await systemRun(this.deps.db, (tx) =>
+        tx
+          .select({
+            healthy: sql<number>`count(*) filter (where ${conversations.providerHealth} = 'healthy')::int`,
+            atRisk: sql<number>`count(*) filter (where ${conversations.providerHealth} = 'at_risk')::int`,
+            critical: sql<number>`count(*) filter (where ${conversations.providerHealth} = 'critical')::int`,
+            optedOut: sql<number>`count(*) filter (where ${conversations.providerHealth} = 'opted_out')::int`,
+            none: sql<number>`count(*) filter (where ${conversations.providerHealth} is null)::int`,
+            paced: sql<number>`count(*) filter (where ${conversations.pacedSince} is not null and not exists (select 1 from ${messages} where ${messages.customerId} = ${conversations.customerId} and ${messages.direction} = 'in' and ${messages.createdAt} > ${conversations.pacedSince}))::int`,
+          })
+          .from(conversations),
+      );
+      this.countedOn = day;
+      log(
+        healthCountLine(
+          row ?? { healthy: 0, atRisk: 0, critical: 0, optedOut: 0, none: 0, paced: 0 },
+        ),
+      );
+    } catch {
+      log("timers: the count of conversations by the texting provider's status could not be read");
+    }
   }
 
   /**
