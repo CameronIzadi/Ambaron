@@ -958,7 +958,7 @@ describe("the text that says a pass is live", () => {
 
   it("offers the pass with the price and length the settings give", () => {
     expect(passOfferText({ PASS_PRICE_DOLLARS: 199, PASS_DAYS: 90 })).toBe(
-      `With a Buying Pass I email Florida dealers for you, ask for their out-the-door prices in writing, and negotiate. Dealers don't get your name or number until you accept a quote. It's $199 once and lasts 90 days or until you buy a car. Start here: ${LINK}`,
+      `With a Buying Pass I email dealers I can reach for you, ask for their out-the-door prices in writing, and negotiate. Dealers don't get your name or number until you accept a quote. It's $199 once and lasts 90 days or until you buy a car. Start here: ${LINK}`,
     );
     expect(passOfferText({ PASS_PRICE_DOLLARS: 1250, PASS_DAYS: 1 })).toContain(
       "It's $1,250 once and lasts 1 day or until you buy a car.",

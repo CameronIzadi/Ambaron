@@ -11,7 +11,10 @@ import type { Db } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
 import { customerScope, type Scope } from "../db/scope.js";
 import type { PassChanged } from "../events/types.js";
+import type { SearchRow } from "../searches/fields.js";
 import type { Vault } from "../secrets/vault.js";
+import { type ReachCounts, recordPassAsk } from "./pass-asks.js";
+import type { PassReach, ReachResult } from "./pass-reach.js";
 import {
   applyPassAnswer,
   claimPassLookup,
@@ -131,7 +134,18 @@ export interface PassLinks {
     textKey: string;
     runId: string;
     conversationId: string;
+    /** The reach the offer's text begins with (docs/pass.md, "The reach shown before paying"). */
+    reach?: ReachCounts | undefined;
   }): Promise<{ action: ActionRow } | { refused: OfferRefused; stored: boolean }>;
+  /** PASS_REACH_MIN: the fewest reachable dealers the pass is offered with. */
+  readonly reachMin: number;
+  /**
+   * The reach for one of the buyer's searches, worked out by code as the owner
+   * (src/billing/pass-reach.ts). "failed" when the listings query failed or no reach is wired.
+   */
+  reach(input: { customerId: string; search: SearchRow }): Promise<ReachResult>;
+  /** Records the buyer's ask for the pass, as the owner (src/billing/pass-asks.ts). */
+  recordAsk(input: Parameters<typeof recordPassAsk>[1]): Promise<void>;
 }
 
 export interface PassesDeps {
@@ -144,6 +158,10 @@ export interface PassesDeps {
   /** The one place a buyer is bound to a provider customer (docs/billing.md, rule 8). */
   billing: { providerCustomerFor(customerId: string): Promise<string> };
   settings: PassSettings & { PASS_SALES: "on" | "off" };
+  /** The reach shown before paying. Left out, every reach "failed" and nothing is offered. */
+  reach?: PassReach | undefined;
+  /** PASS_REACH_MIN. Left out, 2, the setting's default. */
+  reachMin?: number | undefined;
 }
 
 export class Passes implements PassEvents, PassLinks {
@@ -151,6 +169,20 @@ export class Passes implements PassEvents, PassLinks {
 
   get onSale(): boolean {
     return this.deps.settings.PASS_SALES === "on" && this.deps.payments !== undefined;
+  }
+
+  get reachMin(): number {
+    return this.deps.reachMin ?? 2;
+  }
+
+  reach(input: { customerId: string; search: SearchRow }): Promise<ReachResult> {
+    return this.deps.reach
+      ? this.deps.reach.workOut(input)
+      : Promise.resolve({ kind: "failed" as const });
+  }
+
+  recordAsk(input: Parameters<typeof recordPassAsk>[1]): Promise<void> {
+    return recordPassAsk(this.deps.db, input);
   }
 
   get settings(): PassSettings {
@@ -317,6 +349,7 @@ export class Passes implements PassEvents, PassLinks {
     textKey: string;
     runId: string;
     conversationId: string;
+    reach?: ReachCounts | undefined;
   }): Promise<{ action: ActionRow } | { refused: OfferRefused; stored: boolean }> {
     const payments = this.needPayments();
     const providerCustomerId = await this.deps.billing.providerCustomerFor(input.customerId);
@@ -346,7 +379,7 @@ export class Passes implements PassEvents, PassLinks {
       textKey: input.textKey,
       runId: input.runId,
       conversationId: input.conversationId,
-      body: passOfferText(this.deps.settings),
+      body: passOfferText(this.deps.settings, input.reach),
       askBy: minutesFrom(now, OFFER_ASK_AGAIN_MINUTES),
       now,
     });
