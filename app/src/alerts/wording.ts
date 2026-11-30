@@ -145,7 +145,9 @@ export function alertMessage(
 
 /**
  * The whole messages that turn unasked texts off, compared trimmed and lower-cased. They are
- * the words texting carriers treat as an opt-out, and every keyword after which the texting
+ * the words texting carriers treat as an opt-out, among them the seven the federal rule on
+ * revoking consent names (47 CFR 64.1200(a)(10): stop, quit, end, revoke, opt out, cancel,
+ * unsubscribe), and every keyword after which the texting
  * provider blocks the number (LINQ_OPT_OUT_KEYWORDS in src/channels/linq.ts, which counts only
  * exact upper case): a keyword our code processes must turn our switch off as the provider's
  * block goes on.
@@ -158,6 +160,7 @@ export const OPT_OUT_WORDS: readonly string[] = [
   "cancel",
   "end",
   "quit",
+  "revoke",
   "optout",
   "opt out",
   "opt-out",

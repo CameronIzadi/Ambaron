@@ -1253,6 +1253,7 @@ describe("the opt-out words", () => {
         "cancel",
         "end",
         "quit",
+        "revoke",
         "stop",
         "stop all",
         "stopall",
