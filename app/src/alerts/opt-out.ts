@@ -1,7 +1,8 @@
 // The opt-out words (docs/alerts.md, rule 11): "stop" and the rest as a whole message turn
 // unasked texts off, and "start" or "unstop" turns them back on, with no model run. The
 // answer comes from the stored message alone, so a retry of the event gives the same answer;
-// the write and the text are keyed from the event's id, so a retry changes nothing twice.
+// the write and the text are keyed from the event's id, so a retry changes nothing twice. A
+// second opt-out word while they are already off records no text (setUnaskedTexts).
 //
 // It does not pause the buyer's searches: the check and the idle question already skip a buyer
 // whose unasked texts are off, so "start" has nothing to restore.

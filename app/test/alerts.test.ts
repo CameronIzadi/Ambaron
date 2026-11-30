@@ -1371,12 +1371,12 @@ describe("the opt-out words", () => {
     const { h, phone, scope } = await setup();
     await h.text(phone, "cancel");
     expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_OFF_TEXT);
-    await setPlan(h, scope, "plus");
-    await h.text(phone, "cancel");
-    expect(h.messaging.bodies(phone).at(-1)).toBe(`${ALERTS_OFF_TEXT} ${CANCEL_PLUS_LINE}`);
     // Turning them back on says nothing about the plan.
     await h.text(phone, "start");
     expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_ON_TEXT);
+    await setPlan(h, scope, "plus");
+    await h.text(phone, "cancel");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(`${ALERTS_OFF_TEXT} ${CANCEL_PLUS_LINE}`);
   });
 
   it("reads cancel and end as opt-out words before any other reader, and an ordinary message as one", async () => {
@@ -1386,6 +1386,8 @@ describe("the opt-out words", () => {
       await h.text(phone, word);
       expect(h.model.requests, word).toHaveLength(asked);
       expect(h.messaging.bodies(phone).at(-1), word).toBe(ALERTS_OFF_TEXT);
+      // Back on, so the next word is a fresh opt-out with its own confirmation.
+      await h.text(phone, "start");
     }
     const asked = h.model.requests.length;
     await h.text(phone, "stop sending me white cars");
@@ -1430,9 +1432,18 @@ describe("the opt-out words", () => {
       )
     )[0]?.unaskedOffAt;
     expect(again).toEqual(first);
-    // A second "stop" keeps the first moment, and still says so.
-    expect(await gate.check({ ...input, eventId: randomUUID() })).toBe("handled");
-    expect(h.messaging.bodies(phone)).toHaveLength(texts + 2);
+    // A second "stop" keeps the first moment, and is answered in silence: no text is recorded.
+    const second = randomUUID();
+    expect(await gate.check({ ...input, eventId: second })).toBe("handled");
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+    expect(
+      await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .select()
+          .from(actions)
+          .where(eq(actions.idempotencyKey, optOutTextKey(second))),
+      ),
+    ).toEqual([]);
     const kept = (
       await systemRun(h.ambaron.db, (tx) =>
         tx.select().from(customers).where(eq(customers.id, scope.customerId)),
@@ -1445,7 +1456,7 @@ describe("the opt-out words", () => {
   });
 
   /** The gate's input for one event of this buyer whose whole message is `body`. */
-  async function gateInput(h: Harness, scope: Scope, body: string, eventId = randomUUID()) {
+  async function gateInput(h: Harness, scope: Scope, body: string, eventId: string = randomUUID()) {
     const [message] = await scope.run((tx) =>
       tx.select().from(messages).where(eq(messages.direction, "in")).limit(1),
     );
@@ -1486,21 +1497,34 @@ describe("the opt-out words", () => {
     expect(texts.filter((text) => text.payload.confirmsOptOut === true)).toHaveLength(1);
     expect(h.messaging.sent.filter((sent) => sent.message.confirmsOptOut)).toHaveLength(1);
 
-    // A second STOP is a new opt-out and asks once more; a retry of its event finds the
-    // confirmation by its key, sent, and sends nothing again.
+    // A retry of the first STOP's event finds its confirmation by its key, sent, and sends
+    // nothing again.
     const gate = gateOf(h);
-    const input = await gateInput(h, scope, "STOP");
-    expect(await gate.check(input)).toBe("handled");
-    expect(h.messaging.overridesAsked).toHaveLength(2);
-    expect(await gate.check(input)).toBe("handled");
-    expect(await gate.check(input)).toBe("handled");
-    expect(h.messaging.overridesAsked).toHaveLength(2);
+    const keys = new Set(texts.map((text) => text.idempotencyKey));
+    const ours = await systemRun(h.ambaron.db, (tx) =>
+      tx.select({ id: events.id }).from(events).where(eq(events.customerId, scope.customerId)),
+    );
+    const first = ours.find((row) => keys.has(optOutTextKey(row.id)));
+    const retry = await gateInput(h, scope, "STOP", first?.id);
+    expect(await gate.check(retry)).toBe("handled");
+    expect(await gate.check(retry)).toBe("handled");
+    expect(h.messaging.overridesAsked).toHaveLength(1);
+
+    // A second STOP, with the provider's block still in place, is answered in silence: no
+    // second confirmation, so the override is asked for once for one opt-out.
+    const sent = h.messaging.sent.length;
+    await h.text(phone, "STOP");
+    expect(h.messaging.sent).toHaveLength(sent);
+    expect(h.messaging.overridesAsked).toHaveLength(1);
 
     // "start" lifts the provider's block with the message itself: its confirmation asks nothing.
     await h.text(phone, "START");
     expect(h.messaging.optedOutAtProvider.has(phone)).toBe(false);
     expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_ON_TEXT);
     expect(h.messaging.sent.at(-1)?.message).not.toHaveProperty("confirmsOptOut");
+    // A STOP after START is a new opt-out, with one confirmation and one override of its own.
+    await h.text(phone, "STOP");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_OFF_TEXT);
     expect(h.messaging.overridesAsked).toHaveLength(2);
   });
 
