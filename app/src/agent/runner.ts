@@ -802,6 +802,7 @@ export class Runner {
       replied: false,
       textsTried: 0,
       textUnconfirmed: false,
+      textOptedOut: false,
       approvalsAsked: 0,
       toolErrors: [],
       ...(input.alert ? { alert: input.alert } : {}),
@@ -991,6 +992,7 @@ export class Runner {
       input.trust === "third_party" &&
       !toolContext.replied &&
       !toolContext.textUnconfirmed &&
+      toolContext.textOptedOut !== true &&
       !(await this.runTextWentOut(scope, input.eventId))
     ) {
       throw new Error(STRAY_CALL_UNTOLD);
@@ -1053,7 +1055,9 @@ export class Runner {
     runId: string,
     body: string,
   ): Promise<boolean> {
-    if (ctx.replied || ctx.textUnconfirmed) {
+    // After a text refused because the buyer opted out at the provider, nothing more of this
+    // run goes to them: not this line either.
+    if (ctx.replied || ctx.textUnconfirmed || ctx.textOptedOut === true) {
       return false;
     }
     const notice = await scope.run(async (tx) => {

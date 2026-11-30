@@ -158,6 +158,31 @@ describe("boundaries in the code", () => {
     ]);
   });
 
+  it("asks the texting provider to override an opt-out only for the opt-out's own confirmation", () => {
+    // The mark that makes the adapter ask (docs/alerts.md, rule 11) is set on a stored text
+    // only by the opt-out gate's write, and carried to the adapter only by the outbox.
+    const setters = files
+      .filter((file) => /confirmsOptOut:\s*true/.test(file.text))
+      .map((file) => file.name);
+    expect(setters.sort()).toEqual([
+      "src/actions/outbox.ts", // from the stored text's own mark, to the adapter
+      "src/alerts/store.ts", // the confirmation that turns unasked texts off
+    ]);
+    const readers = files.filter((file) => file.text.includes("confirmsOptOut")).map((f) => f.name);
+    expect(readers.sort()).toEqual([
+      "src/actions/outbox.ts",
+      "src/actions/payloads.ts",
+      "src/alerts/store.ts",
+      "src/channels/fake.ts",
+      "src/channels/linq.ts",
+      "src/channels/types.ts",
+    ]);
+    // Only the Linq adapter writes the provider's field.
+    expect(
+      files.filter((file) => file.text.includes("override_optout")).map((file) => file.name),
+    ).toEqual(["src/channels/linq.ts"]);
+  });
+
   it("has a row-security policy for every table that holds a customer's data", () => {
     // Every migration is read, so a table added by a later one is held to the same rule.
     const migrations = migrationsAsOneText();

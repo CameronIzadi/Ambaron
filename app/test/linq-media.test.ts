@@ -3,7 +3,9 @@
 // research helper read it on 2026-11-15 and as it was read again on 2026-11-29. On 2026-11-29 one
 // text with pictures by address went through this code and Linq refused it whole (HTTP 400,
 // code 1005); no text with a picture has been delivered by it, and the second request has never
-// met the live service.
+// met the live service. Also the one request that may ask Linq to override a buyer's opt-out, and
+// Linq's refusal of a send to a buyer who opted out (HTTP 403, code 2024), written from Linq's
+// documentation as the build's lead read it on 2026-11-30; neither has met the live service.
 // Nothing here reaches the network: every request goes to a fetch the test made.
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -12,6 +14,7 @@ import {
   DefiniteFailure,
   type OutboundMedia,
   type OutboundMessage,
+  RecipientOptedOut,
 } from "../src/channels/types.js";
 
 // Made up for these tests. None of them is a real key, number or address.
@@ -256,6 +259,7 @@ describe("a text whose pictures Linq refuses", () => {
     const error = await failure(adapter(linq.fn).send(CARDS, KEY));
     expect(error).toBeInstanceOf(DefiniteFailure);
     expect(error.message).toContain(`Linq code ${code}`);
+    expect(error instanceof RecipientOptedOut).toBe(code === 2024);
     expect(linq.calls).toHaveLength(1);
   });
 
@@ -434,5 +438,78 @@ describe("a text whose pictures Linq refuses", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/** The confirmation of a buyer's opt-out, as the outbox hands it over: words alone. */
+const CONFIRMATION: OutboundMessage = {
+  to: BUYER_NUMBER,
+  channel: "imessage",
+  body: "Done. I won't text you first anymore.",
+  confirmsOptOut: true,
+};
+
+describe("the opt-out override and a refusal because the buyer opted out", () => {
+  it("asks Linq to override the opt-out at the top of the one request that confirms it", async () => {
+    const linq = fakeLinq();
+    expect(await adapter(linq.fn).send(CONFIRMATION, KEY)).toEqual({ providerRef: MESSAGE_ID });
+    expect(linq.calls).toHaveLength(1);
+    expect(linq.calls[0]?.body).toEqual({
+      from: OUR_NUMBER,
+      to: [BUYER_NUMBER],
+      override_optout: true,
+      message: {
+        parts: [{ type: "text", value: "Done. I won't text you first anymore." }],
+        idempotency_key: KEY,
+      },
+    });
+  });
+
+  it("never asks for the override on any other text", async () => {
+    const linq = fakeLinq();
+    const { confirmsOptOut: _left, ...plain } = CONFIRMATION;
+    await adapter(linq.fn).send(plain, KEY);
+    await adapter(linq.fn).send(CARDS, KEY);
+    await adapter(linq.fn).send(message([{ url: "https://img.ambaron.test/p/a.jpg" }]), KEY);
+    expect(linq.calls).toHaveLength(3);
+    for (const sent of linq.calls) {
+      expect(sent.body as object).not.toHaveProperty("override_optout");
+    }
+  });
+
+  it("refuses before sending a confirmation that carries a picture, so no second request can follow it", async () => {
+    const linq = fakeLinq();
+    for (const withPicture of [
+      { ...CONFIRMATION, media: [{ url: "https://img.ambaron.test/p/a.jpg" }] },
+      { ...CARDS, confirmsOptOut: true as const },
+    ]) {
+      const error = await failure(adapter(linq.fn).send(withPicture, KEY));
+      expect(error).toBeInstanceOf(DefiniteFailure);
+      expect(error.message).toContain("may not carry a picture");
+    }
+    expect(linq.calls).toEqual([]);
+  });
+
+  it("reads 403 with code 2024 as the buyer's opt-out, final for the send, with or without the override", async () => {
+    for (const sent of [CONFIRMATION, CARDS, message([])]) {
+      const linq = fakeLinq({ send: () => refused(403, 2024) });
+      const error = await failure(adapter(linq.fn).send(sent, KEY));
+      expect(error).toBeInstanceOf(RecipientOptedOut);
+      expect(error).toBeInstanceOf(DefiniteFailure);
+      expect(error).toMatchObject({ status: 403, code: 2024 });
+      expect(error.message).toBe(
+        "Linq refused the text and nothing was queued: HTTP 403, Linq code 2024",
+      );
+      // One request: no words alone after it, and no override asked for a second time.
+      expect(linq.calls).toHaveLength(1);
+    }
+  });
+
+  it("does not take code 2024 under another status for the buyer's opt-out", async () => {
+    const linq = fakeLinq({ send: () => refused(400, 2024) });
+    const error = await failure(adapter(linq.fn).send(CONFIRMATION, KEY));
+    // 2024 is documented under 403 only, so this is not a clear refusal at all.
+    expect(error).not.toBeInstanceOf(DefiniteFailure);
+    expect(linq.calls).toHaveLength(1);
   });
 });
