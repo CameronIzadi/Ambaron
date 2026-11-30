@@ -79,6 +79,12 @@ export interface ToolContext {
   textsTried: number;
   /** Set when a text to the buyer could not be confirmed. No more texts go out for this event. */
   textUnconfirmed: boolean;
+  /**
+   * Set when the texting provider refused a text of this run because the buyer opted out with
+   * it (DispatchResult.optedOut). No more texts go out in this run: a later one could reach the
+   * buyer once their next message lifts the provider's block, repeating what they refused.
+   */
+  textOptedOut?: boolean;
   /** How many approval links this run has sent the buyer. Capped too. */
   approvalsAsked: number;
   /**
@@ -372,8 +378,20 @@ function recordText(
 
 /** Whether this run may still try to send the buyer a text of any kind. */
 function mayText(ctx: ToolContext): boolean {
-  return !ctx.textUnconfirmed && ctx.textsTried < MAX_TEXTS_PER_RUN;
+  return !ctx.textUnconfirmed && !optedOut(ctx) && ctx.textsTried < MAX_TEXTS_PER_RUN;
 }
+
+/**
+ * Whether a text of this run was refused because the buyer opted out. A function, read fresh,
+ * because a send in between can set it.
+ */
+function optedOut(ctx: ToolContext): boolean {
+  return ctx.textOptedOut === true;
+}
+
+/** What the model is told when a text is refused after the buyer opted out. Fixed words. */
+export const OPTED_OUT_REPLY_ERROR =
+  "the buyer has opted out of texts with the texting provider, so no more texts go to them in this run. Stop here.";
 
 /** Notes on the run what became of a text to the buyer. */
 function noteText(ctx: ToolContext, status: TextStatus): TextStatus {
@@ -392,6 +410,9 @@ function noteText(ctx: ToolContext, status: TextStatus): TextStatus {
 async function dispatchText(ctx: ToolContext, action: ActionRow): Promise<TextStatus> {
   ctx.textsTried += 1;
   const result = await ctx.outbox.dispatch(ctx.scope, action.id);
+  if (result.status === "failed" && result.optedOut === true) {
+    ctx.textOptedOut = true;
+  }
   // "skipped" means there was nothing left to send: an earlier try got here first.
   return noteText(ctx, result.status === "skipped" ? settled(action.status) : result.status);
 }
@@ -811,6 +832,9 @@ const replyToCustomer = tool({
           "a text to the buyer could not be confirmed, so no more are sent for this event. Stop here.",
       };
     }
+    if (optedOut(ctx)) {
+      return { ok: false, error: OPTED_OUT_REPLY_ERROR };
+    }
     if (ctx.textsTried >= MAX_TEXTS_PER_RUN) {
       return { ok: false, error: "this run has already sent the buyer enough texts. Stop here." };
     }
@@ -869,7 +893,12 @@ const replyToCustomer = tool({
           false,
         );
       default:
-        return told({ ok: false, status: "failed", note: "It did not go out." }, false);
+        return told(
+          optedOut(ctx)
+            ? { ok: false, status: "failed", note: `It did not go out: ${OPTED_OUT_REPLY_ERROR}` }
+            : { ok: false, status: "failed", note: "It did not go out." },
+          false,
+        );
     }
   },
 });

@@ -251,6 +251,8 @@ export function harness(
     messaging,
     text(from, body, textOptions = {}) {
       textCounter += 1;
+      // The provider sees the text before we do: it may lift, or set, its own opt-out block.
+      messaging.heard(from, body);
       return ambaron.router.ingestExternal({
         type: "message.received",
         source: "test",
