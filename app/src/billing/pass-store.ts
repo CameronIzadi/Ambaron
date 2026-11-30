@@ -657,6 +657,33 @@ export async function refundForOurFailure(
   });
 }
 
+/**
+ * Which of the refund rule's two cases the buyer is in now, for explain_pass_refund: undefined
+ * without a live pass; otherwise whether outreach has begun and what was paid, read as the owner,
+ * since the run role may not read the amount.
+ */
+export async function refundCaseNow(
+  db: Db,
+  customerId: string,
+): Promise<{ outreachBegun: boolean; paidCents: number } | undefined> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, customerId);
+    await endExpiredIn(tx, customerId);
+    const [pass] = await tx
+      .select({ startsAt: passes.startsAt, amountPaidCents: passes.amountPaidCents })
+      .from(passes)
+      .where(and(eq(passes.customerId, customerId), eq(passes.status, "live")))
+      .limit(1);
+    if (!pass?.startsAt) {
+      return undefined;
+    }
+    return {
+      outreachBegun: await outreachBegun(tx, customerId, pass.startsAt),
+      paidCents: pass.amountPaidCents ?? 0,
+    };
+  });
+}
+
 /** How long the buyer's YES or NO to the question end_buying_pass sent is waited for. */
 export const END_QUESTION_HOURS = 24;
 

@@ -27,6 +27,7 @@ import {
   passesWithFailedEmails,
   passForPayment,
   passForSession,
+  refundCaseNow,
   refundForOurFailure,
   type StoredPass,
   sessionStored,
@@ -142,6 +143,10 @@ export interface PassLinks {
    * reported as live.
    */
   endIfOver(customerId: string): Promise<void>;
+  /** Which of the refund rule's two cases the buyer is in now, when they have a live pass. */
+  refundCaseNow(
+    customerId: string,
+  ): Promise<{ outreachBegun: boolean; paidCents: number } | undefined>;
   /**
    * Records the one question that says what ending the buyer's live pass now would mean, and the
    * request it answers (docs/pass.md, "Ending on the buyer's word"). Changes nothing else.
@@ -314,6 +319,12 @@ export class Passes implements PassEvents, PassLinks {
     conversationId: string;
   }): Promise<{ action: ActionRow } | { refused: EndAskRefused }> {
     return askToEndPass(this.deps.db, this.deps.outbox, { ...input, now: this.deps.clock.now() });
+  }
+
+  refundCaseNow(
+    customerId: string,
+  ): Promise<{ outreachBegun: boolean; paidCents: number } | undefined> {
+    return refundCaseNow(this.deps.db, customerId);
   }
 
   async endIfOver(customerId: string): Promise<void> {

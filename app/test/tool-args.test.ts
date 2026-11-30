@@ -71,6 +71,7 @@ describe("how an optional argument is declared to the model", () => {
       "create_task",
       "end_buying_pass",
       "end_search",
+      "explain_pass_refund",
       "manage_plan",
       "out_the_door",
       "pause_search",

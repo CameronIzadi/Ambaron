@@ -1,5 +1,7 @@
 import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
+import { passForModel } from "../billing/pass-note.js";
+import type { PassSettings } from "../billing/pass-wording.js";
 import type { ClockTime } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import {
@@ -202,6 +204,11 @@ export async function buildContext(
      * plan: no limits are made up for it.
      */
     planSettings?: PlanSettings | undefined;
+    /**
+     * Whether the Buying Pass is on sale and its settings, for what the note says of the buyer's
+     * pass (src/billing/pass-note.ts). Without them the note says nothing of a pass.
+     */
+    pass?: { onSale: boolean; settings: PassSettings } | undefined;
   },
 ): Promise<BuiltContext> {
   const { trust } = input;
@@ -273,7 +280,18 @@ export async function buildContext(
     // A pending search whose read-back did not go out is dead and left out (searchesForModel).
     const searchRows = await searchesForModel(tx, MAX_SEARCHES);
     const cars = await recentlyShownCars(tx, now, MAX_CARS);
+    // An alert run is not where the pass is talked about: its rules have no pass lines.
+    const pass =
+      input.pass && trust !== "alert"
+        ? await passForModel(tx, {
+            customerId: scope.customerId,
+            onSale: input.pass.onSale,
+            settings: input.pass.settings,
+            timezone: customer?.timezone ?? "",
+          })
+        : undefined;
     return {
+      pass,
       searchRows,
       cars,
       customer,
@@ -293,6 +311,7 @@ export async function buildContext(
     ...(input.planSettings
       ? { buyer_plan: planForModel(state.customer?.plan, input.planSettings) }
       : {}),
+    ...(state.pass ? { buyer_pass: state.pass } : {}),
     buyer_open_tasks: buyerTasks.map((task) => ({
       title: task.title,
       due: task.dueAt?.toISOString() ?? null,

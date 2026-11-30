@@ -14,7 +14,7 @@ import { threadHasOurText } from "../db/queries.js";
 import { customers } from "../db/schema.js";
 import { isFloridaZip, passZipOf } from "./pass-florida.js";
 import { readBuyerPass } from "./pass-store.js";
-import { type EndAsk, passEndDate } from "./pass-wording.js";
+import { type EndAsk, passEndDate, passRefundRuleText } from "./pass-wording.js";
 import { LINK_REPLY_FIRST, reportSent } from "./tools.js";
 
 /** What the model is told when PASS_SALES is off or payments are not connected. */
@@ -217,5 +217,41 @@ export function passTools(kit: ToolKit): ToolDef<any>[] {
     },
   };
 
-  return [startBuyingPass, endBuyingPass];
+  const explainPassRefund: ToolDef<Record<string, never>> = {
+    name: "explain_pass_refund",
+    description:
+      "Text the buyer how refunds of the Buying Pass work, in words code writes, and, when they have a live pass, which case they are in now. Use when the buyer asks about a refund, a guarantee or getting their money back for the Buying Pass.",
+    args: z.strictObject({}),
+    trust: ["customer"],
+    label: "plan",
+    // The rule is code's words: the run adds none of its own after them.
+    endsRun: true,
+    async run(ctx) {
+      const passes = ctx.passes;
+      if (!passes) {
+        return PASS_NOT_ON_SALE;
+      }
+      if (!kit.mayText(ctx)) {
+        return { ok: false, error: "no more texts can go to the buyer in this run. Stop here." };
+      }
+      const key = ctx.nextKey("explain_pass_refund");
+      const earlier = await ctx.scope.run((tx) => ctx.outbox.findByKey(tx, key));
+      // Read before the text's transaction: the case is the owner's to read, in its own.
+      const body = earlier
+        ? undefined
+        : passRefundRuleText(passes.settings, await passes.refundCaseNow(ctx.scope.customerId));
+      const text =
+        earlier ?? (await ctx.scope.run((tx) => kit.recordText(ctx, tx, key, body ?? ""))).action;
+      const status = await kit.dispatchText(ctx, text);
+      return status === "sent" || status === "already_sent"
+        ? {
+            ok: true,
+            status: "sent",
+            note: "Code has texted the buyer how refunds of the Buying Pass work. Do not repeat it or add to it.",
+          }
+        : reportSent(status);
+    },
+  };
+
+  return [startBuyingPass, endBuyingPass, explainPassRefund];
 }

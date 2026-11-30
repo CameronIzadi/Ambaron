@@ -686,6 +686,9 @@ export class Runner {
       firstMessage: input.firstMessage,
       welcome: input.welcome,
       planSettings: this.deps.planSettings,
+      pass: this.deps.passes
+        ? { onSale: this.deps.passes.onSale, settings: this.deps.passes.settings }
+        : undefined,
     });
 
     // Exactly what the model is about to be given. Sealed values and approval links are

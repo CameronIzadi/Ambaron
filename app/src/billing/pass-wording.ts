@@ -117,6 +117,32 @@ export const PASS_REFUNDED_AT_PROVIDER_TEXT =
 export const PASS_DISPUTED_TEXT =
   "Your Buying Pass has been closed because the payment was disputed with your bank. If that wasn't you, reply here and I'll help.";
 
+/**
+ * The refund rule, as explain_pass_refund texts it (docs/pass.md, "Refunds"), from the settings.
+ * With the default price: "Here's how refunds work for the Buying Pass: if you cancel before I've
+ * emailed any dealer, you get your $199 back in full. Once I've emailed a dealer, it isn't
+ * refunded. I can't promise a lower price or a set number of quotes." For a buyer with a live
+ * pass it ends with which of the two cases they are in now, decided by the same reading of
+ * stored rows the cancel question uses: "No dealer has been emailed yet, so you can still cancel
+ * for a full refund." or "Dealers have already been emailed for you." A pass a code made free has
+ * nothing to refund: its sentence is "No dealer has been emailed yet."
+ */
+export function passRefundRuleText(
+  settings: PassSettings,
+  now?: { outreachBegun: boolean; paidCents: number } | undefined,
+): string {
+  const rule = `Here's how refunds work for the Buying Pass: if you cancel before I've emailed any dealer, you get your ${dollarsText(settings.PASS_PRICE_DOLLARS * 100)} back in full. Once I've emailed a dealer, it isn't refunded. I can't promise a lower price or a set number of quotes.`;
+  if (!now) {
+    return rule;
+  }
+  const where = now.outreachBegun
+    ? "Dealers have already been emailed for you."
+    : now.paidCents > 0
+      ? "No dealer has been emailed yet, so you can still cancel for a full refund."
+      : "No dealer has been emailed yet.";
+  return `${rule} ${where}`;
+}
+
 /** The answer to a NO to the question: nothing changes. */
 export const PASS_STAYS_OPEN_TEXT = "Okay, your Buying Pass stays open.";
 
