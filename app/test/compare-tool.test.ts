@@ -8,7 +8,13 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Outbox, type OutboxDeps, PLAN_LACKS_FEATURE } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
-import { executeTool, keyMaker, type ToolContext, toolsFor } from "../src/agent/tools.js";
+import {
+  executeTool,
+  keyMaker,
+  MAX_TEXTS_PER_RUN,
+  type ToolContext,
+  toolsFor,
+} from "../src/agent/tools.js";
 import type { FakePayments } from "../src/billing/payments.js";
 import { LINK_REPLY_FIRST } from "../src/billing/tools.js";
 import { comparisonOfferText, upgradeText } from "../src/billing/wording.js";
@@ -808,6 +814,30 @@ describe("a free buyer", () => {
       status: "not_sent",
     });
     expect(sent(h, buyer)).toHaveLength(texts);
+  });
+
+  it("answers a later call from the offer already sent, even once the run has used up its texts", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "free");
+    const ctx = contextFor(h, buyer);
+    expect(await compare(ctx, buyer.ids.slice(0, 2))).toEqual(OFFERED);
+    ctx.textsTried = MAX_TEXTS_PER_RUN;
+    const texts = sent(h, buyer).length;
+    expect(await compare(ctx, buyer.ids.slice(1, 3))).toEqual(OFFERED);
+    expect(sent(h, buyer)).toHaveLength(texts);
+    // A recorded offer still waiting is left to housekeeping when the run may not text, and is
+    // reported as going out, not as never sent.
+    const other = await buyerWithCars(h, "free");
+    const held = Object.create(h.ambaron.outbox) as ToolContext["outbox"];
+    held.dispatch = async () => ({ status: "skipped" });
+    expect(
+      await compare(contextFor(h, other, { outbox: held }), other.ids.slice(0, 2)),
+    ).toMatchObject({ ok: true, status: "in_progress" });
+    const capped = contextFor(h, other, { textsTried: MAX_TEXTS_PER_RUN });
+    expect(await compare(capped, other.ids.slice(0, 2))).toMatchObject({
+      ok: true,
+      status: "in_progress",
+    });
   });
 
   it("leaves upgrade_to_plus as it was: a model that calls both tools sends both, and is told not to", async () => {

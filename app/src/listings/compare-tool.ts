@@ -22,7 +22,7 @@ import { comparisonOfferText, PLAN_LINK } from "../billing/wording.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer, threadHasOurText } from "../db/queries.js";
-import { searches } from "../db/schema.js";
+import { type ActionStatus, searches } from "../db/schema.js";
 import { storedCarCardLines, storedCarEstimate } from "../estimate/listing.js";
 import { isForSale } from "../searches/check.js";
 import { planOf } from "../searches/store.js";
@@ -226,11 +226,10 @@ async function offerPlus(
   kit: ToolKit,
   settings: PlanSettings,
 ): Promise<ToolOutput> {
-  const refused = await whyNoLink(ctx, kit);
-  if (refused) {
-    return { ok: false, error: `${ON_FREE} No offer was texted: ${String(refused.error)}` };
-  }
   const key = comparisonOfferKey(ctx.eventId);
+  // The offer already recorded in this event is looked up first, under the buyer's lock, and
+  // answered from what became of it: the gates below are for a new send only, so a later call in
+  // a run that has used up its texts does not say that no offer went out.
   const found = await ctx.scope.run(async (tx) => {
     await lockCustomer(tx, ctx.scope.customerId);
     return {
@@ -239,9 +238,11 @@ async function offerPlus(
     };
   });
   if (found.earlier) {
-    return found.earlier.status === "sent"
-      ? OFFERED
-      : offerReported(await kit.dispatchText(ctx, found.earlier));
+    return answerFor(ctx, kit, key, found.earlier);
+  }
+  const refused = await whyNoLink(ctx, kit);
+  if (refused) {
+    return { ok: false, error: `${ON_FREE} No offer was texted: ${String(refused.error)}` };
   }
   if (!found.linkable) {
     return LINK_REPLY_FIRST;
@@ -264,10 +265,42 @@ async function offerPlus(
       ).action
     );
   });
-  if (action.status === "sent") {
-    return OFFERED;
+  return answerFor(ctx, kit, key, action);
+}
+
+/** What a recorded text's stored status says became of it, as a send would report it. */
+function textStatusOf(status: ActionStatus): TextStatus {
+  switch (status) {
+    case "sent":
+      return "sent";
+    case "unknown":
+      return "unknown";
+    case "failed":
+    case "cancelled":
+      return "failed";
+    default:
+      return "in_progress";
   }
-  return offerReported(await kit.dispatchText(ctx, action));
+}
+
+/**
+ * The model's answer about a recorded offer. One that is settled is answered from its status;
+ * one still waiting is sent when the run may still text, and is otherwise left to housekeeping.
+ * After a send the action's status is read again, so that a send skipped because another worker
+ * holds the text is answered from where the text is now, not from what was read before.
+ */
+async function answerFor(
+  ctx: ToolContext,
+  kit: ToolKit,
+  key: string,
+  action: ActionRow,
+): Promise<ToolOutput> {
+  if (action.status !== "approved" || !kit.mayText(ctx)) {
+    return offerReported(textStatusOf(action.status));
+  }
+  await kit.dispatchText(ctx, action);
+  const now = await ctx.scope.run((tx) => ctx.outbox.findByKey(tx, key));
+  return offerReported(textStatusOf(now?.status ?? action.status));
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds tools with different argument types.
