@@ -49,6 +49,7 @@ import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import {
   actions,
+  conversations,
   customers,
   events,
   listings,
@@ -1005,6 +1006,38 @@ describe("an alert checked again when it is sent", () => {
     expect((await carsOf(h, id))[0]?.status).toBe("shown");
     expect(h.messaging.bodies(phone)).toHaveLength(texts + 2);
   });
+
+  for (const status of ["critical", "opted_out"] as const) {
+    it(`is not sent by the sweep once the provider's stored word is ${status}, and its cars are offered by the next check that runs`, async () => {
+      const { h, phone, scope, answer } = await setup();
+      const id = await runningSearch(h, scope);
+      newCar(h);
+      answer.now = sendCars();
+      const alert = await recordedNotSent(h, id);
+      const word = (value: "critical" | "opted_out" | "healthy") =>
+        systemRun(h.ambaron.db, (tx) =>
+          tx
+            .update(conversations)
+            .set({ providerHealth: value, providerHealthAt: h.clock.now() })
+            .where(eq(conversations.customerId, scope.customerId)),
+        );
+      await word(status);
+      const texts = h.messaging.bodies(phone).length;
+      h.clock.advanceMinutes(3);
+      await h.ambaron.outbox.sweepApproved();
+      expect(h.messaging.bodies(phone)).toHaveLength(texts);
+      expect(await actionRow(h, alert.id)).toMatchObject({
+        status: "failed",
+        error: UNASKED_HELD.paced,
+      });
+      expect((await carsOf(h, id))[0]?.status).toBe("considered");
+      // A later reading lifts it, and the next check offers the same car.
+      h.clock.advanceMinutes(60);
+      await word("healthy");
+      expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+      expect((await carsOf(h, id))[0]?.status).toBe("shown");
+    });
+  }
 
   it("does not tell the buyer's next run of a held alert as a text that did not go through", async () => {
     const { h, phone, scope, answer } = await setup();

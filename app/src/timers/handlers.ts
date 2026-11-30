@@ -156,6 +156,9 @@ export async function dispatchTimerText(
     if (error === UNASKED_HELD.off) {
       return "skipped: unasked texts are off";
     }
+    if (error === UNASKED_HELD.paced) {
+      return "skipped: paced";
+    }
     return "not sent: the text failed";
   }
   // Unknown, or still marked as being sent by a try that died. Neither is tried again.

@@ -54,6 +54,7 @@ import { cardText, goneCardText } from "../listings/wording.js";
 import { activateReadBack, readBackNoLongerDue } from "../searches/store.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
+import { storedPacing } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE, isQuiet, type TimerSettings } from "../timers/settings.js";
 import {
   ContactCardPayload,
@@ -170,6 +171,7 @@ export interface OutboxDeps {
 export const UNASKED_HELD = {
   off: "unasked texts were turned off before it was sent",
   quiet: "it was the buyer's quiet hours when it was to be sent",
+  paced: "the texting provider marked the buyer's chat critical or opted out before it was sent",
 } as const;
 
 /**
@@ -891,12 +893,18 @@ export class Outbox {
       .where(eq(customers.id, customerId))
       .limit(1);
     const now = this.deps.clock.now();
+    // The provider's two statuses that hold everything (docs/alerts.md, rule 13), read here as
+    // the buyer's own switch is. Not the ladder: a text counted when it was recorded would count
+    // itself, and the ladder was asked then.
+    const { status } = await storedPacing(tx, customerId);
     const reason =
       !buyer || buyer.unaskedOffAt
         ? UNASKED_HELD.off
         : isQuiet(now, buyer.timezone ?? DEFAULT_TIMEZONE, this.deps.quietHours)
           ? UNASKED_HELD.quiet
-          : undefined;
+          : status === "critical" || status === "opted_out"
+            ? UNASKED_HELD.paced
+            : undefined;
     if (!reason) {
       return undefined;
     }
