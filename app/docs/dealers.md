@@ -8,7 +8,7 @@ The channel is email and nothing else (the decision of 2026-11-29). Dealers get 
 
 ## What is built, and what is not
 
-Built: the SES adapter (sending, and fetching one attachment), the check of SNS's signatures, the reader of SES's receipts, bounces and complaints, thread addresses and the two tables behind them, the outgoing email as a recorded action with its grant, and the webhook route with the router and the runner taking a dealer's email in and storing it. And the reader of a dealer's own site ("Reading a dealer's own site", below), which nothing calls yet.
+Built: the SES adapter (sending, and fetching one attachment), the check of SNS's signatures, the reader of SES's receipts, bounces and complaints, thread addresses and the two tables behind them, the outgoing email as a recorded action with its grant, and the webhook route with the router and the runner taking a dealer's email in and storing it. And the reader of a dealer's own site ("Reading a dealer's own site", below), off unless `DEALER_SITE_READER` is set, which nothing calls yet and whose readings nothing stores.
 
 Not built: storing a reading of a dealer's site, once for the dealer (the next piece), and anything that calls the reader; who Ambaron writes to and when (choosing dealers, the waves), the buyer's tap on the first email, a dealer's run and its rules and tools (a dealer's email starts no model yet), acting on a bounce or a complaint (never writing to that address again), a dealer's no, reading or storing quotes, negotiation, closing a thread, OpenEmail, and any words a dealer or a buyer reads. No tool records an email to a dealer yet: only tests do. The pass and its payment are built beside this channel (`docs/pass.md`).
 
