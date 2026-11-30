@@ -17,14 +17,8 @@ import { z } from "zod";
 import type { ActionRow } from "../actions/outbox.js";
 import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
 import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
-import {
-  LINK_REPLY_FIRST,
-  PLUS_ALREADY_OFFERED,
-  textedInEvent,
-  textLink,
-  whyNoLink,
-} from "../billing/tools.js";
-import { comparisonOfferText, upgradeText } from "../billing/wording.js";
+import { LINK_REPLY_FIRST, reportSent, whyNoLink } from "../billing/tools.js";
+import { comparisonOfferText, PLAN_LINK } from "../billing/wording.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer, threadHasOurText } from "../db/queries.js";
@@ -202,9 +196,27 @@ async function alreadyTexted(
   return reported(await kit.dispatchText(ctx, earlier), ALREADY_TEXTED);
 }
 
+/** What the model is told once the offer has gone out, now or by an earlier call or try. */
+const OFFERED: ToolOutput = {
+  ok: true,
+  status: "plus_offered",
+  note: `${ON_FREE} Code has texted the buyer that, with the Plus offer and its link. Do not repeat it, do not write a web address, and do not call upgrade_to_plus as well. ${OPINION_ALLOWED}`,
+};
+
+/** What the model is told of the offer from what became of its text, as upgrade_to_plus is. */
+function offerReported(status: TextStatus): ToolOutput {
+  const said = reportSent(status);
+  if (said.ok === true && said.status === "sent") {
+    return OFFERED;
+  }
+  return { ...said, note: `${ON_FREE} ${String(said.note ?? "")}`.trim() };
+}
+
 /**
- * A free buyer's answer: the Plus offer, texted by billing's own functions with the same care
- * for its link as upgrade_to_plus, under a key of the event alone. Nothing of the cars is read.
+ * A free buyer's answer: the Plus offer, upgrade_to_plus's own words after one sentence, with a
+ * checkout made and sealed as upgrade_to_plus makes one, under a key of the event alone. The key
+ * is looked up under the buyer's lock before anything is recorded, and an offer already recorded
+ * is answered from its real status. Nothing of the cars is read.
  */
 async function offerPlus(
   ctx: ToolContext,
@@ -216,37 +228,43 @@ async function offerPlus(
     return { ok: false, error: `${ON_FREE} No offer was texted: ${String(refused.error)}` };
   }
   const key = comparisonOfferKey(ctx.eventId);
-  const state = await ctx.scope.run(async (tx) => ({
-    earlier: await ctx.outbox.findByKey(tx, key),
-    linkable: await threadHasOurText(tx, ctx.conversationId),
-    upgraded: await textedInEvent(tx, ctx.eventId, upgradeText(settings)),
-  }));
-  // An offer this event already recorded is only sent, by textLink below.
-  if (!state.earlier) {
-    // upgrade_to_plus texted the offer in this turn: one offer of Plus a turn.
-    if (state.upgraded) {
-      return {
-        ...PLUS_ALREADY_OFFERED,
-        note: `${ON_FREE} ${PLUS_ALREADY_OFFERED.note} ${OPINION_ALLOWED}`,
-      };
-    }
-    if (!state.linkable) {
-      return LINK_REPLY_FIRST;
-    }
-  }
-  const plans = ctx.plans;
-  const said = await textLink(ctx, kit, key, comparisonOfferText(settings), async () =>
-    plans?.sealedCheckout(ctx.scope.customerId, key),
-  );
-  if (said.ok === true && said.status === "sent") {
+  const found = await ctx.scope.run(async (tx) => {
+    await lockCustomer(tx, ctx.scope.customerId);
     return {
-      ok: true,
-      status: "plus_offered",
-      note: `${ON_FREE} Code has texted the buyer that, with the Plus offer and its link. Do not repeat it, do not write a web address, and do not offer Plus again now. ${OPINION_ALLOWED}`,
+      earlier: await ctx.outbox.findByKey(tx, key),
+      linkable: await threadHasOurText(tx, ctx.conversationId),
     };
+  });
+  if (found.earlier) {
+    return found.earlier.status === "sent"
+      ? OFFERED
+      : offerReported(await kit.dispatchText(ctx, found.earlier));
   }
-  const why = typeof said.note === "string" ? said.note : String(said.error ?? "");
-  return { ...said, note: `${ON_FREE} ${why}`.trim() };
+  if (!found.linkable) {
+    return LINK_REPLY_FIRST;
+  }
+  // Made before the text is recorded, as upgrade_to_plus makes it: the same key gives the same
+  // checkout at the provider, so a second try asks for no second one.
+  const sealed = await ctx.plans?.sealedCheckout(ctx.scope.customerId, key);
+  if (!sealed) {
+    return { ok: false, error: `${ON_FREE} No offer was texted: payments are not connected.` };
+  }
+  const action = await ctx.scope.run(async (tx) => {
+    await lockCustomer(tx, ctx.scope.customerId);
+    const recorded = await ctx.outbox.findByKey(tx, key);
+    return (
+      recorded ??
+      (
+        await kit.recordText(ctx, tx, key, comparisonOfferText(settings), {
+          sealed: { [PLAN_LINK]: sealed },
+        })
+      ).action
+    );
+  });
+  if (action.status === "sent") {
+    return OFFERED;
+  }
+  return offerReported(await kit.dispatchText(ctx, action));
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds tools with different argument types.

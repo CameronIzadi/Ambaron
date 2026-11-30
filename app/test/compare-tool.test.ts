@@ -569,7 +569,7 @@ describe("a free buyer", () => {
   const OFFERED = {
     ok: true,
     status: "plus_offered",
-    note: "Side-by-side comparisons are part of Plus, and the buyer is on the free plan, so nothing was compared. Code has texted the buyer that, with the Plus offer and its link. Do not repeat it, do not write a web address, and do not offer Plus again now. You may still give a one-line opinion on the cars in your own words, with no figure of either.",
+    note: "Side-by-side comparisons are part of Plus, and the buyer is on the free plan, so nothing was compared. Code has texted the buyer that, with the Plus offer and its link. Do not repeat it, do not write a web address, and do not call upgrade_to_plus as well. You may still give a one-line opinion on the cars in your own words, with no figure of either.",
   };
 
   it("is texted the Plus offer with a checkout made for them, and nothing is compared", async () => {
@@ -600,7 +600,7 @@ describe("a free buyer", () => {
     expect(sent(h, someone).filter((body) => body.startsWith("Side"))).toEqual([]);
   });
 
-  it("is sent the offer once in an event, however many calls, and once with upgrade_to_plus", async () => {
+  it("is sent the comparison's offer once in an event, however many calls, and again in a later one", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "free");
     const [a = "", b = "", c = ""] = buyer.ids;
@@ -608,37 +608,45 @@ describe("a free buyer", () => {
     const before = sent(h, buyer).length;
     expect(await compare(ctx, [a, b])).toEqual(OFFERED);
     expect(await compare(ctx, [a, c])).toEqual(OFFERED);
-    expect(await executeTool(ctx, "upgrade_to_plus", "{}")).toEqual({
-      ok: true,
-      status: "already_offered",
-      note: "Code has already texted the buyer the Plus offer, with its link, in this turn. Do not repeat it, do not write a web address, and do not offer Plus again now.",
-    });
     // A replay of the event sends nothing either.
     expect(await compare(contextFor(h, buyer), [b, c])).toEqual(OFFERED);
     expect(sent(h, buyer).length - before).toBe(1);
     expect(await offersOf(h, buyer)).toHaveLength(1);
     expect(fake(h).checkouts).toHaveLength(1);
+    const later = contextFor(h, buyer, {}, randomUUID());
+    expect(await compare(later, [a, b])).toEqual(OFFERED);
+    expect(sent(h, buyer).length - before).toBe(2);
   });
 
-  it("is sent no second offer when upgrade_to_plus texted one first in the event", async () => {
+  it("answers a replay from what became of the offer, and sends a failed one nothing more", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "free");
+    const pair = buyer.ids.slice(0, 2);
+    h.messaging.mode = "refuse";
+    expect(await compare(contextFor(h, buyer), pair)).toMatchObject({
+      ok: false,
+      status: "not_sent",
+    });
+    h.messaging.mode = "ok";
+    const texts = sent(h, buyer).length;
+    expect(await compare(contextFor(h, buyer), pair)).toMatchObject({
+      ok: false,
+      status: "not_sent",
+    });
+    expect(sent(h, buyer)).toHaveLength(texts);
+  });
+
+  it("leaves upgrade_to_plus as it was: a model that calls both tools sends both, and is told not to", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "free");
     const ctx = contextFor(h, buyer);
+    const answer = await compare(ctx, buyer.ids.slice(0, 2));
+    expect(String(answer.note)).toContain("do not call upgrade_to_plus as well");
     expect(await executeTool(ctx, "upgrade_to_plus", "{}")).toMatchObject({
       ok: true,
       status: "sent",
     });
-    const before = sent(h, buyer).length;
-    expect(await compare(ctx, buyer.ids.slice(0, 2))).toEqual({
-      ok: true,
-      status: "already_offered",
-      note: "Side-by-side comparisons are part of Plus, and the buyer is on the free plan, so nothing was compared. Code has already texted the buyer the Plus offer, with its link, in this turn. Do not repeat it, do not write a web address, and do not offer Plus again now. You may still give a one-line opinion on the cars in your own words, with no figure of either.",
-    });
-    expect(sent(h, buyer)).toHaveLength(before);
-    expect(await offersOf(h, buyer)).toHaveLength(1);
-    // A later event may offer it again.
-    const later = contextFor(h, buyer, {}, randomUUID());
-    expect(await compare(later, buyer.ids.slice(0, 2))).toEqual(OFFERED);
+    expect(await offersOf(h, buyer)).toHaveLength(2);
   });
 
   it("says why no offer went out when payments are not connected, and as the first text of a thread", async () => {
