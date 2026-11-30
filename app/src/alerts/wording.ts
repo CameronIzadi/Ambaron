@@ -178,7 +178,7 @@ export const OPT_OUT_WORDS: readonly string[] = [
 export function plainMessage(body: string): string {
   return body
     .toLowerCase()
-    .replace(/['’]/gu, "")
+    .replace(/['\u2019]/gu, "")
     .replace(/,/gu, " ")
     .replace(/\s+/gu, " ")
     .trim()

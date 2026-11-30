@@ -1390,7 +1390,7 @@ describe("the opt-out words", () => {
     expect(plainMessage("  STOP  ")).toBe("stop");
     expect(plainMessage("Don't text me")).toBe("dont text me");
     // The apostrophe an iPhone types.
-    expect(plainMessage("Don’t text me")).toBe("dont text me");
+    expect(plainMessage("Don\u2019t text me")).toBe("dont text me");
     expect(plainMessage("stop,please")).toBe("stop please");
     expect(plainMessage("Stop, please.")).toBe("stop please");
     expect(plainMessage("stop \t\n texting   me")).toBe("stop texting me");
@@ -1441,7 +1441,7 @@ describe("the opt-out words", () => {
       "Stop.",
       "please unsubscribe",
       "Please stop texting me!",
-      "Don’t text me anymore.",
+      "Don\u2019t text me anymore.",
       "Do not contact me",
       "STOP SENDING ME THESE MESSAGES",
       "Take me off your list, thanks.",
@@ -1493,7 +1493,7 @@ describe("the opt-out words", () => {
     expect(buyer?.unaskedOffAt).toEqual(h.clock.now());
     // A second stop, in other words, while texts are off: nothing recorded, no model run.
     h.clock.advanceMinutes(1);
-    await h.text(phone, "Don’t text me again.");
+    await h.text(phone, "Don\u2019t text me again.");
     expect(h.model.requests).toHaveLength(asked);
     expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
     // "start." is an ordinary message, and START turns them back on.
