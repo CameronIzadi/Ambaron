@@ -21,8 +21,11 @@ export type FormFieldKind =
 
 export interface FormField {
   kind: FormFieldKind;
-  /** The field's visible label, cleaned and capped. */
-  label: string;
+  /**
+   * For a field of kind "other" only: its visible label, cleaned and cut to 40 characters, so a
+   * reading holds no more of the page's words than says what the field asks. Null otherwise.
+   */
+  label: string | null;
   /** Required by the HTML as it is served: the attribute or aria-required. */
   required: boolean;
 }
@@ -32,16 +35,18 @@ export interface SiteAddress {
   address: string;
   /** role: a published sales address; internet_sales_staff: one beside an internet-sales title. */
   kind: "role" | "internet_sales_staff";
-  /** The page it was read on. */
+  /** The page it was read on, without its query or fragment. */
   sourceUrl: string;
   /** For internet_sales_staff: the title's words, from a fixed form. Never a person's name. */
   title: string | null;
 }
 
 export interface SiteForm {
-  /** The page the form is on. */
+  /** The page the form is on, without its query or fragment. */
   url: string;
   fields: readonly FormField[];
+  /** False when the form had more fields than are read: what it demands is then not known. */
+  complete: boolean;
   /** True when the form or its page loads a known challenge script. Recorded, never acted on. */
   challenge: boolean;
 }
@@ -59,7 +64,10 @@ export interface SiteReading {
   stoppedAt: SiteStep | null;
   /** For refused and unreadable: why, in fixed words (SITE_REASONS). */
   reason: string | null;
-  /** The pages that were read, in order, at most three, as each was finally answered. */
+  /**
+   * The pages that were read, in order, at most three, as each was finally answered, without
+   * their query or fragment.
+   */
   pages: readonly string[];
   /** A sales address a visitor can see, when there is one. */
   address: SiteAddress | null;
@@ -111,6 +119,7 @@ export const SITE_REASONS = {
   challenge: "the site answered with a check meant to stop automated readers",
   failed: "the page could not be read: the site failed or did not answer in time",
   tooLarge: "the page is larger than the most that is read",
+  tooComplex: "the page is built more deeply or more densely than the most that is read",
   notHtml: "the page is not an HTML page",
   redirectAway: "the page sent the reader to another site, or to an address that is not https",
   tooManyRedirects: "the page sent the reader on more than twice",
@@ -210,5 +219,9 @@ export function formDemandsPhone(reading: SiteReading): boolean | "unknown" {
   if (!reading.form) {
     return "unknown";
   }
-  return reading.form.fields.some((field) => field.kind === "phone" && field.required);
+  if (reading.form.fields.some((field) => field.kind === "phone" && field.required)) {
+    return true;
+  }
+  // A form read only in part may demand a phone among the fields not read: never false then.
+  return reading.form.complete ? false : "unknown";
 }

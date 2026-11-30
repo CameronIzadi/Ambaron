@@ -40,7 +40,13 @@ import {
   sameSite,
   systemLookup,
 } from "./site-net.js";
-import { entryOf, type Page, type PageForm, readPage, type SeenAddress } from "./site-page.js";
+import {
+  bodyShowsChallenge,
+  type Page,
+  type PageForm,
+  readPage,
+  type SeenAddress,
+} from "./site-page.js";
 import { emailFault } from "./types.js";
 
 // robots-parser is a CommonJS module whose own types call its export a default one: under
@@ -93,11 +99,6 @@ const NOT_SALES_LOCAL_PARTS = [
   "bodyshop",
   "collision",
 ];
-/** A title that reads as internet sales manager or director, and only that. */
-export const INTERNET_SALES_TITLE = /\binternet\s+(?:sales\s+)?(?:manager|director)\b/i;
-/** The words of a person's title, which make a "sales" label a person's and not the sales desk's. */
-const PERSON_TITLE_WORDS =
-  /\b(?:consultant|associate|manager|representative|rep|specialist|director|advisor|adviser|professional|executive|agent|guide|coordinator|counselor|expert)\b/i;
 /** Free mail domains: an address on one is taken only as a published sales address. */
 const FREE_MAIL = new Set([
   "gmail.com",
@@ -128,10 +129,12 @@ const PAGE_KINDS: { kind: "contact" | "staff" | "about" | "sales"; test: RegExp 
   { kind: "sales", test: /\bsales[-_ ](?:team|department|staff)\b/ },
 ];
 
-const NEWSLETTER = /newsletter|subscribe|e-?mail (?:specials|offers|updates)|mailing list/;
+/** The marks of forms that are not the inquiry form, matched on its words and its fields' keys. */
+const NEWSLETTER =
+  /newsletter|subscri|e-?mail (?:specials|offers|updates)|mailing list|opt.?in list/;
 const FINANCE =
-  /\bssn\b|social.?security|date.?of.?birth|\bdob\b|birth.?date|income|employer|employment|credit.?app|co-?applicant|housing|mortgage|finance application|apply for financing|pre-?approv|pre-?qualif/;
-const TRADE = /\bvin\b|odometer|mileage|payoff|trade-?in|value your trade/;
+  /\bssn\b|social.?security|date.?of.?birth|\bdob\b|birth.?date|income|employer|employment|credit.?(?:app|score|check|report)|co-?applicant|housing|mortgage|finance application|apply for financing|pre-?approv|pre-?qualif/;
+const TRADE = /\bvin\b|odometer|mileage|payoff|trade-?in|value your trade|apprais/;
 
 export interface OwnSiteOptions {
   /** DEALER_SITE_USER_AGENT: our own name, with an address for more. */
@@ -409,9 +412,7 @@ class Visit {
     const text = new TextDecoder().decode(got.body);
     if (got.contentType.includes("html")) {
       // A challenge served in the robots file's place is a refusal; any other HTML is no rules.
-      return readPage(text, got.url).isChallenge
-        ? { state: "refused", reason: SITE_REASONS.challenge }
-        : null;
+      return bodyShowsChallenge(text) ? { state: "refused", reason: SITE_REASONS.challenge } : null;
     }
     return robotsParser(url.href, text);
   }
@@ -488,10 +489,17 @@ class Visit {
       }
       return undefined;
     }
-    const page = readPage(new TextDecoder().decode(got.body), got.url);
+    const page = readPage(new TextDecoder().decode(got.body));
     if (page.isChallenge) {
       this.stop(step, { state: "refused", reason: SITE_REASONS.challenge });
       return "refused";
+    }
+    if (page.unreadable) {
+      // A page over the bounds of the work given to it is not read; nothing of it is kept.
+      if (step === "home") {
+        this.stop(step, { state: "unreadable", reason: page.unreadable });
+      }
+      return undefined;
     }
     this.reading.pages = [...this.reading.pages, got.url];
     this.read.push({ page, url: got.url, kind });
@@ -503,13 +511,19 @@ class Visit {
     const homeUrl = this.reading.pages[0] ?? "";
     const host = new URL(homeUrl).hostname;
     const byKind = new Map<string, string>();
+    // Relative links are resolved against the page's base element when it has one.
+    let base = new URL(homeUrl);
+    if (home.base !== null && URL.canParse(home.base, homeUrl)) {
+      base = new URL(home.base, homeUrl);
+    }
     for (const link of home.links) {
       let url: URL;
       try {
-        url = new URL(link.url);
+        url = new URL(link.href, base);
       } catch {
         continue;
       }
+      url.hash = "";
       if (url.protocol !== "https:" || !sameSite(url.hostname, host) || url.href === homeUrl) {
         continue;
       }
@@ -538,9 +552,13 @@ class Visit {
     reading.siteMaker =
       this.read.map((entry) => entry.page.siteMaker).find((maker) => maker) ?? null;
     reading.address = chooseAddress(this.read);
-    const inquiry = this.read
-      .flatMap((entry) => entry.page.forms.map((form) => ({ form, url: entry.url })))
-      .find((entry) => isInquiryForm(entry.form));
+    // When several pages show an inquiry form, the contact page's is the one taken.
+    const inquiries = this.read
+      .flatMap((entry) =>
+        entry.page.forms.map((form) => ({ form, url: entry.url, kind: entry.kind })),
+      )
+      .filter((entry) => isInquiryForm(entry.form));
+    const inquiry = inquiries.find((entry) => entry.kind === "contact") ?? inquiries[0];
     reading.form = inquiry ? toSiteForm(inquiry.form, inquiry.url) : null;
     reading.formByScript =
       !inquiry &&
@@ -559,18 +577,21 @@ function decodeURIComponentSafe(value: string): string {
   }
 }
 
-/** Whether a form is the inquiry form: an email field and a message or name, and none of the others. */
+/**
+ * Whether a form is the inquiry form, on positive evidence: an email field and a message field,
+ * and none of the marks of another form: a password field, a search, a newsletter, a finance or
+ * credit application, a trade-in or appraisal.
+ */
 export function isInquiryForm(form: PageForm): boolean {
-  if (!form.hasEmail || !(form.hasMessage || form.hasName) || form.searchMarked) {
+  if (!form.hasEmail || !form.hasMessage || form.hasPassword || form.searchMarked) {
     return false;
   }
-  const words = `${form.ownWords} ${form.fieldKeys}`;
-  return !NEWSLETTER.test(form.ownWords) && !FINANCE.test(words) && !TRADE.test(words);
+  return !NEWSLETTER.test(form.words) && !FINANCE.test(form.words) && !TRADE.test(form.words);
 }
 
 function toSiteForm(form: PageForm, url: string): SiteForm {
   const fields: FormField[] = form.fields.map((field) => ({ ...field }));
-  return { url, fields, challenge: form.challenge };
+  return { url, fields, complete: form.complete, challenge: form.challenge };
 }
 
 /** An address the dealer channel can write to, lower case, or undefined. */
@@ -640,19 +661,13 @@ function looksMisprinted(address: string, counts: Map<string, number>): boolean 
   return false;
 }
 
-/** Whether an address's own link or label says it is the sales desk's, not a person's. */
-function saysSales(seen: SeenAddress): boolean {
-  return [seen.linkText, seen.label].some(
-    (words) => /\bsales\b/i.test(words) && !PERSON_TITLE_WORDS.test(words),
-  );
-}
-
 /**
  * The address taken, in order of preference: (1) a visible address presented as the sales
- * contact, by its local part or its own link's or label's words; (2) a visible address in the
- * same staff entry as an internet-sales title, the smallest element holding that title and
- * exactly one address. Nothing else is taken: not info@ or another department, not a person
- * with another title, not an address with no title beside it.
+ * contact, by its local part or by its own label or link being one of the fixed sales labels,
+ * when nothing beside it names another department; (2) a visible address that is the one address
+ * of a staff entry (the nearest item of a repeated structure) holding exactly one internet-sales
+ * title. Nothing else is taken: not info@ or another department, not a person with another title,
+ * not an address with no title beside it, not a free-mail address as a person's.
  */
 function chooseAddress(read: readonly { page: Page; url: string }[]): SiteAddress | null {
   const all = read.flatMap((entry) =>
@@ -663,8 +678,8 @@ function chooseAddress(read: readonly { page: Page; url: string }[]): SiteAddres
     const domain = domainOf(address);
     counts.set(domain, (counts.get(domain) ?? 0) + 1);
   }
-  const usable = (address: string) => {
-    const checked = writable(address);
+  const usable = (seen: SeenAddress) => {
+    const checked = writable(seen.address);
     if (
       !checked ||
       NOT_SALES_LOCAL_PARTS.includes(localKey(checked)) ||
@@ -675,43 +690,22 @@ function chooseAddress(read: readonly { page: Page; url: string }[]): SiteAddres
     return checked;
   };
   for (const { seen, url } of all) {
-    const address = usable(seen.address);
-    if (address && (SALES_LOCAL_PARTS.includes(localKey(address)) || saysSales(seen))) {
+    const address = usable(seen);
+    if (
+      address &&
+      !seen.otherDepartment &&
+      (SALES_LOCAL_PARTS.includes(localKey(address)) || seen.salesLabel)
+    ) {
       return { address, kind: "role", sourceUrl: url, title: null };
     }
   }
   for (const { seen, url } of all) {
-    const address = usable(seen.address);
-    if (!address || FREE_MAIL.has(domainOf(address))) {
+    const address = usable(seen);
+    if (!address || FREE_MAIL.has(domainOf(address)) || !seen.staffTitle) {
       continue;
     }
-    const title = staffTitle(seen);
-    if (title) {
-      return { address, kind: "internet_sales_staff", sourceUrl: url, title };
-    }
-  }
-  return null;
-}
-
-/** The internet-sales title of the staff entry an address stands in, in a fixed form, or null. */
-function staffTitle(seen: SeenAddress): string | null {
-  for (let at = seen.element; at; at = at.parent as typeof at) {
-    if (!("attribs" in at)) {
-      return null;
-    }
-    const entry = entryOf(at);
-    if (entry.addresses.size > 1) {
-      return null;
-    }
-    const match = INTERNET_SALES_TITLE.exec(entry.text);
-    if (match && entry.addresses.has(seen.address)) {
-      // The title's own words, in one form, and never a name beside them.
-      return match[0]
-        .toLowerCase()
-        .split(/\s+/)
-        .map((word) => `${word[0]?.toUpperCase() ?? ""}${word.slice(1)}`)
-        .join(" ");
-    }
+    // The title in its one written form, and never a name beside it.
+    return { address, kind: "internet_sales_staff", sourceUrl: url, title: seen.staffTitle };
   }
   return null;
 }

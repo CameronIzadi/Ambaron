@@ -160,26 +160,50 @@ describe("the address a reading takes", () => {
     });
   });
 
-  it("takes an address its own link calls the sales team's, on free mail too, and not a free-mail staff address", async () => {
-    const labelled = await readSite(
-      {
-        "/contact/": {
-          body: html(
-            "Contact",
-            `<p>EMAIL: <a href="mailto:northsidemotors.cars@gmail.example">Contact our Sales Team</a></p>`,
-          ),
+  it("takes an address its own link calls the sales desk's in fixed words, on free mail too, and not a free-mail staff address", async () => {
+    for (const words of ["Contact Sales", "Sales", "Internet Sales", "Sales Department"]) {
+      const labelled = await readSite(
+        {
+          "/contact/": {
+            body: html(
+              "Contact",
+              `<p>EMAIL: <a href="mailto:northsidemotors.cars@gmail.com">${words}</a></p>`,
+            ),
+          },
         },
-      },
-      { "/contact/": "Contact" },
-    );
-    expect(labelled.reading.address).toMatchObject({
-      kind: "role",
-      address: "northsidemotors.cars@gmail.example",
-    });
+        { "/contact/": "Contact" },
+      );
+      expect(labelled.reading.address, words).toMatchObject({
+        kind: "role",
+        address: "northsidemotors.cars@gmail.com",
+      });
+    }
+    // Words that only hold "sales" are not the label: a person's title, another department's.
+    for (const words of [
+      "Contact our Sales Team",
+      "Sales Owner",
+      "Service Sales",
+      "Sales Consultant",
+    ]) {
+      const labelled = await readSite(
+        {
+          "/contact/": {
+            body: html(
+              "Contact",
+              `<p><a href="mailto:jo.pell@northside-motors.example">${words}</a></p>`,
+            ),
+          },
+        },
+        { "/contact/": "Contact" },
+      );
+      expect(labelled.reading.address, words).toBeNull();
+    }
+    // gmail.com is on the free-mail list: a person's address on it is never taken.
     const personal = await readSite(
       {
         "/staff/": staffPage([
           { name: "A B", title: "Internet Sales Manager", address: "ab@gmail.com" },
+          { name: "C D", title: "Service Advisor", address: "cd@northside-motors.example" },
         ]),
       },
       { "/staff/": "Staff" },
@@ -335,17 +359,19 @@ describe("the inquiry form a reading finds", () => {
       { "/contact-us/": { body: html("Contact", contactForm()) } },
       { "/contact-us/": "Contact" },
     );
+    // Only a field of no known kind keeps its label, and only cut short.
     expect(reading.form).toEqual({
       url: `${SITE}/contact-us/`,
       challenge: false,
+      complete: true,
       fields: [
-        { kind: "first_name", label: "First Name", required: true },
-        { kind: "last_name", label: "Last Name", required: false },
-        { kind: "email", label: "Email", required: true },
-        { kind: "phone", label: "Phone", required: false },
-        { kind: "zip", label: "ZIP", required: false },
-        { kind: "message", label: "Comments", required: false },
-        { kind: "consent", label: "I agree to be contacted", required: true },
+        { kind: "first_name", label: null, required: true },
+        { kind: "last_name", label: null, required: false },
+        { kind: "email", label: null, required: true },
+        { kind: "phone", label: null, required: false },
+        { kind: "zip", label: null, required: false },
+        { kind: "message", label: null, required: false },
+        { kind: "consent", label: null, required: true },
         { kind: "other", label: "Preferred Store", required: true },
       ],
     });
