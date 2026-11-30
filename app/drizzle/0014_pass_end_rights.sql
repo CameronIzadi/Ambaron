@@ -91,3 +91,30 @@ $$;
 --> statement-breakpoint
 CREATE TRIGGER actions_refund_owner_records BEFORE INSERT OR UPDATE ON actions
   FOR EACH ROW EXECUTE FUNCTION actions_refund_owner_records();
+--> statement-breakpoint
+-- An email's place in the order is the database's to give, whoever inserts it (the lead's
+-- hardening of 2026-11-29, which replaces the function 0012_dealer_channel_rights.sql made).
+-- There the check ran only while the session's role was the run role's, and let every other role
+-- through; here it holds every role, the owner's among them, so it fails closed for a role nobody
+-- thought of. A row whose seq is not the number the sequence has just given this session is
+-- refused. Every insert of ours takes the database's own number, so none is refused. The rest is
+-- as 0012 made it: SECURITY DEFINER, so currval is read with the owner's right, which the run
+-- role has not; every name qualified; a search_path of pg_catalog and then pg_temp alone; and no
+-- EXECUTE for PUBLIC. CREATE OR REPLACE keeps the function's owner, its rights and its trigger.
+CREATE OR REPLACE FUNCTION dealer_emails_seq_given() RETURNS trigger
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path = pg_catalog, pg_temp
+  AS $$
+BEGIN
+  IF NEW.seq IS DISTINCT FROM pg_catalog.currval('public.dealer_emails_seq_seq'::pg_catalog.regclass) THEN
+    RAISE EXCEPTION 'an email''s place in the order is the database''s to give';
+  END IF;
+  RETURN NEW;
+EXCEPTION WHEN object_not_in_prerequisite_state THEN
+  -- currval before any nextval in this session: the number was not the sequence's.
+  RAISE EXCEPTION 'an email''s place in the order is the database''s to give';
+END
+$$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION dealer_emails_seq_given() FROM PUBLIC;

@@ -662,10 +662,17 @@ describe("what the run role may do in effect, not only what is granted to it by 
     // which reads currval with its owner's right, since the run role has none on the sequence.
     // It is a trigger function, which nothing can call but its trigger, with a fixed search
     // path, owned by the user that migrated, and executable by nobody else (its test is below).
-    const definers = await rowsOf<{ name: string }>(sql`
-      select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'public' and p.prosecdef`);
-    expect(definers).toEqual([{ name: "dealer_emails_seq_given" }]);
+    // Looked for in every schema but the server's own (the catalog, the information schema, and
+    // the schemas of TOAST tables and of each session's temporary tables): public, drizzle,
+    // where the migrator keeps its journal, and any other.
+    const definers = await rowsOf<{ schema: string; name: string }>(sql`
+      select n.nspname as schema, p.proname as name
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where p.prosecdef
+         and n.nspname not in ('pg_catalog', 'information_schema')
+         and n.nspname not like 'pg\_toast%'
+         and n.nspname not like 'pg\_temp\_%'`);
+    expect(definers).toEqual([{ schema: "public", name: "dealer_emails_seq_given" }]);
     const sequences = await rowsOf<{
       name: string;
       usage: boolean;
@@ -1874,6 +1881,75 @@ describe("the dealer channel's tables", () => {
       expect(await refusal(insertWithSeq(seq)), String(seq)).toMatch(
         /database's to give|dealer_emails_seq_unique/,
       );
+    }
+  });
+
+  it("holds every role to the order the database gives an email: the owner's and one nobody thought of as well as the run's", async () => {
+    const scope = await newScope();
+    const thread = await addThread(scope);
+    const inbound = (seq: number | null, eventId: string) =>
+      seq === null
+        ? sql`insert into dealer_emails (customer_id, thread_id, direction, from_address,
+            to_address, subject, text, event_id, verdicts, sender_matches, after_close)
+            values (${scope.customerId}, ${thread.id}, 'in', 'a@b.example', ${thread.ourAddress},
+            's', 't', ${eventId}, '{}', true, false)`
+        : sql`insert into dealer_emails (seq, customer_id, thread_id, direction, from_address,
+            to_address, subject, text, event_id, verdicts, sender_matches, after_close)
+            overriding system value values (${seq}, ${scope.customerId}, ${thread.id}, 'in',
+            'a@b.example', ${thread.ourAddress}, 's', 't', ${eventId}, '{}', true, false)`;
+    // The owner, naming a number of its own: one far off, and the next the sequence would give.
+    for (const seq of [999_999_999, 1]) {
+      const eventId = await addDealerEvent(scope, thread.ourAddress);
+      expect(
+        await refusal(systemRun(database.db, (tx) => tx.execute(inbound(seq, eventId)))),
+        String(seq),
+      ).toMatch(/database's to give|dealer_emails_seq_unique/);
+    }
+    // The owner taking the database's own number is taken, in order.
+    const owned: number[] = [];
+    for (let at = 0; at < 2; at += 1) {
+      const eventId = await addDealerEvent(scope, thread.ourAddress);
+      await systemRun(database.db, (tx) => tx.execute(inbound(null, eventId)));
+      const [row] = await systemRun(database.db, (tx) =>
+        tx
+          .select({ seq: dealerEmails.seq })
+          .from(dealerEmails)
+          .where(eq(dealerEmails.eventId, eventId)),
+      );
+      owned.push(row?.seq ?? Number.NaN);
+    }
+    expect(owned[1]).toBeGreaterThan(owned[0] ?? Number.NaN);
+    // A third role, made for this test and given INSERT on the table and a policy that lets
+    // it insert any row, so only the trigger stands in its way, is refused a number of its own
+    // as well. The server is shared by every test file, so the role is dropped again whatever
+    // happens.
+    const other = `ambaron_seq_probe_${Math.random().toString(36).slice(2, 10)}`;
+    await systemRun(database.db, async (tx) => {
+      await tx.execute(sql.raw(`create role ${other} nologin`));
+      await tx.execute(sql.raw(`grant ${other} to current_user with set true, inherit false`));
+      await tx.execute(sql.raw(`grant insert on dealer_emails to ${other}`));
+      await tx.execute(
+        sql.raw(
+          `create policy seq_probe on dealer_emails for insert to ${other} with check (true)`,
+        ),
+      );
+    });
+    try {
+      const eventId = await addDealerEvent(scope, thread.ourAddress);
+      expect(
+        await refusal(
+          systemRun(database.db, async (tx) => {
+            await tx.execute(sql.raw(`set local role ${other}`));
+            await tx.execute(inbound(999_999_998, eventId));
+          }),
+        ),
+      ).toContain("an email's place in the order is the database's to give");
+    } finally {
+      await systemRun(database.db, async (tx) => {
+        await tx.execute(sql.raw("drop policy seq_probe on dealer_emails"));
+        await tx.execute(sql.raw(`revoke all on dealer_emails from ${other}`));
+        await tx.execute(sql.raw(`drop role ${other}`));
+      });
     }
   });
 
