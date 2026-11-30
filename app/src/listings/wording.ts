@@ -163,9 +163,27 @@ export function comparisonOf(
   return difference < 0 ? "under" : "over";
 }
 
-function distanceWords(miles: number): string {
+/** "12 miles away", "under a mile away". The comparison of cars says it as a card does. */
+export function distanceWords(miles: number): string {
   const whole = Math.round(miles);
-  return whole < 1 ? "under a mile away" : `${count(whole, "mile", "miles")} away`;
+  return whole < 1 ? "under a mile away" : `${milesText(whole)} away`;
+}
+
+/** "31,204 miles", "1 mile". */
+export function milesText(miles: number): string {
+  return count(miles, "mile", "miles");
+}
+
+/**
+ * A card's line of price and miles, "$25,480 · 31,204 miles", or null when the car has
+ * neither. The comparison of cars uses it too, so the two lines cannot differ.
+ */
+export function priceAndMilesLine(row: Pick<CardFacts, "price" | "miles">): string | null {
+  const parts = [
+    row.price === null ? null : dollars(row.price),
+    row.miles === null ? null : milesText(row.miles),
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(DOT) : null;
 }
 
 /**
@@ -188,12 +206,9 @@ export function cardText(row: CardFacts, options: CardOptions): string {
   const name = carName(row);
   lines.push(options.number === undefined ? name : `${options.number}. ${name}`);
 
-  const priceAndMiles = [
-    row.price === null ? null : dollars(row.price),
-    row.miles === null ? null : count(row.miles, "mile", "miles"),
-  ].filter((part): part is string => part !== null);
-  if (priceAndMiles.length > 0) {
-    lines.push(priceAndMiles.join(DOT));
+  const priceAndMiles = priceAndMilesLine(row);
+  if (priceAndMiles) {
+    lines.push(priceAndMiles);
   }
   const drop = dropLine(row.price, options.dropFrom);
   if (drop) {
