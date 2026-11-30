@@ -28,6 +28,7 @@ import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.j
 import { FakeSiteReader } from "./dealers/fake-site.js";
 import type { DealerOutreach } from "./dealers/outreach.js";
 import { OwnSiteReader } from "./dealers/own-site.js";
+import { QuoteStore } from "./dealers/quote-store.js";
 import { S3MailStore, SesDealerEmail } from "./dealers/ses.js";
 import type { SesInboundOptions } from "./dealers/ses-inbound.js";
 import { agentNameFault, type DealerSiteReader } from "./dealers/site.js";
@@ -511,6 +512,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     listings,
     recalls,
     planSettings: config,
+    // A dealer's written quotes, stored with code's own check. Only record_quote reaches it, and
+    // only a dealer's run is offered that, which nothing starts yet.
+    quotes: new QuoteStore({ db, clock, toleranceCents: config.QUOTE_TAX_TOLERANCE_CENTS }),
     similarCallsAtSave: config.SIMILAR_CALLS_AT_SAVE,
     recallLookupsAtSave: config.RECALL_LOOKUPS_AT_SAVE,
     flags: config,

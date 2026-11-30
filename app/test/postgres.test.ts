@@ -10,9 +10,11 @@ import {
   observations,
   runs,
 } from "../src/db/schema.js";
-import { systemRun } from "../src/db/scope.js";
+import { ClaimLost, systemRun } from "../src/db/scope.js";
+import { QuoteStore } from "../src/dealers/quote-store.js";
 import { openThread } from "../src/dealers/threads.js";
 import { freshDatabase, harness, newPhone, replyOnce } from "./helpers.js";
+import { NOW, newBuyer, PRINTED, PRINTED_TOTAL, takeOver } from "./quote-fixtures.js";
 
 // What only a real Postgres server can show: several connections at the same moment.
 // PGlite has one connection, so there every transaction already waits for the one before.
@@ -111,6 +113,46 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
     await Promise.all([first, second]);
     expect(order).toEqual(["first has the lock", "first commits", "second has the lock"]);
     expect(await waitingForLock()).toBe(0);
+  });
+
+  it("stores no written quote for a run replaced while its write waited for the buyer's lock", async () => {
+    const buyer = await newBuyer(database);
+    const store = new QuoteStore({
+      db: database.db,
+      clock: { now: () => NOW },
+      toleranceCents: 500,
+    });
+    const draft = (attempt: number) => ({
+      customerId: buyer.scope.customerId,
+      claim: { ...buyer.claim, attempt },
+      emailId: buyer.emailId,
+      attachmentNumber: null,
+      vinHint: null,
+      statedTotalCents: PRINTED_TOTAL,
+      lines: PRINTED,
+    });
+    // Another transaction holds the buyer's lock, as a second run's write would.
+    const holds = gate();
+    const letGo = gate();
+    const holder = systemRun(database.db, async (tx) => {
+      await lockCustomer(tx, buyer.scope.customerId);
+      holds.open();
+      await letGo.opened;
+    });
+    await holds.opened;
+    const waiting = store.record(draft(1));
+    await until(async () => (await waitingForLock()) === 1, "the quote's write waits for the lock");
+    // While it waits, the event is taken over by a second run.
+    await takeOver(database, buyer.eventId);
+    letGo.open();
+    await holder;
+    await expect(waiting).rejects.toBeInstanceOf(ClaimLost);
+    const none = await rows<{ count: number }>(
+      sql`select count(*)::int as count from dealer_quotes where customer_id = ${buyer.scope.customerId}`,
+    );
+    expect(none[0]?.count).toBe(0);
+    // The run that holds the claim now stores the first reading.
+    expect((await store.record(draft(2))).status).toBe("recorded");
   });
 
   it("does not make transactions for different customers wait for each other", async () => {

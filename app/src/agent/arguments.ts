@@ -43,8 +43,8 @@ function entriesOf(list: Schema): { plain: Schema } | { shape: Shape; items: Sch
 /**
  * The properties of a tool's schema and which of them must be given. Undefined when the
  * schema is not an object of plain values and of lists the steps below can read: a list of
- * plain values (the listing ids send_alert takes) or a list of such objects (no tool takes one
- * today). An object straight inside the arguments, or a list of lists, would
+ * plain values (the listing ids send_alert takes) or a list of such objects (the lines
+ * record_quote takes). An object straight inside the arguments, or a list of lists, would
  * need the steps below to go deeper. No tool has one, and test/tool-args.test.ts fails
  * when one does, so that this file is taught about it first.
  */
