@@ -54,7 +54,7 @@ function expectRecallClaims(note: string | undefined, label = ""): void {
     "It never means this car has an open recall",
     "null means code has no count to give, never that the car has none or is clear",
     "when it is absent, nothing is known either way, so never say there is no warning",
-    "Never say how many of them carry a warning",
+    "Never say how many of them carry a warning, or which of the two warnings it is",
     "check the car's VIN with the safety agency's recall lookup, named in words and never by its web address",
   ]) {
     expect(note, `${label} ${claim}`).toContain(claim);

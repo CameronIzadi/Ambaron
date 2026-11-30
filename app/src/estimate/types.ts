@@ -89,6 +89,12 @@ export interface ExtraLine {
   high: number;
   /** Whether sales tax and the surtax apply to it. The caller decides, from the rules of the case. */
   taxed: boolean;
+  /**
+   * Where the amount came from, when it is a figure of a table in code (long distance's shipping
+   * table, shipping.ts). The line is then marked as from that table, with this source, and the
+   * wording can say what it is. Left out, the line is the caller's own (`{ from: "input" }`).
+   */
+  source?: FigureSource | undefined;
 }
 
 export interface OutTheDoorInput {
@@ -161,7 +167,15 @@ export type Assumption =
    * The buyer's ZIP code is in Florida and the county table does not hold it (a ZIP code of
    * post-office boxes, say), so the surtax spans nothing to the state's highest county rate.
    */
-  | "zip_county_unknown";
+  | "zip_county_unknown"
+  /**
+   * The shipping line is what a haul of the car's distance typically costs inside Florida, from
+   * published rates (shipping.ts): no shipper was asked, so it is not an offer, and it is untaxed
+   * because the buyer books and pays a shipper directly. Added by the caller that adds the line
+   * (storedCarEstimate in listing.ts), never by the estimator, which cannot know where a caller's
+   * line came from.
+   */
+  | "shipping_typical";
 
 /**
  * How much of what the buyer would pay an estimate covers. A full one is the out-the-door

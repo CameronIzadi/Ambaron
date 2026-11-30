@@ -8,6 +8,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Outbox, type OutboxDeps, PLAN_LACKS_FEATURE } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
+import { allowMessageToCustomer } from "../src/agent/policy.js";
 import {
   executeTool,
   keyMaker,
@@ -445,6 +446,198 @@ describe("a Plus buyer's comparison", () => {
     expect(sent(h, buyer).at(-1)).toContain("Flags: dealer fee not listed");
     const outputs = toolOutputs(h.model.requests.at(-1) as never);
     expect(outputs.at(-1)).toMatchObject({ ok: true, status: "texted" });
+  });
+});
+
+describe("a comparison with a far-away car (long distance)", () => {
+  /** A RAV4 at a Florida dealer 298 miles from the buyer's Miami ZIP code, listing no fee. */
+  const FAR = {
+    ...TOYOTA,
+    year: 2022,
+    price: 26_000,
+    price_with_fees: 26_000,
+    miles: 40_000,
+    dealer_name: "First Coast Toyota",
+    city: "Jacksonville",
+    distance_miles: 298,
+  };
+  const withShipping = (h: Harness, buyer: Buyer) =>
+    contextFor(h, buyer, { longDistance: h.ambaron.config });
+
+  it("shows the far car's all-in line, as its card does, and calls the lowest total all in", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus", [MAZDA, FAR]);
+    await compare(withShipping(h, buyer), buyer.ids);
+    // The RAV4 by hand: $26,000 + the typical $1,000 to $1,300 + 6% of $27,000 to $27,300
+    // ($1,620 to $1,638) + $50 + $80 to $391, and $450 to $850 for a haul of 251 to 450 miles:
+    // $29,200 to $30,229, rounded to $29,200 and $30,200. Its high end is more than $100 under
+    // the Mazda's low end, $32,990 out the door, so the RAV4 costs least to get, all in.
+    expect(sent(h, buyer).at(-1)).toBe(
+      [
+        "Side by side:",
+        "",
+        ...MAZDA_LINES,
+        "",
+        "2022 Toyota RAV4 XLE",
+        `$26,000${DOT}40,000 miles`,
+        "All in, with shipping: about $29,200 to $30,200",
+        "First Coast Toyota, 298 miles away",
+        "Flags: dealer fee not listed",
+        "",
+        "Lowest price: the 2022 Toyota RAV4 XLE, by $4,000.",
+        "Fewest miles: the 2025 Mazda CX-5 2.5 S Select, by 21,388 miles.",
+        "Newest: the 2025 Mazda CX-5 2.5 S Select.",
+        "Lowest all in: the 2022 Toyota RAV4 XLE.",
+        "",
+        COMPARISON_CLOSING,
+      ].join("\n"),
+    );
+  });
+
+  it("compares two near cars as before, out the door, with the setting given", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus");
+    await compare(withShipping(h, buyer), buyer.ids.slice(0, 2));
+    const text = sent(h, buyer).at(-1) ?? "";
+    expect(text).toContain("\nLowest out the door: the 2023 Toyota RAV4 XLE.\n");
+    expect(text).not.toMatch(/hipping|all in/i);
+  });
+
+  it("gives a far car at a Georgia dealer no shipping, and the three-car comparison is unchanged", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus");
+    await compare(contextFor(h, buyer), buyer.ids);
+    const without = sent(h, buyer).at(-1);
+    // The same cars for another buyer, with the setting: the same text, the Georgia CR-V's two
+    // tax-only lines in it, 352 miles away and no shipping.
+    const second = await buyerWithCars(h, "plus");
+    await compare(withShipping(h, second), second.ids);
+    expect(sent(h, second).at(-1)).toBe(without);
+    expect(without).toContain(HONDA_LINES.join("\n"));
+  });
+
+  it("counts no shipping for a run whose context has no long-distance settings, as a card", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus", [MAZDA, FAR]);
+    await compare(contextFor(h, buyer), buyer.ids);
+    const text = sent(h, buyer).at(-1) ?? "";
+    // $29,200 to $30,229 less the $450 to $850 of shipping: $28,750 to $29,379.
+    expect(text).toContain("\nOut the door: about $28,800 to $29,400\n");
+    expect(text).toContain("\nLowest out the door: the 2022 Toyota RAV4 XLE.\n");
+    expect(text).not.toMatch(/hipping|all in/i);
+  });
+
+  describe("the same as the card, at a setting other than the default", () => {
+    /** Sends a card of one stored car to the buyer through the outbox, as any text with cars. */
+    async function cardOf(h: Harness, buyer: Buyer, listing: string): Promise<string> {
+      const { action } = await buyer.scope.run((tx) =>
+        h.ambaron.outbox.record(tx, {
+          customerId: buyer.scope.customerId,
+          kind: "message.send",
+          idempotencyKey: `card-${randomUUID()}`,
+          payload: {
+            conversationId: buyer.conversationId,
+            body: "Here it is.",
+            cars: { items: [{ listing }] },
+          },
+          status: "approved",
+          grant: allowMessageToCustomer(),
+        }),
+      );
+      expect((await h.ambaron.outbox.dispatch(buyer.scope, action.id)).status).toBe("sent");
+      return sent(h, buyer).at(-1) ?? "";
+    }
+    const estimateLine = (text: string) =>
+      text.split("\n").filter((line) => /^(Out the door|All in, with shipping): /.test(line));
+
+    it("counts shipping from SHIPPING_FROM_MILES=200 on the card and in the comparison alike", async () => {
+      const h = harness(database, {
+        script: replyOnce("Hello."),
+        settings: { SHIPPING_FROM_MILES: "200" },
+      });
+      // 180 miles, under the setting: the RAV4 is $26,000 + the typical $1,000 to $1,300 +
+      // $1,620 to $1,638 + $50 + $80 to $391, so $28,750 to $29,379, out the door, on both.
+      const near = await buyerWithCars(h, "plus", [MAZDA, { ...FAR, distance_miles: 180 }]);
+      const nearCard = await cardOf(h, near, near.ids[1] ?? "");
+      await compare(withShipping(h, near), near.ids);
+      const nearComparison = sent(h, near).at(-1) ?? "";
+      expect(estimateLine(nearCard)).toEqual(["Out the door: about $28,800 to $29,400"]);
+      expect(estimateLine(nearComparison)).toEqual([
+        "Out the door: about $33,000 to $33,600",
+        "Out the door: about $28,800 to $29,400",
+      ]);
+      // 220 miles, past the setting, in the first band: plus $350 to $625, so $29,100 to
+      // $30,004, the same all-in line on both.
+      const far = await buyerWithCars(h, "plus", [MAZDA, { ...FAR, distance_miles: 220 }]);
+      const farCard = await cardOf(h, far, far.ids[1] ?? "");
+      await compare(withShipping(h, far), far.ids);
+      const farComparison = sent(h, far).at(-1) ?? "";
+      expect(estimateLine(farCard)).toEqual(["All in, with shipping: about $29,100 to $30,000"]);
+      expect(estimateLine(farComparison)).toEqual([
+        "Out the door: about $33,000 to $33,600",
+        "All in, with shipping: about $29,100 to $30,000",
+      ]);
+    });
+  });
+
+  describe("a car whose distance is not stored", () => {
+    // The review's pair, for ZIP 33101, both at Florida dealers that charge no fee of their own,
+    // the plate not known. The RAV4: $25,500 + 6% ($1,530) + $50 + $80 to $391, so $27,160 to
+    // $27,471 out the door, with no distance stored. The Mazda, 150 miles away: $26,000 + $1,560 +
+    // $50 + $80 to $391 + $350 to $625 of shipping, so $28,040 to $28,626 all in.
+    const NO_DISTANCE = {
+      ...TOYOTA,
+      price: 25_500,
+      price_with_fees: 25_500,
+      fee_disclosure: "no_dealer_fees",
+      distance_miles: null,
+    };
+    const AT_150 = {
+      ...MAZDA,
+      price: 26_000,
+      price_with_fees: 26_000,
+      fee_disclosure: "no_dealer_fees",
+      distance_miles: 150,
+    };
+    const lowestOf = (text: string) =>
+      text.split("\n").filter((line) => line.startsWith("Lowest "));
+
+    it("names no lowest total when shipping is counted, since its shipping cannot be known", async () => {
+      const h = harness(database, { script: replyOnce("Hello.") });
+      const buyer = await buyerWithCars(h, "plus", [NO_DISTANCE, AT_150]);
+      await compare(withShipping(h, buyer), buyer.ids);
+      const text = sent(h, buyer).at(-1) ?? "";
+      expect(text).toContain("\nOut the door: about $27,200 to $27,500\n");
+      expect(text).toContain("\nAll in, with shipping: about $28,000 to $28,600\n");
+      // Its $27,471 is more than $100 under $28,040, and still no car is called lowest.
+      expect(lowestOf(text)).toEqual(["Lowest price: the 2023 Toyota RAV4 XLE, by $500."]);
+    });
+
+    it("behaves as before once both distances are known, and when no shipping is counted", async () => {
+      const h = harness(database, { script: replyOnce("Hello.") });
+      // 500 miles away: $27,160 to $27,471 and $600 to $1,000, so $27,760 to $28,471, which
+      // overlaps the Mazda's $28,040 to $28,626: no lowest total.
+      const far = await buyerWithCars(h, "plus", [{ ...NO_DISTANCE, distance_miles: 500 }, AT_150]);
+      await compare(withShipping(h, far), far.ids);
+      expect(lowestOf(sent(h, far).at(-1) ?? "")).toEqual([
+        "Lowest price: the 2023 Toyota RAV4 XLE, by $500.",
+      ]);
+      // 20 miles away: no shipping, $27,471 is more than $100 under $28,040, all in.
+      const near = await buyerWithCars(h, "plus", [{ ...NO_DISTANCE, distance_miles: 20 }, AT_150]);
+      await compare(withShipping(h, near), near.ids);
+      expect(lowestOf(sent(h, near).at(-1) ?? "")).toEqual([
+        "Lowest price: the 2023 Toyota RAV4 XLE, by $500.",
+        "Lowest all in: the 2023 Toyota RAV4 XLE.",
+      ]);
+      // No long-distance settings: nothing changes for the distance that is not stored. The
+      // Mazda is $27,690 to $28,001 without shipping, more than $100 above $27,471.
+      const plain = await buyerWithCars(h, "plus", [NO_DISTANCE, AT_150]);
+      await compare(contextFor(h, plain), plain.ids);
+      expect(lowestOf(sent(h, plain).at(-1) ?? "")).toEqual([
+        "Lowest price: the 2023 Toyota RAV4 XLE, by $500.",
+        "Lowest out the door: the 2023 Toyota RAV4 XLE.",
+      ]);
+    });
   });
 });
 

@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { claimSignUp, isSignUpCode, SIGNUP_CODE_SHAPE } from "../account/signups.js";
-import { DefiniteFailure, type MessagingAdapter } from "../channels/types.js";
+import { DefiniteFailure, type MessagingAdapter, RecipientOptedOut } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
@@ -45,6 +45,12 @@ type Message = Extract<InboundEvent, { type: "message.received" }>;
  */
 export const TURNED_AWAY_TEXT =
   "Hi, this is Ambaron. I can only chat with people who have signed up. Sign up on the Ambaron website, then text me from the button there.";
+/**
+ * Logged when the texting provider refuses that answer because the number opted out with it
+ * (RecipientOptedOut). Fixed words, with no number.
+ */
+export const STRANGER_OPTED_OUT_LOG =
+  "router: the answer to a number that has not signed up was refused by the texting provider as a text to a number that opted out";
 /** A number that has not signed up is answered at most once in this long. */
 export const TURNED_AWAY_ANSWER_EVERY_MS = 24 * 60 * 60_000;
 /** What is kept about such a number is removed this long after it was last answered. */
@@ -462,6 +468,11 @@ export class Router {
       // A clear refusal, such as a number that asked the line to stop, is "failed".
       // Anything else is unknown. Neither is tried again inside the day.
       outcome = error instanceof DefiniteFailure ? "failed" : "unknown";
+      if (error instanceof RecipientOptedOut) {
+        // The one fixed line the outbox logs for such a refusal, here with no id: nothing of
+        // this number is kept but the turned_away row, and the number is not logged.
+        console.warn(STRANGER_OPTED_OUT_LOG);
+      }
     } finally {
       clearTimeout(timer);
     }

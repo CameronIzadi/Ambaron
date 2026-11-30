@@ -208,7 +208,14 @@ function full(
   }
 
   for (const extra of extras) {
-    lines.push({ kind: extra.kind, low: extra.low, high: extra.high, source: { from: "input" } });
+    lines.push({
+      kind: extra.kind,
+      low: extra.low,
+      high: extra.high,
+      // A caller's line from a table in code keeps that table's source, so its words can say so.
+      source:
+        extra.source === undefined ? { from: "input" } : { from: "table", source: extra.source },
+    });
   }
   return {
     available: true,
