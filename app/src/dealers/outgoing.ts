@@ -3,7 +3,7 @@
 // address is ever taken from a payload, a tool or a model: the outbox writes From, To and the
 // threading headers from the thread's row and its stored emails, here.
 
-import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { DealerEmailPayload } from "../actions/payloads.js";
 import { allowDealerEmail } from "../agent/policy.js";
@@ -11,7 +11,9 @@ import { DefiniteFailure } from "../channels/types.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { dealerEmails, type dealerThreads } from "../db/schema/pass.js";
+import { actions } from "../db/schema.js";
 import type { DealerOutreach } from "./outreach.js";
+import { isSuppressed } from "./reach.js";
 import { threadById } from "./threads.js";
 import { type OutboundEmail, REFERENCES_MAX } from "./types.js";
 
@@ -23,7 +25,43 @@ export const DEALER_EMAIL_REFUSED = {
   outreach: "the Buying Pass does not allow dealer outreach for the buyer now",
   answers: "the email it answers is not in this thread",
   shape: "the email's subject or text is not in the form code sends",
+  suppressed: "the dealer or its address asked not to be contacted",
+  dailyCap: "the thread has had as many emails as it may in a day",
 } as const;
+
+/** DEALER_EMAILS_PER_THREAD_PER_DAY's default, for a caller that does not pass the setting. */
+export const DEALER_EMAILS_PER_DAY_DEFAULT = 3;
+
+const DAY_MS = 86_400_000;
+
+/**
+ * How many emails of a thread are sent or being sent in the 24 hours before `now`, by their
+ * actions: sending, sent, and unknown (which may have gone out), each by when it last moved, a
+ * sent one by when it was sent. With `approved`, those approved and waiting count too, as the grant
+ * counts them, so it cannot approve more than a day may send. `except` leaves one action out.
+ */
+export async function emailsInDay(
+  tx: Tx,
+  input: { threadId: string; now: Date; approved: boolean; except?: string | undefined },
+): Promise<number> {
+  const since = new Date(input.now.getTime() - DAY_MS);
+  const statuses = input.approved
+    ? (["approved", "sending", "sent", "unknown"] as const)
+    : (["sending", "sent", "unknown"] as const);
+  const [row] = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.kind, "email.send"),
+        sql`${actions.payload} ->> 'threadId' = ${input.threadId}`,
+        inArray(actions.status, [...statuses]),
+        gt(sql`coalesce(${actions.sentAt}, ${actions.updatedAt})`, since),
+        ...(input.except ? [ne(actions.id, input.except)] : []),
+      ),
+    );
+  return Number(row?.count ?? 0);
+}
 
 export type DealerEmailRecord =
   | { status: "recorded"; action: ActionRow; created: boolean }
@@ -36,7 +74,15 @@ export type DealerEmailRecord =
  */
 export async function recordDealerEmail(
   tx: Tx,
-  deps: { outbox: Outbox; channelOn: boolean; outreach: DealerOutreach },
+  deps: {
+    outbox: Outbox;
+    channelOn: boolean;
+    outreach: DealerOutreach;
+    /** DEALER_EMAILS_PER_THREAD_PER_DAY; DEALER_EMAILS_PER_DAY_DEFAULT when left out. */
+    emailsPerDay?: number | undefined;
+    /** The clock the day is counted on: the outbox's own when left out. */
+    now?: Date | undefined;
+  },
   input: {
     customerId: string;
     runId?: string | undefined;
@@ -59,11 +105,28 @@ export async function recordDealerEmail(
   }
   const thread = await threadById(tx, payload.data.threadId);
   const ownThread = thread !== undefined && thread.customerId === input.customerId;
+  const outreachAllowed = ownThread && (await deps.outreach.mayContact(tx, input.customerId));
+  // The dealer list's two facts, established by code: the dealer's no, and the day's count.
+  const notSuppressed =
+    ownThread &&
+    !(await isSuppressed(tx, { dealerId: thread.dealerId, address: thread.theirAddress }));
+  // The same key asked again is the same email, which the count must not hold against itself.
+  const again = await deps.outbox.findByKey(tx, input.idempotencyKey);
+  const underDailyCap =
+    ownThread &&
+    (await emailsInDay(tx, {
+      threadId: thread.id,
+      now: deps.now ?? deps.outbox.now(),
+      approved: true,
+      except: again?.id,
+    })) < (deps.emailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT);
   const grant = allowDealerEmail({
     channelOn: deps.channelOn,
     ownThread,
     threadOpen: thread?.status === "open",
-    outreachAllowed: ownThread && (await deps.outreach.mayContact(tx, input.customerId)),
+    outreachAllowed,
+    notSuppressed,
+    underDailyCap,
   });
   if (!grant) {
     return {
@@ -74,7 +137,11 @@ export async function recordDealerEmail(
           ? DEALER_EMAIL_REFUSED.thread
           : thread?.status !== "open"
             ? DEALER_EMAIL_REFUSED.closed
-            : DEALER_EMAIL_REFUSED.outreach,
+            : !notSuppressed
+              ? DEALER_EMAIL_REFUSED.suppressed
+              : !outreachAllowed
+                ? DEALER_EMAIL_REFUSED.outreach
+                : DEALER_EMAIL_REFUSED.dailyCap,
     };
   }
   if (

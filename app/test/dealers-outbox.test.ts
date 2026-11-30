@@ -154,7 +154,14 @@ async function storeInbound(s: Setup, messageId: string): Promise<string> {
 
 describe("the grant for an email to a dealer", () => {
   it("is given only when every fact holds", () => {
-    const all = { channelOn: true, ownThread: true, threadOpen: true, outreachAllowed: true };
+    const all = {
+      channelOn: true,
+      ownThread: true,
+      threadOpen: true,
+      outreachAllowed: true,
+      notSuppressed: true,
+      underDailyCap: true,
+    };
     expect(allowDealerEmail(all)?.reason).toMatch(/Buying Pass allows dealer outreach/);
     for (const fact of Object.keys(all) as (keyof typeof all)[]) {
       expect(allowDealerEmail({ ...all, [fact]: false }), fact).toBeUndefined();
@@ -195,6 +202,8 @@ describe("the grant for an email to a dealer", () => {
       ownThread: true,
       threadOpen: true,
       outreachAllowed: true,
+      notSuppressed: true,
+      underDailyCap: true,
     });
     if (!dealerGrant) {
       throw new Error("expected a grant");
@@ -452,6 +461,8 @@ describe("an email to a dealer, sent by the outbox", () => {
       ownThread: true,
       threadOpen: true,
       outreachAllowed: true,
+      notSuppressed: true,
+      underDailyCap: true,
     });
     if (!grant) {
       throw new Error("expected a grant");
@@ -488,6 +499,8 @@ describe("an email to a dealer, sent by the outbox", () => {
       ownThread: true,
       threadOpen: true,
       outreachAllowed: true,
+      notSuppressed: true,
+      underDailyCap: true,
     });
     if (!grant) {
       throw new Error("expected a grant");

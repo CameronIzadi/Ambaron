@@ -27,8 +27,9 @@ import {
   type Trust,
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
-import { dealerEmailFor } from "../dealers/outgoing.js";
+import { DEALER_EMAILS_PER_DAY_DEFAULT, dealerEmailFor, emailsInDay } from "../dealers/outgoing.js";
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
+import { isSuppressed } from "../dealers/reach.js";
 import { threadById } from "../dealers/threads.js";
 import {
   type ListingRow,
@@ -100,6 +101,17 @@ export interface OutboxDeps {
    * is no, and no such email is sent.
    */
   dealerOutreach?: DealerOutreach | undefined;
+  /**
+   * DEALER_EMAILS_PER_THREAD_PER_DAY, asked again when an email to a dealer is claimed.
+   * DEALER_EMAILS_PER_DAY_DEFAULT when left out.
+   */
+  dealerEmailsPerDay?: number | undefined;
+  /**
+   * Called with an email's stored provider reference once it is recorded as sent, so a bounce or
+   * a complaint that came before its row is applied at once (applyPendingReports in
+   * src/dealers/directory.ts). Housekeeping applies it otherwise. Its failure changes nothing.
+   */
+  onDealerEmailSent?: ((storedRef: string) => Promise<unknown>) | undefined;
 }
 
 /**
@@ -120,6 +132,8 @@ export const DEALER_EMAIL_HELD = {
   outreach: "the Buying Pass did not allow dealer outreach when it was to be sent",
   off: "the dealer channel is off, so the email was not sent",
   closed: "the email's thread was closed, or is not the buyer's, when it was to be sent",
+  suppressed: "the dealer or its address asked not to be contacted, so the email was not sent",
+  dailyCap: "the thread had had as many emails as it may in a day, so the email was not sent",
 } as const;
 
 /** The one line sent after the contact card has been shared. Fixed, written by code. */
@@ -289,6 +303,11 @@ function noticeText(outcome: "failed" | "unknown", who: string): string {
 export class Outbox {
   constructor(private readonly deps: OutboxDeps) {}
 
+  /** The outbox's own clock, which the dealer channel counts a thread's day by. */
+  now(): Date {
+    return this.deps.clock.now();
+  }
+
   /** Writes the action down. Recording the same key twice returns the first record. */
   async record(tx: Tx, input: NewAction): Promise<{ action: ActionRow; created: boolean }> {
     if (input.status === "approved" && typeof input.grant?.reason !== "string") {
@@ -454,6 +473,13 @@ export class Outbox {
     if (sent.note) {
       // The action's own id and the fixed note: nothing the provider or the buyer wrote.
       console.warn(`outbox: text ${claimed.id} ${sent.note}`);
+    }
+    if (claimed.kind === "email.send" && this.deps.onDealerEmailSent) {
+      // A report about this email that came before its row was stored is applied now. If this
+      // fails, housekeeping applies it at its next pass.
+      await this.deps.onDealerEmailSent(sent.providerRef).catch(() => {
+        console.warn(`outbox: email ${claimed.id}: reports held for it are left to housekeeping`);
+      });
     }
     // If this send does not happen now, housekeeping sends the recorded text later.
     const told = followUp ? await this.dispatch(scope, followUp.id) : undefined;
@@ -718,9 +744,20 @@ export class Outbox {
       ? DEALER_EMAIL_HELD.off
       : thread?.status !== "open"
         ? DEALER_EMAIL_HELD.closed
-        : !(await (this.deps.dealerOutreach ?? noOutreach).mayContact(tx, customerId))
-          ? DEALER_EMAIL_HELD.outreach
-          : undefined;
+        : // A dealer's no and the day's cap are asked again here, in the claim: an email
+          // approved before the dealer said no is not sent after it (docs/dealers.md).
+          (await isSuppressed(tx, { dealerId: thread.dealerId, address: thread.theirAddress }))
+          ? DEALER_EMAIL_HELD.suppressed
+          : !(await (this.deps.dealerOutreach ?? noOutreach).mayContact(tx, customerId))
+            ? DEALER_EMAIL_HELD.outreach
+            : (await emailsInDay(tx, {
+                  threadId: thread.id,
+                  now: this.deps.clock.now(),
+                  approved: false,
+                  except: actionId,
+                })) >= (this.deps.dealerEmailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT)
+              ? DEALER_EMAIL_HELD.dailyCap
+              : undefined;
     if (!reason) {
       return undefined;
     }
