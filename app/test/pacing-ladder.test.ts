@@ -221,8 +221,28 @@ describe("what pacing allows, from the buyer's stored rows", () => {
   it("ends the stretch when the buyer texts, and counts nothing from it", async () => {
     const { h, phone, scope } = await setup();
     await unaskedText(h, scope, h.clock.now());
+    await setHealth(h, scope, { status: "at_risk", pacedSince: h.clock.now() });
+    expect((await pacing(h, scope)).state).toBe("wait");
+    h.clock.advanceMinutes(1);
+    await h.text(phone, "hi");
+    await h.ambaron.inlineQueue?.drain();
+    expect(await pacing(h, scope)).toEqual({ state: "open", inStretch: false });
+  });
+
+  it("stays silent on a stored critical after the buyer's reply, until a later reading says otherwise", async () => {
+    const { h, phone, scope } = await setup();
+    await unaskedText(h, scope, h.clock.now());
     await setHealth(h, scope, { status: "critical", pacedSince: h.clock.now() });
-    expect((await pacing(h, scope)).state).toBe("silent");
+    h.clock.advanceMinutes(1);
+    await h.text(phone, "hi");
+    await h.ambaron.inlineQueue?.drain();
+    // The reply ended the stretch; the stored critical still holds everything unasked.
+    expect(await pacing(h, scope)).toEqual({ state: "silent", inStretch: false });
+    // Critical with no stretch at all is silent too.
+    await setHealth(h, scope, { status: "critical", pacedSince: null });
+    expect(await pacing(h, scope)).toEqual({ state: "silent", inStretch: false });
+    // Our reply's own send brings the next reading: healthy, and unasked texts may go.
+    h.messaging.setChatHealth(phone, "healthy", h.clock.now());
     h.clock.advanceMinutes(1);
     await h.text(phone, "hi");
     await h.ambaron.inlineQueue?.drain();
@@ -255,7 +275,9 @@ describe("a check and an alert while pacing holds them", () => {
 
     // The buyer replies on Monday afternoon; Tuesday's check finds Saturday's car.
     advanceTo(h, ny("2026-11-16", "15:00"));
-    await h.text(phone, "still looking");
+    // The answer to it carries the provider's next word, healthy again.
+    h.messaging.setChatHealth(phone, "healthy", h.clock.now());
+    await h.text(phone, "hi");
     await h.ambaron.inlineQueue?.drain();
     advanceTo(h, ny("2026-11-17", "09:00"));
     expect((await housekeep(h)).checks).toMatchObject({ checked: 1, found: 1 });

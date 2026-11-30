@@ -44,16 +44,20 @@ export type Pacing =
   | { state: "wait"; until: Date; inStretch: true }
   /** Only the "still looking?" question may go, from dueAt. `pacedSince` is the stretch's start. */
   | { state: "question"; dueAt: Date; pacedSince: Date; inStretch: true }
-  /** Nothing unasked until the buyer texts. */
-  | { state: "silent"; inStretch: true }
+  /**
+   * Nothing unasked: at the end of a stretch's ladder until the buyer texts, and while the stored
+   * status is critical, in a stretch or not, until a later reading says otherwise.
+   */
+  | { state: "silent"; inStretch: boolean }
   /** The provider says the buyer opted out. */
   | { state: "opted_out"; inStretch: boolean };
 
 /**
- * The rule, from the buyer's stored rows alone. With no stretch in force: opted_out when the
- * stored status is opted_out, else open, as before pacing. With one in force, n the buyer's
- * unasked texts placed after its start (the texts and states the daily cap counts) and `last`
- * the time of their latest unasked text of all: opted_out, then critical (silent), then by n:
+ * The rule, from the buyer's stored rows alone. A stored status of opted_out gives opted_out and
+ * one of critical gives silent, in a stretch or out of one. Otherwise, with no stretch in force,
+ * open, as before pacing. With one in force, n the buyer's unasked texts placed after its start
+ * (the texts and states the daily cap counts) and `last` the time of their latest unasked text of
+ * all, by n:
  * 0 open from PACING_FIRST_DAYS after last, 1 open from PACING_SECOND_DAYS after it, 2 the
  * question from PACING_QUESTION_DAYS after it, and silent from 3. Days are calendar days on the
  * buyer's clock, from midnight: checks run at fixed times of the buyer's day, and an alert sent a
@@ -66,16 +70,19 @@ export async function pacingNow(
   settings: PacingSettings = DEFAULT_PACING,
 ): Promise<Pacing> {
   const stored = await storedPacing(tx, input.customerId);
-  if (!stored.inForce || !stored.pacedSince) {
-    return stored.status === "opted_out"
-      ? { state: "opted_out", inStretch: false }
-      : { state: "open", inStretch: false };
-  }
+  const inStretch = stored.inForce && stored.pacedSince !== null;
+  // The two statuses that hold everything, in a stretch or out of one. The provider's page says to
+  // re-engage a critical chat "only after the recipient replies and the chat is Healthy again", so
+  // the buyer's reply alone does not lift it: their text is answered as always, and our reply's
+  // own send brings the next reading.
   if (stored.status === "opted_out") {
-    return { state: "opted_out", inStretch: true };
+    return { state: "opted_out", inStretch };
   }
   if (stored.status === "critical") {
-    return { state: "silent", inStretch: true };
+    return { state: "silent", inStretch };
+  }
+  if (!inStretch || !stored.pacedSince) {
+    return { state: "open", inStretch: false };
   }
   const placed = sql`coalesce(${actions.sentAt}, ${actions.createdAt})`;
   const [texts] = await tx
