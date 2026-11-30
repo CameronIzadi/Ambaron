@@ -8,11 +8,13 @@ import { type Ambaron, createAmbaron } from "../src/app.js";
 import { FakeMessaging } from "../src/channels/fake.js";
 import {
   decodeLinqSecret,
+  LINQ_FAILED_REASON,
   LINQ_MEDIA_ONLY_BODY,
   LINQ_TOO_LONG_BODY,
   LINQ_UNREADABLE_PART_BODY,
   LinqMessaging,
   readLinqEvent,
+  readLinqHealth,
   verifyLinqSignature,
 } from "../src/channels/linq.js";
 import { DefiniteFailure, type OutboundPart } from "../src/channels/types.js";
@@ -789,6 +791,203 @@ describe("the Linq signature check", () => {
         expect(message).not.toContain(secret.slice(6));
       }
     }
+  });
+});
+
+// ---- A chat's health, as Linq's documentation of 2026-11-30 gives it ----
+
+const CHAT_ID = "8f392755-6865-4b18-880a-227f9d8b458f";
+const healthOf = (status: unknown, updatedAt: unknown = "2026-02-05T19:52:17.000Z") => ({
+  status,
+  doc_url: "https://docs.linqapp.com/guides/chat-health",
+  updated_at: updatedAt,
+});
+
+/** A webhook of any event type, in the 2026-02-03 layout, whose chat carries a health status. */
+function chatEvent(
+  eventType: string,
+  chat: Record<string, unknown>,
+  top: Record<string, unknown> = {},
+) {
+  return {
+    api_version: "v3",
+    webhook_version: "2026-02-03",
+    event_type: eventType,
+    event_id: "2915e81c-5068-4796-ace2-000000000001",
+    ...top,
+    data: {
+      id: "89e3566e-1d13-49e5-a8ee-000000000001",
+      direction: "outbound",
+      chat: {
+        id: CHAT_ID,
+        is_group: false,
+        owner_handle: { handle: OUR_NUMBER, is_me: true },
+        health_status: healthOf("AT_RISK"),
+        ...chat,
+      },
+    },
+  };
+}
+
+describe("a chat's health, as Linq gives it", () => {
+  it("is read whole: one of the four words exactly, and an instant with its offset", () => {
+    const at = new Date("2026-02-05T19:52:17.000Z");
+    expect(readLinqHealth(healthOf("HEALTHY"))).toEqual({ status: "healthy", updatedAt: at });
+    expect(readLinqHealth(healthOf("AT_RISK"))).toEqual({ status: "at_risk", updatedAt: at });
+    expect(readLinqHealth(healthOf("CRITICAL"))).toEqual({ status: "critical", updatedAt: at });
+    expect(readLinqHealth(healthOf("OPTED_OUT"))).toEqual({ status: "opted_out", updatedAt: at });
+    expect(readLinqHealth(healthOf("HEALTHY", "2026-02-05T14:52:17-05:00"))).toEqual({
+      status: "healthy",
+      updatedAt: at,
+    });
+    expect(readLinqHealth(healthOf("HEALTHY", "2026-02-05T19:52:17Z"))?.updatedAt).toEqual(at);
+  });
+
+  it.each([
+    ["a status in another case", healthOf("at_risk")],
+    ["a status Linq does not document", healthOf("PAUSED")],
+    ["a word every object has", healthOf("toString")],
+    ["a status that is not a string", healthOf(2)],
+    ["no status", { updated_at: "2026-02-05T19:52:17.000Z" }],
+    ["no time", { status: "HEALTHY" }],
+    ["a time that is not a string", healthOf("HEALTHY", 1_770_321_137_000)],
+    ["a time with no offset", healthOf("HEALTHY", "2026-02-05T19:52:17")],
+    ["a date alone", healthOf("HEALTHY", "2026-02-05")],
+    ["a time that is no date", healthOf("HEALTHY", "2026-13-45T99:99:99Z")],
+    ["words for a time", healthOf("HEALTHY", "yesterday")],
+    ["null", null],
+    ["a list", ["HEALTHY"]],
+  ])("is no reading at all for %s", (_name, raw) => {
+    expect(readLinqHealth(raw)).toBeUndefined();
+  });
+
+  it("comes with every webhook of the layout whose chat is one-to-one on our line, whatever its type", () => {
+    const options = { ourNumber: OUR_NUMBER, now: new Date() };
+    for (const type of ["message.sent", "message.delivered", "message.read", "message.edited"]) {
+      const read = readLinqEvent(chatEvent(type, {}), options);
+      expect(read.kind, type).toBe("ignored");
+      expect(read.health, type).toEqual({
+        chatId: CHAT_ID,
+        status: "at_risk",
+        updatedAt: new Date("2026-02-05T19:52:17.000Z"),
+      });
+    }
+    // The chat's id is kept lower-cased, as the conversation stores it.
+    expect(
+      readLinqEvent(chatEvent("message.sent", { id: CHAT_ID.toUpperCase() }), options).health
+        ?.chatId,
+    ).toBe(CHAT_ID);
+    // A chat that names no line is taken: message.sent and the others may leave it out.
+    expect(
+      readLinqEvent(chatEvent("message.sent", { owner_handle: undefined }), options).health,
+    ).toBeDefined();
+  });
+
+  it.each([
+    ["a group chat", chatEvent("message.sent", { is_group: true })],
+    [
+      "a chat that does not say whether it is a group",
+      chatEvent("message.sent", { is_group: null }),
+    ],
+    ["a chat with no id", chatEvent("message.sent", { id: undefined })],
+    ["a chat whose id is not a UUID", chatEvent("message.sent", { id: "chat-1" })],
+    [
+      "a chat on another line",
+      chatEvent("message.sent", { owner_handle: { handle: "+15550108888" } }),
+    ],
+    ["an unreadable status", chatEvent("message.sent", { health_status: healthOf("AT_RISK", "") })],
+    ["no status", chatEvent("message.sent", { health_status: undefined })],
+    ["another layout", chatEvent("message.sent", {}, { webhook_version: "2025-01-01" })],
+  ])("is not taken from %s", (_name, payload) => {
+    expect(
+      readLinqEvent(payload, { ourNumber: OUR_NUMBER, now: new Date() }).health,
+    ).toBeUndefined();
+  });
+
+  it("leaves what the delivery is otherwise read as unchanged", () => {
+    const clock = new ManualClock();
+    const withHealth = received(clock, {
+      chat: {
+        id: CHAT_ID,
+        is_group: false,
+        owner_handle: { handle: OUR_NUMBER, is_me: true },
+        health_status: healthOf("CRITICAL"),
+      },
+    });
+    const read = readLinqEvent(withHealth, { ourNumber: OUR_NUMBER, now: clock.now() });
+    expect(read.kind).toBe("message");
+    expect(read.health?.status).toBe("critical");
+    // A message.failed carries none, by Linq's documentation, and is read as it always was.
+    const failed = readLinqEvent(
+      { event_type: "message.failed", data: { message_id: uuid(3), code: 4005 } },
+      { ourNumber: OUR_NUMBER, now: clock.now() },
+    );
+    expect(failed).toEqual({
+      kind: "ignored",
+      reason: LINQ_FAILED_REASON,
+      failed: { messageId: uuid(3), code: 4005 },
+    });
+  });
+
+  it("is given by the stand-in in every send's result once a test sets it", async () => {
+    const fake = new FakeMessaging();
+    const at = new Date("2026-11-30T15:00:00.000Z");
+    expect(await fake.send(hello, "k1")).not.toHaveProperty("chatHealth");
+    fake.setChatHealth(hello.to, "critical", at);
+    expect((await fake.send(hello, "k2")).chatHealth).toEqual({
+      status: "critical",
+      updatedAt: at,
+    });
+    expect((await fake.send({ ...hello, to: "+15550104321" }, "k3")).chatHealth).toBeUndefined();
+    // A rule of the test's own wins, and is read after the text is counted as sent: this is
+    // the third text to the number.
+    fake.chatHealthFor = (to) =>
+      fake.sent.filter((entry) => entry.message.to === to).length >= 3
+        ? { status: "at_risk", updatedAt: at }
+        : undefined;
+    expect((await fake.send(hello, "k4")).chatHealth?.status).toBe("at_risk");
+  });
+
+  it("comes back from a send when Linq's answer carries it, and never fails a send", async () => {
+    const answer = (health: unknown) =>
+      fakeFetch(
+        () =>
+          new Response(
+            JSON.stringify({
+              chat: { id: CHAT_ID, health_status: health, message: { id: uuid(41) } },
+            }),
+            { status: 201 },
+          ),
+      );
+    expect(await adapter(answer(healthOf("AT_RISK")).fn).send(hello, "k")).toEqual({
+      providerRef: uuid(41),
+      chatHealth: { status: "at_risk", updatedAt: new Date("2026-02-05T19:52:17.000Z") },
+    });
+    for (const unreadable of [healthOf("SLEEPY"), healthOf("HEALTHY", "soon"), "HEALTHY", null]) {
+      expect(await adapter(answer(unreadable).fn).send(hello, "k")).toEqual({
+        providerRef: uuid(41),
+      });
+    }
+    // And on the second request, the words alone, after Linq refused the pictures.
+    let tries = 0;
+    const { fn } = fakeFetch(() => {
+      tries += 1;
+      return tries === 1
+        ? linqError(400, 1005)
+        : new Response(
+            JSON.stringify({
+              chat: { id: CHAT_ID, health_status: healthOf("HEALTHY"), message: { id: uuid(42) } },
+            }),
+            { status: 201 },
+          );
+    });
+    expect(
+      await adapter(fn).send({ ...hello, media: [{ url: "https://cdn.test/a.jpg" }] }, "k"),
+    ).toEqual({
+      providerRef: uuid(42),
+      picturesLeftOut: { status: 400, code: 1005 },
+      chatHealth: { status: "healthy", updatedAt: new Date("2026-02-05T19:52:17.000Z") },
+    });
   });
 });
 

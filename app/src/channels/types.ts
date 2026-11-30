@@ -2,6 +2,7 @@
 // behind this interface. Linq has one, in linq.ts, which met the live service in part on
 // 2026-11-15, 2026-11-28 and 2026-11-29.
 
+import type { ProviderHealth } from "../db/schema.js";
 import type { DealerEmailAdapter } from "../dealers/types.js";
 
 /**
@@ -53,6 +54,22 @@ export interface SendResult {
    * HTTP status and the provider's own code. Never the provider's words.
    */
   picturesLeftOut?: { status: number; code: number } | undefined;
+  /**
+   * The provider's word on the chat's health, when its answer carried one in a form the adapter
+   * could read whole (Linq's chat.health_status, read strictly by readLinqHealth). Never a
+   * reason to fail a send: an answer without one, or with one that cannot be read, leaves it out.
+   */
+  chatHealth?: ChatHealth | undefined;
+}
+
+/**
+ * A texting provider's word on one chat's health: one of four statuses, and when the provider
+ * says it last changed. Only ever read whole: a status outside the four, or a time that is not
+ * one, is no reading at all (docs/alerts.md, "Pacing").
+ */
+export interface ChatHealth {
+  status: ProviderHealth;
+  updatedAt: Date;
 }
 
 export interface MessagingAdapter {
