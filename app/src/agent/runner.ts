@@ -24,6 +24,7 @@ import {
 } from "../db/schema.js";
 import { ClaimLost, customerScope, type Scope, systemRun } from "../db/scope.js";
 import { storeInboundEmail } from "../dealers/inbound.js";
+import type { QuoteRecorder } from "../dealers/quote-store.js";
 import { MAX_ATTEMPTS, STALE_CLAIM_MINUTES } from "../events/router.js";
 import {
   ApprovalGranted,
@@ -100,6 +101,11 @@ export interface RunnerDeps {
   listings?: ListingDesk;
   /** The settings each plan's limits are made from, for the search tools. */
   planSettings?: PlanSettings;
+  /**
+   * Stores a dealer's written quote for record_quote, with code's own check (docs/dealers.md,
+   * "The written quote"). Left out, no quote can be recorded.
+   */
+  quotes?: QuoteRecorder;
   /** What a timer.fired event does: fixed wording from stored rows, with no model run. */
   timers: TimerHandlers;
   clock: Clock;
@@ -668,6 +674,7 @@ export class Runner {
       passes: this.deps.passes,
       listings: this.deps.listings,
       planSettings: this.deps.planSettings,
+      quotes: this.deps.quotes,
       payOnBehalf: this.deps.payOnBehalf === true,
       buyerWords: input.buyerWords,
       nextKey: keyMaker(input.eventId),

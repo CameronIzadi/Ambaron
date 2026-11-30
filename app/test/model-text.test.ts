@@ -47,6 +47,19 @@ describe("what the model is sent that does not vary", () => {
       "d34544c4c7d363607b6feb505243ed76db4c5501b39907996b731a9e89616f49",
     );
   });
+
+  it("offers a dealer's run record_quote alone, described the same way", () => {
+    // A dealer's run has no rules yet and nothing starts one, so it is pinned apart from KINDS:
+    // its one tool, with the payment stand-in on and off.
+    const offered = [
+      ["dealer", toolsFor("dealer")],
+      ["dealer+pay", toolsFor("dealer", { payOnBehalf: true })],
+    ];
+    expect(toolsFor("dealer").map((tool) => tool.name)).toEqual(["record_quote"]);
+    expect(hash(JSON.stringify(offered))).toBe(
+      "5b972fd1bb2507f692b83dad6fe7b0e2866194b1ea30b5dcb7257bb20c2bcb14",
+    );
+  });
 });
 
 describe("the rules as buildContext puts them together", () => {
