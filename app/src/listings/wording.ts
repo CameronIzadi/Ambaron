@@ -54,6 +54,12 @@ export interface CardOptions {
    * the card's words stay a plain function of what it is handed. Left out, the card has none.
    */
   estimateLines?: readonly string[] | undefined;
+  /**
+   * The line of red flags for this car (flagsLine in src/listings/flags.ts), worked out by the
+   * caller for a buyer whose plan has them. It goes last among the car's facts, after where and
+   * when, and before the page address and the line about photos. Left out, the card has none.
+   */
+  flagsLine?: string | null | undefined;
 }
 
 /** The comparison is shown only over at least this many similar cars (rule 7). */
@@ -198,6 +204,9 @@ export function cardText(row: CardFacts, options: CardOptions): string {
   if (whereAndWhen.length > 0) {
     const joined = whereAndWhen.join(DOT);
     lines.push(joined.charAt(0).toUpperCase() + joined.slice(1));
+  }
+  if (options.flagsLine) {
+    lines.push(options.flagsLine);
   }
   if (options.withAddress && row.pageUrl !== null) {
     lines.push(row.pageUrl);

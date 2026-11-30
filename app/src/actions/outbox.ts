@@ -1,5 +1,6 @@
 import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { allowContactCard, allowMessageToCustomer, type Grant } from "../agent/policy.js";
+import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import { sendablePhoto } from "../channels/pictures.js";
 import { type Adapters, DefiniteFailure, type OutboundPart } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
@@ -23,6 +24,7 @@ import {
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
 import { storedCarCardLines } from "../estimate/listing.js";
+import { type FlagSettings, flagsLine, redFlags } from "../listings/flags.js";
 import {
   type ListingRow,
   loadListings,
@@ -81,6 +83,14 @@ export interface OutboxDeps {
    * of a car that has fewer than that (docs/listings.md, "The card").
    */
   photosMinForReal: number;
+  /**
+   * The settings each plan is made from, and the thresholds of the red flags. Given both, a card
+   * for a buyer whose plan has red flags (entitlementsFor(...).redFlags) ends its facts with the
+   * line of them (docs/listings.md, "Red flags"). A caller that passes neither gets no flag line
+   * on any card.
+   */
+  planSettings?: PlanSettings | undefined;
+  flags?: FlagSettings | undefined;
 }
 
 /**
@@ -932,9 +942,19 @@ export class Outbox {
     if (rows.length !== ids.length) {
       throw new DefiniteFailure("a car this text shows is not the buyer's or has run out");
     }
-    const [customer] = await tx.select({ timezone: customers.timezone }).from(customers).limit(1);
+    const [customer] = await tx
+      .select({ timezone: customers.timezone, plan: customers.plan })
+      .from(customers)
+      .limit(1);
     const timezone = customer?.timezone ?? "America/New_York";
     const zips = await searchZips(tx, rows);
+    // The plan as it is now, in the same transaction: a buyer who has just become Plus gets the
+    // line on the next card, and one who has left it does not, with no stored row changed.
+    const { planSettings, flags } = this.deps;
+    const flagsFor =
+      planSettings && flags && customer && entitlementsFor(customer.plan, planSettings).redFlags
+        ? (row: ListingRow) => flagsLine(redFlags(row, flags, now))
+        : undefined;
     let number = named.numbered ? await nextListNumber(tx, now) : undefined;
     const cards: ResolvedCars["cards"] = [];
     const shown: ResolvedCars["shown"] = [];
@@ -970,6 +990,8 @@ export class Outbox {
             // Worked out now, from the row as stored and the ZIP code of the row's own search,
             // and never stored: a card sent next year uses next year's rates.
             estimateLines: storedCarCardLines(row, zips.get(row.searchId), now),
+            // The same: worked out from the row as stored, and never stored.
+            flagsLine: flagsFor?.(row),
           },
         ),
       });

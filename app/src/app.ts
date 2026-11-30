@@ -124,7 +124,8 @@ export interface Ambaron {
   listingSweep: ListingSweep;
   /**
    * The one caller of the recalls provider (docs/recalls.md). Not connected when RECALLS works
-   * out as off. Handed to the tools; nothing calls it yet.
+   * out as off. Handed to the search tools and the scheduled check, which look up a Plus
+   * buyer's cars through it.
    */
   recalls: RecallDesk;
   /** The stand-in recalls provider, when it is the one in use. Never in production. */
@@ -305,6 +306,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // An unasked text is checked against quiet hours again when it is sent.
     quietHours: timerSettings,
     photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
+    // A Plus buyer's cards end their facts with the line of red flags.
+    planSettings: config,
+    flags: config,
   });
   const approvals = new Approvals({
     db,
