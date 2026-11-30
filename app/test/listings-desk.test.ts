@@ -16,6 +16,7 @@ import {
   isStockPhoto,
   ListingDesk,
   readListedAt,
+  STATS_OUT_OF_RANGE,
   STOCK_MARKERS,
 } from "../src/listings/desk.js";
 import { FEE_DISCLOSURES, ListingSearchError } from "../src/listings/types.js";
@@ -572,8 +573,30 @@ describe("the desk and the provider (rule 2)", () => {
     const { desk, provider } = stubDesk();
     provider.stats = { count: 398, median: 25634.4 };
     expect(await desk.priceStats(listingQuery())).toEqual({ count: 398, median: 25634 });
-    provider.stats = { count: -3, median: "a lot" };
+    // A count or a median that is not a number at all is no figure.
+    provider.stats = { count: "many", median: "a lot" };
     expect(await desk.priceStats(listingQuery())).toEqual({ count: 0, median: null });
+    provider.stats = { count: 2_000_000, median: 2_000_000 };
+    expect(await desk.priceStats(listingQuery())).toEqual({
+      count: 2_000_000,
+      median: 2_000_000,
+    });
+  });
+
+  it.each([
+    ["a negative count", { count: -3, median: 25_000 }],
+    ["a count past what the column holds", { count: 2_147_483_648, median: 25_000 }],
+    ["a count past 2,000,000", { count: 2_000_001, median: 25_000 }],
+    ["a count that is not whole", { count: 12.5, median: 25_000 }],
+    ["a negative median", { count: 12, median: -1 }],
+    ["a median past 2,000,000", { count: 12, median: 2_000_001 }],
+    ["a median that is not finite", { count: 12, median: Number.POSITIVE_INFINITY }],
+  ])("takes %s for a failed call, in fixed words", async (_what, stats) => {
+    const { desk, provider } = stubDesk();
+    provider.stats = stats;
+    await expect(desk.priceStats(listingQuery())).rejects.toThrow(
+      new ListingSearchError(STATS_OUT_OF_RANGE),
+    );
   });
 });
 

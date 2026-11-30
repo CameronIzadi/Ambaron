@@ -35,6 +35,8 @@ import {
   TimerFired,
 } from "../events/types.js";
 import type { ListingDesk } from "../listings/desk.js";
+import type { FlagSettings } from "../listings/flags.js";
+import type { RecallDesk } from "../recalls/desk.js";
 import { safeErrorText } from "../secrets/redact.js";
 import type { TimerHandlers } from "../timers/handlers.js";
 import { buildContext } from "./context.js";
@@ -98,8 +100,16 @@ export interface RunnerDeps {
   payOnBehalf?: boolean;
   /** The one caller of the listings provider. Tools reach car listings only through it. */
   listings?: ListingDesk;
+  /** The one caller of the recalls provider. Tools reach safety recalls only through it. */
+  recalls?: RecallDesk;
   /** The settings each plan's limits are made from, for the search tools. */
   planSettings?: PlanSettings;
+  /** SIMILAR_CALLS_AT_SAVE, for the search tools. Left out, a save asks for no statistics. */
+  similarCallsAtSave?: number;
+  /** RECALL_LOOKUPS_AT_SAVE, for the search tools. Left out, a save looks up no recalls. */
+  recallLookupsAtSave?: number;
+  /** The thresholds of the red flags, for car_details. Left out, it gives no flags. */
+  flags?: FlagSettings;
   /** What a timer.fired event does: fixed wording from stored rows, with no model run. */
   timers: TimerHandlers;
   clock: Clock;
@@ -762,7 +772,11 @@ export class Runner {
       plans: this.deps.plans,
       passes: this.deps.passes,
       listings: this.deps.listings,
+      recalls: this.deps.recalls,
       planSettings: this.deps.planSettings,
+      similarCallsAtSave: this.deps.similarCallsAtSave,
+      recallLookupsAtSave: this.deps.recallLookupsAtSave,
+      flagSettings: this.deps.flags,
       payOnBehalf: this.deps.payOnBehalf === true,
       buyerWords: input.buyerWords,
       nextKey: keyMaker(input.eventId),
