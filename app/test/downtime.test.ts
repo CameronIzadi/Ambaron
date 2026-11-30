@@ -17,15 +17,10 @@ import { ALERT_NOTE_HEAD } from "../src/alerts/runner.js";
 import { loadConfig, SettingsError } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { actions, searches } from "../src/db/schema.js";
+import { actions, events, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { markListingsShown, storeListings } from "../src/listings/store.js";
-import {
-  CHECKS_PER_PASS,
-  checkResumedNow,
-  OVERLAP_MS,
-  SAVE_LOOK_BACK_MS,
-} from "../src/searches/check.js";
+import { CHECKS_PER_PASS, OVERLAP_MS, SAVE_LOOK_BACK_MS } from "../src/searches/check.js";
 import { STILL_LOOKING_PAUSED_TEXT, STILL_LOOKING_TEXT } from "../src/timers/wording.js";
 import { freshDatabase, type Harness, harness, type Turn, toolOutputs } from "./helpers.js";
 import { listingQuery } from "./listing-fixtures.js";
@@ -504,7 +499,7 @@ describe("a scheduled check that came due while the server was not running", () 
     },
   );
 
-  it("keeps a free buyer's two alerts of one search at least eighteen hours apart: a 9:00 check run at the limit, 15:00, and the next morning's", async () => {
+  it("in one fixture, sends a free buyer's two alerts of one search eighteen hours apart, the least two checks of their own allow: a 9:00 check run at the limit, 15:00, and the next morning's", async () => {
     // A check runs at most six hours after the latest of its times that has passed. On Free that
     // is one time a day, so the closest two checks come is a 9:00 check run at 15:00 and the
     // next day's at 9:00.
@@ -521,7 +516,7 @@ describe("a scheduled check that came due while the server was not running", () 
     expect((sent[1]?.getTime() ?? 0) - (sent[0]?.getTime() ?? 0)).toBe(18 * HOUR);
   });
 
-  it("keeps a Plus buyer's two alerts of one search at least three hours apart: a 9:00 check run at the limit, 15:00, and the 18:00 one", async () => {
+  it("in one fixture, sends a Plus buyer's two alerts of one search three hours apart, the least two checks of their own allow: a 9:00 check run at the limit, 15:00, and the 18:00 one", async () => {
     // On Plus the closest is a 9:00 check run at 15:00 and the 18:00 one. An 18:00 check can run
     // late only until quiet hours hold it at 20:50, and the next is at 9:00.
     const { h, scope } = await setup();
@@ -538,38 +533,49 @@ describe("a scheduled check that came due while the server was not running", () 
     expect((sent[1]?.getTime() ?? 0) - (sent[0]?.getTime() ?? 0)).toBe(3 * HOUR);
   });
 
-  it("is held with no provider call when the server is back in the buyer's quiet hours, and runs at the next check time, not when quiet hours end", async () => {
-    const { h, phone, scope } = await setup();
-    const id = await checkedOnSaturday(h, scope);
-    advanceTo(h, ny("2026-11-15", "10:00"));
-    const car = newCar(h);
+  it.each([
+    { quiet: "on", settings: {} as Record<string, string> },
+    { quiet: "off", settings: { QUIET_HOURS_START: "0", QUIET_HOURS_END: "0" } },
+  ])(
+    "with quiet hours $quiet, a Plus buyer's 18:00 check found at 22:00, four hours late and inside the limit, is held by quiet hours alone and runs at the next check time, not when they end",
+    async ({ quiet, settings }) => {
+      const { h, phone, scope } = await setup({ settings });
+      const id = await checkedOnSaturday(h, scope, { plan: "plus" });
+      advanceTo(h, ny("2026-11-14", "12:00"));
+      const car = newCar(h);
 
-    // Sunday's 9:00 was missed. Back at 22:00.
-    advanceTo(h, ny("2026-11-15", "22:00"));
-    const asked = fakeListings(h).queries.length;
-    expect(await checkPass(h)).toMatchObject({ checked: 0, held: 1 });
-    expect(fakeListings(h).queries).toHaveLength(asked);
-    expect(await searchRow(h, id)).toMatchObject({
-      checkCount: 2,
-      lastCheckedAt: ny("2026-11-14", "09:00"),
-      nextCheckAt: ny("2026-11-16", "09:00"),
-    });
-    for (const time of ["23:30", "08:00", "08:59"] as const) {
-      advanceTo(h, ny(time === "23:30" ? "2026-11-15" : "2026-11-16", time));
-      expect(await checkPass(h)).toMatchObject({ checked: 0, held: 0 });
-    }
-    expect(fakeListings(h).queries).toHaveLength(asked);
-    expect(alertsTo(h, phone)).toEqual([]);
+      // Saturday's 18:00 was missed. Back at 22:00.
+      advanceTo(h, ny("2026-11-14", "22:00"));
+      if (quiet === "off") {
+        // The same check with no quiet hours runs: only they hold it.
+        await onTime(h, ny("2026-11-14", "22:00"), 1);
+        expect(await unaskedSentAt(scope)).toEqual([ny("2026-11-14", "22:00")]);
+        return;
+      }
+      const asked = fakeListings(h).queries.length;
+      expect(await checkPass(h)).toMatchObject({ checked: 0, held: 1 });
+      expect(fakeListings(h).queries).toHaveLength(asked);
+      expect(await searchRow(h, id)).toMatchObject({
+        checkCount: 3,
+        lastCheckedAt: ny("2026-11-14", "09:00"),
+        nextCheckAt: ny("2026-11-15", "09:00"),
+      });
+      for (const time of ["23:30", "08:00", "08:59"] as const) {
+        advanceTo(h, ny(time === "23:30" ? "2026-11-14" : "2026-11-15", time));
+        expect(await checkPass(h)).toMatchObject({ checked: 0, held: 0 });
+      }
+      expect(fakeListings(h).queries).toHaveLength(asked);
+      expect(alertsTo(h, phone)).toEqual([]);
 
-    // Monday at 9:00: asked from Saturday's check, so Sunday's car is found, a day late.
-    advanceTo(h, ny("2026-11-16", "09:00"));
-    expect(await checkPass(h)).toMatchObject({ checked: 1, found: 1 });
-    expect(newestAsked(h).at(-1)?.query.listedAfter).toEqual(
-      new Date(ny("2026-11-14", "09:00").getTime() - OVERLAP_MS),
-    );
-    expect((await carsOf(h, id)).find((row) => row.vin === car.vin)?.status).toBe("shown");
-    expect(await unaskedSentAt(scope)).toEqual([ny("2026-11-16", "09:00")]);
-  });
+      // Sunday at 9:00: asked from Saturday's 9:00 check, so Saturday's car is found.
+      await onTime(h, ny("2026-11-15", "09:00"), 1);
+      expect(newestAsked(h).at(-1)?.query.listedAfter).toEqual(
+        new Date(ny("2026-11-14", "09:00").getTime() - OVERLAP_MS),
+      );
+      expect((await carsOf(h, id)).find((row) => row.vin === car.vin)?.status).toBe("shown");
+      expect(await unaskedSentAt(scope)).toEqual([ny("2026-11-15", "09:00")]);
+    },
+  );
 
   it("drops a free buyer's morning check when the server is back in the evening, so the morning's alert does not arrive in the evening: the buyer hears at 9:00 the next day", async () => {
     const { h, phone, scope } = await setup();
@@ -594,7 +600,7 @@ describe("a scheduled check that came due while the server was not running", () 
     { downSince: "the morning's check ran", morning: true },
     { downSince: "before the morning's check", morning: false },
   ])(
-    "runs a Plus buyer's 18:00 check at 20:30, two and a half hours late, when the server was down since $downSince",
+    "runs a Plus buyer's 18:00 check at 20:30, two and a half hours late, when the server was down since $downSince, and its one alert carries every car listed since the last check that ran",
     async ({ morning }) => {
       const { h, phone, scope } = await setup();
       const id = await checkedOnSaturday(h, scope, { plan: "plus" });
@@ -602,14 +608,21 @@ describe("a scheduled check that came due while the server was not running", () 
       if (morning) {
         await onTime(h, ny("2026-11-15", "09:00"), 0);
       }
+      // One car before 9:00 and one at noon: with the server down before the morning's check,
+      // both are new to the check at 20:30.
+      advanceTo(h, ny("2026-11-15", morning ? "09:30" : "07:00"));
+      const early = newCar(h);
       advanceTo(h, ny("2026-11-15", "12:00"));
-      const car = newCar(h);
+      const noon = newCar(h);
       await onTime(h, ny("2026-11-15", "20:30"), 1);
       expect(await searchRow(h, id)).toMatchObject({
         lastCheckedAt: ny("2026-11-15", "20:30"),
         nextCheckAt: ny("2026-11-16", "09:00"),
       });
-      expect((await carsOf(h, id)).find((row) => row.vin === car.vin)?.status).toBe("shown");
+      const shown = (await carsOf(h, id))
+        .filter((row) => row.status === "shown")
+        .map((row) => row.vin);
+      expect(shown).toEqual(expect.arrayContaining([early.vin, noon.vin]));
       expect(alertsTo(h, phone)).toHaveLength(1);
       expect(await unaskedSentAt(scope)).toEqual([ny("2026-11-15", "20:30")]);
     },
@@ -800,7 +813,7 @@ describe("a scheduled check that came due while the server was not running", () 
     },
   );
 
-  it("checks a search resumed by resume_search two days later, at noon, at the next pass: lateness counts from the resume, not from the time the search had while paused", async () => {
+  it("checks a search resumed by resume_search two days later, at 16:00, at the next pass: seven hours after the latest 9:00, its lateness counts from the resume", async () => {
     const resumeArgs = { search_id: "" };
     const { h, phone, scope } = await setup({
       turns: { "resume it": onceWith("resume_search", () => resumeArgs) },
@@ -812,20 +825,22 @@ describe("a scheduled check that came due while the server was not running", () 
     advanceTo(h, ny("2026-11-15", "12:00"));
     const car = newCar(h);
 
-    // Monday at noon: three hours after the latest 9:00, and two days after the time the
-    // search kept while it was paused. The resume sets its time to now.
-    advanceTo(h, ny("2026-11-16", "12:00"));
+    // Monday at 16:00: seven hours after the latest 9:00, and two days after the time the
+    // search kept while it was paused. The resume is recorded with the search in its own
+    // transaction, and the check time is left as it was.
+    advanceTo(h, ny("2026-11-16", "16:00"));
     await says(h, phone, "resume it");
     expect(await searchRow(h, id)).toMatchObject({
       status: "active",
-      nextCheckAt: ny("2026-11-16", "12:00"),
+      resumedAt: ny("2026-11-16", "16:00"),
+      nextCheckAt: ny("2026-11-15", "09:00"),
     });
-    await onTime(h, ny("2026-11-16", "12:00"), 1);
+    await onTime(h, ny("2026-11-16", "16:00"), 1);
     expect(newestAsked(h).at(-1)?.query.listedAfter).toEqual(
       new Date(ny("2026-11-14", "09:00").getTime() - OVERLAP_MS),
     );
     expect((await carsOf(h, id)).find((row) => row.vin === car.vin)?.status).toBe("shown");
-    expect(await unaskedSentAt(scope)).toEqual([ny("2026-11-16", "12:00")]);
+    expect(await unaskedSentAt(scope)).toEqual([ny("2026-11-16", "16:00")]);
     expect(await searchRow(h, id)).toMatchObject({ nextCheckAt: ny("2026-11-17", "09:00") });
   });
 
@@ -846,7 +861,8 @@ describe("a scheduled check that came due while the server was not running", () 
     expect(h.model.requests).toHaveLength(asked);
     expect(await searchRow(h, id)).toMatchObject({
       status: "active",
-      nextCheckAt: ny("2026-11-16", "16:00"),
+      resumedAt: ny("2026-11-16", "16:00"),
+      nextCheckAt: ny("2026-11-15", "09:00"),
     });
     await onTime(h, ny("2026-11-16", "16:00"), 1);
     expect((await carsOf(h, id)).find((row) => row.vin === car.vin)?.status).toBe("shown");
@@ -867,6 +883,7 @@ describe("a scheduled check that came due while the server was not running", () 
     await says(byTool.h, byTool.phone, "resume it");
     expect(await searchRow(byTool.h, first)).toMatchObject({
       status: "active",
+      resumedAt: ny("2026-11-14", "11:00"),
       nextCheckAt: ny("2026-11-15", "09:00"),
     });
     expect(await checkPass(byTool.h)).toMatchObject({ checked: 0, held: 0 });
@@ -888,37 +905,188 @@ describe("a scheduled check that came due while the server was not running", () 
     expect(await checkPass(byWords.h)).toMatchObject({ checked: 0, held: 0 });
   });
 
-  it("makes a resumed search due again when a pass claimed it between the resume and the write and dropped it, and a check run twice sends nothing the second time", async () => {
-    const { h, phone, scope } = await setup();
+  it("checks once a search a pass read before the buyer paused and resumed it and claimed after: the claim reads the resume from the row it has just claimed", async () => {
+    const A = "00000000-0000-4000-8000-00000000000a";
+    const B = "00000000-0000-4000-8000-00000000000b";
+    const { h, scope } = await setup({
+      turns: {
+        "pause it": onceWith("pause_search", () => ({ search_id: B })),
+        "resume it": onceWith("resume_search", () => ({ search_id: B })),
+      },
+    });
+    const other = await greetedBuyer(h);
+    await runningSearch(h, scope, { id: A });
+    await runningSearch(h, other.scope, { id: B });
+    expect(await checkPass(h)).toMatchObject({ scheduled: 2 });
+    advanceTo(h, ny("2026-11-14", "09:00"));
+    expect(await checkPass(h)).toMatchObject({ checked: 2, found: 0 });
+    advanceTo(h, ny("2026-11-15", "08:00"));
+    const car = newCar(h);
+
+    // Back at 16:00 on Monday, both searches are due from Sunday's 9:00, a day and a half late.
+    // A was resumed at 16:00 (written here as the owner), so it runs, first, by its id. While
+    // the provider is asked for A, the second buyer pauses and resumes B: the pass read B
+    // before that, and claims it after.
+    advanceTo(h, ny("2026-11-16", "16:00"));
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(searches).set({ resumedAt: h.clock.now() }).where(eq(searches.id, A)),
+    );
+    const fake = fakeListings(h);
+    const search = fake.search.bind(fake);
+    let once = false;
+    fake.search = async (query) => {
+      if (!once) {
+        once = true;
+        await says(h, other.phone, "pause it");
+        await says(h, other.phone, "resume it");
+      }
+      return search(query);
+    };
+    const asked = newestAsked(h).length;
+    expect(await checkPass(h)).toMatchObject({ checked: 2, found: 2, held: 0 });
+    // One newest-cars search for each of the two checks.
+    expect(newestAsked(h)).toHaveLength(asked + 2);
+    expect(await searchRow(h, B)).toMatchObject({
+      status: "active",
+      checkCount: 2,
+      resumedAt: ny("2026-11-16", "16:00"),
+      lastCheckedAt: ny("2026-11-16", "16:00"),
+      nextCheckAt: ny("2026-11-17", "09:00"),
+    });
+    expect((await carsOf(h, B)).find((row) => row.vin === car.vin)?.status).toBe("shown");
+    expect(alertsTo(h, other.phone)).toHaveLength(1);
+    h.clock.advanceMinutes(1);
+    expect(await checkPass(h)).toMatchObject({ checked: 0, held: 0 });
+  });
+
+  it("checks once a search the buyer paused and resumed while its own check was with the provider", async () => {
+    const resumeArgs = { search_id: "" };
+    const { h, phone, scope } = await setup({
+      turns: {
+        "pause it": onceWith("pause_search", () => resumeArgs),
+        "resume it": onceWith("resume_search", () => resumeArgs),
+      },
+    });
     const id = await checkedOnSaturday(h, scope);
+    resumeArgs.search_id = id;
+    advanceTo(h, ny("2026-11-15", "08:00"));
+    newCar(h);
+    // Sunday's 9:00 check, on time. The claim has moved it on; then, while the provider is
+    // asked, the resume commits.
+    const fake = fakeListings(h);
+    const search = fake.search.bind(fake);
+    let once = false;
+    fake.search = async (query) => {
+      if (!once) {
+        once = true;
+        await says(h, phone, "pause it");
+        await says(h, phone, "resume it");
+      }
+      return search(query);
+    };
+    advanceTo(h, ny("2026-11-15", "09:00"));
+    const asked = newestAsked(h).length;
+    expect(await checkPass(h)).toMatchObject({ checked: 1, found: 1 });
+    expect(newestAsked(h)).toHaveLength(asked + 1);
+    expect(await searchRow(h, id)).toMatchObject({
+      status: "active",
+      checkCount: 2,
+      resumedAt: ny("2026-11-15", "09:00"),
+      nextCheckAt: ny("2026-11-16", "09:00"),
+    });
+    expect(alertsTo(h, phone)).toHaveLength(1);
+    // The resume made the search due no sooner: its time is the one the claim set.
+    h.clock.advanceMinutes(1);
+    expect(await checkPass(h)).toMatchObject({ checked: 0, held: 0 });
+  });
+
+  it("checks once when the resume event is run again, before the check and after it", async () => {
+    const resumeArgs = { search_id: "" };
+    const { h, phone, scope } = await setup({
+      turns: { "resume it": onceWith("resume_search", () => resumeArgs) },
+    });
+    const id = await checkedOnSaturday(h, scope);
+    resumeArgs.search_id = id;
     advanceTo(h, ny("2026-11-14", "10:00"));
     await setStatus(h, id, "paused");
     advanceTo(h, ny("2026-11-15", "12:00"));
-    const car = newCar(h);
-
-    // The resume has committed and the write of its time has not come yet: a pass finds the
-    // search's old time and drops the check as late.
+    newCar(h);
     advanceTo(h, ny("2026-11-16", "16:00"));
-    await setStatus(h, id, "active");
-    await expectDropped(h, id, {
-      lastCheckedAt: ny("2026-11-14", "09:00"),
+    const resumed = await h.text(phone, "resume it");
+    await h.ambaron.inlineQueue?.drain();
+    if (resumed.status !== "accepted") {
+      throw new Error("expected the text to be accepted");
+    }
+    const runAgain = async () => {
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.update(events).set({ status: "received" }).where(eq(events.id, resumed.eventId)),
+      );
+      await h.ambaron.runner.processEvent(resumed.eventId);
+    };
+
+    // Run again before the check: the resume's text is found by its key, and nothing is
+    // written again.
+    h.clock.advanceMinutes(1);
+    await runAgain();
+    expect((await searchRow(h, id))?.resumedAt).toEqual(ny("2026-11-16", "16:00"));
+    const asked = newestAsked(h).length;
+    await onTime(h, ny("2026-11-16", "16:01"), 1);
+    // And after it: no second check.
+    h.clock.advanceMinutes(5);
+    await runAgain();
+    expect(await checkPass(h)).toMatchObject({ checked: 0, held: 0 });
+    expect(newestAsked(h)).toHaveLength(asked + 1);
+    expect(alertsTo(h, phone)).toHaveLength(1);
+    expect(await searchRow(h, id)).toMatchObject({
+      checkCount: 2,
+      resumedAt: ny("2026-11-16", "16:00"),
       nextCheckAt: ny("2026-11-17", "09:00"),
     });
-    // The write comes after it, whatever the time it finds, so the next pass checks the search.
-    await checkResumedNow(h.ambaron.db, h.clock, scope.customerId, [id]);
-    expect((await searchRow(h, id))?.nextCheckAt).toEqual(ny("2026-11-16", "16:00"));
-    await onTime(h, ny("2026-11-16", "16:00"), 1);
-    expect((await carsOf(h, id)).find((row) => row.vin === car.vin)?.status).toBe("shown");
+  });
 
-    // Had the write come first and the check run twice, the second finds nothing new and
-    // sends nothing.
-    await checkResumedNow(h.ambaron.db, h.clock, scope.customerId, [id]);
-    await onTime(h, ny("2026-11-16", "16:00"), 0);
+  it("reads a resume in the future as now: it lets that check run, and the next time is the plan's", async () => {
+    const { h, phone, scope } = await setup();
+    const id = await checkedOnSaturday(h, scope);
+    advanceTo(h, ny("2026-11-15", "08:00"));
+    newCar(h);
+    // Sunday at 20:30, eleven and a half hours after the latest 9:00, with a resume two days
+    // ahead on the row.
+    advanceTo(h, ny("2026-11-15", "20:30"));
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(searches)
+        .set({ resumedAt: ny("2026-11-17", "20:30") })
+        .where(eq(searches.id, id)),
+    );
+    await onTime(h, ny("2026-11-15", "20:30"), 1);
+    expect(await searchRow(h, id)).toMatchObject({ nextCheckAt: ny("2026-11-16", "09:00") });
+    h.clock.advanceMinutes(1);
+    expect(await checkPass(h)).toMatchObject({ checked: 0, held: 0 });
     expect(alertsTo(h, phone)).toHaveLength(1);
-    // A search no longer active is left as it is.
+  });
+
+  it("does not let an old resume keep a later, truly late check from being dropped", async () => {
+    const resumeArgs = { search_id: "" };
+    const { h, phone, scope } = await setup({
+      turns: { "resume it": onceWith("resume_search", () => resumeArgs) },
+    });
+    const id = await checkedOnSaturday(h, scope);
+    resumeArgs.search_id = id;
+    advanceTo(h, ny("2026-11-14", "10:00"));
     await setStatus(h, id, "paused");
-    await checkResumedNow(h.ambaron.db, h.clock, scope.customerId, [id]);
-    expect((await searchRow(h, id))?.nextCheckAt).toEqual(ny("2026-11-17", "09:00"));
+    advanceTo(h, ny("2026-11-16", "16:00"));
+    await says(h, phone, "resume it");
+    await onTime(h, ny("2026-11-16", "16:00"), 0);
+    // Tuesday's 9:00 is missed; back at 20:30, the resume of Monday is older than the check's
+    // own time, so the check is eleven and a half hours late and is dropped.
+    advanceTo(h, ny("2026-11-17", "08:00"));
+    newCar(h);
+    advanceTo(h, ny("2026-11-17", "20:30"));
+    await expectDropped(h, id, {
+      lastCheckedAt: ny("2026-11-16", "16:00"),
+      nextCheckAt: ny("2026-11-18", "09:00"),
+    });
+    expect(alertsTo(h, phone)).toEqual([]);
   });
 
   it("checks a buyer's search at the next pass after START, days after STOP, and leaves a time still ahead as it is", async () => {
@@ -934,17 +1102,24 @@ describe("a scheduled check that came due while the server was not running", () 
 
     advanceTo(h, ny("2026-11-16", "16:00"));
     await says(h, phone, "start");
-    expect((await searchRow(h, id))?.nextCheckAt).toEqual(ny("2026-11-16", "16:00"));
+    expect(await searchRow(h, id)).toMatchObject({
+      resumedAt: ny("2026-11-16", "16:00"),
+      nextCheckAt: ny("2026-11-15", "09:00"),
+    });
     await onTime(h, ny("2026-11-16", "16:00"), 1);
     expect((await carsOf(h, id)).find((row) => row.vin === car.vin)?.status).toBe("shown");
     expect(await unaskedSentAt(scope)).toEqual([ny("2026-11-16", "16:00")]);
 
     // STOP and START again an hour later: the next time, tomorrow at 9:00, is still ahead and
-    // stays.
+    // stays, and no check runs now.
     advanceTo(h, ny("2026-11-16", "17:00"));
     await says(h, phone, "stop");
     await says(h, phone, "start");
-    expect((await searchRow(h, id))?.nextCheckAt).toEqual(ny("2026-11-17", "09:00"));
+    expect(await searchRow(h, id)).toMatchObject({
+      resumedAt: ny("2026-11-16", "17:00"),
+      nextCheckAt: ny("2026-11-17", "09:00"),
+    });
+    expect(await checkPass(h)).toMatchObject({ checked: 0, held: 0 });
   });
 
   it("refuses CHECK_LATE_HOURS outside 1 to 48, or not a whole number, in the loader's usual words, and is 6 unless set", () => {

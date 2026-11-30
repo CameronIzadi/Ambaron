@@ -454,6 +454,95 @@ describe("the last check time at or before a moment, which lateness is measured 
       expect(nextCheckAt(before, input).getTime()).toBe(nextCheckAt(new Date(at), input).getTime());
     }
   });
+
+  it("does not skip the Sunday of a spring-forward: the 23:55 check with a 20-minute spread, at Monday 00:15 EDT", () => {
+    const late = [{ hour: 23, minute: 55 }];
+    const spread = "00000014-0000-4000-8000-000000000000";
+    // Sunday 8 March 2026 at 23:55 and 20 minutes is Monday 00:15 EDT, 04:15 UTC.
+    expect(last("2026-03-09T04:15:00.000Z", late, spread)).toBe("2026-03-09T04:15:00.000Z");
+    // Asked a minute before it, at Sunday 23:59 EDT, the next is that one.
+    expect(
+      nextCheckAt(new Date("2026-03-09T03:59:00.000Z"), {
+        times: late,
+        timezone: "America/New_York",
+        searchId: spread,
+      }).toISOString(),
+    ).toBe("2026-03-09T04:15:00.000Z");
+    // Asked at Saturday 23:30 EST with a 9:00 schedule, the next is Sunday's 9:00 EDT.
+    expect(
+      nextCheckAt(new Date("2026-03-08T04:30:00.000Z"), {
+        times: nine,
+        timezone: "America/New_York",
+        searchId: SPREAD_ZERO,
+      }).toISOString(),
+    ).toBe("2026-03-08T13:00:00.000Z");
+  });
+
+  it("agrees with nextCheckAt every 17 minutes across two weeks around each clock change of 2026: the last at or before the next is the next, and nothing is scheduled between the last and the next", () => {
+    const DAY = 86_400_000;
+    const zones: { zone: string; changes: string[] }[] = [
+      { zone: "America/New_York", changes: ["2026-03-08", "2026-11-01"] },
+      { zone: "America/Chicago", changes: ["2026-03-08", "2026-11-01"] },
+      // No clock changes there: the same dates, as a control.
+      { zone: "America/Phoenix", changes: ["2026-03-08", "2026-11-01"] },
+      { zone: "Pacific/Honolulu", changes: ["2026-03-08", "2026-11-01"] },
+      { zone: "Europe/Berlin", changes: ["2026-03-29", "2026-10-25"] },
+    ];
+    const schedules = [nine, plus, [{ hour: 23, minute: 55 }]];
+    const searchIds = [SPREAD_ZERO, "00000014-0000-4000-8000-000000000000"];
+    let asked = 0;
+    const wrong: string[] = [];
+    for (const { zone, changes } of zones) {
+      for (const change of changes) {
+        const start = new Date(`${change}T00:00:00.000Z`).getTime() - 7 * DAY;
+        const end = start + 14 * DAY;
+        for (const times of schedules) {
+          for (const searchId of searchIds) {
+            const input = { times, timezone: zone, searchId };
+            // Every check time from three days before the window to three after, worked out day
+            // by calendar day on the zone's clock, independently of the two functions.
+            const slots: number[] = [];
+            const first = new Date(start - 3 * DAY);
+            for (let d = 0; d <= 20; d += 1) {
+              const date = new Date(
+                Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), first.getUTCDate() + d),
+              );
+              const day = {
+                year: date.getUTCFullYear(),
+                month: date.getUTCMonth() + 1,
+                day: date.getUTCDate(),
+              };
+              for (const time of times) {
+                slots.push(
+                  instantOnClock(day, time, zone).getTime() + spreadMinutes(searchId) * 60_000,
+                );
+              }
+            }
+            for (let at = start; at < end; at += 17 * 60_000) {
+              const before = lastCheckAtOrBefore(new Date(at), input).getTime();
+              const after = nextCheckAt(new Date(at), input).getTime();
+              // Checked by hand and gathered, so that tens of thousands of instants stay quick.
+              const holds =
+                before <= at &&
+                after > at &&
+                slots.includes(before) &&
+                slots.includes(after) &&
+                !slots.some((slot) => slot > before && slot < after) &&
+                lastCheckAtOrBefore(new Date(after), input).getTime() === after;
+              if (!holds) {
+                wrong.push(
+                  `${zone} ${JSON.stringify(times)} ${searchId} ${new Date(at).toISOString()}`,
+                );
+              }
+              asked += 1;
+            }
+          }
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(asked).toBe(5 * 2 * 3 * 2 * Math.ceil((14 * DAY) / (17 * 60_000)));
+  }, 120_000);
 });
 
 describe("the buyer's timezone from a ZIP code", () => {

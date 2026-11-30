@@ -27,6 +27,11 @@
 // alternatives (the documentation says so for `year` and `vin`), and whether a recheck by
 // VIN with no postal code still gives a distance. Keep this notice true as more is run.
 //
+// NEVER RUN AGAINST VISOR: the two dealer lookups, `findDealers` (`GET /v1/dealers`) and
+// `dealer` (`GET /v1/dealers/{dealer_id}`), written on 29 November 2026 from the API
+// reference's "Search dealers" and "Get a dealer" pages and its llms.txt index. Neither the
+// answer's shape, the 404 of an unknown dealer, what `q` matches, nor the cost has been seen.
+//
 // TWO FIELDS NOT MET BY THE LIVE SERVICE. `estimated_dealer_fees` and `fee_disclosure` were
 // added to VISOR_FIELDS on 29 November 2026 from Visor's documentation alone (its OpenAPI
 // description, https://api.visor.vin/v1/openapi.json, and its glossary,
@@ -37,6 +42,7 @@
 // filled. The desk keeps a value only in the documented form and stores null otherwise.
 
 import {
+  type DealerQuery,
   type ListingProvider,
   type ListingQuery,
   ListingSearchError,
@@ -123,8 +129,16 @@ const PARAMETERS: readonly string[] = [
   "facets",
 ];
 
-/** The documented cost of each call, used only when an answer's header cannot be read. */
-const DOCUMENTED_COST = { listing_search: 2_000, facet_counts: 3_000 } as const;
+/**
+ * The documented cost of each call, used only when an answer's header cannot be read. A dealer
+ * lookup's is from Visor's price page as the stream's research read it on 29 November 2026
+ * ("Dealer Lookup: $0.001/ call"); the API reference itself states no price.
+ */
+const DOCUMENTED_COST = {
+  listing_search: 2_000,
+  facet_counts: 3_000,
+  dealer_lookup: 1_000,
+} as const;
 /** The most of an answer that is read. A full page of 100 cars is far under this. */
 const ANSWER_MAX = 2_000_000;
 const COST_HEADER = /^\d{1,10}$/;
@@ -194,21 +208,94 @@ export class VisorListings implements ListingProvider {
   }
 
   /**
+   * A search of Visor's dealers: `GET /v1/dealers` with `q` (matched, by the API reference, on
+   * the dealer's name, its website's domain or its group's name), `state` when given, and
+   * `limit`. Best match first. Read from the reference's "Search dealers" page on 29 November
+   * 2026; never run against Visor.
+   */
+  async findDealers(query: DealerQuery): Promise<ProviderAnswer<{ dealers: unknown[] }>> {
+    const params = new URLSearchParams();
+    params.set("q", query.q);
+    if (query.state !== null) {
+      params.set("state", query.state);
+    }
+    params.set("limit", String(Math.min(100, Math.max(1, query.limit))));
+    const { body, usageClass, costMicros } = await this.get("dealers", params, "dealer_lookup");
+    if (!Array.isArray(body.data)) {
+      throw new ListingSearchError("the listings provider's answer could not be read", {
+        costMicros,
+        usageClass,
+      });
+    }
+    // Returned as they came: the desk reads the named fields and cleans them.
+    return { data: { dealers: body.data }, usageClass, costMicros };
+  }
+
+  /**
+   * One dealer: `GET /v1/dealers/{dealer_id}`, whose unknown id is a 404 (`not_found_error`),
+   * answered here as no dealer. Read from the reference's "Get a dealer" page on 29 November
+   * 2026; never run against Visor.
+   */
+  async dealer(ref: string): Promise<ProviderAnswer<{ dealer: unknown }>> {
+    const found = await this.get(
+      `dealers/${encodeURIComponent(ref)}`,
+      new URLSearchParams(),
+      "dealer_lookup",
+      { notFound: true },
+    );
+    if ("notFound" in found) {
+      return {
+        data: { dealer: null },
+        usageClass: found.usageClass,
+        costMicros: found.costMicros,
+      };
+    }
+    const { body, usageClass, costMicros } = found;
+    if (!isRecord(body.data)) {
+      throw new ListingSearchError("the listings provider's answer could not be read", {
+        costMicros,
+        usageClass,
+      });
+    }
+    return { data: { dealer: body.data }, usageClass, costMicros };
+  }
+
+  /**
    * One GET, with a time limit and no retry. No error from here carries words that Visor or
-   * the runtime wrote: only fixed wording and the HTTP status.
+   * the runtime wrote: only fixed wording and the HTTP status. With `notFound`, a 404 is the
+   * answer "not_found" rather than an error.
    */
   private async get(
     path: string,
     params: URLSearchParams,
     expected: keyof typeof DOCUMENTED_COST,
-  ): Promise<{ body: Record<string, unknown>; usageClass: string; costMicros: number }> {
+  ): Promise<{ body: Record<string, unknown>; usageClass: string; costMicros: number }>;
+  private async get(
+    path: string,
+    params: URLSearchParams,
+    expected: keyof typeof DOCUMENTED_COST,
+    options: { notFound: true },
+  ): Promise<
+    | { body: Record<string, unknown>; usageClass: string; costMicros: number }
+    | { notFound: true; usageClass: string; costMicros: number }
+  >;
+  private async get(
+    path: string,
+    params: URLSearchParams,
+    expected: keyof typeof DOCUMENTED_COST,
+    options: { notFound?: boolean } = {},
+  ): Promise<
+    | { body: Record<string, unknown>; usageClass: string; costMicros: number }
+    | { notFound: true; usageClass: string; costMicros: number }
+  > {
     // Looked up at call time, so a test that replaces the global one is honoured.
     const send = this.options.fetch ?? globalThis.fetch;
     const signal = AbortSignal.timeout(this.timeoutMs);
     let response: Response;
     let text: string;
+    const query = params.toString();
     try {
-      response = await send(`${this.baseUrl}/${path}?${params.toString()}`, {
+      response = await send(`${this.baseUrl}/${path}${query === "" ? "" : `?${query}`}`, {
         method: "GET",
         headers: {
           authorization: `Bearer ${this.options.apiKey}`,
@@ -226,31 +313,44 @@ export class VisorListings implements ListingProvider {
       );
     }
     const status = response.status;
-    if (!response.ok) {
-      throw refusal(status, text);
+    const usageClass = response.headers.get("x-usage-class") ?? "";
+    const cost = response.headers.get("x-usage-cost-micros") ?? "";
+    // What the answer was charged, read before its content is judged, so an answer that is then
+    // refused still counts against the day's cap (the desk records it from the error).
+    const charged = COST_HEADER.test(cost) ? Number(cost) : undefined;
+    const costMicros = charged ?? DOCUMENTED_COST[expected];
+    const klass = CLASS_HEADER.test(usageClass) ? usageClass : expected;
+    if (status === 404 && options.notFound) {
+      // Whether a 404 is charged is not documented: its header's cost when it has one, the
+      // documented cost otherwise.
+      return { notFound: true, usageClass: klass, costMicros };
     }
+    if (!response.ok) {
+      const refused = refusal(status, text);
+      throw charged === undefined
+        ? refused
+        : new ListingSearchError(refused.message, {
+            ...refused.details,
+            costMicros: charged,
+            usageClass: klass,
+          });
+    }
+    // A success was charged: whatever is wrong with its body, its cost is reported with the error.
+    const unreadable = (message: string) =>
+      new ListingSearchError(message, { status, costMicros, usageClass: klass });
     if (text.length > ANSWER_MAX) {
-      throw new ListingSearchError("the listings provider's answer was too long to read", {
-        status,
-      });
+      throw unreadable("the listings provider's answer was too long to read");
     }
     let body: unknown;
     try {
       body = JSON.parse(text);
     } catch {
-      throw new ListingSearchError("the listings provider's answer could not be read", { status });
+      throw unreadable("the listings provider's answer could not be read");
     }
     if (!isRecord(body)) {
-      throw new ListingSearchError("the listings provider's answer could not be read", { status });
+      throw unreadable("the listings provider's answer could not be read");
     }
-    const usageClass = response.headers.get("x-usage-class") ?? "";
-    const cost = response.headers.get("x-usage-cost-micros") ?? "";
-    return {
-      body,
-      usageClass: CLASS_HEADER.test(usageClass) ? usageClass : expected,
-      // A cost that cannot be read still counts against the day's cap, at the documented one.
-      costMicros: COST_HEADER.test(cost) ? Number(cost) : DOCUMENTED_COST[expected],
-    };
+    return { body, usageClass: klass, costMicros };
   }
 }
 

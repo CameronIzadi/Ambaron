@@ -93,6 +93,11 @@ export interface RunnerDeps {
    */
   gates?: readonly MessageGate[];
   outbox: Outbox;
+  /**
+   * What a dealer's stored email does next, as the owner: today, reading its first line for the
+   * dealer's no (applyOptOutReply in src/dealers/directory.ts). Left out, nothing.
+   */
+  dealerReply?: (input: { customerId: string; eventId: string }) => Promise<unknown>;
   approvals: Approvals;
   /**
    * True when PAY_ON_BEHALF is "stand-in": the payment tool is offered to a run the buyer's own
@@ -101,8 +106,6 @@ export interface RunnerDeps {
   payOnBehalf?: boolean;
   /** The one caller of the listings provider. Tools reach car listings only through it. */
   listings?: ListingDesk;
-  /** Makes resumed searches due now, as the owner role, for resume_search. */
-  checkResumed?: (customerId: string, searchIds: readonly string[]) => Promise<void>;
   /** The one caller of the recalls provider. Tools reach safety recalls only through it. */
   recalls?: RecallDesk;
   /** The settings each plan's limits are made from, for the search tools. */
@@ -703,6 +706,9 @@ export class Runner {
         // them (buildContext refuses one). Code stores the email in its thread, once, and tells
         // nobody anything (docs/dealers.md).
         await storeInboundEmail(scope, { eventId: event.id, payload, clock: this.deps.clock });
+        // A reply whose own first line is a no is recorded for every buyer, by code alone
+        // (docs/dealers.md, "A dealer's no"). Asked again when the event is tried again.
+        await this.deps.dealerReply?.({ customerId: scope.customerId, eventId: event.id });
         return { status: "done", steps: 0, toolsUsed: [], replied: false };
       }
       default:
@@ -780,7 +786,6 @@ export class Runner {
       plans: this.deps.plans,
       passes: this.deps.passes,
       listings: this.deps.listings,
-      checkResumed: this.deps.checkResumed,
       recalls: this.deps.recalls,
       planSettings: this.deps.planSettings,
       quotes: this.deps.quotes,

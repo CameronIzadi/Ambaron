@@ -129,6 +129,8 @@ describe("boundaries in the code", () => {
       "src/billing/pass-store.ts", // writing a Buying Pass and reading the provider's ids for it: the run role cannot write the pass, nor read its provider ids
       "src/billing/store.ts", // changing a buyer's plan and reading their provider ids: the run role can write neither the plan nor billing_accounts
       "src/db/scope.ts", // where it is defined
+      "src/dealers/directory.ts", // Ambaron's own list of dealers and their no: shared tables the run role may only read, and the invites and opt-ins it has no right on (docs/dealers.md, "The dealer list")
+      "src/dealers/open-thread.ts", // opening a pass's thread with a dealer, which only the owner may write after its checks: the run role may not insert a thread
       "src/dealers/quote-store.ts", // storing a dealer's written quote: the run role cannot write one, because the check stored with it must be code's, never a run's
       "src/events/router.ts", // matching an event to a customer
       "src/http/dev-viewer.ts", // reading conversations on the developer's machine: development only, never registered in production
@@ -162,13 +164,21 @@ describe("boundaries in the code", () => {
     const migrations = migrationsAsOneText();
     // Tables that are not a customer's: the same for every customer, read by runs and
     // written only by the owner role. Such a table has no customer_id, and its rule is
-    // "read, never write" instead. There is none now: the one there was, the directory of
-    // businesses connected for direct booking, was taken out with direct booking. The rule
-    // stays for the next one.
+    // "read, never write" instead.
+    //
+    // Two, an exception the lead of the Buying Pass approved on 2026-11-29 (addendum 1,
+    // section 5): Ambaron's own list of dealers and the do-not-contact record that is its other
+    // side (docs/dealers.md, "The dealer list"). A dealer, its published address, the address
+    // it agreed to and its no are facts about the dealer, the same for every buyer, and a no
+    // must hold across buyers; so they cannot be kept per buyer. Neither holds a buyer's id or
+    // a buyer's email's id: what a no was read from, and the evidence of a yes, are in
+    // dealer_suppression_sources and dealer_optins, which no run may read at all. Every
+    // buyer's own thread with a dealer stays in tables that carry the customer id. Every write
+    // is owner-role code in src/dealers/directory.ts.
     // This test reads SQL text, which can be spelled in ways it misses. The rights that are
     // actually in force are asked of a migrated database in test/db-rights.test.ts and the
     // other tests of the database.
-    const shared: string[] = [];
+    const shared: string[] = ["dealers", "dealer_suppressions"];
     // The tables behind the website that no run may touch at all. signups is nobody's yet
     // (a name waiting for a first text), so it has no customer_id and no policy to write.
     // Its rule is stricter than the shared table's: row security on, no policy, and no
@@ -183,16 +193,32 @@ describe("boundaries in the code", () => {
     // cannot be closed here and still be handed to the run role.
     // waitlist is the same kind again: an address waiting for a place under the sign-up cap,
     // nobody's, touched only by owner-role code (docs/waitlist.md).
-    const closed = ["signups", "turned_away", "waitlist"];
+    // dealer_invites (an invite link Cameron makes for one dealer, by its token's hash) and
+    // dealer_pending_reports (a provider's report that matched no stored email yet) belong to
+    // no customer, and only owner-role code in src/dealers/directory.ts reaches them.
+    const closed = [
+      "signups",
+      "turned_away",
+      "waitlist",
+      "dealer_invites",
+      "dealer_pending_reports",
+    ];
     // listing_calls (what the listings provider cost) and billing_accounts (the payment
     // provider's ids for a buyer) hold a customer id too, and only owner-role code reads or
-    // writes either.
+    // writes either. So do dealer_optins and dealer_suppression_sources (the evidence of a
+    // dealer's yes and of its no, which may name a buyer's stored email with its buyer),
+    // dealer_send_receipts (what code recorded of each email it sent, which reports are matched
+    // against) and dealer_future_questions (the email that asked a dealer about future requests).
     const noGrant = [
       ...closed,
       "signin_links",
       "web_sessions",
       "listing_calls",
       "billing_accounts",
+      "dealer_optins",
+      "dealer_suppression_sources",
+      "dealer_send_receipts",
+      "dealer_future_questions",
     ];
     const everCreated = [...migrations.matchAll(/CREATE TABLE "(\w+)" \(([\s\S]*?)\n\);/g)];
     // A table that a later migration dropped is not in the database. It is left out only
@@ -226,7 +252,11 @@ describe("boundaries in the code", () => {
         expect(migrations, table).toContain(
           `CREATE POLICY shared_read ON ${table} FOR SELECT TO ambaron_app`,
         );
-        expect(migrations, table).toContain(`GRANT SELECT ON ${table} TO ambaron_app;`);
+        // A read of the routing facts alone, column by column (the migration says why each).
+        expect(migrations, table).toMatch(
+          new RegExp(`GRANT SELECT \\([a-z_,\\s]+\\) ON ${table} TO ambaron_app;`),
+        );
+        expect(migrations, table).not.toContain(`GRANT SELECT ON ${table} TO ambaron_app;`);
         expect(migrations, table).not.toMatch(
           new RegExp(`GRANT[^;]*(INSERT|UPDATE|DELETE|ALL)[^;]* ON ${table}(?!\\w)`),
         );

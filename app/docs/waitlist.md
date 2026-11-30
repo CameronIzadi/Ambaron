@@ -25,7 +25,7 @@ Every change to the count is made under one transaction-level advisory lock of i
 
 ## What is stored
 
-One table, `waitlist`, with no customer id. Row security is on, it has no policy, and the run role has no grant of any kind (`drizzle/0018_waitlist_rights.sql`), so no run can read or write it. A row holds:
+One table, `waitlist`, with no customer id. Row security is on, it has no policy, and the run role has no grant of any kind (`drizzle/0022_waitlist_rights.sql`), so no run can read or write it. A row holds:
 
 - `email`, as `cleanSignUpEmail` keeps it, and `email_key`, the whole address in lower case, with a unique index. The unique key is about one place in a queue, not an identity: typing an address twice must not give it two places. Unlike a sign-up's address (`docs/account.md`, rule 15), it is unique, and the pages still never say whether an address was on the list. It is unverified and never goes to `customer_identities`.
 - `state`: two capital letters from the page's list, or null until given.

@@ -16,9 +16,9 @@ import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import { FakeDealerEmail, STAND_IN_SES, signSnsMessage } from "../src/dealers/fake.js";
 import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing.js";
 import { NO_THREAD_DROPPED } from "../src/dealers/ses-inbound.js";
-import { openThread } from "../src/dealers/threads.js";
 import { SIGNUP_CODE_REMOVED } from "../src/events/router.js";
 import { Vault } from "../src/secrets/vault.js";
+import { boundThread } from "./dealer-list-fixtures.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 import { rawMail } from "./mail-fixtures.js";
 import { TEST_SNS_CERT_PEM, TEST_SNS_KEY_PEM } from "./sns-test-authority.js";
@@ -59,18 +59,14 @@ function channel(queueMode: "immediate" | "manual" = "immediate"): {
   return { h, fake };
 }
 
-async function buyer(h: Harness): Promise<Buyer> {
+async function buyer(h: Harness, theirAddress = "sales@dealer.example"): Promise<Buyer> {
   const phone = newPhone();
   await h.text(phone, "hi");
   const scope = await h.scopeFor(phone);
-  const thread = await scope.run((tx) =>
-    openThread(tx, {
-      customerId: scope.customerId,
-      counterparty: "dealer",
-      theirAddress: "sales@dealer.example",
-      domain: DOMAIN,
-    }),
-  );
+  const thread = await boundThread(h.ambaron.db, scope.customerId, {
+    theirAddress,
+    domain: DOMAIN,
+  });
   return { scope, thread };
 }
 
@@ -389,7 +385,9 @@ describe("a bounce or a complaint delivered to the webhook", () => {
   it("marks the outgoing email it is about", async () => {
     const { h, fake } = channel();
     for (const kind of ["Bounce", "Complaint"] as const) {
-      const b = await buyer(h);
+      // An address of its own: a bounce or a complaint suppresses its address for every buyer
+      // that shares this file's database (docs/dealers.md, "A dealer's no").
+      const b = await buyer(h, `sales-${kind.toLowerCase()}@reported.example`);
       const recorded = await b.scope.run((tx) =>
         recordDealerEmail(
           tx,
@@ -481,14 +479,10 @@ describe("the route with Amazon SES configured", () => {
       tx.insert(customers).values({}).returning({ id: customers.id }),
     );
     const scope = customerScope(app.db, customer?.id ?? "");
-    const thread = await scope.run((tx) =>
-      openThread(tx, {
-        customerId: scope.customerId,
-        counterparty: "dealer",
-        theirAddress: "sales@dealer.example",
-        domain: DOMAIN,
-      }),
-    );
+    const thread = await boundThread(app.db, scope.customerId, {
+      theirAddress: "sales@dealer.example",
+      domain: DOMAIN,
+    });
     const { body, sesId } = amazon.receive(
       rawMail({ text: "Out the door is $27,412." }),
       [thread.ourAddress],
@@ -549,14 +543,10 @@ describe("the route with Amazon SES configured", () => {
       tx.insert(customers).values({}).returning({ id: customers.id }),
     );
     const scope = customerScope(app.db, customer?.id ?? "");
-    const thread = await scope.run((tx) =>
-      openThread(tx, {
-        customerId: scope.customerId,
-        counterparty: "dealer",
-        theirAddress: "sales@dealer.example",
-        domain: DOMAIN,
-      }),
-    );
+    const thread = await boundThread(app.db, scope.customerId, {
+      theirAddress: "sales@dealer.example",
+      domain: DOMAIN,
+    });
     const recorded = await scope.run((tx) =>
       recordDealerEmail(
         tx,
