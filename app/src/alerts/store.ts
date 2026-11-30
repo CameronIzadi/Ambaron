@@ -75,6 +75,10 @@ export async function setUnaskedTexts(
         // The texting provider may block a number that sent an opt-out word, so this text
         // may fail. A failure raises no second text.
         notice: true,
+        // Only the confirmation that turns them off: the provider blocks the number after an
+        // opt-out keyword, and this asks it to let this one text through. After "start" the
+        // provider's block has already lifted, so that confirmation asks nothing.
+        ...(input.on ? {} : { confirmsOptOut: true }),
       },
       status: "approved",
       grant: allowMessageToCustomer("the fixed text that confirms the buyer's opt-out word"),

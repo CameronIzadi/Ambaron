@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { UNASKED_HELD } from "../src/actions/outbox.js";
+import { OPTED_OUT_AT_PROVIDER, UNASKED_HELD } from "../src/actions/outbox.js";
 import { type ModelRequest, type ModelResponse, stateNoteOf } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowAlert } from "../src/agent/policy.js";
@@ -19,6 +19,7 @@ import {
 } from "../src/agent/tools.js";
 import { optOutGate, readOptOut } from "../src/alerts/opt-out.js";
 import { ALERT_NOTE_HEAD } from "../src/alerts/runner.js";
+import { optOutTextKey } from "../src/alerts/store.js";
 import {
   ALERTS_OFF_TEXT,
   ALERTS_ON_TEXT,
@@ -1372,6 +1373,155 @@ describe("the opt-out words", () => {
     expect(await gate.check({ ...input, message: { ...input.message, body: "hello" } })).toBe(
       "go_on",
     );
+  });
+
+  /** The gate's input for one event of this buyer whose whole message is `body`. */
+  async function gateInput(h: Harness, scope: Scope, body: string, eventId = randomUUID()) {
+    const [message] = await scope.run((tx) =>
+      tx.select().from(messages).where(eq(messages.direction, "in")).limit(1),
+    );
+    return {
+      scope,
+      eventId,
+      message: {
+        id: message?.id ?? "",
+        conversationId: message?.conversationId ?? "",
+        channel: "imessage" as const,
+        body,
+        createdAt: h.clock.now(),
+      },
+    };
+  }
+
+  const gateOf = (h: Harness) =>
+    optOutGate({
+      outbox: h.ambaron.outbox,
+      clock: h.clock,
+      config: h.ambaron.config,
+      db: h.ambaron.db,
+    });
+
+  it("send the confirmation through the provider's block, asking it to override the opt-out once, and never again for that opt-out", async () => {
+    const { h, phone, scope } = await setup();
+    h.messaging.readsOptOutKeywords = true;
+    await h.text(phone, "STOP");
+    // The provider blocked the number on the keyword, and still the confirmation went out.
+    expect(h.messaging.optedOutAtProvider.has(phone)).toBe(true);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_OFF_TEXT);
+    expect(h.messaging.sent.at(-1)?.message.confirmsOptOut).toBe(true);
+    expect(h.messaging.overridesAsked).toHaveLength(1);
+    // The stored text carries the mark; no other text of the buyer's does.
+    const texts = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(actions).where(eq(actions.customerId, scope.customerId)),
+    );
+    expect(texts.filter((text) => text.payload.confirmsOptOut === true)).toHaveLength(1);
+    expect(h.messaging.sent.filter((sent) => sent.message.confirmsOptOut)).toHaveLength(1);
+
+    // A second STOP is a new opt-out and asks once more; a retry of its event finds the
+    // confirmation by its key, sent, and sends nothing again.
+    const gate = gateOf(h);
+    const input = await gateInput(h, scope, "STOP");
+    expect(await gate.check(input)).toBe("handled");
+    expect(h.messaging.overridesAsked).toHaveLength(2);
+    expect(await gate.check(input)).toBe("handled");
+    expect(await gate.check(input)).toBe("handled");
+    expect(h.messaging.overridesAsked).toHaveLength(2);
+
+    // "start" lifts the provider's block with the message itself: its confirmation asks nothing.
+    await h.text(phone, "START");
+    expect(h.messaging.optedOutAtProvider.has(phone)).toBe(false);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_ON_TEXT);
+    expect(h.messaging.sent.at(-1)?.message).not.toHaveProperty("confirmsOptOut");
+    expect(h.messaging.overridesAsked).toHaveLength(2);
+  });
+
+  it("never sends the confirmation a second time once its outcome is unknown", async () => {
+    const { h, scope } = await setup();
+    const gate = gateOf(h);
+    const input = await gateInput(h, scope, "stop");
+    h.messaging.mode = "unknown";
+    expect(await gate.check(input)).toBe("handled");
+    expect(h.messaging.overridesAsked).toHaveLength(1);
+    h.messaging.mode = "ok";
+    expect(await gate.check(input)).toBe("handled");
+    await h.ambaron.outbox.sweepApproved(0);
+    expect(h.messaging.overridesAsked).toHaveLength(1);
+    const [confirmation] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(eq(actions.idempotencyKey, optOutTextKey(input.eventId))),
+    );
+    expect(confirmation?.status).toBe("unknown");
+  });
+
+  it("take a refusal because the buyer opted out at the provider as final: one request, no words alone, and one fixed log line", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    // The provider holds an opt-out that our own switch does not, and refuses pictures too.
+    h.messaging.optOutAtProvider(phone);
+    h.messaging.refusePictures = { status: 400, code: 1005 };
+    const attempts = h.messaging.attempts;
+    await checkNow(h, id);
+    expect(alertRequests(h)).toHaveLength(1);
+    expect(h.messaging.attempts).toBe(attempts + 1);
+    expect(h.messaging.refusedAsOptedOut).toHaveLength(1);
+    expect(h.messaging.refusedForPictures).toEqual([]);
+    expect(h.messaging.overridesAsked).toEqual([]);
+    const alerts = (
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.select().from(actions).where(eq(actions.customerId, scope.customerId)),
+      )
+    ).filter((action) => action.payload.unasked === true);
+    expect(alerts).toHaveLength(1);
+    const [alert] = alerts;
+    expect(alert?.status).toBe("failed");
+    expect(alert?.error).toContain("HTTP 403, code 2024");
+    // The car was not shown: the next check offers it again.
+    expect((await carsOf(h, id))[0]?.status).toBe("considered");
+    const lines = warn.mock.calls
+      .map((args) => String(args[0]))
+      .filter((line) => line.startsWith("outbox:"));
+    expect(lines).toEqual([`outbox: text ${alert?.id} ${OPTED_OUT_AT_PROVIDER.unknownHere}`]);
+    // Nothing tries it again: not the sweep of approved actions, not a retry.
+    await h.ambaron.outbox.sweepApproved(0);
+    expect(h.messaging.attempts).toBe(attempts + 1);
+  });
+
+  it("after STOP answer the buyer's next question, since their message lifts the provider's block, and send nothing unasked until START", async () => {
+    const { h, phone, scope, answer } = await setup();
+    h.messaging.readsOptOutKeywords = true;
+    const id = await runningSearch(h, scope);
+    answer.now = sendCars();
+    await h.text(phone, "STOP");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_OFF_TEXT);
+    expect(h.messaging.optedOutAtProvider.has(phone)).toBe(true);
+
+    // The buyer asks something ordinary: the provider lifts its block, and the answer goes out.
+    const sent = h.messaging.sent.length;
+    await h.text(phone, "hi");
+    expect(h.messaging.optedOutAtProvider.has(phone)).toBe(false);
+    expect(h.messaging.bodies(phone).at(-1)).toBe("Hello.");
+    expect(h.messaging.sent).toHaveLength(sent + 1);
+    expect(h.messaging.refusedAsOptedOut).toEqual([]);
+
+    // Our own switch still holds alerts back: a check finds a car and nothing is asked or sent.
+    newCar(h);
+    const attempts = h.messaging.attempts;
+    expect(await checkNow(h, id)).toMatchObject({ checked: 0 });
+    expect(alertRequests(h)).toEqual([]);
+    expect(h.messaging.attempts).toBe(attempts);
+
+    // START turns them back on, and the next check's alert goes out.
+    await h.text(phone, "START");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_ON_TEXT);
+    await checkNow(h, id);
+    expect(alertRequests(h)).toHaveLength(1);
+    expect((await carsOf(h, id)).some((car) => car.status === "shown")).toBe(true);
+    expect(h.messaging.overridesAsked).toHaveLength(1);
   });
 
   it("starts no alert run for a buyer who turned alerts off after the check", async () => {

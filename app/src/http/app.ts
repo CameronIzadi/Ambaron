@@ -420,6 +420,9 @@ export function createHttpApp(deps: HttpDeps): Hono {
       if (!input.success) {
         return c.json({ error: "send JSON with from and body" }, 400);
       }
+      // The stand-in plays the provider, which sees a text before we do and lifts its own
+      // opt-out block on any text that is not an opt-out keyword.
+      deps.dev?.messaging?.heard(input.data.from, input.data.body);
       const result = await deps.router.ingestExternal({
         type: "message.received",
         source: "dev",

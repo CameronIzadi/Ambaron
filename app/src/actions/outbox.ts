@@ -7,7 +7,12 @@ import {
 } from "../agent/policy.js";
 import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import { sendablePhoto } from "../channels/pictures.js";
-import { type Adapters, DefiniteFailure, type OutboundPart } from "../channels/types.js";
+import {
+  type Adapters,
+  DefiniteFailure,
+  type OutboundPart,
+  RecipientOptedOut,
+} from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
@@ -231,6 +236,24 @@ export function picturesLeftOutNote(refusal: { status: number; code: number }): 
 export const PICTURES_LEFT_OUT =
   "sent without its pictures, which the texting provider refused; the words went out alone";
 
+/**
+ * The one line logged when the texting provider refuses a text because the buyer opted out with
+ * it (RecipientOptedOut: Linq's 403 with code 2024). Fixed words after the action's id, nothing
+ * the provider or the buyer wrote. The text is failed and never sent again, like any definite
+ * refusal; the line is there so that a person can see the case code does not settle by itself:
+ * the provider holds an opt-out our own switch does not (`unknownHere`), which nothing here can
+ * turn off, since the run role cannot write customers.unasked_off_at; or the opt-out's own
+ * confirmation was refused though it asked the provider to let it through (`confirmation`).
+ */
+export const OPTED_OUT_AT_PROVIDER = {
+  confirmation:
+    "was the opt-out's confirmation, and the texting provider refused it as a text to a buyer who opted out, though it asked to override that",
+  unknownHere:
+    "was refused by the texting provider as a text to a buyer who opted out, while their unasked texts are still on here",
+  knownHere:
+    "was refused by the texting provider as a text to a buyer who opted out, and their unasked texts are off here too",
+} as const;
+
 function smallWhole(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) < 1_000_000;
 }
@@ -355,7 +378,12 @@ async function atProvider<T>(secrets: string[], work: () => Promise<T>): Promise
     return await Promise.race([work(), tooLong]);
   } catch (error) {
     const text = safeErrorText(error, secrets);
-    throw error instanceof DefiniteFailure ? new DefiniteFailure(text) : new Error(text);
+    // A refusal because the recipient opted out keeps its kind, so the outbox can tell it apart.
+    throw error instanceof RecipientOptedOut
+      ? new RecipientOptedOut(text, error.status, error.code)
+      : error instanceof DefiniteFailure
+        ? new DefiniteFailure(text)
+        : new Error(text);
   } finally {
     clearTimeout(timer);
   }
@@ -529,14 +557,40 @@ export class Outbox {
         );
       }
       // One step: mark the outcome and write the notice. A crash cannot separate them.
-      const notice = await scope.run(async (tx) => {
+      const { notice, offHere } = await scope.run(async (tx) => {
         await lockCustomer(tx, claimed.customerId);
         await tx
           .update(actions)
           .set({ status, error: message, updatedAt: this.deps.clock.now() })
           .where(eq(actions.id, claimed.id));
-        return this.settleFailure(tx, claimed, status);
+        // Read only for the log line below, under the same lock.
+        const [buyer] =
+          error instanceof RecipientOptedOut
+            ? await tx
+                .select({ offAt: customers.unaskedOffAt })
+                .from(customers)
+                .where(eq(customers.id, claimed.customerId))
+                .limit(1)
+            : [];
+        return {
+          notice: await this.settleFailure(tx, claimed, status),
+          offHere: Boolean(buyer?.offAt),
+        };
       });
+      if (error instanceof RecipientOptedOut) {
+        const confirmation =
+          MessagePayload.safeParse(claimed.payload).data?.confirmsOptOut === true;
+        // The action's own id and fixed words: nothing the provider or the buyer wrote.
+        console.warn(
+          `outbox: text ${claimed.id} ${
+            confirmation
+              ? OPTED_OUT_AT_PROVIDER.confirmation
+              : offHere
+                ? OPTED_OUT_AT_PROVIDER.knownHere
+                : OPTED_OUT_AT_PROVIDER.unknownHere
+          }`,
+        );
+      }
       // The caller is told what became of the notice. If it could not be confirmed either,
       // a run must stop texting the buyer, the same as after any text that could not be confirmed.
       const told = notice ? await this.dispatch(scope, notice.id) : undefined;
@@ -1170,6 +1224,8 @@ export class Outbox {
           channel: target.channel,
           body,
           ...(parts ? { parts } : {}),
+          // Only the opt-out's confirmation carries it (MessagePayload.confirmsOptOut).
+          ...(payload.confirmsOptOut === true ? { confirmsOptOut: true as const } : {}),
         },
         secrets,
         shownCars: cars?.shown ?? [],
