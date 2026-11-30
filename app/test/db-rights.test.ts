@@ -638,10 +638,14 @@ describe("what the run role may do in effect, not only what is granted to it by 
       database_temporary: true,
     });
     // A function that runs with its owner's rights would let a run step outside its scope.
+    // One is: the trigger that holds a run's dealer email to the number the sequence gave it,
+    // which reads currval with its owner's right, since the run role has none on the sequence.
+    // It is a trigger function, which nothing can call but its trigger, with a fixed search
+    // path, owned by the user that migrated, and executable by nobody else (its test is below).
     const definers = await rowsOf<{ name: string }>(sql`
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'public' and p.prosecdef`);
-    expect(definers).toEqual([]);
+    expect(definers).toEqual([{ name: "dealer_emails_seq_given" }]);
     const sequences = await rowsOf<{
       name: string;
       usage: boolean;
@@ -654,15 +658,7 @@ describe("what the run role may do in effect, not only what is granted to it by 
              has_sequence_privilege('ambaron_app', c.oid, 'UPDATE') as write
         from pg_class c join pg_namespace n on n.oid = c.relnamespace
        where n.nspname = 'public' and c.relkind = 'S'`);
-    // One exception, granted on purpose by drizzle/0011_dealer_channel_rights.sql: SELECT on the
-    // sequence behind dealer_emails.seq, which the trigger dealer_emails_seq_given needs for
-    // currval, so a run's email carries the number the sequence has just given it. SELECT never
-    // moves the sequence (that is USAGE or UPDATE, neither of which the run role has); it does let
-    // a run read the sequence's last value, a count of every buyer's dealer emails, and nothing
-    // of any email (README, "Known limits").
-    expect(sequences.filter((row) => row.usage || row.read || row.write)).toEqual([
-      { name: "dealer_emails_seq_seq", usage: false, read: true, write: false },
-    ]);
+    expect(sequences.filter((row) => row.usage || row.read || row.write)).toEqual([]);
   });
 });
 
@@ -1530,6 +1526,88 @@ describe("the dealer channel's tables", () => {
         /database's to give|dealer_emails_seq_unique/,
       );
     }
+  });
+
+  it("checks an email's place in the order with its owner's right, which a run can borrow for nothing else", async () => {
+    // The run role has no right on the sequence, so the trigger reads currval as its owner.
+    const [fn] = await rowsOf<{
+      definer: boolean;
+      config: string[] | null;
+      owner: string;
+      returns: string;
+      run_executes: boolean;
+      public_executes: boolean;
+      run_on_sequence: boolean;
+    }>(sql`
+      select p.prosecdef as definer, p.proconfig as config, pg_get_userbyid(p.proowner) as owner,
+             p.prorettype::regtype::text as returns,
+             has_function_privilege('ambaron_app', p.oid, 'EXECUTE') as run_executes,
+             exists (select from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                      where a.grantee = 0 and a.privilege_type = 'EXECUTE') as public_executes,
+             has_sequence_privilege('ambaron_app', 'dealer_emails_seq_seq', 'SELECT')
+               or has_sequence_privilege('ambaron_app', 'dealer_emails_seq_seq', 'USAGE') as run_on_sequence
+        from pg_proc p where p.proname = 'dealer_emails_seq_given'`);
+    const [me] = await rowsOf<{ name: string }>(sql`select current_user::text as name`);
+    expect(fn).toEqual({
+      definer: true,
+      config: ["search_path=pg_catalog, public"],
+      owner: me?.name,
+      returns: "trigger",
+      run_executes: false,
+      public_executes: false,
+      run_on_sequence: false,
+    });
+    // A run cannot call it to learn anything: a trigger's function runs only as its trigger.
+    const scope = await newScope();
+    expect(
+      await refusal(scope.run((tx) => tx.execute(sql`select dealer_emails_seq_given()`))),
+    ).toMatch(/permission denied|can only be called as triggers/);
+    // Nor read the sequence itself.
+    expect(
+      await refusal(scope.run((tx) => tx.execute(sql`select currval('dealer_emails_seq_seq')`))),
+    ).toContain("permission denied");
+    expect(
+      await refusal(
+        scope.run((tx) => tx.execute(sql`select last_value from dealer_emails_seq_seq`)),
+      ),
+    ).toContain("permission denied");
+    // And currval, read with the owner's right inside the trigger, is this session's own: the
+    // number the identity just gave each insert, so two emails stored one after the other in one
+    // run's transaction are both taken, in order.
+    const thread = await addThread(scope);
+    const first = await addDealerEvent(scope, thread.ourAddress);
+    const second = await addDealerEvent(scope, thread.ourAddress);
+    const stored = await scope.run(async (tx) => {
+      const rows = [];
+      for (const eventId of [first, second]) {
+        const [row] = await tx
+          .insert(dealerEmails)
+          .values({
+            customerId: scope.customerId,
+            threadId: thread.id,
+            direction: "in",
+            fromAddress: "sales@dealer.example",
+            toAddress: thread.ourAddress,
+            subject: "s",
+            text: "t",
+            eventId,
+            verdicts: {
+              spam: "pass",
+              virus: "pass",
+              spf: "pass",
+              dkim: "pass",
+              dmarc: "pass",
+            },
+            senderMatches: true,
+            afterClose: false,
+          })
+          .returning({ seq: dealerEmails.seq });
+        rows.push(row?.seq ?? Number.NaN);
+      }
+      return rows;
+    });
+    expect(stored).toHaveLength(2);
+    expect(stored[1]).toBeGreaterThan(stored[0] ?? Number.NaN);
   });
 
   it("lets a run add an email and never change or delete one", async () => {
