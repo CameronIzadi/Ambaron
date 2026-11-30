@@ -194,7 +194,9 @@ export class RecallDesk {
     if (!provider) {
       return notAsked("off", NOT_CONNECTED, RECALL_CODES.off);
     }
-    const key = `${asked.year}|${asked.make.toLowerCase()}|${asked.model.toLowerCase()}`;
+    // A tuple written as JSON, so that no make or model can hold the separator: joined with
+    // "|", make "A|B" with model "C" and make "A" with model "B|C" were one key.
+    const key = JSON.stringify([asked.year, asked.make.toLowerCase(), asked.model.toLowerCase()]);
     const kept = this.fromCache(key);
     if (kept) {
       return kept;

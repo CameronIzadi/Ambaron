@@ -109,9 +109,16 @@ function madeUpAnswers(): Map<string, RecallAnswer> {
   return answers;
 }
 
-/** The key an answer is held by: the year and the names in lower case, trimmed. */
+/**
+ * The key an answer is held by: the year and the names in lower case, trimmed, as a JSON
+ * tuple, so that no name can hold a separator that makes two queries one key.
+ */
 function keyOf(query: RecallQuery): string {
-  return `${query.year}|${query.make.trim().toLowerCase()}|${query.model.trim().toLowerCase()}`;
+  return JSON.stringify([
+    query.year,
+    query.make.trim().toLowerCase(),
+    query.model.trim().toLowerCase(),
+  ]);
 }
 
 export class FakeRecalls implements RecallProvider {

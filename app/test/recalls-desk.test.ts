@@ -468,6 +468,38 @@ describe("the desk's cache", () => {
     expect(fake.calls).toBe(2);
   });
 
+  it("keeps two queries apart that share their letters once joined", async () => {
+    const fake = new FakeRecalls();
+    const first = { year: 2019, make: "A|B", model: "C" };
+    const second = { year: 2019, make: "A", model: "B|C" };
+    fake.setAnswer(first, [fakeRecord(first, "19V000001", "01/01/2019")]);
+    fake.setAnswer(second, [
+      fakeRecord(second, "19V000002", "01/01/2019"),
+      fakeRecord(second, "19V000003", "01/01/2019"),
+    ]);
+    const { desk } = deskWith(fake);
+    expect(listed(await desk.lookUp(first)).campaigns).toBe(1);
+    expect(listed(await desk.lookUp(second)).campaigns).toBe(2);
+    // Other separators and quotes, a year beside a name, and both asked at once.
+    const pairs = [
+      [
+        { year: 2019, make: '"a","b"', model: "c" },
+        { year: 2019, make: "a", model: '"b","c"' },
+      ],
+      [
+        { year: 2019, make: "1", model: "2" },
+        { year: 2019, make: "1,2", model: "" },
+      ],
+      [
+        { year: 2019, make: "x\\", model: "y" },
+        { year: 2019, make: "x", model: "\\y" },
+      ],
+    ];
+    const atOnce = await Promise.all(pairs.flat().map((query) => desk.lookUp(query)));
+    expect(fake.calls).toBe(2 + atOnce.filter((result) => result.outcome !== "not_asked").length);
+    expect(atOnce.filter((result) => result.outcome !== "not_asked").length).toBe(5);
+  });
+
   it("keeps a miss too, and asks again once a day has passed", async () => {
     const fake = new FakeRecalls();
     const { desk, clock } = deskWith(fake);
