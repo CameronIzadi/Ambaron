@@ -64,7 +64,16 @@ export function passTimerHandlers(
         if (pass.endsAt.getTime() - pass.asOf.getTime() <= PASS_NOTICE_LAST_HOURS * HOUR_MS) {
           return { skip: "too late: the pass ends within a day" };
         }
-        return { body: passEndingText(pass.endsAt, pass.buyer.timezone, deps.pass) };
+        return {
+          body: passEndingText(pass.endsAt, pass.buyer.timezone, deps.pass),
+          // The outbox drops it at its claim once the pass is not live or the last day has come
+          // (Sol's finding 12).
+          passTimer: {
+            passId: passId as string,
+            kind: "pass_ending",
+            until: new Date(pass.endsAt.getTime() - PASS_NOTICE_LAST_HOURS * HOUR_MS).toISOString(),
+          },
+        };
       }),
     pass_ended: (scope, timer) =>
       sendTimerText(deps, scope, timer, async (tx) => {
@@ -79,7 +88,16 @@ export function passTimerHandlers(
         if (pass.asOf.getTime() - pass.endedAt.getTime() > PASS_ENDED_TEXT_DAYS * 24 * HOUR_MS) {
           return { skip: "too late: the pass ended days ago" };
         }
-        return { body: PASS_ENDED_TEXT };
+        return {
+          body: PASS_ENDED_TEXT,
+          passTimer: {
+            passId: passId as string,
+            kind: "pass_ended",
+            until: new Date(
+              pass.endedAt.getTime() + PASS_ENDED_TEXT_DAYS * 24 * HOUR_MS,
+            ).toISOString(),
+          },
+        };
       }),
   };
 }

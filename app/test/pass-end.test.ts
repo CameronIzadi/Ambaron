@@ -5,13 +5,16 @@
 
 import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PASS_TIMER_HELD } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
+import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { passOutreach } from "../src/billing/pass-outreach.js";
 import { readBuyerPass } from "../src/billing/pass-store.js";
 import { PASS_ENDED_TEXT, passEndingText } from "../src/billing/pass-wording.js";
 import type { Database } from "../src/db/client.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
 import { dealerThreads, passes } from "../src/db/schema/pass.js";
-import { customers, searches, timers } from "../src/db/schema.js";
+import { actions, customers, searches, timers } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { openThread } from "../src/dealers/threads.js";
 import { byBuyerText, freshDatabase, type Harness, harness, newPhone } from "./helpers.js";
@@ -310,6 +313,64 @@ describe("the texts about a pass's end", () => {
     expect([h.messaging.bodies(ended.phone), h.messaging.bodies(late.phone)]).toEqual(before);
     // And neither is planned again.
     expect(await h.ambaron.timerSweep.plan()).toBe(0);
+  });
+
+  it("carries its pass, its kind and its last moment, and is not sent once the pass has ended or that moment has passed when its turn comes", async () => {
+    const h = harness(database, { script: passScript });
+    const { phone, customerId, scope } = await buyer(h);
+    const passId = await livePass(h, customerId, "5 days");
+    await h.ambaron.housekeeping();
+    const [sent] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ payload: actions.payload })
+        .from(actions)
+        .where(and(eq(actions.customerId, customerId), sql`${actions.payload} ? 'passTimer'`)),
+    );
+    expect(sent?.payload.passTimer).toEqual({
+      passId,
+      kind: "pass_ending",
+      until: new Date((await endsAt(h, passId)).getTime() - 24 * 3_600_000).toISOString(),
+    });
+    // A notice recorded and not yet sent, held at its claim: its pass has ended since.
+    const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
+    const waiting = (until: string, kind: "pass_ending" | "pass_ended") =>
+      systemRun(h.ambaron.db, async (tx) => {
+        const { action } = await h.ambaron.outbox.record(tx, {
+          customerId,
+          kind: "message.send",
+          idempotencyKey: `timer-text-${Math.random()}`,
+          payload: {
+            conversationId,
+            body: "a pass's timer text",
+            notice: true,
+            unasked: true,
+            passTimer: { passId, kind, until },
+          },
+          status: "approved",
+          grant: allowMessageToCustomer("a test"),
+        });
+        return action.id;
+      });
+    const soon = new Date(Date.now() + 86_400_000).toISOString();
+    const gone = await waiting(soon, "pass_ending");
+    const late = await waiting(new Date(Date.now() - 60_000).toISOString(), "pass_ended");
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(passes)
+        .set({ status: "ended", endReason: "purchased", endedAt: sql`now()` })
+        .where(eq(passes.id, passId)),
+    );
+    const before = h.messaging.bodies(phone).length;
+    for (const id of [gone, late]) {
+      expect(await h.ambaron.outbox.dispatch(scope, id)).toEqual({
+        status: "failed",
+        error: PASS_TIMER_HELD,
+      });
+    }
+    // The end text of a pass that has ended, inside its window, goes.
+    const due = await waiting(soon, "pass_ended");
+    expect((await h.ambaron.outbox.dispatch(scope, due)).status).toBe("sent");
+    expect(h.messaging.bodies(phone).slice(before)).toEqual(["a pass's timer text"]);
   });
 
   it("tells the buyer once that a pass has ended at its time, and only for that end", async () => {

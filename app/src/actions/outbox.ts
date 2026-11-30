@@ -895,14 +895,18 @@ export class Outbox {
       return undefined;
     }
     const now = this.deps.clock.now();
+    // On the database's clock, read now, as the pass's own times were written.
     const [pass] = await tx
-      .select({ status: passes.status })
+      .select({
+        status: passes.status,
+        late: sql<boolean>`clock_timestamp() > ${timer.until}::timestamptz`,
+      })
       .from(passes)
       .where(eq(passes.id, timer.passId))
       .limit(1);
-    const late = now.getTime() > new Date(timer.until).getTime();
-    const gone = timer.kind === "pass_ending" && pass?.status !== "live";
-    if (!late && !gone) {
+    const gone =
+      !pass || (timer.kind === "pass_ending" ? pass.status !== "live" : pass.status !== "ended");
+    if (!pass?.late && !gone) {
       return undefined;
     }
     const [ended] = await tx
