@@ -1179,9 +1179,11 @@ describe("the alert tools", () => {
     expect(allowAlert("alert")?.reason).toBeTruthy();
   });
 
-  it("are the only tools that end a run, by their own declaration", () => {
+  it("are, with a dealer's run's finish, the only tools that end a run, by their own declaration", () => {
     for (const { name } of toolMarks()) {
-      expect(toolEndsRun(name), name).toBe(name === "send_alert" || name === "send_nothing");
+      expect(toolEndsRun(name), name).toBe(
+        name === "send_alert" || name === "send_nothing" || name === "finish",
+      );
     }
     expect(toolEndsRun("a_tool_the_model_made_up")).toBe(false);
   });
