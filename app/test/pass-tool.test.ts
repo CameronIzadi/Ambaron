@@ -184,7 +184,7 @@ describe("start_buying_pass", () => {
     await h.text(noSearch.phone, ASK);
     const georgia = await buyer(h, "30303");
     await h.text(georgia.phone, ASK);
-    // The armed forces' prefix is not Florida's, though it sits among Florida's numbers.
+    // The armed forces' code is not Florida's, though it sits among Florida's numbers.
     const military = await buyer(h, "34002");
     await h.text(military.phone, ASK);
     expect(passOutputs(h)).toEqual(expect.arrayContaining([PASS_NEEDS_SEARCH, PASS_NOT_IN_STATE]));
@@ -290,18 +290,26 @@ async function timezoneOf(h: Harness, customerId: string): Promise<string> {
 }
 
 describe("who may buy a pass", () => {
-  it("is a buyer whose ZIP code is Florida's, by its first three digits, and no one else", () => {
+  it("is a buyer whose ZIP code the ZIP code table places in Florida, and no one else", () => {
+    // 32099 is a ZIP code of post-office boxes alone: in the table of ZIP codes and states, and
+    // not in the estimate's Census table of counties, and still Florida's.
     for (const zip of ["32003", "32099", "33101", "33480", "34102", "34997", "32399"]) {
       expect(isFloridaZip(zip), zip).toBe(true);
     }
     for (const zip of [
+      // Another state's.
       "30303",
+      "31999",
+      "35001",
+      // The armed forces' (APO and FPO, the Americas), among Florida's numbers.
       "34002",
+      // Codes with a Florida prefix that have not been assigned.
       "34301",
       "34501",
       "34801",
-      "31999",
-      "35001",
+      "33998",
+      "32098",
+      // Not a five-digit code.
       "3310",
       "331011",
       "33l01",
