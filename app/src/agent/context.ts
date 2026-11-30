@@ -1,5 +1,7 @@
 import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
+import { passForModel } from "../billing/pass-note.js";
+import type { PassSettings } from "../billing/pass-wording.js";
 import type { ClockTime } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import {
@@ -202,6 +204,11 @@ export async function buildContext(
      * plan: no limits are made up for it.
      */
     planSettings?: PlanSettings | undefined;
+    /**
+     * Whether the Buying Pass is on sale, and its settings: with them a buyer's own run is told
+     * what their pass is now (buyer_pass, src/billing/pass-note.ts). Left out, it is not.
+     */
+    pass?: { onSale: boolean; settings: PassSettings } | undefined;
   },
 ): Promise<BuiltContext> {
   const { trust } = input;
@@ -273,7 +280,18 @@ export async function buildContext(
     // A pending search whose read-back did not go out is dead and left out (searchesForModel).
     const searchRows = await searchesForModel(tx, MAX_SEARCHES);
     const cars = await recentlyShownCars(tx, now, MAX_CARS);
+    // The buyer's pass, for a run of the buyer's own: what it is now, read in this scope.
+    const pass =
+      input.pass && trust === "customer" && customer
+        ? await passForModel(tx, {
+            customerId: customer.id,
+            onSale: input.pass.onSale,
+            settings: input.pass.settings,
+            timezone: customer.timezone ?? "",
+          })
+        : undefined;
     return {
+      pass,
       searchRows,
       cars,
       customer,
@@ -325,6 +343,8 @@ export async function buildContext(
     buyer_own_notes: state.notes
       .filter((note) => note.source === "customer")
       .map((note) => note.content),
+    // Last: the buyer's Buying Pass as code holds it now, for a run of the buyer's own.
+    ...(state.pass ? { buyer_pass: state.pass } : {}),
   };
 
   const system = [

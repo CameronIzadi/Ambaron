@@ -17,6 +17,8 @@ export const PASS_RULE_LINES: RuleLines = {
     "- Never state the Buying Pass's price or how long it lasts yourself: the text code sends does. Never promise a result, a saving, a number of quotes, a refund or how fast dealers answer.",
     "- Never state or guess how many dealers have a matching car or how many Ambaron can email: only the text code sends says it. Do not repeat a text code sent.",
     "- Never say that a dealer has been contacted, or when one will be, unless a tool said so.",
+    "- What the buyer's Buying Pass is now is in buyer_pass in the note code writes: whether it is on sale, whether the buyer has one live and until which day, how many dealers have been written to and what happens next. Answer questions about the pass from it, and do not call start_buying_pass for a buyer whose pass is live.",
+    "- When buyer_pass says the pass is not on sale and the buyer asks you to contact dealers, to get prices or quotes from them, or to negotiate, still call start_buying_pass: code records that they asked and texts them fixed words, which you do not repeat. When they only ask what the Buying Pass is, say that contacting dealers for them is coming with the Buying Pass and is not available yet, give no date, and do not describe it as something they can buy now.",
   ],
   alert: [],
 };
