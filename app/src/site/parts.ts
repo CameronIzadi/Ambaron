@@ -15,9 +15,8 @@
 // A part is read and checked once. A token it cannot fill, a flag nobody sets or an @if left open
 // throws by the part's name, when the page is built at start.
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { SITE_FOLDER, SiteFileError, siteAssets } from "./assets.js";
+import { posix } from "node:path";
+import { readSiteFile, SiteFileError, siteAssets } from "./assets.js";
 
 /** Every page a part may link to, by the name a part uses, and its path on this site. */
 export const PAGE_PATHS = {
@@ -109,9 +108,7 @@ const LINT_NOTE = /[ \t]*<!-- biome-ignore [^>]*-->\r?\n?/g;
 export function readPart(part: string): string {
   let text = read.get(part);
   if (text === undefined) {
-    text = readFileSync(join(SITE_FOLDER, "parts", part), "utf8")
-      .replace(LINT_NOTE, "")
-      .trim();
+    text = readSiteFile(posix.join("parts", part)).toString("utf8").replace(LINT_NOTE, "").trim();
     checkPart(part, text);
     read.set(part, text);
   }

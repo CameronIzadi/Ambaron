@@ -1,17 +1,26 @@
 // The privacy policy (/privacy) and the terms (/terms): two public pages, drafts until the owner and
 // counsel approve them (docs/policies.md). Their words are in site/parts/policies/. What a setting
-// decides (the prices, the plans' numbers, the quiet hours) is filled in here from the settings'
-// defaults, so the pages are never typed with a figure the code does not use; the sentences the
-// product already says in fixed words (an estimate is not a quote, the account page's switch) are
-// taken from the code that says them. Built once, when the server starts.
+// decides (the prices, the plans' numbers, the quiet hours) is filled in here from the settings the
+// server runs with (src/site/settings.ts), so the pages are never typed with a figure the code does
+// not use; the sentences the product already says in fixed words (an estimate is not a quote, the
+// account page's switch) are taken from the code that says them. Built once, when the server starts.
 
 import { IMPROVE_SENTENCE } from "../account/account-page.js";
-import { loadConfig } from "../config.js";
 import { FULL_NOT_A_QUOTE, TAX_ONLY_NOT_A_QUOTE } from "../estimate/wording.js";
 import { SiteFileError } from "./assets.js";
 import { escapeHtml } from "./html.js";
 import { sitePage } from "./layout.js";
 import { fillPart } from "./parts.js";
+import {
+  aboutTexts,
+  counted,
+  defaultSiteSettings,
+  dollars,
+  hourText,
+  inWords,
+  paymentsOn,
+  type SiteSettings,
+} from "./settings.js";
 
 /**
  * Whether both pages are still drafts. While true, each opens with the draft notice and is sent
@@ -35,60 +44,56 @@ export function policyHeaders(): Record<string, string> {
   return POLICIES_DRAFT ? { "X-Robots-Tag": "noindex" } : {};
 }
 
-const NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
-
-/** "one", "five"; ten and more in digits. */
-function inWords(count: number): string {
-  return NUMBER_WORDS[count] ?? count.toLocaleString("en-US");
-}
-
-/** "one saved search", "five saved searches". */
-function counted(count: number, one: string, many: string): string {
-  return `${inWords(count)} ${count === 1 ? one : many}`;
-}
-
-/** An hour of the day as the pages write it: "8 a.m.", "9 p.m.", "noon", "midnight". */
-function hourText(hour: number): string {
-  if (hour === 0) {
-    return "midnight";
-  }
-  if (hour === 12) {
-    return "noon";
-  }
-  return hour < 12 ? `${hour} a.m.` : `${hour - 12} p.m.`;
-}
-
-/** A whole-dollar price as the pages write it: "$20", "$1,200". */
-function dollars(amount: number): string {
-  return `$${amount.toLocaleString("en-US")}`;
-}
-
 /**
  * Every word the two parts take from code, by the name a part writes as {{name}}. The figures are
- * the settings' defaults: the pages hold no setting of the running server, as the pricing page
- * does not.
+ * the settings the server runs with.
  */
-export function policyWords(): Readonly<Record<string, string>> {
-  // An empty environment gives every setting its default and reads nothing from this process.
-  const defaults = loadConfig({});
+export function policyWords(settings: SiteSettings): Readonly<Record<string, string>> {
   return {
     notice: policyNotice(),
     "improve-sentence": IMPROVE_SENTENCE,
     "full-not-a-quote": FULL_NOT_A_QUOTE,
     "tax-only-not-a-quote": TAX_ONLY_NOT_A_QUOTE,
-    "plus-price": dollars(defaults.PLUS_PRICE_DOLLARS),
-    "pass-price": dollars(defaults.PASS_PRICE_DOLLARS),
-    "pass-days": counted(defaults.PASS_DAYS, "day", "days"),
-    "free-searches": counted(defaults.SEARCHES_MAX_FREE, "saved search", "saved searches"),
-    "plus-searches": counted(defaults.SEARCHES_MAX_PLUS, "saved search", "saved searches"),
-    "free-checks": `${counted(defaults.CHECK_TIMES_FREE.length, "check", "checks")} a day`,
-    "plus-checks": `${counted(defaults.CHECK_TIMES_PLUS.length, "check", "checks")} a day`,
-    "free-texts": `about ${defaults.TEXTS_PER_MONTH_FREE.toLocaleString("en-US")}`,
-    "plus-texts": `about ${defaults.TEXTS_PER_MONTH_PLUS.toLocaleString("en-US")}`,
-    "quiet-start": hourText(defaults.QUIET_HOURS_START),
-    "quiet-end": hourText(defaults.QUIET_HOURS_END),
-    unasked: inWords(defaults.UNASKED_TEXTS_PER_DAY),
+    "plus-price": dollars(settings.PLUS_PRICE_DOLLARS),
+    "pass-price": dollars(settings.PASS_PRICE_DOLLARS),
+    "pass-days": counted(settings.PASS_DAYS, "day", "days"),
+    "free-searches": counted(settings.SEARCHES_MAX_FREE, "saved search", "saved searches"),
+    "plus-searches": counted(settings.SEARCHES_MAX_PLUS, "saved search", "saved searches"),
+    "free-checks": `${counted(settings.CHECK_TIMES_FREE.length, "check", "checks")} a day`,
+    "plus-checks": `${counted(settings.CHECK_TIMES_PLUS.length, "check", "checks")} a day`,
+    "free-texts": aboutTexts(settings.TEXTS_PER_MONTH_FREE),
+    "plus-texts": aboutTexts(settings.TEXTS_PER_MONTH_PLUS),
+    "quiet-start": hourText(settings.QUIET_HOURS_START),
+    "quiet-end": hourText(settings.QUIET_HOURS_END),
+    unasked: inWords(settings.UNASKED_TEXTS_PER_DAY),
   };
+}
+
+/**
+ * A part's blocks kept or dropped by a flag the page's code decides: `{{#name}}...{{/name}}` is
+ * kept when the flag is true, and `{{^name}}...{{/name}}` when it is false. A flag the code does
+ * not give, or a block left open, stops the start by the part's name. Blocks do not nest.
+ */
+export function chooseBlocks(
+  part: string,
+  text: string,
+  flags: Readonly<Record<string, boolean>>,
+): string {
+  const chosen = text.replace(
+    /\{\{([#^])([a-z-]+)\}\}([\s\S]*?)\{\{\/\2\}\}/g,
+    (_whole, mark: string, name: string, inside: string) => {
+      if (!Object.hasOwn(flags, name)) {
+        throw new SiteFileError(
+          `site: ${part} has a block for a flag the code does not give: ${name}`,
+        );
+      }
+      return (mark === "#") === flags[name] ? inside : "";
+    },
+  );
+  if (/\{\{[#^/]/.test(chosen)) {
+    throw new SiteFileError(`site: ${part} has a block that is not closed`);
+  }
+  return chosen;
 }
 
 const WORD = /\{\{([a-z-]+)\}\}/g;
@@ -117,12 +122,14 @@ export interface PolicyPage {
   headers: Record<string, string>;
 }
 
-function policyPage(name: "privacy" | "terms", title: string): PolicyPage {
+function policyPage(name: "privacy" | "terms", title: string, settings: SiteSettings): PolicyPage {
   const part = `policies/${name}.html`;
   const body = fillWords(
     part,
-    fillPart(part, { page: name, closing: false, signedIn: false }),
-    policyWords(),
+    chooseBlocks(part, fillPart(part, { page: name, closing: false, signedIn: false }), {
+      payments: paymentsOn(settings),
+    }),
+    policyWords(settings),
   );
   return {
     path: `/${name}`,
@@ -133,9 +140,9 @@ function policyPage(name: "privacy" | "terms", title: string): PolicyPage {
 }
 
 /** Both pages, whole. Throws for a part, a word or a stylesheet the site does not have. */
-export function policyPages(): readonly PolicyPage[] {
+export function policyPages(settings: SiteSettings = defaultSiteSettings()): readonly PolicyPage[] {
   return [
-    policyPage("privacy", "Privacy policy | Ambaron"),
-    policyPage("terms", "Terms of service | Ambaron"),
+    policyPage("privacy", "Privacy policy | Ambaron", settings),
+    policyPage("terms", "Terms of service | Ambaron", settings),
   ];
 }

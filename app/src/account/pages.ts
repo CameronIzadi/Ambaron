@@ -55,14 +55,14 @@ ${PLUS}
 
 /** The match the example thread shows, as a photo card. */
 function exampleCard(): string {
-  return `<p class="im im--time"><b>Thursday</b> 6:42 AM</p>
+  return `<p class="im im--time"><b>Thursday</b> 9:04 AM</p>
 <div class="im im--ag im--card">
 <img class="im__photo" src="${assetPath("img/p-01.jpg")}" alt="" width="800" height="450" decoding="async" loading="lazy">
 <strong>2022 Honda CR-V EX</strong>
-<span>31,204 mi &#183; Meteorite Gray</span>
-<em>$25,480 &#183; about $900 under market</em>
+<span>$25,480 &#183; 31,204 mi</span>
+<em>About $900 under similar cars</em>
 </div>
-<p class="im im--ag im--tail">Listed today. Want written quotes from three dealers?</p>`;
+<p class="im im--ag im--tail">Listed today, and under your budget.</p>`;
 }
 
 function phone(label: string, thread: string, bar: string): string {
@@ -97,10 +97,10 @@ function signInPhone(): string {
 /** On the page that starts an account: the buyer's first message and what follows it. */
 function joinPhone(): string {
   return phone(
-    "Example of a text thread with Ambaron in Messages. You: 2022 or newer compact SUV, under $28,000 out the door, not white. Ambaron: Got it. Watching dealer listings within 50 miles. Then a photo card of a 2022 Honda CR-V EX, and: Listed today. Want written quotes from three dealers?",
+    "Example of a text thread with Ambaron in Messages. You: 2022 or newer compact SUV under $28,000, not white, near 33130. Ambaron: Watching for: 2022 or newer compact SUVs. Under $28,000. Any colour but white. Within 50 miles of 33130. Then a photo card of a 2022 Honda CR-V EX, and: Listed today, and under your budget.",
     `<p class="im im--time"><b>Tuesday</b> 9:14 PM</p>
-<p class="im im--me im--tail">2022 or newer compact SUV, under $28,000 out the door, not white</p>
-<p class="im im--ag im--tail">Got it. Watching dealer listings within 50 miles.</p>
+<p class="im im--me im--tail">2022 or newer compact SUV under $28,000, not white, near 33130</p>
+<p class="im im--ag im--tail">Watching for: 2022 or newer compact SUVs. Under $28,000. Any colour but white. Within 50 miles of 33130.</p>
 ${exampleCard()}`,
     EMPTY_BAR,
   );
@@ -226,7 +226,7 @@ export interface SignUpDone {
  * first text, and on no other page (docs/account.md, "The texting consent line"). Wording for the
  * owner to approve and for counsel.
  */
-export const CONSENT_LINE = `<p class="kt-signin__consent">By texting Ambaron you agree to get texts about your car search. Message frequency varies. Message and data rates may apply. Reply STOP to stop, HELP for help. <a class="kt-link" href="/terms">Terms</a> and <a class="kt-link" href="/privacy">Privacy</a>.</p>`;
+export const CONSENT_LINE = `<p class="kt-signin__consent">By texting Ambaron you agree to get texts about your car search, your account and your plan. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts, HELP for help. <a class="kt-link" href="/terms">Terms</a> and <a class="kt-link" href="/privacy">Privacy</a>.</p>`;
 
 const CODE_LINE =
   '<p class="kt-signin__small">The code works once and for one day. Sending it does not sign this browser in.</p>';
@@ -271,7 +271,7 @@ ${CODE_LINE}
 <div class="kt-signin__scan">
 <div class="kt-signin__panel kt-signin__qrbox">
 ${code}
-<p>Scan this with your phone's camera. It opens your messages with the text to Ambaron ready to send.</p>
+<p>Scan this with your phone's camera. On most phones it opens your messages with the text to Ambaron ready to send.</p>
 </div>
 </div>
 <div class="kt-signin__already">
@@ -297,7 +297,7 @@ ${CODE_LINE}
     phone: startPhone(done.text),
     start: true,
     column: `<h1 class="kt-signin__h1">One step left.</h1>
-<p class="kt-signin__lead">Send Ambaron your first text. The code in it connects the number you text from to the sign-up you just made.</p>
+<p class="kt-signin__lead">Send Ambaron your first text. The code in it is how Ambaron matches the number you text from to the sign-up you just made.</p>
 ${ways}`,
   });
 }
@@ -306,7 +306,7 @@ export function signUpLimitPage(): string {
   return panelPage(
     "Try again later | Ambaron",
     "Try again later",
-    '<p class="kt-signin__lead">Too many people have signed up from here for now. Please try again tomorrow.</p>',
+    '<p class="kt-signin__lead">Too many sign-ups have been made for now. Please try again later.</p>',
   );
 }
 
@@ -321,7 +321,7 @@ export function signInForm(): string {
     phone: signInPhone(),
     examples: true,
     column: `<h1 class="kt-signin__h1">Welcome back.</h1>
-<p class="kt-signin__lead">Type the phone number you text Ambaron from. Ambaron will text you a link that signs you in.</p>
+<p class="kt-signin__lead">Type the US phone number you text Ambaron from, and Ambaron will try to text it a link that signs you in.</p>
 <form class="kt-signin__panel kt-signin__form" method="post" action="/signin">
 <div class="kt-field">
 <label for="phone">Phone number</label>
@@ -344,8 +344,8 @@ export function signInAskedPage(): string {
     phone: signInPhone(),
     examples: true,
     column: `<h1 class="kt-signin__h1">Check your texts.</h1>
-<p class="kt-signin__lead">If that number has texted Ambaron, a sign-in link is on its way. The link works once and lasts 10 minutes.</p>
-<p class="kt-signin__small">Nothing arrived? Check the number and try again. Only a few links can be sent in an hour. <a class="kt-link" href="/signin">Try again</a></p>`,
+<p class="kt-signin__lead">If that is the number of an Ambaron account, Ambaron will try to text it a sign-in link. The link works once and lasts 10 minutes.</p>
+<p class="kt-signin__small">Nothing arrived? Check the number and try again. Only a few links can be sent in an hour or a day. <a class="kt-link" href="/signin">Try again</a></p>`,
   });
 }
 

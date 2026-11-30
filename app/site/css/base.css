@@ -172,6 +172,16 @@ textarea {
 .night .lead {
   color: var(--on-night-2);
 }
+/* A quiet line that says a thing shown is not on sale yet, as the pricing page's pass card says it */
+.soon {
+  font-size: 15.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+.night .soon {
+  color: var(--on-night-2);
+}
 .label {
   font: 500 12px / 1.3 var(--mono);
   letter-spacing: 0;

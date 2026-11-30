@@ -21,7 +21,12 @@ export interface InviteTyped {
   role: string;
 }
 
-const STOP = 'You can stop at any time by replying "stop" to any request.';
+const STOP =
+  'To stop all requests from Ambaron, reply from your dealership\'s address with "stop" alone on the first line.';
+
+/** Who writes the requests, and that answering each is the store's choice. */
+const WHO_WRITES =
+  "Ambaron is an AI assistant writing for car buyers. Your dealership chooses whether to answer each request.";
 
 /**
  * The page around a panel. A panel of a few lines is centred, as the design's dead-link state is;
@@ -83,7 +88,7 @@ export function invitePage(
         <p class="kt-dealer__for">This invitation is for <strong>${escapeHtml(dealershipName)}</strong>.</p>
         <div class="kt-dealer__text">
           <p>Ambaron is the AI advocate for car buyers: an AI assistant writes to dealers for a buyer. By agreeing, your dealership asks to receive, at the address you name below, requests from Ambaron's buyers for an itemized out-the-door price in writing on a specific car, by stock number and VIN.</p>
-          <p>Ambaron sends one email to that address to confirm it, and no request goes to it until it is confirmed. ${STOP}</p>
+          <p>Ambaron may send one email to that address to confirm it, and does not use it as your dealership's address for requests until it is confirmed. ${STOP}</p>
         </div>
         ${problem}
         <form class="kt-dealer__form" method="post">
@@ -107,7 +112,7 @@ export function inviteAcceptedPage(address: string): string {
     "Thank you",
     `        <h1 class="kt-dealer__h1">Thank you</h1>
         <div class="kt-dealer__text">
-          <p>No price request goes to <strong>${escapeHtml(address)}</strong> until that address is confirmed from an email sent to it.</p>
+          <p>Ambaron does not use <strong>${escapeHtml(address)}</strong> as your dealership's address for price requests until that address is confirmed.</p>
         </div>`,
   );
 }
@@ -118,7 +123,7 @@ export function confirmPage(): string {
     "Confirm this address",
     `        <h1 class="kt-dealer__h1">Confirm this address</h1>
         <div class="kt-dealer__text">
-          <p>Press the button to confirm that price requests from Ambaron's buyers may come to the address this email was sent to.</p>
+          <p>Press the button to confirm that the address this email was sent to may receive price requests from Ambaron's buyers. ${WHO_WRITES}</p>
         </div>
         <form class="kt-dealer__form" method="post">
           <button class="btn btn--lg btn--block" type="submit">Confirm</button>
@@ -132,7 +137,7 @@ export function confirmedPage(dealershipName: string): string {
     "Address confirmed",
     `        <h1 class="kt-dealer__h1">Address confirmed</h1>
         <div class="kt-dealer__text">
-          <p>Price requests from Ambaron's buyers for <strong>${escapeHtml(dealershipName)}</strong> can now come to this address. ${STOP}</p>
+          <p>Price requests from Ambaron's buyers for <strong>${escapeHtml(dealershipName)}</strong> may now come to this address. ${WHO_WRITES} ${STOP}</p>
         </div>`,
   );
 }

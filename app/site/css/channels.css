@@ -22,6 +22,10 @@
   font-size: clamp(16px, 1.2vw, 17px);
   line-height: 1.5;
 }
+.kt-reach .kt-reach__lead + .soon {
+  margin-top: 12px;
+  max-width: 40ch;
+}
 .kt-reach .kt-reach__chan {
   margin-top: 40px;
 }
