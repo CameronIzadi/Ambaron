@@ -7,15 +7,22 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
-import { executeTool, keyMaker, type ToolContext, toolsFor } from "../src/agent/tools.js";
+import {
+  CREDIT_DETAIL_NOT_ON_CARD_ERROR,
+  executeTool,
+  keyMaker,
+  type ToolContext,
+  toolsFor,
+} from "../src/agent/tools.js";
 import type { Database } from "../src/db/client.js";
 import { financingOffers } from "../src/db/schema/pass.js";
-import { events, type Trust } from "../src/db/schema.js";
+import { customerCards, events, type Trust } from "../src/db/schema.js";
 import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import { FinancingStore } from "../src/dealers/financing-store.js";
 import {
   CREDIT_DETAILS_NOT_KEPT,
   comparisonKey,
+  LENDER_NOT_A_NAME,
   NO_LIVE_PASS,
 } from "../src/dealers/financing-tools.js";
 import { comparisonText } from "../src/dealers/financing-wording.js";
@@ -196,6 +203,25 @@ describe("save_financing_offer, from the buyer's own text", () => {
         "my score is 720, Navy Federal said 6.49% for 60 months",
         { ...SAVE, lender: "Navy Federal (credit score 720)", amount: null, monthly_payment: null },
         CREDIT_DETAILS_NOT_KEPT.error as string,
+      ],
+      // A score, a date, an identity number or an income riding in on the lender's name.
+      ...["Chase 720", "Chase 01/02/1990", "Chase 123-45-6789", "Chase $85,000", "Chase: 742"].map(
+        (lender): [string, Record<string, unknown>, string] => [
+          `${lender}: 6.49% for 60 months`,
+          { ...SAVE, lender, amount: null, monthly_payment: null },
+          LENDER_NOT_A_NAME.error as string,
+        ],
+      ),
+      [
+        "Chase income 6.49% for 60 months",
+        { ...SAVE, lender: "Chase income", amount: null, monthly_payment: null },
+        CREDIT_DETAILS_NOT_KEPT.error as string,
+      ],
+      // A score read as money: neither an amount nor a payment by its words.
+      [
+        "my score is 742 and I make $85,000. Navy Federal said 6.49% for 60 months",
+        { ...SAVE, amount: "$85,000", monthly_payment: null },
+        /that offer is not stated in one of the buyer's own latest messages/,
       ],
     ];
     for (const [said, args, refusal] of cases) {
@@ -520,5 +546,34 @@ describe("who is offered the financing tools", () => {
         },
       ]),
     ).toContain("$557.50 a month");
+  });
+});
+
+describe("update_card and what a credit application asks", () => {
+  it("keeps no credit score, income, date of birth or SSN on the card, by the same list", async () => {
+    for (const [field, value] of [
+      ["credit score", "720"],
+      ["FICO", "742"],
+      ["notes", "my income is $85,000 a year"],
+      ["salary", "85k"],
+      ["notes", "date of birth 1/2/1990"],
+      ["SSN", "on file"],
+    ] as const) {
+      const said = `please remember my ${field}`;
+      const { h, phone, scope } = await buyerWith({
+        [said]: once("update_card", { field, value }),
+      });
+      await h.text(phone, said);
+      expect(lastAnswer(h), field).toEqual({ ok: false, error: CREDIT_DETAIL_NOT_ON_CARD_ERROR });
+      const cards = await scope.run((tx) => tx.select().from(customerCards));
+      expect(JSON.stringify(cards), field).not.toContain(value);
+    }
+    // A budget is still kept.
+    const said = "remember my budget";
+    const { h, phone } = await buyerWith({
+      [said]: once("update_card", { field: "budget", value: "$30,000" }),
+    });
+    await h.text(phone, said);
+    expect(lastAnswer(h)).toMatchObject({ ok: true });
   });
 });

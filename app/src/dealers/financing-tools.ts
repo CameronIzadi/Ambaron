@@ -18,6 +18,7 @@ import { z } from "zod";
 import type { ActionRow } from "../actions/outbox.js";
 import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
 import { passOutreach } from "../billing/pass-outreach.js";
+import { namesCreditDetail } from "../core/credit-details.js";
 import { idempotencyKey } from "../core/ids.js";
 import { lockCustomer } from "../db/queries.js";
 import {
@@ -27,6 +28,7 @@ import {
   type SaveAnswer,
 } from "./financing-store.js";
 import {
+  isLenderName,
   type OfferFigures,
   parseCount,
   parseRate,
@@ -111,11 +113,14 @@ const STORE_REFUSALS: Record<
   ),
 };
 
-// Words of a credit application, looked for in the lender's name only, as whole words of it: the
-// one free-text field, and so the one place such a detail could be stored. Not a parser of the
-// buyer's messages.
-const CREDIT_WORDS =
-  /\b(credit\s*score|fico|score|income|salary|wages?|ssn|social\s*security|date\s*of\s*birth|dob|birthday)\b/i;
+/**
+ * What the model is told of a lender's name with a digit or another mark in it: the one free-text
+ * field of an offer is held to letters, so no score, date, income or identity number rides in on
+ * it.
+ */
+export const LENDER_NOT_A_NAME = refused(
+  "a lender's name is kept only as letters, spaces and & . ' -, with no digit, so nothing was saved. Give the lender's name as the buyer wrote it, with any number in it written in words, and put nothing else in it.",
+);
 
 /** The text arguments of an offer, read into figures, or the fixed refusal for the first that fails. */
 function readFigures(args: {
@@ -305,7 +310,7 @@ export function financingTools(kit: ToolKit): ToolDef<any>[] {
   const saveOffer: ToolDef<SaveArgs> = {
     name: "save_financing_offer",
     description:
-      "Save a loan offer the buyer already has, as they stated it: the lender, the rate and the length, and the amount and monthly payment when they gave them, each copied exactly as the buyer wrote it. Code reads every figure and saves the offer only when it finds them in the buyer's own message. It takes nothing about the buyer: no credit score, income or anything a loan application asks. It contacts no lender and sends nothing.",
+      "Save a loan offer the buyer already has, as they stated it: the lender, the rate and the length, and the amount and monthly payment when they gave them, each copied exactly as the buyer wrote it. Code reads every figure and saves the offer only when it finds it stated in the buyer's own message. Write any number in a lender's name in words. It takes nothing about the buyer: no credit score, income or anything a loan application asks. It contacts no lender and sends nothing.",
     args: z.strictObject({
       lender: z
         .string()
@@ -321,8 +326,13 @@ export function financingTools(kit: ToolKit): ToolDef<any>[] {
       if (!financing || !claim || ctx.trust !== "customer") {
         return NOT_HERE;
       }
-      if (CREDIT_WORDS.test(args.lender)) {
+      // The lender's name is the one free-text field: what a credit application asks is refused
+      // by the one list of it, and anything but a name by its letters, before anything is stored.
+      if (namesCreditDetail(args.lender)) {
         return CREDIT_DETAILS_NOT_KEPT;
+      }
+      if (!isLenderName(args.lender)) {
+        return LENDER_NOT_A_NAME;
       }
       if (!(await passIsLive(ctx))) {
         return NO_LIVE_PASS;

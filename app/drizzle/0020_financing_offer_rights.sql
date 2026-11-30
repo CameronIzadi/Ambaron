@@ -16,6 +16,9 @@ ALTER TABLE financing_offers ADD CONSTRAINT financing_offers_values_check
     AND source_check IS NOT NULL
     AND source_check IN ('in_buyer_words', 'amounts_in_text', 'not_checked')
     AND char_length(lender) BETWEEN 1 AND 60
+    -- A buyer's lender is a name and nothing else: no digit, so no score, date, income or
+    -- identity number rides in on it. A dealer's is the stored car's dealer name, as listed.
+    AND (source <> 'buyer' OR lender !~ '[[:digit:]]')
     AND apr_thousandths BETWEEN 0 AND 30000
     AND term_months BETWEEN 12 AND 96
     AND (amount_cents IS NULL OR (amount_cents > 0 AND amount_cents <= 100000000))

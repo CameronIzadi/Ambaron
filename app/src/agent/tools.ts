@@ -12,6 +12,7 @@ import { billingTools } from "../billing/tools.js";
 import type { PlanLinks } from "../billing/types.js";
 import { cleanLabel } from "../core/clean.js";
 import type { Clock } from "../core/clock.js";
+import { namesCreditDetail } from "../core/credit-details.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer, threadHasOurText } from "../db/queries.js";
@@ -868,6 +869,10 @@ const NAME_MAX = 40;
 export const EMAIL_NOT_ON_CARD_ERROR =
   "the buyer's email address is set on the Ambaron website and cannot be set or changed in the chat. Do not store it here. If the buyer asks, tell them it is set on the Ambaron website.";
 
+/** What update_card answers for a credit score, an income, a date of birth or an SSN. */
+export const CREDIT_DETAIL_NOT_ON_CARD_ERROR =
+  "Ambaron does not need or keep a credit score, an income, a date of birth or a Social Security number, so nothing was stored. Do not store them anywhere, and do not ask the buyer for them.";
+
 /**
  * Whether a field names the buyer's email or whether it is verified. Read loosely ("Email",
  * "e-mail", "email address", "email_verified"), because the card's email comes only from
@@ -892,6 +897,11 @@ const updateCard = tool({
   async run(ctx, args) {
     if (namesTheEmail(args.field)) {
       return { ok: false, error: EMAIL_NOT_ON_CARD_ERROR };
+    }
+    // The one list of what a credit application asks (src/core/credit-details.ts), shared with
+    // the financing tools: none of it is kept on the card.
+    if (namesCreditDetail(args.field) || namesCreditDetail(args.value)) {
+      return { ok: false, error: CREDIT_DETAIL_NOT_ON_CARD_ERROR };
     }
     if (notForTheCard(args.field, args.value)) {
       return {

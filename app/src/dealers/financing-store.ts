@@ -31,6 +31,7 @@ import { listings, messages } from "../db/schema.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
 import { checkStatedPayment } from "./financing-math.js";
 import {
+  isLenderName,
   LENDER_MAX,
   type OfferFigures,
   statesOffer,
@@ -173,7 +174,8 @@ export class FinancingStore implements FinancingRecorder {
     if (!isTerm(months)) {
       return Promise.resolve({ status: "not_a_term" });
     }
-    const lender = cleanLabel(input.lender, LENDER_MAX);
+    // A name and nothing else: letters, spaces and & . ' -, no digit (isLenderName).
+    const lender = isLenderName(input.lender) ? cleanLabel(input.lender, LENDER_MAX) : "";
     if (lender === "") {
       return Promise.resolve({ status: "no_lender" });
     }

@@ -26,7 +26,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("7fdbf5f3c7b5482c7a5cfe97af66befb6693e0dc789435b6cdac576b5437b475");
+    expect(hash(RULES)).toBe("0905065e26c34fc6ea3abd284d069822512dbeb98a495775979555d409d36998");
     expect(hash(ALERT_RULES)).toBe(
       "87a9f0a86fc9ba682ed844e328cf258d73ce1c05ef693453ddc6f62ce1f30d31",
     );
@@ -45,7 +45,7 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "df97b1a224152c726e6df09d015f75ff4578de2deb10144b0fc68ba67f5e167b",
+      "1dbfdf875bd61e2f8abe6ba4dc7ecf2b39aadd71043b8e5ff9434ce914f9d032",
     );
   });
 
@@ -96,9 +96,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "9d91a6987cac34c3f275a2ae6a3d446b0fddbe29a8e6b3c05f401e5a61aaf43f",
-      third_party: "7186e604774958b83552a744a1a8abe90255b17b5389b2ca825618b6f9341199",
-      system: "47f53310f73d6020e1e8bbdaa02d4554cfdd21ab7bdeaad9128d0f37818ea8d3",
+      customer: "301b374ee5abf3599b1a4869e21a11dd158565496cd75211bede9b5bdbe03930",
+      third_party: "90a8ea07111758ff1119795b6198a319d4e7cceef260ff8e2cbadd0b00e2a52d",
+      system: "112baefd9ff9b941dc123f9ad36cb769f9d39bfe8b18f572fc89f1687f91af21",
       alert: "543f9e6c503f9cf8c0a5cc76210ebec3647d0f84bf55689ee2ce4a6254cdd80a",
     });
   });

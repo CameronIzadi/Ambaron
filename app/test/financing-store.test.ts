@@ -141,6 +141,12 @@ describe("a buyer's own offer", () => {
     expect(
       await store.saveBuyerOffer(buyerOffer(buyer, { figures: { ...figures, months: 108 } })),
     ).toEqual({ status: "not_a_term" });
+    // The store holds a lender's name to letters as the tool does, whoever calls it.
+    for (const lender of ["Chase 720", "Chase 01/02/1990", "Chase 123-45-6789"]) {
+      expect(await store.saveBuyerOffer(buyerOffer(buyer, { lender })), lender).toEqual({
+        status: "no_lender",
+      });
+    }
     expect(await store.saveBuyerOffer(buyerOffer(buyer, { lender: "\u200b \u0007" }))).toEqual({
       status: "no_lender",
     });
@@ -499,6 +505,8 @@ describe("who may write an offer", () => {
       [{ monthlyCents: 100_000_001 }, "financing_offers_values_check"],
       [{ lender: "" }, "financing_offers_values_check"],
       [{ lender: "x".repeat(61) }, "financing_offers_values_check"],
+      // A buyer's lender with a digit in it, whoever writes it.
+      [{ lender: "Chase 720" }, "financing_offers_values_check"],
       // Refused by the values' CHECK and the source's alike: either may be named first.
       [{ sourceCheck: "verified" as "not_checked" }, "violates check constraint"],
       [{ sourceCheck: "not_checked" as const }, "financing_offers_source_check"],
