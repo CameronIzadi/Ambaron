@@ -1,14 +1,17 @@
 // What code decides about a dealer's run, as the owner (src/dealers/dealer-runs.ts and
-// src/dealers/news.ts): whether a dealer's email starts a run, an email's and a thread's class,
-// and the buyer's news, sent now or kept, never to a buyer who said STOP, and sent by housekeeping
-// once it may. Every buyer, dealer and car is invented; nothing reaches a network or a model.
+// src/dealers/news.ts): whether a dealer's email starts a run, decided and reserved under the
+// event's claim; an email's class, set once; a dealer's no, in one step; a no in plain words when
+// no run starts; and the buyer's news, by kind and topic in code's words, never lost by being
+// recorded, never sent to a buyer who said STOP. Every buyer, dealer and car is invented; nothing
+// reaches a network or a model.
 
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { UNASKED_HELD } from "../src/actions/outbox.js";
 import { passOutreach } from "../src/billing/pass-outreach.js";
 import type { Database } from "../src/db/client.js";
-import { dealerEmails, dealerNews, dealerThreads } from "../src/db/schema/pass.js";
-import { actions, customers, messages, runs } from "../src/db/schema.js";
+import { dealerEmails, dealerNews, dealers, dealerThreads } from "../src/db/schema/pass.js";
+import { actions, customers, events, messages } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import {
   DEALER_RUN_NOT_STARTED,
@@ -16,14 +19,19 @@ import {
   THREAD_REPLY_ORDER,
   threadReplyOf,
 } from "../src/dealers/dealer-runs.js";
-import { DealerNewsDesk, NEWS_HELD, passThreadsForNote } from "../src/dealers/news.js";
+import {
+  DealerNewsDesk,
+  NEWS_HELD,
+  NEWS_REFUSED,
+  passThreadsForNote,
+} from "../src/dealers/news.js";
 import { NEWS_SENTENCES } from "../src/dealers/news-wording.js";
 import { QuoteStore } from "../src/dealers/quote-store.js";
 import { isSuppressed } from "../src/dealers/reach.js";
 import { timerSettingsFrom } from "../src/timers/settings.js";
-import { anotherEmail, type DealerBuyer, dealerBuyer } from "./dealer-run-fixtures.js";
+import { anotherEmail, type DealerBuyer, dealerBuyer, givePass } from "./dealer-run-fixtures.js";
 import { freshDatabase, harness, refusal, replyOnce } from "./helpers.js";
-import { NOW, PRINTED, PRINTED_TOTAL } from "./quote-fixtures.js";
+import { DEALER, NOW, PRINTED, PRINTED_TOTAL } from "./quote-fixtures.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -35,8 +43,11 @@ afterAll(async () => {
 
 const CAR = "2023 Honda CR-V EX-L";
 
-function setUp(over: { runsPerDay?: number; newsPerDay?: number } = {}) {
-  const h = harness(database, { script: replyOnce("Hello.") });
+function setUp(over: { runsPerDay?: number; newsPerDay?: number; outboxNewsPerDay?: number } = {}) {
+  const h = harness(database, {
+    script: replyOnce("Hello."),
+    env: { PASS_NEWS_PER_DAY: String(over.outboxNewsPerDay ?? over.newsPerDay ?? 6) },
+  });
   const desk = new DealerRuns({
     db: database.db,
     outreach: passOutreach(h.ambaron.config),
@@ -52,33 +63,71 @@ function setUp(over: { runsPerDay?: number; newsPerDay?: number } = {}) {
   return { h, desk, news };
 }
 
+const quoteStore = () =>
+  new QuoteStore({ db: database.db, clock: { now: () => NOW }, toleranceCents: 500 });
+
+/** Records the contract's example quote from the email's own words; `off` makes it not add up. */
+async function recordQuote(
+  buyer: DealerBuyer,
+  claim = buyer.claim,
+  emailId = buyer.emailId,
+  off = 0,
+) {
+  return quoteStore().record({
+    customerId: buyer.customerId,
+    claim,
+    emailId,
+    attachmentNumber: null,
+    vinHint: null,
+    statedTotalCents: PRINTED_TOTAL + off,
+    lines: PRINTED,
+  });
+}
+
 const emailOf = (buyer: DealerBuyer, emailId = buyer.emailId) =>
   systemRun(database.db, async (tx) => {
     const [row] = await tx.select().from(dealerEmails).where(eq(dealerEmails.id, emailId));
     return row;
   });
-const threadOf = (buyer: DealerBuyer) =>
+const threadOf = (buyer: DealerBuyer, threadId = buyer.threadId) =>
   systemRun(database.db, async (tx) => {
-    const [row] = await tx.select().from(dealerThreads).where(eq(dealerThreads.id, buyer.threadId));
+    const [row] = await tx.select().from(dealerThreads).where(eq(dealerThreads.id, threadId));
     return row;
   });
+const newsOf = (buyer: DealerBuyer) =>
+  systemRun(database.db, (tx) =>
+    tx.select().from(dealerNews).where(eq(dealerNews.customerId, buyer.customerId)),
+  );
 
 describe("whether a dealer's email starts a run", () => {
-  it("starts one for the dealership's own email in an open thread of a live pass", async () => {
+  it("starts one for the dealership's own email in an open thread of the live pass, and reserves it once", async () => {
+    const { h, desk } = setUp({ runsPerDay: 1 });
+    const buyer = await dealerBuyer(h, database);
+    const ask = () => desk.gate({ customerId: buyer.customerId, claim: buyer.claim, now: NOW });
+    expect(await ask()).toEqual({ start: true, threadId: buyer.threadId, emailId: buyer.emailId });
+    expect((await emailOf(buyer))?.runAt).toEqual(NOW);
+    // The same email tried again keeps its reservation and uses no more of the day's one run.
+    expect((await ask()).start).toBe(true);
+    // Another email of the thread that day finds the day used.
+    const next = await anotherEmail(database, buyer, "Any news?");
+    expect(await desk.gate({ customerId: buyer.customerId, claim: next.claim, now: NOW })).toEqual({
+      start: false,
+      reason: DEALER_RUN_NOT_STARTED.dayCap,
+    });
+    expect((await emailOf(buyer, next.emailId))?.runAt).toBeNull();
+  });
+
+  it("writes nothing once the run has lost its event", async () => {
     const { h, desk } = setUp();
     const buyer = await dealerBuyer(h, database);
-    expect(
-      await desk.gate({ customerId: buyer.customerId, eventId: buyer.eventId, now: NOW }),
-    ).toEqual({
-      start: true,
-      threadId: buyer.threadId,
-      emailId: buyer.emailId,
-    });
-    expect((await emailOf(buyer))?.noRunReason).toBeNull();
+    await expect(
+      desk.gate({ customerId: buyer.customerId, claim: { ...buyer.claim, attempt: 7 }, now: NOW }),
+    ).rejects.toThrow();
+    expect((await emailOf(buyer))?.runAt).toBeNull();
   });
 
   it("starts none, and stores why, for each thing that is not so", async () => {
-    const { h, desk } = setUp({ runsPerDay: 1 });
+    const { h, desk } = setUp();
     const cases: [string, () => Promise<DealerBuyer>, string][] = [
       [
         "a closed thread",
@@ -98,6 +147,11 @@ describe("whether a dealer's email starts a run", () => {
         "a shipper's thread",
         () => dealerBuyer(h, database, { counterparty: "shipper" }),
         DEALER_RUN_NOT_STARTED.notDealer,
+      ],
+      [
+        "a thread with no dealer on the list",
+        () => dealerBuyer(h, database, { pass: "none", unlisted: true }),
+        DEALER_RUN_NOT_STARTED.notListed,
       ],
       [
         "a stranger on another domain",
@@ -132,46 +186,35 @@ describe("whether a dealer's email starts a run", () => {
         DEALER_RUN_NOT_STARTED.noPass,
       ],
       [
-        "a thread at the day's runs",
+        "a thread of an earlier pass while a new one is live",
         async () => {
-          const buyer = await dealerBuyer(h, database);
-          await systemRun(database.db, (tx) =>
-            tx.insert(runs).values({
-              customerId: buyer.customerId,
-              eventId: buyer.eventId,
-              model: "gpt-6.2-sol",
-              trust: "dealer",
-              startedAt: new Date(NOW.getTime() - 3_600_000),
-            }),
-          );
+          const buyer = await dealerBuyer(h, database, { pass: "ended" });
+          await givePass(database, buyer.customerId, "live");
           return buyer;
         },
-        DEALER_RUN_NOT_STARTED.dayCap,
+        DEALER_RUN_NOT_STARTED.notThisPass,
       ],
     ];
     for (const [name, make, reason] of cases) {
       const buyer = await make();
-      const gate = await desk.gate({
-        customerId: buyer.customerId,
-        eventId: buyer.eventId,
-        now: NOW,
-      });
+      const gate = await desk.gate({ customerId: buyer.customerId, claim: buyer.claim, now: NOW });
       expect(gate, name).toEqual({ start: false, reason });
       expect((await emailOf(buyer))?.noRunReason, name).toBe(reason);
+      expect((await emailOf(buyer))?.runAt, name).toBeNull();
     }
   });
 
   it("keeps the first reason when the gate is asked again", async () => {
     const { h, desk } = setUp();
     const buyer = await dealerBuyer(h, database, { pass: "none" });
-    await desk.gate({ customerId: buyer.customerId, eventId: buyer.eventId, now: NOW });
+    await desk.gate({ customerId: buyer.customerId, claim: buyer.claim, now: NOW });
     await systemRun(database.db, (tx) =>
       tx
         .update(dealerThreads)
         .set({ status: "closed", closedAt: sql`now()`, closeReason: "bounce" })
         .where(eq(dealerThreads.id, buyer.threadId)),
     );
-    await desk.gate({ customerId: buyer.customerId, eventId: buyer.eventId, now: NOW });
+    await desk.gate({ customerId: buyer.customerId, claim: buyer.claim, now: NOW });
     expect((await emailOf(buyer))?.noRunReason).toBe(DEALER_RUN_NOT_STARTED.noPass);
   });
 });
@@ -183,31 +226,27 @@ describe("an email's class and the thread's", () => {
       "car_gone",
       "full_quote",
       "partial_price",
+      "quote_in_attachment",
       "wrong_car",
       "visit_required",
       "asked_for_phone_or_call",
       "asked_to_text",
+      "needs_free_text",
       "no_reply",
     ]);
     expect(threadReplyOf(null, ["asked_to_text", "partial_price", "other"])).toBe("partial_price");
     expect(threadReplyOf("car_gone", ["partial_price"])).toBe("car_gone");
-    expect(threadReplyOf("no_reply", ["other"])).toBe("no_reply");
+    expect(threadReplyOf("no_reply", ["needs_free_text"])).toBe("needs_free_text");
     expect(threadReplyOf(null, ["other"])).toBeNull();
   });
 
-  it("records the run's own email's class and the thread follows", async () => {
+  it("records the run's own email's class once: a second call is told what stands", async () => {
     const { h, desk } = setUp();
     const buyer = await dealerBuyer(h, database, { text: "Come in for a test drive!" });
-    expect(
-      await desk.recordClass({
-        customerId: buyer.customerId,
-        claim: buyer.claim,
-        kind: "visit_required",
-      }),
-    ).toEqual({
-      status: "recorded",
-      ended: false,
-    });
+    const record = (kind: "visit_required" | "other") =>
+      desk.recordClass({ customerId: buyer.customerId, claim: buyer.claim, kind });
+    expect(await record("visit_required")).toEqual({ status: "recorded", ended: false });
+    expect(await record("other")).toEqual({ status: "kept", stored: "visit_required" });
     expect((await emailOf(buyer))?.replyClass).toBe("visit_required");
     expect((await threadOf(buyer))?.reply).toBe("visit_required");
     const later = await anotherEmail(database, buyer, "Sorry, that one sold.");
@@ -221,83 +260,110 @@ describe("an email's class and the thread's", () => {
     expect((await threadOf(buyer))?.reply).toBe("car_gone");
   });
 
-  it("sets full_quote by code alone, from a quote that passes, and keeps it over a run's class", async () => {
+  it("raises a price to full_quote by code alone, from a quote read from the email's own words that passes", async () => {
     const { h, desk } = setUp();
     const buyer = await dealerBuyer(h, database);
-    const quotes = new QuoteStore({
-      db: database.db,
-      clock: { now: () => NOW },
-      toleranceCents: 500,
-    });
-    await quotes.record({
+    await desk.recordClass({
       customerId: buyer.customerId,
       claim: buyer.claim,
-      emailId: buyer.emailId,
-      attachmentNumber: null,
-      vinHint: null,
-      statedTotalCents: PRINTED_TOTAL,
-      lines: PRINTED,
+      kind: "partial_price",
     });
-    await desk.settle({ customerId: buyer.customerId, threadId: buyer.threadId });
-    expect((await emailOf(buyer))?.replyClass).toBe("full_quote");
+    await recordQuote(buyer);
+    const settle = (who: DealerBuyer) =>
+      desk.settle({
+        customerId: who.customerId,
+        claim: who.claim,
+        threadId: who.threadId,
+        emailId: who.emailId,
+      });
+    expect(await settle(buyer)).toBe("full_quote");
     expect((await threadOf(buyer))?.reply).toBe("full_quote");
-    expect(
-      await desk.recordClass({
-        customerId: buyer.customerId,
-        claim: buyer.claim,
-        kind: "partial_price",
-      }),
-    ).toEqual({
-      status: "kept_full_quote",
-    });
     // A quote that does not add up gives no full_quote.
     const other = await dealerBuyer(h, database);
-    await quotes.record({
+    await desk.recordClass({
       customerId: other.customerId,
       claim: other.claim,
-      emailId: other.emailId,
-      attachmentNumber: null,
-      vinHint: null,
-      statedTotalCents: PRINTED_TOTAL + 100,
-      lines: PRINTED,
+      kind: "partial_price",
     });
-    await desk.settle({ customerId: other.customerId, threadId: other.threadId });
-    expect((await threadOf(other))?.reply).toBeNull();
+    await recordQuote(other, other.claim, other.emailId, 100);
+    expect(await settle(other)).toBe("partial_price");
+    // A sold car stays a sold car, whatever quote the email held.
+    const sold = await dealerBuyer(h, database);
+    await desk.recordClass({ customerId: sold.customerId, claim: sold.claim, kind: "car_gone" });
+    await recordQuote(sold);
+    expect(await settle(sold)).toBe("car_gone");
+    expect((await threadOf(sold))?.reply).toBe("car_gone");
   });
 
-  it("takes an opt-out as the dealer's no for every buyer, closes the thread and ends the run", async () => {
+  it("records an email the run left unclassed as other, by code, under the run's claim", async () => {
+    const { h, desk } = setUp();
+    const buyer = await dealerBuyer(h, database, { text: "Hello there." });
+    const input = {
+      customerId: buyer.customerId,
+      threadId: buyer.threadId,
+      emailId: buyer.emailId,
+    };
+    await expect(
+      desk.settle({ ...input, claim: { ...buyer.claim, attempt: 9 } }),
+    ).rejects.toThrow();
+    expect((await emailOf(buyer))?.replyClass).toBeNull();
+    expect(await desk.settle({ ...input, claim: buyer.claim })).toBe("other");
+  });
+
+  it("takes an opt-out as the dealer's no for every buyer in the same step as its class", async () => {
     const { h, desk } = setUp();
     const buyer = await dealerBuyer(h, database, { text: "Take us off your list." });
+    // Another buyer's open thread with the same dealer, at its address.
+    const other = await dealerBuyer(h, database);
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerThreads)
+        .set({ dealerId: buyer.dealerId })
+        .where(eq(dealerThreads.id, other.threadId)),
+    );
     expect(
       await desk.recordClass({ customerId: buyer.customerId, claim: buyer.claim, kind: "opt_out" }),
-    ).toEqual({
-      status: "recorded",
-      ended: true,
-    });
+    ).toEqual({ status: "recorded", ended: true });
     const thread = await threadOf(buyer);
     expect([thread?.status, thread?.closeReason, thread?.reply]).toEqual([
       "closed",
       "opt_out",
       "opt_out",
     ]);
+    expect((await threadOf(other))?.status).toBe("closed");
     expect(
       await systemRun(database.db, (tx) => isSuppressed(tx, { dealerId: buyer.dealerId })),
     ).toBe(true);
   });
 
-  it("lets no run write an email's class or reason", async () => {
+  it("records nothing of an opt-out once the run has lost its event", async () => {
+    const { h, desk } = setUp();
+    const buyer = await dealerBuyer(h, database, { text: "Take us off your list." });
+    await expect(
+      desk.recordClass({
+        customerId: buyer.customerId,
+        claim: { ...buyer.claim, attempt: 5 },
+        kind: "opt_out",
+      }),
+    ).rejects.toThrow();
+    expect((await threadOf(buyer))?.status).toBe("open");
+    expect(
+      await systemRun(database.db, (tx) => isSuppressed(tx, { dealerId: buyer.dealerId })),
+    ).toBe(false);
+  });
+
+  it("lets no run write an email's class, reason or reservation", async () => {
     const { h } = setUp();
     const buyer = await dealerBuyer(h, database);
-    expect(
-      await refusal(
-        buyer.scope.run((tx) =>
-          tx
-            .update(dealerEmails)
-            .set({ replyClass: "partial_price" })
-            .where(eq(dealerEmails.id, buyer.emailId)),
+    for (const set of [{ replyClass: "partial_price" as const }, { runAt: NOW }]) {
+      expect(
+        await refusal(
+          buyer.scope.run((tx) =>
+            tx.update(dealerEmails).set(set).where(eq(dealerEmails.id, buyer.emailId)),
+          ),
         ),
-      ),
-    ).toContain("permission denied");
+      ).toContain("permission denied");
+    }
     expect(
       await refusal(
         systemRun(database.db, (tx) =>
@@ -308,6 +374,69 @@ describe("an email's class and the thread's", () => {
         ),
       ),
     ).toContain("dealer_emails_reply_class_check");
+  });
+});
+
+describe("a dealer's no in plain words when no run starts", () => {
+  async function closedThreadWith(text: string, over: Parameters<typeof dealerBuyer>[2] = {}) {
+    const { h, desk } = setUp();
+    const buyer = await dealerBuyer(h, database, { text, ...over });
+    await systemRun(database.db, async (tx) => {
+      await tx
+        .update(dealerThreads)
+        .set({ status: "closed", closedAt: sql`now()`, closeReason: "bounce" })
+        .where(eq(dealerThreads.id, buyer.threadId));
+      // The router's own stored event, which the reader reads: what no run can change.
+      await tx
+        .update(events)
+        .set({
+          payload: {
+            type: "dealer.message",
+            source: "test",
+            externalId: `ext-${buyer.eventId}`,
+            to: buyer.ourAddress,
+            from: over.from ?? DEALER,
+            subject: "Re: 2023 Honda CR-V EX-L",
+            text,
+            attachments: [],
+            verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "pass" },
+          },
+        })
+        .where(eq(events.id, buyer.eventId));
+    });
+    return { desk, buyer };
+  }
+
+  it.each([
+    "Please take us off your list.",
+    "We'd ask you to remove us from these emails.",
+    "Do NOT contact this store again",
+    "Don\u2019t contact us.",
+    "Kindly stop emailing our sales team.",
+    "Unsubscribe",
+  ])("suppresses the dealer for %j from the dealership's own sender", async (text) => {
+    const { desk, buyer } = await closedThreadWith(text);
+    expect(
+      await desk.readNoWhenNoRun({ customerId: buyer.customerId, eventId: buyer.eventId }),
+    ).toBe("suppressed");
+    expect(
+      await systemRun(database.db, (tx) => isSuppressed(tx, { dealerId: buyer.dealerId })),
+    ).toBe(true);
+  });
+
+  it.each([
+    ["prose outside the list", "We would prefer not to hear from you again.", {}],
+    ["a phrase inside a longer word", "Our unsubscribed list is private.", {}],
+    ["a phrase only in quoted history", "Thanks!\n> remove us from your list", {}],
+    ["a stranger's sender", "Please take us off your list.", { from: "x@elsewhere.example" }],
+  ] as const)("does nothing for %s", async (_name, text, over) => {
+    const { desk, buyer } = await closedThreadWith(text, over);
+    expect(
+      await desk.readNoWhenNoRun({ customerId: buyer.customerId, eventId: buyer.eventId }),
+    ).toBe("none");
+    expect(
+      await systemRun(database.db, (tx) => isSuppressed(tx, { dealerId: buyer.dealerId })),
+    ).toBe(false);
   });
 });
 
@@ -323,138 +452,261 @@ describe("news for the buyer", () => {
     });
   }
 
-  /** News about the run's own email, or about another email's run when a claim is given. */
-  async function record(
-    news: DealerNewsDesk,
+  /** Classes the email, then records the run's news about it. */
+  async function classAndNews(
+    h: ReturnType<typeof setUp>,
     buyer: DealerBuyer,
     kind: Parameters<DealerNewsDesk["record"]>[0]["kind"],
-    over: { message?: string | null; replied?: boolean; claim?: DealerBuyer["claim"] } = {},
+    over: {
+      emailClass?: Parameters<DealerRuns["recordClass"]>[0]["kind"] | null;
+      topic?: Parameters<DealerNewsDesk["record"]>[0]["topic"];
+      claim?: DealerBuyer["claim"];
+    } = {},
   ) {
-    return news.record({
+    const claim = over.claim ?? buyer.claim;
+    const emailClass =
+      over.emailClass === undefined
+        ? kind === "asked_to_talk"
+          ? "asked_to_text"
+          : kind === "needs_buyer"
+            ? "other"
+            : kind
+        : over.emailClass;
+    if (emailClass !== null) {
+      await h.desk.recordClass({ customerId: buyer.customerId, claim, kind: emailClass as never });
+    }
+    return h.news.record({
       customerId: buyer.customerId,
-      claim: over.claim ?? buyer.claim,
+      claim,
       conversationId: await conversationOf(buyer),
       kind,
-      message: over.message ?? null,
-      replied: over.replied ?? false,
+      topic: over.topic,
     });
   }
 
-  it("texts a piece of news at once in code's words, as unasked news", async () => {
-    const { h, news } = setUp();
-    const buyer = await dealerBuyer(h, database);
-    const answer = await record(news, buyer, "car_gone");
-    expect(answer.status).toBe("texted");
-    if (answer.status !== "texted") throw new Error("not texted");
+  it("refuses news before the email is classed, and a fact its class does not say", async () => {
+    const set = setUp();
+    const buyer = await dealerBuyer(set.h, database);
+    expect(await classAndNews(set, buyer, "car_gone", { emailClass: null })).toEqual({
+      status: "refused",
+      reason: NEWS_REFUSED.unclassed,
+    });
+    expect(await classAndNews(set, buyer, "car_gone", { emailClass: "visit_required" })).toEqual({
+      status: "refused",
+      reason: NEWS_REFUSED.noFact,
+    });
+    for (const kind of ["wrong_car", "asked_to_talk", "quote_in_attachment"] as const) {
+      expect((await classAndNews(set, buyer, kind, { emailClass: null })).status).toBe("refused");
+    }
+    expect(await newsOf(buyer)).toEqual([]);
+  });
+
+  it("texts a piece of news at once in code's words, as unasked news, once", async () => {
+    const set = setUp();
+    const buyer = await dealerBuyer(set.h, database);
+    const answer = await classAndNews(set, buyer, "car_gone");
+    if (answer.status !== "texted") throw new Error(`not texted: ${answer.status}`);
     expect(answer.action.payload).toMatchObject({
       body: NEWS_SENTENCES.carGone("Coral Springs Honda", CAR),
       unasked: true,
       passNews: true,
     });
-    // The same email and kind again stores nothing more.
-    expect((await record(news, buyer, "car_gone")).status).toBe("already");
+    expect((await classAndNews(set, buyer, "car_gone", { emailClass: null })).status).toBe(
+      "already",
+    );
+  });
+
+  it("writes a question only the buyer can answer by its topic, and stores no words of a model's", async () => {
+    const set = setUp();
+    const buyer = await dealerBuyer(set.h, database);
+    const answer = await classAndNews(set, buyer, "needs_buyer", { topic: "deposit" });
+    if (answer.status !== "texted") throw new Error("not texted");
+    expect(answer.action.payload.body).toBe(
+      NEWS_SENTENCES.needsBuyer.deposit("Coral Springs Honda", CAR),
+    );
+    const [row] = await newsOf(buyer);
+    expect(Object.keys(row ?? {}).sort()).toEqual(
+      [
+        "actionId",
+        "createdAt",
+        "customerId",
+        "emailId",
+        "id",
+        "kind",
+        "quoteId",
+        "state",
+        "threadId",
+        "topic",
+        "tries",
+      ].sort(),
+    );
+    expect(row?.topic).toBe("deposit");
   });
 
   it("keeps news for later in quiet hours, and housekeeping sends what waited in one text", async () => {
-    const { h, news } = setUp();
-    const buyer = await dealerBuyer(h, database);
+    const set = setUp();
+    const buyer = await dealerBuyer(set.h, database);
     // 22:30 in Miami.
-    h.clock.advanceMinutes(12 * 60 + 30);
-    expect(await record(news, buyer, "car_gone")).toEqual({
+    set.h.clock.advanceMinutes(12 * 60 + 30);
+    expect(await classAndNews(set, buyer, "car_gone")).toEqual({
       status: "held",
       reason: NEWS_HELD.quiet,
     });
     const later = await anotherEmail(database, buyer, "They only quote in person.");
-    expect(
-      await record(news, buyer, "visit_required", {
-        claim: later.claim,
-        message: null,
-        replied: true,
-      }),
-    ).toEqual({ status: "held", reason: NEWS_HELD.quiet });
-    expect(await news.sendWaiting()).toBe(0);
-    const sentBefore = h.messaging.bodies(buyer.phone).length;
+    expect(await classAndNews(set, buyer, "visit_required", { claim: later.claim })).toEqual({
+      status: "held",
+      reason: NEWS_HELD.quiet,
+    });
+    expect(await set.news.sendWaiting()).toBe(0);
+    const sentBefore = set.h.messaging.bodies(buyer.phone).length;
     // 08:30 the next morning.
-    h.clock.advanceMinutes(10 * 60);
-    expect(await news.sendWaiting()).toBe(1);
-    expect(h.messaging.bodies(buyer.phone).slice(sentBefore)).toEqual([
+    set.h.clock.advanceMinutes(10 * 60);
+    expect(await set.news.sendWaiting()).toBe(1);
+    expect(set.h.messaging.bodies(buyer.phone).slice(sentBefore)).toEqual([
       [
         NEWS_SENTENCES.carGone("Coral Springs Honda", CAR),
-        `${NEWS_SENTENCES.visitRequired("Coral Springs Honda")} ${NEWS_SENTENCES.askedAgainInWriting}`,
+        // No reply was sent, so nothing says one was.
+        NEWS_SENTENCES.visitRequired("Coral Springs Honda"),
       ].join("\n\n"),
     ]);
-    expect(await news.sendWaiting()).toBe(0);
+    expect((await newsOf(buyer)).map((row) => row.state)).toEqual(["sent", "sent"]);
+    expect(await set.news.sendWaiting()).toBe(0);
   });
 
-  it("never texts a buyer who said STOP, and keeps the news for them", async () => {
-    const { h, news } = setUp();
-    const buyer = await dealerBuyer(h, database);
+  it("puts news back to waiting when its text is held at the claim, and offers it again under a new key", async () => {
+    const set = setUp();
+    const buyer = await dealerBuyer(set.h, database);
+    const answer = await classAndNews(set, buyer, "car_gone");
+    if (answer.status !== "texted") throw new Error("not texted");
+    // STOP lands between the recording and the send: the outbox holds the text.
     await systemRun(database.db, (tx) =>
       tx.update(customers).set({ unaskedOffAt: NOW }).where(eq(customers.id, buyer.customerId)),
     );
-    expect(await record(news, buyer, "wrong_car")).toEqual({
-      status: "held",
-      reason: NEWS_HELD.off,
-    });
-    expect(await news.sendWaiting()).toBe(0);
+    expect((await set.h.ambaron.outbox.dispatch(buyer.scope, answer.action.id)).status).toBe(
+      "failed",
+    );
+    await set.news.settle(buyer.customerId);
+    expect((await newsOf(buyer)).map((row) => [row.state, row.actionId, row.tries])).toEqual([
+      ["waiting", null, 1],
+    ]);
+    // Never to a buyer who said STOP; the note still has it.
+    expect(await set.news.sendWaiting()).toBe(0);
     const note = await buyer.scope.run((tx) => passThreadsForNote(tx, buyer.customerId));
-    expect(note[0]?.unsentNews).toEqual([{ kind: "wrong_car", sentence: null }]);
+    expect(note[0]?.unsentNews).toEqual([{ kind: "car_gone", topic: null, state: "waiting" }]);
+    // Back on: it goes, as a new action.
+    await systemRun(database.db, (tx) =>
+      tx.update(customers).set({ unaskedOffAt: null }).where(eq(customers.id, buyer.customerId)),
+    );
+    expect(await set.news.sendWaiting()).toBe(1);
+    const [row] = await newsOf(buyer);
+    expect([row?.state, row?.tries]).toEqual(["sent", 2]);
+    expect(row?.actionId).not.toBe(answer.action.id);
+  });
+
+  it("never offers again news whose text's outcome is unknown", async () => {
+    const set = setUp();
+    const buyer = await dealerBuyer(set.h, database);
+    const answer = await classAndNews(set, buyer, "car_gone");
+    if (answer.status !== "texted") throw new Error("not texted");
+    // The send was cut off, and the sweep marked it unknown.
+    await systemRun(database.db, (tx) =>
+      tx.update(actions).set({ status: "unknown" }).where(eq(actions.id, answer.action.id)),
+    );
+    expect(await set.news.sendWaiting()).toBe(0);
+    expect((await newsOf(buyer)).map((row) => [row.state, row.actionId])).toEqual([
+      ["unknown", answer.action.id],
+    ]);
+    const note = await buyer.scope.run((tx) => passThreadsForNote(tx, buyer.customerId));
+    expect(note[0]?.unsentNews).toEqual([{ kind: "car_gone", topic: null, state: "unknown" }]);
   });
 
   it("holds news past the day's cap of its own, apart from the alerts' cap", async () => {
-    const { h, news } = setUp({ newsPerDay: 1 });
-    const buyer = await dealerBuyer(h, database);
-    const first = await record(news, buyer, "car_gone");
-    expect(first.status).toBe("texted");
+    const set = setUp({ newsPerDay: 1 });
+    const buyer = await dealerBuyer(set.h, database);
+    expect((await classAndNews(set, buyer, "car_gone")).status).toBe("texted");
     const later = await anotherEmail(database, buyer, "Different car, sorry.");
-    expect(
-      await record(news, buyer, "wrong_car", { claim: later.claim, message: null, replied: false }),
-    ).toEqual({ status: "held", reason: NEWS_HELD.cap });
+    expect(await classAndNews(set, buyer, "wrong_car", { claim: later.claim })).toEqual({
+      status: "held",
+      reason: NEWS_HELD.cap,
+    });
   });
 
-  it("keeps the model's sentence only when the guard takes it", async () => {
-    const { h, news } = setUp();
-    const buyer = await dealerBuyer(h, database);
-    await record(news, buyer, "needs_buyer", {
-      message: "Call me at 305-555-0123 to confirm the color.",
+  it("holds a text of news at its claim once the day it is sent on has had its cap, and keeps the news", async () => {
+    // The desk's own count lets the second through; the outbox's count at the claim does not.
+    const set = setUp({ newsPerDay: 6, outboxNewsPerDay: 1 });
+    const buyer = await dealerBuyer(set.h, database);
+    const first = await classAndNews(set, buyer, "car_gone");
+    if (first.status !== "texted") throw new Error("not texted");
+    expect((await set.h.ambaron.outbox.dispatch(buyer.scope, first.action.id)).status).toBe("sent");
+    const later = await anotherEmail(database, buyer, "Different car, sorry.");
+    const second = await classAndNews(set, buyer, "wrong_car", { claim: later.claim });
+    if (second.status !== "texted") throw new Error("not texted");
+    expect(await set.h.ambaron.outbox.dispatch(buyer.scope, second.action.id)).toEqual({
+      status: "failed",
+      error: UNASKED_HELD.newsCap,
     });
-    const later = await anotherEmail(database, buyer, "Which color?");
-    await record(news, buyer, "needs_buyer", {
-      claim: later.claim,
-      message: "They want to know which color you prefer.",
-      replied: false,
-    });
-    const rows = await buyer.scope.run((tx) => tx.select().from(dealerNews));
-    expect(rows.map((row) => row.sentence).sort()).toEqual(
-      [null, "They want to know which color you prefer."].sort(),
-    );
+    await set.news.settle(buyer.customerId);
+    expect((await newsOf(buyer)).map((row) => row.state).sort()).toEqual(["sent", "waiting"]);
   });
 
-  it("refuses news of a quote when the thread has none, and carries the quote's card when it has", async () => {
-    const { h, news } = setUp();
-    const buyer = await dealerBuyer(h, database);
-    expect(await record(news, buyer, "quote_arrived")).toEqual({ status: "no_quote" });
-    await new QuoteStore({
-      db: database.db,
-      clock: { now: () => NOW },
-      toleranceCents: 500,
-    }).record({
+  it("tells the buyer of a quote that passes once, bound to that quote, and nothing of one that does not", async () => {
+    const set = setUp();
+    const buyer = await dealerBuyer(set.h, database);
+    const conversationId = await conversationOf(buyer);
+    await set.desk.recordClass({
       customerId: buyer.customerId,
       claim: buyer.claim,
-      emailId: buyer.emailId,
-      attachmentNumber: null,
-      vinHint: null,
-      statedTotalCents: PRINTED_TOTAL,
-      lines: PRINTED,
+      kind: "partial_price",
     });
-    const answer = await record(news, buyer, "quote_arrived");
-    if (answer.status !== "texted") throw new Error("not texted");
-    const body = String(answer.action.payload.body);
+    await recordQuote(buyer);
+    const tellAfterRun = () =>
+      set.news.recordAfterRun({ customerId: buyer.customerId, claim: buyer.claim, conversationId });
+    const texts = await tellAfterRun();
+    expect(texts).toHaveLength(1);
+    const body = String(texts[0]?.payload.body);
     expect(body.split("\n").slice(0, 4)).toEqual([
       NEWS_SENTENCES.quoteArrived("Coral Springs Honda"),
       "Coral Springs Honda",
       CAR,
       "Out the door: $32,181",
+    ]);
+    expect(await tellAfterRun()).toEqual([]);
+    const [row] = await newsOf(buyer);
+    expect(row?.quoteId).not.toBeNull();
+    // A quote that does not add up: no news.
+    const other = await dealerBuyer(set.h, database);
+    await set.desk.recordClass({
+      customerId: other.customerId,
+      claim: other.claim,
+      kind: "partial_price",
+    });
+    await recordQuote(other, other.claim, other.emailId, 100);
+    expect(
+      await set.news.recordAfterRun({
+        customerId: other.customerId,
+        claim: other.claim,
+        conversationId: await conversationOf(other),
+      }),
+    ).toEqual([]);
+  });
+
+  it("tells the buyer of an email no fixed reply answers when the run told them nothing", async () => {
+    const set = setUp();
+    const buyer = await dealerBuyer(set.h, database, {
+      text: "Is the buyer a veteran? We have a program.",
+    });
+    await set.desk.recordClass({
+      customerId: buyer.customerId,
+      claim: buyer.claim,
+      kind: "needs_free_text",
+    });
+    const texts = await set.news.recordAfterRun({
+      customerId: buyer.customerId,
+      claim: buyer.claim,
+      conversationId: await conversationOf(buyer),
+    });
+    expect(texts.map((text) => text.payload.body)).toEqual([
+      NEWS_SENTENCES.needsBuyer.other("Coral Springs Honda", CAR),
     ]);
   });
 
@@ -476,25 +728,59 @@ describe("news for the buyer", () => {
     expect(await buyer.scope.run((tx) => tx.select().from(dealerNews))).toEqual([]);
   });
 
-  it("gives the buyer's note each thread of the live pass with its class, quote and unsent news", async () => {
-    const { h, news, desk } = setUp();
-    const buyer = await dealerBuyer(h, database);
-    await new QuoteStore({
-      db: database.db,
-      clock: { now: () => NOW },
-      toleranceCents: 500,
-    }).record({
+  it("holds news to its own email and thread on update as well as insert", async () => {
+    const set = setUp();
+    const buyer = await dealerBuyer(set.h, database);
+    await classAndNews(set, buyer, "car_gone");
+    const other = await dealerBuyer(set.h, database);
+    const [row] = await newsOf(buyer);
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx
+            .update(dealerNews)
+            .set({ threadId: other.threadId })
+            .where(eq(dealerNews.id, row?.id ?? "")),
+        ),
+      ),
+    ).toMatch(/news is about an inbound email of its own thread|same_customer/);
+  });
+
+  it("goes with its buyer when the buyer's rows are deleted", async () => {
+    const constraint = await systemRun(database.db, (tx) =>
+      tx.execute(
+        sql`select confdeltype from pg_constraint where conname = 'dealer_news_customer_id_customers_id_fk'`,
+      ),
+    );
+    const rows = (
+      Array.isArray(constraint) ? constraint : (constraint as { rows: unknown[] }).rows
+    ) as {
+      confdeltype: string;
+    }[];
+    expect(rows[0]?.confdeltype).toBe("c");
+  });
+
+  it("gives the buyer's note each thread of the live pass, and an ended pass's unsent news", async () => {
+    const set = setUp();
+    const buyer = await dealerBuyer(set.h, database);
+    await set.desk.recordClass({
       customerId: buyer.customerId,
       claim: buyer.claim,
-      emailId: buyer.emailId,
-      attachmentNumber: null,
-      vinHint: null,
-      statedTotalCents: PRINTED_TOTAL,
-      lines: PRINTED,
+      kind: "partial_price",
     });
-    await desk.settle({ customerId: buyer.customerId, threadId: buyer.threadId });
-    h.clock.advanceMinutes(12 * 60 + 30);
-    await record(news, buyer, "quote_arrived");
+    await recordQuote(buyer);
+    await set.desk.settle({
+      customerId: buyer.customerId,
+      claim: buyer.claim,
+      threadId: buyer.threadId,
+      emailId: buyer.emailId,
+    });
+    set.h.clock.advanceMinutes(12 * 60 + 30);
+    await set.news.recordAfterRun({
+      customerId: buyer.customerId,
+      claim: buyer.claim,
+      conversationId: await conversationOf(buyer),
+    });
     expect(await buyer.scope.run((tx) => passThreadsForNote(tx, buyer.customerId))).toEqual([
       {
         threadId: buyer.threadId,
@@ -502,24 +788,31 @@ describe("news for the buyer", () => {
         car: CAR,
         reply: "full_quote",
         status: "open",
+        livePass: true,
         quote: {
           totalCents: PRINTED_TOTAL,
           itemised: true,
           addsUp: true,
           sourceCheck: "amounts_in_text",
         },
-        unsentNews: [{ kind: "quote_arrived", sentence: null }],
+        unsentNews: [{ kind: "quote_arrived", topic: null, state: "waiting" }],
       },
     ]);
-    // No live pass: nothing.
-    const none = await dealerBuyer(h, database, { pass: "ended" });
-    expect(await none.scope.run((tx) => passThreadsForNote(tx, none.customerId))).toEqual([]);
-    // The news counted no alert: the actions carry the news mark only.
-    const marked = await buyer.scope.run((tx) =>
-      tx.select({ payload: actions.payload }).from(actions),
+    // The pass ends: the thread is still there for its unsent news.
+    await systemRun(database.db, (tx) =>
+      tx.update(dealers).set({ name: "Coral Springs Honda" }).where(eq(dealers.id, buyer.dealerId)),
     );
-    expect(
-      marked.every((row) => row.payload.passNews !== true || row.payload.unasked === true),
-    ).toBe(true);
+    await systemRun(database.db, (tx) =>
+      tx.execute(
+        sql`update passes set status = 'ended', end_reason = 'expired', ended_at = now() where customer_id = ${buyer.customerId}`,
+      ),
+    );
+    const ended = await buyer.scope.run((tx) => passThreadsForNote(tx, buyer.customerId));
+    expect(ended.map((thread) => [thread.livePass, thread.unsentNews.length])).toEqual([
+      [false, 1],
+    ]);
+    // A buyer with no news and no live pass: nothing.
+    const none = await dealerBuyer(set.h, database, { pass: "ended" });
+    expect(await none.scope.run((tx) => passThreadsForNote(tx, none.customerId))).toEqual([]);
   });
 });

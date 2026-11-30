@@ -5,7 +5,7 @@
 import { eq, sql } from "drizzle-orm";
 import type { Database } from "../src/db/client.js";
 import { type DealerEmailVerdicts, dealers, dealerThreads, passes } from "../src/db/schema/pass.js";
-import { events } from "../src/db/schema.js";
+import { events, searches } from "../src/db/schema.js";
 import { type Claim, customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import { openThread } from "../src/dealers/threads.js";
 import { type Harness, newPhone } from "./helpers.js";
@@ -63,6 +63,8 @@ export async function dealerBuyer(
     from?: string;
     verdicts?: DealerEmailVerdicts | null;
     counterparty?: "dealer" | "shipper";
+    /** A thread with no dealer of Ambaron's list (only with pass "none": a pass's thread names one). */
+    unlisted?: boolean;
   } = {},
 ): Promise<DealerBuyer> {
   const phone = newPhone();
@@ -86,6 +88,10 @@ export async function dealerBuyer(
       .returning({ id: dealers.id }),
   );
   const { listingId, searchId } = await addListing(database, customerId);
+  // A search read back to the buyer, whose ZIP code the pass is sold by and a reply names.
+  await systemRun(database.db, (tx) =>
+    tx.update(searches).set({ status: "active" }).where(eq(searches.id, searchId)),
+  );
   // Opened as the owner, as openDealerThread opens a pass's thread: a run may not insert one.
   const thread = await systemRun(database.db, async (tx) => {
     const opened = await openThread(tx, {
@@ -99,7 +105,7 @@ export async function dealerBuyer(
       .set({
         passId,
         listingId,
-        dealerId: dealer?.id ?? null,
+        dealerId: over.unlisted ? null : (dealer?.id ?? null),
         ...(passId ? { wave: 1, reachedBy: "published_sales_address" as const } : {}),
       })
       .where(eq(dealerThreads.id, opened.id));
