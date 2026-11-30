@@ -735,12 +735,20 @@ export class Runner {
         // A model run only when code finds every condition true from stored rows (a closed
         // thread, a stranger, a virus, no live pass, the day's runs: none starts one), and the
         // reason is stored on the email otherwise. A stranger's mail never reaches a model.
+        const claim = scope.claim;
+        if (!claim) {
+          throw new Error("a dealer's email is handled only under its event's claim");
+        }
+        // Decided and reserved in one step, under the buyer's lock and the event's claim.
         const gate = await dealer.desk.gate({
           customerId: scope.customerId,
-          eventId: event.id,
+          claim,
           now: this.deps.clock.now(),
         });
         if (!gate.start) {
+          // No run reads it, so code reads it for a no in a few plain phrases (docs/dealers.md,
+          // "A dealer's no"), from the dealership's own authenticated sender only.
+          await dealer.desk.readNoWhenNoRun({ customerId: scope.customerId, eventId: event.id });
           return { status: "done", steps: 0, toolsUsed: [], replied: false };
         }
         // The buyer's own thread with Ambaron, which note_for_buyer's text goes into.
@@ -760,6 +768,7 @@ export class Runner {
             threadId: gate.threadId,
             emailId: gate.emailId,
             replied: false,
+            classed: null,
             deps: {
               runs: dealer.desk,
               news: dealer.news,
@@ -769,8 +778,27 @@ export class Runner {
             },
           },
         });
-        // A quote recorded in the run may pass checkQuote: the thread's class follows, by code.
-        await dealer.desk.settle({ customerId: scope.customerId, threadId: gate.threadId });
+        // An email the run left unclassed is "other", and a quote recorded in the run may pass
+        // checkQuote: the thread's class follows, by code, under the claim.
+        await dealer.desk.settle({
+          customerId: scope.customerId,
+          claim,
+          threadId: gate.threadId,
+          emailId: gate.emailId,
+        });
+        // Code's own news: a quote that passes, once, for that quote; and an email no fixed reply
+        // answers that the run told the buyer nothing of. Sent now when it may go now.
+        const texts = await dealer.news.recordAfterRun({
+          customerId: scope.customerId,
+          claim,
+          conversationId,
+        });
+        for (const text of texts) {
+          await this.deps.outbox.dispatch(scope, text.id);
+        }
+        if (texts.length > 0) {
+          await dealer.news.settle(scope.customerId);
+        }
         return summary;
       }
       default:
