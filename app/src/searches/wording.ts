@@ -7,6 +7,7 @@
 
 import { dollars } from "../listings/wording.js";
 import type { SearchFields } from "./fields.js";
+import { type WiderOffer, widerOfferText } from "./wider.js";
 
 /** "a", "a or b", "a, b or c". */
 export function joinOr(values: readonly string[]): string {
@@ -163,6 +164,9 @@ function readBackLead(cars: number, carriedOver: number, numbersKept: boolean): 
  * them (MessagePayload's `wordsFirst`). `numbersKept` says whether any of the cars carried over
  * still has a number that carries on. `carriedOver` is how many of a changed search's first
  * results the buyer was already shown under the search it replaces (none for a new search).
+ * `widerOffer`, when given, adds code's one offer to look across Florida as a paragraph of its
+ * own (widerOfferFor in wider.ts decides it): before the lead-in line, or after it when nothing
+ * matched, so that "nothing matches" is said once.
  */
 export function readBackText(
   fields: SearchFields,
@@ -172,6 +176,7 @@ export function readBackText(
     change: boolean;
     carriedOver?: number;
     numbersKept?: boolean;
+    widerOffer?: WiderOffer | undefined;
   },
 ): string {
   const inventory = fields.inventory.map((kind) => INVENTORY_WORDS[kind] ?? kind);
@@ -183,10 +188,15 @@ export function readBackText(
     detailSentences(fields).join(" "),
     `I check ${checksWords(options.checksPerDay)} and text you when something is worth a look.`,
   ];
-  return [
-    lines.join("\n"),
-    readBackLead(options.cars, options.carriedOver ?? 0, options.numbersKept ?? true),
-  ].join("\n\n");
+  const lead = readBackLead(options.cars, options.carriedOver ?? 0, options.numbersKept ?? true);
+  const offer = options.widerOffer;
+  if (offer === undefined) {
+    return [lines.join("\n"), lead].join("\n\n");
+  }
+  const offered = widerOfferText(offer);
+  return (
+    offer.total === 0 ? [lines.join("\n"), lead, offered] : [lines.join("\n"), offered, lead]
+  ).join("\n\n");
 }
 
 export function pausedText(fields: SearchFields): string {

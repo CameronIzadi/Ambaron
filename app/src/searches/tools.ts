@@ -50,6 +50,7 @@ import { groupOf, statsQuery } from "./similar.js";
 import { LIVE_STATUSES, loadSearch, placesTaken, planOf } from "./store.js";
 import { timezoneOfZip } from "./timezone.js";
 import { carDetailsForModel, carForModel } from "./view.js";
+import { widerOfferFor } from "./wider.js";
 import { endedText, matchesText, pausedText, readBackText, resumedText } from "./wording.js";
 
 /** How many cars a saved search's first provider check keeps as considered. */
@@ -590,6 +591,7 @@ async function saveSearch(
         change: replaces !== undefined,
         carriedOver: carried,
         numbersKept,
+        widerOffer: widerOfferFor(fields, found.total, ctx.longDistance),
       });
       const { action } = await kit.recordText(ctx, tx, key, body, {
         readBack: { search: searchId, ...(replaces ? { replaces: replaces.id } : {}) },
