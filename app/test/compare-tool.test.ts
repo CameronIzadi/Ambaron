@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Outbox, type OutboxDeps, PLAN_LACKS_FEATURE } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
 import { executeTool, keyMaker, type ToolContext, toolsFor } from "../src/agent/tools.js";
 import type { FakePayments } from "../src/billing/payments.js";
@@ -666,5 +667,94 @@ describe("a free buyer", () => {
     const later = contextFor(h, buyer, {}, randomUUID());
     expect(await compare(later, pair)).toMatchObject({ ok: true, status: "texted" });
     expect(sent(h, buyer).at(-1)?.startsWith("Side by side:\n\n")).toBe(true);
+  });
+});
+
+describe("a comparison held to the buyer's plan when it is sent", () => {
+  /** The buyer's outbox with its sends held back: a text is recorded and stays approved. */
+  function paused(h: Harness): ToolContext["outbox"] {
+    const outbox = Object.create(h.ambaron.outbox) as ToolContext["outbox"];
+    outbox.dispatch = async () => ({ status: "skipped" });
+    return outbox;
+  }
+
+  async function onlyComparison(buyer: Buyer) {
+    const [comparison, ...others] = await comparisonsOf(buyer);
+    expect(others).toEqual([]);
+    if (!comparison) {
+      throw new Error("a comparison should have been recorded");
+    }
+    return comparison;
+  }
+
+  const statusOf = async (buyer: Buyer, id: string) => {
+    const [row] = await buyer.scope.run((tx) =>
+      tx
+        .select({ status: actions.status, error: actions.error })
+        .from(actions)
+        .where(eq(actions.id, id)),
+    );
+    return row;
+  };
+
+  it("is never sent to a buyer who left Plus after it was recorded, when the event is tried again", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus");
+    const pair = buyer.ids.slice(0, 2);
+    const held = await compare(contextFor(h, buyer, { outbox: paused(h) }), pair);
+    expect(held).toMatchObject({ ok: true, status: "in_progress" });
+    const comparison = await onlyComparison(buyer);
+    expect((comparison.payload as { needs?: string }).needs).toBe("comparisons");
+    await setPlan(h, buyer.scope, "free");
+    const texts = sent(h, buyer).length;
+    // The same event again: the plan is read under the lock before the recorded text is
+    // found, so it is not sent and the buyer is offered Plus instead.
+    expect(await compare(contextFor(h, buyer), pair)).toMatchObject({
+      ok: true,
+      status: "plus_offered",
+    });
+    expect(sent(h, buyer).slice(texts)).toEqual([
+      comparisonOfferText(h.ambaron.config).replace(LINK, fake(h).checkouts.at(-1)?.url ?? ""),
+    ]);
+    // Housekeeping's sweep then finds it waiting, and the outbox refuses it from the plan.
+    h.clock.advanceMinutes(5);
+    await h.ambaron.outbox.sweepApproved();
+    expect(await statusOf(buyer, comparison.id)).toEqual({
+      status: "failed",
+      error: PLAN_LACKS_FEATURE,
+    });
+    expect(sent(h, buyer).some((body) => body.startsWith("Side by side:"))).toBe(false);
+  });
+
+  it("is refused by the outbox itself, whoever sends it, and goes out while the buyer is still on Plus", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus");
+    await compare(contextFor(h, buyer, { outbox: paused(h) }), buyer.ids.slice(0, 2));
+    const first = await onlyComparison(buyer);
+    await setPlan(h, buyer.scope, "free");
+    expect(await h.ambaron.outbox.dispatch(buyer.scope, first.id)).toMatchObject({
+      status: "failed",
+    });
+    expect(await statusOf(buyer, first.id)).toMatchObject({ error: PLAN_LACKS_FEATURE });
+
+    // On Plus, a comparison held back and sent later by the sweep goes out with its flags.
+    const other = await buyerWithCars(h, "plus");
+    await compare(contextFor(h, other, { outbox: paused(h) }), other.ids.slice(0, 2));
+    const second = await onlyComparison(other);
+    h.clock.advanceMinutes(5);
+    await h.ambaron.outbox.sweepApproved();
+    expect(await statusOf(other, second.id)).toMatchObject({ status: "sent" });
+    expect(sent(h, other).at(-1)).toContain("Flags: dealer fee not listed");
+  });
+
+  it("fails closed in an outbox given no plan settings", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus");
+    await compare(contextFor(h, buyer, { outbox: paused(h) }), buyer.ids.slice(0, 2));
+    const comparison = await onlyComparison(buyer);
+    const deps = (h.ambaron.outbox as unknown as { deps: OutboxDeps }).deps;
+    const blind = new Outbox({ ...deps, planSettings: undefined });
+    expect(await blind.dispatch(buyer.scope, comparison.id)).toMatchObject({ status: "failed" });
+    expect(await statusOf(buyer, comparison.id)).toMatchObject({ error: PLAN_LACKS_FEATURE });
   });
 });

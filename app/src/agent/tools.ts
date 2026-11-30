@@ -331,6 +331,7 @@ function recordText(
     approval?: { id: string; actionId: string; ttlMinutes: number };
     cars?: MessagePayload["cars"];
     readBack?: MessagePayload["readBack"];
+    needs?: MessagePayload["needs"];
   } = {},
 ) {
   return ctx.outbox.record(tx, {

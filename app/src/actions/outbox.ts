@@ -134,6 +134,13 @@ export const DEALER_EMAIL_HELD = {
   closed: "the email's thread was closed, or is not the buyer's, when it was to be sent",
 } as const;
 
+/**
+ * Why a text that needs a plan's feature (MessagePayload.needs) was not sent: the buyer's plan
+ * did not have it when the text's turn came. Fixed words, stored as the action's error.
+ */
+export const PLAN_LACKS_FEATURE =
+  "the buyer's plan no longer has what this text needs, so it was not sent";
+
 /** The one line sent after the contact card has been shared. Fixed, written by code. */
 export const CONTACT_CARD_LINE =
   "I sent you my contact card too. Save it and you can text me here anytime.";
@@ -1006,6 +1013,12 @@ export class Outbox {
             throw new DefiniteFailure(stale);
           }
         }
+        // A text only a plan's feature may carry (a comparison) is held to the plan as it is
+        // now, whoever sends it and however late: a buyer who left Plus after it was recorded
+        // is never sent it.
+        if (payload.needs && !(await this.planHas(tx, payload.needs))) {
+          throw new DefiniteFailure(PLAN_LACKS_FEATURE);
+        }
         const [conversation] = await tx
           .select({ channel: conversations.channel })
           .from(conversations)
@@ -1084,6 +1097,19 @@ export class Outbox {
         return undefined;
       },
     };
+  }
+
+  /**
+   * Whether the buyer's plan, read now in the buyer's scope, has this feature. An outbox given
+   * no plan settings cannot tell, and says no: a text that needs a feature fails closed.
+   */
+  private async planHas(tx: Tx, feature: NonNullable<MessagePayload["needs"]>): Promise<boolean> {
+    const settings = this.deps.planSettings;
+    if (!settings) {
+      return false;
+    }
+    const [customer] = await tx.select({ plan: customers.plan }).from(customers).limit(1);
+    return customer !== undefined && entitlementsFor(customer.plan, settings)[feature] === true;
   }
 
   /**

@@ -277,34 +277,29 @@ export function compareTools(kit: ToolKit): ToolDef<any>[] {
         return NOT_SET_UP;
       }
       const key = comparisonKey(ctx.eventId, ids);
-      // The key is looked up and the plan read before any car, so a replay claims nothing new
-      // and a free buyer's cars are never read.
-      const early = await ctx.scope.run(async (tx) => ({
-        earlier: await ctx.outbox.findByKey(tx, key),
-        plan: await planOf(tx),
-      }));
-      if (early.earlier) {
-        return alreadyTexted(ctx, kit, early.earlier);
-      }
-      const allowed = entitlementsFor(early.plan, settings);
-      if (!allowed.comparisons) {
-        return offerPlus(ctx, kit, settings);
-      }
-      if (!kit.mayText(ctx)) {
-        return NO_TEXTS_LEFT;
-      }
-      const flags = allowed.redFlags ? ctx.flagSettings : undefined;
-      // Under the buyer's lock, as every tool that reads earlier rows before it writes a text.
+      // Everything is decided under the buyer's lock, the plan first: before any car is read,
+      // anything is recorded, or a comparison found by its key is sent, so that a buyer who
+      // has left Plus is never sent one, not even one recorded while they were on it.
       const done = await ctx.scope.run(
         async (
           tx,
         ): Promise<
-          { action: ActionRow; told: ToolOutput } | { earlier: ActionRow } | { refused: ToolOutput }
+          | { action: ActionRow; told: ToolOutput }
+          | { earlier: ActionRow }
+          | { refused: ToolOutput }
+          | { free: true }
         > => {
           await lockCustomer(tx, ctx.scope.customerId);
+          const allowed = entitlementsFor(await planOf(tx), settings);
+          if (!allowed.comparisons) {
+            return { free: true };
+          }
           const earlier = await ctx.outbox.findByKey(tx, key);
           if (earlier) {
             return { earlier };
+          }
+          if (!kit.mayText(ctx)) {
+            return { refused: NO_TEXTS_LEFT };
           }
           // A comparison holds the dealers' names, which come from a listings provider, as a
           // card does, and no text with cars is the first of the buyer's thread (rule 9).
@@ -322,11 +317,13 @@ export function compareTools(kit: ToolKit): ToolDef<any>[] {
           if (new Set(rows.map((row) => row.vin)).size !== rows.length) {
             return { refused: NAMED_TWICE };
           }
+          const flags = allowed.redFlags ? ctx.flagSettings : undefined;
           const zips = await searchZips(tx, rows);
           const body = comparisonText(
             rows.map((row) => comparedCar(row, zips.get(row.searchId), now, flags)),
           );
-          const { action } = await kit.recordText(ctx, tx, key, body);
+          // The outbox reads the plan again when it sends: the text needs comparisons.
+          const { action } = await kit.recordText(ctx, tx, key, body, { needs: "comparisons" });
           return {
             action,
             told: {
@@ -336,6 +333,9 @@ export function compareTools(kit: ToolKit): ToolDef<any>[] {
           };
         },
       );
+      if ("free" in done) {
+        return offerPlus(ctx, kit, settings);
+      }
       if ("refused" in done) {
         return done.refused;
       }
