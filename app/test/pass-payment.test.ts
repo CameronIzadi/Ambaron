@@ -9,6 +9,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAmbaron } from "../src/app.js";
 import { entitlementsFor } from "../src/billing/entitlements.js";
+import type { StoredReach } from "../src/billing/pass-asks.js";
+import { countMembers } from "../src/billing/pass-reach.js";
 import { OFFER_ASK_AGAIN_MINUTES } from "../src/billing/pass-service.js";
 import {
   applyPassAnswer,
@@ -23,10 +25,11 @@ import { RECONCILE_AGAIN_MINUTES, RECONCILE_FIRST_MINUTES } from "../src/billing
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { passes } from "../src/db/schema/pass.js";
+import { dealerSuppressions, passes } from "../src/db/schema/pass.js";
 import { actions, billingAccounts, customers, events, runs, searches } from "../src/db/schema.js";
-import { type Scope, systemRun } from "../src/db/scope.js";
+import { ClaimLost, type Scope, systemRun } from "../src/db/scope.js";
 import { secretPlaceholder } from "../src/secrets/vault.js";
+import { listedDealer } from "./dealer-list-fixtures.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 
 let database: Database;
@@ -147,11 +150,13 @@ async function offered(h: Harness, zip?: string) {
     ensureCustomerConversation(tx, who.customerId),
   );
   expect(await h.ambaron.passes.settleEarlier(who.customerId)).toEqual({ kind: "none" });
+  const reach = await reachOfTwo(h);
   const made = await h.ambaron.passes.offer({
     customerId: who.customerId,
     textKey: `offer-${randomUUID()}`,
     runId: run.id,
     conversationId,
+    reach,
   });
   if (!("action" in made)) {
     throw new Error("the pass was not offered");
@@ -161,7 +166,25 @@ async function offered(h: Harness, zip?: string) {
   if (!checkout) {
     throw new Error("no pass checkout was made");
   }
-  return { ...who, checkout, bound: FakePayments.customerIdFor(who.customerId) };
+  return { ...who, checkout, reach, bound: FakePayments.customerIdFor(who.customerId) };
+}
+
+/**
+ * A reach of two dealers on the list that publish a sales email, as the offer is made with: no
+ * checkout is made without a reach at or above PASS_REACH_MIN (2 here, the setting's default).
+ */
+async function reachOfTwo(h: Harness): Promise<StoredReach> {
+  const two = [await listedDealer(h), await listedDealer(h)];
+  const members = two.map((dealer) => ({
+    providerRef: dealer.providerRef,
+    dealerId: dealer.id,
+    listingId: null,
+    settled: true,
+  }));
+  const found = { dealersFound: 2, floor: false };
+  const counts = await systemRun(h.ambaron.db, (tx) => countMembers(tx, members, found));
+  expect(counts.reachable).toBe(2);
+  return { counts, members, found, at: h.clock.now() };
 }
 
 async function timezoneOf(h: Harness, customerId: string): Promise<string> {
@@ -174,7 +197,7 @@ async function timezoneOf(h: Harness, customerId: string): Promise<string> {
 describe("a pass offered by code", () => {
   it("is stored offered, for a checkout made for the bound customer, before its text goes out with the sealed link", async () => {
     const h = harness(database, { script: passScript });
-    const { phone, customerId, checkout, bound } = await offered(h);
+    const { phone, customerId, checkout, bound, reach } = await offered(h);
     expect(checkout.customerRef).toBe(customerId);
     expect(checkout.providerCustomerId).toBe(bound);
     expect(await onlyPass(h, customerId)).toMatchObject({
@@ -191,8 +214,69 @@ describe("a pass offered by code", () => {
     });
     expect(h.messaging.bodies(phone)).toEqual([
       "hi",
-      passOfferText(h.ambaron.config).replace(LINK, checkout.url),
+      passOfferText(h.ambaron.config, reach.counts).replace(LINK, checkout.url),
     ]);
+  });
+
+  it("is refused before the provider is asked when the reach is below PASS_REACH_MIN, and in its transaction when a no given meanwhile takes it below", async () => {
+    const h = harness(database, { script: passScript });
+    const { customerId, scope } = await buyer(h);
+    const [run] = await scope.run((tx) => tx.select({ id: runs.id }).from(runs).limit(1));
+    const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
+    const input = { customerId, runId: run?.id ?? "", conversationId };
+    const reach = await reachOfTwo(h);
+    // Below the minimum as worked out: no checkout is made at all.
+    const one = { ...reach, counts: { ...reach.counts, reachable: 1, byPublished: 1 } };
+    expect(await h.ambaron.passes.offer({ ...input, textKey: "below", reach: one })).toEqual({
+      refused: "reach_below_minimum",
+      stored: false,
+      counts: one.counts,
+    });
+    expect(fake(h).passCheckouts).toHaveLength(0);
+    // At the minimum as worked out, but one of its dealers says no while the checkout is made:
+    // counted again in the offer's transaction, it is below, so nothing is stored and the
+    // checkout is expired.
+    const make = fake(h).createPassCheckout.bind(fake(h));
+    fake(h).createPassCheckout = async (asked) => {
+      const checkout = await make(asked);
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.insert(dealerSuppressions).values({
+          scope: "dealer",
+          dealerId: reach.members[0]?.dealerId ?? "",
+          reason: "opt_out",
+        }),
+      );
+      return checkout;
+    };
+    const refused = await h.ambaron.passes.offer({ ...input, textKey: "meanwhile", reach });
+    expect(refused).toMatchObject({ refused: "reach_below_minimum", stored: false });
+    expect("counts" in refused && refused.counts).toMatchObject({ reachable: 1, saidNo: 1 });
+    expect(fake(h).passCheckouts).toHaveLength(1);
+    expect(fake(h).expired).toEqual([fake(h).passCheckouts[0]?.sessionId]);
+    expect(await passRows(h, customerId)).toHaveLength(0);
+  });
+
+  it("expires the checkout, and stores nothing, when the offer's transaction fails", async () => {
+    const h = harness(database, { script: passScript });
+    const { customerId, scope } = await buyer(h);
+    const [run] = await scope.run((tx) => tx.select({ id: runs.id }).from(runs).limit(1));
+    const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
+    const reach = await reachOfTwo(h);
+    // A claim no event holds: the transaction's first step throws, as it does for a run replaced.
+    const lost = { eventId: randomUUID(), attempt: 1, now: () => h.clock.now() };
+    await expect(
+      h.ambaron.passes.offer({
+        customerId,
+        textKey: "lost",
+        runId: run?.id ?? "",
+        conversationId,
+        reach,
+        claim: lost,
+      }),
+    ).rejects.toThrow(ClaimLost);
+    expect(fake(h).passCheckouts).toHaveLength(1);
+    expect(fake(h).expired).toEqual([fake(h).passCheckouts[0]?.sessionId]);
+    expect(await passRows(h, customerId)).toHaveLength(0);
   });
 
   it("is refused, storing nothing, while the buyer has a live pass or another open checkout", async () => {
@@ -205,6 +289,7 @@ describe("a pass offered by code", () => {
       textKey: "a second offer",
       runId: run?.id ?? "",
       conversationId,
+      reach: await reachOfTwo(h),
     });
     expect(again).toEqual({ refused: "has_open_checkout", stored: false });
     // The checkout made for it was never texted, and is expired at the provider as well.
@@ -225,6 +310,7 @@ describe("a pass offered by code", () => {
       textKey: "a third offer",
       runId: run?.id ?? "",
       conversationId,
+      reach: await reachOfTwo(h),
     });
     expect(whileLive).toEqual({ refused: "has_live_pass", stored: false });
     expect(fake(h).expired).toEqual([spare, fake(h).passCheckouts.at(-1)?.sessionId]);
@@ -244,6 +330,7 @@ describe("two runs of one event offering the pass", () => {
       textKey: "the event's offer",
       runId: run?.id ?? "",
       conversationId,
+      reach: await reachOfTwo(h),
     };
     // The first run stalls just after the provider made its checkout.
     const make = fake(h).createPassCheckout.bind(fake(h));
@@ -300,11 +387,13 @@ describe("a checkout the provider made", () => {
     const conversationId = await who.scope.run((tx) =>
       ensureCustomerConversation(tx, who.customerId),
     );
+    const reach = await reachOfTwo(h);
     const offer = h.ambaron.passes.offer({
       customerId: who.customerId,
       textKey: `offer-${randomUUID()}`,
       runId: run?.id ?? "",
       conversationId,
+      reach,
     });
     return { ...who, offer };
   }
@@ -670,6 +759,7 @@ describe("a pass through the Stripe adapter, with a fetch of the test's own", ()
       textKey: "offer-through-stripe",
       runId: run?.id ?? "",
       conversationId,
+      reach: await reachOfTwo(h),
     });
     expect("action" in made).toBe(true);
     const signer = new FakePayments({ webhookSecret: secret });
@@ -956,11 +1046,22 @@ describe("the text that says a pass is live", () => {
     );
   });
 
-  it("offers the pass with the price and length the settings give", () => {
-    expect(passOfferText({ PASS_PRICE_DOLLARS: 199, PASS_DAYS: 90 })).toBe(
-      `With a Buying Pass I email dealers I can reach for you, ask for their out-the-door prices in writing, and negotiate. Dealers don't get your name or number until you accept a quote. It's $199 once and lasts 90 days or until you buy a car. Start here: ${LINK}`,
+  it("offers the pass with the reach first, and the price and length the settings give", () => {
+    const two = {
+      dealersWithCar: 2,
+      dealersWithCarFloor: false,
+      dealersLooked: 2,
+      reachable: 2,
+      byAgreed: 0,
+      byPublished: 2,
+      notReachable: 0,
+      saidNo: 0,
+      notKnown: 0,
+    };
+    expect(passOfferText({ PASS_PRICE_DOLLARS: 199, PASS_DAYS: 90 }, two)).toBe(
+      `I found 2 Florida dealers with a car that matches your search. I can email 2 of them, because they publish a sales email. With a Buying Pass I email dealers I can reach for you, ask for their out-the-door prices in writing, and negotiate. Dealers don't get your name or number until you accept a quote. It's $199 once and lasts 90 days or until you buy a car. Start here: ${LINK}`,
     );
-    expect(passOfferText({ PASS_PRICE_DOLLARS: 1250, PASS_DAYS: 1 })).toContain(
+    expect(passOfferText({ PASS_PRICE_DOLLARS: 1250, PASS_DAYS: 1 }, two)).toContain(
       "It's $1,250 once and lasts 1 day or until you buy a car.",
     );
     // Nothing a pass does not promise.
@@ -973,9 +1074,9 @@ describe("the text that says a pass is live", () => {
       "within",
       "hours",
     ]) {
-      expect(passOfferText({ PASS_PRICE_DOLLARS: 199, PASS_DAYS: 90 }).toLowerCase()).not.toContain(
-        words,
-      );
+      expect(
+        passOfferText({ PASS_PRICE_DOLLARS: 199, PASS_DAYS: 90 }, two).toLowerCase(),
+      ).not.toContain(words);
     }
   });
 });

@@ -63,6 +63,7 @@ async function offerTextFor(h: Harness, customerId: string): Promise<string> {
   }
   return passOfferText(h.ambaron.config, {
     dealersWithCar: ask.dealersWithCar ?? 0,
+    dealersWithCarFloor: ask.dealersWithCarFloor === true,
     dealersLooked: ask.dealersLooked ?? 0,
     reachable: ask.reachable ?? 0,
     byAgreed: ask.byAgreed ?? 0,
@@ -364,7 +365,7 @@ async function timezoneOf(h: Harness, customerId: string): Promise<string> {
 }
 
 describe("who may buy a pass", () => {
-  it("is a buyer whose ZIP code is Florida's, by its first three digits, and no one else", () => {
+  it("is a buyer whose five-digit ZIP code the Florida table or the zipcodes package places in Florida, and no one else (through the tool: test/pass-decision.test.ts)", () => {
     for (const zip of ["32003", "32099", "33101", "33480", "34102", "34997", "32399"]) {
       expect(isFloridaZip(zip), zip).toBe(true);
     }

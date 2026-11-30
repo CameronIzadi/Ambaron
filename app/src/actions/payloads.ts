@@ -23,6 +23,12 @@ export const MessagePayload = z.object({
    */
   needs: z.enum(["comparisons"]).optional(),
   /**
+   * Set on the one text start_buying_pass records for an event: what code decided about the
+   * buyer's ask for the Buying Pass (docs/pass.md, "One decision an event"). A second call or a
+   * retry of the event finds this text by its key and reports this decision, in its own words.
+   */
+  passDecision: z.enum(["offer", "too_few_dealers", "not_in_state", "not_on_sale"]).optional(),
+  /**
    * Set when this text carries an approval link. The link's clock starts when the text is
    * really sent, and the text is not sent at all once its request has stopped waiting. If
    * the text clearly fails to send, its link is ended, and the request stops waiting
