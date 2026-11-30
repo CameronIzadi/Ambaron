@@ -41,6 +41,7 @@ import {
   WholeMessageCommands,
 } from "../src/billing/allowance.js";
 import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
+import { FakeMessaging } from "../src/channels/fake.js";
 import { isLinqOptOutKeyword } from "../src/channels/linq.js";
 import { RecipientOptedOut } from "../src/channels/types.js";
 import type { Database } from "../src/db/client.js";
@@ -1568,29 +1569,64 @@ describe("the opt-out words", () => {
   });
 
   it("read every message after which the texting provider blocks the number, so no buyer it blocked is one we think wants texts", () => {
-    // Written out here, as Linq's documentation was read on 2026-11-30, and not taken from the
-    // constant: dropping a keyword from the code must fail this test, not shrink it.
+    // Written out here, as Linq's documentation and API contract were read on 2026-11-30, and
+    // not taken from the constant: dropping a keyword from the code must fail this test, not
+    // shrink it. The keyword is the whole trimmed message.
     const provider = [
       "STOP",
       "UNSUBSCRIBE",
-      "OPTOUT",
       "CANCEL",
       "END",
       "QUIT",
+      " STOP\n",
+      "  QUIT ",
+      // "opt out" in any casing, with a space, a hyphen or neither.
       "OPT OUT",
       "opt out",
       "Opt Out",
       "OPT-OUT",
       "opt-out",
+      "Opt-Out",
       "oPt-OuT",
+      "OPTOUT",
+      "optout",
+      "OptOut",
+      " optout\n",
     ];
     for (const word of provider) {
-      expect(isLinqOptOutKeyword(word), word).toBe(true);
-      expect(readOptOut(word), word).toBe("off");
+      expect(isLinqOptOutKeyword(word), JSON.stringify(word)).toBe(true);
+      expect(readOptOut(word), JSON.stringify(word)).toBe("off");
     }
-    // Linq counts the six only in capitals; ours reads every casing. Neither reads a sentence.
-    expect(isLinqOptOutKeyword("stop")).toBe(false);
-    expect(isLinqOptOutKeyword("please stop texting me")).toBe(false);
+    // Linq counts the five only in exact upper case; ours reads every casing. Neither reads a
+    // sentence, and Linq reads no other joining of "opt out".
+    for (const word of [
+      "stop",
+      "Stop",
+      "Unsubscribe",
+      "cancel",
+      "End",
+      "quit",
+      "STOP!",
+      "opt  out",
+      "opt_out",
+      "opt out please",
+      "please stop texting me",
+    ]) {
+      expect(isLinqOptOutKeyword(word), word).toBe(false);
+    }
+  });
+
+  it("have the stand-in texting adapter play the provider's block by the same keywords", () => {
+    const fake = new FakeMessaging();
+    fake.readsOptOutKeywords = true;
+    const phone = newPhone();
+    for (const word of [" STOP\n", "optout", "Opt-Out", "opt out", "QUIT"]) {
+      fake.heard(phone, word);
+      expect(fake.optedOutAtProvider.has(phone), JSON.stringify(word)).toBe(true);
+      // Anything that is not a keyword lifts the block, a lower-case "stop" among them.
+      fake.heard(phone, "stop");
+      expect(fake.optedOutAtProvider.has(phone), JSON.stringify(word)).toBe(false);
+    }
   });
 
   it("turn alerts off for OPTOUT and back on for OPTIN, with the same fixed texts and no model run", async () => {

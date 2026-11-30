@@ -177,23 +177,28 @@ const LINQ_OPTED_OUT = { status: 403, code: 2024 } as const;
 
 /**
  * The whole messages after which Linq blocks every send to the number that sent one, by its
- * documentation as read on 2026-11-30: these six exactly as written, case and all, and "opt out"
- * in any casing with a space or a hyphen. Any other message lifts the block. Our own opt-out
- * reader (src/alerts/opt-out.ts) is wider and reads every one of them; the stand-in texting
- * adapter plays Linq's block from this list (src/channels/fake.ts).
+ * documentation and its published API contract as read on 2026-11-30. The keyword is the whole
+ * trimmed message: these five in exact upper case, and "opt out" (OPT_OUT_ANY_CASING) in any
+ * casing, with a space, a hyphen or neither, so "opt out", "Opt-Out" and "optout" all count.
+ * Any other message lifts the block. Our own opt-out reader (src/alerts/opt-out.ts) is wider
+ * and reads every one of them; the stand-in texting adapter plays Linq's block from
+ * isLinqOptOutKeyword (src/channels/fake.ts).
  */
 export const LINQ_OPT_OUT_KEYWORDS: readonly string[] = [
   "STOP",
   "UNSUBSCRIBE",
-  "OPTOUT",
   "CANCEL",
   "END",
   "QUIT",
 ];
 
+/** The contract's one exception to exact upper case: "opt out" in any casing and joining. */
+const OPT_OUT_ANY_CASING = /^opt[ -]?out$/i;
+
 /** Whether Linq, as documented, blocks a number that sent this whole message. */
 export function isLinqOptOutKeyword(body: string): boolean {
-  return LINQ_OPT_OUT_KEYWORDS.includes(body) || /^opt[ -]out$/i.test(body);
+  const trimmed = body.trim();
+  return LINQ_OPT_OUT_KEYWORDS.includes(trimmed) || OPT_OUT_ANY_CASING.test(trimmed);
 }
 
 /** A refusal that REFUSALS proves: nothing was queued. Its status and code are kept, as numbers. */
