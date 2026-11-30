@@ -416,6 +416,30 @@ const Env = z.object({
   PASS_PRICE_DOLLARS: wholeNumber(1, 10_000, 199),
   /** How many days a Buying Pass lasts from the moment it becomes live. */
   PASS_DAYS: wholeNumber(1, 365, 90),
+  // The dealer list, the waves and a dealer's no (docs/dealers.md, "The dealer list").
+  /** The most dealers one pass writes to, counted over the whole pass, a reopening included. */
+  PASS_DEALERS_MAX: wholeNumber(1, 50, 10),
+  /** The most dealers one wave of a pass writes to. */
+  PASS_WAVE_SIZE: wholeNumber(1, 50, 5),
+  /** Business days (Monday to Friday, Florida's clock) after the first wave's first email before the second may open. */
+  PASS_SECOND_WAVE_AFTER_BUSINESS_DAYS: wholeNumber(0, 30, 3),
+  /** The second wave opens only when fewer of the first wave's dealers than this gave a full written quote. */
+  PASS_SECOND_WAVE_MIN_QUOTES: wholeNumber(0, 50, 2),
+  /** The most emails sent or being sent in one dealer thread in any 24 hours. */
+  DEALER_EMAILS_PER_THREAD_PER_DAY: wholeNumber(1, 50, 3),
+  /** How many days a dealer's invite link works: a store may take weeks to answer. */
+  DEALER_INVITE_DAYS: wholeNumber(1, 365, 45),
+  /** How many days the link in a dealer's confirmation email works. */
+  DEALER_CONFIRM_DAYS: wholeNumber(1, 60, 14),
+  /**
+   * The local part of our one fixed address on DEALER_EMAIL_DOMAIN that a dealer's confirmation
+   * email comes from ("dealers" gives dealers@<domain>). Never "q-" and more, which is the form of
+   * a thread's address. Mail to it is no thread's, and is dropped as any such mail is.
+   */
+  DEALER_NOTICES_LOCAL_PART: z
+    .string()
+    .regex(/^[a-z0-9](?:[a-z0-9.-]{0,38}[a-z0-9])?$/)
+    .default("dealers"),
 
   // --- Long distance: shippers' quotes and the all-in number. ---
 });
@@ -765,6 +789,22 @@ function checkPassSettings(config: Config): void {
     }
   } else if (sesMissing.length === 0 || sesOptional.length > 0) {
     throw new SettingsError("the SES_ settings are given, but DEALER_EMAIL is not ses");
+  }
+  checkDealerListSettings(config);
+}
+
+/** The dealer list's and the waves' settings, which must agree with each other. */
+function checkDealerListSettings(config: Config): void {
+  if (config.PASS_WAVE_SIZE > config.PASS_DEALERS_MAX) {
+    throw new SettingsError("PASS_WAVE_SIZE must be at most PASS_DEALERS_MAX");
+  }
+  if (config.PASS_SECOND_WAVE_MIN_QUOTES > config.PASS_WAVE_SIZE) {
+    // The first wave could never hold that many quotes, so the second would always open.
+    throw new SettingsError("PASS_SECOND_WAVE_MIN_QUOTES must be at most PASS_WAVE_SIZE");
+  }
+  if (config.DEALER_NOTICES_LOCAL_PART.startsWith("q-")) {
+    // That is the form of a thread's address, and mail to one finds a buyer.
+    throw new SettingsError("DEALER_NOTICES_LOCAL_PART must not start with q-");
   }
 }
 
