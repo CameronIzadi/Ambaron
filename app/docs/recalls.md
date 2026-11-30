@@ -2,7 +2,7 @@
 
 How Ambaron reads the safety agency's recall campaigns for a car's model year, make and model, and hands a clean, typed answer on. The code is in `src/recalls/`. It is built on the shape of listings (`docs/listings.md`): a provider behind a desk, cleaned once, errors in fixed words, a daily cap.
 
-What it is for: on the Plus plan a card carries one line of red flags that code works out from stored fields, never a model, and one flag is the recalls NHTSA lists for the car's model year, make and model (decided by Cameron on 2026-11-29). This contract covers everything up to the clean answer. The card's wording and where the answer is stored on a listing are another part's, and are not here.
+What it is for: on the Plus plan a card carries one line of red flags that code works out from stored fields, never a model, and one flag is the recalls NHTSA lists for the car's model year, make and model (decided by Cameron on 2026-11-29). This contract covers everything up to the clean answer, and where the desk is asked ("Where the lookups are made"). The card's wording and how the answer is stored on a listing are in `docs/listings.md` ("Red flags", "Stored rows").
 
 The provider is NHTSA's public recalls API (`https://api.nhtsa.gov`, keyless, read-only GET requests). Its documentation (nhtsa.gov/nhtsa-datasets-and-apis, the Recalls section) was read on 29 November 2026, together with its terms of use, the recalls page, the recall data dictionary and vPIC's documentation. The same day one investigation made about forty keyless requests to the API by hand, outside this code: `recallsByVehicle` for a handful of model years, makes and models and their spellings, the helper lists of years, makes and models, and one lookup by campaign number.
 
@@ -110,7 +110,20 @@ A test can set an answer for any model year, make and model (`setAnswer`, with r
 
 `RECALLS` (`nhtsa` or `stand-in`; unset means the stand-in outside production and off in production, as `LISTINGS` does; production refuses `stand-in`, in `checkFeatureSettings` and again where `src/app.ts` wires it), `NHTSA_BASE_URL` (must be https; default `https://api.nhtsa.gov`), `RECALLS_DAILY_MAX` (a whole number from 0 to 10,000; default 300). NHTSA needs no key, so there is no key setting. All three are in the plan's features' section of `src/config.ts` and `.env.example`.
 
-`src/app.ts` builds the provider and the desk, and hands the desk to the runner, which puts it on the tool context as `recalls`. A test may pass its own provider (`recallProvider`) or the desk's log (`recallsLog`). No tool and no part of the scheduled check reads the desk yet.
+`src/app.ts` builds the provider and the desk, and hands the desk to the runner, which puts it on the tool context as `recalls`, and to the scheduled check. A test may pass its own provider (`recallProvider`) or the desk's log (`recallsLog`).
+
+`RECALL_LOOKUPS_AT_SAVE` (a whole number from 0 to 5; default 3) and `RECALL_LOOKUPS_PER_CHECK` (from 0 to 10; default 3) cap the lookups of one save and of one check ("Where the lookups are made"). Both are in the same section.
+
+## Where the lookups are made
+
+Only for a buyer whose plan has red flags (`entitlementsFor(...).redFlags`, Plus), and only when the desk is connected: a Free buyer costs no lookup, since nobody would see the answer. Two places, both outside any transaction, as the statistics calls of listings are made (`docs/searches.md`):
+
+- **At a save or a change of a search** (`recallsForFirstCards` in `src/searches/tools.ts`): for the distinct model year, make and model of the cars that will be the read-back's cards, at most `RECALL_LOOKUPS_AT_SAVE`. The first `not_asked` stops the lookups, since the buyer is waiting for the read-back, with one line in the desk's fixed words on the run's record; it never fails the save. The answers are stored on every first result of each looked-up group when the rows are inserted, in the buyer's scope: the run role may insert the three columns and can never update them. A retried event that finds its recorded text makes no lookup.
+- **At a scheduled check** (`lookUpRecalls` in `src/searches/check.ts`, as the owner role): for the cars the check's event is likely to offer or tell of that have no `recalls_checked_at` yet, a likely price drop first (a car stored before the buyer was on Plus, say) and then the likely new cars, at most `RECALL_LOOKUPS_PER_CHECK` distinct groups. The first `not_asked` stops the lookups of that check and fails nothing. The answers are written in the check's own transaction by `recordRecalls` in `src/listings/store.ts`, on every row of the search of that group with no answer yet.
+
+What is stored (`recallsToStore`): `listed` stores the campaign count, the park warning and `checkedAt`; `not_matched` stores a null count, a null park warning and `checkedAt`, so that it is not asked again at every check and no flag is shown; `not_asked` stores nothing. A lookup is by the stored `year`, `make` and `model` exactly as they are, and two spellings are two groups.
+
+**An answer is never refreshed.** Once a row has `recalls_checked_at`, nothing asks about it again: the check asks only about rows with none, and the check's refresh of a car's facts leaves the three columns alone. So a recall NHTSA lists after the row was stored is not seen until the car is stored again (a new search, or a new row after the old one ran out).
 
 ## Tests this contract needs
 
@@ -118,7 +131,7 @@ The adapter (`test/recalls-nhtsa.test.ts`, with its own `fetch`): its notice say
 
 The desk (`test/recalls-desk.test.ts`): every odd form of a campaign number dropped and the rest kept; the `V` pattern; duplicates counted once; the park flags as `true`, `false`, a string, a number and absent; the date in `DD/MM/YYYY` and in other forms, and days that do not exist; the bound on records read; no free text in anything returned or logged; a miss kept apart from a known model with no campaign; one attempt with the names trimmed; a failure never read as zero, and not kept; an answer of another shape read as a failure; off with no provider; a query refused before asking; the cache's hit in any letter case, its expiry after a day, its bound and one request for two lookups at once; copies handed out; the cap, its one log line a day, its restart at midnight UTC and a cap of 0.
 
-The stand-in (`test/recalls-fake.test.ts`): its fixed answers and its helpers. The settings (`test/config.test.ts`): defaults, `.env.example`, the stand-in refused in production, values refused by name and never by value. The wiring and the boundaries (`test/recalls-wiring.test.ts`): the stand-in by default, NHTSA at the address set, the cap from its setting, a provider passed by a test, off in production and the stand-in refused there; no file outside `src/recalls/` but `src/app.ts` names a provider; only the desk calls one; nothing in `src/recalls/` imports the database, a model, a tool or anything of a buyer.
+The stand-in (`test/recalls-fake.test.ts`): its fixed answers and its helpers. Where the lookups are made (`test/recalls-lookups.test.ts`): as `docs/searches.md`, "Tests this contract needs", lists them. The settings (`test/config.test.ts`): defaults, `.env.example`, the stand-in refused in production, values refused by name and never by value. The wiring and the boundaries (`test/recalls-wiring.test.ts`): the stand-in by default, NHTSA at the address set, the cap from its setting, a provider passed by a test, off in production and the stand-in refused there; no file outside `src/recalls/` but `src/app.ts` names a provider; only the desk calls one; nothing in `src/recalls/` imports the database, a model, a tool or anything of a buyer.
 
 ## Choices made here that Cameron should confirm
 
@@ -133,4 +146,6 @@ The stand-in (`test/recalls-fake.test.ts`): its fixed answers and its helpers. T
 - An unknown spelling is a miss. The listing provider's make and model do not always match NHTSA's: "C-Class" against NHTSA's "C300", "Silverado" against "SILVERADO 1500". NHTSA's own lists of names (`products/vehicle/models`) were found unusable: truncated, with duplicates, missing models that do have recalls (no CR-V for 2019), and listing names that `recallsByVehicle` then refuses ("CIVIC HATCH"). No other spelling is tried.
 - The park flags are incomplete for older campaigns, so a false `parkWarning` says nothing.
 - The cache and the cap are per process and lost on restart.
+- An answer stored on a listing is never refreshed: a recall listed after the row was stored is not seen until the car is stored again.
+- A save stops its lookups at the first that could not be made, so its other groups go without an answer. A first result is looked up only when it is of a read-back card's group: a check never offers a first result as news, so one that `show_matches` shows later carries no recall flag unless its price drops and a check looks it up then, or another row of its group in the same search was looked up.
 - Units affected, dates of manufacture and the owner-notification date are not in `recallsByVehicle`, and are not used.
