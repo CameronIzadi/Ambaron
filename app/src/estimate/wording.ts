@@ -16,6 +16,7 @@ import {
   highestCountyRate,
   surtaxCounties,
 } from "./florida.js";
+import { isShippingTableSource } from "./shipping.js";
 import { stateRate } from "./states.js";
 import type {
   Assumption,
@@ -58,6 +59,10 @@ function hundreds(amount: number): number {
 
 /** The second line of a tax-only card. */
 export const TAX_ONLY_NOT_INCLUDED = "Local taxes and fees not included";
+
+/** A shipping line from the shipping table itself, by the table's own source (shipping.ts). */
+const fromShippingTable = (line: EstimateLine) =>
+  line.source.from === "table" && isShippingTableSource(line.source.source);
 
 const hasShipping = (estimate: OutTheDoorEstimate) =>
   estimate.available && estimate.lines.some((line) => line.kind === "shipping");
@@ -243,12 +248,13 @@ export function breakdownItems(
       case "state_fees":
         return stateFeesItem(line, estimate.assumptions);
       case "shipping":
-        // Chosen by the line itself: one from the shipping table carries the table's source and
-        // says what it is; a caller's own line (none yet) is named only as shipping, since code
-        // cannot say more of it, whatever else the estimate assumes.
+        // Chosen by the line itself: one whose source is one of the shipping table's own says
+        // what it is; any other line, a caller's own with a citation of its own among them, is
+        // named only as shipping, since code cannot say more of it, whatever else the estimate
+        // assumes.
         return item(
           "shipping",
-          line.source.from === "table"
+          fromShippingTable(line)
             ? "Shipping, a typical open-carrier haul of this distance"
             : "Shipping",
           rangeText(line.low, line.high),
@@ -345,7 +351,7 @@ export function breakdownText(estimate: OutTheDoorEstimate, facts: BreakdownFact
   // The shipping sentence describes the table's line, so it is said only when that line is in
   // the estimate: an estimate that assumes shipping_typical without it says nothing of shipping.
   const tableShipping = estimate.lines.some(
-    (line) => line.kind === "shipping" && line.source.from === "table",
+    (line) => line.kind === "shipping" && fromShippingTable(line),
   );
   const assumed = estimate.assumptions
     .filter((assumption) => assumption !== "shipping_typical" || tableShipping)

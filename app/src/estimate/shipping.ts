@@ -88,6 +88,16 @@ export const SHIPPING_BANDS: readonly ShippingBand[] = [
   },
 ];
 
+/**
+ * Whether a line's source is one of this table's own bands: the very source object shippingLine
+ * gives its line, which the estimator keeps on the line. The wording names a line a typical haul,
+ * and says it is untaxed, only by this test, so another caller's line with a citation of its own
+ * (a taxed dealer delivery, say) is never worded as the table's (the review of 2026-11-30).
+ */
+export function isShippingTableSource(source: FigureSource): boolean {
+  return SHIPPING_BANDS.some((band) => band.cost.source === source);
+}
+
 /** The range SHIPPING_FROM_MILES may take (src/config.ts holds the setting itself). */
 export const SHIPPING_FROM_MILES_MIN = 50;
 export const SHIPPING_FROM_MILES_MAX = 500;

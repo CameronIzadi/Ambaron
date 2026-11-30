@@ -11,6 +11,7 @@ import {
   storedCarEstimate,
 } from "../src/estimate/listing.js";
 import {
+  isShippingTableSource,
   SHIPPING_BANDS,
   SHIPPING_SOURCES,
   shippingBand,
@@ -366,5 +367,52 @@ describe("the breakdown with shipping", () => {
     );
     // The sentence goes with the assumption, which only storedCarEstimate adds.
     expect(breakdownText(estimate, facts)).not.toContain(SHIPPING_TYPICAL);
+  });
+
+  it("words a caller's own sourced line plainly: a taxed dealer delivery is no typical haul", () => {
+    // The review's case: a dealer's own delivery charge of $410, taxed, with a citation of its
+    // own, and the estimate claiming shipping_typical as well. $30,000 + 6% of $30,410 ($1,825) +
+    // $50 + $80 to $391 + $410: $32,365 to $32,676.
+    const delivery = {
+      kind: "shipping",
+      low: 410,
+      high: 410,
+      taxed: true,
+      source: {
+        citation: "The dealer's own delivery charge, as its page lists it",
+        readOn: "2026-11-30",
+      },
+    } as const;
+    const own = available(
+      estimateOutTheDoor(
+        {
+          priceDollars: 30_000,
+          buyerZip: MIAMI,
+          dealerState: "FL",
+          dealerFee: { kind: "none" },
+          extras: [delivery],
+        },
+        NOW,
+      ),
+    );
+    expect(own.lines.at(-1)?.source).toEqual({ from: "table", source: delivery.source });
+    const claimed: OutTheDoorEstimate = {
+      ...own,
+      assumptions: [...own.assumptions, "shipping_typical"],
+    };
+    const lines = breakdownText(claimed, facts).split("\n");
+    expect(lines).toContain("Florida sales tax, 6%: $1,825");
+    expect(lines).toContain("Shipping: $410");
+    expect(lines).toContain("Total, with shipping: $32,365 to $32,676");
+    expect(lines).not.toContain(SHIPPING_TYPICAL);
+    expect(lines.some((line) => line.includes("haul") || line.includes("not taxed"))).toBe(false);
+    // Only the table's own source objects count: a copy of a band's citation is not the table's.
+    const band = SHIPPING_BANDS[0];
+    if (band === undefined) {
+      throw new Error("the table has bands");
+    }
+    expect(isShippingTableSource(band.cost.source)).toBe(true);
+    expect(isShippingTableSource({ ...band.cost.source })).toBe(false);
+    expect(isShippingTableSource(delivery.source)).toBe(false);
   });
 });
