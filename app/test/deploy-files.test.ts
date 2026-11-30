@@ -554,25 +554,23 @@ describe("the Node version", () => {
 });
 
 describe("the workflow", () => {
-  it("runs on a push to main and by hand, and never on a pull request or a push to agent-build", () => {
+  it("runs once a day and by hand, and never on a pull request or a push", () => {
     const on = topBlock("on");
     const triggers = on
       .filter(({ text }) => indent(text) === 2 && text.trim() !== "")
       .map(({ text }) => text.trim().replace(/:.*$/, ""));
-    expect(triggers.sort(), "the workflow's triggers").toEqual(["push", "workflow_dispatch"]);
+    expect(triggers.sort(), "the workflow's triggers").toEqual(["schedule", "workflow_dispatch"]);
     expect(
       WORKFLOW_LINES.some((text) => !text.trim().startsWith("#") && /pull_request/.test(text)),
       "the workflow must not run on pull_request: a merge waits for nothing",
     ).toBe(false);
-    const branches = on.find(({ text }) => /^\s+branches:/.test(text));
-    const list = /^\s+branches:\s*\[([^\]]*)\]\s*$/.exec(branches?.text ?? "");
-    expect(list, "push names its branches as [main]").not.toBeNull();
-    const names = (list?.[1] ?? "")
-      .split(",")
-      .map((name) => name.trim().replace(/^["']|["']$/g, ""));
-    // Main alone: agent-build is always the same commit, and naming both ran everything twice.
-    expect(names.sort(), "the branches a push runs the checks on").toEqual(["main"]);
-    expect(on.some(({ text }) => /branches-ignore|tags/.test(text))).toBe(false);
+    // Not on a push either: a run is about half an hour of the account's minutes, and on every
+    // merge the month's allowance was gone in a week.
+    expect(on.some(({ text }) => /^\s+(push|branches|paths|tags)/.test(text))).toBe(false);
+    // One schedule, once a day: minute and hour fixed, every day of every month.
+    const crons = on.filter(({ text }) => /^\s+- cron:/.test(text));
+    expect(crons).toHaveLength(1);
+    expect(crons[0]?.text.trim()).toMatch(/^- cron: "\d{1,2} \d{1,2} \* \* \*"$/);
   });
 
   it("runs no bare npx: every npx refuses to fetch a package", () => {

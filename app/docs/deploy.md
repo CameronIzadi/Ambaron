@@ -176,7 +176,7 @@ Check: the welcome and one answer arrive on the phone, the log line is absent, a
 
 ### 8. The checks on GitHub
 
-`.github/workflows/checks.yml` runs the tests on GitHub after every merge into `main` that changes the app (`main` alone: `agent-build` is always brought to the same commit, so one run covers both): once on the in-process database, once on a PostgreSQL the job starts for itself. Neither needs anything from you. A third job runs them on Neon's `test` branch once the repository knows its address. In your own terminal:
+`.github/workflows/checks.yml` runs the tests on GitHub, on Linux, once a day on `main` and whenever it is started by hand, never on a merge: once on the in-process database, once on a PostgreSQL the job starts for itself. Both suites are run on the lead's machine before every merge, so this is the proof on another system, and a run costs about half an hour of the account's Actions minutes. Neither needs anything from you. A third job runs them on Neon's `test` branch once the repository knows its address. In your own terminal:
 
 ```powershell
 gh secret set TEST_DATABASE_URL -R CameronIzadi/Ambaron
@@ -184,7 +184,7 @@ gh secret set TEST_DATABASE_URL -R CameronIzadi/Ambaron
 
 It asks for the value: paste the **`test`** branch's direct address from step 2, never production's. The value is encrypted on your machine before it is sent and cannot be read back.
 
-Check: after the next merge that changes the app, the Actions page of the repository shows "Checks after a merge" with three green jobs. Open the third, "Tests on the hosted test branch": its step "Run the tests on the hosted test branch" must have run. Before the secret is set that job is green too, and its one step says the hosted database was NOT tested: green there means nothing by itself. A failure sends an email from GitHub and never holds a merge.
+Check: start it by hand (the Actions page, "Checks on Linux", "Run workflow" on `main`; or `gh workflow run checks.yml -R CameronIzadi/Ambaron --ref main` in your own terminal) and, about half an hour later, the Actions page shows that run with three green jobs. Open the third, "Tests on the hosted test branch": its step "Run the tests on the hosted test branch" must have run. Before the secret is set that job is green too, and its one step says the hosted database was NOT tested: green there means nothing by itself. A failure sends an email from GitHub and holds nothing.
 
 The lead session can also have the same tests run on the `test` branch from this machine, once, to see the hosted database take the migrations as an owner that is not a superuser. Cameron runs it in his own terminal, from the `app` folder, so that the address is never in a session's sight:
 
@@ -227,13 +227,13 @@ Live mode is the same three settings from Stripe's live side and a second endpoi
 
 ## Deploying a new version
 
-`render.yaml` sets `autoDeployTrigger` to `off`: a merge into `main` deploys nothing by itself. To deploy, open the service in Render and start a manual deploy of the latest commit. The label of that button was not checked when this was written.
+`render.yaml` sets `autoDeployTrigger` to `off`: a merge into `main` deploys nothing by itself. Before a deploy, start the checks on GitHub by hand as step 8 says and read their result: deploy only from a commit whose run is green. Then open the service in Render and start a manual deploy of the latest commit. The label of that button was not checked when this was written.
 
 At each deploy Render builds, runs the migrations, starts the new server, waits for `/health`, moves traffic, and a minute later tells the old server to stop. The old server finishes the texts it is answering for up to 50 seconds (`STOP_GRACE_SECONDS`), then puts back what is still unfinished for the new server to take within seconds, and exits. One kind of work is not handed over: a buyer's event whose text was being sent at that very moment keeps its hold, and the new server takes it ten minutes later, once the text's outcome has been settled as unknown. Its log ends with `Stopped: all running work finished.` or with one line that counts what was handed over, what was kept and whether a housekeeping pass was cut off. If the old server's log ends with neither, Render ended it before it was done, and its work waits the ten minutes. `maxShutdownDelaySeconds` in `render.yaml` is 60 and must stay at least five more than `STOP_GRACE_SECONDS`.
 
 Changing a setting on the Environment page starts a deploy as well.
 
-When Cameron wants merges to deploy by themselves, change `autoDeployTrigger` to `checksPass`: Render then deploys a commit on `main` only after the checks on GitHub have passed for it.
+When Cameron wants merges to deploy by themselves, `autoDeployTrigger` can be `checksPass`: Render then deploys a commit on `main` only after the checks on GitHub have passed for it. That needs the workflow to run on every push to `main` again, which was stopped on 30 November 2026 for what it costs in Actions minutes; the two go together.
 
 ## When something goes wrong
 
