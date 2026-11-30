@@ -1,7 +1,8 @@
 // The two events the Buying Pass handles: a dealer's email in (dealer.message) and a payment
-// provider's word about a pass (pass.changed). Their shapes are fixed. Until the dealer channel
-// wires a dealer's email, the router drops one before anything of it is stored; a pass's change
-// is taken in since the pass's payment (docs/pass.md), and asks no model.
+// provider's word about a pass (pass.changed). Their shapes are fixed, and the router takes
+// both in: a pass's change asks no model (docs/pass.md), and a dealer's email is stored in its
+// thread (test/dealers-route.test.ts). A dealer's email to an address that is no thread's is
+// dropped before anything of it is stored.
 
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -9,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
 import { events, messages, runs } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
-import { NOT_TAKEN_IN, NOT_TAKEN_IN_REASON } from "../src/events/router.js";
+import { NO_THREAD_REASON, NOT_TAKEN_IN } from "../src/events/router.js";
 import {
   DEALER_TEXT_MAX,
   DealerMessage,
@@ -97,22 +98,22 @@ describe("the shape of a dealer's email and of a pass's change", () => {
   });
 });
 
-describe("the router, before the dealer channel wires a dealer's email", () => {
-  it("lists a dealer's email alone as not taken in", () => {
-    expect([...NOT_TAKEN_IN].sort()).toEqual(["dealer.message"]);
+describe("the router, now that it takes both in", () => {
+  it("has nothing on the list of kinds it does not take in yet", () => {
+    expect([...NOT_TAKEN_IN]).toEqual([]);
   });
 
-  it("drops a dealer's email from a webhook, and stores no event, no message and no run", async () => {
+  it("drops a dealer's email to an address that is no thread's, and stores no event, no message and no run", async () => {
     const h = harness(database, { script: replyOnce("should never be sent") });
     const before = await counts(h.ambaron.db);
     expect(await h.ambaron.router.ingestExternal(dealerEmail())).toEqual({
       status: "dropped",
-      reason: NOT_TAKEN_IN_REASON,
+      reason: NO_THREAD_REASON,
     });
     // The same through the door code uses.
     expect(await h.ambaron.router.ingest(DealerMessage.parse(dealerEmail()))).toEqual({
       status: "dropped",
-      reason: NOT_TAKEN_IN_REASON,
+      reason: NO_THREAD_REASON,
     });
     expect(await counts(h.ambaron.db)).toEqual(before);
     expect(h.model.requests).toHaveLength(0);

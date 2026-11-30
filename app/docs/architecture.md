@@ -56,7 +56,7 @@ This came from the first run on the real model (15 November 2026, before the for
 
 ## Which model answers
 
-Five settings name a model each: `MODEL_TALK` for a run the buyer's text began, `MODEL_ACT` for a step that asks for a tool that acts, `MODEL_OUTSIDE` for a run started by a report from outside, `MODEL_ALERTS` for an alert run, and `MODEL_DEALER` for a run a dealer's email starts, which nothing starts yet. The README's "Which model answers" has the defaults.
+Five settings name a model each: `MODEL_TALK` for a run the buyer's text began, `MODEL_ACT` for a step that asks for a tool that acts, `MODEL_OUTSIDE` for a run started by a report from outside, `MODEL_ALERTS` for an alert run, and `MODEL_DEALER` for a run a dealer's email will start: a dealer's email is stored and starts no model run yet. The README's "Which model answers" has the defaults.
 
 The move from the first model to the acting one is made in `runModel` (`src/agent/runner.ts`), inside one run and one claim on the event:
 
@@ -71,13 +71,13 @@ A run started by a report from outside, and an alert run, are offered no tool th
 
 ## Trust levels
 
-| Started by                                                     | Trust         | Tools offered                                                                                                |
-| -------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------ |
-| The buyer's own text                                           | `customer`    | Every tool of that level (`propose_payment` only with `PAY_ON_BEHALF=stand-in`)                              |
-| A report from outside                                          | `third_party` | `reply_to_customer`, `remember_observation`, `create_task`                                                   |
-| A check that found cars (`search.found`)                       | `alert`       | `send_alert`, `send_nothing`, and nothing else                                                               |
-| A timer, an approval tap, a change of plan or of a Buying Pass | `system`      | None: no model run, code sends fixed wording or nothing                                                      |
-| A dealer's email (`dealer.message`)                            | `dealer`      | None yet. The router drops the event before storing it until the dealer channel wires it (`docs/dealers.md`) |
+| Started by                                                     | Trust         | Tools offered                                                                                                      |
+| -------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| The buyer's own text                                           | `customer`    | Every tool of that level (`propose_payment` only with `PAY_ON_BEHALF=stand-in`)                                    |
+| A report from outside                                          | `third_party` | `reply_to_customer`, `remember_observation`, `create_task`                                                         |
+| A check that found cars (`search.found`)                       | `alert`       | `send_alert`, `send_nothing`, and nothing else                                                                     |
+| A timer, an approval tap, a change of plan or of a Buying Pass | `system`      | None: no model run, code sends fixed wording or nothing                                                            |
+| A dealer's email (`dealer.message`)                            | `dealer`      | None yet: no model run. Code stores the email in its thread, once, and tells the buyer nothing (`docs/dealers.md`) |
 
 A run that reads someone else's words can tell the buyer about them and take notes. It cannot pay or change a search, whatever those words say. An alert run reads a listings provider's data and can send one alert or nothing; the tools of every other level leave `alert` out, and the two alert tools name it alone. This is enforced twice: the tools are not offered, and `executeTool` refuses a tool the run was not offered.
 

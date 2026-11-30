@@ -403,13 +403,13 @@ describe("the action record", () => {
         grant: allowMessageToCustomer(),
       }),
     );
-    // The dispatch reads the time as it begins, and the claim then waits two seconds, as it
-    // would behind the buyer's lock: by the time it claims, quiet hours have begun.
+    // The dispatch begins at 8:59:59 and the claim waits two seconds behind the buyer's lock
+    // before it first reads the clock: by then quiet hours have begun. (The dispatch reads no
+    // clock before the claim's lock since the dealer channel's fix of 2026-11-29.)
     const read = h.clock.now.bind(h.clock);
     vi.spyOn(h.clock, "now").mockImplementationOnce(() => {
-      const at = read();
       h.clock.advanceMinutes(2 / 60);
-      return at;
+      return read();
     });
     const result = await h.ambaron.outbox.dispatch(scope, action.id);
     expect(result).toMatchObject({ status: "failed", error: UNASKED_HELD.quiet });

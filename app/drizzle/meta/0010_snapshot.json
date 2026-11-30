@@ -1,5 +1,5 @@
 {
-  "id": "a7e60932-f769-4337-9f15-755c632bc1b9",
+  "id": "3eef2b90-7f69-4327-b9c3-c0ab965c3c00",
   "prevId": "90dd7878-5373-4a70-8f56-a4a421556343",
   "version": "7",
   "dialect": "postgresql",
@@ -831,28 +831,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "events_unfinished": {
-          "name": "events_unfinished",
-          "columns": [
-            {
-              "expression": "customer_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "arrival",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"events\".\"status\" in ('received', 'failed', 'processing')",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -1087,6 +1065,18 @@
         "price_with_fees": {
           "name": "price_with_fees",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "estimated_dealer_fees": {
+          "name": "estimated_dealer_fees",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fee_disclosure": {
+          "name": "fee_disclosure",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },

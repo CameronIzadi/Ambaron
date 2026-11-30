@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
 import { customerCards, customerIdentities, events, messages } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { openThread } from "../src/dealers/threads.js";
 import type { InboundEvent } from "../src/events/types.js";
 import {
   everythingTheModelSaw,
@@ -277,7 +278,8 @@ describe("event router", () => {
   it("stores every kind of event that names a customer under the arrival lock, and drops one for a customer nobody has as before", async () => {
     // Nothing is run: only what the router stored and answered is looked at.
     const h = harness(database, { queueMode: "manual" });
-    const text = await h.text(newPhone(), "hi");
+    const textPhone = newPhone();
+    const text = await h.text(textPhone, "hi");
     if (text.status !== "accepted") {
       throw new Error("expected the text to be accepted");
     }
@@ -334,8 +336,30 @@ describe("event router", () => {
         providerPaymentId: null,
       },
     ];
+    // A dealer's email names its buyer by its thread's address, found before it is stored: it is
+    // stored under the same lock, and after the events stored before it.
+    const scope = await h.scopeFor(textPhone);
+    const thread = await scope.run((tx) =>
+      openThread(tx, {
+        customerId: text.customerId,
+        counterparty: "dealer",
+        theirAddress: "sales@dealer.example",
+        domain: "deals.example.com",
+      }),
+    );
+    const dealerEmail: InboundEvent = {
+      type: "dealer.message",
+      source: "stand-in",
+      externalId: "lock-known-email",
+      to: thread.ourAddress.toUpperCase(),
+      from: "sales@dealer.example",
+      subject: "Re: the CR-V",
+      text: "Out the door is $27,412.50.",
+      attachments: [],
+      verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "pass" },
+    };
     const arrivals: number[] = [];
-    for (const event of naming(text.customerId, "known")) {
+    for (const event of [...naming(text.customerId, "known"), dealerEmail]) {
       const result = await h.ambaron.router.ingest(event);
       if (result.status !== "accepted") {
         throw new Error(`expected ${event.type} to be accepted, got ${result.status}`);

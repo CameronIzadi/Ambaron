@@ -60,6 +60,8 @@ export function carDetailsForModel(row: ListingRow) {
     ...carForModel(row),
     number_shown_with: row.shownSeq,
     price_with_fees: row.priceWithFees,
+    estimated_dealer_fees: row.estimatedDealerFees,
+    fee_disclosure: row.feeDisclosure,
     price_when_shown: row.shownPrice,
     body_type: row.bodyType,
     drivetrain: row.drivetrain,

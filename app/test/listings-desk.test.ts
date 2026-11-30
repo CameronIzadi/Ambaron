@@ -18,7 +18,7 @@ import {
   readListedAt,
   STOCK_MARKERS,
 } from "../src/listings/desk.js";
-import { ListingSearchError } from "../src/listings/types.js";
+import { FEE_DISCLOSURES, ListingSearchError } from "../src/listings/types.js";
 import { listingQuery, realPhotos, StubProvider, stubDesk, visorRow } from "./listing-fixtures.js";
 
 const NOW = new Date("2026-11-27T15:00:00.000Z");
@@ -41,6 +41,8 @@ const CLEAN_KEYS = [
   "miles",
   "price",
   "priceWithFees",
+  "estimatedDealerFees",
+  "feeDisclosure",
   "daysOnMarket",
   "listedAt",
   "inventoryType",
@@ -134,6 +136,79 @@ describe("what the desk takes from an answer", () => {
     const car = cleanListing(visorRow(over), CONTEXT) as unknown as Record<string, unknown>;
     expect(car).toBeDefined();
     expect(car[field]).toBeNull();
+  });
+
+  it("takes the dealer's fee and how the listing shows it, in the forms Visor documents", () => {
+    for (const word of FEE_DISCLOSURES) {
+      const car = cleanListing(
+        visorRow({ estimated_dealer_fees: 1_299, fee_disclosure: word }),
+        CONTEXT,
+      );
+      expect(car, word).toMatchObject({ estimatedDealerFees: 1_299, feeDisclosure: word });
+    }
+    expect(FEE_DISCLOSURES).toEqual([
+      "itemized",
+      "included",
+      "added",
+      "no_dealer_fees",
+      "not_disclosed",
+    ]);
+    expect(cleanListing(visorRow({ estimated_dealer_fees: 0 }), CONTEXT)?.estimatedDealerFees).toBe(
+      0,
+    );
+    expect(
+      cleanListing(visorRow({ estimated_dealer_fees: 2_000_000 }), CONTEXT)?.estimatedDealerFees,
+    ).toBe(2_000_000);
+    // A row that leaves both out, or gives null, as most answers may, is kept with neither.
+    for (const over of [{}, { estimated_dealer_fees: null, fee_disclosure: null }]) {
+      expect(cleanListing(visorRow(over), CONTEXT)).toMatchObject({
+        estimatedDealerFees: null,
+        feeDisclosure: null,
+      });
+    }
+  });
+
+  it.each<[string, unknown]>([
+    ["a string number", "999"],
+    ["a negative", -1],
+    ["a fraction", 999.5],
+    ["a figure over 2,000,000", 2_000_001],
+    ["an object", { amount: 999 }],
+    ["a list", [999]],
+    ["true", true],
+    ["not a number", Number.NaN],
+    ["infinity", Number.POSITIVE_INFINITY],
+  ])("keeps a car whose dealer's fee is %s, with the fee left empty", (_what, value) => {
+    const car = cleanListing(
+      visorRow({ estimated_dealer_fees: value, fee_disclosure: "added" }),
+      CONTEXT,
+    );
+    expect(car).toBeDefined();
+    expect(car?.estimatedDealerFees).toBeNull();
+    expect(car?.feeDisclosure).toBe("added");
+  });
+
+  it.each<[string, unknown]>([
+    ["an unknown word", "hidden"],
+    ["a word near one, in plain words", "no dealer fees"],
+    ["a word near one, hyphenated", "not-disclosed"],
+    ["a different letter case", "Itemized"],
+    ["upper case", "NOT_DISCLOSED"],
+    ["a leading space", " included"],
+    ["a trailing space", "added "],
+    ["a word with an invisible character", `itemized${String.fromCharCode(0x200b)}`],
+    ["an empty string", ""],
+    ["an object", { value: "itemized" }],
+    ["a list", ["itemized"]],
+    ["a number", 1],
+  ])("keeps a car whose fee disclosure is %s, with the disclosure left empty", (_what, value) => {
+    const car = cleanListing(
+      visorRow({ fee_disclosure: value, estimated_dealer_fees: 799 }),
+      CONTEXT,
+    );
+    expect(car).toBeDefined();
+    expect(car?.feeDisclosure).toBeNull();
+    expect(car?.estimatedDealerFees).toBe(799);
   });
 
   it("cleans and cuts the words of a listing", () => {
