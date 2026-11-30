@@ -57,7 +57,7 @@ export function carForModel(row: ListingRow) {
 /**
  * One car in full, as car_details hands it to the model, with its page address. `flags` is the
  * car's red flags in code's words, given only for a buyer whose plan has them; otherwise the key
- * is absent. With `recalls` true (given with `flags`, for the same buyers), the run also gets
+ * is absent. With `recalls` true (for a buyer whose plan has red flags, flags worked out or not), the run gets
  * `recalls_listed_for_model_year`: the recalls listed for the car's model year as a fact of its
  * own, beside the flags and not one of them, so that the alert rule that weighs flags is never
  * fed it. The raw recall columns are never handed over.

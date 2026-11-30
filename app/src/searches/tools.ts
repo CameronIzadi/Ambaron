@@ -1025,10 +1025,12 @@ export function searchTools(kit: ToolKit): ToolDef<any>[] {
         allowed?.redFlags && ctx.flagSettings
           ? flagsForModel(redFlags(row, ctx.flagSettings, now))
           : undefined;
-      // The same run is given the recalls listed for the model year, whether or not the card
-      // flags them (FLAG_RECALLS), with fixed words on what the number may and may not be said
-      // to mean (docs/recalls.md, rule 3).
-      const plus = flags !== undefined;
+      // A run of a buyer whose plan has red flags is given the recalls listed for the model
+      // year, whether or not the card flags them (FLAG_RECALLS), with fixed words on what the
+      // number may and may not be said to mean (docs/recalls.md, rule 3). It rests on the plan
+      // alone: the count needs no threshold, so a context with plan settings and no flag
+      // settings still gives it (the review of 2026-11-30).
+      const plus = allowed?.redFlags === true;
       return {
         ok: true,
         car: carDetailsForModel(row, flags, plus),

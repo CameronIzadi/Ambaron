@@ -201,6 +201,49 @@ describe("car_details", () => {
     expect(free.note).toBe(CAR_DETAILS_NOTE);
   });
 
+  it("gives a Plus run the count from the plan alone, when its context has no flag thresholds", async () => {
+    const h = harness(database, { script: searchScript({}) });
+    const { scope } = await greetedBuyer(h);
+    await setPlan(h, scope, "plus");
+    const searchId = await runningSearch(h, scope);
+    const [row] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .insert(listings)
+        .values({
+          customerId: scope.customerId,
+          searchId,
+          provider: "stand-in",
+          providerRef: "ref-no-thresholds",
+          vin: "1HGCV1F30NA000001",
+          year: 2021,
+          make: "Honda",
+          model: "CR-V",
+          price: 25_000,
+          status: "considered",
+          origin: "saved",
+          firstSeenAt: h.clock.now(),
+          lastSeenAt: h.clock.now(),
+          recallCount: 2,
+          recallPark: true,
+          recallsCheckedAt: h.clock.now(),
+          expiresAt: new Date(h.clock.now().getTime() + 86_400_000),
+        })
+        .returning({ id: listings.id }),
+    );
+    const answer = (await executeTool(
+      { ...(await contextFor(h, scope)), flagSettings: undefined },
+      "car_details",
+      JSON.stringify({ listing_id: row?.id }),
+    )) as { car: Record<string, unknown>; note: string };
+    // No thresholds, so no flags; the plan has red flags, so the count and its words.
+    expect(answer.car).not.toHaveProperty("flags");
+    expect(answer.car.recalls_listed_for_model_year).toEqual({
+      count: 2,
+      park_warning_among_them: true,
+    });
+    expect(answer.note).toContain("never means this car has an open recall");
+  });
+
   it("is offered to the buyer's own run only, and no kind of run is offered anything new", () => {
     const names = (trust: Parameters<typeof toolsFor>[0]) =>
       toolsFor(trust)
