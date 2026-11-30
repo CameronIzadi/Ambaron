@@ -720,6 +720,9 @@ async function changeStatus(
         .set({
           status: change.to,
           ...(change.to === "ended" ? { endedAt: ctx.clock.now() } : {}),
+          // A resume is recorded with the search, in this same transaction, so the check counts
+          // its lateness from it (docs/searches.md, rule 9).
+          ...(change.to === "active" ? { resumedAt: ctx.clock.now() } : {}),
         })
         .where(and(eq(searches.id, row.id), inArray(searches.status, [...change.from])));
       const { action } = await kit.recordText(ctx, tx, key, change.text(fieldsOf(row), allowed));

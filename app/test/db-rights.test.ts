@@ -812,6 +812,7 @@ describe("the run role's rights on what listings, searches and plans need", () =
     expect(on("searches").sort()).toEqual([
       "column searches.ended_at UPDATE",
       "column searches.read_back_action_id UPDATE",
+      "column searches.resumed_at UPDATE",
       "column searches.status UPDATE",
       "table searches INSERT",
       "table searches SELECT",
@@ -874,10 +875,13 @@ describe("the run role's rights on what listings, searches and plans need", () =
     const mine = eq(searches.id, searchId);
     // The text that read this search back, recorded as sent: only then may a run make it active.
     const readBack = await addAction(scope, "message.send", { readBack: { search: searchId } });
+    // A resume is recorded in the same update that makes the search active (docs/searches.md,
+    // rule 9): the run role may write resumed_at, and the trigger lets the update through.
+    const resumedAt = new Date("2026-11-30T16:00:00.000Z");
     await scope.run((tx) =>
       tx
         .update(searches)
-        .set({ status: "active", readBackActionId: readBack, endedAt: null })
+        .set({ status: "active", readBackActionId: readBack, endedAt: null, resumedAt })
         .where(mine),
     );
     for (const change of [
@@ -885,7 +889,9 @@ describe("the run role's rights on what listings, searches and plans need", () =
       { postalCode: "10001" },
       { priceMax: 99_000 },
       { nextCheckAt: new Date() },
+      { lastCheckedAt: new Date() },
       { checkCount: 9 },
+      { failedChecks: 1 },
       { wishes: "anything" },
     ]) {
       expect(
@@ -897,7 +903,15 @@ describe("the run role's rights on what listings, searches and plans need", () =
       "permission denied",
     );
     const [kept] = await scope.run((tx) => tx.select().from(searches).where(mine));
-    expect(kept).toMatchObject({ status: "active", makes: ["Honda"], postalCode: "33101" });
+    expect(kept).toMatchObject({
+      status: "active",
+      makes: ["Honda"],
+      postalCode: "33101",
+      resumedAt,
+      nextCheckAt: null,
+      lastCheckedAt: null,
+      checkCount: 0,
+    });
   });
 
   it("lets a run record that a car was shown and never rewrite its facts", async () => {
