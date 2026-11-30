@@ -247,7 +247,7 @@ describe("a quote, as code stores it", () => {
     const scope = await newScope();
     const ids = await threadWithEmail(scope);
     const hostile = [
-      "Doc fee‮eef",
+      "Doc fee\u202Eeef",
       "Fee, see https://evil.example/pay now",
       `Fee ${"x".repeat(500)}`,
     ];
@@ -264,7 +264,7 @@ describe("a quote, as code stores it", () => {
     expect(answer.quote.problems).not.toContain("label_not_clean");
     expect(answer.quote.lines.map((entry) => entry.label)).toEqual(hostile.map(quoteLabel));
     for (const label of answer.quote.lines.map((entry) => entry.label)) {
-      expect(label).not.toContain("‮");
+      expect(label).not.toContain("\u202E");
       expect(label).not.toContain("https://");
       expect(label.length).toBeLessThanOrEqual(80);
     }
