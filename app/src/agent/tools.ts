@@ -30,6 +30,8 @@ import { ClaimLost, type Scope } from "../db/scope.js";
 import { dealerTools } from "../dealers/tools.js";
 import { estimateTools } from "../estimate/tools.js";
 import type { ListingDesk } from "../listings/desk.js";
+import type { FlagSettings } from "../listings/flags.js";
+import type { RecallDesk } from "../recalls/desk.js";
 import { searchTools } from "../searches/tools.js";
 import { holdsCardNumber, safeErrorText } from "../secrets/redact.js";
 import { secretPlaceholder } from "../secrets/vault.js";
@@ -90,8 +92,31 @@ export interface ToolContext {
    * car listings. Left out, none is connected.
    */
   listings?: ListingDesk | undefined;
+  /**
+   * The one caller of the recalls provider (docs/recalls.md). The only way a tool reaches
+   * safety recalls: a save or change of a Plus buyer's search looks up its first cards' model
+   * years through it. Left out, none is connected.
+   */
+  recalls?: RecallDesk | undefined;
+  /**
+   * RECALL_LOOKUPS_AT_SAVE: the most recall lookups a save or change of a Plus buyer's search
+   * makes for its first cards (docs/recalls.md). Left out, a save makes none.
+   */
+  recallLookupsAtSave?: number | undefined;
   /** The settings each plan's limits are made from (docs/billing.md, rule 2). */
   planSettings?: PlanSettings | undefined;
+  /**
+   * The thresholds of the red flags (docs/listings.md, "Red flags"). Given with planSettings,
+   * car_details hands a buyer whose plan has red flags each car's flags in code's words. Left
+   * out, it hands none.
+   */
+  flagSettings?: FlagSettings | undefined;
+  /**
+   * SIMILAR_CALLS_AT_SAVE: the most statistics calls a save or change of a search makes for the
+   * figure against similar cars on its first cards (docs/searches.md, "The tools"). Left out,
+   * a save makes none.
+   */
+  similarCallsAtSave?: number | undefined;
   /**
    * What the last reply_to_customer call that reached its handler gave as `finished`. The
    * runner clears it before it carries out an answer and reads it afterwards, to decide

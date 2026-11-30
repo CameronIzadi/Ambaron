@@ -119,6 +119,7 @@ export function checkFor(h: Harness, pace = new FakePace(), log?: (line: string)
     db: h.ambaron.db,
     clock: h.clock,
     listings: h.ambaron.listings,
+    recalls: h.ambaron.recalls,
     settings: h.ambaron.config,
     ingest: (event) => h.ambaron.router.ingest(event),
     pace: new RequestPace(pace),

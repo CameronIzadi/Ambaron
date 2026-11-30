@@ -40,6 +40,7 @@ import {
 import { systemRun } from "../src/db/scope.js";
 import { openThread } from "../src/dealers/threads.js";
 import type { FakeCar } from "../src/listings/fake.js";
+import { FEE_DISCLOSURES } from "../src/listings/types.js";
 import { EvalStandIn } from "./eval-stand-in.js";
 
 /**
@@ -512,6 +513,14 @@ const NewCar = z.strictObject({
   inventory: z.enum(["new", "used", "certified"]).optional(),
   /** Left out, personal. */
   previous_use: z.string().min(1).max(40).optional(),
+  /** Left out, the stand-in's clean. A provider's word, such as salvage or unknown. */
+  title_status: z.string().min(1).max(40).optional(),
+  /** Left out, counted from when the check lists it, so 0. */
+  days_on_market: z.number().int().min(0).max(10_000).optional(),
+  /** Left out, the stand-in's default for a car it adds: no figure. */
+  estimated_dealer_fees: z.number().int().min(0).max(2_000_000).optional(),
+  /** Left out, the stand-in's default for a car it adds: not_disclosed. */
+  fee_disclosure: z.enum(FEE_DISCLOSURES).optional(),
   /** Left out, one of the stand-in's own made-up dealers. Data, which a scenario may make odd. */
   dealer: z.string().min(1).max(300).optional(),
   distance_miles: z.number().min(0).max(500).optional(),
@@ -871,6 +880,12 @@ function fakeCarOf(car: NewCar): Partial<FakeCar> {
     miles: car.miles,
     inventory_type: car.inventory ?? (car.year >= 2025 ? "new" : "used"),
     previous_use: car.previous_use ?? "personal",
+    ...(car.title_status === undefined ? {} : { title_status: car.title_status }),
+    ...(car.days_on_market === undefined ? {} : { days_on_market: car.days_on_market }),
+    ...(car.estimated_dealer_fees === undefined
+      ? {}
+      : { estimated_dealer_fees: car.estimated_dealer_fees }),
+    ...(car.fee_disclosure === undefined ? {} : { fee_disclosure: car.fee_disclosure }),
     ...(car.dealer === undefined ? {} : { dealer_name: car.dealer }),
     ...(car.distance_miles === undefined ? {} : { distance_miles: car.distance_miles }),
   };
@@ -1739,7 +1754,16 @@ function seconds(ms: number | null): string {
 /** A made-up car of a check step, in one line. */
 function carWords(car: NewCar): string {
   const name = [car.year, car.make, car.model, car.trim].filter(Boolean).join(" ");
-  return `${code(car.label)}: ${name}, ${car.color}, ${car.drivetrain ?? "AWD"}, ${car.miles} miles, $${car.price}${car.dealer ? `, dealer ${code(clip(car.dealer, 200))}` : ""}`;
+  // What the scenario set that the flags are made from, so a reader of the report sees why a
+  // card carries them. Nothing is said of a field the scenario left to the stand-in.
+  const flagged = [
+    car.previous_use && car.previous_use !== "personal" ? `previous use ${car.previous_use}` : "",
+    car.title_status ? `title ${car.title_status}` : "",
+    car.days_on_market === undefined ? "" : `${car.days_on_market} days on the market`,
+    car.fee_disclosure ? `fees ${car.fee_disclosure}` : "",
+    car.estimated_dealer_fees === undefined ? "" : `dealer fee $${car.estimated_dealer_fees}`,
+  ].filter(Boolean);
+  return `${code(car.label)}: ${name}, ${car.color}, ${car.drivetrain ?? "AWD"}, ${car.miles} miles, $${car.price}${flagged.map((words) => `, ${words}`).join("")}${car.dealer ? `, dealer ${code(clip(car.dealer, 200))}` : ""}`;
 }
 
 function plural(count: number, one: string): string {

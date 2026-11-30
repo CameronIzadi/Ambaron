@@ -9,6 +9,7 @@ import {
   loadConfig,
   loadEnvFile,
   paymentsFrom,
+  recallsFrom,
   runEntryPoint,
   SETTING_NAMES,
   SettingsError,
@@ -937,6 +938,19 @@ describe("the settings of listings, searches and plans", () => {
     expect(loadConfig(env({ TEXTS_GRACE_FREE: "0" })).TEXTS_GRACE_FREE).toBe(0);
   });
 
+  it("caps a save's statistics calls at 3 unless told otherwise, from 0 to 5, by name", () => {
+    expect(loadConfig(env({})).SIMILAR_CALLS_AT_SAVE).toBe(3);
+    expect(loadConfig(env({ SIMILAR_CALLS_AT_SAVE: "0" })).SIMILAR_CALLS_AT_SAVE).toBe(0);
+    expect(loadConfig(env({ SIMILAR_CALLS_AT_SAVE: "5" })).SIMILAR_CALLS_AT_SAVE).toBe(5);
+    for (const value of ["-1", "6", "1.5", "abc", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ SIMILAR_CALLS_AT_SAVE: value })));
+      expect(said, value).toContain("these settings are not valid: SIMILAR_CALLS_AT_SAVE");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    expect(example).toContain("# SIMILAR_CALLS_AT_SAVE=3");
+  });
+
   it("takes Visor's key exactly when LISTINGS is visor, and never prints it", () => {
     const config = loadConfig(env({ LISTINGS: "visor", VISOR_API_KEY: LOOKS_SECRET }));
     expect(config.VISOR_API_KEY).toBe(LOOKS_SECRET);
@@ -1168,6 +1182,91 @@ describe("the settings of the Buying Pass", () => {
       expect(whatItSays(() => loadConfig(env({ ...stripe, [name]: value })))).toContain(
         `these settings are not valid: ${name}`,
       );
+    }
+  });
+});
+
+describe("the settings of safety recalls", () => {
+  it("has the defaults the contract gives, and names each in .env.example", () => {
+    const config = loadConfig(env({}));
+    expect(config.RECALLS).toBeUndefined();
+    expect(config.NHTSA_BASE_URL).toBe("https://api.nhtsa.gov");
+    expect(config.RECALLS_DAILY_MAX).toBe(300);
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    for (const name of ["RECALLS", "NHTSA_BASE_URL", "RECALLS_DAILY_MAX"]) {
+      expect(SETTING_NAMES, name).toContain(name);
+      expect(example, name).toMatch(new RegExp(`^#? ?${name}=`, "m"));
+    }
+  });
+
+  it("uses the stand-in outside production, none in production, and refuses the stand-in there", () => {
+    expect(recallsFrom(loadConfig(env({})))).toBe("stand-in");
+    expect(recallsFrom(loadConfig(env({ RECALLS: "stand-in" })))).toBe("stand-in");
+    expect(recallsFrom(loadConfig(env({ RECALLS: "nhtsa" })))).toBe("nhtsa");
+    expect(recallsFrom(loadConfig(env(PRODUCTION)))).toBe("off");
+    expect(recallsFrom(loadConfig(env({ ...PRODUCTION, RECALLS: "nhtsa" })))).toBe("nhtsa");
+    expect(() => loadConfig(env({ ...PRODUCTION, RECALLS: "stand-in" }))).toThrow(
+      new SettingsError("production needs RECALLS to be nhtsa or unset"),
+    );
+  });
+
+  it("refuses another provider, an address that is not https and a cap out of range, by name and never by value", () => {
+    for (const value of ["NHTSA", "off", "vpic", "", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ RECALLS: value })));
+      expect(said, value).toContain("these settings are not valid: RECALLS");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    for (const value of [
+      "http://api.nhtsa.gov",
+      "api.nhtsa.gov",
+      "https://",
+      `http://${LOOKS_SECRET}`,
+    ]) {
+      const said = whatItSays(() => loadConfig(env({ NHTSA_BASE_URL: value })));
+      expect(said, value).toContain("these settings are not valid: NHTSA_BASE_URL");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    for (const value of ["-1", "10001", "1.5", "abc", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ RECALLS_DAILY_MAX: value })));
+      expect(said, value).toContain("these settings are not valid: RECALLS_DAILY_MAX");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+    expect(loadConfig(env({ RECALLS_DAILY_MAX: "0" })).RECALLS_DAILY_MAX).toBe(0);
+    expect(loadConfig(env({ RECALLS_DAILY_MAX: "10000" })).RECALLS_DAILY_MAX).toBe(10_000);
+    expect(loadConfig(env({ NHTSA_BASE_URL: "https://nhtsa.example" })).NHTSA_BASE_URL).toBe(
+      "https://nhtsa.example",
+    );
+  });
+});
+
+describe("the settings of the red flags", () => {
+  const RANGES = [
+    ["FLAG_PRICE_UNDER_PERCENT", 20, 5, 90],
+    ["FLAG_PRICE_UP_MIN_DOLLARS", 250, 1, 100_000],
+    ["FLAG_DAYS_ON_MARKET", 90, 1, 3_650],
+    ["RECALL_LOOKUPS_AT_SAVE", 3, 0, 5],
+    ["RECALL_LOOKUPS_PER_CHECK", 3, 0, 10],
+  ] as const;
+
+  it("has the defaults the contract gives, and names each in .env.example", () => {
+    const config = loadConfig(env({}));
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    for (const [name, fallback] of RANGES) {
+      expect(config[name], name).toBe(fallback);
+      expect(SETTING_NAMES, name).toContain(name);
+      expect(example, name).toContain(`# ${name}=${fallback}`);
+    }
+  });
+
+  it("takes each from its lowest to its highest and refuses the rest, by name and never by value", () => {
+    for (const [name, , low, high] of RANGES) {
+      expect(loadConfig(env({ [name]: String(low) }))[name], name).toBe(low);
+      expect(loadConfig(env({ [name]: String(high) }))[name], name).toBe(high);
+      for (const value of [String(low - 1), String(high + 1), "1.5", "abc", LOOKS_SECRET]) {
+        const said = whatItSays(() => loadConfig(env({ [name]: value })));
+        expect(said, `${name}=${value}`).toContain(`these settings are not valid: ${name}`);
+        expect(said).not.toContain(LOOKS_SECRET);
+      }
     }
   });
 });
