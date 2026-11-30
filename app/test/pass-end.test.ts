@@ -9,7 +9,7 @@ import { PASS_TIMER_HELD } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { passOutreach } from "../src/billing/pass-outreach.js";
-import { readBuyerPass } from "../src/billing/pass-store.js";
+import { passNoticesOwed, readBuyerPass } from "../src/billing/pass-store.js";
 import { PASS_ENDED_TEXT, passEndingText } from "../src/billing/pass-wording.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
@@ -371,6 +371,40 @@ describe("the texts about a pass's end", () => {
     const due = await waiting(soon, "pass_ended");
     expect((await h.ambaron.outbox.dispatch(scope, due)).status).toBe("sent");
     expect(h.messaging.bodies(phone).slice(before)).toEqual(["a pass's timer text"]);
+  });
+
+  it("chooses the passes still owed a text before it limits them, so ones already planned crowd out none", async () => {
+    const h = harness(database, { script: passScript });
+    const first = await buyer(h);
+    const firstPass = await livePass(h, first.customerId, "4 days");
+    const second = await buyer(h);
+    const secondPass = await livePass(h, second.customerId, "5 days");
+    const owed = (limit: number) =>
+      systemRun(h.ambaron.db, (tx) =>
+        passNoticesOwed(tx, {
+          noticeDays: 7,
+          lastHours: 24,
+          limit,
+          tryAgain: ["skipped: quiet hours"],
+        }),
+      );
+    expect((await owed(1)).map((row) => row.passId)).toEqual([firstPass]);
+    // Planned for the first: the one place left goes to the second.
+    await h.ambaron.timerSweep.plan();
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .delete(timers)
+        .where(and(eq(timers.customerId, second.customerId), eq(timers.kind, "pass_ending"))),
+    );
+    expect((await owed(1)).map((row) => row.passId)).toEqual([secondPass]);
+    // A timer held back by the limits on texting leaves its pass owed again.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(timers)
+        .set({ outcome: "skipped: quiet hours" })
+        .where(and(eq(timers.customerId, first.customerId), eq(timers.kind, "pass_ending"))),
+    );
+    expect((await owed(2)).map((row) => row.passId)).toEqual([firstPass, secondPass]);
   });
 
   it("tells the buyer once that a pass has ended at its time, and only for that end", async () => {

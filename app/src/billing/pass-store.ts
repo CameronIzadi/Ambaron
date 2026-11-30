@@ -992,7 +992,7 @@ export interface PassTimerOwed {
  */
 export async function passNoticesOwed(
   tx: Tx,
-  input: { noticeDays: number; lastHours: number; limit: number },
+  input: { noticeDays: number; lastHours: number; limit: number; tryAgain: readonly string[] },
 ): Promise<PassTimerOwed[]> {
   const rows = await tx
     .select({
@@ -1009,11 +1009,34 @@ export async function passNoticesOwed(
         isNull(customers.unaskedOffAt),
         lte(passes.endsAt, sql`now() + make_interval(days => ${input.noticeDays}::int)`),
         gt(passes.endsAt, sql`now() + make_interval(hours => ${input.lastHours}::int)`),
+        stillOwed("pass_ending", input.tryAgain),
       ),
     )
     .orderBy(asc(passes.endsAt))
     .limit(input.limit);
   return rows.flatMap((row) => (row.at ? [{ ...row, at: row.at }] : []));
+}
+
+/**
+ * Whether a pass still owes its timer of this kind: none planned yet, or the latest held back by
+ * the limits on texting (`tryAgain`, the timer pass's TRY_AGAIN). Filtered in the query before its
+ * limit, so passes already planned for cannot crowd out those that are not (Sol's finding 13).
+ */
+function stillOwed(kind: "pass_ending" | "pass_ended", tryAgain: readonly string[]): SQL {
+  const again =
+    tryAgain.length > 0
+      ? // A timer not yet handled has no outcome, and is not one to try again.
+        sql`coalesce(t.outcome in (${sql.join(
+          tryAgain.map((outcome) => sql`${outcome}`),
+          sql`, `,
+        )}), false)`
+      : sql`false`;
+  return sql`coalesce((
+    select ${again} from timers t
+    where t.customer_id = ${passes.customerId} and t.kind = ${kind}
+      and t.data ->> 'passId' = ${passes.id}::text
+    order by t.created_at desc limit 1
+  ), true)`;
 }
 
 /**
@@ -1023,7 +1046,7 @@ export async function passNoticesOwed(
  */
 export async function passEndTextsOwed(
   tx: Tx,
-  input: { withinDays: number; limit: number },
+  input: { withinDays: number; limit: number; tryAgain: readonly string[] },
 ): Promise<PassTimerOwed[]> {
   const rows = await tx
     .select({
@@ -1040,6 +1063,7 @@ export async function passEndTextsOwed(
         eq(passes.endReason, "expired"),
         isNull(customers.unaskedOffAt),
         gt(passes.endedAt, sql`now() - make_interval(days => ${input.withinDays}::int)`),
+        stillOwed("pass_ended", input.tryAgain),
       ),
     )
     .orderBy(asc(passes.endedAt))

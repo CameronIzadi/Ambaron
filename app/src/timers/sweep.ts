@@ -141,6 +141,7 @@ export class TimerSweep {
         noticeDays: passTimers.noticeDays,
         lastHours: PASS_NOTICE_LAST_HOURS,
         limit: PASS_TIMERS_PER_PASS,
+        tryAgain: TRY_AGAIN,
       });
       for (const owed of notices) {
         planned += await this.planPassTimer(tx, "pass_ending", owed, now);
@@ -148,6 +149,7 @@ export class TimerSweep {
       const ends = await passEndTextsOwed(tx, {
         withinDays: PASS_ENDED_TEXT_DAYS,
         limit: PASS_TIMERS_PER_PASS,
+        tryAgain: TRY_AGAIN,
       });
       for (const owed of ends) {
         planned += await this.planPassTimer(tx, "pass_ended", owed, now);
