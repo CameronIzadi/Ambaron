@@ -96,6 +96,25 @@ describe("the kinds of action a migrated database accepts", () => {
       );
       expect(kept?.kind).toBe(kind);
     }
+    // A refund of a Buying Pass is a kind the database takes, and only the owner records one
+    // (0014's trigger): a run that tried would be paying the buyer back on its own word.
+    expect(await refusal(addAction(scope, "refund.make", {}, "approved"))).toContain(
+      "a run does not record a refund",
+    );
+    const [refund] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(actions)
+        .values({
+          customerId: scope.customerId,
+          kind: "refund.make",
+          idempotencyKey: unique("key"),
+          payload: {},
+          status: "failed",
+          policyReason: "for a test",
+        })
+        .returning({ kind: actions.kind }),
+    );
+    expect(refund?.kind).toBe("refund.make");
     for (const kind of ["call.place", "booking.make", "booking.cancel", "booking.move"]) {
       expect(await refusal(addAction(scope, kind as ActionKind)), kind).toMatch(
         /actions_kind_check/,
@@ -1286,7 +1305,17 @@ describe("the run role's rights on what listings, searches and plans need", () =
         .filter((line) => line.startsWith("table passes ") || line.startsWith("column passes."))
         .sort(),
     ).toEqual(
-      ["customer_id", "end_reason", "ended_at", "ends_at", "id", "starts_at", "status"]
+      [
+        "customer_id",
+        "end_asked_at",
+        "end_asked_reason",
+        "end_reason",
+        "ended_at",
+        "ends_at",
+        "id",
+        "starts_at",
+        "status",
+      ]
         .map((column) => `column passes.${column} SELECT`)
         .sort(),
     );
@@ -1332,6 +1361,13 @@ describe("the run role's rights on what listings, searches and plans need", () =
       () => scope.run((tx) => tx.select({ code: passes.promotionCode }).from(passes)),
       () => scope.run((tx) => tx.select({ paid: passes.amountPaidCents }).from(passes)),
       () => scope.run((tx) => tx.select({ due: passes.reconcileDueAt }).from(passes)),
+      () => scope.run((tx) => tx.select({ key: passes.endQuestionKey }).from(passes)),
+      () => scope.run((tx) => tx.select({ refund: passes.refundCase }).from(passes)),
+      () => scope.run((tx) => tx.select({ made: passes.refundMadeAt }).from(passes)),
+      () => scope.run((tx) => tx.select({ cents: passes.refundedCents }).from(passes)),
+      () => scope.run((tx) => tx.select({ tries: passes.refundAttempts }).from(passes)),
+      () => scope.run((tx) => tx.select({ disputed: passes.disputedAt }).from(passes)),
+      () => scope.run((tx) => tx.update(passes).set({ endAskedReason: null, endAskedAt: null })),
       () => scope.run((tx) => tx.insert(passes).values(passFor(scope.customerId))),
       () => scope.run((tx) => tx.update(passes).set({ status: "ended" })),
       () => scope.run((tx) => tx.update(passes).set({ endsAt: new Date(Date.now() + 1e12) })),
@@ -1382,6 +1418,48 @@ describe("the run role's rights on what listings, searches and plans need", () =
       [{ ...base(), amountPaidCents: -1 }, "passes_amount_check"],
       [{ ...base(), promotionCode: "" }, "passes_promotion_code_check"],
       [{ ...base(), promotionCode: "x".repeat(61) }, "passes_promotion_code_check"],
+      // A request to end a pass: one of its words, its time and its question's key together,
+      // and only on a live pass.
+      [
+        { ...live(), endAskedReason: "refund", endAskedAt: new Date(), endQuestionKey: "k" },
+        "passes_end_asked_check",
+      ],
+      [{ ...live(), endAskedReason: "cancel", endQuestionKey: "k" }, "passes_end_asked_check"],
+      [{ ...live(), endAskedReason: "cancel", endAskedAt: new Date() }, "passes_end_asked_check"],
+      [{ ...live(), endAskedAt: new Date(), endQuestionKey: "k" }, "passes_end_asked_check"],
+      [
+        { ...base(), endAskedReason: "cancel", endAskedAt: new Date(), endQuestionKey: "k" },
+        "passes_end_asked_check",
+      ],
+      // A refund's case: one of its words, with the time it was decided, on a pass that ended.
+      [
+        {
+          ...base(),
+          status: "ended",
+          endReason: "refunded",
+          endedAt: new Date(),
+          refundCase: "goodwill",
+          refundDecidedAt: new Date(),
+        },
+        "passes_refund_check",
+      ],
+      [
+        {
+          ...base(),
+          status: "ended",
+          endReason: "refunded",
+          endedAt: new Date(),
+          refundCase: "our_failure",
+        },
+        "passes_refund_check",
+      ],
+      [
+        { ...live(), refundCase: "our_failure", refundDecidedAt: new Date() },
+        "passes_refund_check",
+      ],
+      [{ ...live(), refundMadeAt: new Date() }, "passes_refund_check"],
+      [{ ...live(), refundAttempts: -1 }, "passes_refund_check"],
+      [{ ...live(), refundedCents: -1 }, "passes_refund_check"],
     ];
     for (const [row, check] of refused) {
       expect(await refusal(insert(row)), check).toContain(check);
@@ -1395,10 +1473,72 @@ describe("the run role's rights on what listings, searches and plans need", () =
     expect(
       await refusal(insert({ ...session, customerId: (await newScope()).customerId })),
     ).toContain("passes_provider_session");
-    // Every reason the next piece writes is one the database takes.
-    for (const reason of ["expired", "purchased", "refunded", "disputed", "checkout_expired"]) {
+    // Every reason a pass ends for is one the database takes.
+    for (const reason of [
+      "expired",
+      "purchased",
+      "cancelled",
+      "refunded",
+      "disputed",
+      "checkout_expired",
+    ]) {
       await insert({ ...base(), status: "ended", endReason: reason, endedAt: new Date() });
     }
+  });
+
+  it("lets only the owner record a refund, a run move one only forward, and one be on its way for a pass at a time", async () => {
+    const scope = await newScope();
+    const passId = "00000000-0000-4000-8000-0000000000aa";
+    const record = (status: ActionStatus, id = passId) =>
+      systemRun(database.db, async (tx) => {
+        const [row] = await tx
+          .insert(actions)
+          .values({
+            customerId: scope.customerId,
+            kind: "refund.make",
+            idempotencyKey: unique("refund"),
+            payload: { passId: id, case: "cancel_before_outreach" },
+            status,
+            policyReason: "for a test",
+          })
+          .returning({ id: actions.id });
+        return row?.id ?? "";
+      });
+    const move = (actionId: string, status: ActionStatus) =>
+      scope.run((tx) => tx.update(actions).set({ status }).where(eq(actions.id, actionId)));
+    const first = await record("approved");
+    // One on its way for a pass: a second, approved or being sent, is refused.
+    expect(await refusal(record("approved"))).toContain("actions_one_refund_in_flight");
+    // Another pass's refund is its own.
+    await record("approved", "00000000-0000-4000-8000-0000000000bb");
+    await move(first, "sending");
+    expect(await refusal(record("approved"))).toContain("actions_one_refund_in_flight");
+    expect(await refusal(move(first, "approved"))).toContain("a refund moves only forward");
+    await move(first, "unknown");
+    // Ended unknown: never sent again, and a run cannot put it back.
+    expect(await refusal(move(first, "approved"))).toContain("a finished refund is not changed");
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx.update(actions).set({ idempotencyKey: "other" }).where(eq(actions.id, first)),
+        ),
+      ),
+    ).toMatch(/permission denied|a refund keeps its kind/);
+    // Once none is on its way, the owner may record a new one for the same pass.
+    await record("approved");
+  });
+
+  it("takes the three kinds of timer and no other", async () => {
+    const scope = await newScope();
+    const add = (kind: string) =>
+      systemRun(database.db, (tx) =>
+        tx.execute(sql`insert into timers (customer_id, kind, due_at, dedupe_key)
+          values (${scope.customerId}, ${kind}, now(), ${unique("timer")})`),
+      );
+    for (const kind of ["still_looking", "pass_ending", "pass_ended"]) {
+      await add(kind);
+    }
+    expect(await refusal(add("pass_renewal"))).toContain("timers_kind_check");
   });
 
   it("holds a search's values and a car's addresses to what the code relies on", async () => {

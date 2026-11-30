@@ -38,11 +38,30 @@ const ts = (name: string) => timestamp(name, { withTimezone: true });
 export type PassStatus = "offered" | "live" | "ended";
 
 /**
- * Why a pass ended. Only "checkout_expired" is written by this build: a checkout that the
- * provider says expired unpaid. The pass's end and its refunds (expired, purchased, refunded,
- * disputed) are the next piece's, and the CHECK already allows their words.
+ * Why a pass ended (docs/pass.md, "How a pass ends"). "checkout_expired": its checkout expired
+ * unpaid. "expired": it reached its end. "purchased": the buyer said they bought a car and
+ * confirmed it. "cancelled": the buyer cancelled after outreach had begun, with no refund.
+ * "refunded": it was refunded in full, by us (refund_case says which case) or at the provider.
+ * "disputed": the buyer's bank was asked to reverse the payment.
  */
-export type PassEndReason = "expired" | "purchased" | "refunded" | "disputed" | "checkout_expired";
+export type PassEndReason =
+  | "expired"
+  | "purchased"
+  | "cancelled"
+  | "refunded"
+  | "disputed"
+  | "checkout_expired";
+
+/** What the buyer asked for with end_buying_pass, while their answer to its question is waited for. */
+export type PassEndAsk = "cancel" | "bought_a_car";
+
+/**
+ * Why a pass was refunded in full. The two cases code refunds (docs/pass.md, "Refunds"):
+ * "cancel_before_outreach", the buyer cancelled before any dealer email went out, and
+ * "our_failure", a failure of ours kept outreach from starting. "at_provider": the provider
+ * says the payment was refunded in full and no refund of ours was decided: one made by hand.
+ */
+export type PassRefundCase = "cancel_before_outreach" | "our_failure" | "at_provider";
 
 /**
  * One row for each checkout Ambaron made for a Buying Pass (docs/pass.md). Written only by
@@ -84,6 +103,26 @@ export const passes = pgTable(
     lookupSeq: integer("lookup_seq").notNull().default(0),
     /** When housekeeping is to ask the provider about this pass, or null when nothing is owed. */
     reconcileDueAt: ts("reconcile_due_at"),
+    /**
+     * What the buyer asked end_buying_pass for, while their YES or NO to its question is waited
+     * for, and when it was asked. Both null, or both set, on a live pass only. The run role may
+     * read both, so the note a run is given can say a question is waiting.
+     */
+    endAskedReason: text("end_asked_reason").$type<PassEndAsk>(),
+    endAskedAt: ts("end_asked_at"),
+    /** The key of the text that asked the question, so the YES can be matched to it. */
+    endQuestionKey: text("end_question_key"),
+    /** Why the pass is refunded in full, once that is decided or found, or null. */
+    refundCase: text("refund_case").$type<PassRefundCase>(),
+    refundDecidedAt: ts("refund_decided_at"),
+    /** When the provider was found to have refunded the payment in full. */
+    refundMadeAt: ts("refund_made_at"),
+    /** How many refund actions code has recorded for this pass: PASS_REFUND_ATTEMPTS at most. */
+    refundAttempts: integer("refund_attempts").notNull().default(0),
+    /** What the provider says has been refunded of the payment, in cents, when it has said. */
+    refundedCents: integer("refunded_cents"),
+    /** When the provider was first found to say the payment is disputed. */
+    disputedAt: ts("disputed_at"),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [
@@ -93,6 +132,8 @@ export const passes = pgTable(
     uniqueIndex("passes_one_live").on(t.customerId).where(sql`${t.status} = 'live'`),
     uniqueIndex("passes_one_offered").on(t.customerId).where(sql`${t.status} = 'offered'`),
     index("passes_reconcile_due").on(t.reconcileDueAt),
+    index("passes_payment").on(t.provider, t.providerPaymentId),
+    index("passes_live_ends").on(t.endsAt).where(sql`${t.status} = 'live'`),
   ],
 );
 

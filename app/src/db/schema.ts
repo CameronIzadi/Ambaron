@@ -44,13 +44,17 @@ export type Trust = "customer" | "third_party" | "system" | "alert" | "dealer";
 export type Source = Exclude<Trust, "alert" | "dealer">;
 export type Plan = "free" | "plus";
 export type Channel = "imessage" | "sms";
-/** "email.send" is an email to a dealer or a shipper in one of the buyer's threads (docs/dealers.md). */
+/**
+ * "email.send" is an email to a dealer or a shipper in one of the buyer's threads (docs/dealers.md).
+ * "refund.make" is a refund of a Buying Pass's payment, in full (docs/pass.md, "Refunds").
+ */
 export type ActionKind =
   | "message.send"
   | "payment.make"
   | "signin.link"
   | "contact.share"
-  | "email.send";
+  | "email.send"
+  | "refund.make";
 export type ActionStatus =
   | "awaiting_approval"
   | "approved"
@@ -367,7 +371,11 @@ export const approvals = pgTable(
   ],
 );
 
-export type TimerKind = "still_looking";
+/**
+ * still_looking: the idle question (docs/searches.md). pass_ending: the notice before a Buying
+ * Pass ends, and pass_ended: the text once it has ended at its time (docs/pass.md).
+ */
+export type TimerKind = "still_looking" | "pass_ending" | "pass_ended";
 
 /**
  * Something to tell one customer at or after a time. Written only by the owner role in the

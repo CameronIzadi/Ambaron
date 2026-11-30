@@ -854,6 +854,9 @@ export class Outbox {
         return this.sendContactCard(scope, action);
       case "email.send":
         return this.sendDealerEmail(scope, action);
+      case "refund.make":
+        // Nothing records one yet: the refund's sender comes with the code that records it.
+        throw new DefiniteFailure("refunds are not connected yet");
     }
   }
 
@@ -1167,6 +1170,11 @@ export class Outbox {
     // An email to a dealer that failed or could not be confirmed raises no text either: it is
     // left on the action's record for the run that owns its thread to see (docs/dealers.md).
     if (action.kind === "email.send") {
+      return undefined;
+    }
+    // A refund that failed or could not be confirmed raises no text: the buyer was told one is
+    // on its way when it was decided, and the provider's own word settles it (docs/pass.md).
+    if (action.kind === "refund.make") {
       return undefined;
     }
     // A payment is the one action left that raises a notice. Its payee was cleaned when

@@ -92,6 +92,20 @@
       "when": 1795999675933,
       "tag": "0012_dealer_channel_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796000580929,
+      "tag": "0013_pass_end",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796000591552,
+      "tag": "0014_pass_end_rights",
+      "breakpoints": true
     }
   ]
 }
