@@ -32,7 +32,7 @@ export const REFUND_READ_AFTER_MINUTES = 10;
 /** How long Stripe keeps an idempotency key at least, so a resend under it cannot refund twice. */
 export const REFUND_KEY_HOURS = 24;
 /** When a pass whose refund is on its way is asked about again. */
-const REFUND_ASK_MINUTES = 15;
+export const REFUND_ASK_MINUTES = 15;
 /** When a refund Stripe holds as pending is read again, beside the events that prompt a read. */
 const REFUND_PENDING_HOURS = 6;
 
@@ -228,7 +228,7 @@ export async function settleRefund(
     pass.refundCase === "cancel_before_outreach" || pass.refundCase === "our_failure"
       ? pass.refundCase
       : undefined;
-  if (!ourCase || pass.refundState === "gone_through" || pass.refundState === "stopped") {
+  if (!ourCase || pass.refundState === "stopped") {
     return { again: null, texts: [] };
   }
   // The payment named and what was captured must be the ones recorded (Sol's finding 15).
@@ -237,6 +237,11 @@ export async function settleRefund(
     return { again: null, texts: [] };
   }
   const ours = input.refunds.find((refund) => refund.passId === pass.passId);
+  // A refund that has gone through changes only if Stripe later marks it failed: the bank sent it
+  // back (a refund.failed delivery prompts the ask). Anything else about it is settled.
+  if (pass.refundState === "gone_through" && ours?.status !== "failed") {
+    return { again: null, texts: [] };
+  }
   const notice = async (kind: MoneyNoticeKind, body: string) =>
     recordMoneyNotice(tx, outbox, { customerId: pass.customerId, passId: pass.passId, kind, body });
   if (ours) {
@@ -271,11 +276,17 @@ export async function settleRefund(
           await markRefund(tx, pass.passId, "stopped", "disputed", owner);
           return { again: null, texts: [await notice("disputed", PASS_DISPUTED_TEXT)] };
         }
+        // Stripe's failure_reason: canceled by us in the Dashboard, a pending refund the balance
+        // never covered (it fails after 45 days), or else the bank sent it back.
         await markRefund(
           tx,
           pass.passId,
           "needs_owner",
-          ours.failureReason === "merchant_request" ? "stopped_by_hand" : "returned",
+          ours.failureReason === "merchant_request"
+            ? "stopped_by_hand"
+            : ours.failureReason === "insufficient_funds"
+              ? "balance_short"
+              : "returned",
           owner,
         );
         return { again: null, texts: [] };

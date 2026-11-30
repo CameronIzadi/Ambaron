@@ -22,7 +22,7 @@ import {
 } from "../src/billing/pass-wording.js";
 import type { Database } from "../src/db/client.js";
 import { dealerThreads } from "../src/db/schema/pass.js";
-import { type ActionStatus, actions, messages } from "../src/db/schema.js";
+import { type ActionStatus, actions, customers, events, messages } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { byBuyerText, freshDatabase, type Harness, harness } from "./helpers.js";
 import { type Buyer, bought, fake, passRow, passThread } from "./pass-helpers.js";
@@ -229,6 +229,8 @@ describe("the buyer's YES or NO", () => {
     // Another text of ours since the question: the YES answers that, not the question.
     const talked = await bought(h);
     await h.text(talked.phone, CANCEL);
+    // A minute on, as it would be: the answer goes out after the question.
+    h.clock.advanceMinutes(1);
     await h.text(talked.phone, "what happens next?");
     await h.text(talked.phone, "yes");
     expect((await passRow(h, talked.passId)).status).toBe("live");
@@ -244,6 +246,114 @@ describe("the buyer's YES or NO", () => {
     await h.text(more.phone, "yes, and find me a truck");
     expect((await passRow(h, more.passId)).status).toBe("live");
     expect(fake(h).refunds).toEqual([]);
+  });
+
+  it("matches a YES only to a question sent before it was received, with nothing else of ours between and the question delivered", async () => {
+    const h = harness(database, { script });
+    /** A buyer with the question sent now, and a YES received `after` minutes later. */
+    const asked = async () => {
+      const who = await bought(h);
+      await h.text(who.phone, CANCEL);
+      const [question] = await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .select()
+          .from(actions)
+          .where(and(eq(actions.customerId, who.customerId), eq(actions.kind, "message.send")))
+          .orderBy(sql`${actions.createdAt} desc`)
+          .limit(1),
+      );
+      const conversationId = String(question?.payload.conversationId ?? "");
+      const yes = async (after: number) => {
+        const [event] = await systemRun(h.ambaron.db, (tx) =>
+          tx
+            .insert(events)
+            .values({
+              customerId: who.customerId,
+              type: "message.received",
+              source: "test",
+              dedupeKey: `yes-${Math.random()}`,
+              trust: "customer",
+              payload: {},
+              receivedAt: new Date(h.clock.now().getTime() + after * 60_000),
+            })
+            .returning({ id: events.id }),
+        );
+        return answerEndQuestion(h.ambaron.db, h.ambaron.outbox, {
+          customerId: who.customerId,
+          eventId: event?.id ?? "",
+          message: { conversationId },
+          yes: true,
+          settings: h.ambaron.config,
+          now: h.clock.now(),
+        });
+      };
+      /** Another text of ours to the buyer, in this state, half a minute after the question. */
+      const other = (status: "sent" | "unknown") =>
+        systemRun(h.ambaron.db, (tx) =>
+          tx.insert(actions).values({
+            customerId: who.customerId,
+            kind: "message.send",
+            idempotencyKey: `alert-${Math.random()}`,
+            payload: { conversationId, body: "A new car for you", unasked: true },
+            status,
+            policyReason: "for a test",
+            updatedAt: new Date(h.clock.now().getTime() + 30_000),
+            ...(status === "sent" ? { sentAt: new Date(h.clock.now().getTime() + 30_000) } : {}),
+          }),
+        );
+      return { who, question, yes, other };
+    };
+    // Already on its way when the question went out: received before it.
+    const queued = await asked();
+    expect((await queued.yes(-1)).kind).toBe("not_ours");
+    // An alert went out between the question and the YES.
+    const alerted = await asked();
+    await alerted.other("sent");
+    expect((await alerted.yes(1)).kind).toBe("not_ours");
+    // An alert whose outcome is not known, between them.
+    const unknown = await asked();
+    await unknown.other("unknown");
+    expect((await unknown.yes(1)).kind).toBe("not_ours");
+    // The question was reported undelivered: it cannot be answered, and is cleared.
+    const lost = await asked();
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(actions)
+        .set({ undeliveredAt: h.clock.now() })
+        .where(eq(actions.id, lost.question?.id ?? "")),
+    );
+    expect((await lost.yes(1)).kind).toBe("not_ours");
+    expect((await passRow(h, lost.who.passId)).endAskedReason).toBeNull();
+    for (const who of [queued.who, alerted.who, unknown.who, lost.who]) {
+      expect((await passRow(h, who.passId)).status).toBe("live");
+    }
+    // And with none of these, the same YES is the question's.
+    const clean = await asked();
+    expect((await clean.yes(1)).kind).toBe("answered");
+    expect((await passRow(h, clean.who.passId)).endReason).toBe("refunded");
+  });
+
+  it("answers a YES from a buyer who said STOP and is past their allowance, and promises no later text", async () => {
+    const h = harness(database, {
+      script,
+      // "hello" uses the allowance up and the cancel the grace: the YES is past both.
+      settings: { TEXTS_PER_MONTH_FREE: "1", TEXTS_GRACE_FREE: "1" },
+    });
+    const who = await bought(h);
+    await h.text(who.phone, CANCEL);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(customers)
+        .set({ unaskedOffAt: h.clock.now() })
+        .where(eq(customers.id, who.customerId)),
+    );
+    const from = h.messaging.bodies(who.phone).length;
+    // The allowance's notice went out with the cancel, before the question and at its instant on
+    // this test's still clock: it is not a text after the question.
+    h.clock.advanceMinutes(1);
+    await h.text(who.phone, "yes");
+    expect(since(h, who, from)).toEqual([cancelledWithRefundText(19_900, true)]);
+    expect((await passRow(h, who.passId)).endReason).toBe("refunded");
   });
 
   it("keeps the pass open on a NO, clearing the question", async () => {

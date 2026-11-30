@@ -9,7 +9,11 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer, allowPassRefund } from "../src/agent/policy.js";
-import { openRefund, REFUND_READ_AFTER_MINUTES } from "../src/billing/pass-refund-store.js";
+import {
+  openRefund,
+  REFUND_ASK_MINUTES,
+  REFUND_READ_AFTER_MINUTES,
+} from "../src/billing/pass-refund-store.js";
 import { endLivePass, passRefundProviderKey } from "../src/billing/pass-store.js";
 import {
   HELD_NOTICES_OPENING,
@@ -264,10 +268,70 @@ describe("a pass's one refund", () => {
       type: "refund.failed",
       data: { object: { id, object: "refund", payment_intent: returned.paymentId } },
     });
-    // Gone through was recorded first; the return is read as the refund's own state now.
-    const row = await passRow(h, returned.passId);
-    expect(row.providerRefundStatus).toBe("succeeded");
+    // Gone through was recorded first; Stripe's later word that it failed unmakes it: the bank
+    // sent it back, it is the owner's, and no text goes to the buyer until Cameron approves one.
+    expect(await passRow(h, returned.passId)).toMatchObject({
+      providerRefundStatus: "failed",
+      refundState: "needs_owner",
+      refundReason: "returned",
+    });
     expect(h.messaging.bodies(returned.phone).slice(from)).toEqual([]);
+    // A pending refund the balance never covered fails after 45 days: still the owner's, as a
+    // short balance, not a return.
+    const neverCovered = await bought(h);
+    fake(h).refundAnswer = "pending";
+    await cancelWithRefund(h, neverCovered);
+    const pendingId = (await passRow(h, neverCovered.passId)).providerRefundId ?? "";
+    fake(h).settleRefund(pendingId, "failed");
+    for (const record of fake(h).refundRecords.get(neverCovered.paymentId ?? "") ?? []) {
+      record.failureReason = "insufficient_funds";
+    }
+    await deliver(h, {
+      id: eventId(),
+      type: "refund.failed",
+      data: { object: { id: pendingId, object: "refund", payment_intent: neverCovered.paymentId } },
+    });
+    expect(await passRow(h, neverCovered.passId)).toMatchObject({
+      refundState: "needs_owner",
+      refundReason: "balance_short",
+    });
+    expect(
+      fake(h).refunds.filter((r) => r.providerPaymentId === neverCovered.paymentId),
+    ).toHaveLength(1);
+  });
+
+  it("sends the same keyed request again when the first expired unsent, and Stripe makes one refund", async () => {
+    const h = harness(database, { script });
+    const who = await bought(h);
+    // The first send is recorded and not dispatched, as if the worker stopped there.
+    const dispatch = h.ambaron.outbox.dispatch.bind(h.ambaron.outbox);
+    const held = vi
+      .spyOn(h.ambaron.outbox, "dispatch")
+      .mockImplementation(async (scope, actionId) => {
+        const [row] = await systemRun(h.ambaron.db, (tx) =>
+          tx.select({ kind: actions.kind }).from(actions).where(eq(actions.id, actionId)),
+        );
+        return row?.kind === "refund.make" ? { status: "skipped" } : dispatch(scope, actionId);
+      });
+    await cancelWithRefund(h, who);
+    held.mockRestore();
+    expect(fake(h).refunds).toEqual([]);
+    // Six hours unsent: the outbox's sweep ends it unsent, and nothing reached Stripe.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(actions)
+        .set({ updatedAt: new Date(h.clock.now().getTime() - 7 * 3_600_000) })
+        .where(and(eq(actions.customerId, who.customerId), eq(actions.kind, "refund.make"))),
+    );
+    await later(h, 1);
+    expect((await refundSends(h, who.customerId)).map((row) => row.status)).toEqual(["failed"]);
+    // Asked again: Stripe shows none, so the same keyed request goes once more, inside the day.
+    await later(h, REFUND_ASK_MINUTES);
+    expect(fake(h).refunds.map((entry) => entry.idempotencyKey)).toEqual([
+      passRefundProviderKey(who.passId),
+    ]);
+    await later(h, REFUND_READ_AFTER_MINUTES + 1);
+    expect((await passRow(h, who.passId)).refundState).toBe("gone_through");
   });
 
   it("makes no call for a pass a 100%-off code made free", async () => {

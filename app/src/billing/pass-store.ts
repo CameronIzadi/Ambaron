@@ -33,8 +33,8 @@ import {
   type PassEndReason,
   type PassRefundCase,
   type PassStatus,
-  type RefundReason,
   passes,
+  type RefundReason,
 } from "../db/schema/pass.js";
 import { actions, billingAccounts, customers, events, OUR_FAILURE_CODES } from "../db/schema.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
@@ -884,7 +884,10 @@ export async function answerEndQuestion(
 /**
  * Whether a text of ours other than the question was sent to the buyer, is being sent, or has an
  * outcome not known, between the question going out and the buyer's reply being received: then
- * the reply may answer that text, not the question.
+ * the reply may answer that text, not the question. A text recorded as sent at the very instant
+ * the question was is taken as sent before it (the two are sent one after the other, and a text
+ * that went out with the run before the question, such as the allowance's notice, can share its
+ * instant); one still sending or unknown from that instant counts.
  */
 async function anotherTextBetween(
   tx: Tx,
@@ -905,7 +908,7 @@ async function anotherTextBetween(
         ne(actions.id, questionId),
         sql`(
           (${actions.status} in ('sending', 'unknown') and ${actions.updatedAt} >= ${from}::timestamptz)
-          or (${actions.status} = 'sent' and ${actions.sentAt} >= ${from}::timestamptz
+          or (${actions.status} = 'sent' and ${actions.sentAt} > ${from}::timestamptz
             and ${actions.sentAt} <= ${to}::timestamptz)
         )`,
       ),
