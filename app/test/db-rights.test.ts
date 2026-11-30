@@ -153,6 +153,7 @@ const SCOPED_TABLES = [
   "dealer_quotes",
   "dealer_threads",
   "events",
+  "financing_offers",
   "listing_calls",
   "listings",
   "messages",

@@ -508,6 +508,16 @@ const Env = z.object({
   QUOTE_TAX_TOLERANCE_CENTS: wholeNumber(0, 10_000, 500),
   /** The most current quotes shown to the buyer side by side, for one search. */
   QUOTES_SIDE_BY_SIDE_MAX: wholeNumber(2, 10, 4),
+  /**
+   * The most loan offers a buyer may have saved at once for the financing comparison
+   * (docs/pass.md, "The financing comparison"), theirs and dealers' together.
+   */
+  FINANCING_OFFERS_MAX: wholeNumber(2, 20, 6),
+  /**
+   * How far an offer's own stated monthly payment may be from the payment its amount, rate and
+   * term give, either way, and still match the rate: for a lender's rounding. In cents: 200 is $2.
+   */
+  FINANCING_PAYMENT_TOLERANCE_CENTS: wholeNumber(0, 10_000, 200),
 
   // --- Long distance: shippers' quotes and the all-in number. ---
 });

@@ -1,5 +1,5 @@
 // Tables of the Buying Pass and the dealer channel: the pass and its payment, dealer threads,
-// their emails and written quotes.
+// their emails, written quotes and financing offers.
 //
 // How a table is added here, the same for every file in this folder (README, "Layout"):
 // - Declare it with pgTable, as src/db/schema.ts does. Import what it links to (customers and
@@ -27,7 +27,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { QuoteLineKind } from "../../dealers/quotes.js";
-import { actions, customers, events, listings } from "../schema.js";
+import { actions, customers, events, listings, messages } from "../schema.js";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
 
@@ -296,4 +296,64 @@ export const dealerQuoteLines = pgTable(
     cents: integer("cents").notNull(),
   },
   (t) => [uniqueIndex("dealer_quote_lines_position").on(t.quoteId, t.position)],
+);
+
+// Financing offers (docs/pass.md, "The financing comparison").
+
+/** Where an offer came from: the buyer told Ambaron of it, or it was read from a dealer's email. */
+export type FinancingSource = "buyer" | "dealer";
+
+/**
+ * What code established about an offer's source. "in_buyer_words": every figure was found in the
+ * buyer's own stored message. "amounts_in_text": every figure was found in the dealer's stored
+ * email's own words. "not_checked": read from an attachment, whose contents code cannot read yet.
+ */
+export type FinancingSourceCheck = "in_buyer_words" | "amounts_in_text" | "not_checked";
+
+/** An offer's stated monthly payment against the payment its own amount, rate and term give. */
+export type FinancingPaymentCheck = "matches_rate" | "payment_above_rate" | "payment_below_rate";
+
+/**
+ * One loan offer the buyer has, as code read it (src/dealers/financing-store.ts, which alone writes
+ * it, as the owner role): from the buyer's own words, or from a dealer's own email. Never a credit
+ * score, an income or anything a credit application asks: there is no column for any of it. The
+ * run role may read offers and write none. An offer is never changed: a corrected one is a new row,
+ * and the earlier one becomes "withdrawn", the one change the database allows.
+ */
+export const financingOffers = pgTable(
+  "financing_offers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    source: text("source").$type<FinancingSource>().notNull(),
+    /**
+     * The lender's name: as the buyer gave it, cleaned and capped; for a dealer's offer, the
+     * dealer's name from the stored car, never from the email's words.
+     */
+    lender: text("lender").notNull(),
+    /** The annual percentage rate in thousandths of a percent: 6.49% is 6490. */
+    aprThousandths: integer("apr_thousandths").notNull(),
+    termMonths: integer("term_months").notNull(),
+    /** The amount financed the offer was stated for, in cents, or null when it gave none. */
+    amountCents: integer("amount_cents"),
+    /** The monthly payment the offer itself stated, in cents, or null. */
+    monthlyCents: integer("monthly_cents"),
+    /** Null when the offer states no payment, or no amount to work one out from. */
+    paymentCheck: text("payment_check").$type<FinancingPaymentCheck>(),
+    /** The stated payment less the computed one, in cents; set exactly when payment_check is. */
+    paymentDifferenceCents: integer("payment_difference_cents"),
+    /** A dealer's offer: its thread and the stored inbound email it was read from. */
+    threadId: uuid("thread_id").references(() => dealerThreads.id),
+    emailId: uuid("email_id").references(() => dealerEmails.id),
+    /** The stored reference of the attachment a dealer's offer was read from; null for its words. */
+    attachmentRef: text("attachment_ref"),
+    /** A buyer's offer: the buyer's own stored message its figures were found in. */
+    messageId: uuid("message_id").references(() => messages.id),
+    sourceCheck: text("source_check").$type<FinancingSourceCheck>().notNull(),
+    status: text("status").$type<"current" | "withdrawn">().notNull().default("current"),
+    recordedAt: ts("recorded_at").notNull(),
+  },
+  (t) => [index("financing_offers_customer").on(t.customerId, t.status)],
 );

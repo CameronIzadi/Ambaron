@@ -1070,6 +1070,8 @@ describe("the settings of listings, searches and plans", () => {
       "PASS_DAYS",
       "QUOTE_TAX_TOLERANCE_CENTS",
       "QUOTES_SIDE_BY_SIDE_MAX",
+      "FINANCING_OFFERS_MAX",
+      "FINANCING_PAYMENT_TOLERANCE_CENTS",
       "DEALER_EMAIL_DOMAIN",
       "DEALER_EMAIL_FROM_NAME",
       "SES_REGION",
@@ -1108,6 +1110,10 @@ describe("the settings of the Buying Pass", () => {
     expect(config.STRIPE_PRICE_PASS).toBeUndefined();
     // A written quote's tax may be $5 off either way, and four quotes are shown side by side.
     expect([config.QUOTE_TAX_TOLERANCE_CENTS, config.QUOTES_SIDE_BY_SIDE_MAX]).toEqual([500, 4]);
+    // Six loan offers at once, and a stated payment may be $2 off the rate either way.
+    expect([config.FINANCING_OFFERS_MAX, config.FINANCING_PAYMENT_TOLERANCE_CENTS]).toEqual([
+      6, 200,
+    ]);
     // Off is valid in production, where Free and Plus run before the pass is switched on.
     expect(loadConfig(env(PRODUCTION)).PASS_SALES).toBe("off");
   });
@@ -1167,6 +1173,11 @@ describe("the settings of the Buying Pass", () => {
       ["QUOTE_TAX_TOLERANCE_CENTS", "2.5"],
       ["QUOTES_SIDE_BY_SIDE_MAX", "1"],
       ["QUOTES_SIDE_BY_SIDE_MAX", "11"],
+      ["FINANCING_OFFERS_MAX", "1"],
+      ["FINANCING_OFFERS_MAX", "21"],
+      ["FINANCING_PAYMENT_TOLERANCE_CENTS", "-1"],
+      ["FINANCING_PAYMENT_TOLERANCE_CENTS", "10001"],
+      ["FINANCING_PAYMENT_TOLERANCE_CENTS", "1.5"],
     ] as const) {
       expect(whatItSays(() => loadConfig(env({ ...stripe, [name]: value })))).toContain(
         `these settings are not valid: ${name}`,
