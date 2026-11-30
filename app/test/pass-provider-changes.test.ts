@@ -35,6 +35,26 @@ function stripeSays(h: Harness, who: Bought, over: Parameters<typeof paidState>[
   fake(h).passPresent.set(who.sessionId, paidState({ providerPaymentId: who.paymentId, ...over }));
 }
 
+/** A refund made by hand in Stripe's Dashboard, as Stripe would list it: in this status. */
+function handRefund(
+  h: Harness,
+  who: Bought,
+  cents: number,
+  status: "succeeded" | "pending" | "failed" = "succeeded",
+): string {
+  const id = `re_hand_${Math.random().toString(36).slice(2, 10)}`;
+  fake(h).addRefundRecord(who.paymentId ?? "", {
+    id,
+    amountCents: cents,
+    status,
+    passId: null,
+    pendingReason: null,
+    failureReason: null,
+    createdAt: new Date(),
+  });
+  return id;
+}
+
 /** A delivery about the buyer's payment, of one of the kinds a pass is prompted by. */
 function aboutPayment(type: string, paymentId: string | null) {
   const object =
@@ -74,7 +94,7 @@ describe("a refund or a dispute made in Stripe", () => {
     const h = harness(database);
     const who = await bought(h);
     const open = await thread(h, who.customerId);
-    stripeSays(h, who, { refundedCents: 19_900 });
+    handRefund(h, who, 19_900);
     const from = h.messaging.bodies(who.phone).length;
     expect((await deliver(h, aboutPayment("charge.refunded", who.paymentId))).status).toBe(200);
     expect(await passRow(h, who.passId)).toMatchObject({
@@ -99,7 +119,7 @@ describe("a refund or a dispute made in Stripe", () => {
   it("records a refund in part and changes nothing else", async () => {
     const h = harness(database);
     const who = await bought(h);
-    stripeSays(h, who, { refundedCents: 5_000 });
+    handRefund(h, who, 5_000);
     const from = h.messaging.bodies(who.phone).length;
     await deliver(h, aboutPayment("refund.created", who.paymentId));
     expect(await passRow(h, who.passId)).toMatchObject({
@@ -139,7 +159,7 @@ describe("a refund or a dispute made in Stripe", () => {
         .where(eq(passes.id, expired.passId)),
     );
     await h.ambaron.housekeeping();
-    stripeSays(h, expired, { refundedCents: 19_900 });
+    handRefund(h, expired, 19_900);
     const from = h.messaging.bodies(expired.phone).length;
     await deliver(h, aboutPayment("charge.refunded", expired.paymentId));
     expect(await passRow(h, expired.passId)).toMatchObject({

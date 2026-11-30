@@ -149,7 +149,7 @@ describe("the buyer's YES or NO", () => {
       "Your Buying Pass is cancelled. I've started your $199 refund and will text you when it has gone through.",
     );
     expect(cancelledWithRefundText(19_900, true)).toBe(
-      "Your Buying Pass is cancelled, and I've started your $199 refund. You can see when it has gone through on your account page, or ask me anytime.",
+      "Your Buying Pass is cancelled, and I've started your $199 refund. Ask me anytime and I'll tell you where it stands.",
     );
     expect(await passRow(h, who.passId)).toMatchObject({
       status: "ended",

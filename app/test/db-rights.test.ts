@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { failureText } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/client.js";
 import { RunRoleRefused } from "../src/db/run-role.js";
-import { dealerEmails, dealerThreads, passes } from "../src/db/schema/pass.js";
+import { dealerEmails, dealerThreads, passes, passNotices } from "../src/db/schema/pass.js";
 import {
   type ActionKind,
   type ActionStatus,
@@ -201,6 +201,7 @@ const SCOPED_TABLES = [
   "messages",
   "observations",
   "pass_dealers",
+  "pass_notices",
   "passes",
   "run_steps",
   "runs",
@@ -1523,6 +1524,20 @@ describe("the run role's rights on what listings, searches and plans need", () =
       boughtAt: new Date(),
       startsAt: new Date(),
       endsAt: new Date(Date.now() + 86_400_000),
+      providerPaymentId: unique("pi_test"),
+      amountPaidCents: 19_900,
+    });
+    /** A pass ended for a cancel, with the refund of ours decided, in this state. */
+    const refunded = (over: Record<string, unknown>) => ({
+      ...live(),
+      status: "ended" as const,
+      endReason: "refunded",
+      endedAt: new Date(),
+      refundCase: "cancel_before_outreach",
+      refundDecidedAt: new Date(),
+      refundState: "requested",
+      refundAmountCents: 19_900,
+      ...over,
     });
     const insert = (row: Record<string, unknown>) =>
       systemRun(database.db, (tx) => tx.insert(passes).values(row as typeof passes.$inferInsert));
@@ -1594,6 +1609,20 @@ describe("the run role's rights on what listings, searches and plans need", () =
         { ...live(), boughtAt: new Date(), amountPaidCents: 100, providerPaymentId: null },
         "passes_bought_has_payment",
       ],
+      // An explicit zero: a bought pass with no payment and no amount is refused too.
+      [{ ...live(), amountPaidCents: null, providerPaymentId: null }, "passes_bought_has_payment"],
+      // A reason belongs to its state, the amount is never above what was paid, a detail is only
+      // the owner's, and a replay only follows a first request.
+      [refunded({ refundReason: "returned" }), "passes_refund_state_check"],
+      [refunded({ refundState: "stopped", refundReason: "returned" }), "passes_refund_state_check"],
+      [
+        refunded({ refundState: "needs_owner", refundReason: "disputed" }),
+        "passes_refund_state_check",
+      ],
+      [refunded({ refundState: "needs_owner" }), "passes_refund_state_check"],
+      [refunded({ refundAmountCents: 19_901 }), "passes_refund_state_check"],
+      [refunded({ refundDetail: "x" }), "passes_refund_state_check"],
+      [refunded({ refundReplayedAt: new Date() }), "passes_refund_state_check"],
       [{ ...live(), refundedCents: -1 }, "passes_refund_check"],
       // Paid another way: who, how and when together, and only with that reason.
       [
@@ -1618,6 +1647,51 @@ describe("the run role's rights on what listings, searches and plans need", () =
     expect(
       await refusal(insert({ ...session, customerId: (await newScope()).customerId })),
     ).toContain("passes_provider_session");
+    // A refund moves only forward, for the owner too, and its amount never changes once set.
+    const elsewhere = (await newScope()).customerId;
+    const [kept] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(passes)
+        .values({
+          ...(refunded({
+            refundState: "needs_owner",
+            refundReason: "returned",
+          }) as typeof passes.$inferInsert),
+          customerId: elsewhere,
+        })
+        .returning({ id: passes.id }),
+    );
+    const move = (set: Partial<typeof passes.$inferInsert>) =>
+      systemRun(database.db, (tx) =>
+        tx
+          .update(passes)
+          .set(set)
+          .where(eq(passes.id, kept?.id ?? "")),
+      );
+    expect(await refusal(move({ refundState: "requested", refundReason: null }))).toContain(
+      "a refund moves only forward",
+    );
+    expect(await refusal(move({ refundAmountCents: 100 }))).toContain(
+      "a refund's amount does not change once it is set",
+    );
+    await move({
+      refundState: "stopped",
+      refundReason: "paid_another_way",
+      paidAnotherWayBy: "C",
+      paidAnotherWayHow: "Zelle",
+      paidAnotherWayAt: new Date(),
+    });
+    expect(
+      await refusal(
+        move({
+          refundState: "needs_owner",
+          refundReason: "returned",
+          paidAnotherWayBy: null,
+          paidAnotherWayHow: null,
+          paidAnotherWayAt: null,
+        }),
+      ),
+    ).toContain("a refund moves only forward");
     // Every reason a pass ends for is one the database takes.
     for (const reason of [
       "expired",
@@ -1645,16 +1719,57 @@ describe("the run role's rights on what listings, searches and plans need", () =
           ...values,
         }),
       );
-    await insert({ failureCode: "provider_refused" });
+    await insert({ failureCode: "provider_refused", failureAt: new Date() });
     await insert({ failureCode: null });
     for (const values of [
-      { failureCode: "the dealer's fault" as never },
-      { failureCode: "channel_off" as const, status: "sent" as const },
-      { failureCode: "waited_too_long" as const, kind: "message.send" as const },
+      { failureCode: "the dealer's fault" as never, failureAt: new Date() },
+      { failureCode: "channel_off" as const, failureAt: new Date(), status: "sent" as const },
+      {
+        failureCode: "waited_too_long" as const,
+        failureAt: new Date(),
+        kind: "message.send" as const,
+      },
+      // The code and its time together.
+      { failureCode: "provider_refused" as const },
+      { failureAt: new Date() },
     ]) {
       expect(await refusal(insert(values)), JSON.stringify(values)).toContain(
         "actions_failure_code_check",
       );
+    }
+    // Neither is the run role's to write: a refund for a failure of ours rests on them.
+    for (const set of [{ failureCode: "provider_refused" as const }, { failureAt: new Date() }]) {
+      expect(
+        await refusal(
+          scope.run((tx) =>
+            tx.update(actions).set(set).where(eq(actions.customerId, scope.customerId)),
+          ),
+        ),
+      ).toContain("permission denied");
+    }
+  });
+
+  it("gives the run role no right at all on the notices a catch-up tells from", async () => {
+    const scope = await newScope();
+    const rights = await rightsOf("ambaron_app");
+    expect(
+      rights.filter(
+        (line) => line.startsWith("table pass_notices ") || line.startsWith("column pass_notices."),
+      ),
+    ).toEqual([]);
+    for (const attempt of [
+      () => scope.run((tx) => tx.select().from(passNotices)),
+      () =>
+        scope.run((tx) =>
+          tx.insert(passNotices).values({
+            customerId: scope.customerId,
+            passId: "00000000-0000-4000-8000-000000000001",
+            kind: "refund_gone_through",
+          }),
+        ),
+      () => scope.run((tx) => tx.update(passNotices).set({ doneAt: new Date() })),
+    ]) {
+      expect(await refusal(attempt())).toContain("permission denied");
     }
   });
 

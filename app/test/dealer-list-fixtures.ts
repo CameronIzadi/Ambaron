@@ -83,6 +83,8 @@ export async function livePass(h: Harness, scope: Scope): Promise<string> {
         boughtAt: sql`now()`,
         startsAt: sql`now()`,
         endsAt: sql`now() + interval '1 day'`,
+        // A bought pass names its payment unless a code made it free (passes_bought_has_payment).
+        amountPaidCents: 0,
       })
       .returning({ id: passes.id }),
   );
@@ -268,6 +270,7 @@ export async function boundThread(
                 boughtAt: sql`now()`,
                 startsAt: sql`now()`,
                 endsAt: sql`now() + interval '1 day'`,
+                amountPaidCents: 0,
               }),
         })
         .returning({ id: passes.id });

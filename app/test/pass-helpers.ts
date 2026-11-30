@@ -82,8 +82,11 @@ export function paidState(
 export async function bought(
   h: Harness,
   over: Partial<Extract<PassPresent, { kind: "paid" }>> = {},
+  first?: (who: Buyer) => Promise<unknown>,
 ): Promise<Buyer & { passId: string; sessionId: string; paymentId: string | null }> {
   const who = await floridaBuyer(h);
+  // Whatever the test needs of the buyer before the pass is offered, such as a STOP.
+  await first?.(who);
   const [run] = await who.scope.run((tx) => tx.select({ id: runs.id }).from(runs).limit(1));
   if (!run) {
     throw new Error("no run was kept");

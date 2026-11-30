@@ -10,7 +10,11 @@ import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { passOutreach } from "../src/billing/pass-outreach.js";
 import { passNoticesOwed, readBuyerPass } from "../src/billing/pass-store.js";
-import { PASS_ENDED_TEXT, passEndingText } from "../src/billing/pass-wording.js";
+import {
+  HELD_NOTICES_OPENING,
+  PASS_ENDED_TEXT,
+  passEndingText,
+} from "../src/billing/pass-wording.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { dealerThreads, passes } from "../src/db/schema/pass.js";
@@ -245,16 +249,46 @@ describe("the texts about a pass's end", () => {
     );
   });
 
-  it("sends no notice to a buyer who turned unasked texts off", async () => {
+  it("sends no notice to a buyer who turned unasked texts off, keeps it, and tells it once at their next text", async () => {
     const h = harness(database, { script: passScript });
     const { phone, customerId } = await buyer(h);
-    await livePass(h, customerId, "5 days");
+    const passId = await livePass(h, customerId, "5 days");
     await systemRun(h.ambaron.db, (tx) =>
       tx.update(customers).set({ unaskedOffAt: h.clock.now() }).where(eq(customers.id, customerId)),
     );
     const before = h.messaging.bodies(phone).length;
     await h.ambaron.housekeeping();
     expect(h.messaging.bodies(phone).length).toBe(before);
+    await h.text(phone, "anything new?");
+    const notice = passEndingText(await endsAt(h, passId), "America/New_York", settings);
+    expect(h.messaging.bodies(phone).slice(before)).toEqual([
+      `${HELD_NOTICES_OPENING}\n${notice}`,
+      "hi",
+    ]);
+    await h.text(phone, "ok");
+    expect(h.messaging.bodies(phone).slice(before)).toEqual([
+      `${HELD_NOTICES_OPENING}\n${notice}`,
+      "hi",
+      "hi",
+    ]);
+  });
+
+  it("keeps the text that a pass has ended for a buyer who said STOP, and tells it at their next text", async () => {
+    const h = harness(database, { script: passScript });
+    const { phone, customerId } = await buyer(h);
+    await livePass(h, customerId, "-1 minute");
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(customers).set({ unaskedOffAt: h.clock.now() }).where(eq(customers.id, customerId)),
+    );
+    const before = h.messaging.bodies(phone).length;
+    await h.ambaron.housekeeping();
+    await h.ambaron.housekeeping();
+    expect(h.messaging.bodies(phone).length).toBe(before);
+    await h.text(phone, "hello again");
+    expect(h.messaging.bodies(phone).slice(before)).toEqual([
+      `${HELD_NOTICES_OPENING}\n${PASS_ENDED_TEXT}`,
+      "hi",
+    ]);
   });
 
   it("holds the notice through the buyer's quiet hours and sends it once they are over", async () => {

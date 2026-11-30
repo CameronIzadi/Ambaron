@@ -659,6 +659,10 @@ describe("a pass through the Stripe adapter, with a fetch of the test's own", ()
           }),
         );
       }
+      if (address.includes("/v1/refunds?payment_intent=pi_Flow1")) {
+        // The payment's refunds, read beside its state: none.
+        return json({ object: "list", data: [], has_more: false });
+      }
       if (address.includes("/v1/promotion_codes/")) {
         promotionAsks.push(address);
         // As a restricted key without that permission would be answered, every time.
@@ -754,6 +758,9 @@ describe("the latest ask about a pass", () => {
         lookupSeq,
         conversationId,
         settings: h.ambaron.config,
+        refunds: [],
+        readBegunAt: new Date(),
+        refundMarginMinutes: 60,
         again: due,
         now: h.clock.now(),
       });
@@ -777,6 +784,9 @@ describe("the latest ask about a pass", () => {
         lookupSeq: again ?? -1,
         conversationId,
         settings: h.ambaron.config,
+        refunds: [],
+        readBegunAt: new Date(),
+        refundMarginMinutes: 60,
         again: due,
         now: h.clock.now(),
       }),
@@ -805,6 +815,9 @@ describe("the latest ask about a pass", () => {
         lookupSeq: older ?? -1,
         conversationId,
         settings: h.ambaron.config,
+        refunds: [],
+        readBegunAt: new Date(),
+        refundMarginMinutes: 60,
         again: due,
         now: h.clock.now(),
       }),
@@ -839,6 +852,9 @@ describe("the latest ask about a pass", () => {
         lookupSeq: lookupSeq ?? -1,
         conversationId,
         settings: h.ambaron.config,
+        refunds: [],
+        readBegunAt: new Date(),
+        refundMarginMinutes: 60,
         again: due,
         now: h.clock.now(),
         ...over,

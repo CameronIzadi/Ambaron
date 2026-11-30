@@ -54,6 +54,8 @@ async function email(
       status,
       error: failure?.error ?? null,
       failureCode: failure?.code ?? null,
+      // The code and when it was found, as the outbox's owner write leaves them.
+      failureAt: failure?.code ? h.clock.now() : null,
       policyReason: "for a test",
       createdAt: sql`now()`,
       updatedAt: h.clock.now(),

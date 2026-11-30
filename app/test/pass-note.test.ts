@@ -193,9 +193,9 @@ describe("the pass in the note", () => {
     };
     expect(await label("requested")).toBe("refund started");
     expect(await label("gone_through")).toBe("refund gone through");
-    expect(await label("needs_owner", "balance_short")).toBe("refund started");
-    expect(await label("needs_owner", "refused")).toBe("refund still owed");
-    expect(await label("needs_owner", "returned")).toBe("refund returned by the bank");
+    expect(await label("needs_owner", "balance_short")).toBe("refund not gone through yet");
+    expect(await label("needs_owner", "refused")).toBe("refund not gone through yet");
+    expect(await label("needs_owner", "returned")).toBe("refund not gone through yet");
     expect(await label("stopped", "disputed")).toBe("no refund");
     expect((await notedPass(h, refunded.scope))?.ended_because).toBe(
       "it was cancelled with a full refund of what was paid; refund says where that stands",
@@ -290,6 +290,7 @@ describe("explain_pass_refund", () => {
       refund: "no refund",
       amountCents: 14_900,
       paidCents: 14_900,
+      stopped: false,
     });
     expect(await ended("requested")).toBe(`${rule} Your $149 refund has been started.`);
     expect(await ended("gone_through")).toBe(
