@@ -52,7 +52,7 @@ The read-back, in fixed wording built from the stored fields. Its words come fir
 
 ```
 Watching for: 2022 or newer CR-V, RAV4 or CX-5 from Honda, Toyota or Mazda.
-Under $28,000 before taxes and fees. Any colour but white. Within 50 miles of 33101.
+Asking price under $28,000. Any colour but white. Within 50 miles of 33101.
 I check once a day and text you when something is worth a look.
 
 Here are the newest matches.
@@ -88,7 +88,7 @@ Whether the offer is made rests on the provider's total; **the count it states r
 
 ```
 Watching for: used Subaru Forester.
-Under $26,000 before taxes and fees. Within 50 miles of 33101.
+Asking price under $26,000. Within 50 miles of 33101.
 I check once a day and text you when something is worth a look.
 
 Only 2 cars match within 50 miles. Want me to look across Florida? For a car far away at a Florida dealer, I show the all-in price with shipping.
@@ -192,7 +192,7 @@ Accepted for this build; each is a decision to revisit.
 - **An event that itself waits can bring old news late, and close to the next alert.** Each limit is counted on its own: a check run late inside its limit raises its event then, and if that event waits (lost with the queue) it can still be run up to six hours after it was stored. So a Plus 9:00 check run at noon whose event waits until 17:59 can send its alert then, a minute before the 18:00 check's. Read from the code; no test drives it.
 - **A check time the clock skips or repeats.** A check time that does not exist on the day the clocks go forward, or happens twice when they go back, is converted as it was before the rule on late checks; the default times, 9:00 and 18:00, never fall in either hour.
 - **The limit is held to within a wait.** The claim reads the clock after its update, which may wait for the search's row; the alert's age is read when its run decides, after the event is claimed. Either can let a check or an alert through a little past the limit.
-- **The event is handed over after the result is written.** If the process stops between the two, or the hand-over fails before the router has stored the event (one fixed line is logged), that check raises no event, and none is raised for it later: its id is the search's id and its `check_count`, and the next check has a count of its own. What it wrote stays: `last_checked_at` has moved, its fresh cars are stored as `considered` of `origin` `check`, and nothing it found is settled. So the next check that runs offers those cars as backlog when its recheck finds them for sale (within the backlog's limits, until their rows run out), and reports the same price drops and gone cars again; the buyer hears of them a check later.
+- **The event is handed over after the result is written.** If the process stops between the two, or the hand-over fails before the router has stored the event (one fixed line is logged), that check raises no event, and none is raised for it later: its id is the search's id and its `check_count`, and the next check has a count of its own. What it wrote stays: `last_checked_at` has moved, its fresh cars are stored as `considered` of `origin` `check`, and nothing it found is settled. So the next check that runs offers those cars as backlog when its recheck finds them for sale (within the backlog's limits, until their rows run out), and reports the same price drops and gone cars again; the buyer hears of them a check later, with one exception: a shown car that passes its fourteenth day shown in between is marked gone by the next check without a word (rule 10's exception).
 - **Nothing cleans up a dead search automatically.** A search stored as pending whose read-back never went out stays in the database until something ends it (the whole-message command `end my search` ends dead pending searches too), and its cars expire as considered cars do. It is left out of `buyer_searches`; the failed read-back's words can still be listed under `texts_to_buyer_that_did_not_go_through` in the note for a day.
 - **The carry follows only the search a change replaces.** A car shown under an earlier search of a chain of changes, which the replaced search no longer held, is shown again under a new number: a CR-V search changed to Civics and then back to CR-Vs shows the first CR-Vs again, since the Civic search held none of them.
 - **Only unexpired shown rows are carried.** A car told gone, passed or run out under the replaced search is not carried, and if the change finds it again it is a new card.

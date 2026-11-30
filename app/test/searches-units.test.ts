@@ -176,7 +176,7 @@ describe("the read-back", () => {
     expect(readBackText(watched, { checksPerDay: 1, cars: 3, change: false })).toBe(
       [
         "Watching for: 2022 or newer CR-V, RAV4 or CX-5 from Honda, Toyota or Mazda.",
-        "Under $28,000 before taxes and fees. Any colour but white. Within 50 miles of 33101.",
+        "Asking price under $28,000. Any colour but white. Within 50 miles of 33101.",
         "I check once a day and text you when something is worth a look.",
         "",
         "Here are the newest matches.",
