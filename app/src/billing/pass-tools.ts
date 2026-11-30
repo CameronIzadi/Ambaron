@@ -9,7 +9,7 @@
 
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import type { ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
+import type { TextStatus, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
 import { threadHasOurText } from "../db/queries.js";
 import { customers } from "../db/schema.js";
 import { isFloridaZip, passZipOf } from "./pass-florida.js";
@@ -81,6 +81,35 @@ const QUESTION_SENT: ToolOutput = {
   status: "sent",
   note: "Code has texted the buyer one question that says what ending the pass would mean. Nothing has changed yet: the pass ends only if they reply YES. Do not repeat the question or say the pass is ended.",
 };
+
+/**
+ * What end_buying_pass and explain_pass_refund answer when their own fixed text was not sent by
+ * this call and had not been sent before (Sol's finding 19): still in an earlier try's hands,
+ * not known, or failed. Never ok, so the run does not end on a text that may never arrive and
+ * the model can still answer the buyer.
+ */
+function passTextNotSent(status: TextStatus): ToolOutput {
+  switch (status) {
+    case "in_progress":
+      return {
+        ok: false,
+        status: "in_progress",
+        note: "Code's text about the Buying Pass is still being sent by an earlier try of this message. Do not repeat it or say what it says; answer anything else the buyer asked, briefly.",
+      };
+    case "unknown":
+      return {
+        ok: false,
+        status: "unknown",
+        note: "Code's text about the Buying Pass could not be confirmed. Do not send it again or say what it says.",
+      };
+    default:
+      return {
+        ok: false,
+        status: "not_sent",
+        note: "Code's text about the Buying Pass did not go out. Tell the buyer briefly that you could not send it just now, and do not state the pass's terms in your own words.",
+      };
+  }
+}
 
 /** The tools of the Buying Pass. */
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds tools with different argument types.
@@ -213,7 +242,9 @@ export function passTools(kit: ToolKit): ToolDef<any>[] {
         return PASS_NONE_TO_END;
       }
       const status = await kit.dispatchText(ctx, asked.action);
-      return status === "sent" || status === "already_sent" ? QUESTION_SENT : reportSent(status);
+      return status === "sent" || status === "already_sent"
+        ? QUESTION_SENT
+        : passTextNotSent(status);
     },
   };
 
@@ -239,7 +270,7 @@ export function passTools(kit: ToolKit): ToolDef<any>[] {
       // Read before the text's transaction: the case is the owner's to read, in its own.
       const body = earlier
         ? undefined
-        : passRefundRuleText(passes.settings, await passes.refundCaseNow(ctx.scope.customerId));
+        : passRefundRuleText(passes.settings, await passes.refundNow(ctx.scope.customerId));
       const text =
         earlier ?? (await ctx.scope.run((tx) => kit.recordText(ctx, tx, key, body ?? ""))).action;
       const status = await kit.dispatchText(ctx, text);
@@ -249,7 +280,7 @@ export function passTools(kit: ToolKit): ToolDef<any>[] {
             status: "sent",
             note: "Code has texted the buyer how refunds of the Buying Pass work. Do not repeat it or add to it.",
           }
-        : reportSent(status);
+        : passTextNotSent(status);
     },
   };
 

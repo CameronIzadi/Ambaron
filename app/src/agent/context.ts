@@ -288,6 +288,7 @@ export async function buildContext(
             onSale: input.pass.onSale,
             settings: input.pass.settings,
             timezone: customer?.timezone ?? "",
+            now,
           })
         : undefined;
     return {

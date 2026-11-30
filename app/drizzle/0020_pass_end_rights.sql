@@ -48,8 +48,12 @@ ALTER TABLE passes ADD CONSTRAINT passes_bought_has_payment
   CHECK (bought_at IS NULL OR provider_payment_id IS NOT NULL OR amount_paid_cents = 0);
 --> statement-breakpoint
 -- The run role reads what a buyer's own run says of a pass: now also whether a question to end it
--- is waiting, and since when. Nothing of the refund's record, the provider's word or the key.
+-- is waiting, and since when. Nothing of the provider's word or the key.
 GRANT SELECT (end_asked_reason, end_asked_at) ON passes TO ambaron_app;
+--> statement-breakpoint
+-- And where a refund stands, as codes only, so the buyer's own run is told it truly (the note's
+-- refund label, docs/pass.md): never the amount, the provider's ids or the key.
+GRANT SELECT (refund_case, refund_state, refund_reason) ON passes TO ambaron_app;
 --> statement-breakpoint
 -- The notice before a pass ends and the text once it has ended (docs/pass.md). TimerKind in
 -- src/db/schema.ts names the same three.

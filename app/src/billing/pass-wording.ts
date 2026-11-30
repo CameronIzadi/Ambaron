@@ -147,30 +147,51 @@ export const PASS_REFUNDED_AT_PROVIDER_TEXT =
 export const PASS_DISPUTED_TEXT =
   "Your Buying Pass has been closed because the payment was disputed with your bank. If that wasn't you, reply here and I'll help.";
 
+/** Where the buyer stands under the refund rule, as refundNow in pass-store.ts reads it. */
+export type RefundStanding =
+  | { kind: "live"; outreachBegun: boolean; paidCents: number }
+  | { kind: "ended"; refund: string; amountCents: number; paidCents: number };
+
+/** The one sentence about a bank, only after a refund has gone through (Cameron, 2026-11-30). */
+export const ASK_YOUR_BANK_TEXT =
+  "If you can't see it after 10 business days, ask your bank: it can usually find it, even for a closed card.";
+
 /**
- * The refund rule, as explain_pass_refund texts it (docs/pass.md, rule 12), from the settings.
- * With the default price: "Here's how refunds work for the Buying Pass: if you cancel before I've
- * emailed any dealer, you get your $199 back in full. Once I've emailed a dealer, it isn't
- * refunded. I can't promise a lower price or a set number of quotes." For a buyer with a live
- * pass it ends with which of the two cases they are in now, decided by the same reading of
- * stored rows the cancel question uses: "No dealer has been emailed yet, so you can still cancel
- * for a full refund." or "Dealers have already been emailed for you." A pass a code made free has
- * nothing to refund: its sentence is "No dealer has been emailed yet."
+ * The refund rule, as explain_pass_refund texts it (docs/pass.md, rule 12), with the amount the
+ * buyer paid when they have a pass (the settings' price for a buyer with none, or whose pass a
+ * code made free). With the default price: "Here's how refunds work for the Buying Pass: if you
+ * cancel before I've emailed any dealer, you get your $199 back in full. If a problem on my side
+ * keeps me from reaching dealers, you get it back too. Once I've emailed a dealer, it isn't
+ * refunded. I can't promise a lower price or a set number of quotes." Then, for a live pass,
+ * which of the two cases it is in now, from the same reading of stored rows the cancel question
+ * uses: "No dealer has been emailed yet, so you can still cancel for a full refund." or "Dealers
+ * have already been emailed for you." (a free pass: "No dealer has been emailed yet."). For a pass
+ * that ended with a refund, where it stands, only when that is a refund Stripe took: "Your $199
+ * refund has been started." or "Your $199 refund has gone through." and then, last, the sentence
+ * about asking one's bank.
  */
-export function passRefundRuleText(
-  settings: PassSettings,
-  now?: { outreachBegun: boolean; paidCents: number } | undefined,
-): string {
-  const rule = `Here's how refunds work for the Buying Pass: if you cancel before I've emailed any dealer, you get your ${dollarsText(settings.PASS_PRICE_DOLLARS * 100)} back in full. Once I've emailed a dealer, it isn't refunded. I can't promise a lower price or a set number of quotes.`;
+export function passRefundRuleText(settings: PassSettings, now?: RefundStanding): string {
+  const paid = now && now.paidCents > 0 ? now.paidCents : settings.PASS_PRICE_DOLLARS * 100;
+  const rule = `Here's how refunds work for the Buying Pass: if you cancel before I've emailed any dealer, you get your ${dollarsText(paid)} back in full. If a problem on my side keeps me from reaching dealers, you get it back too. Once I've emailed a dealer, it isn't refunded. I can't promise a lower price or a set number of quotes.`;
   if (!now) {
     return rule;
   }
-  const where = now.outreachBegun
-    ? "Dealers have already been emailed for you."
-    : now.paidCents > 0
-      ? "No dealer has been emailed yet, so you can still cancel for a full refund."
-      : "No dealer has been emailed yet.";
-  return `${rule} ${where}`;
+  if (now.kind === "live") {
+    const where = now.outreachBegun
+      ? "Dealers have already been emailed for you."
+      : now.paidCents > 0
+        ? "No dealer has been emailed yet, so you can still cancel for a full refund."
+        : "No dealer has been emailed yet.";
+    return `${rule} ${where}`;
+  }
+  const amount = dollarsText(now.amountCents);
+  if (now.amountCents > 0 && now.refund === "refund started") {
+    return `${rule} Your ${amount} refund has been started.`;
+  }
+  if (now.amountCents > 0 && now.refund === "refund gone through") {
+    return `${rule} Your ${amount} refund has gone through. ${ASK_YOUR_BANK_TEXT}`;
+  }
+  return rule;
 }
 
 /**

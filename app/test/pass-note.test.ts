@@ -15,7 +15,6 @@ import { ensureCustomerConversation } from "../src/db/queries.js";
 import { passes } from "../src/db/schema/pass.js";
 import { actions } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
-import { openThread } from "../src/dealers/threads.js";
 import { byBuyerText, freshDatabase, type Harness, harness, newPhone } from "./helpers.js";
 import { bought, passRow, passThread } from "./pass-helpers.js";
 
@@ -56,6 +55,27 @@ async function notedPass(h: Harness, scope: Scope, trust: "customer" | "alert" =
   return (known as { buyer_pass?: Record<string, unknown> }).buyer_pass;
 }
 
+/** An email to a dealer of the buyer's in this thread, in this state. */
+async function emailIn(
+  h: Harness,
+  who: { customerId: string },
+  threadId: string,
+  status: "sent" | "unknown" | "failed",
+) {
+  await systemRun(h.ambaron.db, (tx) =>
+    tx.insert(actions).values({
+      customerId: who.customerId,
+      kind: "email.send",
+      idempotencyKey: `email-${Math.random()}`,
+      payload: { threadId, subject: "A price, please", text: "Hello" },
+      status,
+      policyReason: "for a test",
+      createdAt: sql`now()`,
+      updatedAt: sql`now()`,
+    }),
+  );
+}
+
 describe("the pass in the note", () => {
   it("says whether the pass is on sale, for a buyer with none", async () => {
     const on = harness(database, { script });
@@ -74,7 +94,7 @@ describe("the pass in the note", () => {
     });
   });
 
-  it("gives a live pass's last day on the buyer's clock, the dealers written to, what happens next and a question waiting", async () => {
+  it("gives a live pass's last day on the buyer's clock, the dealers an email went out to, what happens next and a question only while it can be answered", async () => {
     const h = harness(database, { script });
     const who = await bought(h);
     const row = await passRow(h, who.passId);
@@ -86,17 +106,16 @@ describe("the pass in the note", () => {
       dealers_written_to: 0,
       next_step: PASS_NEXT_STEP,
     });
-    await systemRun(h.ambaron.db, (tx) =>
-      openThread(tx, {
-        customerId: who.customerId,
-        counterparty: "dealer",
-        theirAddress: "sales@north.example",
-        domain: "deals.ambaron.test",
-      }),
-    );
+    // A thread with no email that went out is no dealer written to; a sent email and one whose
+    // outcome is unknown are; a failed one, and one in a thread of no pass, are not.
+    await passThread(h, who);
+    await emailIn(h, who, await passThread(h, who), "sent");
+    await emailIn(h, who, await passThread(h, who), "unknown");
+    await emailIn(h, who, await passThread(h, who), "failed");
+    await emailIn(h, who, await passThread(h, who, "no_pass"), "sent");
     await h.text(who.phone, CANCEL);
     expect(await notedPass(h, who.scope)).toMatchObject({
-      dealers_written_to: 1,
+      dealers_written_to: 2,
       waiting_for_buyer: expect.stringContaining("whether to end the pass"),
     });
     // The run the buyer's text started was given it too, so it could answer from it.
@@ -104,9 +123,35 @@ describe("the pass in the note", () => {
       stateNoteOf(request).includes('"status": "live"'),
     );
     expect(asked).toBeDefined();
+    // A question older than a day can no longer be answered: the note no longer says it waits.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(passes)
+        .set({ endAskedAt: new Date(h.clock.now().getTime() - 25 * 3_600_000) })
+        .where(eq(passes.id, who.passId)),
+    );
+    expect(await notedPass(h, who.scope)).not.toHaveProperty("waiting_for_buyer");
   });
 
-  it("says why a pass ended, and nothing of a checkout that expired unpaid", async () => {
+  it("reports a pass past its end as ended, read on the database's clock, before housekeeping marks it", async () => {
+    const h = harness(database, { script });
+    const who = await bought(h);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(passes)
+        .set({ startsAt: sql`now() - interval '2 days'`, endsAt: sql`now() - interval '1 minute'` })
+        .where(eq(passes.id, who.passId)),
+    );
+    expect((await passRow(h, who.passId)).status).toBe("live");
+    expect(await notedPass(h, who.scope)).toEqual({
+      on_sale: true,
+      status: "ended",
+      ended_because: "it reached the end of its time",
+      refund: "no refund",
+    });
+  });
+
+  it("says why a pass ended and where its refund stands, in fixed labels, and nothing of a checkout that expired unpaid", async () => {
     const h = harness(database, { script });
     const who = await bought(h);
     await systemRun(h.ambaron.db, (tx) =>
@@ -119,7 +164,38 @@ describe("the pass in the note", () => {
       on_sale: true,
       status: "ended",
       ended_because: "the buyer confirmed they bought a car",
+      refund: "no refund",
     });
+    // A cancel with a refund: "started" while it is on its way, never "refunded in full" at the
+    // moment it was decided; "gone through" only once Stripe's record says so.
+    const refunded = await bought(h);
+    const label = async (state: string, reason: string | null = null) => {
+      await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .update(passes)
+          .set({
+            status: "ended",
+            endReason: "refunded",
+            endedAt: sql`now()`,
+            refundCase: "cancel_before_outreach",
+            refundDecidedAt: sql`now()`,
+            refundState: state as never,
+            refundReason: reason as never,
+            refundAmountCents: 19_900,
+          })
+          .where(eq(passes.id, refunded.passId)),
+      );
+      return (await notedPass(h, refunded.scope))?.refund;
+    };
+    expect(await label("requested")).toBe("refund started");
+    expect(await label("gone_through")).toBe("refund gone through");
+    expect(await label("needs_owner", "balance_short")).toBe("refund started");
+    expect(await label("needs_owner", "refused")).toBe("refund still owed");
+    expect(await label("needs_owner", "returned")).toBe("refund returned by the bank");
+    expect(await label("stopped", "disputed")).toBe("no refund");
+    expect((await notedPass(h, refunded.scope))?.ended_because).toBe(
+      "it was cancelled with a full refund of what was paid; refund says where that stands",
+    );
   });
 
   it("is not given to an alert run", async () => {
@@ -138,7 +214,7 @@ describe("explain_pass_refund", () => {
     await h.text(phone, REFUND);
     expect(h.messaging.bodies(phone).slice(before)).toEqual([passRefundRuleText(h.ambaron.config)]);
     expect(passRefundRuleText(h.ambaron.config)).toBe(
-      "Here's how refunds work for the Buying Pass: if you cancel before I've emailed any dealer, you get your $199 back in full. Once I've emailed a dealer, it isn't refunded. I can't promise a lower price or a set number of quotes.",
+      "Here's how refunds work for the Buying Pass: if you cancel before I've emailed any dealer, you get your $199 back in full. If a problem on my side keeps me from reaching dealers, you get it back too. Once I've emailed a dealer, it isn't refunded. I can't promise a lower price or a set number of quotes.",
     );
     const who = await bought(h);
     const from = h.messaging.bodies(who.phone).length;
@@ -146,19 +222,7 @@ describe("explain_pass_refund", () => {
     expect(h.messaging.bodies(who.phone).slice(from)).toEqual([
       `${passRefundRuleText(h.ambaron.config)} No dealer has been emailed yet, so you can still cancel for a full refund.`,
     ]);
-    const threadId = await passThread(h, who);
-    await systemRun(h.ambaron.db, async (tx) => {
-      await tx.insert(actions).values({
-        customerId: who.customerId,
-        kind: "email.send",
-        idempotencyKey: `email-${who.customerId}`,
-        payload: { threadId, subject: "A price, please", text: "Hello" },
-        status: "sent",
-        policyReason: "for a test",
-        createdAt: sql`now()`,
-        updatedAt: sql`now()`,
-      });
-    });
+    await emailIn(h, who, await passThread(h, who), "sent");
     const later = h.messaging.bodies(who.phone).length;
     await h.text(who.phone, REFUND);
     expect(h.messaging.bodies(who.phone).slice(later)).toEqual([
@@ -166,5 +230,68 @@ describe("explain_pass_refund", () => {
     ]);
     // It changes nothing about the pass.
     expect((await passRow(h, who.passId)).status).toBe("live");
+  });
+
+  it("does not end the run on its text when that text did not go out, so the model can still answer", async () => {
+    const h = harness(database, { script });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    h.messaging.mode = "refuse";
+    const before = h.model.requests.length;
+    await h.text(phone, REFUND);
+    const asked = h.model.requests.slice(before);
+    // Asked again after the tool's answer, which says the text did not go out (Sol's finding 19).
+    expect(asked).toHaveLength(2);
+    expect(JSON.stringify(asked.at(-1))).toContain("did not go out");
+    // The same for end_buying_pass's question.
+    h.messaging.mode = "ok";
+    const who = await bought(h);
+    h.messaging.mode = "refuse";
+    const from = h.model.requests.length;
+    await h.text(who.phone, CANCEL);
+    const cancelled = h.model.requests.slice(from);
+    expect(cancelled).toHaveLength(2);
+    expect(JSON.stringify(cancelled.at(-1))).toContain("did not go out");
+  });
+
+  it("states the amount the buyer paid, and where a refund stands, with the bank's sentence only once it has gone through", async () => {
+    const h = harness(database, { script });
+    const who = await bought(h, { amountPaidCents: 14_900 });
+    const from = h.messaging.bodies(who.phone).length;
+    await h.text(who.phone, REFUND);
+    expect(h.messaging.bodies(who.phone).slice(from)[0]).toContain(
+      "you get your $149 back in full.",
+    );
+    const ended = async (state: string) => {
+      await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .update(passes)
+          .set({
+            status: "ended",
+            endReason: "refunded",
+            endedAt: sql`now()`,
+            refundCase: "cancel_before_outreach",
+            refundDecidedAt: sql`now()`,
+            refundState: state as never,
+            refundAmountCents: 14_900,
+          })
+          .where(eq(passes.id, who.passId)),
+      );
+      const at = h.messaging.bodies(who.phone).length;
+      await h.text(who.phone, REFUND);
+      return h.messaging.bodies(who.phone).slice(at)[0] ?? "";
+    };
+    const rule = passRefundRuleText(h.ambaron.config, {
+      kind: "ended",
+      refund: "no refund",
+      amountCents: 14_900,
+      paidCents: 14_900,
+    });
+    expect(await ended("requested")).toBe(`${rule} Your $149 refund has been started.`);
+    expect(await ended("gone_through")).toBe(
+      `${rule} Your $149 refund has gone through. If you can't see it after 10 business days, ask your bank: it can usually find it, even for a closed card.`,
+    );
+    // A buyer with no refund is never told about their bank.
+    expect(passRefundRuleText(h.ambaron.config)).not.toContain("bank");
   });
 });

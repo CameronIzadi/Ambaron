@@ -519,14 +519,16 @@ export async function refundForOurFailure(
 }
 
 /**
- * Which of the refund rule's two cases the buyer is in now, for explain_pass_refund: undefined
- * without a live pass; otherwise whether outreach has begun and what was paid, read as the owner,
- * since the run role may not read the amount.
+ * Where the buyer stands under the refund rule now, for explain_pass_refund, read as the owner,
+ * since the run role may not read amounts: for a live pass, whether outreach has begun and what
+ * was paid; else, for the latest pass that ended, where its refund stands and its amount; else
+ * undefined. A pass that has run out is ended first.
  */
-export async function refundCaseNow(
-  db: Db,
-  customerId: string,
-): Promise<{ outreachBegun: boolean; paidCents: number } | undefined> {
+export type RefundNow =
+  | { kind: "live"; outreachBegun: boolean; paidCents: number }
+  | { kind: "ended"; refund: RefundLabel; amountCents: number; paidCents: number };
+
+export async function refundNow(db: Db, customerId: string): Promise<RefundNow | undefined> {
   return systemRun(db, async (tx) => {
     await lockCustomer(tx, customerId);
     await endExpiredIn(tx, customerId);
@@ -539,14 +541,88 @@ export async function refundCaseNow(
       .from(passes)
       .where(and(eq(passes.customerId, customerId), eq(passes.status, "live")))
       .limit(1);
-    if (!pass?.startsAt) {
+    if (pass?.startsAt) {
+      return {
+        kind: "live" as const,
+        outreachBegun: await outreachBegun(tx, customerId, pass.id),
+        paidCents: pass.amountPaidCents ?? 0,
+      };
+    }
+    const [ended] = await tx
+      .select({
+        refundCase: passes.refundCase,
+        refundState: passes.refundState,
+        refundReason: passes.refundReason,
+        refundAmountCents: passes.refundAmountCents,
+        refundedCents: passes.refundedCents,
+        paidCents: passes.amountPaidCents,
+      })
+      .from(passes)
+      .where(
+        and(
+          eq(passes.customerId, customerId),
+          eq(passes.status, "ended"),
+          sql`${passes.endReason} is distinct from 'checkout_expired'`,
+        ),
+      )
+      .orderBy(desc(passes.endedAt))
+      .limit(1);
+    if (!ended) {
       return undefined;
     }
     return {
-      outreachBegun: await outreachBegun(tx, customerId, pass.id),
-      paidCents: pass.amountPaidCents ?? 0,
+      kind: "ended" as const,
+      refund: refundLabelOf(ended),
+      amountCents: ended.refundAmountCents ?? ended.refundedCents ?? ended.paidCents ?? 0,
+      paidCents: ended.paidCents ?? 0,
     };
   });
+}
+
+/**
+ * Where a pass's refund stands, as the buyer's own run is told it (the note's `refund`, docs/pass.md,
+ * "What the model is told") and as explain_pass_refund's text reads it: a plain function of the
+ * stored codes. "refund started" is said only of a refund Stripe took or that is on its way to it;
+ * "refund still owed" of one Stripe refused, or whose record does not match the pass, which the
+ * owner works from `npm run passes -- owed`.
+ */
+export type RefundLabel =
+  | "no refund"
+  | "refund started"
+  | "refund gone through"
+  | "refund still owed"
+  | "refund returned by the bank"
+  | "refund paid another way";
+
+export function refundLabelOf(row: {
+  refundCase: string | null;
+  refundState: string | null;
+  refundReason: string | null;
+}): RefundLabel {
+  if (row.refundCase === "at_provider") {
+    return "refund gone through";
+  }
+  switch (row.refundState) {
+    case "owed":
+    case "requested":
+      return "refund started";
+    case "gone_through":
+      return "refund gone through";
+    case "needs_owner":
+      return row.refundReason === "returned"
+        ? "refund returned by the bank"
+        : row.refundReason === "refused" || row.refundReason === "mismatch"
+          ? "refund still owed"
+          : "refund started";
+    case "stopped":
+      return row.refundReason === "refunded_elsewhere"
+        ? "refund gone through"
+        : row.refundReason === "paid_another_way"
+          ? "refund paid another way"
+          : "no refund";
+    default:
+      return "no refund";
+  }
 }
 
 /** How long the buyer's YES or NO to the question end_buying_pass sent is waited for. */
