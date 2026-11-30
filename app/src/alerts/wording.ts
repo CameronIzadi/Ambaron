@@ -191,8 +191,9 @@ export function plainMessage(body: string): string {
  * that "Stop." and "please unsubscribe" count, and the ways a buyer asks for no more texts from
  * Ambaron at all. Nothing about some cars or one search is here ("stop sending me white cars",
  * "stop looking", "pause alerts"), nothing that answers a car ("not interested", "no thanks"),
- * nothing about the plan ("cancel my plan"), and not "stop it", which can be about anything:
- * those reach the model, which changes the search or tells the buyer the word.
+ * nothing about the plan ("cancel my plan"), and not "stop it", which can be about anything.
+ * Nor "stop sending me these", "stop sending these" or "can you stop": after an alert or a
+ * question they can mean one car or one search. Those reach the model.
  */
 export const OPT_OUT_CORES: readonly string[] = [
   ...OPT_OUT_WORDS,
@@ -207,8 +208,6 @@ export const OPT_OUT_CORES: readonly string[] = [
   "stop sending me messages",
   "stop sending texts",
   "stop sending messages",
-  "stop sending me these",
-  "stop sending these",
   "stop sending me these texts",
   "stop sending me these messages",
   "stop contacting me",
@@ -239,7 +238,6 @@ export const OPT_OUT_CORES: readonly string[] = [
   "quit messaging me",
   "can you stop texting me",
   "could you stop texting me",
-  "can you stop",
   "unsubscribe me",
   "remove me",
   "opt me out",

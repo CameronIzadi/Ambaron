@@ -1335,6 +1335,10 @@ const NOT_A_STOP = [
   "cancel my plan",
   "cancel my subscription",
   "stop it",
+  // After an alert or a question these can mean one car or one search.
+  "stop sending me these",
+  "stop sending these",
+  "can you stop",
   "wrong number",
   "please stop texting me about the civic",
   "ok stop texting me now thanks",

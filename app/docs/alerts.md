@@ -64,22 +64,22 @@ The opt-out texts:
 | the same, from a buyer on Plus                                                                                  | The line above, then: To cancel Plus, text "cancel plus".                                            |
 | `start`, `unstop`, `optin`, `opt in`, `opt-in`                                                                  | Alerts are back on. I'll text you when a check finds something worth a look.                         |
 
-The set of stops in ordinary words (`OPT_OUT_PHRASES` in `src/alerts/wording.ts`) is built once from three lists: every core alone, with one polite word in front, or with one behind, never both. It holds 504 whole messages: 63 cores, each alone and in seven polite forms. The message is made plain first (rule 11), so "Don't text me again." meets `dont text me again`.
+The set of stops in ordinary words (`OPT_OUT_PHRASES` in `src/alerts/wording.ts`) is built once from three lists: every core alone, with one polite word in front, or with one behind, never both. It holds 480 whole messages: 60 cores, each alone and in seven polite forms. The message is made plain first (rule 11), so "Don't text me again." meets `dont text me again`.
 
 The cores (`OPT_OUT_CORES`), already made plain:
 
 - The opt-out words themselves, so that "Stop." and "please unsubscribe" count: `stop`, `stop all`, `stopall`, `unsubscribe`, `cancel`, `end`, `quit`, `revoke`, `optout`, `opt out`, `opt-out`.
-- `stop texting me`, `stop texting`, `stop messaging me`, `stop messaging`, `stop texts`, `stop the texts`, `stop all texts`, `stop sending me texts`, `stop sending me messages`, `stop sending texts`, `stop sending messages`, `stop sending me these`, `stop sending these`, `stop sending me these texts`, `stop sending me these messages`, `stop contacting me`.
+- `stop texting me`, `stop texting`, `stop messaging me`, `stop messaging`, `stop texts`, `stop the texts`, `stop all texts`, `stop sending me texts`, `stop sending me messages`, `stop sending texts`, `stop sending messages`, `stop sending me these texts`, `stop sending me these messages`, `stop contacting me`.
 - `stop alerts`, `stop the alerts`, `stop sending alerts`, `stop sending me alerts`, `no more alerts`, `turn off alerts`, `turn alerts off`, `turn off the alerts`, `cancel alerts`, `cancel my alerts`, `cancel the alerts`.
 - `no more texts`, `no more messages`.
 - `dont text me`, `dont text me anymore`, `dont text me again`, `dont message me`, `do not text me`, `do not text me anymore`, `do not text me again`, `do not message me`, `dont contact me`, `do not contact me`.
 - `quit texting me`, `quit messaging me`.
-- `can you stop texting me`, `could you stop texting me`, `can you stop`.
+- `can you stop texting me`, `could you stop texting me`.
 - `unsubscribe me`, `remove me`, `opt me out`, `take me off your list`, `take me off the list`, `leave me alone`, `i want to unsubscribe`, `i want to opt out`.
 
 The polite words: in front (`POLITE_BEFORE`) `please`, `pls`, `plz`; behind (`POLITE_AFTER`) `please`, `pls`, `thanks`, `thank you`.
 
-Left out on purpose, and each tested to turn nothing off: a stop of some cars or one search (`stop sending white cars`, `stop sending me white cars`, `stop showing me hondas`, `stop looking`, `stop my search`, `cancel my search`, `end my search`, `pause alerts`), which the model answers by changing, pausing or ending the search; an answer to a car and not to the texts (`not interested`, `no thanks`, `no`, `pass`); the plan's words (`cancel plus`, `cancel my plan`, `cancel my subscription`); `stop it`; `wrong number`; and a longer message that only holds a phrase (`please stop texting me about the civic`, `ok stop texting me now thanks`). No phrase of the set is one of the plan's or the searches' whole-message commands, which the opt-out gate runs before; a test walks the whole set against their lists.
+Left out on purpose, and each tested to turn nothing off: a stop of some cars or one search (`stop sending white cars`, `stop sending me white cars`, `stop showing me hondas`, `stop looking`, `stop my search`, `cancel my search`, `end my search`, `pause alerts`), which the model answers by changing, pausing or ending the search; an answer to a car and not to the texts (`not interested`, `no thanks`, `no`, `pass`); the plan's words (`cancel plus`, `cancel my plan`, `cancel my subscription`); `stop it`; `stop sending me these`, `stop sending these` and `can you stop`, which after an alert or a question can mean one car or one search; `wrong number`; and a longer message that only holds a phrase (`please stop texting me about the civic`, `ok stop texting me now thanks`). No phrase of the set is one of the plan's or the searches' whole-message commands, which the opt-out gate runs before; a test walks the whole set against their lists.
 
 ## Settings
 
@@ -118,7 +118,7 @@ The message guard (`alertMessage`) catches figures, amounts, addresses and overl
 - A car whose alert send could not be confirmed is offered again by the next check, so the buyer may hear about it twice.
 - A buyer who texts STOP (or any opt-out word) a second time, while unasked texts are already off, gets no second confirmation: one override of the provider's block for one opt-out. A Plus buyer whose second word is `cancel` is then not told again how to cancel Plus.
 - `cancel` and `end` as whole messages turn alerts off, so a Plus buyer who texts only "cancel" is not taken to `manage_plan`; the confirmation tells them to text "cancel plus".
-- The set of stops in ordinary words (2026-11-30): its 63 cores, listed under "What is sent", and what is left out of it (a stop of some cars or one search, an answer to a car, the plan's words, "stop it", "wrong number", a longer message).
+- The set of stops in ordinary words (2026-11-30): its 60 cores, listed under "What is sent", and what is left out of it (a stop of some cars or one search, an answer to a car, the plan's words, "stop it", "wrong number", a longer message).
 - The polite words around a core: `please`, `pls` or `plz` in front, or `please`, `pls`, `thanks` or `thank you` behind, one at most and never both.
 - Since the set, `stop!`, `Stop.`, `please stop`, `optout?` and `I want to opt out` turn unasked texts off, where before they reached the model as ordinary messages. A trailing question mark is taken off too, so "stop?" asked as a question turns them off.
 - An alert held when it was to be sent is marked `failed`, as an approved text too old to send is, but it is not listed to the buyer's next conversation run among the texts that did not go through: no text the buyer did not ask for is.
