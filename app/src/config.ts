@@ -967,10 +967,12 @@ function checkDealerListSettings(config: Config): void {
 }
 
 /**
- * The checks of long distance's settings. SHIPPING_FROM_MILES and WIDER_OFFER_UNDER are each
- * held to their whole-number range by the schema above, and neither depends on another setting,
- * so nothing more is checked here.
+ * The checks of long distance's settings that span more than one setting. This function is for
+ * checks across settings only: the range of each of SHIPPING_FROM_MILES (50 to 500) and
+ * WIDER_OFFER_UNDER (0 to 20) is checked by the schema above, with wholeNumber, as the range of
+ * every numeric setting of this code is, and loadConfig refuses a value outside it by the
+ * setting's name before this runs. Neither depends on another setting, so there is nothing here.
  */
 function checkLongDistanceSettings(_config: Config): void {
-  // None needed.
+  // No check across settings is needed.
 }

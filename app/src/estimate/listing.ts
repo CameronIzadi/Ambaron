@@ -1,8 +1,11 @@
 // From a stored listing's plain values to its out-the-door estimate (docs/estimate.md, "The card
 // and the tool"). The outbox writes a card's line with it when the card is sent, and the
-// out_the_door tool its breakdown, so the two can never be worked out differently. Like the
-// estimator, it takes plain values: the caller reads them from the row and from the row's own
-// search, and nothing here reaches the database.
+// out_the_door tool its breakdown, so for the same stored row and settings the two are worked out
+// the same way. Each is worked out from the row as stored at that moment: a check that refreshes
+// the car's price, fees or distance between the card and the breakdown can make them differ (a
+// breakdown with shipping for a card that had none). Like the estimator, it takes plain values:
+// the caller reads them from the row and from the row's own search, and nothing here reaches the
+// database.
 
 import { isFeeDisclosure } from "../listings/types.js";
 import { dealerFeeFromListing } from "./dealer-fee.js";
