@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { ReasoningEffort } from "./agent/model.js";
 import { decodeLinqSecret, LINQ_DEFAULT_BASE_URL } from "./channels/linq.js";
 import { RunRoleRefused } from "./db/run-role.js";
+import { agentNameFault } from "./dealers/site.js";
 
 /** Every effort the Responses API reference lists. A given model accepts only some. */
 const REASONING_EFFORTS = [
@@ -397,6 +398,24 @@ const Env = z.object({
     .regex(/^[A-Za-z0-9_-]{1,64}$/)
     .optional(),
   /**
+   * The reader of a dealer's own site (docs/dealers.md, "Reading a dealer's own site"): "off",
+   * "own-site", the real one, or "stand-in", which reads nothing. Off unless set, and valid in
+   * production. Production refuses the stand-in.
+   */
+  DEALER_SITE_READER: z.enum(["off", "stand-in", "own-site"]).default("off"),
+  /**
+   * The name the reader gives itself, and matches the robots file under: our own name, a version
+   * and an address for more, such as "AmbaronBot/1.0 (+https://example.org/bot)", and never a
+   * browser's. Needed with DEALER_SITE_READER=own-site.
+   */
+  // Its shape and words are checked by agentNameFault in checkPassSettings, the one test the
+  // reader's constructor uses too.
+  DEALER_SITE_USER_AGENT: z.string().optional(),
+  /** The most bytes one page of a dealer's site may have; a larger one is not read. */
+  DEALER_SITE_PAGE_MAX_BYTES: wholeNumber(64 * 1024, 5 * 1024 * 1024, 1024 * 1024),
+  /** The pause between two requests to one dealer's site, in milliseconds. */
+  DEALER_SITE_PAUSE_MS: wholeNumber(0, 60_000, 2000),
+  /**
    * Whether the Buying Pass is sold (docs/pass.md): "off" or "on". Off unless it is set.
    * Production refuses "on" until dealer outreach is built: Free and Plus run there first. While
    * it is off nothing about the pass is offered and no checkout for one can be made. On needs
@@ -765,6 +784,19 @@ function checkPassSettings(config: Config): void {
     }
   } else if (sesMissing.length === 0 || sesOptional.length > 0) {
     throw new SettingsError("the SES_ settings are given, but DEALER_EMAIL is not ses");
+  }
+  if (config.AMBARON_ENV === "production" && config.DEALER_SITE_READER === "stand-in") {
+    // Made-up readings of dealers' sites have no place in front of real buyers.
+    throw new SettingsError("production needs DEALER_SITE_READER to be off or own-site");
+  }
+  const agent = config.DEALER_SITE_USER_AGENT;
+  if (config.DEALER_SITE_READER === "own-site" && !agent) {
+    throw new SettingsError("DEALER_SITE_READER=own-site needs DEALER_SITE_USER_AGENT");
+  }
+  const fault = agent === undefined ? undefined : agentNameFault(agent);
+  if (fault) {
+    // The reader says honestly what it is: never a browser's name, nor a search engine's.
+    throw new SettingsError(`DEALER_SITE_USER_AGENT ${fault}`);
   }
 }
 
