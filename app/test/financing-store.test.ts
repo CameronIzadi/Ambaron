@@ -18,7 +18,7 @@ import {
 } from "../src/dealers/financing-store.js";
 import type { OfferFigures } from "../src/dealers/financing-terms.js";
 import { QuoteStore } from "../src/dealers/quote-store.js";
-import { buyerSays, type LoanBuyer, loanBuyer } from "./financing-fixtures.js";
+import { buyerSays, type LoanBuyer, loanBuyer, PLAN_SETTINGS } from "./financing-fixtures.js";
 import { freshDatabase, refusal } from "./helpers.js";
 import {
   addInbound,
@@ -40,6 +40,7 @@ beforeAll(async () => {
     clock: { now: () => NOW },
     offersMax: 6,
     toleranceCents: 200,
+    planSettings: PLAN_SETTINGS,
   });
   quotes = new QuoteStore({ db: database.db, clock: { now: () => NOW }, toleranceCents: 500 });
 });

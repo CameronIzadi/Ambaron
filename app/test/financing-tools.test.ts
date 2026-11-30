@@ -28,7 +28,7 @@ import {
 import { comparisonText } from "../src/dealers/financing-wording.js";
 import { QuoteStore } from "../src/dealers/quote-store.js";
 import { openThread } from "../src/dealers/threads.js";
-import { givePass } from "./financing-fixtures.js";
+import { givePass, PLAN_SETTINGS } from "./financing-fixtures.js";
 import {
   byBuyerText,
   freshDatabase,
@@ -390,6 +390,7 @@ describe("record_dealer_financing, in a dealer's run", () => {
       clock: { now: () => NOW },
       offersMax: 6,
       toleranceCents: 200,
+    planSettings: PLAN_SETTINGS,
     });
   });
 

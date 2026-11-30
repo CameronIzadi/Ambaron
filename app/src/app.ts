@@ -558,6 +558,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       clock,
       offersMax: config.FINANCING_OFFERS_MAX,
       toleranceCents: config.FINANCING_PAYMENT_TOLERANCE_CENTS,
+      planSettings: config,
     }),
     similarCallsAtSave: config.SIMILAR_CALLS_AT_SAVE,
     recallLookupsAtSave: config.RECALL_LOOKUPS_AT_SAVE,

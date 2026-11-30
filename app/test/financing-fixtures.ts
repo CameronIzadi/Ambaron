@@ -3,11 +3,15 @@
 // buyer, lender and figure here is invented.
 
 import { sql } from "drizzle-orm";
+import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { passes } from "../src/db/schema/pass.js";
 import { conversations, customers, events, messages } from "../src/db/schema.js";
 import { type Claim, customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import { NOW, unique } from "./quote-fixtures.js";
+
+/** The plans' settings as their defaults give them, for the store's one reading of the pass. */
+export const PLAN_SETTINGS = loadConfig({} as NodeJS.ProcessEnv);
 
 export interface LoanBuyer {
   customerId: string;
@@ -69,11 +73,14 @@ export async function buyerSays(
   return ids;
 }
 
-/** A buyer whose thread holds these words of theirs, and whose run holds its event. */
+/**
+ * A buyer whose thread holds these words of theirs, and whose run holds its event, with a live
+ * Buying Pass unless the test says otherwise.
+ */
 export async function loanBuyer(
   database: Database,
   said: string[],
-  over: { customerId?: string } = {},
+  over: { customerId?: string; pass?: "live" | "past_end" | "ended" | "none" } = {},
 ): Promise<LoanBuyer> {
   const customerId =
     over.customerId ??
@@ -101,6 +108,10 @@ export async function loanBuyer(
       )
     )[0]?.id ??
     "";
+  const pass = over.pass ?? "live";
+  if (pass !== "none" && over.customerId === undefined) {
+    await givePass(database, customerId, pass);
+  }
   const messageIds = await buyerSays(database, { customerId, conversationId }, ...said);
   const eventId = await addEvent(database, customerId);
   const claim: Claim = { eventId, attempt: 1, now: () => NOW };

@@ -17,10 +17,10 @@
 import { z } from "zod";
 import type { ActionRow } from "../actions/outbox.js";
 import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
-import { passOutreach } from "../billing/pass-outreach.js";
 import { namesCreditDetail } from "../core/credit-details.js";
 import { idempotencyKey } from "../core/ids.js";
 import { lockCustomer } from "../db/queries.js";
+import { passLiveNow } from "./financing-pass.js";
 import {
   currentOffers,
   type FinancingRecorder,
@@ -84,6 +84,7 @@ const STORE_REFUSALS: Record<
   ToolOutput
 > = {
   not_a_term: refused("a loan's length is compared only from 12 to 96 months. Nothing was saved."),
+  no_live_pass: NO_LIVE_PASS,
   no_lender: refused(
     "the lender's name is empty. Give it as the buyer wrote it. Nothing was saved.",
   ),
@@ -195,16 +196,6 @@ function savedAnswer(answer: SaveAnswer, who: "buyer" | "dealer"): ToolOutput {
   };
 }
 
-/** Whether the buyer's Buying Pass is live now, by the one reading that decides it. */
-async function passIsLive(ctx: ToolContext): Promise<boolean> {
-  const settings = ctx.planSettings;
-  if (!settings) {
-    return false;
-  }
-  const outreach = passOutreach(settings);
-  return ctx.scope.run((tx) => outreach.mayContact(tx, ctx.scope.customerId));
-}
-
 /** The key of the comparison's text in one event, the same for every call and try of it. */
 export function comparisonKey(eventId: string): string {
   return idempotencyKey("compare_financing", eventId);
@@ -239,6 +230,15 @@ async function alreadyTexted(ctx: ToolContext, kit: ToolKit, earlier: ActionRow)
   }
   if (!kit.mayText(ctx)) {
     return NO_TEXTS_LEFT;
+  }
+  // A comparison an earlier try recorded and did not send goes out only while the pass is still
+  // live, asked under the buyer's lock with the database's clock read after it.
+  const live = await ctx.scope.run(async (tx) => {
+    await lockCustomer(tx, ctx.scope.customerId);
+    return passLiveNow(tx, ctx.scope.customerId, ctx.planSettings);
+  });
+  if (!live) {
+    return NO_LIVE_PASS;
   }
   return reported(await kit.dispatchText(ctx, earlier), ALREADY_TEXTED);
 }
@@ -334,9 +334,6 @@ export function financingTools(kit: ToolKit): ToolDef<any>[] {
       if (!isLenderName(args.lender)) {
         return LENDER_NOT_A_NAME;
       }
-      if (!(await passIsLive(ctx))) {
-        return NO_LIVE_PASS;
-      }
       const read = readFigures(args);
       if ("refused" in read) {
         return read.refused;
@@ -425,9 +422,6 @@ export function financingTools(kit: ToolKit): ToolDef<any>[] {
       if (!kit.mayText(ctx)) {
         return NO_TEXTS_LEFT;
       }
-      if (!(await passIsLive(ctx))) {
-        return NO_LIVE_PASS;
-      }
       let downCents: number | null = null;
       if (args.down_payment !== undefined) {
         const read = parseQuoteAmount(args.down_payment);
@@ -450,6 +444,10 @@ export function financingTools(kit: ToolKit): ToolDef<any>[] {
           const again = await ctx.outbox.findByKey(tx, key);
           if (again) {
             return { earlier: again };
+          }
+          // The pass is decided here, in the transaction that writes, after its lock.
+          if (!(await passLiveNow(tx, ctx.scope.customerId, ctx.planSettings))) {
+            return { refused: NO_LIVE_PASS };
           }
           const offers = await currentOffers(tx, ctx.scope.customerId);
           if (offers.length === 0) {

@@ -14,6 +14,7 @@
 
 import { and, asc, desc, eq } from "drizzle-orm";
 import { payeeKey } from "../agent/policy.js";
+import type { PlanSettings } from "../billing/entitlements.js";
 import { cleanLabel } from "../core/clean.js";
 import type { Clock } from "../core/clock.js";
 import type { Db, Tx } from "../db/client.js";
@@ -30,6 +31,7 @@ import {
 import { listings, messages } from "../db/schema.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
 import { checkStatedPayment } from "./financing-math.js";
+import { passLiveNow } from "./financing-pass.js";
 import {
   isLenderName,
   LENDER_MAX,
@@ -87,6 +89,8 @@ export type SaveAnswer =
   | { status: "saved"; offer: StoredOffer; withdrew: string | null }
   /** The same offer, with the same figures, is already current: nothing was stored again. */
   | { status: "already_saved"; offer: StoredOffer }
+  /** The buyer's Buying Pass is not live at the moment of the write. */
+  | { status: "no_live_pass" }
   /** The term is not a whole number of months from 12 to 96. */
   | { status: "not_a_term" }
   /** The lender's name is nothing once cleaned. */
@@ -166,6 +170,8 @@ export class FinancingStore implements FinancingRecorder {
       offersMax: number;
       /** FINANCING_PAYMENT_TOLERANCE_CENTS. */
       toleranceCents: number;
+      /** The plan's settings, for the one reading of the pass (src/dealers/financing-pass.ts). */
+      planSettings: PlanSettings;
     },
   ) {}
 
@@ -185,6 +191,10 @@ export class FinancingStore implements FinancingRecorder {
       // was replaced finds out here and stores nothing, and two saves never race past the cap.
       await lockCustomer(tx, customerId);
       await renewClaim(tx, input.claim);
+      // The pass is decided here, in the write, after the lock: never in a transaction before it.
+      if (!(await passLiveNow(tx, customerId, this.deps.planSettings))) {
+        return { status: "no_live_pass" };
+      }
       // The buyer's own latest messages in the run's thread, newest first: the offer must be
       // stated in one span of one of them, with its lender's name (statesOffer).
       const said = await tx
