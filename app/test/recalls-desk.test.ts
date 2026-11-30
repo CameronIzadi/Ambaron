@@ -353,6 +353,92 @@ describe("the three outcomes", () => {
     );
   });
 
+  it("never throws on an answer whose fields throw when read, caches nothing and frees the key", async () => {
+    const throwing = (): Record<string, unknown> => ({
+      get NHTSACampaignNumber(): string {
+        throw new Error(`${FREE_TEXT_MARK} from a getter`);
+      },
+    });
+    const answers: (() => unknown)[] = [
+      () => ({ kind: "records", records: [marked({}), throwing()] }),
+      () => ({
+        get kind(): string {
+          throw new Error(FREE_TEXT_MARK);
+        },
+      }),
+      () => ({
+        kind: "records",
+        get records(): unknown[] {
+          throw new Error(FREE_TEXT_MARK);
+        },
+      }),
+    ];
+    for (const make of answers) {
+      let asked = 0;
+      let release: () => void = () => {};
+      const provider: RecallProvider = {
+        name: "odd",
+        byVehicle: () => {
+          asked += 1;
+          // The first call is held, so that the second caller waits on the same lookup.
+          return asked === 1
+            ? new Promise((resolve) => {
+                release = () => resolve(make() as RecallAnswer);
+              })
+            : Promise.resolve({ kind: "records", records: [marked({})] });
+        },
+      };
+      const { desk } = deskWith(provider);
+      const one = desk.lookUp(CRV);
+      const two = desk.lookUp({ ...CRV, model: "cr-v" });
+      release();
+      const both = await Promise.all([one, two]);
+      for (const result of both) {
+        expect(result).toEqual({
+          outcome: "not_asked",
+          reason: "failed",
+          message: "the recall lookup failed",
+          code: RECALL_CODES.failed,
+        });
+        expect(JSON.stringify(result)).not.toContain(FREE_TEXT_MARK);
+      }
+      expect(asked).toBe(1);
+      // Nothing was kept and the key is free: the next lookup asks and is answered.
+      expect(listed(await desk.lookUp(CRV)).campaigns).toBe(1);
+      expect(asked).toBe(2);
+    }
+  });
+
+  it("never throws on an error or a query that throws when read", async () => {
+    const hostile = new RecallLookupError("x", { code: RECALL_CODES.refused });
+    Object.defineProperty(hostile, "details", {
+      get() {
+        throw new Error(FREE_TEXT_MARK);
+      },
+    });
+    const provider: RecallProvider = {
+      name: "odd",
+      byVehicle: async () => {
+        throw hostile;
+      },
+    };
+    const { desk } = deskWith(provider);
+    expect(await desk.lookUp(CRV)).toMatchObject({ outcome: "not_asked", reason: "failed" });
+    const query = {
+      year: 2019,
+      make: "Honda",
+      get model(): string {
+        throw new Error(FREE_TEXT_MARK);
+      },
+    };
+    expect(await desk.lookUp(query)).toEqual({
+      outcome: "not_asked",
+      reason: "failed",
+      message: "the recall lookup failed",
+      code: RECALL_CODES.failed,
+    });
+  });
+
   it("gives up on a provider that does not answer in time", async () => {
     const provider: RecallProvider = { name: "slow", byVehicle: () => new Promise(() => {}) };
     const result = await deskWith(provider, { readTimeoutMs: 20 }).desk.lookUp(CRV);

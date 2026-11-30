@@ -176,6 +176,16 @@ export class RecallDesk {
    * miss is `not_matched`.
    */
   async lookUp(query: RecallQuery): Promise<RecallResult> {
+    try {
+      return await this.lookUpOnce(query);
+    } catch {
+      // The last boundary: a query whose fields throw when read, say. Every known failure is
+      // already a result by here, and this keeps the promise that lookUp never throws.
+      return notAsked("failed", FAILED, RECALL_CODES.failed);
+    }
+  }
+
+  private async lookUpOnce(query: RecallQuery): Promise<RecallResult> {
     const asked = checkQuery(query, this.deps.clock.now());
     if (!asked) {
       return notAsked("bad_query", BAD_QUERY, RECALL_CODES.badQuery);
@@ -211,35 +221,17 @@ export class RecallDesk {
       return notAsked("over_cap", OVER_CAP, RECALL_CODES.overCap);
     }
     const checkedAt = this.deps.clock.now();
-    let answer: unknown;
+    let result: Kept | undefined;
     try {
-      answer = await this.read(() => provider.byVehicle(query));
+      const answer: unknown = await this.read(() => provider.byVehicle(query));
+      // Read inside the same boundary as the call: the seam takes raw objects, and a provider
+      // other than the JSON one could hand over a record whose field throws when it is read.
+      result = resultOf(answer, checkedAt);
     } catch (error) {
-      // A provider's error can quote what it was sent or what it holds. An adapter's own error
-      // is kept with its fixed words only, and a failure is never cached.
-      if (error instanceof RecallLookupError) {
-        return notAsked("failed", error.message, error.details.code, error.details.status);
-      }
-      return notAsked("failed", FAILED, RECALL_CODES.failed);
+      // A failure is never cached, and the key is freed by the caller's finally.
+      return failureOf(error);
     }
-    let result: Kept;
-    if (isRecord(answer) && answer.kind === "not_matched") {
-      result = {
-        outcome: "not_matched",
-        facts: {
-          matched: false,
-          campaigns: 0,
-          parkWarning: false,
-          newestReportedOn: null,
-          checkedAt,
-        },
-      };
-    } else if (isRecord(answer) && answer.kind === "records" && Array.isArray(answer.records)) {
-      result = {
-        outcome: "listed",
-        facts: { matched: true, ...factsFrom(answer.records), checkedAt },
-      };
-    } else {
+    if (!result) {
       return notAsked("failed", FAILED, RECALL_CODES.unreadable);
     }
     this.keep(key, result);
@@ -343,6 +335,46 @@ function checkQuery(query: RecallQuery, now: Date): RecallQuery | undefined {
     return undefined;
   }
   return { year, make, model };
+}
+
+/** What a provider's answer says, or undefined when it is not one of the seam's two shapes. */
+function resultOf(answer: unknown, checkedAt: Date): Kept | undefined {
+  if (isRecord(answer) && answer.kind === "not_matched") {
+    return {
+      outcome: "not_matched",
+      facts: {
+        matched: false,
+        campaigns: 0,
+        parkWarning: false,
+        newestReportedOn: null,
+        checkedAt,
+      },
+    };
+  }
+  if (isRecord(answer) && answer.kind === "records" && Array.isArray(answer.records)) {
+    return { outcome: "listed", facts: { matched: true, ...factsFrom(answer.records), checkedAt } };
+  }
+  return undefined;
+}
+
+/**
+ * A failure as a result. A provider's error can quote what it was sent or what it holds, so an
+ * adapter's own error is kept with its fixed words only, and any other is replaced. Reading the
+ * error is itself guarded, since an error object can throw too.
+ */
+function failureOf(error: unknown): RecallResult {
+  try {
+    if (error instanceof RecallLookupError) {
+      const { message } = error;
+      const { code, status } = error.details;
+      if (typeof message === "string" && typeof code === "number") {
+        return notAsked("failed", message, code, status);
+      }
+    }
+  } catch {
+    // Falls through to the fixed words.
+  }
+  return notAsked("failed", FAILED, RECALL_CODES.failed);
 }
 
 function notAsked(
