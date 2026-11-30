@@ -165,7 +165,10 @@ export class OwnSiteReader implements DealerSiteReader {
     this.token = agentToken(options.userAgent);
   }
 
-  async read(site: { website: string }): Promise<SiteReading> {
+  async read(
+    site: { website: string },
+    options: { signal?: AbortSignal } = {},
+  ): Promise<SiteReading> {
     const readAt = this.now();
     const reading: SiteReading = {
       state: "read",
@@ -180,7 +183,7 @@ export class OwnSiteReader implements DealerSiteReader {
       readAt,
     };
     try {
-      await new Visit(this, site.website, reading).run();
+      await new Visit(this, site.website, reading, options.signal).run();
     } catch {
       // Whatever went wrong in our own code, the site is answered for as unreadable here.
       if (reading.state === "read") {
@@ -207,7 +210,7 @@ export class OwnSiteReader implements DealerSiteReader {
    * retries, a status is decided before anything is cleaned up, and the connection is let go on
    * every way out.
    */
-  async once(url: URL, accept: string, maxBytes: number): Promise<Answer> {
+  async once(url: URL, accept: string, maxBytes: number, signal?: AbortSignal): Promise<Answer> {
     const checked = publicSiteUrl(url.href);
     if (!checked) {
       return { kind: "stop", stop: { state: "unreadable", reason: SITE_REASONS.notHttps } };
@@ -216,14 +219,21 @@ export class OwnSiteReader implements DealerSiteReader {
       kind: "stop",
       stop: { state: "unreadable", reason: SITE_REASONS.failed },
     };
+    if (signal?.aborted) {
+      return failed;
+    }
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopLate = () => {};
     const late = new Promise<"late">((resolve) => {
-      timer = setTimeout(() => {
+      stopLate = () => {
         abort.abort();
         resolve("late");
-      }, this.options.timeoutMs ?? TIMEOUT_MS);
+      };
+      timer = setTimeout(stopLate, this.options.timeoutMs ?? TIMEOUT_MS);
     });
+    // The caller's abort ends this request as its own deadline would.
+    signal?.addEventListener("abort", stopLate, { once: true });
     let response: SiteResponse | undefined;
     try {
       const looked = this.lookup(checked.hostname).catch(() => "noName" as const);
@@ -285,6 +295,7 @@ export class OwnSiteReader implements DealerSiteReader {
       return failed;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", stopLate);
       if (response) {
         try {
           await response.release();
@@ -367,6 +378,7 @@ class Visit {
     private readonly reader: OwnSiteReader,
     private readonly website: string,
     private readonly reading: SiteReading,
+    private readonly signal?: AbortSignal,
   ) {}
 
   /** Records where and why the reading stopped. A refusal ends every further request. */
@@ -384,15 +396,21 @@ class Visit {
     if (this.stopped) {
       throw new Error("no request is made after the site has refused");
     }
+    if (this.signal?.aborted) {
+      throw new Error("no request is made after the caller has given up the reading");
+    }
     if (this.asked.has(url.href)) {
       return "repeated";
     }
     this.asked.add(url.href);
     if (this.requests > 0) {
       await this.reader.pause();
+      if (this.signal?.aborted) {
+        throw new Error("no request is made after the caller has given up the reading");
+      }
     }
     this.requests += 1;
-    return this.reader.once(url, accept, maxBytes);
+    return this.reader.once(url, accept, maxBytes, this.signal);
   }
 
   /** The robots rules for a host, read once. */

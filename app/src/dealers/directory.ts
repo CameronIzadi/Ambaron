@@ -288,8 +288,11 @@ export async function storeSiteReading(
       ? reading.stoppedAt
       : "home";
   const read = reading.state === "read";
-  await systemRun(db, (tx) =>
-    tx
+  await systemRun(db, async (tx) => {
+    // The dealer's lock first (src/dealers/locks.ts): a no or a thread's opening for this dealer
+    // never sees half of a reading.
+    await lockDealerKeys(tx, { dealerIds: [dealerId] });
+    await tx
       .update(dealers)
       .set({
         siteState: reading.state,
@@ -320,8 +323,8 @@ export async function storeSiteReading(
             }
           : (keptForm ?? {})),
       })
-      .where(eq(dealers.id, dealerId)),
-  );
+      .where(eq(dealers.id, dealerId));
+  });
 }
 
 /** Whether the dealer itself said no, as the owner asks it. */
