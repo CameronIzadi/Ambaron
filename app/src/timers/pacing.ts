@@ -6,7 +6,7 @@
 
 import { and, eq, inArray, max, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { actions, conversations, messages, type ProviderHealth } from "../db/schema.js";
+import { actions, conversations, events, type ProviderHealth } from "../db/schema.js";
 import { dayStartDaysAfter } from "../searches/schedule.js";
 import { COUNTED } from "./unasked.js";
 
@@ -126,8 +126,8 @@ export async function pacingNow(
  * channel, and the provider may keep one chat for both, so the latest reading of any of them is
  * the buyer's, and the latest start of a stretch on any of them is the stretch.
  *
- * A stretch is in force while the buyer has sent no message since it began: their latest
- * incoming message, on any channel, is not later than `pacedSince`. It ends by the buyer's own
+ * A stretch is in force while the buyer has sent no message since it began: the router stored
+ * their latest text, on any channel, no later than `pacedSince` (lastTextReceived). It ends by the buyer's own
  * text alone, never by the provider's status going back to healthy: the provider counts sends in
  * a rolling week, so a buyer who never answers would go back to healthy by our own slowing down,
  * be sent three more texts and go at risk again, for ever.
@@ -137,6 +137,22 @@ export interface StoredPacing {
   statusAt: Date | null;
   pacedSince: Date | null;
   inForce: boolean;
+}
+
+/**
+ * When the router stored the buyer's latest text, as its event (events.received_at of their
+ * latest message.received, on the app's clock), or null when they have sent none. Read from the
+ * event and not from the stored message: the router stores the event before the webhook route
+ * records the reading the same delivery carried, whatever the workers do, while the message row
+ * is written by the event's run, which can come before that reading or after it. So the same
+ * delivery always gives the same stretch. The run role may read its buyer's events.
+ */
+export async function lastTextReceived(tx: Tx, customerId: string): Promise<Date | null> {
+  const [latest] = await tx
+    .select({ at: max(events.receivedAt) })
+    .from(events)
+    .where(and(eq(events.customerId, customerId), eq(events.type, "message.received")));
+  return latest?.at ?? null;
 }
 
 export async function storedPacing(tx: Tx, customerId: string): Promise<StoredPacing> {
@@ -163,11 +179,7 @@ export async function storedPacing(tx: Tx, customerId: string): Promise<StoredPa
   if (!pacedSince) {
     return { status, statusAt, pacedSince, inForce: false };
   }
-  const [latest] = await tx
-    .select({ at: max(messages.createdAt) })
-    .from(messages)
-    .where(and(eq(messages.customerId, customerId), eq(messages.direction, "in")));
-  const lastIn = latest?.at ?? null;
+  const lastIn = await lastTextReceived(tx, customerId);
   return {
     status,
     statusAt,

@@ -129,6 +129,42 @@ describe("the provider's word on a chat, as it is recorded", () => {
     expect(now.inForce).toBe(true);
   });
 
+  it("gives the same stretch for one delivery whether the route records its reading before the text's run or after it", async () => {
+    // Sol's point F: the same chat, the same reading, the same clock, in the two orders the
+    // server's workers can take. The old stretch ends, and a new one starts at step 0 with the
+    // reading the reply carried.
+    const results: { pacedSince: number | undefined; inForce: boolean }[] = [];
+    for (const order of ["route first", "run first"] as const) {
+      const h = harness(database, {
+        script: replyOnce("Hello."),
+        ...(order === "route first" ? { queueMode: "manual" as const } : {}),
+      });
+      const phone = newPhone();
+      const chatId = randomUUID();
+      await h.text(phone, "hi", { chatId });
+      await h.ambaron.inlineQueue?.drain();
+      const scope = await h.scopeFor(phone);
+      const began = h.clock.now();
+      await h.ambaron.recordChatHealth({ chatId, status: "at_risk", updatedAt: began });
+      h.clock.advanceMinutes(60 * 24);
+      const reading = { status: "at_risk" as const, updatedAt: h.clock.now() };
+      if (order === "route first") {
+        // The router stores the event; the route records the reading; the run comes after.
+        await h.text(phone, "yes", { chatId, health: reading });
+        await h.ambaron.inlineQueue?.drain();
+      } else {
+        // The run stores the message before the route records the reading.
+        await h.text(phone, "yes", { chatId });
+        await h.ambaron.recordChatHealth({ chatId, ...reading });
+      }
+      const stored = await scope.run((tx) => storedPacing(tx, scope.customerId));
+      expect(stored.pacedSince?.getTime(), order).toBeGreaterThan(began.getTime());
+      results.push({ pacedSince: stored.pacedSince?.getTime(), inForce: stored.inForce });
+    }
+    expect(results[0]).toEqual(results[1]);
+    expect(results[0]?.inForce).toBe(true);
+  });
+
   it("is taken from what the provider answers to a text sent to the buyer", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const phone = newPhone();

@@ -20,7 +20,15 @@ import {
 import type { Clock } from "../core/clock.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { actions, conversations, customers, messages, searches, timers } from "../db/schema.js";
+import {
+  actions,
+  conversations,
+  customers,
+  events,
+  messages,
+  searches,
+  timers,
+} from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import type { IngestResult } from "../events/router.js";
 import type { InboundEvent } from "../events/types.js";
@@ -138,7 +146,8 @@ export class TimerSweep {
             critical: sql<number>`count(*) filter (where ${conversations.providerHealth} = 'critical')::int`,
             optedOut: sql<number>`count(*) filter (where ${conversations.providerHealth} = 'opted_out')::int`,
             none: sql<number>`count(*) filter (where ${conversations.providerHealth} is null)::int`,
-            paced: sql<number>`count(*) filter (where ${conversations.pacedSince} is not null and not exists (select 1 from ${messages} where ${messages.customerId} = ${conversations.customerId} and ${messages.direction} = 'in' and ${messages.createdAt} > ${conversations.pacedSince}))::int`,
+            // In force by the same time storedPacing reads: when the router stored the text.
+            paced: sql<number>`count(*) filter (where ${conversations.pacedSince} is not null and not exists (select 1 from ${events} where ${events.customerId} = ${conversations.customerId} and ${events.type} = 'message.received' and ${events.receivedAt} > ${conversations.pacedSince}))::int`,
           })
           .from(conversations),
       );
@@ -165,9 +174,11 @@ export class TimerSweep {
     const now = this.deps.clock.now();
     const quietSince = new Date(now.getTime() - idle.askDays * DAY_MS);
     const lastText = sql`(select max(${messages.createdAt}) from ${messages} where ${messages.customerId} = ${searches.customerId} and ${messages.direction} = 'in')`;
-    // A stretch of pacing in force on any of the buyer's conversations (src/timers/pacing.ts):
-    // the ladder may owe them its one question before they have been quiet for IDLE_ASK_DAYS.
-    const inStretch = sql`exists (select 1 from ${conversations} where ${conversations.customerId} = ${searches.customerId} and ${conversations.pacedSince} is not null and (${lastText} is null or ${lastText} <= ${conversations.pacedSince}))`;
+    // A stretch of pacing in force on any of the buyer's conversations (src/timers/pacing.ts),
+    // by the time storedPacing reads, when the router stored the buyer's latest text: the ladder
+    // may owe them its one question before they have been quiet for IDLE_ASK_DAYS.
+    const lastTextStored = sql`(select max(${events.receivedAt}) from ${events} where ${events.customerId} = ${searches.customerId} and ${events.type} = 'message.received')`;
+    const inStretch = sql`exists (select 1 from ${conversations} where ${conversations.customerId} = ${searches.customerId} and ${conversations.pacedSince} is not null and (${lastTextStored} is null or ${lastTextStored} <= ${conversations.pacedSince}))`;
     // A buyer has a place here when a search of theirs is running and either they have been
     // asked, or they have sent no text for IDLE_ASK_DAYS, or a stretch of pacing is in force.
     // With no text at all, the time their oldest running search was made stands in for their
