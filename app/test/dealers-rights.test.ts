@@ -207,20 +207,24 @@ describe("the shared list of dealers and the do-not-contact record", () => {
     );
     expect(seen.length).toBeGreaterThan(0);
     // And none is written.
+    // One at a time, each started only once the one before was refused (see below).
     for (const write of [
-      scope.run((tx) =>
-        tx.insert(dealers).values({ provider: "stand-in", providerRef: unique("d"), name: "x" }),
-      ),
-      scope.run((tx) =>
-        tx.update(dealers).set({ siteMaker: "WordPress" }).where(eq(dealers.id, dealerId)),
-      ),
-      scope.run((tx) => tx.delete(dealers).where(eq(dealers.id, dealerId))),
-      scope.run((tx) =>
-        tx.insert(dealerSuppressions).values({ scope: "dealer", dealerId, reason: "manual" }),
-      ),
-      scope.run((tx) => tx.delete(dealerSuppressions)),
+      () =>
+        scope.run((tx) =>
+          tx.insert(dealers).values({ provider: "stand-in", providerRef: unique("d"), name: "x" }),
+        ),
+      () =>
+        scope.run((tx) =>
+          tx.update(dealers).set({ siteMaker: "WordPress" }).where(eq(dealers.id, dealerId)),
+        ),
+      () => scope.run((tx) => tx.delete(dealers).where(eq(dealers.id, dealerId))),
+      () =>
+        scope.run((tx) =>
+          tx.insert(dealerSuppressions).values({ scope: "dealer", dealerId, reason: "manual" }),
+        ),
+      () => scope.run((tx) => tx.delete(dealerSuppressions)),
     ]) {
-      expect(await refusal(write)).toContain("permission denied");
+      expect(await refusal(write())).toContain("permission denied");
     }
   });
 
@@ -236,15 +240,17 @@ describe("the shared list of dealers and the do-not-contact record", () => {
       expect(await rightsOn(table), table).toEqual([]);
     }
     const scope = await newScope();
+    // Each read is started only when the one before has been refused: started together, on a real
+    // server the later ones are refused before anything awaits them.
     for (const read of [
-      scope.run((tx) => tx.select().from(dealerInvites)),
-      scope.run((tx) => tx.select().from(dealerOptins)),
-      scope.run((tx) => tx.select().from(dealerSuppressionSources)),
-      scope.run((tx) => tx.select().from(dealerPendingReports)),
-      scope.run((tx) => tx.select().from(dealerSendReceipts)),
-      scope.run((tx) => tx.select().from(dealerFutureQuestions)),
+      () => scope.run((tx) => tx.select().from(dealerInvites)),
+      () => scope.run((tx) => tx.select().from(dealerOptins)),
+      () => scope.run((tx) => tx.select().from(dealerSuppressionSources)),
+      () => scope.run((tx) => tx.select().from(dealerPendingReports)),
+      () => scope.run((tx) => tx.select().from(dealerSendReceipts)),
+      () => scope.run((tx) => tx.select().from(dealerFutureQuestions)),
     ]) {
-      expect(await refusal(read)).toContain("permission denied");
+      expect(await refusal(read())).toContain("permission denied");
     }
   });
 
