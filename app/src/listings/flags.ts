@@ -37,7 +37,12 @@ export interface FlagFacts {
   feeDisclosure: string | null;
   similarMedian: number | null;
   similarCount: number | null;
-  /** The price the buyer was last shown the car at, or null when it was never shown. */
+  /**
+   * The last price settled for the car (`shown_price`), or null when it was never shown. It is
+   * the price the buyer was shown, or a lower one an alert left out and code settled without
+   * telling them (markDropsPassed), so the flag says only that the price went up, never that it
+   * went up since the buyer was shown it (the review of 2026-11-29).
+   */
   shownPrice: number | null;
   daysOnMarket: number | null;
   dealerState: string | null;
@@ -169,7 +174,7 @@ export function redFlags(car: FlagFacts, settings: FlagSettings, asOf: Date): Re
   ) {
     flags.push({
       code: "price_up",
-      words: `price up ${dollars(car.price - car.shownPrice)} since I showed it`,
+      words: `price went up ${dollars(car.price - car.shownPrice)}`,
     });
   }
   if (car.daysOnMarket !== null && car.daysOnMarket >= settings.FLAG_DAYS_ON_MARKET) {

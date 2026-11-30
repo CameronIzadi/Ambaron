@@ -15,7 +15,7 @@ import { ensureCustomerConversation } from "../src/db/queries.js";
 import { listings, searches } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { cleanListing } from "../src/listings/desk.js";
-import { markListingsShown, storeListings } from "../src/listings/store.js";
+import { markDropsPassed, markListingsShown, storeListings } from "../src/listings/store.js";
 import { NO_PHOTOS_LINE } from "../src/listings/wording.js";
 import { freshDatabase, type Harness, harness, newPhone, toolOutputs } from "./helpers.js";
 import { DOT, visorRow } from "./listing-fixtures.js";
@@ -285,6 +285,27 @@ describe("the line on a card the outbox writes", () => {
     const strip = (rows: typeof before) =>
       rows.map(({ status: _s, shownAt: _a, shownSeq: _q, shownPrice: _p, ...rest }) => rest);
     expect(strip(await carsOf(h, buyer.searchId))).toEqual(strip(before));
+  });
+
+  it("says the price went up from the last price settled, which may be one the buyer was not told of", async () => {
+    const h = harness(database, { script: searchScript({}) });
+    const buyer = await buyerOn(h, "plus");
+    const id = await storedCar(h, buyer, { ...PLAIN, price: 28_618, price_with_fees: 28_618 });
+    await buyer.scope.run((tx) =>
+      markListingsShown(tx, [{ id, price: 28_618, seq: 1 }], h.clock.now()),
+    );
+    // A drop to $27,618 that an alert left out: settled without the buyer being told.
+    const setPrice = (price: number) =>
+      systemRun(h.ambaron.db, (tx) =>
+        tx.update(listings).set({ price, priceWithFees: price }).where(eq(listings.id, id)),
+      );
+    await setPrice(27_618);
+    await buyer.scope.run((tx) => markDropsPassed(tx, [id]));
+    await setPrice(28_118);
+    const [card] = await cardsSent(h, buyer, [{ listing: id }]);
+    // $500 above the settled price and still under what the buyer was shown: true as worded.
+    expect(card?.filter(isFlags)).toEqual(["Flags: price went up $500"]);
+    expect(card?.join("\n")).not.toMatch(/since I showed/);
   });
 
   it("is on a Plus buyer's price-drop card, and never on the card of a car no longer listed", async () => {

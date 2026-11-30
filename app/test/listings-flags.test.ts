@@ -195,8 +195,8 @@ describe("a price far under similar cars", () => {
 
 describe("a price that went up", () => {
   it("is flagged only for a car shown before, at $250 over and more", () => {
-    expect(words(clean({ shownPrice: 24_750 }))).toEqual(["price up $250 since I showed it"]);
-    expect(words(clean({ shownPrice: 24_600 }))).toEqual(["price up $400 since I showed it"]);
+    expect(words(clean({ shownPrice: 24_750 }))).toEqual(["price went up $250"]);
+    expect(words(clean({ shownPrice: 24_600 }))).toEqual(["price went up $400"]);
     expect(codes(clean({ shownPrice: 24_751 }))).toEqual([]);
     expect(codes(clean({ shownPrice: 25_000 }))).toEqual([]);
     expect(codes(clean({ shownPrice: 26_000 }))).toEqual([]);
@@ -206,7 +206,7 @@ describe("a price that went up", () => {
 
   it("writes the difference as a card writes dollars", () => {
     expect(words(clean({ price: 31_250, shownPrice: 25_000, similarMedian: null }))).toEqual([
-      "price up $6,250 since I showed it",
+      "price went up $6,250",
     ]);
   });
 });
@@ -310,7 +310,7 @@ describe("the order and the line", () => {
       flag("rental", "former rental"),
       flag("long_listed", "97 days on the market"),
       flag("fee_not_listed", "dealer fee not listed"),
-      flag("price_up", "price up $400 since I showed it"),
+      flag("price_up", "price went up $400"),
       flag("title_unknown", "title not stated"),
     ];
     expect(flagsLine(five.slice(0, 1))).toBe("Flags: former rental");
