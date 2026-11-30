@@ -3,6 +3,8 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { ManualClock } from "../src/core/clock.js";
+import { RecallDesk } from "../src/recalls/desk.js";
 import { NHTSA_ANSWER_MAX, NhtsaRecalls, recallParams } from "../src/recalls/nhtsa.js";
 import { RECALL_CODES, RecallLookupError, type RecallQuery } from "../src/recalls/types.js";
 
@@ -174,6 +176,14 @@ describe("the NHTSA adapter's answers", () => {
       [400, { Count: 1, Message: PROVIDER_WORDS, results: [] }],
       [400, { Count: 0, Message: PROVIDER_WORDS, results: [record("19V1")] }],
       [400, { Count: 0, Message: PROVIDER_WORDS }],
+      // Not the whole body seen for an unknown name: each could be something else.
+      [400, { Count: 0, results: [] }],
+      [400, { Count: 0, Message: PROVIDER_WORDS, results: [] }],
+      [400, { Count: 0, Message: "results returned successfully", results: [] }],
+      [400, { Count: "0", Message: "Results returned successfully", results: [] }],
+      [400, { Message: "Results returned successfully", results: [] }],
+      [400, { Count: 0, Message: "Results returned successfully" }],
+      [400, { Count: 0, Message: "Results returned successfully", results: {} }],
       [400, { error: PROVIDER_WORDS }],
       [400, `${PROVIDER_WORDS} not json`],
       [400, ""],
@@ -204,12 +214,48 @@ describe("the NHTSA adapter's answers", () => {
       JSON.stringify({ Count: 1, Message: PROVIDER_WORDS }),
       JSON.stringify({ Count: 1, results: { 0: record("19V1") } }),
       JSON.stringify([record("19V1")]),
+      // No count, or a count that is not a whole number or does not agree with the list: the
+      // list may be cut short, and what is returned is cached.
+      JSON.stringify({ results: [] }),
+      JSON.stringify({ Message: "x", results: [record("19V1")] }),
+      JSON.stringify({ Count: 3, Message: "x", results: [] }),
+      JSON.stringify({ Count: 3, Message: "x", results: [record("19V1"), record("19V2")] }),
+      JSON.stringify({ Count: 0, Message: "x", results: [record("19V1")] }),
+      JSON.stringify({ Count: "1", Message: "x", results: [record("19V1")] }),
+      JSON.stringify({ Count: 1.5, Message: "x", results: [record("19V1")] }),
+      JSON.stringify({ Count: -1, Message: "x", results: [] }),
+      JSON.stringify({ Count: null, Message: "x", results: [] }),
     ]) {
       const { fetch } = answering(200, body);
       const error = await refusal(new NhtsaRecalls({ fetch }).byVehicle(CRV));
       expect(error.message, body).toBe("the recalls provider's answer could not be read");
       expect(error.details).toEqual({ status: 200, code: RECALL_CODES.unreadable });
       expect(said(error)).not.toContain(PROVIDER_WORDS);
+    }
+  });
+
+  it("lets the desk cache none of the malformed answers, and asks again next time", async () => {
+    for (const [status, body] of [
+      [200, { results: [] }],
+      [200, { Count: 3, Message: "x", results: [] }],
+      [400, { Count: 0, results: [] }],
+    ] as const) {
+      let asked = 0;
+      const fetch = (async () => {
+        asked += 1;
+        return new Response(JSON.stringify(body), { status });
+      }) as Fetch;
+      const desk = new RecallDesk({
+        provider: new NhtsaRecalls({ fetch }),
+        clock: new ManualClock("2026-11-29T15:00:00.000Z"),
+        dailyMax: 300,
+        log: () => {},
+      });
+      const first = await desk.lookUp(CRV);
+      expect(first.outcome, JSON.stringify(body)).toBe("not_asked");
+      expect(first).not.toHaveProperty("facts");
+      await desk.lookUp(CRV);
+      expect(asked).toBe(2);
     }
   });
 
@@ -278,7 +324,26 @@ describe("the NHTSA adapter's answers", () => {
       return Promise.resolve(new Response(stream, { status: 200 }));
     }) as Fetch;
     const error = await refusal(new NhtsaRecalls({ fetch, timeoutMs: 20 }).byVehicle(CRV));
-    expect(error.details.code).toBe(RECALL_CODES.timeout);
+    // The headers had come, so the status is kept.
+    expect(error.details).toEqual({ status: 200, code: RECALL_CODES.timeout });
+  });
+
+  it("keeps the status when the body breaks off after the headers", async () => {
+    for (const status of [200, 400, 500]) {
+      const fetch = (async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"Count":0,'));
+            controller.error(new Error(`${PROVIDER_WORDS} connection reset`));
+          },
+        });
+        return new Response(stream, { status });
+      }) as Fetch;
+      const error = await refusal(new NhtsaRecalls({ fetch }).byVehicle(CRV));
+      expect(error.message).toBe("the recalls provider's answer could not be read");
+      expect(error.details).toEqual({ status, code: RECALL_CODES.unreadable });
+      expect(said(error)).not.toContain(PROVIDER_WORDS);
+    }
   });
 
   it("reports a network error in fixed words, without the runtime's", async () => {
