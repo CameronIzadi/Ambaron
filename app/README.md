@@ -303,7 +303,7 @@ TEST_DATABASE_URL=postgres://user:password@host:5432/postgres npx vitest run
 
 The address must be a direct connection, not a pooler: the tests create and drop databases and hold a lock for a whole session. Its user needs CREATEDB and CREATEROLE and should not be a superuser, since a superuser hides what a hosted server shows. The tests' files run side by side and each opens a pool of its own, so on a server with about a hundred connections add `--maxWorkers=4`.
 
-What has run: on 2026-11-29 the whole suite passed this way on PostgreSQL 18.7 on Windows, as a login that is not a superuser (1,467 tests in 53 files). The first run that day found two faults the in-process database hides, both fixed: the migrations could not make the run role as anyone but a superuser, and a `Date` written straight into a query failed on the postgres driver (121 tests). No hosted Postgres, pooler or TLS connection has been tried, and PostgreSQL 16 and 17 have not been run.
+What has run: on 2026-11-29 the whole suite passed this way on PostgreSQL 18.7 on Windows, as a login that is not a superuser (1,467 tests in 53 files). The first run that day found two faults the in-process database hides, both fixed: the migrations could not make the run role as anyone but a superuser, and a `Date` written straight into a query failed on the postgres driver (121 tests). It passed again the same evening once the Buying Pass's payment and the dealer channel were merged, their migrations, triggers and CHECKs among them, with nothing to fix (1,643 tests in 63 files). No hosted Postgres, pooler or TLS connection has been tried, and PostgreSQL 16 and 17 have not been run.
 
 ## Running Inngest locally
 
