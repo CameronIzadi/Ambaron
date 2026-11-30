@@ -1,5 +1,5 @@
 -- Ambaron's own list of dealers and a dealer's no (docs/dealers.md, "The dealer list"): the
--- values, links, grants, policies and triggers of the tables 0012_dealer_list.sql makes, and of
+-- values, links, grants, policies and triggers of the tables the dealer list's generated migration (dealer_list.sql) makes, and of
 -- the columns it adds to dealer_threads. Hand-written, as 0001_row_security.sql is: drizzle-kit
 -- does not manage these. Every hand-written line of the dealer list is in this one file.
 --

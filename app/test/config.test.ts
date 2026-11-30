@@ -1057,6 +1057,10 @@ describe("the settings of listings, searches and plans", () => {
       "SES_INBOUND_TOPIC_ARN",
       "SES_EVENTS_TOPIC_ARN",
       "SES_CONFIGURATION_SET",
+      "DEALER_SITE_READER",
+      "DEALER_SITE_USER_AGENT",
+      "DEALER_SITE_PAGE_MAX_BYTES",
+      "DEALER_SITE_PAUSE_MS",
     ]) {
       expect(SETTING_NAMES, name).toContain(name);
       expect(example, name).toMatch(new RegExp(`^#? ?${name}=`, "m"));

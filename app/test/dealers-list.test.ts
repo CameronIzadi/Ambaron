@@ -125,6 +125,7 @@ describe("what the list keeps of a dealer", () => {
             { kind: "nonsense" as "other", label: "x".repeat(200), required: true },
           ],
           challenge: true,
+          complete: true,
         },
       },
     });

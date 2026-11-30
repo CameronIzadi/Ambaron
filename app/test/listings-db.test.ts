@@ -341,6 +341,51 @@ describe("stored cars", () => {
     );
   });
 
+  it("stores the dealer's fee and how the listing shows it, and the check's refresh brings both up to date", async () => {
+    const { h, a, searchA } = await twoBuyers();
+    const car = clean({ estimated_dealer_fees: 999, fee_disclosure: "added" });
+    const bare = clean();
+    const rows = await a.run((tx) => storeListings(tx, a.customerId, searchA, [car, bare], NOW));
+    expect(rows.map((row) => [row.estimatedDealerFees, row.feeDisclosure])).toEqual([
+      [999, "added"],
+      [null, null],
+    ]);
+    // The dealer now lists its fees; the other car's dealer says it charges none.
+    const refreshed = await systemRun(h.ambaron.db, (tx) =>
+      refreshListings(
+        tx,
+        searchA,
+        [
+          { ...car, estimatedDealerFees: null, feeDisclosure: "itemized", priceWithFees: 26_249 },
+          { ...bare, estimatedDealerFees: 0, feeDisclosure: "no_dealer_fees" },
+        ],
+        at(1),
+      ),
+    );
+    expect(refreshed.map((row) => [row.vin, row.estimatedDealerFees, row.feeDisclosure])).toEqual([
+      [car.vin, null, "itemized"],
+      [bare.vin, 0, "no_dealer_fees"],
+    ]);
+    expect(await reread(a, rows[0]?.id ?? "")).toMatchObject({
+      estimatedDealerFees: null,
+      feeDisclosure: "itemized",
+      priceWithFees: 26_249,
+    });
+    // A car the provider no longer gives either for loses both: the row follows the provider.
+    await systemRun(h.ambaron.db, (tx) =>
+      refreshListings(
+        tx,
+        searchA,
+        [{ ...bare, estimatedDealerFees: null, feeDisclosure: null }],
+        at(2),
+      ),
+    );
+    expect(await reread(a, rows[1]?.id ?? "")).toMatchObject({
+      estimatedDealerFees: null,
+      feeDisclosure: null,
+    });
+  });
+
   it("gives the run role no right on cars beyond reading, adding and the four columns", async () => {
     const { h } = await twoBuyers();
     const rights = await systemRun(h.ambaron.db, (tx) =>

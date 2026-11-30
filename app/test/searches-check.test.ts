@@ -579,6 +579,36 @@ describe("a check", () => {
     expect(await alertsHandled(h)).toHaveLength(2);
   });
 
+  it("refreshes a shown car's dealer fee and how the listing shows it from the recheck, and reports neither as news", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    const car = await shownCar(h, scope, id, 25_000);
+    expect((await carsOf(h, id))[0]).toMatchObject({
+      estimatedDealerFees: null,
+      feeDisclosure: "not_disclosed",
+    });
+    const check = checkFor(h);
+    fakeListings(h).setFees(car.vin, { estimated_dealer_fees: 999, fee_disclosure: "added" });
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    expect((await carsOf(h, id))[0]).toMatchObject({
+      estimatedDealerFees: 999,
+      feeDisclosure: "added",
+      shownPrice: 25_000,
+    });
+
+    // The dealer stops giving a figure: the row follows the provider back to none.
+    h.clock.advanceMinutes(60);
+    fakeListings(h).setFees(car.vin, { estimated_dealer_fees: null, fee_disclosure: null });
+    await makeDue(h, id);
+    expect(await check.run()).toMatchObject({ checked: 1, found: 0 });
+    expect((await carsOf(h, id))[0]).toMatchObject({
+      estimatedDealerFees: null,
+      feeDisclosure: null,
+    });
+    expect(await alertsHandled(h)).toEqual([]);
+  });
+
   it("reports a shown car missing from the recheck as gone once it has stayed missing for 20 hours, and leaves it shown until an alert settles it", async () => {
     const { h, scope } = await setup();
     const id = await runningSearch(h, scope);

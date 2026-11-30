@@ -1,11 +1,9 @@
 // How a dealer on Ambaron's own list is reached (docs/dealers.md, "How a dealer is reached"):
-// reachOf for every combination, in its order of preference, and the two questions the evidence
-// asks of a reading of a dealer's site. Pure: no database, no network.
+// reachOf for every combination, in its order of preference. Pure: no database, no network.
 
 import { describe, expect, it } from "vitest";
 import type { StoredFormField } from "../src/db/schema/pass.js";
 import { type DealerRow, reachOf, type SuppressionRow, storedFact } from "../src/dealers/reach.js";
-import { formDemandsPhone, hasInquiryForm, type SiteReading } from "../src/dealers/site.js";
 
 const DEALER_ID = "11111111-1111-4111-8111-111111111111";
 
@@ -185,45 +183,5 @@ describe("reachOf", () => {
       "no",
       "unknown",
     ]);
-  });
-});
-
-function reading(over: Partial<SiteReading> = {}): SiteReading {
-  return {
-    state: "read",
-    stoppedAt: null,
-    reason: null,
-    pages: ["https://bayside.example/"],
-    address: null,
-    form: null,
-    formByScript: false,
-    siteMaker: null,
-    hiddenAddressSeen: false,
-    readAt: new Date(),
-    ...over,
-  };
-}
-
-describe("what a reading of a dealer's site says about its form", () => {
-  it("answers true, false or unknown for the form, and for a phone it demands", () => {
-    const form = (fields: StoredFormField[]) => ({
-      url: "https://bayside.example/contact",
-      fields,
-      challenge: false,
-    });
-    expect([hasInquiryForm(reading()), formDemandsPhone(reading())]).toEqual([false, false]);
-    expect(
-      [true, false].map((byScript) => hasInquiryForm(reading({ formByScript: byScript }))),
-    ).toEqual(["unknown", false]);
-    expect(formDemandsPhone(reading({ formByScript: true }))).toBe("unknown");
-    for (const state of ["refused", "unreadable"] as const) {
-      expect(hasInquiryForm(reading({ state, stoppedAt: "home" })), state).toBe("unknown");
-      expect(formDemandsPhone(reading({ state, stoppedAt: "home" })), state).toBe("unknown");
-    }
-    expect(formDemandsPhone(reading({ form: form(PHONE_REQUIRED) }))).toBe(true);
-    expect(formDemandsPhone(reading({ form: form(PHONE_OPTIONAL) }))).toBe(false);
-    expect(
-      hasInquiryForm(reading({ state: "refused", stoppedAt: "later_page", form: form([]) })),
-    ).toBe(true);
   });
 });

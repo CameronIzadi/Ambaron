@@ -31,6 +31,15 @@
 // `dealer` (`GET /v1/dealers/{dealer_id}`), written on 29 November 2026 from the API
 // reference's "Search dealers" and "Get a dealer" pages and its llms.txt index. Neither the
 // answer's shape, the 404 of an unknown dealer, what `q` matches, nor the cost has been seen.
+//
+// TWO FIELDS NOT MET BY THE LIVE SERVICE. `estimated_dealer_fees` and `fee_disclosure` were
+// added to VISOR_FIELDS on 29 November 2026 from Visor's documentation alone (its OpenAPI
+// description, https://api.visor.vin/v1/openapi.json, and its glossary,
+// https://api.visor.vin/docs/glossary.md, read that day), after the live runs above. No
+// request with them in `fields` has been sent to Visor. So it is not known whether Visor
+// returns them for the fields asked at the ordinary listing-search class, in what form (a
+// whole number of dollars and one of five words, as documented), or how often either is
+// filled. The desk keeps a value only in the documented form and stores null otherwise.
 
 import {
   type DealerQuery,
@@ -65,6 +74,9 @@ export const VISOR_FIELDS: readonly string[] = [
   "miles",
   "price",
   "price_with_fees",
+  // Added from the documentation on 29 November 2026 and not yet met live: see the top.
+  "estimated_dealer_fees",
+  "fee_disclosure",
   "days_on_market",
   "listed_at",
   "inventory_type",

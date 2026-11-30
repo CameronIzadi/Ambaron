@@ -85,6 +85,28 @@ export interface ProviderAnswer<T> {
 }
 
 /**
+ * How a listing shows the dealer's fees, in Visor's five documented words (docs/listings.md,
+ * "Fields taken"): `itemized` (listed with amounts), `included` (in the price, amount not
+ * shown), `added` (on top of the price, amount not shown), `no_dealer_fees` and
+ * `not_disclosed`. The word is outside content, so it is held to this list and compared
+ * exactly; the CHECK on `listings.fee_disclosure` holds the database to the same list.
+ */
+export const FEE_DISCLOSURES = [
+  "itemized",
+  "included",
+  "added",
+  "no_dealer_fees",
+  "not_disclosed",
+] as const;
+
+export type FeeDisclosure = (typeof FEE_DISCLOSURES)[number];
+
+/** Whether a value is one of the five words exactly: no other letter case, no space. */
+export function isFeeDisclosure(value: unknown): value is FeeDisclosure {
+  return typeof value === "string" && (FEE_DISCLOSURES as readonly string[]).includes(value);
+}
+
+/**
  * One car after the desk has cleaned it: the fields docs/listings.md names under "Fields
  * taken", each checked, and nothing else. Safe to store, show the buyer and give the model.
  */
@@ -106,6 +128,15 @@ export interface CleanListing {
   miles: number | null;
   price: number | null;
   priceWithFees: number | null;
+  /**
+   * The dealer's fee in whole dollars, from 0 to 2,000,000, or null: Visor's
+   * `estimated_dealer_fees`, given for a priced listing that shows no fee. It is the amount the
+   * dealer's own website says it adds to its prices, or else the dealer's typical fee, and no
+   * price above includes it.
+   */
+  estimatedDealerFees: number | null;
+  /** How the listing shows the dealer's fees, or null when the provider does not know. */
+  feeDisclosure: FeeDisclosure | null;
   daysOnMarket: number | null;
   listedAt: Date | null;
   inventoryType: string | null;

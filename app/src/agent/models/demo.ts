@@ -97,7 +97,8 @@ export class DemoModel implements ModelClient {
             )
           : reply("I could not find that car. Which one do you mean?");
       }
-      // save_search, show_matches and upgrade_to_plus text the buyer themselves. When one was
+      // save_search, change_search, show_matches, out_the_door and upgrade_to_plus text the
+      // buyer themselves. When one was
       // refused, say so in a line rather than go quiet.
       if (result.ok === false) {
         return reply("Sorry, that did not work. Could you say it another way?");
@@ -156,6 +157,39 @@ export class DemoModel implements ModelClient {
       );
       if (typeof car?.listing_id === "string") {
         return { toolCalls: [toolCall("car_details", { listing_id: car.listing_id })] };
+      }
+    }
+
+    // "What would the 2019 CR-V cost out the door?": code texts the items of that car's estimate.
+    // The plate is null, as a real model gives it, since the buyer has said nothing of one.
+    const costOf = /\bwhat would the (\d{4}) ([\w-]+) cost out the door\b/i.exec(text);
+    if (offered.has("out_the_door") && costOf?.[1] && costOf[2]) {
+      const [, year, model] = costOf;
+      const car = listOf(known.cars_shown_recently).find(
+        (entry) =>
+          String(entry.year) === year &&
+          String(entry.model ?? "").toLowerCase() === model.toLowerCase(),
+      );
+      if (typeof car?.listing_id === "string") {
+        return {
+          toolCalls: [toolCall("out_the_door", { listing_id: car.listing_id, plate: null })],
+        };
+      }
+    }
+
+    // "Look up to 500 miles away": the running search's radius, changed.
+    const radius = /\blook up to ([\d,]+) miles\b/i.exec(text);
+    if (offered.has("change_search") && radius?.[1]) {
+      const search = listOf(known.buyer_searches).find((entry) => entry.status === "active");
+      if (typeof search?.search_id === "string") {
+        return {
+          toolCalls: [
+            toolCall("change_search", {
+              search_id: search.search_id,
+              radius_miles: Number(radius[1].replaceAll(",", "")),
+            }),
+          ],
+        };
       }
     }
 

@@ -75,29 +75,36 @@
     {
       "idx": 10,
       "version": "7",
-      "when": 1795994995249,
-      "tag": "0010_dealer_threads",
+      "when": 1795995773269,
+      "tag": "0010_listing_dealer_fees",
       "breakpoints": true
     },
     {
       "idx": 11,
       "version": "7",
-      "when": 1795995002489,
-      "tag": "0011_dealer_channel_rights",
+      "when": 1795999675175,
+      "tag": "0011_dealer_threads",
       "breakpoints": true
     },
     {
       "idx": 12,
       "version": "7",
-      "when": 1795999488008,
-      "tag": "0012_dealer_list",
+      "when": 1795999675933,
+      "tag": "0012_dealer_channel_rights",
       "breakpoints": true
     },
     {
       "idx": 13,
       "version": "7",
-      "when": 1795999496910,
-      "tag": "0013_dealer_list_rights",
+      "when": 1796003437828,
+      "tag": "0013_dealer_list",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796003438714,
+      "tag": "0014_dealer_list_rights",
       "breakpoints": true
     }
   ]
