@@ -1,7 +1,7 @@
 // Code's one offer to look across Florida, in a search's read-back (docs/searches.md, "The offer
-// to look across Florida"): when it is made, each of its three forms word for word in the whole
-// read-back, and that save_search and change_search make it from the provider's own total, with
-// no second provider call.
+// to look across Florida"): when it is made, which rests on the provider's own total; what it
+// says, which rests on the cars code holds for the search; each of its forms word for word in the
+// whole read-back; and that save_search and change_search make it with no second listing search.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
@@ -21,45 +21,57 @@ import {
 
 const SETTINGS = { WIDER_OFFER_UNDER: 3 };
 const MIAMI = { postalCode: "33101", radiusMiles: 50 };
+const OFFER_2_AT_50 =
+  "Only 2 cars match within 50 miles. Want me to look across Florida? For a car far away at a Florida dealer, I show the all-in price with shipping.";
 
 describe("whether the offer is made", () => {
   it("is made for a Florida buyer's search that matched fewer than the setting within less than the most", () => {
     for (const total of [0, 1, 2]) {
-      expect(widerOfferFor(MIAMI, total, SETTINGS)).toEqual({ total, radiusMiles: 50 });
+      expect(widerOfferFor(MIAMI, total, total, SETTINGS)).toEqual({
+        held: total,
+        radiusMiles: 50,
+      });
     }
-    expect(widerOfferFor({ postalCode: "32501", radiusMiles: 499 }, 0, SETTINGS)).toEqual({
-      total: 0,
+    expect(widerOfferFor({ postalCode: "32501", radiusMiles: 499 }, 0, 0, SETTINGS)).toEqual({
+      held: 0,
       radiusMiles: 499,
     });
   });
 
+  it("rests on the provider's total and says the cars held: a total of one whose row was dropped holds none", () => {
+    expect(widerOfferFor(MIAMI, 1, 0, SETTINGS)).toEqual({ held: 0, radiusMiles: 50 });
+    // Held cars never make an offer the total does not.
+    expect(widerOfferFor(MIAMI, 3, 1, SETTINGS)).toBeUndefined();
+  });
+
   it("is not made at or past the setting, and never with the setting at 0", () => {
-    expect(widerOfferFor(MIAMI, 3, SETTINGS)).toBeUndefined();
-    expect(widerOfferFor(MIAMI, 40, SETTINGS)).toBeUndefined();
-    expect(widerOfferFor(MIAMI, 0, { WIDER_OFFER_UNDER: 0 })).toBeUndefined();
-    expect(widerOfferFor(MIAMI, 9, { WIDER_OFFER_UNDER: 10 })).toEqual({
-      total: 9,
+    expect(widerOfferFor(MIAMI, 3, 3, SETTINGS)).toBeUndefined();
+    expect(widerOfferFor(MIAMI, 40, 20, SETTINGS)).toBeUndefined();
+    expect(widerOfferFor(MIAMI, 0, 0, { WIDER_OFFER_UNDER: 0 })).toBeUndefined();
+    expect(widerOfferFor(MIAMI, 9, 9, { WIDER_OFFER_UNDER: 10 })).toEqual({
+      held: 9,
       radiusMiles: 50,
     });
   });
 
   it("is not made for a search already at the most a search can reach", () => {
-    expect(widerOfferFor({ ...MIAMI, radiusMiles: RADIUS_MAX }, 0, SETTINGS)).toBeUndefined();
+    expect(widerOfferFor({ ...MIAMI, radiusMiles: RADIUS_MAX }, 0, 0, SETTINGS)).toBeUndefined();
   });
 
   it("is never made for a buyer in another state, or a ZIP code the lookup does not know", () => {
     for (const postalCode of ["30303", "75201", "10001", "00000", "3310"]) {
       expect(
-        widerOfferFor({ postalCode, radiusMiles: 50 }, 0, SETTINGS),
+        widerOfferFor({ postalCode, radiusMiles: 50 }, 0, 0, SETTINGS),
         postalCode,
       ).toBeUndefined();
     }
   });
 
-  it("is not made without the settings, nor for a total that is not a count", () => {
-    expect(widerOfferFor(MIAMI, 0, undefined)).toBeUndefined();
-    for (const total of [-1, 1.5, Number.NaN]) {
-      expect(widerOfferFor(MIAMI, total, SETTINGS), String(total)).toBeUndefined();
+  it("is not made without the settings, nor for a total or a count that is not a count", () => {
+    expect(widerOfferFor(MIAMI, 0, 0, undefined)).toBeUndefined();
+    for (const count of [-1, 1.5, Number.NaN]) {
+      expect(widerOfferFor(MIAMI, count, 0, SETTINGS), `total ${count}`).toBeUndefined();
+      expect(widerOfferFor(MIAMI, 1, count, SETTINGS), `held ${count}`).toBeUndefined();
     }
   });
 });
@@ -96,30 +108,42 @@ const HEAD = [
 const readBack = (
   cars: number,
   total: number,
+  held: number,
   extra: Partial<Parameters<typeof readBackText>[1]> = {},
 ) =>
   readBackText(FORESTER, {
     checksPerDay: 1,
     cars,
     change: false,
-    widerOffer: widerOfferFor(FORESTER, total, SETTINGS),
+    widerOffer: widerOfferFor(FORESTER, total, held, SETTINGS),
     ...extra,
   });
 
 describe("the offer's words in the read-back", () => {
-  it("asks only, after the line that says nothing matches, when nothing matched", () => {
-    expect(readBack(0, 0)).toBe(
+  it("asks only, after the line that says nothing matches, when code holds no car", () => {
+    expect(readBack(0, 0, 0)).toBe(
       [
         HEAD,
         "Nothing matches right now, so I will keep looking.",
         "Want me to look across Florida? For a car far away at a Florida dealer, I show the all-in price with shipping.",
       ].join("\n\n"),
     );
-    expect(widerOfferText({ total: 0, radiusMiles: 50 })).toBe(WIDER_ASK);
+    expect(widerOfferText({ held: 0, radiusMiles: 50 })).toBe(WIDER_ASK);
+  });
+
+  it("says nothing of a count when the provider reported one match and its row was dropped", () => {
+    // The review's case: a total of one, no usable row, so no card and no car held.
+    expect(readBack(0, 1, 0)).toBe(
+      [
+        HEAD,
+        "Nothing matches right now, so I will keep looking.",
+        "Want me to look across Florida? For a car far away at a Florida dealer, I show the all-in price with shipping.",
+      ].join("\n\n"),
+    );
   });
 
   it("says one car matched, before the lead-in to its card", () => {
-    expect(readBack(1, 1)).toBe(
+    expect(readBack(1, 1, 1)).toBe(
       [
         HEAD,
         "Only one car matches within 50 miles. Want me to look across Florida? For a car far away at a Florida dealer, I show the all-in price with shipping.",
@@ -129,12 +153,8 @@ describe("the offer's words in the read-back", () => {
   });
 
   it("says how many matched, with the search's own radius, before the lead-in to the cards", () => {
-    expect(readBack(2, 2)).toBe(
-      [
-        HEAD,
-        "Only 2 cars match within 50 miles. Want me to look across Florida? For a car far away at a Florida dealer, I show the all-in price with shipping.",
-        "Here are the newest matches.",
-      ].join("\n\n"),
+    expect(readBack(2, 2, 2)).toBe(
+      [HEAD, OFFER_2_AT_50, "Here are the newest matches."].join("\n\n"),
     );
     const wider = readBackText(
       { ...FORESTER, radiusMiles: 120 },
@@ -142,25 +162,25 @@ describe("the offer's words in the read-back", () => {
         checksPerDay: 1,
         cars: 2,
         change: true,
-        widerOffer: widerOfferFor({ ...FORESTER, radiusMiles: 120 }, 2, SETTINGS),
+        widerOffer: widerOfferFor({ ...FORESTER, radiusMiles: 120 }, 2, 2, SETTINGS),
       },
     );
     expect(wider.split("\n\n")[1]).toMatch(/^Only 2 cars match within 120 miles\. /);
     expect(wider).toMatch(/^Changed\. Watching for: /);
   });
 
-  it("counts the provider's total, not the cars shown: a change whose matches were all shown already", () => {
+  it("counts the cars held, not the cards: a change whose two matches were both shown already", () => {
     expect(
-      readBack(0, 2, { change: true, carriedOver: 2, numbersKept: true }).split("\n\n"),
+      readBack(0, 2, 2, { change: true, carriedOver: 2, numbersKept: true }).split("\n\n"),
     ).toEqual([
       `Changed. ${HEAD}`,
-      "Only 2 cars match within 50 miles. Want me to look across Florida? For a car far away at a Florida dealer, I show the all-in price with shipping.",
+      OFFER_2_AT_50,
       "Nothing new to show you right now: the newest matches are cars you have already seen. They keep their numbers.",
     ]);
   });
 
   it("is not in the read-back when it is not made", () => {
-    expect(readBack(3, 3)).toBe([HEAD, "Here are the newest matches."].join("\n\n"));
+    expect(readBack(3, 3, 3)).toBe([HEAD, "Here are the newest matches."].join("\n\n"));
     expect(readBackText(FORESTER, { checksPerDay: 1, cars: 0, change: false })).toBe(
       [HEAD, "Nothing matches right now, so I will keep looking."].join("\n\n"),
     );
@@ -204,6 +224,34 @@ describe("save_search and change_search", () => {
       "Only 2 cars match within 50 miles. Want me to look across Florida? For a car far away at a Florida dealer, I show the all-in price with shipping.",
       "Here are the newest matches.",
     ]);
+  });
+
+  it("say nothing of a count when the provider's one match is a row the desk drops", async () => {
+    const h = harness(database, {
+      script: searchScript({
+        "an outback": once("save_search", {
+          postal_code: "33101",
+          makes: ["Subaru"],
+          models: ["Outback"],
+        }),
+      }),
+    });
+    // The only Outback the stand-in holds, with a VIN of no valid form: the provider counts it,
+    // and the desk keeps no row of it.
+    fakeListings(h).add({ make: "Subaru", model: "Outback", vin: "NOT-A-VIN", distance_miles: 12 });
+    const buyer = await greetedBuyer(h);
+    await says(h, buyer.phone, "an outback");
+    expect(h.messaging.bodies(buyer.phone).at(-1)).toBe(
+      [
+        [
+          "Watching for: Subaru Outback.",
+          "Within 50 miles of 33101.",
+          "I check once a day and text you when something is worth a look.",
+        ].join("\n"),
+        "Nothing matches right now, so I will keep looking.",
+        WIDER_ASK,
+      ].join("\n\n"),
+    );
   });
 
   it("make it with nothing found, after the line that says so", async () => {

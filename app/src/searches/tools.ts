@@ -591,7 +591,7 @@ async function saveSearch(
         change: replaces !== undefined,
         carriedOver: carried,
         numbersKept,
-        widerOffer: widerOfferFor(fields, found.total, ctx.longDistance),
+        widerOffer: widerOfferFor(fields, found.total, cars.length, ctx.longDistance),
       });
       const { action } = await kit.recordText(ctx, tx, key, body, {
         readBack: { search: searchId, ...(replaces ? { replaces: replaces.id } : {}) },

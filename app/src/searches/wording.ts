@@ -165,8 +165,8 @@ function readBackLead(cars: number, carriedOver: number, numbersKept: boolean): 
  * still has a number that carries on. `carriedOver` is how many of a changed search's first
  * results the buyer was already shown under the search it replaces (none for a new search).
  * `widerOffer`, when given, adds code's one offer to look across Florida as a paragraph of its
- * own (widerOfferFor in wider.ts decides it): before the lead-in line, or after it when nothing
- * matched, so that "nothing matches" is said once.
+ * own (widerOfferFor in wider.ts decides it): before the lead-in line, or after it when code holds
+ * no car for the search, so that "nothing matches" is said once.
  */
 export function readBackText(
   fields: SearchFields,
@@ -195,7 +195,7 @@ export function readBackText(
   }
   const offered = widerOfferText(offer);
   return (
-    offer.total === 0 ? [lines.join("\n"), lead, offered] : [lines.join("\n"), offered, lead]
+    offer.held === 0 ? [lines.join("\n"), lead, offered] : [lines.join("\n"), offered, lead]
   ).join("\n\n");
 }
 
