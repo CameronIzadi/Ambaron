@@ -129,6 +129,25 @@ export function listedWords(listedAt: Date, now: Date, timezone: string): string
 export function comparisonLine(
   row: Pick<CardFacts, "price" | "similarMedian" | "similarCount">,
 ): string | null {
+  const said = comparisonOf(row);
+  if (said === null || row.price === null || row.similarMedian === null) {
+    return null;
+  }
+  if (said === "in_line") {
+    return "In line with similar cars";
+  }
+  const rounded = Math.round(Math.abs(row.price - row.similarMedian) / 100) * 100;
+  return `About ${dollars(rounded)} ${said} similar cars`;
+}
+
+/**
+ * What the card's comparison line says of the price, or null when it shows none: the one
+ * decision both the line and the red flag of a price far under similar cars rest on, so a card
+ * cannot say "In line with similar cars" and flag the price as far under at once.
+ */
+export function comparisonOf(
+  row: Pick<CardFacts, "price" | "similarMedian" | "similarCount">,
+): "under" | "over" | "in_line" | null {
   if (
     row.price === null ||
     row.similarMedian === null ||
@@ -139,10 +158,9 @@ export function comparisonLine(
   }
   const difference = row.price - row.similarMedian;
   if (Math.abs(difference) < IN_LINE_DOLLARS) {
-    return "In line with similar cars";
+    return "in_line";
   }
-  const rounded = Math.round(Math.abs(difference) / 100) * 100;
-  return `About ${dollars(rounded)} ${difference < 0 ? "under" : "over"} similar cars`;
+  return difference < 0 ? "under" : "over";
 }
 
 function distanceWords(miles: number): string {

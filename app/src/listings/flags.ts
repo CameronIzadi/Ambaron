@@ -17,7 +17,7 @@ import { dealerFeeFromListing } from "../estimate/dealer-fee.js";
 import { floridaFeeTable } from "../estimate/florida.js";
 import { dealerStateOf } from "../estimate/listing.js";
 import { isFeeDisclosure } from "./types.js";
-import { dollars, SIMILAR_MIN } from "./wording.js";
+import { comparisonOf, dollars } from "./wording.js";
 
 /** The thresholds, as settings (src/config.ts, the plan's features' section). */
 export type FlagSettings = Pick<
@@ -118,19 +118,15 @@ function recallWords(count: number, park: boolean): string {
 }
 
 /**
- * Whether the price is far under similar cars: under their median by at least the setting's
- * percent of the median, and only for a comparison the card would show (at least SIMILAR_MIN
- * similar cars, both figures there). A price of 0 is no price, as the estimate reads it.
+ * Whether the price is far under similar cars: only when the card's own comparison line says it
+ * is under them (comparisonOf, so the card can never say "In line with similar cars" beside
+ * this flag: $796 against a median of $995 met the percent and sat inside the line's $200 band,
+ * the review of 2026-11-29), and then by at least the setting's percent of the median. A price
+ * of 0 is no price, as the estimate reads it.
  */
 function farUnder(car: FlagFacts, percent: number): boolean {
-  const { price, similarMedian, similarCount } = car;
-  if (
-    price === null ||
-    price <= 0 ||
-    similarMedian === null ||
-    similarCount === null ||
-    similarCount < SIMILAR_MIN
-  ) {
+  const { price, similarMedian } = car;
+  if (price === null || price <= 0 || similarMedian === null || comparisonOf(car) !== "under") {
     return false;
   }
   // Multiplied out, so that a whole-dollar price and a whole percent compare exactly.

@@ -13,6 +13,7 @@ import {
   type RedFlag,
   redFlags,
 } from "../src/listings/flags.js";
+import { comparisonLine } from "../src/listings/wording.js";
 
 const NOW = new Date("2026-11-29T15:00:00Z");
 const SETTINGS: FlagSettings = {
@@ -174,6 +175,21 @@ describe("a price far under similar cars", () => {
     expect(codes(clean({ price: 19_999 }))).toEqual(["price_far_under"]);
     expect(codes(clean({ price: 20_001 }))).toEqual([]);
     expect(codes(clean({ price: 30_000 }))).toEqual([]);
+  });
+
+  it('holds only where the card\'s own comparison line says under, never beside "In line"', () => {
+    // $796 against $995 is 20% under, and inside the line's $200 band: "In line with similar cars".
+    const inLine = clean({ price: 796, similarMedian: 995, similarCount: 10 });
+    expect(comparisonLine(inLine)).toBe("In line with similar cars");
+    expect(codes(inLine)).toEqual([]);
+    // $795 is $200 under, so the line says under, and 20% under holds as well.
+    const under = clean({ price: 795, similarMedian: 995, similarCount: 10 });
+    expect(comparisonLine(under)).toBe("About $200 under similar cars");
+    expect(codes(under)).toEqual(["price_far_under"]);
+    // Under on the line but not by 20%: no flag.
+    const near = clean({ price: 24_000, similarMedian: 25_000, similarCount: 10 });
+    expect(comparisonLine(near)).toBe("About $1,000 under similar cars");
+    expect(codes(near)).toEqual([]);
   });
 
   it("follows the setting", () => {
