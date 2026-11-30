@@ -238,12 +238,16 @@ export async function dealerOf(
  * could not be read records that, and keeps what was found before, and a form it did find. Every
  * value is held again here: an address to the channel's check, a page to rule 5, words cleaned
  * and capped, and a title is never a person's name (the reader keeps only the title's words).
+ * With `claim`, the reading is stored only while the claim on reading the site (the reach's,
+ * src/billing/pass-reach.ts) is still this token's, still live, for that website, and (`live`)
+ * before the claimant's own deadline. True when it was stored.
  */
 export async function storeSiteReading(
   db: Db,
   dealerId: string,
   reading: SiteReading,
-): Promise<void> {
+  claim?: { token: string; website: string; live?: () => boolean },
+): Promise<boolean> {
   const address = reading.address ? listAddress(reading.address.address) : undefined;
   const sourceUrl = reading.address ? cleanListingAddress(reading.address.sourceUrl) : null;
   const kind = reading.address?.kind;
@@ -288,11 +292,24 @@ export async function storeSiteReading(
       ? reading.stoppedAt
       : "home";
   const read = reading.state === "read";
-  await systemRun(db, async (tx) => {
+  return systemRun(db, async (tx) => {
     // The dealer's lock first (src/dealers/locks.ts): a no or a thread's opening for this dealer
     // never sees half of a reading.
     await lockDealerKeys(tx, { dealerIds: [dealerId] });
-    await tx
+    // The claimant's own deadline, asked at the moment of writing.
+    if (claim?.live && !claim.live()) {
+      return false;
+    }
+    // A reading made under a claim is kept only while that claim is still this reader's, still
+    // live, and for the website that was claimed: a late reader changes nothing.
+    const owned = claim
+      ? and(
+          eq(dealers.siteClaimToken, claim.token),
+          sql`${dealers.siteClaimedUntil} > now()`,
+          eq(dealers.website, claim.website),
+        )
+      : undefined;
+    const stored = await tx
       .update(dealers)
       .set({
         siteState: reading.state,
@@ -323,7 +340,9 @@ export async function storeSiteReading(
             }
           : (keptForm ?? {})),
       })
-      .where(eq(dealers.id, dealerId));
+      .where(owned ? and(eq(dealers.id, dealerId), owned) : eq(dealers.id, dealerId))
+      .returning({ id: dealers.id });
+    return stored.length > 0;
   });
 }
 

@@ -197,9 +197,23 @@ export class OwnSiteReader implements DealerSiteReader {
     return reading;
   }
 
-  /** For Visit: the pause before every request to the site but the first. */
-  pause(): Promise<void> {
-    return this.sleep(this.options.pauseMs);
+  /**
+   * For Visit: the pause before every request to the site but the first. It ends at once when
+   * the caller's signal aborts, and no request follows it then.
+   */
+  pause(signal?: AbortSignal): Promise<void> {
+    const sleeping = this.sleep(this.options.pauseMs);
+    if (!signal) {
+      return sleeping;
+    }
+    return new Promise<void>((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      signal.addEventListener("abort", () => resolve(), { once: true });
+      sleeping.then(resolve, resolve);
+    });
   }
 
   /**
@@ -404,7 +418,7 @@ class Visit {
     }
     this.asked.add(url.href);
     if (this.requests > 0) {
-      await this.reader.pause();
+      await this.reader.pause(this.signal);
       if (this.signal?.aborted) {
         throw new Error("no request is made after the caller has given up the reading");
       }

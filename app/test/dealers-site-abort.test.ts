@@ -60,4 +60,43 @@ describe("a reading its caller gives up", () => {
     expect(signals[0]?.aborted).toBe(true);
     expect(reading.state).toBe("unreadable");
   });
+
+  it("ends the pause between two requests when the signal aborts, and asks for nothing after it", async () => {
+    const asked: string[] = [];
+    const abort = new AbortController();
+    let pausing = false;
+    const held = new OwnSiteReader({
+      userAgent: AGENT,
+      pageMaxBytes: 1_000_000,
+      pauseMs: 60_000,
+      // The pause never ends by itself: only the abort can end it.
+      sleep: () => {
+        pausing = true;
+        return new Promise(() => {});
+      },
+      fetch: async (url) => {
+        asked.push(url);
+        // robots.txt is not there: every page may be read, after the pause.
+        return {
+          status: 404,
+          headers: new Headers(),
+          body: (async function* () {})(),
+          release: async () => {},
+        };
+      },
+      lookup: async () => [PUBLIC],
+    });
+    const working = held.read(
+      { website: "https://www.northside-motors.example/" },
+      { signal: abort.signal },
+    );
+    for (let tries = 0; !pausing && tries < 200; tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(pausing).toBe(true);
+    abort.abort();
+    const reading = await working;
+    expect(asked).toEqual(["https://www.northside-motors.example/robots.txt"]);
+    expect(reading.state).toBe("unreadable");
+  });
 });
