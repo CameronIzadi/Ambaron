@@ -3,32 +3,44 @@
 // by this list alone (ALL_TOOLS in src/agent/tools.ts), and follows AGENTS.md, "New tool": this
 // folder imports only types from src/agent/tools.ts.
 //
-// - reply_to_dealer writes to the dealer, into the run's own thread and nowhere else: it acts, so
-//   it is marked `acts` and calls mustBeActing itself, and code decides (decideDealerReply in
-//   src/agent/policy.ts, through recordDealerEmail), allow or deny and never the buyer's tap in
-//   this build. Code adds the sign-off and the threading; the model gives words alone. One a run.
-// - record_dealer_reply records what the run's own email was; code alone sets "full_quote".
-// - note_for_buyer is the only way a dealer's run tells the buyer anything: code writes the text.
+// The run chooses and code writes: no word a model types reaches a dealer or the buyer.
+// - record_dealer_reply records what the run's own email is, once; nothing else may be done first.
+// - reply_to_dealer chooses one of code's fixed replies (src/dealers/reply-wording.ts), written
+//   from the stored car and the buyer's ZIP code. It acts, so it is marked `acts` and calls
+//   mustBeActing itself, and code decides (decideDealerReply in src/agent/policy.ts, through
+//   recordDealerEmail), allow or deny and never the buyer's tap in this build. One a run.
+// - note_for_buyer chooses a kind of news, and for a question only the buyer can answer a topic;
+//   code writes the text (src/dealers/news-wording.ts).
 // - finish ends the run with nothing more.
 //
 // Nothing here speaks of financing, a contract, or pickup or delivery: those wait until after
 // launch (Cameron, 2026-11-30), and a dealer's question about one is the buyer's to answer.
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
 import { passZipOf } from "../billing/pass-florida.js";
 import { idempotencyKey } from "../core/ids.js";
-import type { DealerNewsKind } from "../db/schema/pass.js";
-import { dealerEmails, dealerThreads } from "../db/schema/pass.js";
-import { listings } from "../db/schema.js";
+import type { DealerEmailClass, DealerNewsKind, DealerNewsTopic } from "../db/schema/pass.js";
+import { dealerEmails, dealerNews, dealerThreads } from "../db/schema/pass.js";
+import { actions, listings } from "../db/schema.js";
+import { carName } from "../listings/wording.js";
 import type { DealerRuns, RunClass } from "./dealer-runs.js";
 import { RUN_CLASSES } from "./dealer-runs.js";
 import type { DealerNewsDesk } from "./news.js";
-import { NEWS_SENTENCE_MAX } from "./news-wording.js";
+import { NEWS_REFUSED } from "./news.js";
+import { NEWS_TOPICS } from "./news-wording.js";
 import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "./outgoing.js";
 import type { DealerOutreach } from "./outreach.js";
-import { dealerReplyFault, REPLY_MAX, replyWithSignOff } from "./reply-guard.js";
+import { passes } from "./quote-facts.js";
+import { threadQuotes } from "./quote-store.js";
+import {
+  DEALER_REPLY_KINDS,
+  type DealerReplyKind,
+  dealerReplyText,
+  replyFits,
+  replySubject,
+} from "./reply-wording.js";
 
 /** What a dealer's run is handed by the runner: its thread and email, and the owner's desks. */
 export interface DealerRunState {
@@ -36,9 +48,11 @@ export interface DealerRunState {
   emailId: string;
   /** Set once this run recorded a reply to the dealer. */
   replied: boolean;
+  /** The email's class once this run recorded it, or found it recorded: null until then. */
+  classed: DealerEmailClass | null;
   deps: {
     runs: Pick<DealerRuns, "recordClass">;
-    news: Pick<DealerNewsDesk, "record">;
+    news: Pick<DealerNewsDesk, "record" | "recordAfterRun" | "settle">;
     /** Whether the dealer channel is on (DEALER_EMAIL is not off). */
     channelOn: boolean;
     outreach: DealerOutreach;
@@ -47,26 +61,36 @@ export interface DealerRunState {
   };
 }
 
+/** The kinds of news a run may choose. quote_arrived is code's alone. */
 const NEWS_KINDS = [
   "asked_to_talk",
   "car_gone",
   "wrong_car",
   "visit_required",
-  "quote_arrived",
+  "quote_in_attachment",
   "needs_buyer",
-] as const satisfies readonly DealerNewsKind[];
+] as const satisfies readonly Exclude<DealerNewsKind, "quote_arrived">[];
 
 const refused = (error: string): ToolOutput => ({ ok: false, error });
 
 const NOT_HERE = refused("this tool cannot be used in this run. Nothing was done.");
+const CLASS_FIRST = refused(
+  "record what this email is with record_dealer_reply first. Nothing was done.",
+);
 const ONE_REPLY = refused(
   "this run has already written to the dealer. One reply a run: nothing more was sent.",
+);
+const AFTER_NO = refused(
+  "this dealer asked not to be written to. Nothing was sent, and nothing will be.",
+);
+const UNCONFIRMED = refused(
+  "a text to the buyer could not be confirmed, so nothing more is started for this email. Nothing was sent.",
 );
 
 /** What the model is told when a reply is not sent, in fixed words, by the reason code gave. */
 const REPLY_REFUSALS: Record<string, string> = {
-  [DEALER_EMAIL_REFUSED.guard]:
-    "the reply was not sent: it holds a figure, an amount, a phone number, an address, words of agreement or a sign-off, or it is too short or too long. Write a short plain reply with no figure, no agreement and no sign-off, or send nothing.",
+  [DEALER_EMAIL_REFUSED.unfit]:
+    "that reply does not answer this email, as code reads its class and what the buyer was told. Nothing was sent. Choose another only if it answers the email; otherwise send nothing.",
   [DEALER_EMAIL_REFUSED.closed]:
     "the thread is closed, so nothing can be written to this dealer. Do not try again.",
   [DEALER_EMAIL_REFUSED.suppressed]:
@@ -78,124 +102,85 @@ const REPLY_REFUSALS: Record<string, string> = {
   [DEALER_EMAIL_REFUSED.off]: "the dealer channel is off, so nothing was sent.",
 };
 
-/** The car's own figures, which a reply may hold: its year and VIN, and the buyer's ZIP code. */
-async function replyFacts(ctx: ToolContext, threadId: string) {
+/** What the model is told of a refused piece of news, by the reason code gave. */
+const NEWS_REFUSALS: Record<string, string> = {
+  [NEWS_REFUSED.unclassed]: CLASS_FIRST.error as string,
+  [NEWS_REFUSED.noFact]:
+    "this email's recorded class does not say that, so the buyer was not told it. Nothing was sent.",
+};
+
+/** What a reply is written from and judged by, every fact from a stored row. */
+async function replyBasis(ctx: ToolContext, state: DealerRunState) {
   return ctx.scope.run(async (tx) => {
     const [car] = await tx
-      .select({ year: listings.year, vin: listings.vin })
+      .select({
+        year: listings.year,
+        make: listings.make,
+        model: listings.model,
+        trim: listings.trim,
+        vin: listings.vin,
+      })
       .from(dealerThreads)
       .innerJoin(listings, eq(listings.id, dealerThreads.listingId))
-      .where(eq(dealerThreads.id, threadId))
+      .where(eq(dealerThreads.id, state.threadId))
       .limit(1);
-    const [latest] = await tx
+    // The thread's first email of ours: a reply's subject is its subject, never a dealer's.
+    const [first] = await tx
       .select({ subject: dealerEmails.subject })
       .from(dealerEmails)
-      .where(and(eq(dealerEmails.threadId, threadId), eq(dealerEmails.direction, "in")))
-      .orderBy(desc(dealerEmails.seq))
+      .where(and(eq(dealerEmails.threadId, state.threadId), eq(dealerEmails.direction, "out")))
+      .orderBy(asc(dealerEmails.seq))
       .limit(1);
+    const [email] = await tx
+      .select({ replyClass: dealerEmails.replyClass })
+      .from(dealerEmails)
+      .where(eq(dealerEmails.id, state.emailId))
+      .limit(1);
+    const [told] = await tx
+      .select({ id: dealerNews.id })
+      .from(dealerNews)
+      .where(and(eq(dealerNews.emailId, state.emailId), eq(dealerNews.kind, "needs_buyer")))
+      .limit(1);
+    const checked = (await threadQuotes(tx, state.threadId)).some(
+      (quote) =>
+        quote.emailId === state.emailId && passes(quote) && quote.sourceCheck === "amounts_in_text",
+    );
+    const zip = (await passZipOf(tx, ctx.scope.customerId)) ?? null;
+    const name = car?.year && car.make && car.model ? carName(car) : null;
     return {
-      facts: {
-        year: car?.year ?? null,
-        vin: car?.vin ?? null,
-        zip: (await passZipOf(tx, ctx.scope.customerId)) ?? null,
+      facts: name && car?.vin && zip ? { car: name, vin: car.vin, zip } : undefined,
+      subject: replySubject(first?.subject ?? null, name ?? "the car"),
+      fit: {
+        emailClass: email?.replyClass ?? null,
+        passedToBuyer: told !== undefined,
+        checkedQuote: checked,
       },
-      subject: latest?.subject ?? "",
     };
   });
 }
 
-/** The reply's subject: the dealer's latest, as "Re:" once, on one line, within its length. */
-function replySubject(theirs: string): string {
-  const plain = theirs.replace(/\s+/g, " ").trim();
-  const subject = /^re:/i.test(plain) ? plain : `Re: ${plain || "Your car"}`;
-  return Array.from(subject).slice(0, 200).join("");
+/** An action's status as stored now, for a send the outbox reported as already handled. */
+async function storedStatus(ctx: ToolContext, actionId: string): Promise<string> {
+  const [row] = await ctx.scope.run((tx) =>
+    tx.select({ status: actions.status }).from(actions).where(eq(actions.id, actionId)).limit(1),
+  );
+  return row?.status ?? "unknown";
 }
 
-type ReplyArgs = { text: string };
+type ReplyArgs = { kind: DealerReplyKind };
 type ClassArgs = { kind: RunClass };
-type NoteArgs = { kind: DealerNewsKind; message?: string | undefined };
+type NoteArgs = {
+  kind: (typeof NEWS_KINDS)[number];
+  topic?: DealerNewsTopic | undefined;
+};
 type FinishArgs = { reason: string };
 
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds tools with different argument types.
 export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
-  const replyToDealer: ToolDef<ReplyArgs> = {
-    name: "reply_to_dealer",
-    description:
-      "Write to the dealer, in this thread: short, plain and polite. Use it to ask again for the itemised out-the-door price in writing, or to say you work by email only. No figure, no agreement, no phone number, no address and no sign-off: code adds the sign-off and refuses any reply that holds the others. At most once a run.",
-    args: z.strictObject({
-      text: z
-        .string()
-        .max(REPLY_MAX * 2)
-        .describe("The words of the reply, with no greeting line of a name and no sign-off."),
-    }),
-    trust: ["dealer"],
-    label: "shopping",
-    acts: true,
-    async run(ctx, args) {
-      // It acts: it reaches someone other than the buyer, so it is marked and asks this itself.
-      kit.mustBeActing(ctx);
-      const state = ctx.dealerRun;
-      if (!state || ctx.trust !== "dealer") {
-        return NOT_HERE;
-      }
-      if (state.replied) {
-        return ONE_REPLY;
-      }
-      const { facts, subject } = await replyFacts(ctx, state.threadId);
-      const fault = dealerReplyFault(args.text, facts);
-      const recorded = await ctx.scope.run((tx) =>
-        recordDealerEmail(
-          tx,
-          {
-            outbox: ctx.outbox,
-            channelOn: state.deps.channelOn,
-            outreach: state.deps.outreach,
-            emailsPerDay: state.deps.emailsPerDay,
-            now: ctx.clock.now(),
-          },
-          {
-            customerId: ctx.scope.customerId,
-            runId: ctx.runId,
-            // One reply for one dealer's email, whatever try of its event records it.
-            idempotencyKey: idempotencyKey("dealer_reply", ctx.eventId),
-            threadId: state.threadId,
-            subject: replySubject(subject),
-            text: replyWithSignOff(args.text),
-            answers: state.emailId,
-            fault,
-          },
-        ),
-      );
-      if (recorded.status === "refused") {
-        return refused(REPLY_REFUSALS[recorded.reason] ?? "the reply was not sent.");
-      }
-      state.replied = true;
-      if (recorded.action.status !== "approved") {
-        return {
-          ok: true,
-          status: "already_recorded",
-          note: "A reply to this email was already recorded. Nothing more was sent.",
-        };
-      }
-      const result = await ctx.outbox.dispatch(ctx.scope, recorded.action.id);
-      return result.status === "sent" || result.status === "skipped"
-        ? {
-            ok: true,
-            status: "sent",
-            note: "Code sent the reply, with its sign-off, in this thread.",
-          }
-        : {
-            ok: false,
-            status: result.status,
-            note: "The reply could not be confirmed as sent. It is not tried again.",
-          };
-    },
-  };
-
   const recordDealerReply: ToolDef<ClassArgs> = {
     name: "record_dealer_reply",
     description:
-      "Record what the dealer's email that started this run is, once, every time. partial_price: a price without every line; asked_for_phone_or_call; asked_to_text; visit_required: a price only in person; car_gone: the car has sold; wrong_car: an answer about a different car; opt_out: the dealer asks not to be written to again, in any words; other: anything else. A full written quote is code's to record, not yours.",
+      "Record what the dealer's email that started this run is: first, before anything else, once. partial_price: a price, whole or in part, in the email's own words (code raises it to a full quote when it is itemised and adds up); quote_in_attachment: a price only in an attachment; asked_for_phone_or_call; asked_to_text; visit_required: a price only in person; car_gone: the car has sold; wrong_car: an answer about a different car; needs_free_text: it asks or says something none of the fixed replies answers; opt_out: the dealer asks not to be written to again, in any words; other: anything else. A class once recorded stands.",
     args: z.strictObject({ kind: z.enum(RUN_CLASSES).describe("What the email is.") }),
     trust: ["dealer"],
     label: "shopping",
@@ -213,38 +198,147 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
       if (answer.status === "no_email") {
         return NOT_HERE;
       }
-      if (answer.status === "kept_full_quote") {
-        return {
-          ok: true,
-          status: "kept",
-          note: "Code already found a full written quote in this email, which stands.",
-        };
-      }
-      if (answer.ended) {
+      const stands = answer.status === "kept" ? answer.stored : args.kind;
+      state.classed = stands;
+      if (stands === "opt_out") {
         // The dealer's no holds for every buyer from now; the run ends here, by code.
         ctx.endRun = true;
         return {
           ok: true,
-          status: "recorded",
+          status: answer.status,
+          class: stands,
           note: "Recorded as an opt-out. Nothing more is written to this dealer, for any buyer. The run ends.",
         };
       }
-      return { ok: true, status: "recorded" };
+      return answer.status === "kept"
+        ? {
+            ok: true,
+            status: "kept",
+            class: stands,
+            note: `This email was classed already, as ${stands}. That class stands.`,
+          }
+        : { ok: true, status: "recorded", class: stands };
+    },
+  };
+
+  const replyToDealer: ToolDef<ReplyArgs> = {
+    name: "reply_to_dealer",
+    description:
+      "Send the dealer one of code's fixed replies, in this thread. Code writes every word from the stored car and the buyer's ZIP code, with the sign-off. ask_again: thanks, and the request for the itemized out-the-door price in writing again; email_only: you work by email only and cannot take a call or a text, and the request again; in_the_email: you cannot open attachments yet, so please put the price in the body of the reply; this_car: the buyer is asking about this car specifically, is it still available, and the request again; passed_on: the question was passed to the buyer (after note_for_buyer, needs_buyer), and the request meanwhile; quote_received: thanks, the quote is being passed to the buyer (only once a quote recorded from the email's own words is itemised and adds up). Only after record_dealer_reply, at most once a run, and only a reply that answers the email: when none does, send nothing.",
+    args: z.strictObject({
+      kind: z.enum(DEALER_REPLY_KINDS).describe("Which of code's replies to send."),
+    }),
+    trust: ["dealer"],
+    label: "shopping",
+    acts: true,
+    async run(ctx, args) {
+      // It acts: it reaches someone other than the buyer, so it is marked and asks this itself.
+      kit.mustBeActing(ctx);
+      const state = ctx.dealerRun;
+      if (!state || ctx.trust !== "dealer") {
+        return NOT_HERE;
+      }
+      if (state.classed === null) {
+        return CLASS_FIRST;
+      }
+      if (state.classed === "opt_out") {
+        return AFTER_NO;
+      }
+      if (state.replied) {
+        return ONE_REPLY;
+      }
+      if (ctx.textUnconfirmed) {
+        return UNCONFIRMED;
+      }
+      const claim = ctx.scope.claim;
+      if (args.kind === "quote_received" && claim) {
+        // The quote's news is code's and is queued first, so the reply's words are true.
+        const texts = await state.deps.news.recordAfterRun({
+          customerId: ctx.scope.customerId,
+          claim,
+          runId: ctx.runId,
+          conversationId: ctx.conversationId,
+        });
+        for (const text of texts) {
+          if (kit.mayText(ctx)) {
+            await kit.dispatchText(ctx, text);
+          }
+        }
+        await state.deps.news.settle(ctx.scope.customerId);
+      }
+      const basis = await replyBasis(ctx, state);
+      const facts = basis.facts;
+      if (!facts) {
+        return refused(
+          "the car's stored listing or the buyer's ZIP code is not on file, so code cannot write a reply. Nothing was sent.",
+        );
+      }
+      const recorded = await ctx.scope.run((tx) =>
+        recordDealerEmail(
+          tx,
+          {
+            outbox: ctx.outbox,
+            channelOn: state.deps.channelOn,
+            outreach: state.deps.outreach,
+            emailsPerDay: state.deps.emailsPerDay,
+            now: ctx.clock.now(),
+          },
+          {
+            customerId: ctx.scope.customerId,
+            runId: ctx.runId,
+            // One reply for one dealer's email, whatever try of its event records it.
+            idempotencyKey: idempotencyKey("dealer_reply", ctx.eventId),
+            threadId: state.threadId,
+            subject: basis.subject,
+            text: dealerReplyText(args.kind, facts),
+            answers: state.emailId,
+            replyKind: args.kind,
+            unfit: replyFits(args.kind, basis.fit),
+          },
+        ),
+      );
+      if (recorded.status === "refused") {
+        return refused(REPLY_REFUSALS[recorded.reason] ?? "the reply was not sent.");
+      }
+      state.replied = true;
+      if (recorded.action.status !== "approved") {
+        return {
+          ok: recorded.action.status === "sent",
+          status: recorded.action.status,
+          note: "A reply to this email was already recorded by an earlier try. Nothing more was sent.",
+        };
+      }
+      const result = await ctx.outbox.dispatch(ctx.scope, recorded.action.id);
+      const status =
+        result.status === "skipped" ? await storedStatus(ctx, recorded.action.id) : result.status;
+      return status === "sent"
+        ? {
+            ok: true,
+            status: "sent",
+            note: "Code sent the reply, with its sign-off, in this thread.",
+          }
+        : {
+            ok: false,
+            status,
+            note:
+              status === "sending"
+                ? "The reply is being sent by another worker. Nothing more was sent."
+                : "The reply was not confirmed as sent. It is not tried again.",
+          };
     },
   };
 
   const noteForBuyer: ToolDef<NoteArgs> = {
     name: "note_for_buyer",
     description:
-      "Tell the buyer about this dealer's email, in words code writes from the stored car and dealer: asked_to_talk (the dealer asked to talk or text), car_gone, wrong_car, visit_required, quote_arrived (after record_quote), or needs_buyer (the dealer asked something only the buyer can answer). The only way this run reaches the buyer.",
+      "Tell the buyer about this dealer's email, in words code writes from the stored car and dealer. Only after record_dealer_reply, and only what the recorded class says: asked_to_talk (classed asked_for_phone_or_call or asked_to_text), car_gone, wrong_car, visit_required, quote_in_attachment, each for an email of that class; needs_buyer for a question only the buyer can answer, with its topic. A quote's news is code's, never this tool's. The only way this run reaches the buyer.",
     args: z.strictObject({
       kind: z.enum(NEWS_KINDS).describe("What the buyer is told."),
-      message: z
-        .string()
-        .max(NEWS_SENTENCE_MAX * 3)
+      topic: z
+        .enum(NEWS_TOPICS)
         .optional()
         .describe(
-          "For needs_buyer: one short plain sentence saying what the dealer asked, with no figure, no phone number and no link. Null otherwise.",
+          "For needs_buyer: what the dealer asked about. payment: how the buyer will pay or finance; trade_in; contact: the buyer's name, phone or email; visit: a visit, a test drive or an appointment; deposit: a deposit or a hold; car_choice: color, options or another car; other: anything else only the buyer can answer. Null for any other kind.",
         ),
     }),
     trust: ["dealer"],
@@ -255,35 +349,54 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
       if (!state || !claim || ctx.trust !== "dealer") {
         return NOT_HERE;
       }
+      if (state.classed === null) {
+        return CLASS_FIRST;
+      }
       const answer = await state.deps.news.record({
         customerId: ctx.scope.customerId,
         claim,
         runId: ctx.runId,
         conversationId: ctx.conversationId,
         kind: args.kind,
-        message: args.message ?? null,
-        replied: state.replied,
+        topic: args.kind === "needs_buyer" ? (args.topic ?? "other") : undefined,
       });
       switch (answer.status) {
         case "no_email":
           return NOT_HERE;
-        case "no_quote":
-          return refused(
-            "there is no recorded quote in this thread, so the buyer was not told of one. Record the quote with record_quote first.",
-          );
+        case "refused":
+          return refused(NEWS_REFUSALS[answer.reason] ?? "the buyer was not told this.");
         case "held":
           return {
             ok: true,
-            status: "kept",
+            status: "queued_for_later",
             note: "Code kept this for the buyer and will text it when it may. Do not tell the buyer again.",
           };
         case "already":
-          return { ok: true, status: "already", note: "The buyer was already told this." };
+          return {
+            ok: true,
+            status: "already",
+            note: "This was already recorded for the buyer. Nothing more was done.",
+          };
         default: {
-          if (kit.mayText(ctx)) {
-            await kit.dispatchText(ctx, answer.action);
+          if (!kit.mayText(ctx)) {
+            return {
+              ok: true,
+              status: "queued_for_later",
+              note: "Code recorded the text and will send it later. Do not tell the buyer again.",
+            };
           }
-          return { ok: true, status: "told", note: "Code has told the buyer in its own words." };
+          const sent = await kit.dispatchText(ctx, answer.action);
+          await state.deps.news.settle(ctx.scope.customerId);
+          return sent === "sent"
+            ? { ok: true, status: "sent", note: "Code has texted the buyer in its own words." }
+            : {
+                ok: sent !== "unknown",
+                status: sent === "failed" ? "queued_for_later" : sent,
+                note:
+                  sent === "failed"
+                    ? "The text could not be sent now. Code keeps the news and offers it again when it may."
+                    : "The text was not confirmed as sent. It is not sent again.",
+              };
         }
       }
     },
@@ -292,7 +405,7 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
   const finish: ToolDef<FinishArgs> = {
     name: "finish",
     description:
-      "End this run with nothing more to do: nothing more is written to the dealer or the buyer. Give a short reason; nobody but the record sees it.",
+      "End this run with nothing more to do: nothing more is written to the dealer or the buyer. Only after record_dealer_reply. Give a short reason; nobody but the record sees it.",
     args: z.strictObject({
       reason: z.string().max(300).describe("Why the run ends, in a few words."),
     }),
@@ -300,12 +413,16 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
     label: "shopping",
     endsRun: true,
     async run(ctx) {
-      if (!ctx.dealerRun || ctx.trust !== "dealer") {
+      const state = ctx.dealerRun;
+      if (!state || ctx.trust !== "dealer") {
         return NOT_HERE;
+      }
+      if (state.classed === null) {
+        return CLASS_FIRST;
       }
       return { ok: true, status: "finished" };
     },
   };
 
-  return [replyToDealer, recordDealerReply, noteForBuyer, finish];
+  return [recordDealerReply, replyToDealer, noteForBuyer, finish];
 }

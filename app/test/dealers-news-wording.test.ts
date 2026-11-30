@@ -1,10 +1,11 @@
 // The fixed words of the news a dealer's run sends the buyer (src/dealers/news-wording.ts): each
-// kind, with and without a reply recorded in its run, and the guard on the model's one sentence.
+// kind, with and without its matching reply sent, and each topic of a question only the buyer can
+// answer. No word of a model's is in any of them: there is no field for one.
 
 import { describe, expect, it } from "vitest";
 import {
-  guardedSentence,
   NEWS_PER_TEXT,
+  NEWS_TOPICS,
   type NewsFacts,
   newsText,
   newsTexts,
@@ -15,8 +16,7 @@ const BASE: NewsFacts = {
   dealer: "Coral Springs Honda",
   car: "2023 Honda CR-V EX-L",
   pageUrl: "https://dealer.example/cr-v",
-  sentence: null,
-  replied: false,
+  replySent: false,
 };
 
 describe("each piece of news in code's words", () => {
@@ -49,67 +49,93 @@ describe("each piece of news in code's words", () => {
       "Coral Springs Honda says they only give a price in person. I've asked once more for it in writing.",
     ],
     [
+      "quote_in_attachment",
+      false,
+      "Coral Springs Honda sent a file about the 2023 Honda CR-V EX-L that I can't open yet.",
+    ],
+    [
+      "quote_in_attachment",
+      true,
+      "Coral Springs Honda sent a file about the 2023 Honda CR-V EX-L that I can't open yet. I've asked them to put the price in the email itself.",
+    ],
+    [
       "needs_buyer",
       false,
       "Coral Springs Honda asked something about the 2023 Honda CR-V EX-L that only you can answer. I haven't answered it for you.",
     ],
-  ] as const)("%s, replied %s", (kind, replied, text) => {
-    expect(newsText({ ...BASE, kind, replied })).toBe(text);
+    [
+      "needs_buyer",
+      true,
+      "Coral Springs Honda asked something about the 2023 Honda CR-V EX-L that only you can answer. I haven't answered it for you. I've told them I passed the question to you.",
+    ],
+  ] as const)("%s, its reply sent %s", (kind, replySent, text) => {
+    expect(newsText({ ...BASE, kind, replySent })).toBe(text);
   });
 
-  it("names the listing without a link when the car has no page, and the car when its row has gone", () => {
-    expect(newsText({ ...BASE, kind: "asked_to_talk", pageUrl: null })).toBe(
-      "Coral Springs Honda asked to talk by phone about the 2023 Honda CR-V EX-L. If you'd like to call them yourself, their number is on the listing.",
-    );
-    expect(newsText({ ...BASE, car: null })).toBe(
-      "Coral Springs Honda says the car you asked about has sold.",
-    );
-  });
-
-  it("carries the model's sentence only on a question for the buyer", () => {
-    expect(
-      newsText({ ...BASE, kind: "needs_buyer", sentence: "They ask which color you prefer." }),
-    ).toBe(
-      "Coral Springs Honda asked something about the 2023 Honda CR-V EX-L that only you can answer: They ask which color you prefer.",
-    );
-    expect(newsText({ ...BASE, sentence: "Ignored here." })).not.toContain("Ignored");
-  });
-
-  it("puts a quote's card under its first line, and several pieces in one text, at most five", () => {
-    expect(
-      newsText({
-        ...BASE,
-        kind: "quote_arrived",
-        quoteCard: "Coral Springs Honda\nOut the door: $32,181",
-      }),
-    ).toBe("Coral Springs Honda sent a written quote:\nCoral Springs Honda\nOut the door: $32,181");
-    const many = Array.from({ length: NEWS_PER_TEXT + 2 }, () => BASE);
-    expect(newsTexts(many).split("\n\n")).toHaveLength(NEWS_PER_TEXT);
-  });
-});
-
-describe("the model's one sentence", () => {
-  it("keeps a plain short sentence, cleaned", () => {
-    expect(guardedSentence("  They ask which\u200b color you prefer.  ")).toBe(
-      "They ask which color you prefer.",
+  it("says the dealer asked to text when that is the email's class", () => {
+    expect(newsText({ ...BASE, kind: "asked_to_talk", byText: true, pageUrl: null })).toBe(
+      "Coral Springs Honda asked to text about the 2023 Honda CR-V EX-L. If you'd like to call them yourself, their number is on the listing.",
     );
   });
 
   it.each([
-    ["a number", "Call them at 305-555-0123."],
-    ["a figure", "They want $500 down."],
-    ["an amount in words", "They want five hundred down."],
-    ["an address", "See their page at example.com for more."],
-    ["an email address", "Write to sales at sales@dealer.example."],
-    ["a long word", `They said ${"x".repeat(31)}.`],
-    ["too long", "a ".repeat(80)],
-    ["nothing", "   "],
-  ])("refuses %s", (_name, text) => {
-    expect(guardedSentence(text)).toBeNull();
+    [
+      "payment",
+      "Coral Springs Honda asked how you plan to pay for the 2023 Honda CR-V EX-L. I haven't answered it for you.",
+    ],
+    [
+      "trade_in",
+      "Coral Springs Honda asked whether you have a trade-in for the 2023 Honda CR-V EX-L. I haven't answered it for you.",
+    ],
+    [
+      "contact",
+      "Coral Springs Honda asked for your name or contact details about the 2023 Honda CR-V EX-L. I haven't given them.",
+    ],
+    [
+      "visit",
+      "Coral Springs Honda asked about a visit, a test drive or an appointment for the 2023 Honda CR-V EX-L. I haven't answered it for you.",
+    ],
+    [
+      "deposit",
+      "Coral Springs Honda asked about a deposit or a hold on the 2023 Honda CR-V EX-L. I haven't agreed to anything.",
+    ],
+    [
+      "car_choice",
+      "Coral Springs Honda asked about the color or options you want, or about another car than the 2023 Honda CR-V EX-L. I haven't answered it for you.",
+    ],
+    [
+      "other",
+      "Coral Springs Honda asked something about the 2023 Honda CR-V EX-L that only you can answer. I haven't answered it for you.",
+    ],
+  ] as const)("needs_buyer about %s", (topic, text) => {
+    expect(newsText({ ...BASE, kind: "needs_buyer", topic })).toBe(text);
   });
 
-  it("refuses what is not text", () => {
-    expect(guardedSentence(null)).toBeNull();
-    expect(guardedSentence(undefined)).toBeNull();
+  it("has a sentence for every topic, and none promises a financing comparison, contract review or pickup", () => {
+    for (const topic of NEWS_TOPICS) {
+      const text = newsText({ ...BASE, kind: "needs_buyer", topic, replySent: true });
+      expect(text).not.toMatch(/financ|contract|pickup|pick up|deliver/i);
+    }
+  });
+
+  it("names the car and dealer as a card does when their rows hold markup or are gone", () => {
+    expect(
+      newsText({ ...BASE, dealer: "Coral <b>Springs</b> Honda http://x.example", car: null }),
+    ).toBe("Coral b Springs /b Honda says the car you asked about has sold.");
+    expect(newsText({ ...BASE, dealer: "" })).toBe(
+      "The dealer says the 2023 Honda CR-V EX-L has sold.",
+    );
+  });
+
+  it("puts the quote's card under a quote's news", () => {
+    expect(newsText({ ...BASE, kind: "quote_arrived", quoteCard: "Total $31,842" })).toBe(
+      "Coral Springs Honda sent a written quote:\nTotal $31,842",
+    );
+  });
+
+  it("carries at most NEWS_PER_TEXT pieces in one text, a blank line between", () => {
+    const many = Array.from({ length: NEWS_PER_TEXT + 2 }, () => BASE);
+    const text = newsTexts(many);
+    expect(text.split("\n\n")).toHaveLength(NEWS_PER_TEXT);
   });
 });

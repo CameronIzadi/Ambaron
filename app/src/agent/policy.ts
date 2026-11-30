@@ -131,19 +131,20 @@ export function allowDealerEmail(facts: {
 
 /**
  * A dealer's run's reply to its dealer (docs/dealers.md, "A dealer's run"): allowed or denied,
- * never sent for the buyer's tap in this build. Denied when its text failed the reply guard
- * (dealerReplyFault in src/dealers/reply-guard.ts: a figure, an agreement, a phone number, an
- * address), whose fault code reaches here and nothing else the model wrote; otherwise as any email
- * to a dealer, by allowDealerEmail's facts, whose grant it carries.
+ * never sent for the buyer's tap in this build. The run chooses one of code's fixed replies and
+ * code writes every word of it (src/dealers/reply-wording.ts). Denied when code found the chosen
+ * reply does not fit the email it answers (replyFits: its stored class, what the buyer was told,
+ * a quote that passes), whose reason reaches here and nothing a model wrote; otherwise as any
+ * email to a dealer, by allowDealerEmail's facts, whose grant it carries.
  */
 export function decideDealerReply(input: {
-  fault: string | undefined;
+  unfit: string | undefined;
   facts: Parameters<typeof allowDealerEmail>[0];
 }): Exclude<Decision, { decision: "needs_approval" }> {
-  if (input.fault !== undefined) {
+  if (input.unfit !== undefined) {
     return {
       decision: "deny",
-      reason: "the reply holds what only the buyer may let out, or is not in the form code sends",
+      reason: "the chosen reply does not fit the email it answers",
     };
   }
   const made = allowDealerEmail(input.facts);

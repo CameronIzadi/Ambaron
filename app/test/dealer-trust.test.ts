@@ -46,8 +46,8 @@ describe("a run a dealer's email starts", () => {
     for (const payOnBehalf of [false, true]) {
       expect(toolsFor("dealer", { payOnBehalf }).map((tool) => tool.name)).toEqual([
         "record_quote",
-        "reply_to_dealer",
         "record_dealer_reply",
+        "reply_to_dealer",
         "note_for_buyer",
         "finish",
       ]);

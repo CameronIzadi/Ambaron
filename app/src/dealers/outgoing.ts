@@ -14,6 +14,7 @@ import { dealerEmails, type dealerThreads } from "../db/schema/pass.js";
 import { actions } from "../db/schema.js";
 import type { DealerOutreach } from "./outreach.js";
 import { isSuppressed } from "./reach.js";
+import type { DealerReplyKind } from "./reply-wording.js";
 import { threadById } from "./threads.js";
 import { type OutboundEmail, REFERENCES_MAX } from "./types.js";
 
@@ -27,7 +28,7 @@ export const DEALER_EMAIL_REFUSED = {
   shape: "the email's subject or text is not in the form code sends",
   suppressed: "the dealer or its address asked not to be contacted",
   dailyCap: "the thread has had as many emails as it may in a day",
-  guard: "the reply holds what only the buyer may let out, or is not in the form code sends",
+  unfit: "the chosen reply does not fit the email it answers",
 } as const;
 
 /** DEALER_EMAILS_PER_THREAD_PER_DAY's default, for a caller that does not pass the setting. */
@@ -92,8 +93,10 @@ export async function recordDealerEmail(
     subject: string;
     text: string;
     answers?: string | undefined;
-    /** For a dealer's run's reply: what its guard found wrong with the text, if anything. */
-    fault?: string | undefined;
+    /** For a dealer's run's reply: which of code's fixed replies it is. */
+    replyKind?: DealerReplyKind | undefined;
+    /** For a dealer's run's reply: why code found it does not fit the email, if it does not. */
+    unfit?: string | undefined;
   },
 ): Promise<DealerEmailRecord> {
   await lockCustomer(tx, input.customerId);
@@ -102,6 +105,7 @@ export async function recordDealerEmail(
     subject: input.subject,
     text: input.text,
     ...(input.answers ? { answers: input.answers } : {}),
+    ...(input.replyKind ? { replyKind: input.replyKind } : {}),
   });
   if (!payload.success) {
     return { status: "refused", reason: DEALER_EMAIL_REFUSED.shape };
@@ -123,10 +127,10 @@ export async function recordDealerEmail(
       approved: true,
       except: again?.id,
     })) < (deps.emailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT);
-  // Policy decides (decideDealerReply): a dealer's run's reply that failed its guard is denied
-  // whatever the facts; otherwise the facts alone, as for any email to a dealer.
+  // Policy decides (decideDealerReply): a dealer's run's reply that does not fit its email is
+  // denied whatever the facts; otherwise the facts alone, as for any email to a dealer.
   const decision = decideDealerReply({
-    fault: input.fault,
+    unfit: input.unfit,
     facts: {
       channelOn: deps.channelOn,
       ownThread,
@@ -141,8 +145,8 @@ export async function recordDealerEmail(
     return {
       status: "refused",
       reason:
-        input.fault !== undefined
-          ? DEALER_EMAIL_REFUSED.guard
+        input.unfit !== undefined
+          ? DEALER_EMAIL_REFUSED.unfit
           : !deps.channelOn
             ? DEALER_EMAIL_REFUSED.off
             : !ownThread
