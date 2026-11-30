@@ -444,6 +444,14 @@ export function createHttpApp(deps: HttpDeps): Hono {
         from: input.data.from,
         body: input.data.body,
       });
+      // The stand-in plays the provider, which lifts its own opt-out block on any text that is
+      // not an opt-out keyword. Once for each message: only after the router took it as a new
+      // delivery, so a replayed id does not lift it again. The development server's worker pool
+      // runs the event after this returns, so the run's sends see the block as the buyer's
+      // message left it.
+      if (result.status === "accepted" || result.status === "turned_away") {
+        deps.dev?.messaging?.heard(input.data.from, input.data.body);
+      }
       return c.json(result);
     });
   }

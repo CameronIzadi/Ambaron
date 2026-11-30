@@ -11,7 +11,7 @@ import { idempotencyKey } from "../core/ids.js";
 import type { Db } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { customers, searches } from "../db/schema.js";
-import { systemRun } from "../db/scope.js";
+import { type Claim, renewClaim, systemRun } from "../db/scope.js";
 import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "./wording.js";
 
 /** The key of the one confirmation an opt-out word's event may send. */
@@ -22,15 +22,32 @@ export function optOutTextKey(eventId: string): string {
 /**
  * Turns the buyer's unasked texts off or on and writes down the one fixed text that says so,
  * in one transaction under their lock. Asked again for the same event, it finds that text by
- * its key and changes nothing more. Turned off twice, the first moment stays on record.
- * Returns the text to send.
+ * its key and changes nothing more. An opt-out word from a buyer whose unasked texts are
+ * already off writes nothing and records no text: the provider's block from the first word is
+ * still in place, and a second confirmation would ask it to override that block a second time
+ * for one opt-out. Returns the text to send, if there is one.
  */
 export async function setUnaskedTexts(
   db: Db,
   outbox: Outbox,
-  input: { customerId: string; eventId: string; conversationId: string; on: boolean; now: Date },
+  input: {
+    customerId: string;
+    eventId: string;
+    conversationId: string;
+    on: boolean;
+    now: Date;
+    /**
+     * The run's hold on the event, when the gate runs under one (the runner's scope). Renewed
+     * first in this owner-role transaction, so a run that was replaced writes nothing
+     * (AGENTS.md, rule 7): a stale STOP could otherwise turn alerts off after a later START.
+     */
+    claim?: Claim | undefined;
+  },
 ): Promise<ActionRow | undefined> {
   return systemRun(db, async (tx) => {
+    if (input.claim) {
+      await renewClaim(tx, input.claim);
+    }
     await lockCustomer(tx, input.customerId);
     const key = optOutTextKey(input.eventId);
     const done = await outbox.findByKey(tx, key);
@@ -43,6 +60,11 @@ export async function setUnaskedTexts(
       .where(eq(customers.id, input.customerId))
       .limit(1);
     if (!buyer) {
+      return undefined;
+    }
+    // Looked at only after the event's own text: a retry of the first opt-out still finds and
+    // sends its confirmation, while a later opt-out word is answered in silence.
+    if (!input.on && buyer.offAt) {
       return undefined;
     }
     await tx
@@ -75,6 +97,10 @@ export async function setUnaskedTexts(
         // The texting provider may block a number that sent an opt-out word, so this text
         // may fail. A failure raises no second text.
         notice: true,
+        // Only the confirmation that turns them off: the provider blocks the number after an
+        // opt-out keyword, and this asks it to let this one text through. After "start" the
+        // provider's block has already lifted, so that confirmation asks nothing.
+        ...(input.on ? {} : { confirmsOptOut: true }),
       },
       status: "approved",
       grant: allowMessageToCustomer("the fixed text that confirms the buyer's opt-out word"),

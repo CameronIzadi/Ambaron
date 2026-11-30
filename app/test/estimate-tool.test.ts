@@ -15,6 +15,7 @@ import { breakdownKey } from "../src/estimate/tools.js";
 import {
   FULL_LEAVES_OUT,
   FULL_NOT_A_QUOTE,
+  SHIPPING_TYPICAL,
   TAX_ONLY_LEAVES_OUT,
   TAX_ONLY_NOT_A_QUOTE,
   unavailableText,
@@ -266,6 +267,83 @@ describe("the items behind a card's line", () => {
         expect(JSON.stringify(answer), `${zip} ${plate}`).not.toMatch(/\d/);
       }
     }
+  });
+});
+
+describe("the items of a far-away car's all-in number (long distance)", () => {
+  const withShipping = (h: Harness, buyer: Buyer, eventId = buyer.run.eventId): ToolContext => ({
+    ...contextFor(h, buyer, "customer", eventId),
+    longDistance: h.ambaron.config,
+  });
+
+  it("texts the shipping line and the total with shipping, and names shipping_typical as a code", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCar(h, "33101", { distance_miles: 352 });
+    const answer = await outTheDoor(h, buyer, { plate: "moved" }, withShipping(h, buyer));
+    // $30,000 + $1,000 to $1,300 + $1,860 to $1,878 + $50 + $80 to $97, and $450 to $850.
+    expect(lastText(h, buyer)?.split("\n")).toEqual([
+      `What the ${CAR_NAME} would cost out the door:`,
+      "Price: $30,000",
+      "Dealer's fee, the typical range for Florida dealers: $1,000 to $1,300",
+      "Florida sales tax, 6%: $1,860 to $1,878",
+      "County surtax, 1% of the first $5,000 (Miami-Dade County): $50",
+      "Title and registration, moving your plate: $80 to $97",
+      "Shipping, a typical open-carrier haul of this distance: $450 to $850",
+      "Total, with shipping: $33,440 to $34,175",
+      "The dealer's fee is the typical range for Florida dealers, since this dealer does not list its own.",
+      SHIPPING_TYPICAL,
+      FULL_LEAVES_OUT,
+      FULL_NOT_A_QUOTE,
+    ]);
+    expect(answer).toEqual({
+      ok: true,
+      status: "texted",
+      coverage: "full",
+      assumptions: ["dealer_fee_typical", "shipping_typical"],
+      note: "Code has texted the buyer every item of the estimate and its total, with what it leaves out and that it is not the dealer's quote. Do not repeat them, and do not type any figure of it yourself: no total, no tax and no fee.",
+    });
+    expect(JSON.stringify(answer)).not.toMatch(/\d/);
+  });
+
+  it("counts no shipping for a car at a Georgia dealer far away, nor for a run handed no setting", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const georgia = await buyerWithCar(h, "33101", { state: "GA", distance_miles: 352 });
+    const answer = await outTheDoor(h, georgia, {}, withShipping(h, georgia));
+    expect(answer).toMatchObject({ coverage: "tax_only", assumptions: [] });
+    expect(lastText(h, georgia)).not.toMatch(/hipping/);
+    const far = await buyerWithCar(h, "33101", { distance_miles: 352 });
+    expect(await outTheDoor(h, far)).toMatchObject({
+      assumptions: ["dealer_fee_typical", "plate_unknown"],
+    });
+    expect(lastText(h, far)).not.toMatch(/hipping/);
+  });
+
+  it("is what the model's own call texts in a buyer's run, where the runner hands the setting over", async () => {
+    const ask = "what would it cost to get that one down here?";
+    let listingId = "";
+    const h = harness(database, {
+      script: byBuyerText(
+        {
+          [ask]: (_request, outputs) =>
+            outputs.length === 0
+              ? [call("out_the_door", { listing_id: listingId, plate: null })]
+              : undefined,
+        },
+        (_request, outputs) =>
+          outputs.length === 0
+            ? [call("reply_to_customer", { text: "Hello.", finished: true })]
+            : undefined,
+      ),
+    });
+    const buyer = await buyerWithCar(h, "33101", { distance_miles: 352 });
+    listingId = buyer.listingId;
+    await h.text(buyer.phone, ask);
+    expect(lastText(h, buyer)).toContain("\nTotal, with shipping: $33,440 to $34,469\n");
+    const outputs = toolOutputs(h.model.requests.at(-1) as never);
+    expect(outputs.at(-1)).toMatchObject({
+      assumptions: ["dealer_fee_typical", "plate_unknown", "shipping_typical"],
+    });
+    expect(JSON.stringify(outputs.at(-1))).not.toMatch(/\d/);
   });
 });
 

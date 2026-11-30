@@ -6,7 +6,7 @@ This is the contract for the out-the-door estimate: the list price of a car plus
 
 - **The plan's features:** a line on every card, on Free and Plus, and the items behind it when the buyer asks.
 - **The public calculator:** a page where a shopper enters a price and a ZIP code ("For the public calculator" below).
-- **Long distance:** the same estimate with the cost of shipping as a line of its own, for one all-in number.
+- **Long distance:** the same estimate with the typical cost of shipping as a line of its own, for one all-in number ("Shipping across distance" below).
 - **The Buying Pass:** what the tax on a dealer's written quote should be, to hold the quote against.
 
 ## The card and the tool
@@ -77,7 +77,7 @@ A full estimate has these lines, in this order:
 3. **Sales tax,** 6% of the price, the dealer's fee and any extra line the caller marks as taxed. A dealer's own fee is taxed; state fees are not (Rule 12A-1.007(1)(a), F.A.C.; DOR TAA 10A-053).
 4. **The county surtax,** at the buyer's home county's rate, on the first $5,000 of that same taxable amount. It is always a line, $0 in a county with none. A car whose taxable amount is under $5,000 pays it on the whole amount.
 5. **Title and registration** (state fees): $80 to $97 when the buyer moves a plate, $356 to $391 when they have none, and $80 to $391 with `plate_unknown` when that is not known.
-6. **The caller's extra lines** as given (today only `shipping`, from long distance).
+6. **The caller's extra lines** as given (today only `shipping`, from long distance's table, untaxed: "Shipping across distance" below).
 
 A tax-only estimate is exactly two lines: the price, and the buyer's state's rate times the price. Nothing else, so no dealer's fee, surtax, state fees or extra line, and no assumption.
 
@@ -148,6 +148,73 @@ The listing's own word comes before the estimate. The provider documents the est
 
 An amount that is not whole dollars, or is negative, counts as missing. The listings provider documents `estimated_dealer_fees` (the amount the dealer's own website says it adds, else its typical fee where it consistently shows one; never inside `price_with_fees`) and `fee_disclosure` (`itemized`, `included`, `added`, `no_dealer_fees`, `not_disclosed`, or null). The listings code takes both fields from the provider and stores them (`docs/listings.md`), and the card and the tool read all four from the stored row. **None of this has met the live service.**
 
+## Shipping across distance (`src/estimate/shipping.ts`)
+
+Long distance's first part: for a Florida buyer at a Florida dealer, a car far enough away gets one all-in number, the out-the-door estimate with what shipping it home typically costs as a line of its own. Shippers' quotes are not built: **no shipper is contacted and no quote is asked for**, so the figure is what such a haul typically costs, from published rates, and never an offer. Nothing is booked and Ambaron arranges no transport: the buyer books and pays a shipper directly.
+
+**What the number includes.** One ordinary running car or SUV, on an open carrier, door to door, between Florida metros, with a flexible pickup window of several days, at 2026 prices. **What it leaves out:** an enclosed carrier, a full-size pickup, a lifted or oversized vehicle, a fixed or expedited pickup date, the Keys, small Panhandle towns and rural pickups, the busy season (summer, the snowbird turnaround weeks and holidays), a deposit and its terms, the carrier's insurance and any deductible, and whether the price is a broker's or a carrier's.
+
+**The bands,** three flat ones by the distance from the buyer, each a low and a high in whole dollars, each with its source and the day it was read (`SHIPPING_BANDS`, each a `Sourced<DollarRange>`; the four sources are `SHIPPING_SOURCES`):
+
+| Miles from the buyer | Typical cost   | Rests on (all read on 29 November 2026)                                                                                                                                                                                                                                            |
+| -------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 150 to 250           | $350 to $625   | Sherpa Auto Transport's Florida-to-Florida lanes of 200 to 237 miles, $475 to $600 ("Prices updated November 2026"); Ship A Car's middle half of its own bookings under 300 miles, $350 to $550 (updated 2026-10-01); Move.org's 94-mile quote of $404 as the check                |
+| 251 to 450           | $450 to $850   | Sherpa's lanes of 265 to 352 miles, $475 to $625; SGT Auto Transport's own shipments of 100 to 499 miles at $2.04 a mile, about $623 at its average of 332 miles (August 2025 to July 2026); Ship A Car's typical $650 for 300 to 600 miles; room at the top for a northbound lane |
+| 451 and over         | $600 to $1,000 | Sherpa's Tallahassee to Miami, 485 miles, $575 to $650, Miami to Tallahassee $725 to $1,000, Miami to Pensacola, 677 miles, $750 to $925; SGT's $1.30 a mile for 500 to 749 miles; Move.org's 500-mile Honda CR-V quote of $743                                                    |
+
+Why flat bands and not a rate per mile: published figures do not fit a per-mile line for short hauls. Per-mile rates give $152 to $292 for 100 miles, below what any broker's own data shows people paid, and Sherpa's in-state prices are almost flat from 200 to 350 miles.
+
+**How much the sources weigh.** Sherpa Auto Transport (its own shipments of the past 12 months on 15 in-state lanes), SGT Auto Transport ("The State of Auto Transport 2026", its own completed shipments) and Ship A Car (the median of its own bookings) publish what their own customers paid, and all three are brokers that sell the service; none says how many shipments its figures rest on, so each is one company's mix and not the market. Move.org's more than 800 quotes from more than 13 companies are the independent check, and they are quotes, not prices paid. SGT reports carriers' pay a mile up about a third year on year by mid-2026, so older figures run low. The figures came through a page reader on the day of the research and were not spot-checked on the live pages since.
+
+**The setting and the bands.** `SHIPPING_FROM_MILES` (default 150, a whole number from 50 to 500) is where shipping starts: a car nearer than that gets no shipping line, since the buyer can fetch it. The bands start at the setting. Below 150 it stretches the first band down to it (50 gives $350 to $625 from 50 miles, where the sources' floor at about 100 miles is the same figure). Above a band's first mile it cuts that band short: 200 leaves the first band as 200 to 250, and 300 starts inside the second band, so the first is never used. 500 leaves only the last band, from 500 miles.
+
+**The distance** is the one the listing stores (`distance_miles`), from the buyer's ZIP code. It is probably straight-line, and the sources' miles are road miles. **No correction is applied**: the lead checked three Florida pairs, and each published price sits inside the band its straight-line distance picks. The distance is rounded to whole miles as the card rounds it ("250 miles away"), so the band always agrees with the miles the buyer reads: 250.4 is the first band, 250.5 the second. A missing, negative or non-finite distance gets no line.
+
+**Untaxed, and why.** The line assumes an independent shipper that the buyer books and pays directly, which is not part of the dealer's sale, so it is an extra line with `taxed: false`: sales tax and the surtax are the same with it as without it. A dealer's own delivery charge would be taxed; the line is not one, and the breakdown says so.
+
+**Florida buyer and Florida dealer only.** `storedCarEstimate` asks for the estimate first, and adds the line only when the estimator gave the full one: a tax-only estimate (any other pair) and an unavailable one never get it, so a Florida buyer's card for a far-away Georgia dealer keeps its two tax-only lines. The line is added by the caller, never by the estimator, together with the assumption `shipping_typical`, since the estimator cannot know where a caller's line came from.
+
+**Where the setting reaches the estimate.** The outbox's deps carry `shippingFromMiles` (set in `src/app.ts`), which `resolveCars` hands to `storedCarCardLines`; the tool context carries `longDistance` (set by the runner from its deps, which `src/app.ts` fills from the settings), which `out_the_door` hands to `storedCarEstimate` and `compare_cars` to both `storedCarCardLines` and `storedCarEstimate` (`comparedCar` in `src/listings/compare-tool.ts`). A caller that passes no setting gets no shipping line.
+
+**The yearly re-read.** The bands are read again each November, with the Florida table: carriers' rates moved by a third in one year.
+
+### On the card and in the breakdown
+
+The card's one line, in place of the out-the-door line, rounded to the nearest $100 like it: "All in, with shipping: about $32,400 to $33,100", or one figure when both ends round alike. It is on every card that carries the estimate (a read-back, `show_matches`, an alert's new car and its price-drop card), and in a car's block of a side-by-side comparison (`compare_cars`, `docs/listings.md`, "The side-by-side comparison"), which gets the setting from the tool's context as `out_the_door` does. There, when any compared car's estimate holds a shipping line, the difference line that names the lowest total reads "Lowest all in: the ..." in place of "Lowest out the door: the ...", holding all-in totals against out-the-door ones by the same $100 rule, since each is what getting that car costs. While any compared car's distance is not stored, no car is called lowest: its shipping cannot be known.
+
+```
+2022 Honda CR-V EX-L
+$25,900 · 24,300 miles
+$26,599 with dealer fees
+All in, with shipping: about $28,800 to $29,500
+Blue · First Coast Honda
+298 miles away · listed today
+```
+
+(The demo's card: a Miami-Dade ZIP code, the dealer's own fee of $699, the plate not known: $25,900 + $699 + $1,596 + $50 + $80 to $391 + $450 to $850 is $28,775 to $29,486.)
+
+The breakdown (`out_the_door`) has the shipping line after title and registration, the total labelled as with shipping, and one more assumption, in two sentences (`SHIPPING_TYPICAL`). A $30,000 car whose dealer charges no fee, 352 miles from 33101, the plate not known:
+
+```
+What the 2022 Honda CR-V EX would cost out the door:
+Price: $30,000
+Florida sales tax, 6%: $1,800
+County surtax, 1% of the first $5,000 (Miami-Dade County): $50
+Title and registration: $80 to $97 if you move a plate you have, or $356 to $391 for a new plate
+Shipping, a typical open-carrier haul of this distance: $450 to $850
+Total, with shipping: $32,380 to $33,091
+Title and registration cover both cases, since it is not known whether you have a plate to move.
+Shipping is what an open-carrier haul of this distance typically costs inside Florida, from published rates: no shipper has been asked, so it is not an offer, and it is not taxed because you book and pay a shipper yourself. An enclosed carrier, a pickup truck or a lifted vehicle, a fixed pickup date, the Keys or a rural address, and the busy season cost more.
+It leaves out a trade-in, rebates, financing costs and add-on products.
+This is an estimate from public tax rates and typical fees, not a quote from the dealer.
+```
+
+The heading, the unavailable texts and every other line are as they were. The tool's answer to the model names `shipping_typical` among its assumption codes and holds no amount. The wording reads the line itself, not the estimate's assumptions: `shippingLine` gives the band's source with the line (`ExtraLine.source`), so the estimate marks it as from a table (`{ from: "table", source }`), and only a line whose source is one of the shipping table's own band sources, the very objects `shippingLine` gives (`isShippingTableSource`), gets the label "Shipping, a typical open-carrier haul of this distance". A caller's line with a citation of its own, such as a dealer's taxed delivery charge, is labelled "Shipping" alone and never gets the sentence below (the review of 2026-11-30). A caller's own shipping line that is not from the table (none today) has `{ from: "input" }` and is labelled "Shipping" alone; its total is still "Total, with shipping". The shipping sentence (`SHIPPING_TYPICAL`) is said only when the estimate assumes `shipping_typical` and holds the table's own line, by the same test: an estimate that claims the assumption without that line says nothing of shipping (both found in review on 2026-11-30).
+
+A search reaches a far-away car only when its radius does, and code never sets the radius itself: the buyer asks for it, either in a first `save_search` that takes a wide radius at once (up to 500 miles, which can show a far-away car in its first read-back) or by widening a search with `change_search`. Code's part is one offer to look across Florida in a read-back that found few cars (`docs/searches.md`, "The offer to look across Florida"), and the buyer's rules carry one line on widening and on what the all-in figure is (`src/agent/rules/shipping.ts`).
+
+**A card and a later breakdown can differ.** Each is worked out from the listing as stored at that moment, with the settings in force. For the same stored row and settings they agree on whether shipping applies and on its band. Their totals agree only when the plate is the same as well (a card never knows the plate and spans both cases; the tool may be told it, and then counts one) and the rates are those of the same instant (a card written on 31 December and a breakdown asked for on 1 January use different years' surtaxes). But a scheduled check refreshes a car's stored price, fee fields and distance, so a breakdown asked for after such a check can differ from the card the buyer saw before it, and can carry shipping where the card had none, or none where it had some (the review of 2026-11-30 produced one). Nothing of a card's estimate is stored to hold the two together; the thread keeps the card as it was sent. Three eval scenarios measure it (`scripts/eval-scenarios/50-shipping.json`).
+
 ## The wording (`src/estimate/wording.ts`)
 
 Fixed wording, written by code, never model output. The owner approves every sentence before it reaches a real phone.
@@ -158,7 +225,7 @@ The card, amounts to the nearest $100, half up:
 - tax only, two lines: "With state sales tax: about $31,900" and "Local taxes and fees not included";
 - none: no line.
 
-The items behind it (`breakdownItems`, `breakdownText`), in exact dollars: a heading ("What the 2022 Honda CR-V EX would cost out the door:", or "with Texas sales tax:"), one line for each item and the total, one sentence for each assumption, then what it leaves out and that it is not a quote. The labels: "Price"; "Dealer's fee, the dealer's own figure", "Dealer's fee, the typical range for Florida dealers" or "Dealer's fee, the median for Florida dealers"; "Florida sales tax, 6%" (or the state and its rate, or "the $75 minimum"); "County surtax, 1% of the first $5,000 (Miami-Dade County)", "County surtax, 1.5% (Hillsborough County) or 1% (Pasco County) of the first $5,000", "County surtax, none in Collier County", "County surtax, none to 2% of the first $5,000, by your county"; "Title and registration, moving your plate", "Title and registration, new plate", or both cases spelled out; "Shipping"; "Total". `unavailableText` gives one sentence for each reason there is none, and `countyNamesOfZip` the counties that count for a ZIP code. No source's name reaches a buyer's words: CarEdge, DR-15DSS and the Census are named only in code and here. The full list with an example of each is in the report of the session that wrote it, and pinned word for word in `test/estimate-wording.test.ts`.
+The items behind it (`breakdownItems`, `breakdownText`), in exact dollars: a heading ("What the 2022 Honda CR-V EX would cost out the door:", or "with Texas sales tax:"), one line for each item and the total, one sentence for each assumption, then what it leaves out and that it is not a quote. The labels: "Price"; "Dealer's fee, the dealer's own figure", "Dealer's fee, the typical range for Florida dealers" or "Dealer's fee, the median for Florida dealers"; "Florida sales tax, 6%" (or the state and its rate, or "the $75 minimum"); "County surtax, 1% of the first $5,000 (Miami-Dade County)", "County surtax, 1.5% (Hillsborough County) or 1% (Pasco County) of the first $5,000", "County surtax, none in Collier County", "County surtax, none to 2% of the first $5,000, by your county"; "Title and registration, moving your plate", "Title and registration, new plate", or both cases spelled out; "Shipping, a typical open-carrier haul of this distance" (or "Shipping" for a caller's own line); "Total", or "Total, with shipping" when there is a shipping line. The card's all-in line and the shipping assumption are in "Shipping across distance" above. `unavailableText` gives one sentence for each reason there is none, and `countyNamesOfZip` the counties that count for a ZIP code. No source's name reaches a buyer's words: CarEdge, DR-15DSS and the Census are named only in code and here. The full list with an example of each is in the report of the session that wrote it, and pinned word for word in `test/estimate-wording.test.ts`.
 
 The facts `breakdownText` takes besides the estimate (the buyer's ZIP code and the instant) must be the estimate's own: it reads the county names and rates from them.
 
@@ -184,8 +251,8 @@ Assumptions: "The dealer's fee is the median Florida dealers charge, since each 
 ## The seam (`src/estimate/types.ts`)
 
 - **`FeeTable`:** the figures for one state and one year, each with its source: the sales tax rate, the county surtax by the buyer's ZIP code (a low and a high rate), the part of the price it applies to, the state fees for the two cases, and the typical dealer fee. `floridaFeeTable(asOf)` builds Florida's.
-- **`OutTheDoorInput`:** the price in whole dollars, the buyer's ZIP code, the dealer's state, the dealer's fee (disclosed with its amount, not disclosed, or none), whether the buyer has a plate to move when known, and extra lines, each with a low, a high and whether it is taxed.
-- **`OutTheDoorEstimate`:** unavailable, with a fixed reason (`not_florida`, `no_price`, `unknown_zip`, `no_single_rate`), or available with its `coverage` (`full` or `tax_only`), a low and a high total, its lines (each a kind, a low, a high and where the amount came from) and its assumptions (`dealer_fee_typical`, `plate_unknown`, `zip_crosses_counties`, `zip_county_unknown`).
+- **`OutTheDoorInput`:** the price in whole dollars, the buyer's ZIP code, the dealer's state, the dealer's fee (disclosed with its amount, not disclosed, or none), whether the buyer has a plate to move when known, and extra lines, each with a low, a high, whether it is taxed and, for a figure of a table in code, that table's source (optional, so the line is marked `{ from: "table", source }`; left out, `{ from: "input" }`).
+- **`OutTheDoorEstimate`:** unavailable, with a fixed reason (`not_florida`, `no_price`, `unknown_zip`, `no_single_rate`), or available with its `coverage` (`full` or `tax_only`), a low and a high total, its lines (each a kind, a low, a high and where the amount came from) and its assumptions (`dealer_fee_typical`, `plate_unknown`, `zip_crosses_counties`, `zip_county_unknown`, and `shipping_typical`, which only the caller that adds the shipping line adds: `storedCarEstimate`).
 - **`Estimator`:** one method, `estimate`. `outTheDoorEstimator(asOf)` is the real one; `estimateOutTheDoor(input, asOf)` is the same in one call.
 - **`estimateFault`:** the shape every estimate must have: a known reason; a known coverage; whole dollars that are not negative, low at most high, on every line and in the totals; one price line, first and above zero; totals that are the sums. A full one has a sales tax line and a state fees line. A tax-only one is exactly the price and one sales tax line, with no assumption. It checks the shape, not the arithmetic.
 
@@ -205,7 +272,12 @@ Assumptions: "The dealer's fee is the median Florida dealers charge, since each 
 - `test/estimate-calculator.test.ts`: the worked example, the plate, other states, a bad price, and what `index.ts` exports.
 - `test/estimate-card.test.ts`: through the outbox, a Florida buyer's card for a Florida dealer with the dealer's own fee, the typical range and no fee, by hand, and where the line sits among the card's lines; a Florida buyer's card for a Georgia dealer, and for a dealer whose state is missing or unread, with the two tax-only lines; a Texas buyer's at Texas's rate and a Georgia buyer's with none; `Florida`, `fl`, `FL` and `FLORIDA` read as Florida; a car with no price and the gone card with none; the drop card with it; each car of one text worked out for its own search's ZIP code; the same stored row with another figure on 1 January 2027 for a Broward ZIP code; and `cardText` with and without lines. The alert's card is checked in `test/alerts.test.ts`.
 - `test/estimate-tool.test.ts`: the breakdown texted for a full, a tax-only and an unavailable estimate, word for word; `plate` narrowing title and registration; the dealer's own fee; another buyer's car, a run-out car and one no longer listed refused with nothing sent; not offered to, and refused in, a report's, a timer's, an alert's and a dealer's run; the arguments as the real model sends them (`plate` null or blank, the all-zeros id refused); a second try of the event sending nothing twice; an answer with no digit at all; and the tool called by the model in a buyer's run. One breakdown for a car in an event: four calls in one run send one text and the other three are acknowledged, two cars send two, a replay with another plate sends nothing and claims nothing of the plate, a replay after the row ran out is acknowledged and not refused, a replay of a failed text sends nothing, and a new event for the same car sends again.
-- `test/demo.test.ts`: the demo's Florida cards with the full line, its Georgia card with the tax-only lines, and its breakdown word for word.
+- `test/demo.test.ts`: the demo's Florida cards with the full line, its far-away Jacksonville card with the all-in line by hand, its Georgia card with the tax-only lines, and its breakdown word for word.
+- `test/estimate-shipping.test.ts`: the three bands and every edge (149, 150, 250, 251, 450, 451), a fraction rounded as the card rounds it, a missing, negative or non-finite distance; the setting at 50, 200, 300 and 500, and one outside its range refused; every band and source with a citation and the day it was read; a full estimate with shipping that passes `estimateFault`, its totals the other lines plus the band, its tax and surtax unchanged, `shipping_typical` last among its assumptions; no line nearer than the setting, with no distance or with no setting; never on a tax-only estimate (a Georgia dealer far away, a Texas buyer, a missing dealer state) or an unavailable one; the card's all-in line, one figure when both ends round alike; the breakdown with shipping word for word.
+- `test/estimate-card.test.ts`, through the outbox: the all-in line in place of the out-the-door one and where it sits; none under 150 miles and none at a Georgia dealer far away; the setting followed; a Texas buyer's card for a far-away Florida dealer without it; the price-drop card with it.
+- `test/estimate-tool.test.ts`: the breakdown with shipping word for word and an answer that names `shipping_typical` and holds no digit; no shipping for a Georgia dealer far away or for a context with no setting; the model's own call in a buyer's run, where the runner hands the setting over.
+- `test/compare-tool.test.ts` and `test/listings-compare.test.ts`: a comparison of a near car and a far Florida car, word for word, with the far block's all-in line and "Lowest all in"; two near cars as before; a far car at a Georgia dealer with no shipping and no change; a context with no long-distance settings, with no shipping line; the "Lowest all in" label by the same $100 rule.
+- `test/config.test.ts`: `SHIPPING_FROM_MILES`'s default and range.
 
 ## Choices made here that Cameron should confirm
 
@@ -221,6 +293,11 @@ Assumptions: "The dealer's fee is the median Florida dealers charge, since each 
 - **A stored dealer's state of `FL` or `Florida`, in any case and trimmed, is Florida, and nothing else is:** `Fla` or a missing state gives a Florida buyer the tax-only line.
 - **`out_the_door` refuses a car no longer listed** and sends nothing, as its card has no line: an estimate for a car not for sale has nothing to stand on.
 - **The plate is asked only through the tool.** A card never knows it, and nothing stores what the buyer said about a plate.
+- **The three shipping bands:** $350 to $625 for 150 to 250 miles, $450 to $850 for 251 to 450, $600 to $1,000 from 451, as flat bands rather than a rate per mile.
+- **Shipping counts from 150 miles** (`SHIPPING_FROM_MILES`): a nearer car is one the buyer can fetch, and gets the out-the-door line alone.
+- **The shipping line is untaxed,** on the reading that an independent shipper the buyer books and pays directly is not part of the dealer's sale. The research did not establish whether Florida taxes a shipping charge; a dealer's own delivery charge would be taxed, and the line is not one.
+- **No correction for road miles:** the stored distance is probably straight-line, the sources' miles are road miles, and the bands are picked by the stored distance as it is.
+- **"Total, with shipping"** labels the total of any estimate with a shipping line, including a caller's own line that is not from the table (none today).
 
 ## Known limits
 
@@ -236,4 +313,9 @@ Assumptions: "The dealer's fee is the median Florida dealers charge, since each 
 - **A card's line is worked out when the card is written,** so two cards of the same car sent a moment apart either side of midnight on 1 January can differ. The thread keeps each text as it was sent, so what the buyer read is on record there and nowhere else.
 - **The figures reach the model through the message history.** The tool's answer holds no amount, but a card's line and a breakdown are texts in the thread, and a later run's model reads them there as it reads every card. In the same run `car_details` can give it the price and the dealer's fee fields too. The rule line, not code, keeps it from typing them back.
 - **The estimate lines make a card about 40 characters longer** (the tax-only pair about 70), and nothing shortens a text to fit. The Linq adapter refuses, whole and before any request, a text over its limit of 10,000 characters (`MAX_BODY_LENGTH` in `src/channels/linq.ts`). A text's payload allows ten cars, and a text of ten cards with very long names and page addresses can pass that limit with the lines where it did not without them: the review of 29 November 2026 built one of 9,898 characters without the lines and 10,288 with them. Today's callers send at most five cards (`show_matches`, `MOST_MATCHES_SHOWN`), and three in an alert and in a read-back, so none comes near it. Not fixed.
+- **The shipping bands are for an ordinary car on an open carrier between metros.** The Keys, rural and small Panhandle addresses, pickup trucks, lifted vehicles, enclosed carriers, a fixed date and the season are not priced: the breakdown says they cost more, and the card's one line does not.
+- **The shipping figures are brokers' own,** three companies that sell the service, none with a count, checked against one set of quotes; Sherpa alone publishes in-state Florida lanes. Direction matters (Miami to Tallahassee $725 to $1,000, the reverse $575 to $650) and the bands do not know it.
+- **The stored distance is probably straight-line** and is used as it is, so a car just over a band's edge in road miles can be priced in the band below.
+- **A breakdown can differ from the card before it.** Both are worked out from the row as stored when each is written, so a check that refreshed the car's price, fees or distance in between gives a breakdown that does not match the card, with or without shipping ("A card and a later breakdown can differ", above).
+- **A Florida buyer's search widened to 500 miles reaches past Florida,** and a far-away car at a Georgia or Alabama dealer gets the tax-only lines and no shipping.
 - **One breakdown per car per buyer's message.** A buyer who asks twice about the same car in one message gets one breakdown, worked out with the plate of the first call; a plate given by a later call in the same turn is not reflected until the buyer's next message.

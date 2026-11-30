@@ -40,6 +40,18 @@
  * message.failed, and a delivery signed by Linq's own servers. A hand-written probe on 2026-11-27, outside this code, sent one text of words
  * then a photo, which Linq took (docs/listings.md).
  *
+ * NEVER RUN: the opt-out override. Written on 2026-11-30 from Linq's documentation as the
+ * build's lead read it that day (the iMessage quickstart, Chat Health, Best Practices and Phone
+ * Reputation pages on docs.linqapp.com), not from a call: after a recipient sends an opt-out
+ * keyword, Linq refuses every send to them with HTTP 403 and code 2024 before queuing, until they
+ * send anything that is not one; and one request may set `override_optout: true`, which applies
+ * to that request alone, lifts no block, and is recorded by Linq each time. Only the field's name
+ * was read, not where in the body it goes: this file puts it at the top level of the body of
+ * POST /v3/chats, beside `message` (post, below), on the one text that confirms a buyer's
+ * opt-out (OutboundMessage.confirmsOptOut) and on no other request. Neither the field's place
+ * nor a 2024 refusal has met the live service. A 2024 is read as RecipientOptedOut, final for
+ * its send, and no second request follows it.
+ *
  * NEVER RUN: shareContactCard, written on 2026-11-15 from Linq's contact-card guide and the
  * reference page of the share call. No card was set up and no share was sent. The page
  * documents no answer for a share that worked, so any 2xx is taken as one.
@@ -57,6 +69,7 @@ import {
   type MessagingAdapter,
   type OutboundMessage,
   type OutboundPart,
+  RecipientOptedOut,
   type SendResult,
 } from "./types.js";
 
@@ -130,7 +143,7 @@ const REFUSALS: Readonly<Record<number, readonly number[]>> = {
     2006, // the account may not send from this number
     2008, // the recipient is not on the allowed list (sandbox: the buyer must text first)
     2011, // the feature is not enabled for the account
-    2024, // the buyer asked to stop: "returned before the message is queued"
+    2024, // the buyer asked to stop: "returned before the message is queued" (LINQ_OPTED_OUT)
     2026, // the recipient is on our blocklist
     2027, // the line is restricted: "rejected before anything was created or sent"
     2032, // no international plan: "rejected before anything was created or sent"
@@ -152,6 +165,35 @@ const REFUSALS: Readonly<Record<number, readonly number[]>> = {
  * addresses; the cause is open (docs/listings.md).
  */
 const PICTURE_REFUSALS: readonly number[] = [1004, 1005, 5004, 5005, 5006, 5007];
+
+/**
+ * Linq's refusal of a send to a recipient who sent an opt-out keyword, by its documentation as
+ * read on 2026-11-30: every send to them is refused this way, before queuing, until they send
+ * anything that is not one. It is read as RecipientOptedOut, never as a refusal of pictures, so
+ * nothing is sent after it. Not yet seen from the live service.
+ */
+const LINQ_OPTED_OUT = { status: 403, code: 2024 } as const;
+
+/**
+ * The whole messages after which Linq blocks every send to the number that sent one, by its
+ * documentation as read on 2026-11-30: these six exactly as written, case and all, and "opt out"
+ * in any casing with a space or a hyphen. Any other message lifts the block. Our own opt-out
+ * reader (src/alerts/opt-out.ts) is wider and reads every one of them; the stand-in texting
+ * adapter plays Linq's block from this list (src/channels/fake.ts).
+ */
+export const LINQ_OPT_OUT_KEYWORDS: readonly string[] = [
+  "STOP",
+  "UNSUBSCRIBE",
+  "OPTOUT",
+  "CANCEL",
+  "END",
+  "QUIT",
+];
+
+/** Whether Linq, as documented, blocks a number that sent this whole message. */
+export function isLinqOptOutKeyword(body: string): boolean {
+  return LINQ_OPT_OUT_KEYWORDS.includes(body) || /^opt[ -]out$/i.test(body);
+}
 
 /** A refusal that REFUSALS proves: nothing was queued. Its status and code are kept, as numbers. */
 class LinqRefusal extends DefiniteFailure {
@@ -219,6 +261,20 @@ function refuseBeforeSending(
 }
 
 /**
+ * Refuses, before sending, a text that would ask Linq to override an opt-out and carries a
+ * picture. The override is for one request (LINQ_OPTED_OUT): a text with a picture can be
+ * followed by a second request with its words alone, and the override must never be asked for
+ * twice for one opt-out. The confirmation it is for is words alone.
+ */
+function refuseOverrideWithPictures(parts: readonly OutboundPart[], override: boolean): void {
+  if (override && parts.some((part) => part.type === "media")) {
+    throw new DefiniteFailure(
+      "not sent to Linq: a text that answers an opt-out may not carry a picture",
+    );
+  }
+}
+
+/**
  * The second request after a refusal of the first, or undefined when none may be made. One is
  * made only when Linq definitely refused (a LinqRefusal, so nothing was queued) with a code of
  * PICTURE_REFUSALS, the text had a picture, and the words alone, under the longer key, pass
@@ -231,6 +287,8 @@ function wordsOnlyRetry(
   to: string,
 ): { parts: OutboundPart[]; key: string; refusal: { status: number; code: number } } | undefined {
   if (
+    // A recipient's opt-out is final for the send: nothing follows it, as words or otherwise.
+    error instanceof RecipientOptedOut ||
     !(error instanceof LinqRefusal) ||
     !PICTURE_REFUSALS.includes(error.code) ||
     !parts.some((part) => part.type === "media")
@@ -299,7 +357,11 @@ export class LinqMessaging implements MessagingAdapter {
    * alone (withoutPictures) under its own key, the text's key with
    * WITHOUT_PICTURES_KEY_SUFFIX, and its outcome is the send's: a text Linq took that way
    * comes back with `picturesLeftOut`, and a refusal or an unknown outcome of it is reported as
-   * any other. After an unknown outcome nothing is sent again, ever (AGENTS.md, rule 3).
+   * any other. After an unknown outcome nothing is sent again, ever (AGENTS.md, rule 3), and
+   * after a refusal because the recipient opted out (RecipientOptedOut) nothing is either.
+   *
+   * A text that confirms the buyer's opt-out (`confirmsOptOut`) is one request that asks Linq to
+   * override the block, and is refused before sending if it carries a picture.
    *
    * A DefiniteFailure means Linq refused, or the message was never offered to it. Any other
    * error means the outcome is unknown.
@@ -317,6 +379,8 @@ export class LinqMessaging implements MessagingAdapter {
       ...(message.media ?? []).map((entry) => ({ type: "media" as const, url: entry.url })),
     ];
     refuseBeforeSending(parts, message.parts !== undefined, idempotencyKey, message.to);
+    const override = message.confirmsOptOut === true;
+    refuseOverrideWithPictures(parts, override);
 
     // Taken once, when the send starts, so the second request can never restart the limit.
     const deadline = this.now() + this.timeoutMs;
@@ -334,11 +398,12 @@ export class LinqMessaging implements MessagingAdapter {
     // It is raced against each request below. Between two requests nothing is listening,
     // and a rejection nobody is listening to must not count as an unhandled one.
     tooLong.catch(() => {});
-    const post = (sent: OutboundPart[], key: string) =>
-      this.post(message.to, sent, key, abort.signal, tooLong);
+    const post = (sent: OutboundPart[], key: string, withOverride: boolean) =>
+      this.post(message.to, sent, key, withOverride, abort.signal, tooLong);
     try {
       try {
-        return { providerRef: await post(parts, idempotencyKey) };
+        // The override, when asked for, goes on this first request and on no other.
+        return { providerRef: await post(parts, idempotencyKey, override) };
       } catch (error) {
         const words = wordsOnlyRetry(error, parts, idempotencyKey, message.to);
         // Past the limit already, a second request could not be answered, and it is not
@@ -348,7 +413,9 @@ export class LinqMessaging implements MessagingAdapter {
         if (!words || abort.signal.aborted || this.now() >= deadline) {
           throw error;
         }
-        const providerRef = await post(words.parts, words.key);
+        // Never with the override: a text that asks for it has no picture, so it never gets
+        // here, and the override is asked for once for one opt-out.
+        const providerRef = await post(words.parts, words.key, false);
         return { providerRef, picturesLeftOut: words.refusal };
       }
     } finally {
@@ -361,6 +428,7 @@ export class LinqMessaging implements MessagingAdapter {
     to: string,
     parts: OutboundPart[],
     idempotencyKey: string,
+    overrideOptOut: boolean,
     signal: AbortSignal,
     tooLong: Promise<never>,
   ): Promise<string> {
@@ -369,6 +437,9 @@ export class LinqMessaging implements MessagingAdapter {
     const request = JSON.stringify({
       from: this.options.fromNumber,
       to: [to],
+      // Only on the one text that confirms the buyer's opt-out (OutboundMessage.confirmsOptOut).
+      // Its place beside `message` is this file's reading, not Linq's word: see the notice above.
+      ...(overrideOptOut ? { override_optout: true } : {}),
       // Each part rebuilt with only the fields Linq reads, so nothing else a caller put on
       // one is sent.
       message: {
@@ -450,6 +521,13 @@ export class LinqMessaging implements MessagingAdapter {
       refusal.data.error.status === status &&
       REFUSALS[status]?.includes(refusal.data.error.code)
     ) {
+      if (status === LINQ_OPTED_OUT.status && refusal.data.error.code === LINQ_OPTED_OUT.code) {
+        throw new RecipientOptedOut(
+          `Linq refused the text and nothing was queued: HTTP ${status}, Linq code ${refusal.data.error.code}`,
+          status,
+          refusal.data.error.code,
+        );
+      }
       throw new LinqRefusal(status, refusal.data.error.code);
     }
     // Everything else leaves it open. 404 can be a reused key whose message was deleted,

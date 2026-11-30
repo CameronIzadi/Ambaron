@@ -4,7 +4,7 @@ import { lastSaid, stateNoteOf, withoutSentLine } from "../src/agent/model.js";
 // address the sign-up gave, the buyer's name, the welcome and the contact card.
 
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { claimSignUp, SIGNUP_CODE_SHAPE, SIGNUP_LIFE_MS } from "../src/account/signups.js";
 import { CONTACT_CARD_LINE } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
@@ -185,6 +185,25 @@ describe("a number that has not signed up (rules 20 and 21)", () => {
       });
       expect(h.messaging.attempts).toBe(1);
       expect(h.messaging.bodies(phone)).toEqual([]);
+    }
+  });
+
+  it("logs one fixed line, with no number, when the provider refuses the answer because the number opted out", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const h = strict();
+      // The stand-in blocks the number on Linq's keyword, as Linq would, before we see the text.
+      h.messaging.readsOptOutKeywords = true;
+      const phone = newPhone();
+      expect(await h.text(phone, "STOP")).toEqual({ status: "turned_away", answered: "failed" });
+      expect(h.messaging.refusedAsOptedOut).toHaveLength(1);
+      const lines = warn.mock.calls.map((args) => String(args[0]));
+      expect(lines).toEqual([
+        "router: the answer to a number that has not signed up was refused by the texting provider as a text to a number that opted out",
+      ]);
+      expect(lines.join(" ")).not.toContain(phone.slice(2));
+    } finally {
+      warn.mockRestore();
     }
   });
 

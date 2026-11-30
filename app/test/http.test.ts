@@ -73,6 +73,29 @@ describe("web server", () => {
     expect(after.texts.at(-1)?.body).toBe("Your order has shipped and should arrive on Thursday.");
   });
 
+  it("lets the stand-in hear each development text once: a replayed message id does not lift its opt-out block", async () => {
+    const ambaron = createAmbaron(devConfig(), { database });
+    const messaging = ambaron.fakes?.messaging as FakeMessaging;
+    const phone = newPhone();
+    const deliver = () =>
+      ambaron.http.request("/dev/text", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ from: phone, body: "hello", externalId: "dev-replay-1" }),
+      });
+    messaging.optOutAtProvider(phone);
+    const first = await deliver();
+    expect(((await first.json()) as { status: string }).status).toBe("accepted");
+    // The new message lifted the block, as the provider would.
+    expect(messaging.optedOutAtProvider.has(phone)).toBe(false);
+    // The buyer opts out at the provider again; a replay of the same message is a duplicate,
+    // and lifts nothing.
+    messaging.optOutAtProvider(phone);
+    const replay = await deliver();
+    expect(((await replay.json()) as { status: string }).status).toBe("duplicate");
+    expect(messaging.optedOutAtProvider.has(phone)).toBe(true);
+  });
+
   it("rejects a malformed report on the development endpoint", async () => {
     const ambaron = createAmbaron(devConfig(), { database });
     for (const body of ["not json", JSON.stringify({ summary: "no customer" })]) {
