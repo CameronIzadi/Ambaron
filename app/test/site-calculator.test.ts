@@ -1,0 +1,305 @@
+// The public out-the-door calculator (docs/site.md, "The calculator") as the app serves it: every
+// figure and word on its answer is the estimate's own (computed here from calculatorEstimate for the
+// same input and instant, never typed), what it refuses, how it escapes and where what was typed
+// goes (into the answer, and nowhere else), and the headers of its GET and of its POST's answer.
+
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Database } from "../src/db/client.js";
+import { CALCULATOR_PRICE_MAX, calculatorEstimate, dollarText } from "../src/estimate/index.js";
+import { escapeHtml } from "../src/site/html.js";
+import { MAX_FORM_BYTES, PRIVATE_CSP, PUBLIC_CSP } from "../src/site/policy.js";
+import { freshDatabase, type Harness, harness } from "./helpers.js";
+
+let database: Database;
+let h: Harness;
+beforeAll(async () => {
+  database = await freshDatabase();
+  h = harness(database);
+});
+afterAll(async () => {
+  await database.close();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const PRICE_PROBLEM = `Enter the price in whole dollars, from $1 to ${dollarText(CALCULATOR_PRICE_MAX)}.`;
+const ZIP_PROBLEM = "Enter a five-digit ZIP code.";
+
+function form(fields: Record<string, string>, headers: Record<string, string> = {}): RequestInit {
+  return {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+    body: new URLSearchParams(fields).toString(),
+  };
+}
+
+async function post(
+  fields: Record<string, string>,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; html: string; response: Response }> {
+  const response = await h.ambaron.http.request("/calculator", form(fields, headers));
+  return { status: response.status, html: await response.text(), response };
+}
+
+/** The answer's receipt: the part of the page from the result's section to its end. */
+function receipt(html: string): string {
+  const start = html.indexOf('id="result"');
+  expect(start, "the page has a result").toBeGreaterThan(0);
+  return html.slice(start, html.indexOf("</section>", start));
+}
+
+/** Every dollar figure written in a piece of the page. */
+function dollars(html: string): string[] {
+  return [...html.matchAll(/\$\d[\d,]*/g)].map((m) => m[0]);
+}
+
+describe("the empty page (GET)", () => {
+  it("is a public page with an empty form that posts to itself, and shows no figure", async () => {
+    const response = await h.ambaron.http.request("/calculator");
+    const html = await response.text();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-security-policy")).toBe(PUBLIC_CSP);
+    expect(response.headers.get("cache-control")).toBe(null);
+    // It posts to the answer's own id, so the browser scrolls to the total on a small phone.
+    expect(html).toContain(
+      '<form class="kt-calc__form" method="post" action="/calculator#result">',
+    );
+    expect(html).toContain('name="price"');
+    expect(html).toContain('name="zip"');
+    expect(html).not.toContain('id="result"');
+    // No example result before anything is typed: not one dollar figure on the page.
+    expect(dollars(html)).toEqual([]);
+    // Its one script is the site's file; no inline script or style.
+    expect(html.match(/<script\b/g)).toHaveLength(1);
+    expect(html).not.toMatch(/<style|\sstyle=|\son[a-z]+=/i);
+  });
+
+  it("ends with the one email field, posting to /signup, and the footer links to it", async () => {
+    const html = await (await h.ambaron.http.request("/calculator")).text();
+    expect(html).toMatch(
+      /<form class="kt-signup" id="ask-2" method="post" action="\/signup">\s*<label class="sr" for="ask-2-email">Email address<\/label>\s*<input id="ask-2-email" name="email" type="email"/,
+    );
+    expect(html).toContain('<a href="/calculator" aria-current="page">Out-the-door calculator</a>');
+    const home = await (await h.ambaron.http.request("/")).text();
+    expect(home).toContain('<a href="/calculator">Out-the-door calculator</a>');
+    // The nav is the design's, unchanged: no link to the calculator in it.
+    const nav = home.slice(0, home.indexOf("</header>"));
+    expect(nav).not.toContain("/calculator");
+  });
+});
+
+describe("an estimate (POST)", () => {
+  it("gives a Florida ZIP code the full estimate: the total, then every line, assumption and note as the function words them", async () => {
+    const expected = calculatorEstimate({ priceDollars: 30_000, zip: "33101" }, h.clock.now());
+    expect(expected.estimate.available && expected.estimate.coverage).toBe("full");
+    const { status, html } = await post({ price: "30000", zip: "33101" });
+    expect(status).toBe(200);
+    const part = receipt(html);
+    const total = expected.lines.find((line) => line.kind === "total");
+    expect(part).toContain(
+      `<h2 class="kt-calc__total-label" id="calc-total">${escapeHtml(total?.label ?? "?")}</h2>`,
+    );
+    expect(part).toContain(`<p class="kt-calc__total-fig">${escapeHtml(total?.amount ?? "?")}</p>`);
+    // Every line in its order, label and amount, the total first of all.
+    let at = part.indexOf("kt-calc__total-fig");
+    for (const line of expected.lines.filter((one) => one.kind !== "total")) {
+      const label = part.indexOf(`<dt>${escapeHtml(line.label)}`, at);
+      expect(label, line.label).toBeGreaterThan(at);
+      const amount = part.indexOf(`<dd>${escapeHtml(line.amount)}</dd>`, label);
+      expect(amount, line.amount).toBeGreaterThan(label);
+      at = amount;
+    }
+    for (const sentence of [...expected.assumptions, ...expected.notes]) {
+      const found = part.indexOf(`<li>${escapeHtml(sentence)}</li>`, at);
+      expect(found, sentence).toBeGreaterThan(at);
+      at = found;
+    }
+    // Title and registration when the plate is not known: both cases, in the line's own words.
+    const fees = expected.lines.find((line) => line.kind === "state_fees");
+    expect(fees && fees.text !== `${fees.label}: ${fees.amount}`).toBe(true);
+    expect(part).toContain(escapeHtml(fees?.text.slice((fees?.label.length ?? 0) + 2) ?? "?"));
+    // Every figure on the receipt is one the function gave.
+    const given = new Set(
+      [
+        ...expected.lines.map((line) => line.text),
+        ...expected.assumptions,
+        ...expected.notes,
+      ].flatMap((text) => dollars(text)),
+    );
+    for (const figure of dollars(part)) {
+      expect(given.has(figure), figure).toBe(true);
+    }
+  });
+
+  it("uses the app's own clock: a Broward ZIP code gets 2027's surtax once the clock is in 2027", async () => {
+    const before = h.clock.now();
+    const asked = await post({ price: "30000", zip: "33301" });
+    const was = calculatorEstimate({ priceDollars: 30_000, zip: "33301" }, before);
+    expect(receipt(asked.html)).toContain(
+      escapeHtml(was.lines.find((line) => line.kind === "total")?.amount ?? "?"),
+    );
+    h.clock.advanceMinutes(60 * 24 * 60);
+    const later = h.clock.now();
+    expect(later.getUTCFullYear()).toBe(2027);
+    const now = calculatorEstimate({ priceDollars: 30_000, zip: "33301" }, later);
+    const surtax = (result: typeof now) =>
+      result.lines.find((line) => line.kind === "county_surtax")?.amount;
+    expect(surtax(now)).not.toBe(surtax(was));
+    const part = receipt((await post({ price: "30000", zip: "33301" })).html);
+    expect(part).toContain(`<dd>${escapeHtml(surtax(now) ?? "?")}</dd>`);
+    h.clock.advanceMinutes(-60 * 24 * 60);
+  });
+
+  it("gives a state with one statewide rate the tax-only figure, labelled by the estimate's own note under it", async () => {
+    const expected = calculatorEstimate({ priceDollars: 30_000, zip: "75201" }, h.clock.now());
+    expect(expected.estimate.available && expected.estimate.coverage).toBe("tax_only");
+    const { status, html } = await post({ price: "30000", zip: "75201" });
+    expect(status).toBe(200);
+    const part = receipt(html);
+    const [leavesOut = "?", notAQuote = "?"] = expected.notes;
+    const total = expected.lines.find((line) => line.kind === "total");
+    // The figure, then straight under it what is not in it.
+    expect(part).toMatch(
+      new RegExp(
+        `<p class="kt-calc__total-fig">${escapeRe(escapeHtml(total?.amount ?? "?"))}</p>\\s*<p class="kt-calc__scope">${escapeRe(escapeHtml(leavesOut))}</p>`,
+      ),
+    );
+    for (const line of expected.lines.filter((one) => one.kind !== "total")) {
+      expect(part).toContain(`<dt>${escapeHtml(line.label)}</dt>`);
+      expect(part).toContain(`<dd>${escapeHtml(line.amount)}</dd>`);
+    }
+    expect(part).toContain(`<li>${escapeHtml(notAQuote)}</li>`);
+    // Once only: the note under the figure is not repeated below.
+    expect(part.split(escapeHtml(leavesOut))).toHaveLength(2);
+  });
+
+  it("gives a state with no estimate the function's own sentence and no figure, with the price typed kept in its field", async () => {
+    const expected = calculatorEstimate({ priceDollars: 28_500, zip: "30301" }, h.clock.now());
+    expect(expected.unavailable).not.toBe(null);
+    const { status, html } = await post({ price: "$28,500", zip: "30301" });
+    expect(status).toBe(200);
+    expect(receipt(html)).toContain(escapeHtml(expected.unavailable ?? "?"));
+    // The one dollar figure on the page is the price as typed, in its field.
+    expect(dollars(html)).toEqual(["$28,500"]);
+    expect(html).toContain('value="$28,500"');
+    expect(html).toContain('value="30301"');
+    // The email field is still there, below.
+    expect(html.indexOf('id="result"')).toBeLessThan(html.indexOf('action="/signup"'));
+  });
+
+  it("reads a price with a dollar sign, commas and spaces as the same price written plainly", async () => {
+    const plain = receipt((await post({ price: "28500", zip: "33101" })).html);
+    for (const typed of ["$28,500", " $28,500 ", "28 500", "$ 28,500"]) {
+      const { status, html } = await post({ price: typed, zip: "33101" });
+      expect(status, typed).toBe(200);
+      expect(receipt(html), typed).toBe(plain);
+    }
+  });
+});
+
+describe("what the page refuses", () => {
+  const cases: [string, Record<string, string>, string[]][] = [
+    ["a price that is not whole dollars", { price: "28,500.00", zip: "33101" }, [PRICE_PROBLEM]],
+    ["a price with words in it", { price: "28k", zip: "33101" }, [PRICE_PROBLEM]],
+    ["a price of nothing", { price: "$0", zip: "33101" }, [PRICE_PROBLEM]],
+    ["a negative price", { price: "-5000", zip: "33101" }, [PRICE_PROBLEM]],
+    ["a price over the maximum", { price: "10,000,001", zip: "33101" }, [PRICE_PROBLEM]],
+    ["a ZIP code of four digits", { price: "28500", zip: "3310" }, [ZIP_PROBLEM]],
+    ["a ZIP code of six digits", { price: "28500", zip: "331011" }, [ZIP_PROBLEM]],
+    ["a ZIP code with letters", { price: "28500", zip: "33l01" }, [ZIP_PROBLEM]],
+    ["an empty form", { price: "", zip: "" }, [PRICE_PROBLEM, ZIP_PROBLEM]],
+    ["a form with no fields", {}, [PRICE_PROBLEM, ZIP_PROBLEM]],
+  ];
+
+  for (const [what, fields, sentences] of cases) {
+    it(`refuses ${what} with its fixed sentence and 400, and works nothing out`, async () => {
+      const { status, html } = await post(fields);
+      expect(status).toBe(400);
+      for (const sentence of sentences) {
+        expect(html).toContain(escapeHtml(sentence));
+      }
+      for (const sentence of [PRICE_PROBLEM, ZIP_PROBLEM].filter((s) => !sentences.includes(s))) {
+        expect(html).not.toContain(escapeHtml(sentence));
+      }
+      expect(html).not.toContain('id="result"');
+      expect(html).toContain('aria-invalid="true"');
+    });
+  }
+
+  it("takes the highest price the estimate allows", async () => {
+    const { status } = await post({ price: dollarText(CALCULATOR_PRICE_MAX), zip: "33101" });
+    expect(status).toBe(200);
+  });
+});
+
+describe("what was typed", () => {
+  it("is written back into the fields escaped, and nowhere else raw", async () => {
+    const hostile = `"><script>alert(1)</script>`;
+    const { status, html } = await post({ price: hostile, zip: `33101"><b>` });
+    expect(status).toBe(400);
+    expect(html).not.toContain("<script>alert");
+    expect(html).not.toContain("<b>");
+    expect(html).toContain(`value="${escapeHtml(hostile)}"`);
+    expect(html).toContain(`value="${escapeHtml(`33101"><b>`)}"`);
+  });
+
+  it("goes into no address and no log line", async () => {
+    const levels = ["log", "info", "warn", "error", "debug"] as const;
+    const spies = levels.map((level) => vi.spyOn(console, level).mockImplementation(() => {}));
+    const { status, response } = await post({ price: "$31,337", zip: "33101" });
+    await post({ price: "31x337", zip: "33101" });
+    expect(status).toBe(200);
+    // The answer is the page itself, not a move to an address that could carry the fields.
+    expect(response.headers.get("location")).toBe(null);
+    for (const spy of spies) {
+      for (const call of spy.mock.calls) {
+        const line = call.map(String).join(" ");
+        expect(line).not.toContain("31,337");
+        expect(line).not.toContain("31337");
+        expect(line).not.toContain("31x337");
+      }
+    }
+    // The form names its address with nothing of a visitor's in it: the path and the answer's id.
+    const empty = await (await h.ambaron.http.request("/calculator")).text();
+    expect(empty).toContain('action="/calculator#result">');
+  });
+});
+
+describe("the POST's answer", () => {
+  it("carries the private class's headers and holds no script, whatever the outcome", async () => {
+    for (const fields of [
+      { price: "30000", zip: "33101" },
+      { price: "30000", zip: "30301" },
+      { price: "bad", zip: "bad" },
+    ]) {
+      const { response, html } = await post(fields);
+      expect(response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(html).not.toMatch(/<script/i);
+      expect(html).not.toMatch(/<style|\sstyle=/i);
+      expect(html).toContain('<meta name="robots" content="noindex">');
+    }
+  });
+
+  it("refuses a form from another site, and one that is too large, with the same headers", async () => {
+    const cross = await post({ price: "30000", zip: "33101" }, { "sec-fetch-site": "cross-site" });
+    expect(cross.status).toBe(403);
+    expect(cross.html).not.toContain('id="result"');
+    // Its one button goes back to the calculator, not to the account page.
+    expect(cross.html).toContain('href="/calculator">Go back and try again</a>');
+    const large = await post({ price: "1".repeat(MAX_FORM_BYTES + 1), zip: "33101" });
+    expect(large.status).toBe(413);
+    for (const one of [cross, large]) {
+      expect(one.response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
+      expect(one.response.headers.get("cache-control")).toBe("no-store");
+      expect(one.html).not.toMatch(/<script/i);
+    }
+  });
+});
+
+function escapeRe(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
