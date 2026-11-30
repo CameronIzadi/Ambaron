@@ -25,6 +25,8 @@ export const OWED_BECAUSE: Partial<Record<RefundReason, string>> = {
   refused: "Stripe refused it: look at the payment in Stripe",
   requires_action: "Stripe needs an action on it: look at the refund in Stripe",
   mismatch: "Stripe's record of the payment does not match the pass: look at the payment in Stripe",
+  stopped_by_hand:
+    "it was stopped in Stripe (cancelled in the Dashboard): refund the buyer in Stripe if that was not meant",
   unknown_after_a_day:
     "no refund of ours was found at Stripe a day after it was sent: look at the payment in Stripe",
 };

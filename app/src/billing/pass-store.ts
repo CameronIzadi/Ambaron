@@ -612,7 +612,9 @@ export function refundLabelOf(row: {
     case "needs_owner":
       return row.refundReason === "returned"
         ? "refund returned by the bank"
-        : row.refundReason === "refused" || row.refundReason === "mismatch"
+        : row.refundReason === "refused" ||
+            row.refundReason === "mismatch" ||
+            row.refundReason === "stopped_by_hand"
           ? "refund still owed"
           : "refund started";
     case "stopped":
