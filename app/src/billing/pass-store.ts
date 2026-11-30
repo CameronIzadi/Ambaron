@@ -1155,8 +1155,7 @@ export async function passForPayment(
       .from(passes)
       .where(
         and(eq(passes.provider, input.provider), eq(passes.providerPaymentId, input.paymentId)),
-      )
-      .limit(1);
+      );
     if (!found) {
       return undefined;
     }

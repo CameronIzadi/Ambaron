@@ -344,6 +344,15 @@ export const actions = pgTable(
      * an action that exists: the run role's right to update does not name this column.
      */
     undeliveredAt: ts("undelivered_at"),
+    /**
+     * The Buying Pass a refund.make action refunds, read by the database from its payload, so
+     * that a foreign key paired with the customer id, and the index that lets one refund of a
+     * pass be on its way at a time, hold on a typed column (docs/pass.md, rule 12). Null for
+     * every other kind; a refund.make without one is refused by a CHECK.
+     */
+    refundPassId: uuid("refund_pass_id").generatedAlwaysAs(
+      sql`case when kind = 'refund.make' then (payload ->> 'passId')::uuid end`,
+    ),
   },
   (t) => [
     uniqueIndex("actions_idempotency_key").on(t.idempotencyKey),

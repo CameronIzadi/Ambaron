@@ -1,5 +1,5 @@
 {
-  "id": "e91d6fe1-d993-4d2a-ba61-10e3f548fa25",
+  "id": "755caee3-a535-4f13-8298-a2168b69c5d9",
   "prevId": "a492926e-f758-44fe-a970-79b579f402d4",
   "version": "7",
   "dialect": "postgresql",
@@ -94,6 +94,16 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "refund_pass_id": {
+          "name": "refund_pass_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false,
+          "generated": {
+            "as": "case when kind = 'refund.make' then (payload ->> 'passId')::uuid end",
+            "type": "stored"
+          }
         }
       },
       "indexes": {
@@ -2782,18 +2792,7 @@
           "name": "seq",
           "type": "bigint",
           "primaryKey": false,
-          "notNull": true,
-          "identity": {
-            "type": "always",
-            "name": "dealer_emails_seq_seq",
-            "schema": "public",
-            "increment": "1",
-            "startWith": "1",
-            "minValue": "1",
-            "maxValue": "9223372036854775807",
-            "cache": "1",
-            "cycle": false
-          }
+          "notNull": true
         },
         "customer_id": {
           "name": "customer_id",
@@ -3754,7 +3753,8 @@
               "nulls": "last"
             }
           ],
-          "isUnique": false,
+          "isUnique": true,
+          "where": "\"passes\".\"provider_payment_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}

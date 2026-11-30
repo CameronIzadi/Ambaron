@@ -47,25 +47,41 @@ ALTER TABLE actions DROP CONSTRAINT actions_kind_check;
 ALTER TABLE actions ADD CONSTRAINT actions_kind_check
   CHECK (kind IN ('message.send', 'payment.make', 'signin.link', 'contact.share', 'email.send', 'refund.make'));
 --> statement-breakpoint
+-- A refund names its pass in a typed column the database reads from the payload
+-- (actions.refund_pass_id, generated), and a refund without one is refused. The link to the pass is
+-- paired with the customer id, as every link is (0001_row_security.sql), so a refund cannot name
+-- another buyer's pass.
+ALTER TABLE actions ADD CONSTRAINT actions_refund_names_pass
+  CHECK (kind <> 'refund.make' OR refund_pass_id IS NOT NULL);
+--> statement-breakpoint
+CREATE UNIQUE INDEX passes_customer_and_id ON passes (customer_id, id);
+--> statement-breakpoint
+ALTER TABLE actions ADD CONSTRAINT actions_refund_pass_same_customer
+  FOREIGN KEY (customer_id, refund_pass_id) REFERENCES passes (customer_id, id);
+--> statement-breakpoint
 -- One refund of a pass on its way at a time: approved or being sent. One that ended unknown is
--- never sent again, and a new one is recorded only after the provider says the payment is whole.
-CREATE UNIQUE INDEX actions_one_refund_in_flight ON actions ((payload ->> 'passId'))
+-- never sent again, and a new one is recorded only after the provider's own record of the
+-- refunds says the last attempt failed or was cancelled.
+CREATE UNIQUE INDEX actions_one_refund_in_flight ON actions (refund_pass_id)
   WHERE kind = 'refund.make' AND status IN ('approved', 'sending');
 --> statement-breakpoint
--- A run never records a refund: only the owner does (src/billing/pass-store.ts). A run sends one
--- the owner recorded, through the outbox, so it may move one forward and no other way: approved
--- to sending or failed, sending to sent, failed or unknown, and out of a finished status never.
--- Its kind, key and payload never change.
+-- Only the owner, the user that migrated and owns the table, records a refund (src/billing/
+-- pass-store.ts). Every other role, the run role and any role nobody thought of, may move one the
+-- owner recorded forward and no other way, as the outbox does when it sends it: approved to sending
+-- or failed, sending to sent, failed or unknown, and out of a finished status never. Its kind, key
+-- and payload never change. The owner is read from the table itself, so no role name is written
+-- here but the run role's.
 CREATE FUNCTION actions_refund_owner_records() RETURNS trigger
   LANGUAGE plpgsql
   AS $$
 BEGIN
-  IF current_user <> 'ambaron_app' THEN
+  IF current_user = (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c
+                     WHERE c.oid = TG_RELID) THEN
     RETURN NEW;
   END IF;
   IF TG_OP = 'INSERT' THEN
     IF NEW.kind = 'refund.make' THEN
-      RAISE EXCEPTION 'a run does not record a refund';
+      RAISE EXCEPTION 'only the owner records a refund';
     END IF;
     RETURN NEW;
   END IF;
@@ -92,28 +108,30 @@ $$;
 CREATE TRIGGER actions_refund_owner_records BEFORE INSERT OR UPDATE ON actions
   FOR EACH ROW EXECUTE FUNCTION actions_refund_owner_records();
 --> statement-breakpoint
--- An email's place in the order is the database's to give, whoever inserts it (the lead's
--- hardening of 2026-11-29, which replaces the function 0012_dealer_channel_rights.sql made).
--- There the check ran only while the session's role was the run role's, and let every other role
--- through; here it holds every role, the owner's among them, so it fails closed for a role nobody
--- thought of. A row whose seq is not the number the sequence has just given this session is
--- refused. Every insert of ours takes the database's own number, so none is refused. The rest is
--- as 0012 made it: SECURITY DEFINER, so currval is read with the owner's right, which the run
--- role has not; every name qualified; a search_path of pg_catalog and then pg_temp alone; and no
--- EXECUTE for PUBLIC. CREATE OR REPLACE keeps the function's owner, its rights and its trigger.
+-- An email's place in the order is given by the database alone, for every role, the owner too, as
+-- a written quote's is (the written quotes' rights migration): the trigger sets seq from the
+-- sequence on every insert, whatever the insert named, so no writer can pick a number, and the
+-- column is no longer an identity (the generated migration pass_end drops it). This replaces the
+-- check of 2026-11-29 that compared seq with currval, which proved only what this connection had
+-- last taken from the sequence. The sequence is made again under the identity's old name, if
+-- dropping the identity dropped it, and started past every number already given. The function
+-- keeps what 0012_dealer_channel_rights.sql gave it: SECURITY DEFINER, since no role has a right on
+-- the sequence but its owner (AGENTS.md, rule 15); every name qualified; a search_path of
+-- pg_catalog and then pg_temp alone; and no EXECUTE for PUBLIC. CREATE OR REPLACE keeps its owner,
+-- its rights and its trigger.
+CREATE SEQUENCE IF NOT EXISTS dealer_emails_seq_seq AS bigint;
+--> statement-breakpoint
+SELECT pg_catalog.setval('public.dealer_emails_seq_seq',
+  (SELECT coalesce(pg_catalog.max(seq), 0) + 1 FROM public.dealer_emails), false);
+--> statement-breakpoint
 CREATE OR REPLACE FUNCTION dealer_emails_seq_given() RETURNS trigger
   LANGUAGE plpgsql
   SECURITY DEFINER
   SET search_path = pg_catalog, pg_temp
   AS $$
 BEGIN
-  IF NEW.seq IS DISTINCT FROM pg_catalog.currval('public.dealer_emails_seq_seq'::pg_catalog.regclass) THEN
-    RAISE EXCEPTION 'an email''s place in the order is the database''s to give';
-  END IF;
+  NEW.seq := pg_catalog.nextval('public.dealer_emails_seq_seq'::pg_catalog.regclass);
   RETURN NEW;
-EXCEPTION WHEN object_not_in_prerequisite_state THEN
-  -- currval before any nextval in this session: the number was not the sequence's.
-  RAISE EXCEPTION 'an email''s place in the order is the database''s to give';
 END
 $$;
 --> statement-breakpoint

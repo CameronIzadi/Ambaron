@@ -1,3 +1,5 @@
+ALTER TABLE "dealer_emails" ALTER COLUMN "seq" DROP IDENTITY;--> statement-breakpoint
+ALTER TABLE "actions" ADD COLUMN "refund_pass_id" uuid GENERATED ALWAYS AS (case when kind = 'refund.make' then (payload ->> 'passId')::uuid end) STORED;--> statement-breakpoint
 ALTER TABLE "passes" ADD COLUMN "end_asked_reason" text;--> statement-breakpoint
 ALTER TABLE "passes" ADD COLUMN "end_asked_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "passes" ADD COLUMN "end_question_key" text;--> statement-breakpoint
@@ -7,5 +9,5 @@ ALTER TABLE "passes" ADD COLUMN "refund_made_at" timestamp with time zone;--> st
 ALTER TABLE "passes" ADD COLUMN "refund_attempts" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE "passes" ADD COLUMN "refunded_cents" integer;--> statement-breakpoint
 ALTER TABLE "passes" ADD COLUMN "disputed_at" timestamp with time zone;--> statement-breakpoint
-CREATE INDEX "passes_payment" ON "passes" USING btree ("provider","provider_payment_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "passes_payment" ON "passes" USING btree ("provider","provider_payment_id") WHERE "passes"."provider_payment_id" is not null;--> statement-breakpoint
 CREATE INDEX "passes_live_ends" ON "passes" USING btree ("ends_at") WHERE "passes"."status" = 'live';

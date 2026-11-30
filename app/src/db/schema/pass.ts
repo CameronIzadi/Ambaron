@@ -133,7 +133,10 @@ export const passes = pgTable(
     uniqueIndex("passes_one_live").on(t.customerId).where(sql`${t.status} = 'live'`),
     uniqueIndex("passes_one_offered").on(t.customerId).where(sql`${t.status} = 'offered'`),
     index("passes_reconcile_due").on(t.reconcileDueAt),
-    index("passes_payment").on(t.provider, t.providerPaymentId),
+    // A payment is one pass's: a delivery about it finds that pass and no other.
+    uniqueIndex("passes_payment")
+      .on(t.provider, t.providerPaymentId)
+      .where(sql`${t.providerPaymentId} is not null`),
     index("passes_live_ends").on(t.endsAt).where(sql`${t.status} = 'live'`),
   ],
 );
@@ -198,10 +201,14 @@ export const dealerEmails = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     /**
-     * The order emails were stored in, given by the database. Two emails can share a time, never
-     * a seq, so a thread's References are always in one order.
+     * The order emails were stored in, given by the database alone, as a written quote's is: a
+     * trigger sets it from the sequence on every insert, whatever the insert named. Two emails can
+     * share a time, never a seq, so a thread's References are always in one order. The 0 code
+     * writes is only a placeholder the trigger replaces; the column has no default of its own.
      */
-    seq: bigint("seq", { mode: "number" }).notNull().generatedAlwaysAsIdentity(),
+    seq: bigint("seq", { mode: "number" })
+      .notNull()
+      .$defaultFn(() => 0),
     customerId: uuid("customer_id")
       .notNull()
       .references(() => customers.id),
