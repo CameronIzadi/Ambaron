@@ -364,6 +364,12 @@ const Env = z.object({
   /** A car this many days or more on the market is flagged. */
   FLAG_DAYS_ON_MARKET: wholeNumber(1, 3_650, 90),
   /**
+   * When a card is flagged for safety recalls: "park_warning" (the default), only when a
+   * do-not-drive or park-outside warning is among the recalls listed for the model year (the
+   * owner's decision of 2026-11-29, "Only serious ones"); or "listed", whenever any is listed.
+   */
+  FLAG_RECALLS: z.enum(["park_warning", "listed"]).default("park_warning"),
+  /**
    * The most recall lookups one save or change of a search makes for a Plus buyer's first
    * cards, one for each distinct model year, make and model among them (docs/recalls.md,
    * "Where the lookups are made"). 0 turns them off. The buyer is waiting for the read-back.

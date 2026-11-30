@@ -38,6 +38,20 @@ export function upgradeText(settings: PlanSettings): string {
     : `Plus is ${cost}. Start here: ${LINK}`;
 }
 
+/** The sentence that goes before the Plus offer when a free buyer asks for a comparison. */
+export const COMPARISON_IS_PLUS = "Side-by-side comparisons of your cars are part of Plus.";
+
+/**
+ * What compare_cars texts a buyer whose plan has no comparisons: that they are part of Plus,
+ * then the very text upgrade_to_plus sends, with its price and its link. With the default
+ * settings: "Side-by-side comparisons of your cars are part of Plus. With Plus you get two
+ * checks a day instead of one, up to five searches at once, and five times the messages. It's
+ * $20 a month, and you can cancel anytime by texting "manage plan". Start here: {{link}}"
+ */
+export function comparisonOfferText(settings: PlanSettings): string {
+  return `${COMPARISON_IS_PLUS} ${upgradeText(settings)}`;
+}
+
 /**
  * After a verified delivery moved the buyer to Plus. A welcome, in the owner's words of
  * 2026-11-28: the first wording, "You're on Plus. I now check twice a day.", read as a status

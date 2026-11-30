@@ -431,14 +431,15 @@ describe("every card that shows a car to a Plus buyer", () => {
           expect(matches).not.toContain("Flags:");
           return;
         }
-        // The stand-in's CR-Vs are all former rentals, and at Florida dealers; the read-back's
-        // three were looked up at the save, so their recalls are on the line too.
-        const readBackFlags = readBack.split("\n").filter(isFlags);
-        expect(readBackFlags).toHaveLength(3);
-        for (const line of readBackFlags) {
-          expect(line).toMatch(/^Flags: \d recalls? on this model year/);
-          expect(line).toContain("former rental");
-        }
+        // The stand-in's CR-Vs are all former rentals, at Florida dealers. The read-back's three
+        // (a 2019, a 2024 and a 2021) were looked up at the save: the stand-in lists recalls for
+        // each year, with a park warning among them for 2019 and 2021 only, so only those two
+        // carry the recall flag. The 2019's and 2021's dealers give a fee, the 2024's none.
+        expect(readBack.split("\n").filter(isFlags)).toEqual([
+          "Flags: 3 recalls on this model year, with a park warning among them, former rental",
+          "Flags: former rental",
+          "Flags: 2 recalls on this model year, with a park warning among them, former rental",
+        ]);
         // show_matches's cars were not looked up, since the save asks only for the read-back's.
         const matchFlags = matches.split("\n").filter(isFlags);
         expect(matchFlags.length).toBeGreaterThan(0);
@@ -456,7 +457,7 @@ describe("every card that shows a car to a Plus buyer", () => {
     h.clock.advanceMinutes(PAST_OVERLAP_MINUTES);
     const id = await runningSearch(h, scope);
     const car = fakeListings(h).add({
-      year: 2022,
+      year: 2021,
       make: "Honda",
       model: "CR-V",
       price: 26_000,
@@ -473,17 +474,61 @@ describe("every card that shows a car to a Plus buyer", () => {
     };
     await due();
     const alert = h.messaging.bodies(phone).at(-1) ?? "";
-    // Looked up at the check: the stand-in lists three campaigns for a 2022 CR-V.
+    // Looked up at the check: the stand-in lists two campaigns for a 2021 CR-V, one with a
+    // do-not-drive warning, so the card carries the recall flag.
     expect(alert.split("\n").filter(isFlags)).toEqual([
-      "Flags: 3 recalls on this model year, former rental, dealer fee not listed",
+      "Flags: 2 recalls on this model year, with a park warning among them, former rental, dealer fee not listed",
     ]);
     fakeListings(h).setPrice(car.vin, 25_000);
     await due();
     const drop = h.messaging.bodies(phone).at(-1) ?? "";
     expect(drop).toContain("Down $1,000 from $26,000");
     expect(drop.split("\n").filter(isFlags)).toEqual([
-      "Flags: 3 recalls on this model year, former rental, dealer fee not listed",
+      "Flags: 2 recalls on this model year, with a park warning among them, former rental, dealer fee not listed",
     ]);
+  });
+
+  it("carries no recall flag on an alert's car whose model year lists recalls with no park warning", async () => {
+    const h = harness(database, { script: alertOrTalk(searchScript({})) });
+    const { phone, scope } = await greetedBuyer(h);
+    await setPlan(h, scope, "plus");
+    h.clock.advanceMinutes(PAST_OVERLAP_MINUTES);
+    const id = await runningSearch(h, scope);
+    fakeListings(h).add({
+      year: 2022,
+      make: "Honda",
+      model: "CR-V",
+      price: 26_000,
+      price_with_fees: 26_000,
+      previous_use: "rental",
+    });
+    h.clock.advanceMinutes(1);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(searches).set({ nextCheckAt: h.clock.now() }).where(eq(searches.id, id)),
+    );
+    await checkFor(h).run();
+    await h.ambaron.inlineQueue?.drain();
+    // The stand-in lists three campaigns for a 2022 CR-V and no warning among them: looked up
+    // and stored, and no flag under FLAG_RECALLS=park_warning.
+    const [row] = await carsOf(h, id);
+    expect(row).toMatchObject({ recallCount: 3, recallPark: false });
+    expect((h.messaging.bodies(phone).at(-1) ?? "").split("\n").filter(isFlags)).toEqual([
+      "Flags: former rental, dealer fee not listed",
+    ]);
+  });
+
+  it("carries the recall flag with no warning when FLAG_RECALLS is listed", async () => {
+    const h = harness(database, { script: searchScript({}), settings: { FLAG_RECALLS: "listed" } });
+    const buyer = await buyerOn(h, "plus");
+    const id = await storedCar(h, buyer, PLAIN);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(listings)
+        .set({ recallCount: 3, recallPark: false, recallsCheckedAt: h.clock.now() })
+        .where(eq(listings.id, id)),
+    );
+    const [card] = await cardsSent(h, buyer, [{ listing: id }]);
+    expect(card?.filter(isFlags)).toEqual(["Flags: 3 recalls on this model year"]);
   });
 });
 
