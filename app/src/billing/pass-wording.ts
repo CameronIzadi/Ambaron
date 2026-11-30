@@ -13,6 +13,22 @@ import { secretPlaceholder } from "../secrets/vault.js";
 /** The settings the pass's texts are made from. */
 export type PassSettings = Pick<Config, "PASS_PRICE_DOLLARS" | "PASS_DAYS">;
 
+/**
+ * Sent once, PASS_ENDING_NOTICE_DAYS before a live pass ends, as an unasked text (the
+ * pass_ending timer). With a pass ending on 27 February: "Your Buying Pass ends on February 27.
+ * I'll keep working with dealers for you until then." It offers no new pass and no refund.
+ */
+export function passEndingText(endsAt: Date, timezone: string, settings: PassSettings): string {
+  return `Your Buying Pass ends on ${passEndDate(endsAt, timezone, settings)}. I'll keep working with dealers for you until then.`;
+}
+
+/**
+ * Sent once after a pass has ended at its time, as an unasked text (the pass_ended timer). It
+ * offers no new pass and no refund.
+ */
+export const PASS_ENDED_TEXT =
+  "Your Buying Pass has ended, so I've stopped writing to dealers for you. Your searches and alerts carry on as before.";
+
 /** The name of the sealed value the pass's checkout link is kept under in a text's payload. */
 export const PASS_LINK = "pass_link";
 

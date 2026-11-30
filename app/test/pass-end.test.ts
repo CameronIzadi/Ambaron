@@ -8,9 +8,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
 import { passOutreach } from "../src/billing/pass-outreach.js";
 import { readBuyerPass } from "../src/billing/pass-store.js";
+import { PASS_ENDED_TEXT, passEndingText } from "../src/billing/pass-wording.js";
 import type { Database } from "../src/db/client.js";
 import { dealerThreads, passes } from "../src/db/schema/pass.js";
-import { searches } from "../src/db/schema.js";
+import { customers, searches, timers } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { openThread } from "../src/dealers/threads.js";
 import { byBuyerText, freshDatabase, type Harness, harness, newPhone } from "./helpers.js";
@@ -175,5 +176,143 @@ describe("a pass at its end", () => {
     await h.text(phone, ASK);
     expect((await passRow(h, passId)).status).toBe("live");
     expect(h.ambaron.fakePayments?.passCheckouts).toHaveLength(0);
+  });
+});
+
+describe("the texts about a pass's end", () => {
+  const settings = { PASS_PRICE_DOLLARS: 199, PASS_DAYS: 90 };
+
+  async function endsAt(h: Harness, passId: string): Promise<Date> {
+    const row = await passRow(h, passId);
+    if (!row.endsAt) {
+      throw new Error("the pass has no end");
+    }
+    return row.endsAt;
+  }
+
+  it("sends the notice once, PASS_ENDING_NOTICE_DAYS before the end, in fixed words with the day on the buyer's clock", async () => {
+    const h = harness(database, { script: passScript });
+    const { phone, customerId } = await buyer(h);
+    const passId = await livePass(h, customerId, "5 days");
+    const before = h.messaging.bodies(phone).length;
+    await h.ambaron.housekeeping();
+    const notice = passEndingText(await endsAt(h, passId), "America/New_York", settings);
+    expect(notice).toMatch(/^Your Buying Pass ends on [A-Z][a-z]+ \d{1,2}\. I'll keep working/);
+    expect(h.messaging.bodies(phone).slice(before)).toEqual([notice]);
+    await h.ambaron.housekeeping();
+    h.clock.advanceMinutes(24 * 60);
+    await h.ambaron.housekeeping();
+    expect(h.messaging.bodies(phone).slice(before)).toEqual([notice]);
+  });
+
+  it("sends no notice to a pass more than the notice's days from its end, or within a day of it", async () => {
+    const h = harness(database, { script: passScript });
+    const far = await buyer(h);
+    await livePass(h, far.customerId, "8 days");
+    const near = await buyer(h);
+    await livePass(h, near.customerId, "20 hours");
+    const counts = [h.messaging.bodies(far.phone).length, h.messaging.bodies(near.phone).length];
+    await h.ambaron.housekeeping();
+    expect([h.messaging.bodies(far.phone).length, h.messaging.bodies(near.phone).length]).toEqual(
+      counts,
+    );
+  });
+
+  it("sends no notice to a buyer who turned unasked texts off", async () => {
+    const h = harness(database, { script: passScript });
+    const { phone, customerId } = await buyer(h);
+    await livePass(h, customerId, "5 days");
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(customers).set({ unaskedOffAt: h.clock.now() }).where(eq(customers.id, customerId)),
+    );
+    const before = h.messaging.bodies(phone).length;
+    await h.ambaron.housekeeping();
+    expect(h.messaging.bodies(phone).length).toBe(before);
+  });
+
+  it("holds the notice through the buyer's quiet hours and sends it once they are over", async () => {
+    const h = harness(database, { script: passScript });
+    const { phone, customerId } = await buyer(h);
+    const passId = await livePass(h, customerId, "5 days");
+    // 03:00 in New York, where the buyer's clock is.
+    h.clock.advanceMinutes(17 * 60);
+    const before = h.messaging.bodies(phone).length;
+    await h.ambaron.housekeeping();
+    expect(h.messaging.bodies(phone).length).toBe(before);
+    h.clock.advanceMinutes(6 * 60);
+    await h.ambaron.housekeeping();
+    expect(h.messaging.bodies(phone).slice(before)).toEqual([
+      passEndingText(await endsAt(h, passId), "America/New_York", settings),
+    ]);
+  });
+
+  it("drops a notice whose pass has ended or is within a day of its end by the time it is handled, and never sends it late", async () => {
+    const h = harness(database, { script: passScript });
+    const ended = await buyer(h);
+    const endedPass = await livePass(h, ended.customerId, "5 days");
+    const late = await buyer(h);
+    const latePass = await livePass(h, late.customerId, "5 days");
+    await h.ambaron.timerSweep.plan();
+    await systemRun(h.ambaron.db, async (tx) => {
+      await tx
+        .update(passes)
+        .set({ status: "ended", endReason: "purchased", endedAt: sql`now()` })
+        .where(eq(passes.id, endedPass));
+      // Held back until twelve hours before the end: the timer is about that same end.
+      const [moved] = await tx
+        .update(passes)
+        .set({ endsAt: sql`now() + interval '12 hours'` })
+        .where(eq(passes.id, latePass))
+        .returning({ endsAt: passes.endsAt });
+      await tx
+        .update(timers)
+        .set({ subjectAt: moved?.endsAt })
+        .where(and(eq(timers.kind, "pass_ending"), eq(timers.customerId, late.customerId)));
+    });
+    const before = [h.messaging.bodies(ended.phone), h.messaging.bodies(late.phone)];
+    await h.ambaron.timerSweep.raise();
+    const outcomes = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ customerId: timers.customerId, outcome: timers.outcome })
+        .from(timers)
+        .where(eq(timers.kind, "pass_ending")),
+    );
+    expect(outcomes).toEqual(
+      expect.arrayContaining([
+        { customerId: ended.customerId, outcome: "skipped: the pass is not live" },
+        { customerId: late.customerId, outcome: "skipped: too late: the pass ends within a day" },
+      ]),
+    );
+    expect([h.messaging.bodies(ended.phone), h.messaging.bodies(late.phone)]).toEqual(before);
+    // And neither is planned again.
+    expect(await h.ambaron.timerSweep.plan()).toBe(0);
+  });
+
+  it("tells the buyer once that a pass has ended at its time, and only for that end", async () => {
+    const h = harness(database, { script: passScript });
+    const { phone, customerId } = await buyer(h);
+    await livePass(h, customerId, "-1 minute");
+    const before = h.messaging.bodies(phone).length;
+    await h.ambaron.housekeeping();
+    expect(h.messaging.bodies(phone).slice(before)).toEqual([PASS_ENDED_TEXT]);
+    expect(PASS_ENDED_TEXT).toBe(
+      "Your Buying Pass has ended, so I've stopped writing to dealers for you. Your searches and alerts carry on as before.",
+    );
+    await h.ambaron.housekeeping();
+    h.clock.advanceMinutes(24 * 60);
+    await h.ambaron.housekeeping();
+    expect(h.messaging.bodies(phone).slice(before)).toEqual([PASS_ENDED_TEXT]);
+    // A pass that ended for any other reason gets no such text: what ended it said so.
+    const other = await buyer(h);
+    const otherPass = await livePass(h, other.customerId, "10 days");
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(passes)
+        .set({ status: "ended", endReason: "purchased", endedAt: sql`now()` })
+        .where(eq(passes.id, otherPass)),
+    );
+    const otherBefore = h.messaging.bodies(other.phone).length;
+    await h.ambaron.housekeeping();
+    expect(h.messaging.bodies(other.phone).length).toBe(otherBefore);
   });
 });

@@ -1048,6 +1048,7 @@ describe("the settings of listings, searches and plans", () => {
       "STRIPE_PRICE_PASS",
       "PASS_PRICE_DOLLARS",
       "PASS_DAYS",
+      "PASS_ENDING_NOTICE_DAYS",
       "DEALER_EMAIL_DOMAIN",
       "DEALER_EMAIL_FROM_NAME",
       "SES_REGION",
@@ -1080,6 +1081,8 @@ describe("the settings of the Buying Pass", () => {
       90,
     ]);
     expect(config.STRIPE_PRICE_PASS).toBeUndefined();
+    // The notice before the end goes a week before it.
+    expect(config.PASS_ENDING_NOTICE_DAYS).toBe(7);
     // Off is valid in production, where Free and Plus run before the pass is switched on.
     expect(loadConfig(env(PRODUCTION)).PASS_SALES).toBe("off");
   });
@@ -1120,6 +1123,11 @@ describe("the settings of the Buying Pass", () => {
         { ...stripe, PASS_SALES: "on" },
         "PASS_SALES=on with PAYMENTS=stripe needs STRIPE_PRICE_PASS",
       ],
+      // A notice due before the pass began would go out as soon as it was bought.
+      [
+        { PASS_DAYS: "7", PASS_ENDING_NOTICE_DAYS: "7" },
+        "PASS_ENDING_NOTICE_DAYS must be fewer than PASS_DAYS",
+      ],
     ];
     for (const [values, words] of cases) {
       const said = whatItSays(() => loadConfig(env(values)));
@@ -1134,6 +1142,8 @@ describe("the settings of the Buying Pass", () => {
       ["PASS_PRICE_DOLLARS", "199.50"],
       ["PASS_DAYS", "0"],
       ["PASS_DAYS", "366"],
+      ["PASS_ENDING_NOTICE_DAYS", "0"],
+      ["PASS_ENDING_NOTICE_DAYS", "61"],
     ] as const) {
       expect(whatItSays(() => loadConfig(env({ ...stripe, [name]: value })))).toContain(
         `these settings are not valid: ${name}`,

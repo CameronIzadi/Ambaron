@@ -14,6 +14,7 @@ import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
 import { passOutreach } from "./billing/pass-outreach.js";
 import { Passes } from "./billing/pass-service.js";
+import { passTimerHandlers } from "./billing/pass-timers.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
 import { StripePayments } from "./billing/stripe.js";
@@ -401,7 +402,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
     listings,
     planSettings: config,
-    timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
+    timers: new TimerHandlers({
+      outbox,
+      clock,
+      settings: timerSettings,
+      // The notice before a Buying Pass ends and the text once it has (docs/pass.md).
+      more: passTimerHandlers({ outbox, clock, settings: timerSettings, pass: config }),
+    }),
     alerts,
     billing,
     plans: billing,
@@ -425,6 +432,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     settings: timerSettings,
     ingest,
     idle: { askDays: config.IDLE_ASK_DAYS, pauseDays: config.IDLE_PAUSE_DAYS },
+    passTimers: { noticeDays: config.PASS_ENDING_NOTICE_DAYS },
   });
   const searchCheck = new SearchCheck({
     db,

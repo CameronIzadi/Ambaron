@@ -1,0 +1,85 @@
+// What the two timers about a Buying Pass's end do (docs/pass.md, "Before the end"): the notice
+// PASS_ENDING_NOTICE_DAYS before a live pass ends, and the text once one has ended at its time.
+// Both are unasked texts, sent the way docs/timers.md sends one: no model is asked; the handler
+// reads the pass again in the buyer's scope, under the buyer's lock, and sends fixed words through
+// sendTimerText, which holds them to quiet hours and the day's cap, and the outbox to the opt-out.
+// The timer pass plans them (src/timers/sweep.ts); nothing here writes a timer.
+
+import { eq, sql } from "drizzle-orm";
+import type { Tx } from "../db/client.js";
+import { passes } from "../db/schema/pass.js";
+import { customers, type TimerKind } from "../db/schema.js";
+import { type KindHandler, sendTimerText, type TimerSendDeps } from "../timers/handlers.js";
+import { PASS_ENDED_TEXT_DAYS, PASS_NOTICE_LAST_HOURS } from "../timers/sweep.js";
+import { PASS_ENDED_TEXT, type PassSettings, passEndingText } from "./pass-wording.js";
+
+const HOUR_MS = 3_600_000;
+
+/** The pass a timer is about, as the timer pass wrote it, or undefined. */
+function passIdOf(data: Record<string, unknown>): string | undefined {
+  const id = data.passId;
+  return typeof id === "string" && /^[0-9a-f-]{36}$/.test(id) ? id : undefined;
+}
+
+/** The pass a timer is about, read in the buyer's scope with the database's clock. */
+async function passNow(tx: Tx, passId: string) {
+  const [row] = await tx
+    .select({
+      status: passes.status,
+      endReason: passes.endReason,
+      endsAt: passes.endsAt,
+      endedAt: passes.endedAt,
+      asOf: sql<Date>`now()`.mapWith(passes.endsAt),
+    })
+    .from(passes)
+    .where(eq(passes.id, passId))
+    .limit(1);
+  const [buyer] = await tx
+    .select({ timezone: customers.timezone, unaskedOffAt: customers.unaskedOffAt })
+    .from(customers)
+    .limit(1);
+  return row && buyer ? { ...row, buyer } : undefined;
+}
+
+/** The handlers of the two pass timers, for TimerHandlers' `more`. */
+export function passTimerHandlers(
+  deps: TimerSendDeps & { pass: PassSettings },
+): Partial<Record<TimerKind, KindHandler>> {
+  return {
+    pass_ending: (scope, timer) =>
+      sendTimerText(deps, scope, timer, async (tx) => {
+        const passId = passIdOf(timer.data);
+        const pass = passId ? await passNow(tx, passId) : undefined;
+        if (pass?.status !== "live" || !pass.endsAt) {
+          return { skip: "the pass is not live" };
+        }
+        if (pass.buyer.unaskedOffAt) {
+          return { skip: "unasked texts are off" };
+        }
+        // Made for one end: a pass whose end is not that one says nothing.
+        if (timer.subjectAt && timer.subjectAt.getTime() !== pass.endsAt.getTime()) {
+          return { skip: "the pass's end is not the one the timer was made for" };
+        }
+        // Dropped, not sent late: within a day of the end the notice tells the buyer nothing.
+        if (pass.endsAt.getTime() - pass.asOf.getTime() <= PASS_NOTICE_LAST_HOURS * HOUR_MS) {
+          return { skip: "too late: the pass ends within a day" };
+        }
+        return { body: passEndingText(pass.endsAt, pass.buyer.timezone, deps.pass) };
+      }),
+    pass_ended: (scope, timer) =>
+      sendTimerText(deps, scope, timer, async (tx) => {
+        const passId = passIdOf(timer.data);
+        const pass = passId ? await passNow(tx, passId) : undefined;
+        if (pass?.status !== "ended" || pass.endReason !== "expired" || !pass.endedAt) {
+          return { skip: "the pass did not end at its time" };
+        }
+        if (pass.buyer.unaskedOffAt) {
+          return { skip: "unasked texts are off" };
+        }
+        if (pass.asOf.getTime() - pass.endedAt.getTime() > PASS_ENDED_TEXT_DAYS * 24 * HOUR_MS) {
+          return { skip: "too late: the pass ended days ago" };
+        }
+        return { body: PASS_ENDED_TEXT };
+      }),
+  };
+}

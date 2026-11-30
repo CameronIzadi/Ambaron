@@ -416,6 +416,11 @@ const Env = z.object({
   PASS_PRICE_DOLLARS: wholeNumber(1, 10_000, 199),
   /** How many days a Buying Pass lasts from the moment it becomes live. */
   PASS_DAYS: wholeNumber(1, 365, 90),
+  /**
+   * How many days before a Buying Pass ends the buyer is texted that it is ending, once
+   * (docs/pass.md, "Before the end"). Fewer than PASS_DAYS.
+   */
+  PASS_ENDING_NOTICE_DAYS: wholeNumber(1, 60, 7),
 
   // --- Long distance: shippers' quotes and the all-in number. ---
 });
@@ -732,6 +737,10 @@ function checkPassSettings(config: Config): void {
     if (config.PAYMENTS === "stripe" && !config.STRIPE_PRICE_PASS) {
       throw new SettingsError("PASS_SALES=on with PAYMENTS=stripe needs STRIPE_PRICE_PASS");
     }
+  }
+  // A notice due before the pass has begun would go out the moment it is bought.
+  if (config.PASS_ENDING_NOTICE_DAYS >= config.PASS_DAYS) {
+    throw new SettingsError("PASS_ENDING_NOTICE_DAYS must be fewer than PASS_DAYS");
   }
   const domain = config.DEALER_EMAIL_DOMAIN;
   if (domain !== undefined && (domain === "ambaron.com" || domain.endsWith(".ambaron.com"))) {

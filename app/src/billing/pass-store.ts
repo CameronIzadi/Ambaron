@@ -7,7 +7,7 @@
 // (docs/billing.md, rule 12): each ask takes the next `lookup_seq` under the buyer's lock, and
 // an answer is applied only while that number is still the latest.
 
-import { and, asc, eq, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { cleanLabel } from "../core/clean.js";
@@ -198,6 +198,77 @@ export async function endExpiredPasses(db: Db): Promise<number> {
     ended += await endExpiredFor(db, pass.customerId);
   }
   return ended;
+}
+
+/** A pass a timer about its end is owed for, and the moment the timer is about. */
+export interface PassTimerOwed {
+  passId: string;
+  customerId: string;
+  timezone: string;
+  /** For the notice, the pass's end; for the text after it, when it ended. */
+  at: Date;
+}
+
+/**
+ * The live passes whose notice before the end is owed now, by the database's clock: those that
+ * end within `noticeDays` and more than `lastHours` from now, of buyers whose unasked texts are
+ * on. The timer pass writes the timers (src/timers/sweep.ts); this only finds them.
+ */
+export async function passNoticesOwed(
+  tx: Tx,
+  input: { noticeDays: number; lastHours: number; limit: number },
+): Promise<PassTimerOwed[]> {
+  const rows = await tx
+    .select({
+      passId: passes.id,
+      customerId: passes.customerId,
+      timezone: customers.timezone,
+      at: passes.endsAt,
+    })
+    .from(passes)
+    .innerJoin(customers, eq(customers.id, passes.customerId))
+    .where(
+      and(
+        eq(passes.status, "live"),
+        isNull(customers.unaskedOffAt),
+        lte(passes.endsAt, sql`now() + make_interval(days => ${input.noticeDays}::int)`),
+        gt(passes.endsAt, sql`now() + make_interval(hours => ${input.lastHours}::int)`),
+      ),
+    )
+    .orderBy(asc(passes.endsAt))
+    .limit(input.limit);
+  return rows.flatMap((row) => (row.at ? [{ ...row, at: row.at }] : []));
+}
+
+/**
+ * The passes that ended at their time within the last `withinDays`, by the database's clock, of
+ * buyers whose unasked texts are on: the text that says so is owed for each. Only a pass that
+ * expired: every other end is told by the answer or the text of what ended it.
+ */
+export async function passEndTextsOwed(
+  tx: Tx,
+  input: { withinDays: number; limit: number },
+): Promise<PassTimerOwed[]> {
+  const rows = await tx
+    .select({
+      passId: passes.id,
+      customerId: passes.customerId,
+      timezone: customers.timezone,
+      at: passes.endedAt,
+    })
+    .from(passes)
+    .innerJoin(customers, eq(customers.id, passes.customerId))
+    .where(
+      and(
+        eq(passes.status, "ended"),
+        eq(passes.endReason, "expired"),
+        isNull(customers.unaskedOffAt),
+        gt(passes.endedAt, sql`now() - make_interval(days => ${input.withinDays}::int)`),
+      ),
+    )
+    .orderBy(asc(passes.endedAt))
+    .limit(input.limit);
+  return rows.flatMap((row) => (row.at ? [{ ...row, at: row.at }] : []));
 }
 
 /** What the owner keeps of one pass that an ask needs. */
