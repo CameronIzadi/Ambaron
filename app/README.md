@@ -1,4 +1,4 @@
-| `src/dealers/` (a dealer's run) | A dealer's run (`docs/dealers.md`, "A dealer's run"): whether an email starts one and each email's class (`dealer-runs.ts`), its tools (`run-tools.ts`), the guard on its reply (`reply-guard.ts`) and the buyer's news (`news.ts`, `news-wording.ts`); its rules and context are `src/agent/rules/dealer-run.ts` and `src/agent/dealer-context.ts` |
+| `src/dealers/` (a dealer's run) | A dealer's run (`docs/dealers.md`, "A dealer's run"): whether an email starts one and each email's class (`dealer-runs.ts`), its tools (`run-tools.ts`), the fixed replies to a dealer (`reply-wording.ts`) and the buyer's news (`news.ts`, `news-wording.ts`); its rules and context are `src/agent/rules/dealer-run.ts` and `src/agent/dealer-context.ts` |
 
 # Ambaron
 
