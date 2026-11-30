@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { createAmbaron } from "./app.js";
 import { failureText, loadConfig, loadEnvFile, runEntryPoint } from "./config.js";
+import { handleStopSignals } from "./stop.js";
 
 // Everything the server does at start is inside this one call, so that no error leaves
 // the process with its own words: a driver's error can quote the connection address.
@@ -8,7 +9,9 @@ await runEntryPoint("Starting the server", async () => {
   // Settings come from .env when there is one. What is already in the environment wins.
   loadEnvFile();
   const config = loadConfig();
-  const ambaron = createAmbaron(config);
+  // The server's own queue: a webhook is answered once the event is stored, and the database
+  // is polled for work any server left behind (src/workflows/pool.ts).
+  const ambaron = createAmbaron(config, { background: true });
   const production = config.AMBARON_ENV === "production";
 
   if (!production) {
@@ -28,16 +31,10 @@ await runEntryPoint("Starting the server", async () => {
     );
   }
 
-  if (config.QUEUE === "inline") {
-    // With Inngest, housekeeping is a scheduled function. Without it, a plain timer does the job.
-    setInterval(() => {
-      ambaron.housekeeping().catch((error: unknown) => {
-        // A database error carries the query's values, which can be the buyer's text, their number
-        // or an approval link's sealed text. So only what failureText allows is printed.
-        console.error(`housekeeping failed: ${failureText(error)}`);
-      });
-    }, 60_000).unref();
-  }
+  // With QUEUE=inline: the worker pool's poll and housekeeping, each a pass at once and then on
+  // its schedule (src/workflows/pool.ts, src/workflows/ticker.ts). With Inngest, nothing:
+  // Inngest calls in for each event and runs housekeeping as a scheduled function.
+  ambaron.start();
 
   // Outside production the server has endpoints that can pose as any customer, so it
   // listens on this machine only.
@@ -51,5 +48,15 @@ await runEntryPoint("Starting the server", async () => {
   server.on("error", (error: unknown) => {
     console.error(`The server failed: ${failureText(error)}`);
     process.exit(1);
+  });
+  // A deploy sends SIGTERM: running work gets STOP_GRACE_SECONDS to finish, and what does not
+  // finish is let go of at once for the next server, instead of waiting ten minutes for its
+  // claim to go stale.
+  handleStopSignals({
+    signals: process,
+    server,
+    app: ambaron,
+    graceSeconds: config.STOP_GRACE_SECONDS,
+    exit: (code) => process.exit(code),
   });
 });

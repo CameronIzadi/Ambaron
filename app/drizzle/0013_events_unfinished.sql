@@ -1,0 +1,1 @@
+CREATE INDEX "events_unfinished" ON "events" USING btree ("customer_id","arrival") WHERE "events"."status" in ('received', 'failed', 'processing');

@@ -97,7 +97,7 @@ describe("the kinds of action a migrated database accepts", () => {
       expect(kept?.kind).toBe(kind);
     }
     // A refund of a Buying Pass is a kind the database takes, and only the owner records one
-    // (0014's trigger): a run that tried would be paying the buyer back on its own word.
+    // (pass_end_rights's trigger): a run that tried would be paying the buyer back on its own word.
     expect(await refusal(addAction(scope, "refund.make", {}, "approved"))).toContain(
       "a run does not record a refund",
     );

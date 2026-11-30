@@ -1,5 +1,5 @@
--- The Buying Pass's end and its refunds (docs/pass.md, rules 7 to 13): the
--- values of the columns 0013_pass_end.sql adds to passes, what the run role may read of them,
+-- The Buying Pass's end and its refunds (docs/pass.md, rules 7 to 13): the values of the
+-- columns the generated migration pass_end adds to passes, what the run role may read of them,
 -- the two kinds of timer that tell the buyer about the end, and the new kind of action, a
 -- refund. Hand-written, as 0001_row_security.sql is: drizzle-kit does not manage these.
 --
