@@ -328,6 +328,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       PRICE_DROP_MIN_DOLLARS: config.PRICE_DROP_MIN_DOLLARS,
       PRICE_DROP_MIN_PERCENT: config.PRICE_DROP_MIN_PERCENT,
     },
+    // A Plus buyer's alert run is shown each car's red flags, so that it can weigh them.
+    planSettings: config,
+    flags: config,
   });
 
   // How Ambaron is paid for Plus. Not PAY_ON_BEHALF, which is the agent paying for the buyer.
@@ -392,6 +395,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     planSettings: config,
     similarCallsAtSave: config.SIMILAR_CALLS_AT_SAVE,
     recallLookupsAtSave: config.RECALL_LOOKUPS_AT_SAVE,
+    flags: config,
     timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
     alerts,
     billing,

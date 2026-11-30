@@ -30,6 +30,7 @@ import { ClaimLost, type Scope } from "../db/scope.js";
 import { dealerTools } from "../dealers/tools.js";
 import { estimateTools } from "../estimate/tools.js";
 import type { ListingDesk } from "../listings/desk.js";
+import type { FlagSettings } from "../listings/flags.js";
 import type { RecallDesk } from "../recalls/desk.js";
 import { searchTools } from "../searches/tools.js";
 import { holdsCardNumber, safeErrorText } from "../secrets/redact.js";
@@ -104,6 +105,12 @@ export interface ToolContext {
   recallLookupsAtSave?: number | undefined;
   /** The settings each plan's limits are made from (docs/billing.md, rule 2). */
   planSettings?: PlanSettings | undefined;
+  /**
+   * The thresholds of the red flags (docs/listings.md, "Red flags"). Given with planSettings,
+   * car_details hands a buyer whose plan has red flags each car's flags in code's words. Left
+   * out, it hands none.
+   */
+  flagSettings?: FlagSettings | undefined;
   /**
    * SIMILAR_CALLS_AT_SAVE: the most statistics calls a save or change of a search makes for the
    * figure against similar cars on its first cards (docs/searches.md, "The tools"). Left out,

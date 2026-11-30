@@ -34,6 +34,7 @@ import {
   TimerFired,
 } from "../events/types.js";
 import type { ListingDesk } from "../listings/desk.js";
+import type { FlagSettings } from "../listings/flags.js";
 import type { RecallDesk } from "../recalls/desk.js";
 import { safeErrorText } from "../secrets/redact.js";
 import type { TimerHandlers } from "../timers/handlers.js";
@@ -106,6 +107,8 @@ export interface RunnerDeps {
   similarCallsAtSave?: number;
   /** RECALL_LOOKUPS_AT_SAVE, for the search tools. Left out, a save looks up no recalls. */
   recallLookupsAtSave?: number;
+  /** The thresholds of the red flags, for car_details. Left out, it gives no flags. */
+  flags?: FlagSettings;
   /** What a timer.fired event does: fixed wording from stored rows, with no model run. */
   timers: TimerHandlers;
   clock: Clock;
@@ -670,6 +673,7 @@ export class Runner {
       planSettings: this.deps.planSettings,
       similarCallsAtSave: this.deps.similarCallsAtSave,
       recallLookupsAtSave: this.deps.recallLookupsAtSave,
+      flagSettings: this.deps.flags,
       payOnBehalf: this.deps.payOnBehalf === true,
       buyerWords: input.buyerWords,
       nextKey: keyMaker(input.eventId),
