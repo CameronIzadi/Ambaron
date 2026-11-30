@@ -20,7 +20,10 @@ const SETTINGS: FlagSettings = {
   FLAG_PRICE_UNDER_PERCENT: 20,
   FLAG_PRICE_UP_MIN_DOLLARS: 250,
   FLAG_DAYS_ON_MARKET: 90,
+  FLAG_RECALLS: "park_warning",
 };
+/** The same thresholds, with a recall flag whenever any recall is listed. */
+const LISTED: FlagSettings = { ...SETTINGS, FLAG_RECALLS: "listed" };
 
 /** A car that carries no flag: a clean title, personal use, a Florida dealer that charges no fee. */
 function clean(over: Partial<FlagFacts> = {}): FlagFacts {
@@ -116,39 +119,60 @@ describe("the title", () => {
 });
 
 describe("recalls", () => {
-  it("words the count as on the model year, with the park warning", () => {
-    expect(words(clean({ recallCount: 3, recallPark: false }))).toEqual([
-      "3 recalls on this model year",
-    ]);
-    expect(words(clean({ recallCount: 1, recallPark: false }))).toEqual([
-      "1 recall on this model year",
-    ]);
+  it("flags them by default only when a park warning is among them, worded on the model year", () => {
     expect(words(clean({ recallCount: 3, recallPark: true }))).toEqual([
       "3 recalls on this model year, with a park warning among them",
     ]);
     expect(words(clean({ recallCount: 1, recallPark: true }))).toEqual([
       "1 recall on this model year, with a park warning",
     ]);
-    expect(words(clean({ recallCount: 1_000, recallPark: null }))).toEqual([
+    // Recalls listed with no warning, or none known, are no flag under park_warning.
+    for (const recallPark of [false, null]) {
+      for (const recallCount of [1, 3, 1_000]) {
+        expect(codes(clean({ recallCount, recallPark })), `${recallCount} ${recallPark}`).toEqual(
+          [],
+        );
+      }
+    }
+  });
+
+  it("flags any listed recall under FLAG_RECALLS=listed, with the same words", () => {
+    expect(words(clean({ recallCount: 3, recallPark: false }), LISTED)).toEqual([
+      "3 recalls on this model year",
+    ]);
+    expect(words(clean({ recallCount: 1, recallPark: false }), LISTED)).toEqual([
+      "1 recall on this model year",
+    ]);
+    expect(words(clean({ recallCount: 3, recallPark: true }), LISTED)).toEqual([
+      "3 recalls on this model year, with a park warning among them",
+    ]);
+    expect(words(clean({ recallCount: 1, recallPark: true }), LISTED)).toEqual([
+      "1 recall on this model year, with a park warning",
+    ]);
+    expect(words(clean({ recallCount: 1_000, recallPark: null }), LISTED)).toEqual([
       "1,000 recalls on this model year",
     ]);
   });
 
   it("says nothing at all from a null or a zero count, a park warning without a count among them", () => {
-    for (const recallCount of [null, 0]) {
-      for (const recallPark of [null, false, true]) {
-        const flags = redFlags(clean({ recallCount, recallPark }), SETTINGS, NOW);
-        expect(flags, `${recallCount} ${recallPark}`).toEqual([]);
+    for (const settings of [SETTINGS, LISTED]) {
+      for (const recallCount of [null, 0]) {
+        for (const recallPark of [null, false, true]) {
+          const flags = redFlags(clean({ recallCount, recallPark }), settings, NOW);
+          expect(flags, `${recallCount} ${recallPark}`).toEqual([]);
+        }
       }
     }
   });
 
   it("never says that there are no recalls, whatever the fields", () => {
-    for (const recallCount of [null, 0, 1, 2]) {
-      for (const recallPark of [null, false, true]) {
-        const line = flagsLine(redFlags(clean({ recallCount, recallPark }), SETTINGS, NOW)) ?? "";
-        expect(line).not.toMatch(/\bno recalls?\b|recall-free|no open|none open/i);
-        expect(line).not.toMatch(/\bthis car has\b/i);
+    for (const settings of [SETTINGS, LISTED]) {
+      for (const recallCount of [null, 0, 1, 2]) {
+        for (const recallPark of [null, false, true]) {
+          const line = flagsLine(redFlags(clean({ recallCount, recallPark }), settings, NOW)) ?? "";
+          expect(line).not.toMatch(/\bno recalls?\b|recall-free|no open|none open|clear|safe/i);
+          expect(line).not.toMatch(/\bthis car has\b/i);
+        }
       }
     }
   });
@@ -218,6 +242,19 @@ describe("a price that went up", () => {
     expect(codes(clean({ shownPrice: 26_000 }))).toEqual([]);
     expect(codes(clean({ shownPrice: null }))).toEqual([]);
     expect(codes(clean({ shownPrice: 20_000, price: null }))).toEqual([]);
+  });
+
+  it("is not flagged from a price or a settled price of 0, which is no price", () => {
+    // A car shown while it had no price stores a shown_price of 0: the whole price is no rise.
+    expect(codes(clean({ shownPrice: 0, price: 25_000 }))).toEqual([]);
+    expect(codes(clean({ shownPrice: null, price: 25_000 }))).toEqual([]);
+    // And a price now of 0 is no price either.
+    expect(codes(clean({ shownPrice: 0, price: 0 }))).toEqual([]);
+    expect(codes(clean({ shownPrice: 25_000, price: 0 }))).toEqual([]);
+    // A settled price of $1 is a price, and a rise from it is one.
+    expect(words(clean({ shownPrice: 1, price: 251, similarMedian: null }))).toEqual([
+      "price went up $250",
+    ]);
   });
 
   it("writes the difference as a card writes dollars", () => {
@@ -296,7 +333,7 @@ describe("the order and the line", () => {
   const everything = clean({
     titleStatus: "salvage",
     recallCount: 2,
-    recallPark: false,
+    recallPark: true,
     previousUse: "rental",
     price: 15_000,
     priceWithFees: 15_000,
@@ -346,7 +383,10 @@ describe("the order and the line", () => {
   it("gives the model each flag's code and words, and nothing else", () => {
     expect(flagsForModel(redFlags(everything, SETTINGS, NOW)).slice(0, 2)).toEqual([
       { code: "title_branded", words: "salvage title" },
-      { code: "recalls_listed", words: "2 recalls on this model year" },
+      {
+        code: "recalls_listed",
+        words: "2 recalls on this model year, with a park warning among them",
+      },
     ]);
   });
 

@@ -6,10 +6,14 @@ import {
   type CardFacts,
   cardText,
   comparisonLine,
+  comparisonOf,
+  dropLine,
   goneCardText,
+  listedPrice,
   listedWords,
   NO_PHOTOS_LINE,
   numberedCards,
+  priceAndMilesLine,
 } from "../src/listings/wording.js";
 import { DOT } from "./listing-fixtures.js";
 
@@ -88,6 +92,40 @@ describe("a car's card", () => {
     [16380, 26380, "About $10,000 under similar cars"],
   ])("compares a price of %i with a median of %i", (price, median, line) => {
     expect(comparisonLine({ price, similarMedian: median, similarCount: 12 })).toBe(line);
+  });
+
+  it("reads a price of 0 as no price: no $0, no line with dealer fees, no comparison, no drop", () => {
+    // A median of $29,000 over 40 cars would otherwise make "About $29,000 under similar cars".
+    const free = crv({ price: 0, priceWithFees: 29_000, similarMedian: 29_000 });
+    expect(card(free)).toBe(
+      [
+        "2022 Honda CR-V EX",
+        "31,204 miles",
+        `Gray${DOT}North Shore Honda`,
+        `12 miles away${DOT}listed 2 days ago`,
+      ].join("\n"),
+    );
+    expect(comparisonLine(free)).toBeNull();
+    expect(comparisonOf(free)).toBeNull();
+    expect(priceAndMilesLine({ price: 0, miles: null })).toBeNull();
+    expect(dropLine(0, 25_480)).toBeNull();
+    expect(listedPrice(0)).toBeNull();
+    expect(listedPrice(null)).toBeNull();
+    expect(listedPrice(1)).toBe(1);
+    // A price of $1 is still a price.
+    expect(card(crv({ price: 1, priceWithFees: 1, similarMedian: null }))).toContain(
+      `$1${DOT}31,204 miles`,
+    );
+  });
+
+  it("reads a median of 0 as no median: no comparison with similar cars", () => {
+    // Not "About $25,500 over similar cars", which a median of $0 over 40 cars would make.
+    const noMedian = crv({ similarMedian: 0, similarCount: 40 });
+    expect(comparisonOf(noMedian)).toBeNull();
+    expect(comparisonLine(noMedian)).toBeNull();
+    expect(card(noMedian)).not.toContain("similar cars");
+    // A median of $1 is a median.
+    expect(comparisonLine(crv({ similarMedian: 1 }))).toBe("About $25,500 over similar cars");
   });
 
   it("adds the price with dealer fees only when it is higher", () => {

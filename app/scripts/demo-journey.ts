@@ -15,7 +15,7 @@ import { DemoModel } from "../src/agent/models/demo.js";
 import { type Ambaron, createAmbaron } from "../src/app.js";
 import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
 import type { FakePayments } from "../src/billing/payments.js";
-import { PLAN_LINK } from "../src/billing/wording.js";
+import { comparisonOfferText, PLAN_LINK } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
 import { customers, searches } from "../src/db/schema.js";
@@ -512,6 +512,19 @@ async function journey(
     onFree.length > 0 && onPlus.length > 0 && !flagsOf(onFree) && flagsOf(onPlus)
       ? `the same ${name}'s card in part 2, sent on the free plan, had no flags line`
       : "the demo expected the free plan's card to have no flags line and this one to have one",
+  );
+
+  // 11. The side-by-side comparison, a Plus feature.
+  later(10);
+  begin("On Plus, the buyer asks to compare two cars side by side");
+  asked = model.answers.length;
+  await buyerTexts("Compare the 2023 CR-V and the 2019 CR-V side by side.");
+  note(
+    `the model called: ${answersSince(asked).join("; ")}; code wrote every line from the two cars' stored rows, each as its card has it`,
+  );
+  // What the same question gets on the free plan, from the same function the tool texts it with.
+  note(
+    `a buyer on the free plan who asks the same is texted, in place of the comparison: ${withoutLinks(payments, comparisonOfferText(ambaron.config)).join(" ")}`,
   );
 
   return { parts, modelAnswers: answersSince(0) };
