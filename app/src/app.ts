@@ -520,9 +520,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     const done = {
       // Before the timer pass, so the text that tells the buyer their pass has ended is planned
       // in this same housekeeping (docs/pass.md, rule 7).
-      passEnds: await passes.endExpired(),
+      passEnds: await passStep("ending the passes that have run out", () => passes.endExpired()),
       // Passes a failure of ours kept from every dealer are cancelled and refunded (docs/pass.md).
-      passFailures: await passes.refundOurFailures(),
+      passFailures: await passStep("refunding the passes a failure of ours kept from dealers", () =>
+        passes.refundOurFailures(),
+      ),
       // First of the rest, so that a text a timer wrote down in this pass is seen by the sweeps
       // below.
       timers: await timerSweep.run(),
@@ -547,6 +549,20 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       plans: await reconcileAsks("plans", () => billing.reconcile()),
       passes: await reconcileAsks("passes", () => passes.reconcile()),
     };
+  };
+  // A failure of one of the Buying Pass's steps is logged and leaves the rest of housekeeping
+  // to run, as the scheduled pass runs every few minutes: each step is keyed and under the
+  // buyer's lock, so the next housekeeping does what this one could not.
+  const passStep = async (what: string, run: () => Promise<number>): Promise<number> => {
+    try {
+      return await run();
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `pass: ${what} failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+      return 0;
+    }
   };
   // A failure of the pass is logged and leaves the rest of housekeeping done. Each ask it
   // started is already put off, so the next housekeeping runs it again.

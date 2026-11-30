@@ -4,7 +4,7 @@
 // nor is reported as live.
 
 import { and, eq, sql } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
 import { passOutreach } from "../src/billing/pass-outreach.js";
 import { readBuyerPass } from "../src/billing/pass-store.js";
@@ -167,6 +167,29 @@ describe("a pass at its end", () => {
     );
     expect(offered).toHaveLength(1);
     expect(h.ambaron.fakePayments?.passCheckouts).toHaveLength(1);
+  });
+
+  it("leaves the rest of housekeeping to run when one of the pass's steps fails, and logs one fixed line", async () => {
+    const h = harness(database, { script: passScript });
+    const { customerId } = await buyer(h);
+    const passId = await livePass(h, customerId, "5 days");
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const ended = vi
+      .spyOn(h.ambaron.passes, "endExpired")
+      .mockRejectedValueOnce(new Error("the database is away, with a buyer's words in it"));
+    try {
+      const done = await h.ambaron.housekeeping();
+      expect(done.passEnds).toBe(0);
+      // The timer pass still ran, and planned the notice.
+      expect(done.timers.planned).toBe(1);
+      expect(error.mock.calls.map((call) => String(call[0]))).toContain(
+        "pass: ending the passes that have run out failed, and the next housekeeping runs it again (Error)",
+      );
+    } finally {
+      ended.mockRestore();
+      error.mockRestore();
+    }
+    expect((await passRow(h, passId)).status).toBe("live");
   });
 
   it("is still reported as live to a buyer whose pass has time left, and no new one is made", async () => {
