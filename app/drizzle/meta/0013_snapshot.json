@@ -1,5 +1,5 @@
 {
-  "id": "3f8c5f6a-c5a7-4f1f-b537-84700766b478",
+  "id": "e8cce5b6-0301-4982-afc6-7d0f02367614",
   "prevId": "f9e8674f-b038-40b9-9c3e-fb27c4d2e986",
   "version": "7",
   "dialect": "postgresql",
@@ -831,6 +831,28 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "events_unfinished": {
+          "name": "events_unfinished",
+          "columns": [
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "arrival",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"events\".\"status\" in ('received', 'failed', 'processing')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -1226,24 +1248,6 @@
         "similar_count": {
           "name": "similar_count",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "recall_count": {
-          "name": "recall_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "recall_park": {
-          "name": "recall_park",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "recalls_checked_at": {
-          "name": "recalls_checked_at",
-          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },

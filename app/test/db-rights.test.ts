@@ -887,7 +887,7 @@ describe("the run role's rights on what listings, searches and plans need", () =
       { expiresAt: new Date(Date.now() + 365 * 86_400_000) },
       { lastSeenAt: new Date() },
       // The figure against similar cars is written when the row is inserted, or by the check:
-      // a run never changes it afterwards (drizzle/0013_listing_first_figures_and_recalls.sql).
+      // a run never changes it afterwards (drizzle/0014_listing_first_figures_and_recalls.sql).
       { similarMedian: 1 },
       { similarCount: 99 },
       // The dealer's fee and how it is shown are facts of the car: only the check refreshes them.
@@ -939,7 +939,7 @@ describe("the run role's rights on what listings, searches and plans need", () =
       ).toContain("a run stores a car before it is shown");
     }
     // A new search's first results carry the figure the desk gave the tool that saves it
-    // (drizzle/0013_listing_first_figures_and_recalls.sql), and so may the recall columns.
+    // (drizzle/0014_listing_first_figures_and_recalls.sql), and so may the recall columns.
     const [figured] = await scope.run((tx) =>
       tx
         .insert(listings)

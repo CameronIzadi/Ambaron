@@ -250,6 +250,7 @@ describe("a number that has not signed up (rules 20 and 21)", () => {
       DATABASE_URL: "postgres://unused",
       AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
       OPENAI_API_KEY: "unused",
+      CLIENT_ADDRESS_HEADER: "true-client-ip",
       PUBLIC_BASE_URL: "https://ambaron.test",
     };
     expect(loadConfig(production as NodeJS.ProcessEnv).SIGNUP_REQUIRED).toBe("on");

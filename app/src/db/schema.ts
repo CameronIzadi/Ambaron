@@ -190,6 +190,12 @@ export const events = pgTable(
   (t) => [
     uniqueIndex("events_dedupe_key").on(t.dedupeKey),
     index("events_customer_arrival").on(t.customerId, t.arrival),
+    // The unfinished events only, which stay few however long the table grows: what the
+    // worker pool's poll reads every few seconds, and what a job reads to find a buyer's
+    // oldest waiting event.
+    index("events_unfinished")
+      .on(t.customerId, t.arrival)
+      .where(sql`${t.status} in ('received', 'failed', 'processing')`),
   ],
 );
 
