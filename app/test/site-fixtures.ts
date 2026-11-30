@@ -18,7 +18,7 @@ export interface HeldAnswer {
   /** The body, sent as one chunk. */
   body?: string;
   /** Or the body in these chunks, in order. */
-  chunks?: (string | Uint8Array)[];
+  chunks?: readonly (string | Uint8Array)[];
   /** After its chunks the body never ends, until the answer is let go. */
   stall?: boolean;
   /** After its chunks the body fails. */
@@ -27,6 +27,8 @@ export interface HeldAnswer {
   headers?: Record<string, string>;
   /** Never answers: the request waits until it is aborted. */
   silent?: boolean;
+  /** Letting the answer go throws, after it has been let go. */
+  releaseFails?: boolean;
 }
 
 export interface Request {
@@ -152,6 +154,9 @@ export function heldWeb(
         held.inFlight -= 1;
         events.push(`let go ${url}`);
         letGo();
+        if (answer.releaseFails) {
+          throw new Error("letting go failed");
+        }
       },
     };
   };

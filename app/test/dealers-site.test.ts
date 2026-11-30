@@ -29,10 +29,12 @@ import {
 guardHeldWebs();
 
 const SITE = "https://northside-motors.example";
+const WWW = "https://www.northside-motors.example";
 const AGENT = "AmbaronBot/1.0 (+https://example.org/bot)";
 const NOW = new Date("2026-11-29T15:00:00.000Z");
 
 const robots = (text = ROBOTS_OPEN): HeldAnswer => ({ body: text, type: "text/plain" });
+const redirect = (location: string): HeldAnswer => ({ status: 301, headers: { location } });
 
 /** A home page that links to the given paths, with the given words for each. */
 function homeLinking(links: Record<string, string>, extra = ""): HeldAnswer {
@@ -82,6 +84,8 @@ async function readSite(
     names?: Record<string, readonly string[]>;
     robots?: HeldAnswer;
     home?: HeldAnswer;
+    /** More answers, by their whole address. */
+    more?: Record<string, HeldAnswer>;
   } = {},
 ) {
   const web = siteWeb(
@@ -89,6 +93,7 @@ async function readSite(
       [`${SITE}/robots.txt`]: options.robots ?? robots(),
       [`${SITE}/`]: options.home ?? homeLinking(links),
       ...Object.fromEntries(Object.entries(pages).map(([path, page]) => [`${SITE}${path}`, page])),
+      ...options.more,
     },
     options.names ?? {},
   );
@@ -530,8 +535,29 @@ describe("the robots file", () => {
       });
       expect(web.requests.map((request) => request.url)).toEqual([`${SITE}/robots.txt`]);
       expect(web.requests[0]?.headers["User-Agent"]).toBe(AGENT);
-      expect(web.unexpected).toEqual([]);
     }
+  });
+
+  it("applies the group that names our product token alone, and the * group only when none does", async () => {
+    // RFC 9309 section 2.2.1: a "*" that forbids a path our own group allows does not keep us out,
+    // and our own group's "Disallow" holds where "*" allows.
+    const ours = await readSite(
+      { "/contact/": { body: html("Contact", "<p>x</p>") } },
+      { "/contact/": "Contact" },
+      {
+        robots: robots("User-agent: *\nDisallow: /contact/\n\nUser-agent: AmbaronBot\nAllow: /\n"),
+      },
+    );
+    expect(ours.reading.pages).toEqual([`${SITE}/`, `${SITE}/contact/`]);
+    const theirs = await readSite(
+      {},
+      { "/contact/": "Contact" },
+      {
+        robots: robots("User-agent: AmbaronBot\nDisallow: /contact/\n\nUser-agent: *\nAllow: /\n"),
+      },
+    );
+    expect(theirs.reading.pages).toEqual([`${SITE}/`]);
+    expect(theirs.web.requests.map((request) => request.url)).not.toContain(`${SITE}/contact/`);
   });
 
   it("forbidding one later page keeps it unread and reads the rest", async () => {
@@ -544,29 +570,141 @@ describe("the robots file", () => {
     expect(reading.state).toBe("read");
   });
 
-  it("refused or failing stops the reading at robots; absent means no rules", async () => {
+  it("compares paths written the same way, with escapes of letters decoded and of a slash kept", async () => {
+    const cases: [string, string, boolean][] = [
+      ["Disallow: /contact/", "/%63ontact/", false],
+      ["Disallow: /%63ontact/", "/contact/", false],
+      ["Disallow: /%7Estaff/", "/~staff/", false],
+      ["Disallow: /~staff/", "/%7estaff/", false],
+      ["Disallow: /a%2Fb/", "/a%2fb/", false],
+      ["Disallow: /a%2Fb/", "/a/b/", true],
+      ["Disallow: /a/b/", "/a%2Fb/", true],
+    ];
+    for (const [rule, path, read] of cases) {
+      const { reading } = await readSite(
+        { [path]: { body: html("Contact", "<p>x</p>") } },
+        { [path]: "Contact" },
+        { robots: robots(`User-agent: *\n${rule}\n`) },
+      );
+      expect(reading.pages.length, `${rule} for ${path}`).toBe(read ? 2 : 1);
+    }
+  });
+
+  it("refused stops the reading at robots, and anything but a usable answer or a 404 or 410 leaves it unread", async () => {
+    const challenge = html("Just a moment...", "<p>Checking your browser</p>");
     for (const [answer, state, reason] of [
       [{ status: 403 }, "refused", SITE_REASONS.robotsRefused],
       [{ status: 401 }, "refused", SITE_REASONS.robotsRefused],
       [{ status: 429 }, "refused", SITE_REASONS.robotsRefused],
-      [{ status: 503 }, "unreadable", SITE_REASONS.robotsFailed],
+      [{ body: challenge }, "refused", SITE_REASONS.challenge],
+      [{ body: challenge, type: "text/plain" }, "refused", SITE_REASONS.challenge],
       [
-        { body: html("Just a moment...", "<p>Checking your browser</p>") },
+        {
+          body: `User-agent: *\nAllow: /\n# <script src="/cdn-cgi/challenge-platform/x"></script>`,
+          type: "text/plain",
+        },
         "refused",
         SITE_REASONS.challenge,
+      ],
+      [{ status: 503 }, "unreadable", SITE_REASONS.robotsFailed],
+      [{ status: 500 }, "unreadable", SITE_REASONS.robotsFailed],
+      [{ status: 400 }, "unreadable", SITE_REASONS.robotsFailed],
+      [{ status: 302 }, "unreadable", SITE_REASONS.robotsFailed],
+      [{ status: 204 }, "unreadable", SITE_REASONS.robotsFailed],
+      [{ body: html("Page not found", "<p>Sorry</p>") }, "unreadable", SITE_REASONS.robotsFailed],
+      [
+        { chunks: ["User-agent: *\nAllow: /\n", "#".repeat(600 * 1024)], type: "text/plain" },
+        "unreadable",
+        SITE_REASONS.robotsTooComplex,
       ],
     ] as const) {
       const web = siteWeb({ [`${SITE}/robots.txt`]: answer });
       const reading = await reader(web).read({ website: SITE });
-      expect(reading, JSON.stringify(answer)).toMatchObject({ state, stoppedAt: "robots", reason });
+      expect(reading, JSON.stringify(answer).slice(0, 80)).toMatchObject({
+        state,
+        stoppedAt: "robots",
+        reason,
+      });
       expect(web.requests).toHaveLength(1);
     }
-    const absent = await readSite({}, {}, { robots: { status: 404 } });
-    expect(absent.reading.state).toBe("read");
-    expect(absent.reading.pages).toEqual([`${SITE}/`]);
+    for (const status of [404, 410]) {
+      const absent = await readSite({}, {}, { robots: { status } });
+      expect(absent.reading.state).toBe("read");
+      expect(absent.reading.pages).toEqual([`${SITE}/`]);
+    }
   });
 
-  it("is never fetched for a robots file that times out, and the reading is unreadable", async () => {
+  it("is not parsed when it is over a bound, however small the file", async () => {
+    // A thousand agents over a thousand rules: some 30 KB, and a million copies in the parser.
+    const agents = Array.from({ length: 1000 }, (_, at) => `User-agent: bot${at}`).join("\n");
+    const rules = Array.from({ length: 1000 }, (_, at) => `Disallow: /p${at}`).join("\n");
+    const groups = Array.from({ length: 2500 }, (_, at) => `User-agent: b${at}\nDisallow: /x`).join(
+      "\n",
+    );
+    for (const text of [
+      `${agents}\n${rules}\n`,
+      groups,
+      `User-agent: *\nDisallow: /${"a".repeat(3000)}\n`,
+      `User-agent: *\n${"Disallow: /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n".repeat(1200)}`,
+      `${"Sitemap: /s\n".repeat(20_001)}`,
+    ]) {
+      const web = siteWeb({ [`${SITE}/robots.txt`]: robots(text) });
+      expect(await reader(web).read({ website: SITE }), text.slice(0, 40)).toMatchObject({
+        state: "unreadable",
+        stoppedAt: "robots",
+        reason: SITE_REASONS.robotsTooComplex,
+      });
+    }
+  });
+
+  it("follows a robots redirect only to /robots.txt on the same site, checked first", async () => {
+    // To the www host's robots file: followed, its rules apply, and it is that host's file too.
+    const followed = siteWeb({
+      [`${SITE}/robots.txt`]: redirect(`${WWW}/robots.txt`),
+      [`${WWW}/robots.txt`]: robots("User-agent: *\nDisallow: /staff/\n"),
+      [`${SITE}/`]: homeLinking({ "/staff/": "Staff" }),
+    });
+    const reading = await reader(followed).read({ website: SITE });
+    expect(reading.state).toBe("read");
+    expect(followed.requests.map((request) => request.url)).toEqual([
+      `${SITE}/robots.txt`,
+      `${WWW}/robots.txt`,
+      `${SITE}/`,
+    ]);
+    for (const location of [
+      "/sitemap.xml",
+      `${WWW}/`,
+      `${WWW}/robots.txt?x=1`,
+      "https://other-dealer.example/robots.txt",
+      "https://user@www.northside-motors.example/robots.txt",
+      "https://www.northside-motors.example:443/robots.txt",
+      "http://www.northside-motors.example/robots.txt",
+    ]) {
+      const web = siteWeb({ [`${SITE}/robots.txt`]: redirect(location) });
+      expect(await reader(web).read({ website: SITE }), location).toMatchObject({
+        state: "unreadable",
+        stoppedAt: "robots",
+        reason: SITE_REASONS.robotsFailed,
+      });
+      expect(
+        web.requests.map((request) => request.url),
+        location,
+      ).toEqual([`${SITE}/robots.txt`]);
+    }
+    // Back to a robots file already asked for, or on past two redirects: not asked again.
+    const loop = siteWeb({
+      [`${SITE}/robots.txt`]: redirect(`${WWW}/robots.txt`),
+      [`${WWW}/robots.txt`]: redirect(`${SITE}/robots.txt`),
+    });
+    expect(await reader(loop).read({ website: SITE })).toMatchObject({
+      state: "unreadable",
+      stoppedAt: "robots",
+      reason: SITE_REASONS.robotsFailed,
+    });
+    expect(loop.requests).toHaveLength(2);
+  });
+
+  it("is unreadable when it does not answer in time", async () => {
     const web = siteWeb({ [`${SITE}/robots.txt`]: { silent: true } });
     const reading = await reader(web, { timeoutMs: 200 }).read({ website: SITE });
     expect(reading).toMatchObject({
@@ -579,44 +717,113 @@ describe("the robots file", () => {
 
 describe("a site that refuses", () => {
   it("on the home page is recorded with its step, and nothing more is asked", async () => {
-    const web = siteWeb({ [`${SITE}/robots.txt`]: robots(), [`${SITE}/`]: { status: 403 } });
-    const reading = await reader(web).read({ website: SITE });
-    expect(reading).toMatchObject({
+    for (const status of [401, 403, 429]) {
+      const web = siteWeb({ [`${SITE}/robots.txt`]: robots(), [`${SITE}/`]: { status } });
+      const reading = await reader(web).read({ website: SITE });
+      expect(reading).toMatchObject({
+        state: "refused",
+        stoppedAt: "home",
+        reason: SITE_REASONS.refused,
+        pages: [],
+      });
+      expect(web.requests.map((request) => request.url)).toEqual([
+        `${SITE}/robots.txt`,
+        `${SITE}/`,
+      ]);
+    }
+  });
+
+  it("stays a refusal when letting the connection go fails", async () => {
+    const web = siteWeb({
+      [`${SITE}/robots.txt`]: robots(),
+      [`${SITE}/`]: { status: 403, body: "Forbidden", releaseFails: true },
+    });
+    expect(await reader(web).read({ website: SITE })).toMatchObject({
       state: "refused",
       stoppedAt: "home",
       reason: SITE_REASONS.refused,
-      pages: [],
     });
-    expect(web.requests.map((request) => request.url)).toEqual([`${SITE}/robots.txt`, `${SITE}/`]);
   });
 
-  it("on a later page keeps what the earlier pages showed, and asks for no page after it", async () => {
-    const { reading, web } = await readSite(
-      {
-        "/contact-us/": { status: 403 },
-        "/staff/": staffPage([
-          { name: "X", title: "Internet Sales Manager", address: "x@northside-motors.example" },
-        ]),
-      },
-      { "/contact-us/": "Contact", "/staff/": "Staff" },
-      {
-        home: homeLinking(
-          { "/contact-us/": "Contact", "/staff/": "Staff" },
-          `<footer>Powered by DealerOn</footer>`,
-        ),
-      },
-    );
+  it("on a later page, by status or by challenge, keeps what the earlier pages showed and asks nothing after it", async () => {
+    const staff = staffPage([
+      { name: "X", title: "Internet Sales Manager", address: "x@northside-motors.example" },
+      { name: "Y", title: "Sales Consultant", address: "y@northside-motors.example" },
+    ]);
+    for (const [answer, reason] of [
+      [{ status: 403 }, SITE_REASONS.refused],
+      [{ status: 429 }, SITE_REASONS.refused],
+      [{ body: html("Just a moment...", "<p>Checking</p>") }, SITE_REASONS.challenge],
+      [{ body: html("Access Denied", "<p>No</p>") }, SITE_REASONS.challenge],
+      [
+        { body: `<script src="/_sec/cp_challenge/x.js"></script>`, type: "text/plain" },
+        SITE_REASONS.challenge,
+      ],
+    ] as const) {
+      const { reading, web } = await readSite(
+        { "/contact-us/": answer, "/staff/": staff },
+        {},
+        {
+          home: homeLinking(
+            { "/contact-us/": "Contact", "/staff/": "Staff" },
+            `<p>Sales: sales@northside-motors.example</p><footer>Powered by DealerOn</footer>`,
+          ),
+        },
+      );
+      expect(reading, reason).toMatchObject({
+        state: "refused",
+        stoppedAt: "later_page",
+        reason,
+        pages: [`${SITE}/`],
+        siteMaker: "DealerOn",
+        address: { address: "sales@northside-motors.example", kind: "role" },
+      });
+      expect(web.requests.map((request) => request.url)).toEqual([
+        `${SITE}/robots.txt`,
+        `${SITE}/`,
+        `${SITE}/contact-us/`,
+      ]);
+    }
+  });
+
+  it("at the www host's robots file, on the home page or a later one, is recorded at robots and nothing more is asked", async () => {
+    const home = siteWeb({
+      [`${SITE}/robots.txt`]: robots(),
+      [`${SITE}/`]: redirect(`${WWW}/`),
+      [`${WWW}/robots.txt`]: { status: 403 },
+    });
+    expect(await reader(home).read({ website: SITE })).toMatchObject({
+      state: "refused",
+      stoppedAt: "robots",
+      reason: SITE_REASONS.robotsRefused,
+    });
+    expect(home.requests.map((request) => request.url)).toEqual([
+      `${SITE}/robots.txt`,
+      `${SITE}/`,
+      `${WWW}/robots.txt`,
+    ]);
+    const later = siteWeb({
+      [`${SITE}/robots.txt`]: robots(),
+      [`${SITE}/`]: homeLinking({ "/contact/": "Contact", "/staff/": "Staff" }),
+      [`${SITE}/contact/`]: redirect(`${WWW}/contact/`),
+      [`${WWW}/robots.txt`]: { body: html("Just a moment...", "<p>Checking</p>") },
+    });
+    const reading = await reader(later).read({ website: SITE });
     expect(reading).toMatchObject({
       state: "refused",
-      stoppedAt: "later_page",
-      reason: SITE_REASONS.refused,
+      stoppedAt: "robots",
+      reason: SITE_REASONS.challenge,
       pages: [`${SITE}/`],
-      siteMaker: "DealerOn",
     });
-    expect(web.requests.map((request) => request.url)).not.toContain(`${SITE}/staff/`);
+    expect(later.requests.map((request) => request.url)).toEqual([
+      `${SITE}/robots.txt`,
+      `${SITE}/`,
+      `${SITE}/contact/`,
+      `${WWW}/robots.txt`,
+    ]);
   });
 
-  it("with a challenge page served as 200 is refused, home or later", async () => {
+  it("with a challenge page served as 200 on the home page is refused", async () => {
     for (const title of ["Just a moment...", "Access Denied", "Attention Required! | Cloudflare"]) {
       const web = siteWeb({
         [`${SITE}/robots.txt`]: robots(),
@@ -877,70 +1084,197 @@ describe("the public web, before every request and after every redirect", () => 
   });
 
   it("follows a redirect by hand only to the same site, over https, at a public address, and twice at most", async () => {
-    const redirect = (location: string): HeldAnswer => ({ status: 301, headers: { location } });
     const cases: [
       HeldAnswer,
       Record<string, HeldAnswer>,
       Record<string, readonly string[]>,
-      string,
+      object,
     ][] = [
-      [redirect("https://another-dealer.example/"), {}, {}, SITE_REASONS.redirectAway],
-      [redirect("http://northside-motors.example/"), {}, {}, SITE_REASONS.redirectAway],
       [
-        redirect("https://www.northside-motors.example/"),
+        redirect("https://another-dealer.example/"),
+        {},
+        {},
+        { stoppedAt: "home", reason: SITE_REASONS.redirectAway },
+      ],
+      [
+        redirect("http://northside-motors.example/"),
+        {},
+        {},
+        { stoppedAt: "home", reason: SITE_REASONS.redirectAway },
+      ],
+      [
+        // The www host's robots file is asked for first, and its name is not public.
+        redirect(`${WWW}/`),
         {},
         { "www.northside-motors.example": ["10.0.0.7"] },
-        SITE_REASONS.notPublic,
+        { stoppedAt: "robots", reason: SITE_REASONS.notPublic },
       ],
       [
-        redirect("https://www.northside-motors.example/a"),
+        redirect(`${WWW}/a`),
         {
-          "https://www.northside-motors.example/robots.txt": robots(),
-          "https://www.northside-motors.example/a": redirect("/b"),
-          "https://www.northside-motors.example/b": redirect("/c"),
+          [`${WWW}/robots.txt`]: robots(),
+          [`${WWW}/a`]: redirect("/b"),
+          [`${WWW}/b`]: redirect("/c"),
         },
         {},
-        SITE_REASONS.tooManyRedirects,
+        { stoppedAt: "home", reason: SITE_REASONS.tooManyRedirects },
       ],
+      [
+        // Back to an address already asked for: not asked again.
+        redirect("/a"),
+        { [`${SITE}/a`]: redirect("/") },
+        {},
+        { stoppedAt: "home", reason: SITE_REASONS.repeated },
+      ],
+      [{ status: 302 }, {}, {}, { stoppedAt: "home", reason: SITE_REASONS.failed }],
     ];
-    for (const [home, more, names, reason] of cases) {
+    for (const [home, more, names, expected] of cases) {
       const web = siteWeb({ [`${SITE}/robots.txt`]: robots(), [`${SITE}/`]: home, ...more }, names);
       const reading = await reader(web).read({ website: SITE });
-      expect(reading, reason).toMatchObject({ state: "unreadable", stoppedAt: "home", reason });
-      expect(
-        web.requests.every((request) => request.headers["Accept-Encoding"] === "identity"),
-      ).toBe(true);
-      expect(web.unexpected).toEqual([]);
+      expect(reading, JSON.stringify(expected)).toMatchObject({ state: "unreadable", ...expected });
+      expect(new Set(web.requests.map((request) => request.url)).size).toBe(web.requests.length);
     }
-    // To the www. host of the same site it is followed, and that host's robots file is read.
+  });
+
+  it("follows a redirect to the www host after reading that host's robots file, and not where it forbids", async () => {
     const web = siteWeb({
       [`${SITE}/robots.txt`]: robots(),
-      [`${SITE}/`]: redirect("https://www.northside-motors.example/"),
-      "https://www.northside-motors.example/robots.txt": robots(),
-      "https://www.northside-motors.example/": { body: html("Northside", "<p>Hi</p>") },
+      [`${SITE}/`]: redirect(`${WWW}/`),
+      [`${WWW}/robots.txt`]: robots(),
+      [`${WWW}/`]: { body: html("Northside", "<p>Hi</p>") },
     });
     const reading = await reader(web).read({ website: SITE });
     expect(reading.state).toBe("read");
-    expect(reading.pages).toEqual(["https://www.northside-motors.example/"]);
+    expect(reading.pages).toEqual([`${WWW}/`]);
     expect(web.requests.map((request) => request.url)).toEqual([
       `${SITE}/robots.txt`,
       `${SITE}/`,
-      "https://www.northside-motors.example/robots.txt",
-      "https://www.northside-motors.example/",
+      `${WWW}/robots.txt`,
+      `${WWW}/`,
     ]);
-    expect(web.unexpected).toEqual([]);
-    // And not followed when that host's rules forbid the page.
     const forbidden = siteWeb({
       [`${SITE}/robots.txt`]: robots(),
-      [`${SITE}/`]: redirect("https://www.northside-motors.example/"),
-      "https://www.northside-motors.example/robots.txt": robots("User-agent: *\nDisallow: /\n"),
+      [`${SITE}/`]: redirect(`${WWW}/`),
+      [`${WWW}/robots.txt`]: robots("User-agent: *\nDisallow: /\n"),
     });
     expect(await reader(forbidden).read({ website: SITE })).toMatchObject({
       state: "refused",
-      stoppedAt: "home",
+      stoppedAt: "robots",
       reason: SITE_REASONS.robotsForbids,
     });
-    expect(forbidden.unexpected).toEqual([]);
+    expect(forbidden.requests.map((request) => request.url)).toEqual([
+      `${SITE}/robots.txt`,
+      `${SITE}/`,
+      `${WWW}/robots.txt`,
+    ]);
+  });
+
+  it("checks a redirect in full before any robots file is asked for on its behalf", async () => {
+    for (const location of [
+      "https://user@www.northside-motors.example/",
+      "https://user:pw@www.northside-motors.example/",
+      "https://www.northside-motors.example:443/",
+      "https://www.northside-motors.example:8443/",
+      "//www.northside-motors.example:443/",
+      "https:www.northside-motors.example:443/",
+      "https://www.northside-motors.example\t:443/",
+      "https://93.184.215.14/",
+      "https://www.other-dealer.example/",
+    ]) {
+      const web = siteWeb({ [`${SITE}/robots.txt`]: robots(), [`${SITE}/`]: redirect(location) });
+      expect(await reader(web).read({ website: SITE }), location).toMatchObject({
+        state: "unreadable",
+        stoppedAt: "home",
+        reason: SITE_REASONS.redirectAway,
+      });
+      expect(
+        web.requests.map((request) => request.url),
+        location,
+      ).toEqual([`${SITE}/robots.txt`, `${SITE}/`]);
+    }
+  });
+
+  it("checks a link in full before any robots file is asked for on its behalf, against the page's base", async () => {
+    const { reading, web } = await readSite(
+      {},
+      {},
+      {
+        home: {
+          body: html(
+            "Northside",
+            `<a href="https://user@www.northside-motors.example/contact/">Contact</a>
+             <a href="https://www.northside-motors.example:443/staff/">Staff</a>
+             <a href="//other-dealer.example/about/">About</a>`,
+          ),
+        },
+      },
+    );
+    expect(reading.pages).toEqual([`${SITE}/`]);
+    expect(web.requests.map((request) => request.url)).toEqual([`${SITE}/robots.txt`, `${SITE}/`]);
+    // A base element is honoured, and what it gives is held to the same site.
+    const based = await readSite(
+      {},
+      {},
+      {
+        home: {
+          body: html(
+            "Northside",
+            `<a href="contact/">Contact</a>`,
+            `<base href="https://www.northside-motors.example/en/">`,
+          ),
+        },
+        more: {
+          [`${WWW}/robots.txt`]: robots(),
+          [`${WWW}/en/contact/`]: { body: html("Contact", "<p>x</p>") },
+        },
+      },
+    );
+    expect(based.reading.pages).toEqual([`${SITE}/`, `${WWW}/en/contact/`]);
+    const elsewhere = await readSite(
+      {},
+      {},
+      {
+        home: {
+          body: html(
+            "Northside",
+            `<a href="contact/">Contact</a>`,
+            `<base href="https://other-dealer.example/">`,
+          ),
+        },
+      },
+    );
+    expect(elsewhere.web.requests.map((request) => request.url)).toEqual([
+      `${SITE}/robots.txt`,
+      `${SITE}/`,
+    ]);
+  });
+
+  it("keeps a page's address without its query or fragment, and follows no link to a form's action", async () => {
+    const { reading, web } = await readSite(
+      {
+        "/contact/?utm_source=jo.pell%40mail.example": {
+          body: html(
+            "Contact",
+            `<form action="/contact/submit"><input type="email" name="email"><textarea name="m"></textarea></form>`,
+          ),
+        },
+      },
+      {},
+      {
+        home: {
+          body: html(
+            "Northside",
+            `<a href="/contact/?utm_source=jo.pell%40mail.example#top">Contact</a>
+             <a href="/lead/send">Our team</a>
+             <form action="/lead/send"><input type="email" name="email"></form>`,
+          ),
+        },
+      },
+    );
+    expect(reading.pages).toEqual([`${SITE}/`, `${SITE}/contact/`]);
+    expect(reading.form?.url).toBe(`${SITE}/contact/`);
+    expect(JSON.stringify(reading)).not.toContain("utm_source");
+    expect(web.requests.map((request) => request.url)).not.toContain(`${SITE}/lead/send`);
   });
 });
 

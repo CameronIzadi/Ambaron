@@ -8,16 +8,17 @@
  * code.
  *
  * What it does: the robots file first, under an honest agent name (DEALER_SITE_USER_AGENT); then
- * at most three pages of the dealer's own site, one request at a time with a pause between, each
- * address held to the public web before the request and after every redirect, and each request
- * made to an address that was checked. A refusal is an answer: it is recorded with its step, and
- * nothing is tried again or around it. It reads what a visitor can see and runs no script.
+ * at most three pages of the dealer's own site, one request at a time with a pause before each but
+ * the first, every link and redirect checked in full before anything is asked for on its behalf,
+ * each address held to the public web, and each request made once to an address that was checked.
+ * Only a usable robots answer, or an explicit 404 or 410, lets a page be read. A refusal is an
+ * answer: it is recorded with its step, and nothing more is asked of the site. It reads what a
+ * visitor can see and runs no script.
  *
  * Read for it on 2026-11-29: RFC 9309 (the robots exclusion protocol) for how a robots file is
  * read and what its answers mean, and the README of robots-parser for how it matches an agent.
  */
 
-import robotsModule from "robots-parser";
 import {
   agentNameFault,
   agentToken,
@@ -48,21 +49,16 @@ import {
   readPage,
   type SeenAddress,
 } from "./site-page.js";
+import { ROBOTS_BOUNDS, type RobotsRules, robotsAllow, robotsRules } from "./site-robots.js";
 import { emailFault } from "./types.js";
-
-// robots-parser is a CommonJS module whose own types call its export a default one: under
-// Node's ES modules the default import is the function itself, under some loaders it sits on
-// .default. Either way the same function is called.
-const robotsParser = ((robotsModule as unknown as { default?: unknown }).default ??
-  robotsModule) as unknown as (url: string, text: string) => Rules;
 
 /** The most pages read on one site. */
 export const SITE_PAGES_MAX = 3;
 /** The most redirects followed for one request. */
 const REDIRECTS_MAX = 2;
-/** The largest robots file read. RFC 9309 asks a reader to take at least 500 KiB. */
-const ROBOTS_MAX_BYTES = 512 * 1024;
-/** How long one request may take, its body included. */
+/** The most hosts whose robots files one reading asks for: the site's name and its www form. */
+const ROBOTS_HOSTS_MAX = 2;
+/** How long one request may take, its lookup and its body included. */
 const TIMEOUT_MS = 10_000;
 
 /** The local parts that mark a sales address, compared with dots, dashes and underscores taken out. */
@@ -155,13 +151,11 @@ export interface OwnSiteOptions {
 }
 
 type Stop = { state: "refused" | "unreadable"; reason: string };
-type Got = { body: Uint8Array; contentType: string | null; url: string };
 /** What one request came back with. */
 type Answer =
   | { kind: "stop"; stop: Stop }
   | { kind: "status"; status: number; location: string | null }
   | { kind: "body"; status: number; contentType: string | null; body: Uint8Array };
-type Rules = { isAllowed(url: string, ua?: string): boolean | undefined };
 
 export class OwnSiteReader implements DealerSiteReader {
   readonly name = "own-site";
@@ -215,54 +209,9 @@ export class OwnSiteReader implements DealerSiteReader {
     return reading;
   }
 
-  /** For Visit: one request, through the checks, with redirects followed by hand. */
-  async get(
-    url: URL,
-    accept: string,
-    maxBytes: number,
-    first: boolean,
-    /** Asked before a redirect is followed: the robots rules of where it leads. */
-    mayFollow: (next: URL) => Promise<Stop | undefined> = async () => undefined,
-  ): Promise<Got | Stop> {
-    let at = url;
-    for (let redirects = 0; ; redirects += 1) {
-      if (!first || redirects > 0) {
-        await this.sleep(this.options.pauseMs);
-      }
-      const answer = await this.once(at, accept, maxBytes);
-      if (answer.kind === "stop") {
-        return answer.stop;
-      }
-      if (answer.kind === "status") {
-        const { status, location } = answer;
-        if (status >= 300 && status < 400 && location !== null) {
-          if (redirects >= REDIRECTS_MAX) {
-            return { state: "unreadable", reason: SITE_REASONS.tooManyRedirects };
-          }
-          let next: URL;
-          try {
-            next = new URL(location, at);
-          } catch {
-            return { state: "unreadable", reason: SITE_REASONS.redirectAway };
-          }
-          if (next.protocol !== "https:" || !sameSite(next.hostname, url.hostname)) {
-            return { state: "unreadable", reason: SITE_REASONS.redirectAway };
-          }
-          next.hash = "";
-          // The page it leads to is read only when that host's robots rules allow it too.
-          const held = await mayFollow(next);
-          if (held) {
-            return held;
-          }
-          at = next;
-          continue;
-        }
-        return status === 401 || status === 403 || status === 429
-          ? { state: "refused", reason: `status:${status}` }
-          : { state: "unreadable", reason: `status:${status}` };
-      }
-      return { body: answer.body, contentType: answer.contentType, url: at.href };
-    }
+  /** For Visit: the pause before every request to the site but the first. */
+  pause(): Promise<void> {
+    return this.sleep(this.options.pauseMs);
   }
 
   /**
@@ -367,10 +316,66 @@ export class OwnSiteReader implements DealerSiteReader {
   }
 }
 
-/** One reading of one site: the robots files, the pages, and what is chosen from them. */
+/** A robots file's answer for a host: its rules, none (an explicit 404 or 410), or a stop. */
+type RobotsAnswer = { rules: RobotsRules | null } | Stop;
+
+/** A page's address as a reading keeps it: no query and no fragment. */
+const kept = (url: URL) => `${url.origin}${url.pathname}`;
+
+const isHtml = (contentType: string | null) =>
+  ["text/html", "application/xhtml+xml"].includes(mediaType(contentType));
+
+/**
+ * A link or a redirect's target, checked in full before anything is asked for on its behalf,
+ * its robots file included: resolved against `base`, https, no credentials and no port as
+ * written (an explicit ":443" too, which the parser would drop), held to the public web and to
+ * the same site. Undefined when it is not one to follow. The fragment is dropped.
+ */
+export function sameSiteTarget(raw: string, base: URL, site: URL): URL | undefined {
+  // The parser drops tabs and line breaks anywhere in an address, so the check does too.
+  const written = raw.replace(/[\t\n\r]/g, "").trim();
+  const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:/.exec(written);
+  let authority: string | undefined;
+  if (scheme) {
+    authority = written
+      .slice(scheme[0].length)
+      .replace(/^[\\/]*/, "")
+      .split(/[\\/?#]/)[0];
+  } else if (/^[\\/]{2}/.test(written)) {
+    authority = written.replace(/^[\\/]*/, "").split(/[\\/?#]/)[0];
+  }
+  if (authority !== undefined && /[@:]/.test(authority)) {
+    return undefined;
+  }
+  let url: URL;
+  try {
+    url = new URL(written, base);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.port !== "") {
+    return undefined;
+  }
+  url.hash = "";
+  const checked = publicSiteUrl(url.href);
+  if (!checked || !sameSite(checked.hostname, site.hostname)) {
+    return undefined;
+  }
+  return checked;
+}
+
+/**
+ * One reading of one site: the robots files, the pages, and what is chosen from them. Every
+ * request goes through `request`, which asks for no address twice and nothing at all once the
+ * site has refused.
+ */
 class Visit {
+  private site = new URL("https://site.invalid/");
   private requests = 0;
-  private readonly robots = new Map<string, Rules | null | Stop>();
+  private stopped = false;
+  private readonly asked = new Set<string>();
+  private readonly robots = new Map<string, RobotsAnswer>();
+  private readonly robotsHosts = new Set<string>();
   private readonly read: { page: Page; url: string; kind: string }[] = [];
 
   constructor(
@@ -379,80 +384,132 @@ class Visit {
     private readonly reading: SiteReading,
   ) {}
 
+  /** Records where and why the reading stopped. A refusal ends every further request. */
   private stop(step: SiteStep, stop: Stop): void {
     this.reading.state = stop.state;
     this.reading.stoppedAt = step;
-    this.reading.reason = stop.reason.startsWith("status:")
-      ? stop.state === "refused"
-        ? step === "robots"
-          ? SITE_REASONS.robotsRefused
-          : SITE_REASONS.refused
-        : step === "robots"
-          ? SITE_REASONS.robotsFailed
-          : SITE_REASONS.failed
-      : step === "robots" && stop.reason === SITE_REASONS.failed
-        ? SITE_REASONS.robotsFailed
-        : stop.reason;
+    this.reading.reason = stop.reason;
+    if (stop.state === "refused") {
+      this.stopped = true;
+    }
   }
 
-  private async get(
-    url: URL,
-    accept: string,
-    maxBytes: number,
-    mayFollow?: (next: URL) => Promise<Stop | undefined>,
-  ): Promise<Got | Stop> {
-    const first = this.requests === 0;
+  /** One request, with the pause before it; "repeated" for an address already asked for. */
+  private async request(url: URL, accept: string, maxBytes: number): Promise<Answer | "repeated"> {
+    if (this.stopped) {
+      throw new Error("no request is made after the site has refused");
+    }
+    if (this.asked.has(url.href)) {
+      return "repeated";
+    }
+    this.asked.add(url.href);
+    if (this.requests > 0) {
+      await this.reader.pause();
+    }
     this.requests += 1;
-    return this.reader.get(url, accept, maxBytes, first, mayFollow);
+    return this.reader.once(url, accept, maxBytes);
   }
 
-  /** A redirect of a page is followed only where the robots rules of its host allow it. */
-  private readonly mayFollow = async (next: URL): Promise<Stop | undefined> => {
-    const may = await this.allowed(next);
-    return may === true
-      ? undefined
-      : may === false
-        ? { state: "refused", reason: SITE_REASONS.robotsForbids }
-        : may;
-  };
-
-  /** The robots rules for a host, read once: null means none (a 404), a Stop means do not read. */
-  private async robotsFor(host: string): Promise<Rules | null | Stop> {
-    const kept = this.robots.get(host);
-    if (kept !== undefined) {
-      return kept;
+  /** The robots rules for a host, read once. */
+  private async robotsFor(host: string): Promise<RobotsAnswer> {
+    const known = this.robots.get(host);
+    if (known !== undefined) {
+      return known;
     }
     const found = await this.fetchRobots(host);
     this.robots.set(host, found);
     return found;
   }
 
-  private async fetchRobots(host: string): Promise<Rules | null | Stop> {
-    const url = new URL(`https://${host}/robots.txt`);
-    const got = await this.get(url, "text/plain", ROBOTS_MAX_BYTES);
-    if ("state" in got) {
-      // A robots file that is not there is no rules (RFC 9309, "unavailable").
-      return got.reason === "status:404" || got.reason === "status:410" ? null : got;
-    }
-    const text = new TextDecoder().decode(got.body);
-    if (mediaType(got.contentType).includes("html")) {
-      // A challenge served in the robots file's place is a refusal; any other HTML is no rules.
-      return bodyShowsChallenge(text) ? { state: "refused", reason: SITE_REASONS.challenge } : null;
-    }
-    return robotsParser(url.href, text);
-  }
-
-  /** Whether the robots rules let our agent and every agent read this page. */
-  private async allowed(page: URL): Promise<boolean | Stop> {
-    const rules = await this.robotsFor(page.hostname);
-    if (rules && "state" in rules) {
-      return rules;
-    }
-    if (!rules) {
+  /** A robots host may be asked for only while fewer than ROBOTS_HOSTS_MAX have been. */
+  private mayAskRobotsOf(host: string): boolean {
+    if (this.robotsHosts.has(host)) {
       return true;
     }
-    const { token } = this.reader.agent;
-    return rules.isAllowed(page.href, token) === true && rules.isAllowed(page.href, "*") === true;
+    if (this.robotsHosts.size >= ROBOTS_HOSTS_MAX) {
+      return false;
+    }
+    this.robotsHosts.add(host);
+    return true;
+  }
+
+  /**
+   * A host's robots file. Only a usable answer (a 200 that is not HTML, whole, carrying no
+   * challenge's marks, and inside the bounds) gives rules, and only an explicit 404 or 410 means
+   * there are none. A redirect is followed only to /robots.txt on the same site, checked in full
+   * first. 401, 403, 429 or a challenge is a refusal; anything else leaves the site unread.
+   */
+  private async fetchRobots(host: string): Promise<RobotsAnswer> {
+    const unreadable = (reason: string): Stop => ({ state: "unreadable", reason });
+    if (!this.mayAskRobotsOf(host)) {
+      return unreadable(SITE_REASONS.robotsFailed);
+    }
+    let at = new URL(`https://${host}/robots.txt`);
+    for (let redirects = 0; ; redirects += 1) {
+      const answer = await this.request(at, "text/plain", ROBOTS_BOUNDS.bytes);
+      if (answer === "repeated") {
+        return unreadable(SITE_REASONS.robotsFailed);
+      }
+      if (answer.kind === "stop") {
+        const reason = answer.stop.reason;
+        return unreadable(
+          reason === SITE_REASONS.tooLarge
+            ? SITE_REASONS.robotsTooComplex
+            : reason === SITE_REASONS.failed
+              ? SITE_REASONS.robotsFailed
+              : reason,
+        );
+      }
+      if (answer.kind === "status") {
+        const { status, location } = answer;
+        if (status === 404 || status === 410) {
+          return { rules: null };
+        }
+        if (status === 401 || status === 403 || status === 429) {
+          return { state: "refused", reason: SITE_REASONS.robotsRefused };
+        }
+        if (status < 300 || status >= 400 || location === null || redirects >= REDIRECTS_MAX) {
+          return unreadable(SITE_REASONS.robotsFailed);
+        }
+        const next = sameSiteTarget(location, at, this.site);
+        if (next === undefined || !(next.pathname === "/robots.txt" && next.search === "")) {
+          return unreadable(SITE_REASONS.robotsFailed);
+        }
+        if (!this.mayAskRobotsOf(next.hostname)) {
+          return unreadable(SITE_REASONS.robotsFailed);
+        }
+        at = next;
+        continue;
+      }
+      const text = new TextDecoder().decode(answer.body);
+      if (bodyShowsChallenge(text)) {
+        return { state: "refused", reason: SITE_REASONS.challenge };
+      }
+      if (answer.status !== 200 || isHtml(answer.contentType)) {
+        return unreadable(SITE_REASONS.robotsFailed);
+      }
+      const rules = robotsRules(text, `https://${host}/robots.txt`);
+      if (rules === "tooComplex") {
+        return unreadable(SITE_REASONS.robotsTooComplex);
+      }
+      if (at.hostname !== host && !this.robots.has(at.hostname)) {
+        // The file a redirect led to is that host's own robots file too.
+        const theirs = robotsRules(text, at.href);
+        if (theirs !== "tooComplex") {
+          this.robots.set(at.hostname, { rules: theirs });
+        }
+      }
+      return { rules };
+    }
+  }
+
+  /** Whether the robots rules let our agent read this page, or why it may not be asked. */
+  private async allowed(page: URL): Promise<boolean | Stop> {
+    const robots = await this.robotsFor(page.hostname);
+    if ("state" in robots) {
+      return robots;
+    }
+    return robots.rules === null || robotsAllow(robots.rules, page, this.reader.agent.token);
   }
 
   async run(): Promise<void> {
@@ -461,6 +518,7 @@ class Visit {
       this.stop("home", { state: "unreadable", reason: SITE_REASONS.notHttps });
       return;
     }
+    this.site = site;
     const home = new URL("/", site);
     const mayRead = await this.allowed(home);
     if (mayRead !== true) {
@@ -474,21 +532,23 @@ class Visit {
     if (!first || first === "refused") {
       return;
     }
-    for (const next of this.nextPages(first)) {
-      if (this.reading.pages.length >= SITE_PAGES_MAX) {
+    for (const next of this.nextPages(first.page, first.url)) {
+      if (this.stopped || this.reading.pages.length >= SITE_PAGES_MAX) {
         break;
       }
-      const url = new URL(next.url);
-      const may = await this.allowed(url);
+      if (this.asked.has(next.url.href)) {
+        continue;
+      }
+      const may = await this.allowed(next.url);
       if (may !== true) {
         if (may !== false && may.state === "refused") {
-          this.stop("later_page", may);
+          this.stop("robots", may);
           break;
         }
         // A page the rules keep from us, or another host's rules we could not read: not read.
         continue;
       }
-      const read = await this.page(url, next.kind);
+      const read = await this.page(next.url, next.kind);
       if (read === "refused") {
         break;
       }
@@ -496,75 +556,135 @@ class Visit {
     this.choose();
   }
 
-  /** Reads one page. Undefined when the home page stopped the reading; "refused" on a refusal. */
-  private async page(url: URL, kind: string): Promise<Page | "refused" | undefined> {
+  /**
+   * Reads one page, following its redirects by hand. The page and where it ended, undefined when
+   * it was not read, or "refused" when the site refused. Only the home page's failures stop the
+   * reading; a later page that cannot be read is passed over.
+   */
+  private async page(
+    url: URL,
+    kind: string,
+  ): Promise<{ page: Page; url: URL } | "refused" | undefined> {
     const step: SiteStep = kind === "home" ? "home" : "later_page";
-    const { maxBytes } = this.reader.agent;
-    const got = await this.get(url, "text/html", maxBytes, this.mayFollow);
-    if ("state" in got) {
-      if (got.state === "refused" || step === "home") {
-        this.stop(step, got);
-        return got.state === "refused" ? "refused" : undefined;
-      }
-      return undefined;
-    }
-    // The media type exactly, its parameters aside: "text/html-extra" is not HTML.
-    if (!["text/html", "application/xhtml+xml"].includes(mediaType(got.contentType))) {
+    const fail = (reason: string) => {
       if (step === "home") {
-        this.stop(step, { state: "unreadable", reason: SITE_REASONS.notHtml });
+        this.stop(step, { state: "unreadable", reason });
       }
       return undefined;
-    }
-    const page = readPage(new TextDecoder().decode(got.body));
-    if (page.isChallenge) {
-      this.stop(step, { state: "refused", reason: SITE_REASONS.challenge });
-      return "refused";
-    }
-    if (page.unreadable) {
-      // A page over the bounds of the work given to it is not read; nothing of it is kept.
-      if (step === "home") {
-        this.stop(step, { state: "unreadable", reason: page.unreadable });
+    };
+    const refuse = (at: SiteStep, reason: string) => {
+      this.stop(at, { state: "refused", reason });
+      return "refused" as const;
+    };
+    let at = url;
+    for (let redirects = 0; ; redirects += 1) {
+      const answer = await this.request(
+        at,
+        "text/html, application/xhtml+xml",
+        this.reader.agent.maxBytes,
+      );
+      if (answer === "repeated") {
+        return fail(SITE_REASONS.repeated);
       }
-      return undefined;
-    }
-    this.reading.pages = [...this.reading.pages, got.url];
-    this.read.push({ page, url: got.url, kind });
-    return page;
-  }
-
-  /** At most two more pages from the home page's own links: a contact page and a staff page first. */
-  private nextPages(home: Page): { url: string; kind: string }[] {
-    const homeUrl = this.reading.pages[0] ?? "";
-    const host = new URL(homeUrl).hostname;
-    const byKind = new Map<string, string>();
-    // Relative links are resolved against the page's base element when it has one.
-    let base = new URL(homeUrl);
-    if (home.base !== null && URL.canParse(home.base, homeUrl)) {
-      base = new URL(home.base, homeUrl);
-    }
-    for (const link of home.links) {
-      let url: URL;
-      try {
-        url = new URL(link.href, base);
-      } catch {
+      if (answer.kind === "stop") {
+        return fail(answer.stop.reason);
+      }
+      if (answer.kind === "status") {
+        const { status, location } = answer;
+        // A refusal is decided from the status alone, and stays one.
+        if (status === 401 || status === 403 || status === 429) {
+          return refuse(step, SITE_REASONS.refused);
+        }
+        if (status < 300 || status >= 400 || location === null) {
+          return fail(SITE_REASONS.failed);
+        }
+        if (redirects >= REDIRECTS_MAX) {
+          return fail(SITE_REASONS.tooManyRedirects);
+        }
+        const next = sameSiteTarget(location, at, this.site);
+        if (!next) {
+          return fail(SITE_REASONS.redirectAway);
+        }
+        if (this.asked.has(next.href)) {
+          return fail(SITE_REASONS.repeated);
+        }
+        // The page it leads to is read only when that host's robots rules allow it too.
+        const may = await this.allowed(next);
+        if (may === false) {
+          return step === "home" ? refuse("robots", SITE_REASONS.robotsForbids) : undefined;
+        }
+        if (may !== true) {
+          if (may.state === "refused") {
+            return refuse("robots", may.reason);
+          }
+          if (step === "home") {
+            this.stop("robots", may);
+          }
+          return undefined;
+        }
+        at = next;
         continue;
       }
-      url.hash = "";
-      if (url.protocol !== "https:" || !sameSite(url.hostname, host) || url.href === homeUrl) {
+      const text = new TextDecoder().decode(answer.body);
+      if (!isHtml(answer.contentType)) {
+        // A challenge is a refusal whatever type it is served as.
+        return bodyShowsChallenge(text)
+          ? refuse(step, SITE_REASONS.challenge)
+          : fail(SITE_REASONS.notHtml);
+      }
+      const page = readPage(text);
+      if (page.isChallenge) {
+        return refuse(step, SITE_REASONS.challenge);
+      }
+      if (page.unreadable) {
+        // A page over the bounds of the work given to it is not read; nothing of it is kept.
+        return fail(page.unreadable);
+      }
+      this.reading.pages = [...this.reading.pages, kept(at)];
+      this.read.push({ page, url: kept(at), kind });
+      return { page, url: at };
+    }
+  }
+
+  /**
+   * At most two more pages from the home page's own links: a contact page and a staff page
+   * first. Each link is checked in full before it is chosen; a link to the address a form sends
+   * to is never followed, nor one to the home page itself.
+   */
+  private nextPages(home: Page, homeUrl: URL): { url: URL; kind: string }[] {
+    // Relative links are resolved against the page's base element when it has one.
+    let base = homeUrl;
+    if (home.base !== null && URL.canParse(home.base.trim(), homeUrl.href)) {
+      base = new URL(home.base.trim(), homeUrl);
+    }
+    const formTargets = new Set<string>();
+    for (const form of home.forms) {
+      if (URL.canParse(form.action.trim(), base.href)) {
+        formTargets.add(kept(new URL(form.action.trim(), base)));
+      }
+    }
+    const byKind = new Map<string, URL>();
+    for (const link of home.links) {
+      const url = sameSiteTarget(link.href, base, this.site);
+      if (!url || kept(url) === kept(homeUrl) || formTargets.has(kept(url))) {
         continue;
       }
       const words = `${link.text} ${decodeURIComponentSafe(url.pathname)}`.toLowerCase();
       for (const { kind, test } of PAGE_KINDS) {
         if (!byKind.has(kind) && test.test(words)) {
-          byKind.set(kind, url.href);
+          byKind.set(kind, url);
           break;
         }
       }
     }
-    const chosen: { url: string; kind: string }[] = [];
+    const chosen: { url: URL; kind: string }[] = [];
     for (const kind of ["contact", "staff", "about", "sales"]) {
       const url = byKind.get(kind);
-      if (url && !chosen.some((entry) => entry.url === url) && chosen.length < SITE_PAGES_MAX - 1) {
+      if (
+        url &&
+        !chosen.some((entry) => entry.url.href === url.href) &&
+        chosen.length < SITE_PAGES_MAX - 1
+      ) {
         chosen.push({ url, kind });
       }
     }

@@ -115,6 +115,7 @@ export const SITE_REASONS = {
   robotsForbids: "the site's robots file does not allow the pages to be read",
   robotsRefused: "the site refused its robots file",
   robotsFailed: "the site's robots file could not be read",
+  robotsTooComplex: "the site's robots file is larger or more tangled than the most that is read",
   refused: "the site refused the page",
   challenge: "the site answered with a check meant to stop automated readers",
   failed: "the page could not be read: the site failed or did not answer in time",
@@ -124,6 +125,7 @@ export const SITE_REASONS = {
   notHtml: "the page is not an HTML page",
   redirectAway: "the page sent the reader to another site, or to an address that is not https",
   tooManyRedirects: "the page sent the reader on more than twice",
+  repeated: "the page sent the reader back to an address already asked for",
   other: "the site could not be read",
 } as const;
 
