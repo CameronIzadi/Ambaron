@@ -217,6 +217,7 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
       promotionCode: null,
       refundedCents: 0,
       disputed: false,
+      capturedCents: 19_900,
     });
     expect(sent.map((entry) => [entry.init.method, entry.url])).toEqual([
       [
@@ -286,6 +287,7 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
       promotionCode: "FRIEND-50",
       refundedCents: 0,
       disputed: false,
+      capturedCents: 19_900,
     });
     expect(sent[1]?.url).toBe("https://api.stripe.com/v1/promotion_codes/promo_Friend1");
     expect(sent[1]?.init.method).toBe("GET");
@@ -314,6 +316,7 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
       promotionCode: "CREATOR100",
       refundedCents: 0,
       disputed: false,
+      capturedCents: 0,
     });
   });
 
@@ -349,6 +352,7 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
       promotionCode: null,
       refundedCents: 0,
       disputed: false,
+      capturedCents: 0,
     });
   });
 
@@ -401,6 +405,7 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
         promotionCode: "promo_Friend1",
         refundedCents: 0,
         disputed: false,
+        capturedCents: 19_900,
       });
     }
   });
@@ -431,7 +436,7 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
       .catch((caught: unknown) => caught);
     expect(refused).toBeInstanceOf(PaymentsError);
     expect((refused as PaymentsError).message).toBe("Stripe refused the request");
-    expect((refused as PaymentsError).details).toEqual({ status: 404, code: 4 });
+    expect((refused as PaymentsError).details).toEqual({ status: 404, code: 4, readable: true });
   });
 });
 
@@ -456,7 +461,7 @@ describe("the Stripe adapter's expiry of an open checkout", () => {
     )
       .expireCheckout(ask)
       .catch((caught: unknown) => caught);
-    expect((refused as PaymentsError).details).toEqual({ status: 400, code: 4 });
+    expect((refused as PaymentsError).details).toEqual({ status: 400, code: 4, readable: true });
     for (const answer of [
       session(),
       session({ status: "open", payment_status: "unpaid" }),

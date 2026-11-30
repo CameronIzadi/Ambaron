@@ -57,9 +57,11 @@ import {
   type PassCheckout,
   type PassPresent,
   type PaymentsAdapter,
+  PaymentsAlreadyRefunded,
   PaymentsError,
   PaymentsRefused,
   type PresentState,
+  type ProviderRefundRecord,
 } from "./payments.js";
 import type { ProviderChange } from "./types.js";
 
@@ -388,37 +390,75 @@ export class StripePayments implements PaymentsAdapter {
   async refundPass(input: {
     providerPaymentId: string;
     idempotencyKey: string;
-  }): Promise<{ refundId: string }> {
+    passId: string;
+    amountCents?: number | undefined;
+  }): Promise<ProviderRefundRecord> {
     if (!STRIPE_ID.test(input.providerPaymentId)) {
       throw new PaymentsRefused("the Stripe payment id is not in Stripe's shape");
     }
+    if (
+      input.amountCents !== undefined &&
+      (!Number.isInteger(input.amountCents) || input.amountCents <= 0)
+    ) {
+      throw new PaymentsRefused("the refund's amount is not a whole number of cents above zero");
+    }
+    const form = new URLSearchParams({ payment_intent: input.providerPaymentId });
+    // Our pass in the refund's metadata, so a refund read back from Stripe is known as ours
+    // ("Advanced error handling": include a local identifier in the object's metadata).
+    form.set(`metadata[${PASS_METADATA_KEY}]`, input.passId);
+    if (input.amountCents !== undefined) {
+      form.set("amount", String(input.amountCents));
+    }
     let answer: unknown;
     try {
-      answer = await this.post(
-        "/v1/refunds",
-        new URLSearchParams({ payment_intent: input.providerPaymentId }),
-        input.idempotencyKey,
-      );
+      answer = await this.post("/v1/refunds", form, input.idempotencyKey);
     } catch (error) {
-      if (error instanceof PaymentsError && REFUSED.has(error.details.status ?? 0)) {
+      // A refusal only when Stripe said so in an error of its own shape: an unreadable body
+      // under the same status is an outcome not known (Sol's review, finding 15).
+      if (
+        error instanceof PaymentsError &&
+        error.details.readable === true &&
+        REFUSED.has(error.details.status ?? 0)
+      ) {
+        if (error.details.stripeCode === "charge_already_refunded") {
+          throw new PaymentsAlreadyRefunded(
+            "Stripe says the payment is already refunded",
+            error.details,
+          );
+        }
         throw new PaymentsRefused("Stripe refused the refund", error.details);
       }
       throw error;
     }
-    const read = z
-      .object({
-        id: z.string().regex(STRIPE_ID),
-        payment_intent: IdOrObject,
-        status: z.string().regex(/^[a-z_]{1,40}$/),
-      })
-      .safeParse(answer);
+    const read = RefundRecord.safeParse(answer);
     if (!read.success || read.data.payment_intent !== input.providerPaymentId) {
       throw new PaymentsError("Stripe's refund answer could not be read");
     }
-    if (read.data.status === "failed" || read.data.status === "canceled") {
-      throw new PaymentsRefused("Stripe says the refund failed");
+    return refundRecordOf(read.data);
+  }
+
+  /**
+   * Every refund Stripe holds of one payment (`GET /v1/refunds?payment_intent=...`, "List all
+   * refunds" on docs.stripe.com, read 2026-11-30: newest first, up to 100 a page). A pass's
+   * payment has a handful at most, so a list that says it has more is refused, never read in
+   * part.
+   */
+  async listRefunds(input: { providerPaymentId: string }): Promise<ProviderRefundRecord[]> {
+    if (!STRIPE_ID.test(input.providerPaymentId)) {
+      throw new PaymentsError("the Stripe payment id is not in Stripe's shape");
     }
-    return { refundId: read.data.id };
+    const query = new URLSearchParams({ payment_intent: input.providerPaymentId, limit: "100" });
+    const answer = await this.request("GET", `/v1/refunds?${query.toString()}`);
+    const read = z
+      .object({ data: z.array(RefundRecord).max(100), has_more: z.literal(false) })
+      .safeParse(answer);
+    if (
+      !read.success ||
+      read.data.data.some((row) => row.payment_intent !== input.providerPaymentId)
+    ) {
+      throw new PaymentsError("Stripe's list of refunds could not be read");
+    }
+    return read.data.data.map(refundRecordOf);
   }
 
   private post(path: string, form: URLSearchParams, idempotencyKey?: string): Promise<unknown> {
@@ -458,9 +498,22 @@ export class StripePayments implements PaymentsAdapter {
       throw new PaymentsError("Stripe's answer was not JSON", { status: response.status });
     }
     if (!response.ok) {
-      const type = z.object({ error: z.object({ type: z.string() }) }).safeParse(body);
+      const type = z
+        .object({
+          error: z.object({ type: z.string().max(60), code: z.string().max(80).optional() }),
+        })
+        .safeParse(body);
       const code = type.success ? ERROR_TYPE_CODES[type.data.error.type] : undefined;
-      throw new PaymentsError("Stripe refused the request", { status: response.status, code });
+      const stripeCode =
+        type.success && type.data.error.code && /^[a-z_]{1,80}$/.test(type.data.error.code)
+          ? type.data.error.code
+          : undefined;
+      throw new PaymentsError("Stripe refused the request", {
+        status: response.status,
+        code,
+        ...(stripeCode === undefined ? {} : { stripeCode }),
+        readable: type.success,
+      });
     }
     return body;
   }
@@ -740,6 +793,7 @@ function checkIds(input: { providerCustomerId: string; sessionId: string }): voi
 const PassCharge = z.object({
   id: z.string().regex(STRIPE_ID),
   amount: z.number().int().nonnegative(),
+  amount_captured: z.number().int().nonnegative(),
   amount_refunded: z.number().int().nonnegative(),
   refunded: z.boolean(),
   disputed: z.boolean(),
@@ -752,6 +806,41 @@ const PassPayment = z
     z.object({ id: z.string().regex(STRIPE_ID), latest_charge: PassCharge.nullable() }).loose(),
   ])
   .nullish();
+
+/**
+ * A refund as Stripe's Refund object gives it ("The Refund object", read 2026-11-30): its id, the
+ * payment it refunds, its amount and its status, which is pending, requires_action, succeeded,
+ * failed or canceled.
+ */
+const RefundRecord = z.object({
+  id: z.string().regex(STRIPE_ID),
+  payment_intent: IdOrObject,
+  amount: z.number().int().positive(),
+  status: z.enum(["pending", "requires_action", "succeeded", "failed", "canceled"]),
+  metadata: z.record(z.string(), z.string()).nullish(),
+  pending_reason: z.string().max(60).nullish(),
+  failure_reason: z.string().max(60).nullish(),
+});
+
+/** The metadata key a refund of ours carries our pass under. */
+export const PASS_METADATA_KEY = "ambaron_pass";
+
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CODE_SHAPE = /^[a-z_]{1,60}$/;
+
+function refundRecordOf(row: z.infer<typeof RefundRecord>): ProviderRefundRecord {
+  const pass = row.metadata?.[PASS_METADATA_KEY];
+  return {
+    id: row.id,
+    amountCents: row.amount,
+    status: row.status,
+    passId: pass && UUID_SHAPE.test(pass) ? pass : null,
+    pendingReason:
+      row.pending_reason && CODE_SHAPE.test(row.pending_reason) ? row.pending_reason : null,
+    failureReason:
+      row.failure_reason && CODE_SHAPE.test(row.failure_reason) ? row.failure_reason : null,
+  };
+}
 
 /** The fields of a Checkout Session that say what became of a pass's checkout, and no others. */
 const PassSession = z.object({
@@ -847,6 +936,7 @@ function readPassSession(
         : Math.min(charge.amount_refunded, Math.max(session.amount_total - 1, 0))
       : 0,
     disputed: charge?.disputed ?? false,
+    capturedCents: charge?.amount_captured ?? 0,
   };
 }
 

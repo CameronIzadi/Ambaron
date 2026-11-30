@@ -1115,6 +1115,7 @@ async function runPassPayment(stage: Stage, what: "paid" | "expired"): Promise<s
           promotionCode: null,
           refundedCents: 0,
           disputed: false,
+          capturedCents: ambaron.config.PASS_PRICE_DOLLARS * 100,
         }
       : { kind: "expired" },
   );

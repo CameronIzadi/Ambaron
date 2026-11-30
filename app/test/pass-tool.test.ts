@@ -111,6 +111,7 @@ const paid = () => ({
   promotionCode: null,
   refundedCents: 0,
   disputed: false,
+  capturedCents: 19_900,
 });
 
 /** A buyer offered the pass through the tool, with the checkout the stand-in made. */
