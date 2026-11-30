@@ -168,21 +168,22 @@ export const OPT_OUT_WORDS: readonly string[] = [
 
 /**
  * A whole message made plain, for the opt-out reader's second look and nothing else:
- * lower-cased; both apostrophes (the straight one, and U+2019, which an iPhone types) taken
- * out; every comma made a space; runs of white space made one space; trimmed; then the full
- * stops, exclamation marks and question marks at the end taken off (with any spaces among
- * them), and trimmed again. That is all it does. An emoji, a name or any other word is left as
- * it is, and leaves a different message, because a stop must be read from the whole message
- * and never searched for inside a longer one.
+ * lower-cased; an apostrophe (the straight one, or U+2019, which an iPhone types) taken out
+ * where it stands between two letters, so "don't" reads "dont"; runs of white space made one
+ * space; trimmed; then the full stops and exclamation marks at the end taken off (with any
+ * spaces among them), and trimmed again. That is all it does. A comma, a question mark, an
+ * apostrophe anywhere else, an emoji, a name or any other word is left as it is, and leaves a
+ * different message: "Don't, text me." means the opposite of a stop, and "'STOP'?" or
+ * "optout?" asks about the word. A stop must be read from the whole message and never
+ * searched for inside a longer one.
  */
 export function plainMessage(body: string): string {
   return body
     .toLowerCase()
-    .replace(/['\u2019]/gu, "")
-    .replace(/,/gu, " ")
+    .replace(/(?<=\p{L})['\u2019](?=\p{L})/gu, "")
     .replace(/\s+/gu, " ")
     .trim()
-    .replace(/[.!?\s]+$/u, "")
+    .replace(/[.!\s]+$/u, "")
     .trim();
 }
 
@@ -248,6 +249,16 @@ export const OPT_OUT_CORES: readonly string[] = [
   "i want to opt out",
 ];
 
+/**
+ * The two cores that are questions. Each is in the set with and without a closing "?", alone
+ * and in each polite form ("can you stop texting me please?"). No other member of the set has
+ * a question mark: "stop?" asks about the word.
+ */
+export const OPT_OUT_QUESTIONS: readonly string[] = [
+  "can you stop texting me",
+  "could you stop texting me",
+];
+
 /** One polite word a buyer may put in front of a core ("please stop texting me")... */
 export const POLITE_BEFORE: readonly string[] = ["please", "pls", "plz"];
 
@@ -256,15 +267,22 @@ export const POLITE_AFTER: readonly string[] = ["please", "pls", "thanks", "than
 
 /**
  * Every whole message, made plain, that turns unasked texts off as "stop" does: each core
- * alone, with one polite word in front, or with one behind. Built once from the lists above,
- * so that the lists are what a reader checks.
+ * alone, with one polite word in front, or with one behind, the polite word joined by a space
+ * or by a comma and a space ("please, stop texting me", "stop texting me, thanks"), the one
+ * place a comma may stand; and each form of a question core also with a closing "?". Built
+ * once from the lists above, so that the lists are what a reader checks.
  */
 export const OPT_OUT_PHRASES: ReadonlySet<string> = new Set(
-  OPT_OUT_CORES.flatMap((core) => [
-    core,
-    ...POLITE_BEFORE.map((word) => `${word} ${core}`),
-    ...POLITE_AFTER.map((word) => `${core} ${word}`),
-  ]),
+  OPT_OUT_CORES.flatMap((core) => {
+    const forms = [
+      core,
+      ...POLITE_BEFORE.flatMap((word) => [`${word} ${core}`, `${word}, ${core}`]),
+      ...POLITE_AFTER.flatMap((word) => [`${core} ${word}`, `${core}, ${word}`]),
+    ];
+    return OPT_OUT_QUESTIONS.includes(core)
+      ? [...forms, ...forms.map((form) => `${form}?`)]
+      : forms;
+  }),
 );
 
 /**

@@ -28,6 +28,7 @@ import {
   OPT_IN_WORDS,
   OPT_OUT_CORES,
   OPT_OUT_PHRASES,
+  OPT_OUT_QUESTIONS,
   OPT_OUT_WORDS,
   POLITE_AFTER,
   POLITE_BEFORE,
@@ -1339,6 +1340,13 @@ const NOT_A_STOP = [
   "stop sending me these",
   "stop sending these",
   "can you stop",
+  // Punctuation that changes the meaning: "skip that, and text me", and questions about
+  // the word.
+  "Don't, text me.",
+  "'STOP'?",
+  "optout?",
+  "stop?",
+  "unsubscribe?",
   "wrong number",
   "please stop texting me about the civic",
   "ok stop texting me now thanks",
@@ -1385,8 +1393,12 @@ describe("the opt-out words", () => {
     }
     // Read as ordinary messages until the stop in ordinary words (2026-11-30): made plain,
     // each is now one of the set, so each turns alerts off.
-    for (const words of ["please stop", "stop!", "I want to opt out", "optout?"]) {
+    for (const words of ["please stop", "stop!", "I want to opt out"]) {
       expect(readOptOut(words), words).toBe("off");
+    }
+    // A question about the word is still an ordinary message.
+    for (const words of ["optout?", "stop?", "unsubscribe?"]) {
+      expect(readOptOut(words), words).toBeUndefined();
     }
   });
 
@@ -1395,12 +1407,21 @@ describe("the opt-out words", () => {
     expect(plainMessage("Don't text me")).toBe("dont text me");
     // The apostrophe an iPhone types.
     expect(plainMessage("Don\u2019t text me")).toBe("dont text me");
-    expect(plainMessage("stop,please")).toBe("stop please");
-    expect(plainMessage("Stop, please.")).toBe("stop please");
+    // An apostrophe only between two letters: a quoted word keeps its quotes.
+    expect(plainMessage("'STOP'")).toBe("'stop'");
+    expect(plainMessage("\u2019stop\u2019")).toBe("\u2019stop\u2019");
+    expect(plainMessage("dont' text me")).toBe("dont' text me");
+    // A comma is never rewritten.
+    expect(plainMessage("Stop, please.")).toBe("stop, please");
+    expect(plainMessage("stop,please")).toBe("stop,please");
+    expect(plainMessage("Don't, text me.")).toBe("dont, text me");
     expect(plainMessage("stop \t\n texting   me")).toBe("stop texting me");
     expect(plainMessage("Stop texting me!!!")).toBe("stop texting me");
-    expect(plainMessage("stop?! ")).toBe("stop");
-    expect(plainMessage("stop ! ?")).toBe("stop");
+    expect(plainMessage("stop! . ")).toBe("stop");
+    // A question mark is never taken off: "stop?" asks about the word.
+    expect(plainMessage("stop?")).toBe("stop?");
+    expect(plainMessage("stop?!")).toBe("stop?");
+    expect(plainMessage("'STOP'?")).toBe("'stop'?");
     // Only at the end: a stop inside the message stays, and so does every other character.
     expect(plainMessage("stop. thanks")).toBe("stop. thanks");
     expect(plainMessage("...stop")).toBe("...stop");
@@ -1408,36 +1429,63 @@ describe("the opt-out words", () => {
     expect(plainMessage("opt-out")).toBe("opt-out");
     expect(plainMessage("stop: texting me")).toBe("stop: texting me");
     expect(plainMessage("")).toBe("");
-    expect(plainMessage(" ?! ")).toBe("");
+    expect(plainMessage(" !. ")).toBe("");
   });
 
   it("hold every core alone and with one polite word in front or behind, never both", () => {
     expect(POLITE_BEFORE).toEqual(["please", "pls", "plz"]);
     expect(POLITE_AFTER).toEqual(["please", "pls", "thanks", "thank you"]);
+    expect(OPT_OUT_QUESTIONS).toEqual(["can you stop texting me", "could you stop texting me"]);
     // Every opt-out word is a core, so "Stop." and "please unsubscribe" count.
     for (const word of OPT_OUT_WORDS) {
       expect(OPT_OUT_CORES, word).toContain(word);
+    }
+    for (const question of OPT_OUT_QUESTIONS) {
+      expect(OPT_OUT_CORES, question).toContain(question);
     }
     expect(new Set(OPT_OUT_CORES).size).toBe(OPT_OUT_CORES.length);
     // Each core is already plain, so it can be met at all.
     for (const core of OPT_OUT_CORES) {
       expect(plainMessage(core), core).toBe(core);
     }
-    expect(OPT_OUT_PHRASES.size).toBe(
-      OPT_OUT_CORES.length * (1 + POLITE_BEFORE.length + POLITE_AFTER.length),
-    );
+    // Each core alone and in fourteen polite forms (seven words, joined with and without a
+    // comma), and a question core's fifteen forms again with a closing "?".
+    const forms = 1 + 2 * (POLITE_BEFORE.length + POLITE_AFTER.length);
+    expect(OPT_OUT_PHRASES.size).toBe((OPT_OUT_CORES.length + OPT_OUT_QUESTIONS.length) * forms);
+    expect(OPT_OUT_PHRASES.size).toBe(930);
+    // A question mark ends only a question core's form.
+    for (const phrase of OPT_OUT_PHRASES) {
+      if (phrase.includes("?")) {
+        expect(phrase.endsWith("?"), phrase).toBe(true);
+        expect(
+          OPT_OUT_QUESTIONS.some((question) => phrase.includes(question)),
+          phrase,
+        ).toBe(true);
+      }
+    }
     for (const core of OPT_OUT_CORES) {
-      expect(readOptOut(core), core).toBe("off");
-      for (const before of POLITE_BEFORE) {
-        expect(readOptOut(`${before} ${core}`), `${before} ${core}`).toBe("off");
+      const asked = OPT_OUT_QUESTIONS.includes(core);
+      for (const end of asked ? ["", "?"] : [""]) {
+        expect(readOptOut(`${core}${end}`), `${core}${end}`).toBe("off");
+        for (const before of POLITE_BEFORE) {
+          for (const join of [" ", ", "]) {
+            const words = `${before}${join}${core}${end}`;
+            expect(readOptOut(words), words).toBe("off");
+          }
+          for (const after of POLITE_AFTER) {
+            const both = `${before} ${core} ${after}${end}`;
+            expect(readOptOut(both), both).toBeUndefined();
+          }
+        }
         for (const after of POLITE_AFTER) {
-          expect(readOptOut(`${before} ${core} ${after}`), `${before} ${core} ${after}`).not.toBe(
-            "off",
-          );
+          for (const join of [" ", ", "]) {
+            const words = `${core}${join}${after}${end}`;
+            expect(readOptOut(words), words).toBe("off");
+          }
         }
       }
-      for (const after of POLITE_AFTER) {
-        expect(readOptOut(`${core} ${after}`), `${core} ${after}`).toBe("off");
+      if (!asked) {
+        expect(readOptOut(`${core}?`), `${core}?`).toBeUndefined();
       }
     }
     // As a buyer types them.
@@ -1445,16 +1493,26 @@ describe("the opt-out words", () => {
       "Stop.",
       "please unsubscribe",
       "Please stop texting me!",
+      "Please, stop texting me!",
       "Don\u2019t text me anymore.",
       "Do not contact me",
       "STOP SENDING ME THESE MESSAGES",
       "Take me off your list, thanks.",
+      "can you stop texting me",
       "can you stop texting me?",
+      "Can you stop texting me please?",
+      "Could you stop texting me, thanks?",
+      "Pls, could you stop texting me?",
       "Leave me alone!!",
       "Turn off alerts pls",
       "no more texts, thank you",
+      "I want to opt out",
     ]) {
       expect(readOptOut(words), words).toBe("off");
+    }
+    // A comma anywhere else, or one with no space after it, makes a different message.
+    for (const words of ["stop texting, me", "stop texting me,thanks", "please ,stop texting me"]) {
+      expect(readOptOut(words), words).toBeUndefined();
     }
   });
 
