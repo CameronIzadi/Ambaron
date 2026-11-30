@@ -4,16 +4,19 @@
 // raw recall columns, and no new tool is offered to any kind of run. The check looks across
 // customers, so each test has a database of its own.
 
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ModelRequest, ModelResponse } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
-import { toolsFor } from "../src/agent/tools.js";
+import { executeTool, keyMaker, type ToolContext, toolsFor } from "../src/agent/tools.js";
 import { ALERT_NOTE_HEAD } from "../src/alerts/runner.js";
 import type { Database } from "../src/db/client.js";
-import { listings, searches } from "../src/db/schema.js";
-import { systemRun } from "../src/db/scope.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
+import { listings, runs, searches } from "../src/db/schema.js";
+import { type Scope, systemRun } from "../src/db/scope.js";
 import { markListingsShown } from "../src/listings/store.js";
+import { CAR_DETAILS_NOTE, RECALLS_LISTED_NOTE } from "../src/searches/tools.js";
 import { freshDatabase, type Harness, harness, toolOutputs } from "./helpers.js";
 import {
   CRV,
@@ -21,6 +24,7 @@ import {
   checkFor,
   fakeListings,
   greetedBuyer,
+  lastOutput,
   once,
   onceWith,
   PAST_OVERLAP_MINUTES,
@@ -40,6 +44,34 @@ afterEach(async () => {
 });
 
 const CAR = { value: "" };
+
+/** A context for calling a tool directly, as the runner builds one for a buyer's own run. */
+async function contextFor(h: Harness, scope: Scope): Promise<ToolContext> {
+  const [run] = await scope.run((tx) => tx.select().from(runs).limit(1));
+  if (!run) {
+    throw new Error("the buyer should have had a run");
+  }
+  return {
+    scope,
+    trust: "customer",
+    runId: run.id,
+    eventId: run.eventId,
+    conversationId: await scope.run((tx) => ensureCustomerConversation(tx, scope.customerId)),
+    clock: h.clock,
+    outbox: h.ambaron.outbox,
+    approvals: h.ambaron.approvals,
+    listings: h.ambaron.listings,
+    planSettings: h.ambaron.config,
+    flagSettings: h.ambaron.config,
+    buyerWords: [],
+    nextKey: keyMaker(randomUUID()),
+    replied: false,
+    textsTried: 0,
+    textUnconfirmed: false,
+    approvalsAsked: 0,
+    toolErrors: [],
+  };
+}
 
 /** The car_details answer of the last run, as the model was shown it. */
 function detailsShown(h: Harness): Record<string, unknown> {
@@ -73,10 +105,18 @@ describe("car_details", () => {
       for (const key of ["recall_count", "recall_park", "recalls_checked_at"]) {
         expect(details, key).not.toHaveProperty(key);
       }
+      const note = (lastOutput(h) as { note?: string }).note;
       if (plan === "free") {
         expect(details).not.toHaveProperty("flags");
+        expect(details).not.toHaveProperty("recalls_listed_for_model_year");
+        expect(note).toBe(CAR_DETAILS_NOTE);
         return;
       }
+      expect(details.recalls_listed_for_model_year).toEqual({
+        count: 3,
+        park_warning_among_them: true,
+      });
+      expect(note).toBe(`${CAR_DETAILS_NOTE} ${RECALLS_LISTED_NOTE}`);
       // The stand-in's 2019 CR-V: three campaigns, one with a park warning; a former rental; its
       // price with fees lists a $799 fee, inside the typical range.
       expect(details.flags).toEqual([
@@ -88,6 +128,75 @@ describe("car_details", () => {
       ]);
     },
   );
+
+  it("gives a Plus run the recalls listed whether or not the card flags them, and null for none known", async () => {
+    const h = harness(database, { script: searchScript({}) });
+    const { scope } = await greetedBuyer(h);
+    await setPlan(h, scope, "plus");
+    const searchId = await runningSearch(h, scope);
+    const cases = [
+      [3, true, { count: 3, park_warning_among_them: true }, true],
+      // Listed with no warning: no flag on the card under park_warning, the count still given.
+      [2, false, { count: 2, park_warning_among_them: false }, false],
+      [1, null, { count: 1, park_warning_among_them: false }, false],
+      // A zero is given as null, never as a number a model would read as "no recalls".
+      [0, false, null, false],
+      [null, null, null, false],
+    ] as const;
+    for (const [recallCount, recallPark, given, flagged] of cases) {
+      const [row] = await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .insert(listings)
+          .values({
+            customerId: scope.customerId,
+            searchId,
+            provider: "stand-in",
+            providerRef: `ref-${Math.random()}`,
+            vin: `1HGCV1F3${String(Math.floor(Math.random() * 1e9)).padStart(9, "0")}`,
+            year: 2022,
+            make: "Honda",
+            model: "CR-V",
+            price: 25_000,
+            status: "considered",
+            origin: "saved",
+            firstSeenAt: h.clock.now(),
+            lastSeenAt: h.clock.now(),
+            recallCount,
+            recallPark,
+            recallsCheckedAt: recallCount === null ? null : h.clock.now(),
+            expiresAt: new Date(h.clock.now().getTime() + 86_400_000),
+          })
+          .returning({ id: listings.id }),
+      );
+      const ctx = await contextFor(h, scope);
+      const answer = (await executeTool(
+        ctx,
+        "car_details",
+        JSON.stringify({ listing_id: row?.id }),
+      )) as { car: Record<string, unknown>; note: string };
+      const label = `${recallCount} ${recallPark}`;
+      expect(answer.car.recalls_listed_for_model_year, label).toEqual(given);
+      expect(
+        (answer.car.flags as { code: string }[]).some((flag) => flag.code === "recalls_listed"),
+        label,
+      ).toBe(flagged);
+      expect(answer.note, label).toContain(RECALLS_LISTED_NOTE);
+      for (const key of ["recall_count", "recall_park", "recalls_checked_at"]) {
+        expect(answer.car, key).not.toHaveProperty(key);
+      }
+    }
+    // A Free run is given neither the flags nor the count.
+    await setPlan(h, scope, "free");
+    const [any] = await carsOf(h, searchId);
+    const free = (await executeTool(
+      await contextFor(h, scope),
+      "car_details",
+      JSON.stringify({ listing_id: any?.id }),
+    )) as { car: Record<string, unknown>; note: string };
+    expect(free.car).not.toHaveProperty("recalls_listed_for_model_year");
+    expect(free.car).not.toHaveProperty("flags");
+    expect(free.note).toBe(CAR_DETAILS_NOTE);
+  });
 
   it("is offered to the buyer's own run only, and no kind of run is offered anything new", () => {
     const names = (trust: Parameters<typeof toolsFor>[0]) =>
@@ -183,8 +292,16 @@ describe("the alert run's note", () => {
       "former rental",
       "dealer fee not listed",
     ]);
+    // No recall fact beside the flags: the alert rule weighs flags, and a count is not one.
     for (const car of cars) {
-      expect(car).not.toHaveProperty("recall_count");
+      for (const key of [
+        "recall_count",
+        "recall_park",
+        "recalls_checked_at",
+        "recalls_listed_for_model_year",
+      ]) {
+        expect(car, key).not.toHaveProperty(key);
+      }
     }
   });
 

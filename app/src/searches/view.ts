@@ -57,12 +57,15 @@ export function carForModel(row: ListingRow) {
 /**
  * One car in full, as car_details hands it to the model, with its page address. `flags` is the
  * car's red flags in code's words, given only for a buyer whose plan has them; otherwise the key
- * is absent. The raw recall columns are never handed over: what a recall count may be said to
- * mean is in the flag's words alone (docs/recalls.md, rule 3).
+ * is absent. With `recalls` true (given with `flags`, for the same buyers), the run also gets
+ * `recalls_listed_for_model_year`: the recalls listed for the car's model year as a fact of its
+ * own, beside the flags and not one of them, so that the alert rule that weighs flags is never
+ * fed it. The raw recall columns are never handed over.
  */
 export function carDetailsForModel(
   row: ListingRow,
   flags?: readonly { code: string; words: string }[],
+  recalls = false,
 ) {
   return {
     ...carForModel(row),
@@ -88,7 +91,26 @@ export function carDetailsForModel(
     photo_count: row.photoCount,
     page_url: row.pageUrl,
     ...(flags === undefined ? {} : { flags: flags.map(({ code, words }) => ({ code, words })) }),
+    ...(recalls ? { recalls_listed_for_model_year: recallsListedForModel(row) } : {}),
   };
+}
+
+/**
+ * The recall campaigns the US safety agency lists for a car's model year, make and model, as
+ * a model is given them when the buyer asks: the count, and whether a do-not-drive or
+ * park-outside warning is among them. Null when the stored count is null or 0: a model handed
+ * "0" says the car has no recalls, and the provider's own way of saying "none" has never been
+ * seen from the live service (the lead's decision of 2026-11-30). Never a count of recalls open
+ * on this car (docs/recalls.md, rule 3).
+ */
+export function recallsListedForModel(
+  row: Pick<ListingRow, "recallCount" | "recallPark">,
+): { count: number; park_warning_among_them: boolean } | null {
+  const count = row.recallCount;
+  if (count === null || !Number.isSafeInteger(count) || count < 1) {
+    return null;
+  }
+  return { count, park_warning_among_them: row.recallPark === true };
 }
 
 /**
