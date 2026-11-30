@@ -213,6 +213,36 @@ async function offersOf(h: Harness, buyer: Buyer) {
   });
 }
 
+/**
+ * A second row of one of the buyer's cars, under a second search of theirs: what a changed
+ * search keeps for a car the old one held, with the same VIN.
+ */
+async function twinRow(h: Harness, buyer: Buyer, listingId: string): Promise<string> {
+  const [row] = await buyer.scope.run((tx) =>
+    tx.select().from(listings).where(eq(listings.id, listingId)),
+  );
+  const [search] = await systemRun(h.ambaron.db, (tx) =>
+    tx
+      .insert(searches)
+      .values({ customerId: buyer.scope.customerId, postalCode: "33101", status: "active" })
+      .returning({ id: searches.id }),
+  );
+  if (!row || !search) {
+    throw new Error("the fixture should have a row and a second search");
+  }
+  const { id: _id, ...copy } = row;
+  const [twin] = await systemRun(h.ambaron.db, (tx) =>
+    tx
+      .insert(listings)
+      .values({ ...copy, searchId: search.id })
+      .returning({ id: listings.id }),
+  );
+  if (!twin) {
+    throw new Error("the twin row should have been stored");
+  }
+  return twin.id;
+}
+
 const ALREADY = {
   ok: true,
   status: "already_texted",
@@ -484,27 +514,8 @@ describe("what the tool refuses", () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "plus");
     const [mazda = ""] = buyer.ids;
-    // A changed search keeps a row of its own for a car the old one held: the same VIN.
-    const [row] = await buyer.scope.run((tx) =>
-      tx.select().from(listings).where(eq(listings.id, mazda)),
-    );
-    const [search] = await systemRun(h.ambaron.db, (tx) =>
-      tx
-        .insert(searches)
-        .values({ customerId: buyer.scope.customerId, postalCode: "33101", status: "active" })
-        .returning({ id: searches.id }),
-    );
-    if (!row || !search) {
-      throw new Error("the fixture should have a row and a second search");
-    }
-    const { id: _id, ...copy } = row;
-    const [twin] = await systemRun(h.ambaron.db, (tx) =>
-      tx
-        .insert(listings)
-        .values({ ...copy, searchId: search.id })
-        .returning({ id: listings.id }),
-    );
-    expect(await compare(contextFor(h, buyer), [mazda, twin?.id])).toEqual({
+    const twin = await twinRow(h, buyer, mazda);
+    expect(await compare(contextFor(h, buyer), [mazda, twin])).toEqual({
       ok: false,
       error: "name each car once.",
     });
@@ -538,8 +549,9 @@ describe("what the tool refuses", () => {
 });
 
 describe("one comparison of the same cars per event", () => {
-  it("is keyed from the event and the set of cars, in any order", () => {
-    const [event, a, b, c] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  it("is keyed from the event and the set of cars' VINs, in any order", () => {
+    const event = randomUUID();
+    const [a, b, c] = ["1HGCV1F30LA000001", "2T3P1RFV5MC000002", "JM3KFBCM1N0000003"];
     expect(comparisonKey(event, [a, b])).toBe(comparisonKey(event, [b, a]));
     expect(comparisonKey(event, [a, b, c])).toBe(comparisonKey(event, [c, a, b]));
     expect(comparisonKey(event, [a, b])).toMatch(/^[0-9a-f]{40}$/);
@@ -564,20 +576,36 @@ describe("one comparison of the same cars per event", () => {
     expect(await comparisonsOf(buyer)).toHaveLength(2);
   });
 
-  it("sends nothing when the event is replayed, even after a row ran out", async () => {
+  it("sends nothing when the event is replayed, and refuses a replay after a row ran out", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "plus");
     const [a = "", b = ""] = buyer.ids;
     await compare(contextFor(h, buyer), [a, b]);
     const texts = sent(h, buyer).length;
+    expect(await compare(contextFor(h, buyer), [b, a])).toEqual(ALREADY);
+    // The key is the cars' VINs, read from the rows, so a row that has run out is refused as
+    // any car that is not kept is: nothing is sent either way.
     await systemRun(h.ambaron.db, (tx) =>
       tx
         .update(listings)
         .set({ expiresAt: new Date(h.clock.now().getTime() - 1_000) })
         .where(eq(listings.id, a)),
     );
-    expect(await compare(contextFor(h, buyer), [b, a])).toEqual(ALREADY);
+    expect(await compare(contextFor(h, buyer), [b, a])).toMatchObject({ ok: false });
     expect(sent(h, buyer)).toHaveLength(texts);
+  });
+
+  it("is one comparison for two rows of one car under two searches", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus");
+    const [a = "", b = ""] = buyer.ids;
+    const twin = await twinRow(h, buyer, a);
+    const ctx = contextFor(h, buyer);
+    const before = sent(h, buyer).length;
+    expect(await compare(ctx, [a, b])).toMatchObject({ ok: true, status: "texted" });
+    expect(await compare(ctx, [b, twin])).toEqual(ALREADY);
+    expect(sent(h, buyer).length - before).toBe(1);
+    expect(await comparisonsOf(buyer)).toHaveLength(1);
   });
 
   it("reports a comparison that failed, on a replay, as not sent, and sends nothing", async () => {

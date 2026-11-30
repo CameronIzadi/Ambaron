@@ -71,12 +71,14 @@ const OPINION_ALLOWED =
   "You may still give a one-line opinion on the cars in your own words, with no figure of either.";
 
 /**
- * The key of one comparison in one event: the event and the set of cars, whatever their order
- * and whatever the call's place in the run, so that one event sends one comparison of the same
- * cars, as out_the_door's breakdown is keyed (breakdownKey).
+ * The key of one comparison in one event: the event and the set of cars by their VINs, whatever
+ * their order and whatever the call's place in the run, so that one event sends one comparison
+ * of the same cars, as out_the_door's breakdown is keyed (breakdownKey). By VIN and not by row
+ * id, because one car can have a row under each of two searches (a changed search keeps a row
+ * of its own), and the two rows are one car.
  */
-export function comparisonKey(eventId: string, listingIds: readonly string[]): string {
-  return idempotencyKey("compare_cars", eventId, ...[...listingIds].sort());
+export function comparisonKey(eventId: string, vins: readonly string[]): string {
+  return idempotencyKey("compare_cars", eventId, ...[...vins].sort());
 }
 
 /**
@@ -295,7 +297,6 @@ export function compareTools(kit: ToolKit): ToolDef<any>[] {
       if (!settings) {
         return NOT_SET_UP;
       }
-      const key = comparisonKey(ctx.eventId, ids);
       // Everything is decided under the buyer's lock, the plan first: before any car is read,
       // anything is recorded, or a comparison found by its key is sent, so that a buyer who
       // has left Plus is never sent one, not even one recorded while they were on it.
@@ -313,9 +314,28 @@ export function compareTools(kit: ToolKit): ToolDef<any>[] {
           if (!allowed.comparisons) {
             return { free: true };
           }
+          const now = ctx.clock.now();
+          const rows = await loadListings(tx, ids, now);
+          if (rows.length !== ids.length) {
+            return { refused: NOT_THE_BUYERS };
+          }
+          if (new Set(rows.map((row) => row.vin)).size !== rows.length) {
+            return { refused: NAMED_TWICE };
+          }
+          // Keyed by the cars themselves, so two rows of one car under two searches are not a
+          // second comparison of the same cars.
+          const key = comparisonKey(
+            ctx.eventId,
+            rows.map((row) => row.vin),
+          );
           const earlier = await ctx.outbox.findByKey(tx, key);
           if (earlier) {
             return { earlier };
+          }
+          // A check stores the provider's "sold" on a shown row before the alert that tells the
+          // buyer settles it as gone, so the provider's word is read as the check reads it.
+          if (rows.some((row) => row.status === "gone" || !isForSale(row))) {
+            return { refused: NO_LONGER_LISTED };
           }
           if (!kit.mayText(ctx)) {
             return { refused: NO_TEXTS_LEFT };
@@ -324,19 +344,6 @@ export function compareTools(kit: ToolKit): ToolDef<any>[] {
           // card does, and no text with cars is the first of the buyer's thread (rule 9).
           if (!(await threadHasOurText(tx, ctx.conversationId))) {
             return { refused: REPLY_FIRST };
-          }
-          const now = ctx.clock.now();
-          const rows = await loadListings(tx, ids, now);
-          if (rows.length !== ids.length) {
-            return { refused: NOT_THE_BUYERS };
-          }
-          // A check stores the provider's "sold" on a shown row before the alert that tells the
-          // buyer settles it as gone, so the provider's word is read as the check reads it.
-          if (rows.some((row) => row.status === "gone" || !isForSale(row))) {
-            return { refused: NO_LONGER_LISTED };
-          }
-          if (new Set(rows.map((row) => row.vin)).size !== rows.length) {
-            return { refused: NAMED_TWICE };
           }
           const flags = allowed.redFlags ? ctx.flagSettings : undefined;
           const zips = await searchZips(tx, rows);
