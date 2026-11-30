@@ -4,9 +4,9 @@
 // looks across customers, so each test has a database of its own.
 
 import { randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { OPTED_OUT_AT_PROVIDER, UNASKED_HELD } from "../src/actions/outbox.js";
+import { UNASKED_HELD } from "../src/actions/outbox.js";
 import { type ModelRequest, type ModelResponse, stateNoteOf } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowAlert } from "../src/agent/policy.js";
@@ -1525,7 +1525,7 @@ describe("the opt-out words", () => {
   });
 
   it("log which case a refusal because the buyer opted out is: the confirmation itself, or a text while our switch is off too", async () => {
-    const { h, phone, scope } = await setup();
+    const { h, phone } = await setup();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const refusal = () =>
       new RecipientOptedOut("the provider refused the text: HTTP 403, code 2024", 403, 2024);
@@ -1533,34 +1533,40 @@ describe("the opt-out words", () => {
       warn.mock.calls.map((args) => String(args[0])).filter((line) => line.startsWith("outbox:"));
     // The provider refuses the confirmation though it asked for the override.
     vi.spyOn(h.messaging, "send").mockRejectedValueOnce(refusal());
-    await h.text(phone, "stop");
+    const stopped = await h.text(phone, "stop");
+    if (stopped.status !== "accepted") {
+      throw new Error("the stop was not taken");
+    }
+    // Each row by its own key or event: both are written at the fixed clock's one moment.
     const [confirmation] = await systemRun(h.ambaron.db, (tx) =>
       tx
         .select()
         .from(actions)
-        .where(eq(actions.customerId, scope.customerId))
-        .orderBy(desc(actions.createdAt))
-        .limit(1),
+        .where(eq(actions.idempotencyKey, optOutTextKey(stopped.eventId))),
     );
     expect(confirmation?.payload.confirmsOptOut).toBe(true);
     expect(confirmation?.status).toBe("failed");
     expect(outboxLines()).toEqual([
-      `outbox: text ${confirmation?.id} ${OPTED_OUT_AT_PROVIDER.confirmation}`,
+      `outbox: text ${confirmation?.id} was the opt-out's confirmation, and the texting provider refused it as a text to a buyer who opted out, though it asked to override that`,
     ]);
     // A reply refused the same way while our switch is off: the line says ours is off too.
     vi.spyOn(h.messaging, "send").mockRejectedValueOnce(refusal());
-    await h.text(phone, "hi");
-    const [reply] = await systemRun(h.ambaron.db, (tx) =>
+    const asked = await h.text(phone, "hi");
+    if (asked.status !== "accepted") {
+      throw new Error("the question was not taken");
+    }
+    const replies = await systemRun(h.ambaron.db, (tx) =>
       tx
-        .select()
+        .select({ id: actions.id, status: actions.status })
         .from(actions)
-        .where(eq(actions.customerId, scope.customerId))
-        .orderBy(desc(actions.createdAt))
-        .limit(1),
+        .innerJoin(runs, eq(runs.id, actions.runId))
+        .where(and(eq(runs.eventId, asked.eventId), eq(actions.kind, "message.send"))),
     );
+    expect(replies).toHaveLength(1);
+    const [reply] = replies;
     expect(reply?.status).toBe("failed");
     expect(outboxLines().at(-1)).toBe(
-      `outbox: text ${reply?.id} ${OPTED_OUT_AT_PROVIDER.knownHere}`,
+      `outbox: text ${reply?.id} was refused by the texting provider as a text to a buyer who opted out, and their unasked texts are off here too`,
     );
   });
 
@@ -1594,7 +1600,9 @@ describe("the opt-out words", () => {
     const lines = warn.mock.calls
       .map((args) => String(args[0]))
       .filter((line) => line.startsWith("outbox:"));
-    expect(lines).toEqual([`outbox: text ${alert?.id} ${OPTED_OUT_AT_PROVIDER.unknownHere}`]);
+    expect(lines).toEqual([
+      `outbox: text ${alert?.id} was refused by the texting provider as a text to a buyer who opted out, while their unasked texts are still on here`,
+    ]);
     // Nothing tries it again: not the sweep of approved actions, not a retry.
     await h.ambaron.outbox.sweepApproved(0);
     expect(h.messaging.attempts).toBe(attempts + 1);
