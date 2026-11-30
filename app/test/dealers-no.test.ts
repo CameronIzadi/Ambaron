@@ -110,11 +110,11 @@ describe("the reply's own first line", () => {
 });
 
 describe("a reply whose first line is a no", () => {
-  async function setUp() {
+  async function setUp(options: { freeMail?: boolean } = {}) {
     const { h, fake } = listApp(database, {}, YES);
-    const domain = `${unique("store")}.example`;
+    const domain = options.freeMail ? "gmail.com" : `${unique("store")}.example`;
     const dealer = await listedDealer(h, { address: null });
-    const theirs = `sales@${domain}`;
+    const theirs = options.freeMail ? `${unique("storesales")}@gmail.com` : `sales@${domain}`;
     const first = await newBuyer(h);
     const second = await newBuyer(h);
     const a = await threadWith(h, first.scope, dealer, theirs);
@@ -210,6 +210,20 @@ describe("a reply whose first line is a no", () => {
     }
     const counted = await reachCounts(database.db);
     expect(counted.unverifiedStops).toBeGreaterThanOrEqual(3);
+  });
+
+  it("on a dealer's free mail address, is a no for every buyer only from that exact address", async () => {
+    const other = await setUp({ freeMail: true });
+    const stranger = `${unique("someone")}@gmail.com`;
+    await replyFromDealer(other.h, other.fake, other.a, "STOP", stranger);
+    expect(await suppressionsOf({ address: stranger })).toEqual([]);
+    expect(await suppressionsOf({ dealerId: other.dealer.id })).toEqual([]);
+    expect(await threadNow(other.h, other.a.id)).toMatchObject({ closeReason: "stop_unverified" });
+    expect(await threadNow(other.h, other.b.id)).toMatchObject({ status: "open" });
+    const own = await setUp({ freeMail: true });
+    await replyFromDealer(own.h, own.fake, own.a, "STOP", own.theirs);
+    expect(await suppressionsOf({ dealerId: own.dealer.id })).toHaveLength(1);
+    expect(await threadNow(own.h, own.b.id)).toMatchObject({ closeReason: "opt_out" });
   });
 
   it("is still a no when it arrives for a thread already closed", async () => {

@@ -915,4 +915,36 @@ describe("a yes given in a buyer's thread", () => {
       }),
     ).toEqual({ status: "not_a_dealer_yes" });
   });
+
+  it("on a dealer's free mail address, is taken only from that exact address", async () => {
+    const own = `${unique("storesales")}@gmail.com`;
+    const other = await threadWithQuestion({ address: own });
+    other.h.clock.advanceMinutes(5);
+    await replyFromDealer(
+      other.h,
+      other.fake,
+      other.thread,
+      "Yes",
+      `${unique("someone")}@gmail.com`,
+    );
+    expect(
+      await recordThreadOptIn(database.db, {
+        customerId: other.buyer.scope.customerId,
+        emailId: await inboundId(other.thread.id),
+        saidYes: true,
+      }),
+    ).toEqual({ status: "not_a_dealer_yes" });
+    const exact = await threadWithQuestion({ address: `${unique("storesales")}@gmail.com` });
+    exact.h.clock.advanceMinutes(5);
+    await replyFromDealer(exact.h, exact.fake, exact.thread, "Yes", exact.thread.theirAddress);
+    expect(
+      (
+        await recordThreadOptIn(database.db, {
+          customerId: exact.buyer.scope.customerId,
+          emailId: await inboundId(exact.thread.id),
+          saidYes: true,
+        })
+      ).status,
+    ).toBe("confirmed");
+  });
 });

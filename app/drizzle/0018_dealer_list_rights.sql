@@ -271,3 +271,72 @@ ALTER TABLE dealer_threads ADD CONSTRAINT dealer_threads_listing_id_same_custome
 -- its checks (a live pass of that buyer, a car of that buyer at that dealer in Florida, the
 -- address reachOf gave, the caps). So a run may no longer insert one at all.
 REVOKE INSERT ON dealer_threads FROM ambaron_app;
+--> statement-breakpoint
+-- Who the dealership is, in the database (docs/dealers.md, rule 23): the same rule as
+-- isDealershipSender in src/dealers/sender.ts. The sender is the thread's dealer address, or
+-- another on exactly its domain unless that domain is a free mail service's, where anyone can have
+-- an address and only the dealer's exact one counts; and the provider authenticated the email:
+-- DMARC passed, or, where DMARC was not reported, SPF or DKIM passed. The list of free mail
+-- domains is src/dealers/free-mail.ts's, word for word and in its order: test/dealers-sender.test.ts
+-- reads it out of this function and compares, so the two are changed together. Executable only by
+-- its owner, who alone writes a quote.
+CREATE OR REPLACE FUNCTION dealer_sender_is_dealership(from_address text, their_address text, verdicts jsonb)
+  RETURNS boolean
+  LANGUAGE plpgsql
+  IMMUTABLE
+  AS $$
+DECLARE
+  free_mail text[] := ARRAY['gmail.com', 'googlemail.com', 'yahoo.com', 'ymail.com', 'hotmail.com', 'outlook.com', 'live.com', 'msn.com', 'aol.com', 'icloud.com', 'me.com', 'comcast.net', 'att.net', 'proton.me', 'protonmail.com'];
+  sender text := lower(btrim(coalesce(from_address, '')));
+  theirs text := lower(btrim(coalesce(their_address, '')));
+  domain text := coalesce(substring(theirs from '@([^@]*)$'), '');
+BEGIN
+  IF verdicts IS NULL OR domain = '' THEN
+    RETURN false;
+  END IF;
+  IF sender <> theirs AND (coalesce(substring(sender from '@([^@]*)$'), '') <> domain
+      OR domain = ANY (free_mail)) THEN
+    RETURN false;
+  END IF;
+  RETURN verdicts ->> 'dmarc' = 'pass'
+    OR (verdicts ->> 'dmarc' = 'unknown'
+      AND (verdicts ->> 'spf' = 'pass' OR verdicts ->> 'dkim' = 'pass'));
+END
+$$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION dealer_sender_is_dealership(text, text, jsonb) FROM PUBLIC;
+--> statement-breakpoint
+-- The written quotes' check of a quote's source, replaced so that its sender test is the one rule
+-- above (the written quotes' rights migration had the domain test without the free mail case).
+-- Everything else in it is as that migration wrote it.
+CREATE OR REPLACE FUNCTION dealer_quotes_rest_on_email() RETURNS trigger
+  LANGUAGE plpgsql
+  AS $$
+BEGIN
+  IF NOT EXISTS (
+       SELECT FROM dealer_emails e JOIN dealer_threads t
+           ON t.id = e.thread_id AND t.customer_id = e.customer_id
+        WHERE e.id = NEW.email_id AND e.customer_id = NEW.customer_id
+          AND e.thread_id = NEW.thread_id AND e.direction = 'in'
+          AND (NEW.attachment_ref IS NULL
+            OR EXISTS (SELECT FROM jsonb_array_elements(e.attachments) a
+                        WHERE a ->> 'ref' = NEW.attachment_ref))) THEN
+    RAISE EXCEPTION 'a quote rests on an inbound email of its thread, and on one of its attachments';
+  END IF;
+  IF NOT EXISTS (
+       SELECT FROM dealer_emails e JOIN dealer_threads t
+           ON t.id = e.thread_id AND t.customer_id = e.customer_id
+        WHERE e.id = NEW.email_id
+          AND dealer_sender_is_dealership(e.from_address, t.their_address, e.verdicts)) THEN
+    RAISE EXCEPTION 'a quote is taken only from the dealership''s own authenticated email';
+  END IF;
+  IF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+       SELECT FROM dealer_quotes q
+        WHERE q.id = NEW.supersedes_id AND q.customer_id = NEW.customer_id
+          AND q.email_id = NEW.email_id AND q.supersedes_id IS NULL
+          AND q.attachment_ref IS NOT DISTINCT FROM NEW.attachment_ref) THEN
+    RAISE EXCEPTION 'a reading replaces only the first reading of its own source';
+  END IF;
+  RETURN NEW;
+END
+$$;
