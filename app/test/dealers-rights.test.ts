@@ -7,9 +7,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
 import {
   dealerEmails,
+  dealerFutureQuestions,
   dealerInvites,
   dealerOptins,
   dealerPendingReports,
+  dealerSendReceipts,
   dealerSuppressionSources,
   dealerSuppressions,
   dealers,
@@ -112,28 +114,98 @@ async function addListing(scope: Scope, searchId: string): Promise<string> {
   return row?.id ?? "";
 }
 
+/** What a run may read of a dealer: its routing facts (the dealer list's migration says why each). */
+const DEALER_ROUTING = [
+  "id",
+  "provider",
+  "provider_ref",
+  "name",
+  "website",
+  "published_address",
+  "address_kind",
+  "address_visible",
+  "agreed_address",
+  "site_state",
+  "site_refused_step",
+  "form_url",
+  "form_fields",
+  "form_by_script",
+  "form_complete",
+];
+/** What a run may not read of a dealer: when and through whom anything happened, and what is not routing. */
+const DEALER_HIDDEN = [
+  "first_seen_at",
+  "address_source_url",
+  "address_title",
+  "address_found_at",
+  "form_challenge",
+  "form_found_at",
+  "site_maker",
+  "site_read_at",
+  "agreed_via",
+  "agreed_at",
+  "agreed_optin_id",
+  "asked_about_future_at",
+];
+
 describe("the shared list of dealers and the do-not-contact record", () => {
-  it("gives the run role a read of the two shared tables and nothing else on them", async () => {
-    for (const table of ["dealers", "dealer_suppressions"]) {
-      expect(await rightsOn(table), table).toEqual(["table SELECT"]);
-    }
+  it("gives the run role a read of the routing facts alone, column by column, and no write", async () => {
+    expect(await rightsOn("dealers")).toEqual(
+      DEALER_ROUTING.map((column) => `column ${column} SELECT`).sort(),
+    );
+    expect(await rightsOn("dealer_suppressions")).toEqual([
+      "column address SELECT",
+      "column dealer_id SELECT",
+      "column scope SELECT",
+    ]);
     const scope = await newScope();
     const dealerId = await addDealer({
       publishedAddress: "sales@bayside.example",
       addressKind: "role",
+      agreedAddress: "quotes@bayside.example",
+      agreedVia: "thread",
+      agreedAt: new Date(),
+      agreedOptinId: "33333333-3333-4333-8333-333333333333",
+      siteMaker: "DealerOn",
     });
     await systemRun(database.db, (tx) =>
       tx
         .insert(dealerSuppressions)
         .values({ scope: "address", address: `${unique("x")}@no.example`, reason: "opt_out" }),
     );
-    // Every row of both is read, whoever the buyer.
-    const seen = await scope.run(async (tx) => ({
-      dealer: await tx.select().from(dealers).where(eq(dealers.id, dealerId)),
-      suppressions: await tx.select().from(dealerSuppressions),
-    }));
-    expect(seen.dealer[0]?.publishedAddress).toBe("sales@bayside.example");
-    expect(seen.suppressions.length).toBeGreaterThan(0);
+    // Read as the run role, each routing column of every row comes back.
+    for (const column of DEALER_ROUTING) {
+      const rows = await scope.run((tx) =>
+        tx.execute(sql.raw(`select ${column} from dealers where id = '${dealerId}'`)),
+      );
+      const list = (Array.isArray(rows) ? rows : (rows as { rows: unknown[] }).rows) as unknown[];
+      expect(list, column).toHaveLength(1);
+    }
+    // And each other column, which would say what another buyer's pass did or when, is refused.
+    for (const column of DEALER_HIDDEN) {
+      expect(
+        await refusal(
+          scope.run((tx) => tx.execute(sql.raw(`select ${column} from dealers limit 1`))),
+        ),
+        column,
+      ).toContain("permission denied");
+    }
+    for (const column of ["id", "reason", "created_at"]) {
+      expect(
+        await refusal(
+          scope.run((tx) =>
+            tx.execute(sql.raw(`select ${column} from dealer_suppressions limit 1`)),
+          ),
+        ),
+        column,
+      ).toContain("permission denied");
+    }
+    const seen = await scope.run(async (tx) =>
+      tx
+        .select({ scope: dealerSuppressions.scope, address: dealerSuppressions.address })
+        .from(dealerSuppressions),
+    );
+    expect(seen.length).toBeGreaterThan(0);
     // And none is written.
     for (const write of [
       scope.run((tx) =>
@@ -158,6 +230,8 @@ describe("the shared list of dealers and the do-not-contact record", () => {
       "dealer_optins",
       "dealer_suppression_sources",
       "dealer_pending_reports",
+      "dealer_send_receipts",
+      "dealer_future_questions",
     ]) {
       expect(await rightsOn(table), table).toEqual([]);
     }
@@ -167,18 +241,62 @@ describe("the shared list of dealers and the do-not-contact record", () => {
       scope.run((tx) => tx.select().from(dealerOptins)),
       scope.run((tx) => tx.select().from(dealerSuppressionSources)),
       scope.run((tx) => tx.select().from(dealerPendingReports)),
+      scope.run((tx) => tx.select().from(dealerSendReceipts)),
+      scope.run((tx) => tx.select().from(dealerFutureQuestions)),
     ]) {
       expect(await refusal(read)).toContain("permission denied");
     }
   });
 
-  it("keeps a buyer's id and any email's id out of the shared tables, so reading them reaches no buyer", async () => {
-    const columns = await rowsOf<{ column: string }>(sql`
-      select column_name as column from information_schema.columns
-       where table_schema = 'public' and table_name in ('dealers', 'dealer_suppressions')`);
-    const names = columns.map((row) => row.column);
-    expect(names).toContain("agreed_optin_id");
-    expect(names.filter((name) => /customer|email_id|event_id|action_id/.test(name))).toEqual([]);
+  it("shows a run reading every row of the shared tables nothing of another buyer", async () => {
+    const [buyer, other] = [await newScope(), await newScope()];
+    const dealerId = await addDealer({ name: "Seen By All Motors" });
+    // The other buyer's thread with the dealer, its yes and its no, as the owner records them.
+    const thread = await systemRun(database.db, (tx) =>
+      openThread(tx, {
+        customerId: other.customerId,
+        counterparty: "dealer",
+        theirAddress: "sales@seen.example",
+        domain: "deals.example.org",
+      }),
+    );
+    await systemRun(database.db, (tx) =>
+      tx.insert(dealerSuppressions).values({ scope: "dealer", dealerId, reason: "opt_out" }),
+    );
+    // What the buyer's run can read of the two shared tables, every row, every column it may.
+    const read = await buyer.run(async (tx) => ({
+      dealers: await tx
+        .select({
+          id: dealers.id,
+          provider: dealers.provider,
+          providerRef: dealers.providerRef,
+          name: dealers.name,
+          website: dealers.website,
+          publishedAddress: dealers.publishedAddress,
+          addressKind: dealers.addressKind,
+          addressVisible: dealers.addressVisible,
+          agreedAddress: dealers.agreedAddress,
+          siteState: dealers.siteState,
+          siteRefusedStep: dealers.siteRefusedStep,
+          formUrl: dealers.formUrl,
+          formFields: dealers.formFields,
+          formByScript: dealers.formByScript,
+          formComplete: dealers.formComplete,
+        })
+        .from(dealers),
+      suppressions: await tx
+        .select({
+          scope: dealerSuppressions.scope,
+          address: dealerSuppressions.address,
+          dealerId: dealerSuppressions.dealerId,
+        })
+        .from(dealerSuppressions),
+    }));
+    const text = JSON.stringify(read);
+    expect(text).toContain("Seen By All Motors");
+    for (const hidden of [other.customerId, thread.id, thread.ourAddress]) {
+      expect(text, hidden).not.toContain(hidden);
+    }
   });
 
   it("holds a suppression to its scope and a reason, and a source of a no to its own buyer's email", async () => {
@@ -197,7 +315,7 @@ describe("the shared list of dealers and the do-not-contact record", () => {
     }
     // A source naming a buyer's email names that buyer's own email.
     const [buyer, other] = [await newScope(), await newScope()];
-    const thread = await buyer.run((tx) =>
+    const thread = await systemRun(database.db, (tx) =>
       openThread(tx, {
         customerId: buyer.customerId,
         counterparty: "dealer",
@@ -261,31 +379,9 @@ describe("the shared list of dealers and the do-not-contact record", () => {
 });
 
 describe("a thread with a dealer, as the database holds it", () => {
-  it("is never opened by a run to an address or a dealer that said no, nor with a reply or a reason", async () => {
+  it("is never opened by a run at all, and a run may not change one", async () => {
     const scope = await newScope();
     const dealerId = await addDealer();
-    const address = `${unique("said-no")}@dealer.example`;
-    await systemRun(database.db, (tx) =>
-      tx.insert(dealerSuppressions).values({ scope: "address", address, reason: "opt_out" }),
-    );
-    expect(
-      await refusal(
-        scope.run((tx) =>
-          openThread(tx, {
-            customerId: scope.customerId,
-            counterparty: "dealer",
-            theirAddress: address,
-            domain: "deals.example.org",
-          }),
-        ),
-      ),
-    ).toContain("never opened to a dealer or an address that asked not to be contacted");
-    const quiet = await addDealer();
-    await systemRun(database.db, (tx) =>
-      tx
-        .insert(dealerSuppressions)
-        .values({ scope: "dealer", dealerId: quiet, reason: "complaint" }),
-    );
     const insertThread = (values: Partial<typeof dealerThreads.$inferInsert>) =>
       scope.run((tx) =>
         tx.insert(dealerThreads).values({
@@ -296,26 +392,39 @@ describe("a thread with a dealer, as the database holds it", () => {
           ...values,
         }),
       );
-    expect(await refusal(insertThread({ dealerId: quiet }))).toContain("asked not to be contacted");
-    expect(await refusal(insertThread({ dealerId, reply: "opt_out" }))).toContain(
-      "a run opens a thread open",
+    // A hand-made thread, with a dealer or without, of a pass or not: all refused.
+    for (const values of [
+      {},
+      { dealerId },
+      { dealerId, wave: 1, reachedBy: "agreed_address" as const },
+    ]) {
+      expect(await refusal(insertThread(values)), JSON.stringify(values)).toContain(
+        "permission denied",
+      );
+    }
+    const mine = await systemRun(database.db, (tx) =>
+      openThread(tx, {
+        customerId: scope.customerId,
+        counterparty: "dealer",
+        theirAddress: "sales@fine.example",
+        domain: "deals.example.org",
+      }),
     );
-    expect(await refusal(insertThread({ dealerId, closeReason: "opt_out" }))).toMatch(
-      /a run opens a thread open|dealer_threads_about_check/,
-    );
-    await insertThread({ dealerId });
-    // A run still may not change a thread's reply: there is no grant for it.
-    const [mine] = await scope.run((tx) => tx.select().from(dealerThreads));
     expect(
       await refusal(
         scope.run((tx) =>
           tx
             .update(dealerThreads)
             .set({ reply: "full_quote" })
-            .where(eq(dealerThreads.id, mine?.id ?? "")),
+            .where(eq(dealerThreads.id, mine.id)),
         ),
       ),
     ).toContain("permission denied");
+    // The run still reads its own.
+    const [seen] = await scope.run((tx) =>
+      tx.select().from(dealerThreads).where(eq(dealerThreads.id, mine.id)),
+    );
+    expect(seen?.id).toBe(mine.id);
   });
 
   it("holds a thread of a pass to its dealer, wave and reach, and to its own buyer's pass", async () => {
@@ -364,7 +473,7 @@ describe("a thread with a dealer, as the database holds it", () => {
     const dealerId = await addDealer();
     const searchId = await addSearch(scope);
     const listingId = await addListing(scope, searchId);
-    const [thread] = await scope.run((tx) =>
+    const [thread] = await systemRun(database.db, (tx) =>
       tx
         .insert(dealerThreads)
         .values({

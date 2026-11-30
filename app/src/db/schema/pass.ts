@@ -119,15 +119,21 @@ export type DealerReply =
   | "opt_out";
 
 /** Why code closed a thread, in fixed words (docs/dealers.md, "A dealer's no"). */
-export type ThreadCloseReason = "opt_out" | "complaint" | "bounce";
+/**
+ * Why code closed a thread, in fixed words (docs/dealers.md, "A dealer's no"). "stop_unverified":
+ * a reply asked to stop from a sender code could not hold to the dealership, so only that one
+ * thread was closed and nothing was suppressed.
+ */
+export type ThreadCloseReason = "opt_out" | "complaint" | "bounce" | "stop_unverified";
 
 /**
  * One thread of email between one buyer and one dealer or shipper, on an address of its own
  * (src/dealers/threads.ts). The address is never reused: a closed thread keeps its row and its
  * address for good, and mail to it is still stored, marked as having come after the close. A run
- * may open a thread and read it; closing it is code's, as the owner role. A dealer's thread of a
- * Buying Pass names the pass, the car and the dealer on Ambaron's list (openDealerThread in
- * src/dealers/open-thread.ts); one thread for a pass and a dealer, whatever the car.
+ * may read a thread and never write one: a thread is opened only by owner-role code after its
+ * checks (openDealerThread in src/dealers/open-thread.ts), and closed only by owner-role code. A
+ * dealer's thread of a Buying Pass names the pass, the car and the dealer on Ambaron's list; one
+ * thread for a buyer's pass and a dealer, whatever the car.
  */
 export const dealerThreads = pgTable(
   "dealer_threads",
@@ -161,7 +167,7 @@ export const dealerThreads = pgTable(
   (t) => [
     uniqueIndex("dealer_threads_our_address").on(t.ourAddress),
     index("dealer_threads_customer").on(t.customerId),
-    uniqueIndex("dealer_threads_pass_dealer").on(t.passId, t.dealerId),
+    uniqueIndex("dealer_threads_pass_dealer").on(t.customerId, t.passId, t.dealerId),
     index("dealer_threads_dealer").on(t.dealerId),
   ],
 );
@@ -256,7 +262,8 @@ export type StoredFormField = {
     | "message"
     | "consent"
     | "other";
-  label: string;
+  /** For a field of kind "other" only: its visible label, cleaned and cut. Null otherwise. */
+  label: string | null;
   required: boolean;
 };
 
@@ -296,6 +303,8 @@ export const dealers = pgTable(
     formFields: jsonb("form_fields").$type<StoredFormField[]>(),
     /** True when the form's page loads a known challenge script. Recorded, never acted on. */
     formChallenge: boolean("form_challenge"),
+    /** False when the form had more fields than the reader reads: what it demands is then not known. */
+    formComplete: boolean("form_complete"),
     /** True when a page seemed to build its form by script, so its HTML showed none. */
     formByScript: boolean("form_by_script").notNull().default(false),
     formFoundAt: ts("form_found_at"),
@@ -376,6 +385,8 @@ export const dealerInvites = pgTable(
       .notNull()
       .references(() => dealers.id),
     tokenHash: text("token_hash").notNull(),
+    /** The address Cameron is writing to with this link (`invite --to`), lower case: evidence of who was invited. */
+    invitedAddress: text("invited_address").notNull(),
     createdAt: ts("created_at").notNull().defaultNow(),
     expiresAt: ts("expires_at").notNull(),
     usedAt: ts("used_at"),
@@ -411,6 +422,13 @@ export const dealerOptins = pgTable(
     agreedAt: ts("agreed_at").notNull(),
     /** The page's submitted fields as one text, or the reply's words, cleaned and capped. */
     evidence: text("evidence"),
+    /** For a logged reply: the address the reply came from (`log-reply --from`). Evidence only: it decides nothing. */
+    replyFrom: text("reply_from"),
+    /**
+     * True when the designated address is on neither the invited address's domain nor the dealer
+     * website's. Set at every door that has an invite, whatever DEALER_CONFIRM_OTHER_DOMAIN says.
+     */
+    otherDomain: boolean("other_domain").notNull().default(false),
     /** For the thread door: the stored inbound email that said yes, and its buyer. */
     evidenceEmailId: uuid("evidence_email_id"),
     customerId: uuid("customer_id").references(() => customers.id),
@@ -419,14 +437,20 @@ export const dealerOptins = pgTable(
     confirmedHow: text("confirmed_how").$type<"link" | "by_hand" | "on_record">(),
     confirmedAt: ts("confirmed_at"),
     /** The confirmation email, for the invite door only: null for the others. */
+    /**
+     * The confirmation email: pending (recorded, to be sent), held (waits for Cameron: nothing is
+     * sent by itself), sending, sent, failed, unknown. For the invite and logged-reply doors only.
+     */
     confirmation: text("confirmation").$type<
-      "pending" | "sending" | "sent" | "failed" | "unknown"
+      "pending" | "held" | "sending" | "sent" | "failed" | "unknown"
     >(),
     confirmTokenHash: text("confirm_token_hash"),
     confirmExpiresAt: ts("confirm_expires_at"),
     confirmationClaimedAt: ts("confirmation_claimed_at"),
     confirmationSentAt: ts("confirmation_sent_at"),
     confirmationMessageId: text("confirmation_message_id"),
+    /** The provider's reference for the confirmation email, so a report about it is matched exactly. */
+    confirmationProviderRef: text("confirmation_provider_ref"),
     withdrawnAt: ts("withdrawn_at"),
     withdrawnReason: text("withdrawn_reason").$type<
       "opt_out" | "complaint" | "bounce" | "by_cameron" | "replaced"
@@ -436,6 +460,8 @@ export const dealerOptins = pgTable(
   (t) => [
     index("dealer_optins_dealer").on(t.dealerId),
     uniqueIndex("dealer_optins_confirm_token").on(t.confirmTokenHash),
+    // One opt-in for one evidence email.
+    uniqueIndex("dealer_optins_evidence_email").on(t.evidenceEmailId),
     index("dealer_optins_confirmation").on(t.confirmation),
   ],
 );
@@ -458,9 +484,17 @@ export const dealerPendingReports = pgTable(
     receivedAt: ts("received_at").notNull(),
     expiresAt: ts("expires_at").notNull(),
     appliedAt: ts("applied_at"),
+    /** When a worker claimed it to apply it; a claim older than a few minutes was cut off. */
+    claimedAt: ts("claimed_at"),
+    /** When it is next tried, so reports that match nothing yet cannot starve the rest. */
+    nextTryAt: ts("next_try_at").notNull().defaultNow(),
+    tries: integer("tries").notNull().default(0),
   },
   (t) => [
+    // The processed key: a report is kept, applied or not, until it expires, so a replay of it
+    // conflicts here and changes nothing.
     uniqueIndex("dealer_pending_reports_ref").on(t.provider, t.providerRef, t.kind),
+    index("dealer_pending_reports_due").on(t.nextTryAt),
     index("dealer_pending_reports_expires").on(t.expiresAt),
   ],
 );
@@ -496,11 +530,72 @@ export const passDealers = pgTable(
   },
   (t) => [
     uniqueIndex("pass_dealers_pass_dealer")
-      .on(t.passId, t.dealerId)
+      .on(t.customerId, t.passId, t.dealerId)
       .where(sql`${t.passId} is not null`),
     uniqueIndex("pass_dealers_search_dealer")
-      .on(t.searchId, t.dealerId)
+      .on(t.customerId, t.searchId, t.dealerId)
       .where(sql`${t.passId} is null`),
     index("pass_dealers_customer").on(t.customerId),
   ],
+);
+
+/**
+ * What owner-role code itself recorded about each email it sent to a dealer: a thread's, by its
+ * action, and the confirmation to an opting-in dealer, by its opt-in. Recorded as "sending" before
+ * the request goes to the provider, with the recipient, the thread and the dealer, and settled with
+ * the provider's reference afterwards. A bounce or a complaint is matched against these rows and
+ * nothing else: what decides for every buyer rests on what code itself recorded, never on a row a
+ * run could have written. The run role has no right here.
+ */
+export const dealerSendReceipts = pgTable(
+  "dealer_send_receipts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: text("kind").$type<"email" | "confirmation">().notNull(),
+    provider: text("provider").notNull(),
+    providerRef: text("provider_ref"),
+    /** The address it was sent to, lower case. */
+    recipient: text("recipient").notNull(),
+    /** For a thread's email: its buyer, thread and action. Null for a confirmation. */
+    customerId: uuid("customer_id").references(() => customers.id),
+    threadId: uuid("thread_id"),
+    actionId: uuid("action_id"),
+    /** For a confirmation: its opt-in. */
+    optinId: uuid("optin_id").references(() => dealerOptins.id),
+    dealerId: uuid("dealer_id").references(() => dealers.id),
+    state: text("state").$type<"sending" | "sent" | "failed" | "unknown">().notNull(),
+    recordedAt: ts("recorded_at").notNull().defaultNow(),
+    settledAt: ts("settled_at"),
+  },
+  (t) => [
+    uniqueIndex("dealer_send_receipts_ref")
+      .on(t.provider, t.providerRef)
+      .where(sql`${t.providerRef} is not null`),
+    uniqueIndex("dealer_send_receipts_action").on(t.actionId).where(sql`${t.actionId} is not null`),
+    uniqueIndex("dealer_send_receipts_optin").on(t.optinId).where(sql`${t.optinId} is not null`),
+    index("dealer_send_receipts_recipient").on(t.recipient),
+  ],
+);
+
+/**
+ * The one outgoing email of a thread that put the fixed question to its dealer: whether future
+ * requests may come to that address. The piece that writes the question marks the email here
+ * (markFutureQuestion in src/dealers/directory.ts); a yes in that thread is taken only from an
+ * email that came after it. Owner only.
+ */
+export const dealerFutureQuestions = pgTable(
+  "dealer_future_questions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    threadId: uuid("thread_id").notNull(),
+    emailId: uuid("email_id").notNull(),
+    dealerId: uuid("dealer_id")
+      .notNull()
+      .references(() => dealers.id),
+    askedAt: ts("asked_at").notNull(),
+  },
+  (t) => [uniqueIndex("dealer_future_questions_thread").on(t.threadId)],
 );

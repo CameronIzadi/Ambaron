@@ -129,6 +129,7 @@ describe("boundaries in the code", () => {
       "src/billing/store.ts", // changing a buyer's plan and reading their provider ids: the run role can write neither the plan nor billing_accounts
       "src/db/scope.ts", // where it is defined
       "src/dealers/directory.ts", // Ambaron's own list of dealers and their no: shared tables the run role may only read, and the invites and opt-ins it has no right on (docs/dealers.md, "The dealer list")
+      "src/dealers/open-thread.ts", // opening a pass's thread with a dealer, which only the owner may write after its checks: the run role may not insert a thread
       "src/events/router.ts", // matching an event to a customer
       "src/http/dev-viewer.ts", // reading conversations on the developer's machine: development only, never registered in production
       "src/listings/calls.ts", // what listings calls cost, which has no grant for the run role and caps spending across customers
@@ -194,8 +195,10 @@ describe("boundaries in the code", () => {
     const closed = ["signups", "turned_away", "dealer_invites", "dealer_pending_reports"];
     // listing_calls (what the listings provider cost) and billing_accounts (the payment
     // provider's ids for a buyer) hold a customer id too, and only owner-role code reads or
-    // writes either. So do dealer_optins and dealer_suppression_sources: the evidence of a
-    // dealer's yes and of its no, which may name a buyer's stored email with its buyer.
+    // writes either. So do dealer_optins and dealer_suppression_sources (the evidence of a
+    // dealer's yes and of its no, which may name a buyer's stored email with its buyer),
+    // dealer_send_receipts (what code recorded of each email it sent, which reports are matched
+    // against) and dealer_future_questions (the email that asked a dealer about future requests).
     const noGrant = [
       ...closed,
       "signin_links",
@@ -204,6 +207,8 @@ describe("boundaries in the code", () => {
       "billing_accounts",
       "dealer_optins",
       "dealer_suppression_sources",
+      "dealer_send_receipts",
+      "dealer_future_questions",
     ];
     const everCreated = [...migrations.matchAll(/CREATE TABLE "(\w+)" \(([\s\S]*?)\n\);/g)];
     // A table that a later migration dropped is not in the database. It is left out only
@@ -237,7 +242,11 @@ describe("boundaries in the code", () => {
         expect(migrations, table).toContain(
           `CREATE POLICY shared_read ON ${table} FOR SELECT TO ambaron_app`,
         );
-        expect(migrations, table).toContain(`GRANT SELECT ON ${table} TO ambaron_app;`);
+        // A read of the routing facts alone, column by column (the migration says why each).
+        expect(migrations, table).toMatch(
+          new RegExp(`GRANT SELECT \\([a-z_,\\s]+\\) ON ${table} TO ambaron_app;`),
+        );
+        expect(migrations, table).not.toContain(`GRANT SELECT ON ${table} TO ambaron_app;`);
         expect(migrations, table).not.toMatch(
           new RegExp(`GRANT[^;]*(INSERT|UPDATE|DELETE|ALL)[^;]* ON ${table}(?!\\w)`),
         );
