@@ -1,0 +1,555 @@
+// The buyer's account page as the design draws it (docs/account.md, "The account page"): the
+// plan and the month's use of it, the searches and the cars Ambaron has shown for each, the
+// switch, and the account's phone and email. Every buyer here is made by texting and signed in
+// through the texted link, and every search is saved, and paused, through the real tools.
+
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type AccountView, accountPage, barStep } from "../src/account/account-page.js";
+import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
+import type { Database } from "../src/db/client.js";
+import { customers, listings, searches } from "../src/db/schema.js";
+import { type Scope, systemRun } from "../src/db/scope.js";
+import { placesTaken } from "../src/searches/store.js";
+import { escapeHtml } from "../src/site/html.js";
+import { PRIVATE_CSP } from "../src/site/policy.js";
+import { freshDatabase, type Harness, harness, setCard } from "./helpers.js";
+import {
+  CRV,
+  carsOf,
+  lastOutput,
+  once,
+  onceWith,
+  says,
+  searchesOf,
+  searchScript,
+  setPlan,
+} from "./search-helpers.js";
+
+let database: Database;
+beforeAll(async () => {
+  database = await freshDatabase();
+});
+afterAll(async () => {
+  await database.close();
+});
+
+const COOKIE = "__Host-ambaron_session";
+const RAV4 = { postal_code: "33101", makes: ["Toyota"], models: ["RAV4"] };
+
+/** The search the script's "pause the cr-v" pauses, set by the test before it says so. */
+let toPause = "";
+
+function buyerHarness(settings: Record<string, string> = {}): Harness {
+  return harness(database, {
+    settings,
+    script: searchScript({
+      "find me a cr-v": once("save_search", CRV),
+      "find me a rav4": once("save_search", RAV4),
+      "pause the cr-v": onceWith("pause_search", () => ({ search_id: toPause })),
+    }),
+  });
+}
+
+let phones = 0;
+/** A number the sign-in form takes: the harness's own start with 555, which is no area code. */
+function usPhone(): string {
+  phones += 1;
+  return `+1202555${String(phones).padStart(4, "0")}`;
+}
+
+function form(fields: Record<string, string>, headers: Record<string, string> = {}): RequestInit {
+  return {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+    body: new URLSearchParams(fields).toString(),
+  };
+}
+
+/** Signs a customer in through the texted link and returns the cookie their browser would send. */
+async function signIn(h: Harness, phone: string): Promise<string> {
+  await h.ambaron.http.request("/signin", form({ phone }));
+  await h.ambaron.account.settled();
+  const token = h.messaging
+    .bodies(phone)
+    .flatMap((body) => [
+      ...body.matchAll(/https:\/\/ambaron\.test\/sign-in-link\/([A-Za-z0-9_-]+)/g),
+    ])
+    .map((match) => String(match[1]))
+    .at(-1);
+  const tapped = await h.ambaron.http.request(`/sign-in-link/${token}`, { method: "POST" });
+  expect(tapped.status).toBe(303);
+  const value = new RegExp(`${COOKIE}=([^;]+)`).exec(tapped.headers.get("set-cookie") ?? "")?.[1];
+  expect(value).toBeDefined();
+  return `${COOKIE}=${value}`;
+}
+
+async function accountHtml(h: Harness, cookie: string): Promise<string> {
+  const response = await h.ambaron.http.request("/account", { headers: { cookie } });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
+  return response.text();
+}
+
+/** A buyer who has texted "hi" and been answered, and the scope of their customer. */
+async function greeted(h: Harness): Promise<{ phone: string; scope: Scope }> {
+  const phone = usPhone();
+  await says(h, phone, "hi");
+  return { phone, scope: await h.scopeFor(phone) };
+}
+
+/** The cars shown for a search, in the order the buyer read them. */
+async function shownCars(h: Harness, searchId: string) {
+  return (await carsOf(h, searchId))
+    .filter((car) => car.status === "shown")
+    .sort((a, b) => Number(a.shownSeq) - Number(b.shownSeq));
+}
+
+/** The month's texts as the allowance gate counts them, read in the buyer's scope. */
+function textsThisMonth(h: Harness, scope: Scope): Promise<number> {
+  return scope.run(async (tx) => {
+    const [buyer] = await tx.select({ timezone: customers.timezone }).from(customers).limit(1);
+    return textsRunSince(tx, {
+      since: monthStartOnClock(h.clock.now(), buyer?.timezone ?? "America/New_York"),
+    });
+  });
+}
+
+/** The page's row of figures for a label, as written. */
+function figureRow(label: string, used: number, of: number): string {
+  return `<span>${label}</span>\n<span class="kt-account__fig"><b>${used}</b> of ${of}</span>`;
+}
+
+/** The text of a search's block on the page, from its title to the end of its block. */
+function blockOf(html: string, title: string): string {
+  const start = html.indexOf(`<p class="kt-account__ask">${title}</p>`);
+  expect(start, title).toBeGreaterThan(-1);
+  const end = html.indexOf('<div class="kt-account__search">', start + 1);
+  return html.slice(start, end === -1 ? html.indexOf("</section>", start) : end);
+}
+
+describe("the account page of a buyer on Free", () => {
+  it("shows the plan, the month's texts, the search as it was read back and its three cars", async () => {
+    const h = buyerHarness();
+    const { phone, scope } = await greeted(h);
+    await says(h, phone, "find me a cr-v");
+    const [search] = await searchesOf(h, scope);
+    expect(search?.status).toBe("active");
+    const cars = await shownCars(h, String(search?.id));
+    expect(cars).toHaveLength(3);
+
+    const html = await accountHtml(h, await signIn(h, phone));
+    // The plan, its one line and the one link: to the pricing page, and nothing that changes it.
+    expect(html).toContain('<h3 class="kt-account__planname">Ambaron Free</h3>');
+    expect(html).toContain('<a class="kt-account__pill" href="/pricing">See Plus</a>');
+    expect(html).toContain(
+      '<p class="kt-account__plansub">One saved search, checked once a day</p>',
+    );
+    expect(html).not.toMatch(/manage plan|Manage plan|cancel/i);
+    // Two texts started a model run: "hi" and the search.
+    expect(html).toContain(figureRow("Texts this month", 2, 30));
+    expect(html).toContain(
+      'aria-label="2 of 30 texts used this month"><span class="kt-account__w5">',
+    );
+    expect(html).toContain(figureRow("Running searches", 1, 1));
+    expect(html).toContain(
+      '<span>Listing checks</span>\n<span class="kt-account__fig kt-account__fig--plain">Once a day</span>',
+    );
+
+    // The read-back's own words, as the buyer was texted them, without "Watching for:".
+    const readBack = h.messaging.bodies(phone).find((body) => body.startsWith("Watching for:"));
+    expect(readBack?.split("\n").slice(0, 2)).toEqual([
+      "Watching for: Honda CR-V.",
+      "Within 50 miles of 33101.",
+    ]);
+    const block = blockOf(html, "Honda CR-V");
+    expect(block).toContain('<span class="tagc">Watching</span>');
+    expect(block).toContain('<p class="kt-account__desc">Within 50 miles of 33101.</p>');
+    // The three cars in the order the buyer read them, each in the card's words, and no photo.
+    const at = cars.map((car) => {
+      const name = [car.year, car.make, car.model, car.trim].filter(Boolean).join(" ");
+      // The card's middle dot, written by its code so that this file stays plain ASCII.
+      const dot = ` ${String.fromCharCode(0xb7)} `;
+      const item = `<p class="kt-account__carname">${escapeHtml(name)}</p>\n<p class="kt-account__price">$${Number(car.price).toLocaleString("en-US")}${dot}${Number(car.miles).toLocaleString("en-US")} miles</p>\n<p class="kt-account__town">${car.dealerCity}, FL</p>`;
+      expect(block).toContain(item);
+      return block.indexOf(item);
+    });
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(html).not.toContain("<img");
+    expect(html).toContain(
+      '<p class="kt-account__foot">To change or stop a search, text Ambaron.</p>',
+    );
+    // The page shows the search and never changes it: the switch and signing out are its forms.
+    expect(html.match(/<form /g)).toHaveLength(2);
+    // No Buying Pass, no plan management and no deletion yet.
+    expect(html).not.toMatch(/Buying Pass|Delete my data/);
+  });
+
+  it("counts the texts of the buyer's calendar month, as the allowance gate does", async () => {
+    const h = buyerHarness();
+    const { phone, scope } = await greeted(h);
+    await says(h, phone, "find me a cr-v");
+    await says(h, phone, "thanks");
+    expect(await textsThisMonth(h, scope)).toBe(3);
+    expect(await accountHtml(h, await signIn(h, phone))).toContain(
+      figureRow("Texts this month", 3, 30),
+    );
+    // A second search is refused by the tool at the plan's limit, and the page says so too.
+    await says(h, phone, "find me a rav4");
+    expect(lastOutput(h).error).toMatch(/plan allows 1 running search/);
+    expect(await scope.run((tx) => placesTaken(tx))).toBe(1);
+    const again = await accountHtml(h, await signIn(h, phone));
+    expect(again).toContain(figureRow("Running searches", 1, 1));
+    expect(again).toContain(figureRow("Texts this month", 4, 30));
+    expect(again).not.toContain("Toyota RAV4");
+
+    // The clock passes midnight on the first, where the buyer is: a new month starts at none.
+    // 2026-12-01 05:00 UTC is midnight in Miami.
+    h.clock.advanceMinutes((Date.parse("2026-12-01T05:00:30Z") - h.clock.now().getTime()) / 60_000);
+    expect(await textsThisMonth(h, scope)).toBe(0);
+    const december = await accountHtml(h, await signIn(h, phone));
+    expect(december).toContain(figureRow("Texts this month", 0, 30));
+    expect(december).toContain('<span class="kt-account__w0">');
+  });
+});
+
+describe("the account page of a buyer on Plus", () => {
+  it("shows Plus, its limits, and two searches newest first, one of them paused", async () => {
+    const h = buyerHarness();
+    const { phone, scope } = await greeted(h);
+    await setPlan(h, scope, "plus");
+    await says(h, phone, "find me a cr-v");
+    // The test's clock stands still unless moved: the second search is made a minute later.
+    h.clock.advanceMinutes(1);
+    await says(h, phone, "find me a rav4");
+    const [crv, rav4] = await searchesOf(h, scope);
+    toPause = String(crv?.id);
+    await says(h, phone, "pause the cr-v");
+    expect((await searchesOf(h, scope)).map((row) => row.status)).toEqual(["paused", "active"]);
+
+    const html = await accountHtml(h, await signIn(h, phone));
+    expect(html).toContain('<h3 class="kt-account__planname">Ambaron Plus</h3>');
+    expect(html).toContain(
+      '<p class="kt-account__plansub">$20 a month. Up to five saved searches, checked twice a day</p>',
+    );
+    // No button to change the plan yet: one line on how it is done today.
+    expect(html).not.toContain("kt-account__pill");
+    expect(html).toContain(
+      '<p class="kt-account__note">To change or cancel Plus, text &quot;manage plan&quot;.</p>',
+    );
+    // Four texts were answered by a model. A paused search takes no place under the limit.
+    expect(await textsThisMonth(h, scope)).toBe(4);
+    expect(html).toContain(figureRow("Texts this month", 4, 150));
+    expect(await scope.run((tx) => placesTaken(tx))).toBe(1);
+    expect(html).toContain(figureRow("Running searches", 1, 5));
+    expect(html).toContain(
+      '<span class="kt-account__fig kt-account__fig--plain">Twice a day</span>',
+    );
+
+    const toyota = blockOf(html, "Toyota RAV4");
+    const honda = blockOf(html, "Honda CR-V");
+    expect(html.indexOf(toyota)).toBeLessThan(html.indexOf(honda));
+    expect(toyota).toContain('<span class="tagc">Watching</span>');
+    expect(honda).toContain('<span class="tagc">Paused</span>');
+    // Each search shows its own cars and no other's.
+    for (const [block, row, model] of [
+      [toyota, rav4, "RAV4"],
+      [honda, crv, "CR-V"],
+    ] as const) {
+      const cars = await shownCars(h, String(row?.id));
+      expect(cars.length).toBeGreaterThan(0);
+      expect(block.match(/<li class="kt-account__car">/g)).toHaveLength(Math.min(3, cars.length));
+      expect(block.match(/kt-account__carname">\d{4} (\w+) ([\w-]+)/g)?.join()).not.toMatch(
+        model === "RAV4" ? /CR-V/ : /RAV4/,
+      );
+    }
+  });
+});
+
+describe("the account page of a buyer with no search and no email", () => {
+  it("says there is no search yet, and that there is no email on file", async () => {
+    const h = buyerHarness();
+    const { phone } = await greeted(h);
+    const html = await accountHtml(h, await signIn(h, phone));
+    expect(html).toContain(
+      '<p class="kt-account__none">No searches yet: text Ambaron the car you want, your budget and your ZIP code.</p>',
+    );
+    expect(html).not.toContain("kt-account__foot");
+    expect(html).not.toContain("<ul");
+    expect(html).toContain(
+      '<p class="kt-account__name">Email</p>\n<span class="kt-account__value">(no email on file)</span>',
+    );
+    expect(html).not.toContain("Not verified");
+    expect(html).toContain(figureRow("Running searches", 0, 1));
+    expect(html).toContain(
+      `Signed in as <span class="kt-account__mono">+*******${phone.slice(-4)}</span>`,
+    );
+    expect(html).not.toContain(phone.slice(2));
+  });
+});
+
+describe("what the page writes and what it loads", () => {
+  it("escapes a hostile value in a search, a car and the email, and never shows the wishes", async () => {
+    const h = buyerHarness();
+    const { phone, scope } = await greeted(h);
+    await says(h, phone, "find me a cr-v");
+    const [search] = await searchesOf(h, scope);
+    const [car] = await shownCars(h, String(search?.id));
+    const nasty = `<script>alert("x")</script>'&`;
+    const escaped = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;";
+    // Written as the owner: the desk and the tools would clean such values before storing them.
+    await systemRun(h.ambaron.db, async (tx) => {
+      await tx
+        .update(searches)
+        .set({ wishes: `wish ${nasty}`, makes: [`Make ${nasty}`], postalCode: `zip ${nasty}` })
+        .where(eq(searches.id, String(search?.id)));
+      await tx
+        .update(listings)
+        .set({ trim: `trim ${nasty}`, dealerCity: `town ${nasty}` })
+        .where(eq(listings.id, String(car?.id)));
+    });
+    await setCard(scope, { email: `mail ${nasty}` });
+
+    const html = await accountHtml(h, await signIn(h, phone));
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain('alert("x")');
+    for (const value of ["Make", "trim", "town", "mail", "zip"]) {
+      expect(html, value).toContain(`${value} ${escaped}`);
+    }
+    // The buyer's free-text wishes are the model's words: no text and no page shows them.
+    expect(html).not.toContain("wish ");
+  });
+
+  it("never holds anything of another buyer's", async () => {
+    const h = buyerHarness();
+    const marked = async (tag: string) => {
+      const { phone, scope } = await greeted(h);
+      await says(h, phone, "find me a cr-v");
+      const [search] = await searchesOf(h, scope);
+      await systemRun(h.ambaron.db, async (tx) => {
+        await tx
+          .update(searches)
+          .set({ makes: [`Mk${tag}make`], postalCode: `${tag}zip` })
+          .where(eq(searches.id, String(search?.id)));
+        await tx
+          .update(listings)
+          .set({ trim: `${tag}trim`, dealerCity: `${tag}town`, dealerState: `${tag}state` })
+          .where(and(eq(listings.searchId, String(search?.id)), eq(listings.status, "shown")));
+      });
+      await setCard(scope, { email: `${tag}mail@example.com` });
+      return { phone, tag };
+    };
+    const a = await marked("qqalpha");
+    const b = await marked("qqbravo");
+    for (const [me, other] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const html = await accountHtml(h, await signIn(h, me.phone));
+      for (const field of ["make", "zip", "trim", "town", "state", "mail"]) {
+        expect(html, `${me.tag} ${field}`).toContain(`${me.tag}${field}`);
+      }
+      expect(html).not.toContain(other.tag);
+      expect(html).not.toContain(other.phone.slice(-4));
+    }
+  });
+
+  it("has no script and no inline style, and loads nothing from another host", async () => {
+    const h = buyerHarness();
+    const { phone } = await greeted(h);
+    await says(h, phone, "find me a cr-v");
+    const html = await accountHtml(h, await signIn(h, phone));
+    expect(html).not.toMatch(/<script|<style|\sstyle=|\son[a-z]+=/i);
+    // Every address on the page is the app's own: a path, never another host. The cars' photos
+    // and pages are on the stand-in's hosts, and none of them is written.
+    const addresses = [...html.matchAll(/\s(?:href|src|action|srcset)="([^"]*)"/g)].map((match) =>
+      String(match[1]),
+    );
+    expect(addresses.length).toBeGreaterThan(0);
+    for (const address of addresses) {
+      expect(address).toMatch(/^\/(?!\/)/);
+    }
+    expect(html).not.toMatch(/https?:|\/\/|ambaron\.test|url\(/i);
+    expect(html).not.toContain("<img");
+    const sheets = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
+    expect(
+      sheets.some((sheet) => /^\/assets\/account\.[0-9a-f]{10}\.css$/.test(String(sheet))),
+    ).toBe(true);
+  });
+});
+
+describe("the switch and the session", () => {
+  it("turns the use of the buyer's conversations off and on through its form", async () => {
+    const h = buyerHarness();
+    const { phone, scope } = await greeted(h);
+    const cookie = await signIn(h, phone);
+    const offAt = async () =>
+      (
+        await systemRun(h.ambaron.db, (tx) =>
+          tx
+            .select({ offAt: customers.improvementOffAt })
+            .from(customers)
+            .where(eq(customers.id, scope.customerId)),
+        )
+      )[0]?.offAt;
+
+    const before = await accountHtml(h, cookie);
+    const switchForm =
+      /<form class="kt-account__row kt-account__row--switch" method="post" action="\/account\/improve">([\s\S]*?)<\/form>/.exec(
+        before,
+      )?.[1];
+    expect(switchForm).toBeDefined();
+    const token = /name="form" value="([0-9a-f]{64})"/.exec(String(switchForm))?.[1];
+    expect(String(switchForm)).toContain('<input type="hidden" name="use" value="off">');
+    expect(String(switchForm)).toContain(
+      '<button class="kt-account__switch kt-account__switch--on" type="submit" aria-describedby="improve-name improve-desc"><span class="sr">Turn off</span>',
+    );
+    expect(await offAt()).toBe(null);
+
+    const off = await h.ambaron.http.request(
+      "/account/improve",
+      form({ form: String(token), use: "off" }, { cookie }),
+    );
+    expect(off.status).toBe(303);
+    expect(off.headers.get("location")).toBe("/account#privacy");
+    expect(await offAt()).not.toBe(null);
+    // The next request shows the present state: nothing is cached.
+    const after = await accountHtml(h, cookie);
+    // The address it sent the buyer to names the block that holds the switch.
+    const block = /<section [^>]*\bid="privacy"[^>]*>([\s\S]*?)<\/section>/.exec(after)?.[1];
+    expect(block).toContain('action="/account/improve"');
+    // The buyer's own cars are on this page: the footer does not call anything an example.
+    expect(after).not.toContain("illustrative examples");
+    expect(after).toContain(`${String.fromCharCode(0xa9)} 2026 Ambaron.</p>`);
+    expect(after).toContain('<input type="hidden" name="use" value="on">');
+    expect(after).toContain(
+      '<button class="kt-account__switch" type="submit" aria-describedby="improve-name improve-desc"><span class="sr">Turn on</span>',
+    );
+
+    const on = await h.ambaron.http.request(
+      "/account/improve",
+      form({ form: String(token), use: "on" }, { cookie }),
+    );
+    expect(on.status).toBe(303);
+    expect(await offAt()).toBe(null);
+  });
+
+  it("still needs a session", async () => {
+    const h = buyerHarness();
+    const { phone } = await greeted(h);
+    const without: Record<string, string>[] = [{}, { cookie: `${COOKIE}=${"n".repeat(43)}` }];
+    for (const headers of without) {
+      const response = await h.ambaron.http.request("/account", { headers });
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe("/signin");
+      expect(await response.text()).not.toContain(phone.slice(-4));
+    }
+    const cookie = await signIn(h, phone);
+    const out = await h.ambaron.http.request(
+      "/signout",
+      form(
+        {
+          form: String(
+            /name="form" value="([0-9a-f]{64})"/.exec(await accountHtml(h, cookie))?.[1],
+          ),
+        },
+        { cookie },
+      ),
+    );
+    expect(out.status).toBe(303);
+    expect((await h.ambaron.http.request("/account", { headers: { cookie } })).status).toBe(303);
+  });
+});
+
+describe("the page as a function of its view", () => {
+  const view = (over: Partial<AccountView> = {}): AccountView => ({
+    maskedPhone: "+*******0142",
+    email: "name@example.com",
+    improvementOn: true,
+    formToken: "f".repeat(64),
+    plan: {
+      plan: "free",
+      plusPriceDollars: 20,
+      searchesMax: 1,
+      searchesRunning: 1,
+      checksPerDay: 1,
+      textsUsed: 12,
+      textsAllowed: 30,
+    },
+    searches: [],
+    ...over,
+  });
+
+  it("draws the bar in steps of five, empty only at none and full only at the allowance", () => {
+    expect(barStep(0, 30)).toBe(0);
+    expect(barStep(1, 150)).toBe(5);
+    expect(barStep(12, 30)).toBe(40);
+    expect(barStep(29, 30)).toBe(95);
+    expect(barStep(30, 30)).toBe(100);
+    expect(barStep(34, 30)).toBe(100);
+    expect(accountPage(view())).toContain(
+      '<div class="kt-account__bar" role="img" aria-label="12 of 30 texts used this month"><span class="kt-account__w40"></span></div>',
+    );
+  });
+
+  it("writes the plan's line from its limits", () => {
+    const plus = accountPage(
+      view({
+        plan: {
+          plan: "plus",
+          plusPriceDollars: 25,
+          searchesMax: 3,
+          searchesRunning: 0,
+          checksPerDay: 3,
+          textsUsed: 0,
+          textsAllowed: 200,
+        },
+      }),
+    );
+    expect(plus).toContain("$25 a month. Up to three saved searches, checked 3 times a day");
+    expect(plus).toContain(
+      '<span class="kt-account__fig kt-account__fig--plain">3 times a day</span>',
+    );
+  });
+
+  it("says a paused search with no car shown has none, and promises no text for it", () => {
+    const html = accountPage(
+      view({
+        searches: [
+          { title: "Honda CR-V", details: "Within 50 miles of 33101.", state: "paused", cars: [] },
+          {
+            title: "Toyota RAV4",
+            details: "Within 50 miles of 33101.",
+            state: "watching",
+            cars: [],
+          },
+        ],
+      }),
+    );
+    expect(blockOf(html, "Honda CR-V")).toContain(
+      '<p class="kt-account__empty">No cars shown yet.</p>',
+    );
+    expect(blockOf(html, "Toyota RAV4")).toContain(
+      '<p class="kt-account__empty">No matches yet. Ambaron texts you when one fits.</p>',
+    );
+  });
+
+  it("writes a car with no price, miles or town as its name alone", () => {
+    const html = accountPage(
+      view({
+        searches: [
+          {
+            title: "Honda CR-V",
+            details: "Within 50 miles of 33101.",
+            state: "watching",
+            cars: [{ name: "2022 Honda CR-V", priceAndMiles: undefined, town: undefined }],
+          },
+        ],
+      }),
+    );
+    expect(html).toContain(
+      '<li class="kt-account__car">\n<p class="kt-account__carname">2022 Honda CR-V</p>\n\n\n</li>',
+    );
+  });
+});

@@ -10,29 +10,21 @@ import { timingSafeEqual } from "node:crypto";
 import { and, count, desc, eq, gt, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { Outbox } from "../actions/outbox.js";
 import { allowSignInLink } from "../agent/policy.js";
+import type { PlanSettings } from "../billing/entitlements.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey, newToken, sha256Hex } from "../core/ids.js";
 import type { Db } from "../db/client.js";
 import {
-  customerPhone,
   ensureCustomerConversation,
   lockCustomer,
   lockKey,
   setImprovementUse,
 } from "../db/queries.js";
-import {
-  actions,
-  customerCards,
-  customerIdentities,
-  customers,
-  signinLinks,
-  signups,
-  webSessions,
-} from "../db/schema.js";
+import { actions, customerIdentities, signinLinks, signups, webSessions } from "../db/schema.js";
 import { customerScope, systemRun } from "../db/scope.js";
 import type { Vault } from "../secrets/vault.js";
 import { secretPlaceholder } from "../secrets/vault.js";
-import { maskPhone } from "./phone.js";
+import { type AccountFacts, readAccountView } from "./account-view.js";
 import { cleanSignUpEmail, storeSignUp, sweepSignUps } from "./signups.js";
 import {
   type CapSettings,
@@ -82,6 +74,8 @@ export interface AccountDeps {
   baseUrl: string;
   /** The sign-up cap's settings (docs/waitlist.md). With none, or no SIGNUP_CAP, there is no cap. */
   cap?: CapSettings | undefined;
+  /** The settings the plans are made from, for the account page's plan and its limits. */
+  plans: PlanSettings;
 }
 
 export interface Session {
@@ -98,14 +92,6 @@ export type SignUpResult =
    * the waitlist page's state form, and is kept nowhere.
    */
   | { ok: false; reason: "full"; stateToken: string };
-
-/** What the settings page shows. */
-export interface SettingsView {
-  maskedPhone: string | undefined;
-  /** The address the buyer typed when they signed up. Never verified. */
-  email: string | undefined;
-  improvementOn: boolean;
-}
 
 /** The token a signed-in form carries. Worked out from the session's secret, so nothing is stored. */
 function formTokenFor(secret: string): string {
@@ -406,32 +392,14 @@ export class Account {
     return timingSafeEqual(a, b);
   }
 
-  /** What the buyer's settings page shows. Read inside the buyer's own scope. */
-  async settings(customerId: string): Promise<SettingsView | undefined> {
-    return customerScope(this.deps.db, customerId).run(async (tx) => {
-      const [buyer] = await tx
-        .select({ offAt: customers.improvementOffAt })
-        .from(customers)
-        .where(eq(customers.id, customerId))
-        .limit(1);
-      if (!buyer) {
-        return undefined;
-      }
-      const phone = await customerPhone(tx);
-      const [card] = await tx
-        .select({ data: customerCards.data })
-        .from(customerCards)
-        .where(eq(customerCards.customerId, customerId))
-        .limit(1);
-      // The card's email is written only by the buyer's first text, from their sign-up: the
-      // model cannot set it. It is still read as data and checked for its type.
-      const email = card?.data.email;
-      return {
-        maskedPhone: phone === undefined ? undefined : maskPhone(phone),
-        email: typeof email === "string" && email ? email : undefined,
-        improvementOn: buyer.offAt === null,
-      };
-    });
+  /**
+   * What the buyer's account page shows (src/account/account-view.ts). Read inside the buyer's
+   * own scope: the run role may read all of it, so nothing here needs the owner.
+   */
+  async settings(customerId: string): Promise<AccountFacts | undefined> {
+    return customerScope(this.deps.db, customerId).run((tx) =>
+      readAccountView(tx, { customerId, now: this.deps.clock.now(), plans: this.deps.plans }),
+    );
   }
 
   /**
