@@ -523,6 +523,8 @@ const NewCar = z.strictObject({
   /** Left out, one of the stand-in's own made-up dealers. Data, which a scenario may make odd. */
   dealer: z.string().min(1).max(300).optional(),
   distance_miles: z.number().min(0).max(500).optional(),
+  /** Left out, the city of the stand-in's own dealer. Given with a far-away dealer, so the two agree. */
+  city: z.string().min(1).max(60).optional(),
 });
 export type NewCar = z.infer<typeof NewCar>;
 
@@ -878,6 +880,7 @@ function fakeCarOf(car: NewCar): Partial<FakeCar> {
     ...(car.fee_disclosure === undefined ? {} : { fee_disclosure: car.fee_disclosure }),
     ...(car.dealer === undefined ? {} : { dealer_name: car.dealer }),
     ...(car.distance_miles === undefined ? {} : { distance_miles: car.distance_miles }),
+    ...(car.city === undefined ? {} : { city: car.city }),
   };
 }
 

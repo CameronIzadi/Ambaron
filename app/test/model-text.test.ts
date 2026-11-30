@@ -13,6 +13,7 @@ import { buildContext, TRUST_NOTE } from "../src/agent/context.js";
 import { BASE_ALERT_RULES, BASE_RULES } from "../src/agent/rules/base.js";
 import { FEATURE_RULE_LINES } from "../src/agent/rules/features.js";
 import { PASS_RULE_LINES } from "../src/agent/rules/pass.js";
+import { SHIPPING_RULE_LINES } from "../src/agent/rules/shipping.js";
 import { ALERT_RULES, RULE_PARTS, RULES, withPartLines } from "../src/agent/rules.js";
 import { toolsFor } from "../src/agent/tools.js";
 import type { Database } from "../src/db/client.js";
@@ -106,20 +107,31 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(RULE_PARTS.map(([name]) => name)).toEqual(["features", "pass", "dealers", "shipping"]);
   });
 
-  it("are the features' and the Buying Pass's so far, after the base word for word, and none yet for the other parts", () => {
+  it("are the features', the Buying Pass's and shipping's so far, after the base word for word, and none yet for the dealers", () => {
     for (const [name, part] of RULE_PARTS) {
-      if (name !== "features" && name !== "pass") {
+      if (name !== "features" && name !== "pass" && name !== "shipping") {
         expect(part, name).toEqual({ buyer: [], alert: [] });
       }
     }
     expect(PASS_RULE_LINES.buyer).toHaveLength(4);
     expect(PASS_RULE_LINES.alert).toEqual([]);
+    expect(SHIPPING_RULE_LINES.buyer).toHaveLength(1);
+    expect(SHIPPING_RULE_LINES.alert).toEqual([]);
+    // Shipping's line comes last, after the pass's and the dealers' (which has none yet).
     expect(RULES).toBe(
-      [BASE_RULES, ...FEATURE_RULE_LINES.buyer, ...PASS_RULE_LINES.buyer].join("\n"),
+      [
+        BASE_RULES,
+        ...FEATURE_RULE_LINES.buyer,
+        ...PASS_RULE_LINES.buyer,
+        ...SHIPPING_RULE_LINES.buyer,
+      ].join("\n"),
     );
+    expect(RULES.endsWith(`\n${SHIPPING_RULE_LINES.buyer[0]}`)).toBe(true);
     expect(ALERT_RULES).toBe([BASE_ALERT_RULES, ...FEATURE_RULE_LINES.alert].join("\n"));
-    // Nothing in the pass's lines that varies: no price, no length and no date.
+    // Nothing in the pass's lines or shipping's that varies: no price, no length, no date, no
+    // figure and no distance.
     expect(PASS_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
+    expect(SHIPPING_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
   });
 
   it("each go on a line of their own after the base, in the parts' order", () => {
