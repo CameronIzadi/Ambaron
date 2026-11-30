@@ -147,7 +147,8 @@ export function alertMessage(
  * The whole messages that turn unasked texts off, compared trimmed and lower-cased. They are
  * the words texting carriers treat as an opt-out, and every keyword after which the texting
  * provider blocks the number (LINQ_OPT_OUT_KEYWORDS in src/channels/linq.ts, which counts only
- * exact upper case): a buyer the provider has blocked must not be one our code thinks wants texts.
+ * exact upper case): a keyword our code processes must turn our switch off as the provider's
+ * block goes on.
  */
 export const OPT_OUT_WORDS: readonly string[] = [
   "stop",
