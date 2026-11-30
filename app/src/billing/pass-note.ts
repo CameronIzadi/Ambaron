@@ -4,7 +4,7 @@
 // buyer's dealer threads, and nothing of the provider's or of a refund's record. Everything that
 // varies is here and nothing of it is in the rules. The phrases are fixed and chosen by code.
 
-import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, countDistinct, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { dealerThreads, type PassEndReason, passes } from "../db/schema/pass.js";
 import { actions } from "../db/schema.js";
@@ -48,8 +48,8 @@ export interface PassForModel {
 /**
  * The buyer's pass for the note, true now (Sol's finding 18): on sale or not; a pass that is live
  * by the database's clock read at this statement, with its last day on the buyer's clock, how many
- * dealers of this pass an email actually went out to (sent, or unknown, since it may have), what
- * happens next and a question only while it can still be answered (under END_QUESTION_HOURS old,
+ * distinct dealers of this pass an email may have gone to (sending, sent or unknown: the fact
+ * outreachBegun reads), what happens next while that is none, and a question only while it can still be answered (under END_QUESTION_HOURS old,
  * on the app's clock as the gate reads it);
  * or the latest pass that ended, a live row past its end among them, why, and where its refund
  * stands, as fixed labels and never "refunded in full" at the moment it was decided.
@@ -94,7 +94,7 @@ export async function passForModel(
   }
   if (row.status === "live" && row.endsAt && !row.over) {
     const [written] = await tx
-      .select({ count: count() })
+      .select({ count: countDistinct(dealerThreads.dealerId) })
       .from(dealerThreads)
       .where(
         and(
@@ -104,17 +104,19 @@ export async function passForModel(
           sql`exists (
             select 1 from ${actions}
             where ${actions.customerId} = ${input.customerId} and ${actions.kind} = 'email.send'
-              and ${actions.status} in ('sent', 'unknown')
+              and ${actions.status} in ('sending', 'sent', 'unknown')
               and (${actions.payload} ->> 'threadId') = ${dealerThreads.id}::text
           )`,
         ),
       );
+    const dealers = written?.count ?? 0;
     return {
       on_sale: input.onSale,
       status: "live",
       live_until: passEndDate(row.endsAt, input.timezone, input.settings),
-      dealers_written_to: written?.count ?? 0,
-      next_step: PASS_NEXT_STEP,
+      dealers_written_to: dealers,
+      // Only while no dealer has been written to: after that, the first approval is behind them.
+      ...(dealers === 0 ? { next_step: PASS_NEXT_STEP } : {}),
       ...(row.endAskedReason &&
       row.endAskedAt &&
       input.now.getTime() - row.endAskedAt.getTime() < END_QUESTION_HOURS * 3_600_000

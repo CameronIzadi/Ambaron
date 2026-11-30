@@ -60,7 +60,7 @@ async function emailIn(
   h: Harness,
   who: { customerId: string },
   threadId: string,
-  status: "sent" | "unknown" | "failed",
+  status: "sending" | "sent" | "unknown" | "failed",
 ) {
   await systemRun(h.ambaron.db, (tx) =>
     tx.insert(actions).values({
@@ -106,18 +106,22 @@ describe("the pass in the note", () => {
       dealers_written_to: 0,
       next_step: PASS_NEXT_STEP,
     });
-    // A thread with no email that went out is no dealer written to; a sent email and one whose
-    // outcome is unknown are; a failed one, and one in a thread of no pass, are not.
+    // A thread with no email that went out is no dealer written to; an email being sent, sent or
+    // whose outcome is unknown is; a failed one, and one in a thread of no pass, are not.
     await passThread(h, who);
     await emailIn(h, who, await passThread(h, who), "sent");
     await emailIn(h, who, await passThread(h, who), "unknown");
+    await emailIn(h, who, await passThread(h, who), "sending");
     await emailIn(h, who, await passThread(h, who), "failed");
     await emailIn(h, who, await passThread(h, who, "no_pass"), "sent");
     await h.text(who.phone, CANCEL);
-    expect(await notedPass(h, who.scope)).toMatchObject({
-      dealers_written_to: 2,
+    const noted = await notedPass(h, who.scope);
+    expect(noted).toMatchObject({
+      dealers_written_to: 3,
       waiting_for_buyer: expect.stringContaining("whether to end the pass"),
     });
+    // The first approval is behind the buyer once a dealer has been written to.
+    expect(noted).not.toHaveProperty("next_step");
     // The run the buyer's text started was given it too, so it could answer from it.
     const asked = h.model.requests.find((request) =>
       stateNoteOf(request).includes('"status": "live"'),
