@@ -898,17 +898,18 @@ const updateCard = tool({
     if (namesTheEmail(args.field)) {
       return { ok: false, error: EMAIL_NOT_ON_CARD_ERROR };
     }
-    // The one list of what a credit application asks (src/core/credit-details.ts), shared with
-    // the financing tools: none of it is kept on the card.
-    if (namesCreditDetail(args.field) || namesCreditDetail(args.value)) {
-      return { ok: false, error: CREDIT_DETAIL_NOT_ON_CARD_ERROR };
-    }
     if (notForTheCard(args.field, args.value)) {
       return {
         ok: false,
         error:
           "payment details, passwords and identity numbers are not kept in the buyer's card, and nor is a date of birth or a driver's licence. Do not store them here.",
       };
+    }
+    // The one list of what a credit application asks (src/core/credit-details.ts), shared with
+    // the financing tools: none of it is kept on the card. Asked after the older refusal, whose
+    // words for a date of birth or an identity number stand.
+    if (namesCreditDetail(args.field) || namesCreditDetail(args.value)) {
+      return { ok: false, error: CREDIT_DETAIL_NOT_ON_CARD_ERROR };
     }
     // What the buyer is called is kept under one key, cleaned and cut, because it is later
     // shown to the model and in texts code writes.
