@@ -319,7 +319,9 @@ describe("boundaries in the code", () => {
     expect(declared.map((tool) => tool.name).sort()).toEqual(marks.map((tool) => tool.name).sort());
     // No tool acts without reaching `propose`. One that ever does must be named here, so
     // that it does not join unseen, and must call mustBeActing itself.
-    const actWithoutProposing: string[] = [];
+    // reply_to_dealer writes to a dealer through recordDealerEmail and the outbox, decided by
+    // decideDealerReply, and calls mustBeActing itself (src/dealers/run-tools.ts).
+    const actWithoutProposing: string[] = ["reply_to_dealer"];
     for (const tool of declared) {
       const acts = tool.proposes || actWithoutProposing.includes(tool.name);
       expect(tool.marked, `${tool.name} is marked as acting`).toBe(acts);

@@ -32,12 +32,24 @@ const contextAt = (trust: Trust, payOnBehalf: boolean): ToolContext =>
   }) as unknown as ToolContext;
 
 const everyTool = () => toolMarks().map((tool) => tool.name);
+/** The tools a dealer's run is offered, and no other run. */
+const DEALER_RUN_TOOLS = [
+  "record_quote",
+  "reply_to_dealer",
+  "record_dealer_reply",
+  "note_for_buyer",
+  "finish",
+];
 
 describe("a run a dealer's email starts", () => {
-  it("is offered record_quote alone, with or without the payment stand-in", () => {
+  it("is offered its own five tools alone, with or without the payment stand-in", () => {
     for (const payOnBehalf of [false, true]) {
       expect(toolsFor("dealer", { payOnBehalf }).map((tool) => tool.name)).toEqual([
         "record_quote",
+        "reply_to_dealer",
+        "record_dealer_reply",
+        "note_for_buyer",
+        "finish",
       ]);
     }
   });
@@ -45,7 +57,7 @@ describe("a run a dealer's email starts", () => {
   it("is refused every other tool there is by executeTool, before anything runs", async () => {
     expect(everyTool().length).toBeGreaterThan(10);
     for (const payOnBehalf of [false, true]) {
-      for (const name of everyTool().filter((tool) => tool !== "record_quote")) {
+      for (const name of everyTool().filter((tool) => !DEALER_RUN_TOOLS.includes(tool))) {
         const ctx = contextAt("dealer", payOnBehalf);
         expect(await executeTool(ctx, name, "{}"), name).toEqual({
           ok: false,
@@ -56,17 +68,19 @@ describe("a run a dealer's email starts", () => {
     }
   });
 
-  it("is the only kind of run offered record_quote", async () => {
+  it("is the only kind of run offered any of its tools", async () => {
     for (const trust of ["customer", "third_party", "system", "alert"] as const) {
       for (const payOnBehalf of [false, true]) {
-        expect(
-          toolsFor(trust, { payOnBehalf }).map((tool) => tool.name),
-          `${trust} ${payOnBehalf}`,
-        ).not.toContain("record_quote");
-        expect(
-          await executeTool(contextAt(trust, payOnBehalf), "record_quote", "{}"),
-          trust,
-        ).toEqual({ ok: false, error: `the tool "record_quote" is not available in this run` });
+        for (const name of DEALER_RUN_TOOLS) {
+          expect(
+            toolsFor(trust, { payOnBehalf }).map((tool) => tool.name),
+            `${trust} ${payOnBehalf}`,
+          ).not.toContain(name);
+          expect(
+            await executeTool(contextAt(trust, payOnBehalf), name, "{}"),
+            `${trust} ${name}`,
+          ).toEqual({ ok: false, error: `the tool "${name}" is not available in this run` });
+        }
       }
     }
   });
@@ -82,15 +96,16 @@ describe("a run a dealer's email starts", () => {
 });
 
 describe("a run started by someone else's words", () => {
-  it("cannot reach a tool that acts, whether a report from outside or a dealer started it", async () => {
+  it("cannot reach a tool that acts, but a dealer's run its one reply into its own thread", async () => {
     const acting = everyTool().filter(toolActs);
     // Guards against the check passing because nothing acts.
-    expect(acting).toEqual(["propose_payment"]);
+    expect(acting).toEqual(["propose_payment", "reply_to_dealer"]);
     for (const trust of ["third_party", "dealer"] as const) {
       for (const payOnBehalf of [false, true]) {
         const offered = toolsFor(trust, { payOnBehalf }).map((tool) => tool.name);
-        expect(offered.filter(toolActs), `${trust} ${payOnBehalf}`).toEqual([]);
-        for (const name of acting) {
+        const own = trust === "dealer" ? ["reply_to_dealer"] : [];
+        expect(offered.filter(toolActs), `${trust} ${payOnBehalf}`).toEqual(own);
+        for (const name of acting.filter((tool) => !own.includes(tool))) {
           expect(
             await executeTool(contextAt(trust, payOnBehalf), name, "{}"),
             `${trust} ${name}`,

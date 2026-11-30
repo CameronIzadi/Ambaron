@@ -74,7 +74,15 @@ export async function dealerBuyer(
   const [dealer] = await systemRun(database.db, (tx) =>
     tx
       .insert(dealers)
-      .values({ provider: "stand-in", providerRef: unique("dealer"), name: "Coral Springs Honda" })
+      .values({
+        provider: "stand-in",
+        providerRef: unique("dealer"),
+        name: "Coral Springs Honda",
+        // Reached at the published sales address the thread is to, as openDealerThread does.
+        publishedAddress: DEALER,
+        addressKind: "role",
+        addressVisible: true,
+      })
       .returning({ id: dealers.id }),
   );
   const { listingId, searchId } = await addListing(database, customerId);

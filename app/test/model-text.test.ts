@@ -62,9 +62,9 @@ describe("what the model is sent that does not vary", () => {
     );
   });
 
-  it("offers a dealer's run record_quote alone, declared to the model the same way", () => {
+  it("offers a dealer's run its five tools alone, declared to the model the same way", () => {
     // A dealer's run has no rules yet and nothing starts one, so it is pinned apart from KINDS:
-    // its one tool, with the payment stand-in on and off, as the model is sent it: after
+    // its five tools, with the payment stand-in on and off, as the model is sent them: after
     // declareForStrictMode, which makes every argument required and the optional ones nullable.
     const declared = (payOnBehalf: boolean) =>
       toolsFor("dealer", { payOnBehalf }).map((tool) => ({
@@ -75,10 +75,16 @@ describe("what the model is sent that does not vary", () => {
       ["dealer", declared(false)],
       ["dealer+pay", declared(true)],
     ];
-    expect(toolsFor("dealer").map((tool) => tool.name)).toEqual(["record_quote"]);
+    expect(toolsFor("dealer").map((tool) => tool.name)).toEqual([
+      "record_quote",
+      "reply_to_dealer",
+      "record_dealer_reply",
+      "note_for_buyer",
+      "finish",
+    ]);
     // Unlike the other pins, which hash the registry's form, this hashes the tool as declared to the model (after the strict-mode step).
     expect(hash(JSON.stringify(offered))).toBe(
-      "c2e85154c7b569cb59280763f2a2926ba99a6621c5fd7902a88e034e474f7639",
+      "6bd83f32b26570caaadbf9037f3b182b9b7f583e0fe467cced93fb3751409b0c",
     );
   });
 });

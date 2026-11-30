@@ -28,6 +28,7 @@ import {
 } from "../db/schema.js";
 import { ClaimLost, type Scope } from "../db/scope.js";
 import type { QuoteRecorder } from "../dealers/quote-store.js";
+import { type DealerRunState, dealerRunTools } from "../dealers/run-tools.js";
 import { dealerTools } from "../dealers/tools.js";
 import { estimateTools } from "../estimate/tools.js";
 import { compareTools } from "../listings/compare-tool.js";
@@ -146,6 +147,18 @@ export interface ToolContext {
    * from the model and accept only these. Nothing a model says sets it.
    */
   alert?: AlertFacts | undefined;
+  /**
+   * In a dealer's run only: its thread and email, and the owner's desks its tools write through
+   * (docs/dealers.md, "A dealer's run"). Set by the runner from stored rows; nothing a model says
+   * sets it.
+   */
+  dealerRun?: DealerRunState | undefined;
+  /**
+   * Set by a tool, from what code stored, when the run must end after the call that set it: a
+   * dealer's opt-out. Read by the runner as it reads a tool's endsRun; never set from anything a
+   * model wrote.
+   */
+  endRun?: boolean | undefined;
 }
 
 /** The most replies one run may try to send the customer. Interrupt rarely. */
@@ -1032,9 +1045,11 @@ export interface ToolKit {
   recordText: typeof recordText;
   dispatchText: typeof dispatchText;
   mayText: typeof mayText;
+  /** For a tool that acts without reaching propose (reply_to_dealer): asked by the tool itself. */
+  mustBeActing: typeof mustBeActing;
 }
 
-const KIT: ToolKit = { recordText, dispatchText, mayText };
+const KIT: ToolKit = { recordText, dispatchText, mayText, mustBeActing };
 
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds tools with different argument types.
 const ALL_TOOLS: ToolDef<any>[] = [
@@ -1056,6 +1071,8 @@ const ALL_TOOLS: ToolDef<any>[] = [
   ...estimateTools(KIT),
   ...compareTools(KIT),
   ...dealerTools(KIT),
+  // A dealer's run's own tools (docs/dealers.md, "A dealer's run").
+  ...dealerRunTools(KIT),
 ];
 
 /**
