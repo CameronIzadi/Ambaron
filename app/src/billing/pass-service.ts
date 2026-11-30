@@ -15,6 +15,8 @@ import type { Vault } from "../secrets/vault.js";
 import {
   applyPassAnswer,
   claimPassLookup,
+  endExpiredFor,
+  endExpiredPasses,
   type OfferRefused,
   openPasses,
   passesDue,
@@ -122,6 +124,12 @@ export interface PassLinks {
    * made.
    */
   settleEarlier(customerId: string): Promise<EarlierCheckout>;
+  /**
+   * Ends the buyer's live pass if the database's clock has reached its end, as housekeeping
+   * would, so a pass that ran out before housekeeping came round neither blocks a new one nor is
+   * reported as live.
+   */
+  endIfOver(customerId: string): Promise<void>;
   /**
    * Makes a pass checkout for the buyer and stores it as an offered pass, with the text that
    * offers it, in one transaction (docs/pass.md, rule 2). Throws when the provider fails.
@@ -263,6 +271,18 @@ export class Passes implements PassEvents, PassLinks {
     return done;
   }
 
+  async endIfOver(customerId: string): Promise<void> {
+    await endExpiredFor(this.deps.db, customerId);
+  }
+
+  /**
+   * Housekeeping's end of the passes that have run out (docs/pass.md, "When a pass ends"):
+   * before the timer pass, so the text that tells the buyer is planned in the same housekeeping.
+   */
+  endExpired(): Promise<number> {
+    return endExpiredPasses(this.deps.db);
+  }
+
   /** The pass event a verified delivery about this checkout is a prompt for, if a pass names it. */
   passFor(prompt: { eventId: string; sessionId: string }): Promise<PassChanged | undefined> {
     const payments = this.deps.payments;
@@ -279,6 +299,8 @@ export class Passes implements PassEvents, PassLinks {
 
   async settleEarlier(customerId: string): Promise<EarlierCheckout> {
     const payments = this.needPayments();
+    // A live pass whose end has passed is ended first, so it does not stand in for a live one.
+    await this.endIfOver(customerId);
     const open = await openPasses(this.deps.db, customerId);
     if (open.some((pass) => pass.status === "live")) {
       return { kind: "live" };

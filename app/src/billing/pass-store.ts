@@ -14,7 +14,13 @@ import { cleanLabel } from "../core/clean.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { type PassStatus, passes } from "../db/schema/pass.js";
+import {
+  dealerThreads,
+  type PassEndReason,
+  type PassRefundCase,
+  type PassStatus,
+  passes,
+} from "../db/schema/pass.js";
 import { billingAccounts, customers } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import type { PassChanged } from "../events/types.js";
@@ -57,6 +63,141 @@ export async function readBuyerPass(tx: Tx, customerId: string): Promise<BuyerPa
 /** readBuyerPass as the owner, for code that holds no scope of the buyer's. */
 export function buyerPassOf(db: Db, customerId: string): Promise<BuyerPass> {
   return systemRun(db, (tx) => readBuyerPass(tx, customerId));
+}
+
+/** The most buyers whose pass has run out that one housekeeping pass ends. */
+export const PASS_ENDS_PER_PASS = 100;
+
+/** The reasons code itself ends a live pass for. A checkout that expired was never live. */
+export type LiveEndReason = Exclude<PassEndReason, "checkout_expired">;
+
+/**
+ * The one place where a later piece records each dealer's closing note when a pass ends, in the
+ * same transaction as the end (docs/pass.md, "When a pass ends"). Cameron decided on 2026-11-29
+ * that each dealer still in conversation gets one short note that the buyer is no longer
+ * looking; its words and its sending belong with the dealer wording of a later piece, and the
+ * outbox will need a narrow exception for that one kind of email then, since it sends no email
+ * once outreach is not allowed. Until then no email goes to a dealer when a pass ends.
+ */
+export async function recordClosingNotes(
+  _tx: Tx,
+  _input: { customerId: string; passId: string; threadIds: readonly string[] },
+): Promise<void> {
+  // Not built: no closing note is recorded, and nothing is sent to a dealer.
+}
+
+/**
+ * Closes every open dealer thread of the buyer's, as the owner role: status and closed_at, and
+ * nothing else. Mail that arrives later for a closed thread is still stored and marked as after
+ * the close (docs/dealers.md), and nothing answers it. Returns the threads it closed.
+ */
+async function closeOpenThreads(tx: Tx, customerId: string): Promise<string[]> {
+  const closed = await tx
+    .update(dealerThreads)
+    .set({ status: "closed", closedAt: sql`now()` })
+    .where(and(eq(dealerThreads.customerId, customerId), eq(dealerThreads.status, "open")))
+    .returning({ id: dealerThreads.id });
+  return closed.map((row) => row.id);
+}
+
+/**
+ * Ends one live pass of the buyer's, in the caller's owner-role transaction, which holds the
+ * buyer's lock: the pass ends for `reason` at the database's own now(), any request to end it
+ * stops waiting, a refund's case is recorded when one is decided, the buyer's open dealer
+ * threads close, and the place for the dealers' closing notes is passed. Every way a pass stops
+ * being live comes through here (docs/pass.md, "When a pass ends"). False when the pass was not
+ * live: nothing is changed then.
+ */
+export async function endLivePass(
+  tx: Tx,
+  input: {
+    passId: string;
+    customerId: string;
+    reason: LiveEndReason;
+    refundCase?: PassRefundCase | undefined;
+  },
+): Promise<boolean> {
+  const [ended] = await tx
+    .update(passes)
+    .set({
+      status: "ended",
+      endReason: input.reason,
+      endedAt: sql`now()`,
+      endAskedReason: null,
+      endAskedAt: null,
+      endQuestionKey: null,
+      ...(input.refundCase ? { refundCase: input.refundCase, refundDecidedAt: sql`now()` } : {}),
+      updatedAt: sql`now()`,
+    })
+    .where(
+      and(
+        eq(passes.id, input.passId),
+        eq(passes.customerId, input.customerId),
+        eq(passes.status, "live"),
+      ),
+    )
+    .returning({ id: passes.id });
+  if (!ended) {
+    return false;
+  }
+  const threadIds = await closeOpenThreads(tx, input.customerId);
+  await recordClosingNotes(tx, { customerId: input.customerId, passId: input.passId, threadIds });
+  return true;
+}
+
+/**
+ * Ends the buyer's live pass when the database's clock has reached its end, with the reason
+ * expired, in the caller's owner-role transaction under the buyer's lock. readBuyerPass already
+ * gives no outreach from that moment, whatever the row says: this is the bookkeeping. The text
+ * that tells the buyer is the pass_ended timer's (src/billing/pass-timers.ts), so it is sent
+ * under the limits on unasked texts. Returns how many passes it ended: one at most.
+ */
+export async function endExpiredIn(tx: Tx, customerId: string): Promise<number> {
+  const over = await tx
+    .select({ id: passes.id })
+    .from(passes)
+    .where(
+      and(
+        eq(passes.customerId, customerId),
+        eq(passes.status, "live"),
+        lte(passes.endsAt, sql`now()`),
+      ),
+    );
+  let ended = 0;
+  for (const pass of over) {
+    if (await endLivePass(tx, { passId: pass.id, customerId, reason: "expired" })) {
+      ended += 1;
+    }
+  }
+  return ended;
+}
+
+/** endExpiredIn in a transaction of its own, as the owner, under the buyer's lock. */
+export function endExpiredFor(db: Db, customerId: string): Promise<number> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, customerId);
+    return endExpiredIn(tx, customerId);
+  });
+}
+
+/**
+ * Housekeeping's end of passes that have run out: up to PASS_ENDS_PER_PASS buyers whose live pass
+ * has reached its end, each in its own transaction under their lock. Returns how many it ended.
+ */
+export async function endExpiredPasses(db: Db): Promise<number> {
+  const due = await systemRun(db, (tx) =>
+    tx
+      .select({ customerId: passes.customerId })
+      .from(passes)
+      .where(and(eq(passes.status, "live"), lte(passes.endsAt, sql`now()`)))
+      .orderBy(asc(passes.endsAt))
+      .limit(PASS_ENDS_PER_PASS),
+  );
+  let ended = 0;
+  for (const pass of due) {
+    ended += await endExpiredFor(db, pass.customerId);
+  }
+  return ended;
 }
 
 /** What the owner keeps of one pass that an ask needs. */

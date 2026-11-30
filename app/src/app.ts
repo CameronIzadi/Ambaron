@@ -143,6 +143,8 @@ export interface Ambaron {
    * are handed to the router.
    */
   housekeeping(): Promise<{
+    /** How many Buying Passes that had run out were ended (docs/pass.md). */
+    passEnds: number;
     timers: { planned: number; raised: number };
     /** The scheduled check of buyers' searches (docs/searches.md). */
     checks: CheckPass;
@@ -434,7 +436,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   const housekeeping = async () => {
     const done = {
-      // First, so that a text a timer wrote down in this pass is seen by the sweeps below.
+      // Before the timer pass, so the text that tells the buyer their pass has ended is planned
+      // in this same housekeeping (docs/pass.md, "When a pass ends").
+      passEnds: await passes.endExpired(),
+      // First of the rest, so that a text a timer wrote down in this pass is seen by the sweeps
+      // below.
       timers: await timerSweep.run(),
       // Beside the timer pass: a check of a search is code alone, and may raise an event.
       checks: await searchCheck.run(),

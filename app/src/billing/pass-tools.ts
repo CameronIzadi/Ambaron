@@ -87,6 +87,9 @@ export function passTools(kit: ToolKit): ToolDef<any>[] {
         return { ok: false, error: "no more texts can go to the buyer in this run. Stop here." };
       }
       const customerId = ctx.scope.customerId;
+      // A pass that has run out is ended first, so the buyer is offered a new one and is not
+      // told the old one is live.
+      await passes.endIfOver(customerId);
       // Read in the buyer's own scope: the run role may read what the pass is, the buyer's
       // searches and their clock.
       const state = await ctx.scope.run(async (tx) => {
