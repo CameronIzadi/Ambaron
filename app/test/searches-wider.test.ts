@@ -254,6 +254,34 @@ describe("save_search and change_search", () => {
     );
   });
 
+  it("decide by the provider's total, not the cars held or the cards: one match is not under a setting of one", async () => {
+    const h = harness(database, {
+      script: searchScript({
+        "an outback": once("save_search", {
+          postal_code: "33101",
+          makes: ["Subaru"],
+          models: ["Outback"],
+        }),
+      }),
+      settings: { WIDER_OFFER_UNDER: "1" },
+    });
+    // The same dropped row: the provider's total is one, and code holds no car and sends no card.
+    // Zero is under one and one is not, so a gate on the cars held or the cards would offer.
+    fakeListings(h).add({ make: "Subaru", model: "Outback", vin: "NOT-A-VIN", distance_miles: 12 });
+    const buyer = await greetedBuyer(h);
+    await says(h, buyer.phone, "an outback");
+    expect(h.messaging.bodies(buyer.phone).at(-1)).toBe(
+      [
+        [
+          "Watching for: Subaru Outback.",
+          "Within 50 miles of 33101.",
+          "I check once a day and text you when something is worth a look.",
+        ].join("\n"),
+        "Nothing matches right now, so I will keep looking.",
+      ].join("\n\n"),
+    );
+  });
+
   it("make it on a change below the widest radius whose two matches were both shown already, with no new card", async () => {
     let searchId = "";
     const h = harness(database, {
