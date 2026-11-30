@@ -4,7 +4,7 @@
 // looks across customers, so each test has a database of its own.
 
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OPTED_OUT_AT_PROVIDER, UNASKED_HELD } from "../src/actions/outbox.js";
 import { type ModelRequest, type ModelResponse, stateNoteOf } from "../src/agent/model.js";
@@ -31,6 +31,7 @@ import {
 } from "../src/alerts/wording.js";
 import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
 import { isLinqOptOutKeyword, LINQ_OPT_OUT_KEYWORDS } from "../src/channels/linq.js";
+import { RecipientOptedOut } from "../src/channels/types.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import {
@@ -1521,6 +1522,46 @@ describe("the opt-out words", () => {
         .where(eq(actions.idempotencyKey, optOutTextKey(input.eventId))),
     );
     expect(confirmation?.status).toBe("unknown");
+  });
+
+  it("log which case a refusal because the buyer opted out is: the confirmation itself, or a text while our switch is off too", async () => {
+    const { h, phone, scope } = await setup();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refusal = () =>
+      new RecipientOptedOut("the provider refused the text: HTTP 403, code 2024", 403, 2024);
+    const outboxLines = () =>
+      warn.mock.calls.map((args) => String(args[0])).filter((line) => line.startsWith("outbox:"));
+    // The provider refuses the confirmation though it asked for the override.
+    vi.spyOn(h.messaging, "send").mockRejectedValueOnce(refusal());
+    await h.text(phone, "stop");
+    const [confirmation] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(eq(actions.customerId, scope.customerId))
+        .orderBy(desc(actions.createdAt))
+        .limit(1),
+    );
+    expect(confirmation?.payload.confirmsOptOut).toBe(true);
+    expect(confirmation?.status).toBe("failed");
+    expect(outboxLines()).toEqual([
+      `outbox: text ${confirmation?.id} ${OPTED_OUT_AT_PROVIDER.confirmation}`,
+    ]);
+    // A reply refused the same way while our switch is off: the line says ours is off too.
+    vi.spyOn(h.messaging, "send").mockRejectedValueOnce(refusal());
+    await h.text(phone, "hi");
+    const [reply] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(eq(actions.customerId, scope.customerId))
+        .orderBy(desc(actions.createdAt))
+        .limit(1),
+    );
+    expect(reply?.status).toBe("failed");
+    expect(outboxLines().at(-1)).toBe(
+      `outbox: text ${reply?.id} ${OPTED_OUT_AT_PROVIDER.knownHere}`,
+    );
   });
 
   it("take a refusal because the buyer opted out at the provider as final: one request, no words alone, and one fixed log line", async () => {
