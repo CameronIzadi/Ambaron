@@ -79,7 +79,16 @@ export type NewAction = {
 export type DispatchResult =
   // "notice" is set when sending the action also sent the buyer a text, such as a confirmation.
   | { status: "sent"; providerRef: string; notice?: NoticeOutcome }
-  | { status: "failed" | "unknown"; error: string; notice?: NoticeOutcome }
+  | {
+      status: "failed" | "unknown";
+      error: string;
+      notice?: NoticeOutcome;
+      /**
+       * Set when the texting provider refused the text because the buyer opted out with it
+       * (RecipientOptedOut). A run that sees it sends the buyer nothing more.
+       */
+      optedOut?: true;
+    }
   | { status: "skipped" };
 
 /** What became of the text that tells the buyer an action failed or could not be confirmed. */
@@ -594,7 +603,12 @@ export class Outbox {
       // The caller is told what became of the notice. If it could not be confirmed either,
       // a run must stop texting the buyer, the same as after any text that could not be confirmed.
       const told = notice ? await this.dispatch(scope, notice.id) : undefined;
-      return { status, error: message, ...(told ? { notice: told.status } : {}) };
+      return {
+        status,
+        error: message,
+        ...(told ? { notice: told.status } : {}),
+        ...(error instanceof RecipientOptedOut ? { optedOut: true as const } : {}),
+      };
     }
 
     // One step: the mark "sent", what the send changed and the text that tells the buyer.

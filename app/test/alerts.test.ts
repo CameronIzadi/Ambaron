@@ -48,7 +48,14 @@ import {
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { cardText, dollars, dropLine } from "../src/listings/wording.js";
 import { alertTextKey, timerTextKey } from "../src/timers/unasked.js";
-import { freshDatabase, type Harness, harness, toolOutputs } from "./helpers.js";
+import {
+  freshDatabase,
+  type Harness,
+  harness,
+  newPhone,
+  startedBy,
+  toolOutputs,
+} from "./helpers.js";
 import { listingQuery } from "./listing-fixtures.js";
 import {
   alertsHandled,
@@ -1663,6 +1670,75 @@ describe("the opt-out words", () => {
     expect(alertRequests(h)).toHaveLength(1);
     expect((await carsOf(h, id)).some((car) => car.status === "shown")).toBe(true);
     expect(h.messaging.overridesAsked).toHaveLength(1);
+  });
+
+  it("send nothing more in a run once a text of it was refused because the buyer opted out: not a second reply, not the plain text, not the fixed line", async () => {
+    const WORDS = "It is still listed.";
+    const h = harness(database, {
+      nothingSaidLine: true,
+      script: (request) => {
+        const outputs = toolOutputs(request);
+        switch (startedBy(request)) {
+          case "hi":
+            return {
+              toolCalls:
+                outputs.length > 0
+                  ? []
+                  : [call("reply_to_customer", { text: "Hello.", finished: true })],
+            };
+          case "is the CR-V still there?":
+            // The reviewer's sequence: two replies in one answer, then, asked again, the same
+            // words as plain text.
+            return outputs.length > 0
+              ? { text: WORDS, toolCalls: [] }
+              : {
+                  toolCalls: [
+                    call("reply_to_customer", { text: WORDS, finished: false }),
+                    call("reply_to_customer", { text: WORDS, finished: true }),
+                  ],
+                };
+          default:
+            return { toolCalls: [] };
+        }
+      },
+    });
+    const phone = newPhone();
+    await h.text(phone, "hi");
+    const send = vi.spyOn(h.messaging, "send");
+    send.mockRejectedValueOnce(
+      new RecipientOptedOut("the provider refused the text: HTTP 403, code 2024", 403, 2024),
+    );
+    const sent = h.messaging.sent.length;
+    const asked = await h.text(phone, "is the CR-V still there?");
+    // One request reached the provider, and nothing was sent after its refusal.
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(h.messaging.sent).toHaveLength(sent);
+    const outputs = toolOutputs(h.model.requests.at(-1) as ModelRequest);
+    expect(outputs).toEqual([
+      {
+        ok: false,
+        status: "failed",
+        note: "It did not go out: the buyer has opted out of texts with the texting provider, so no more texts go to them in this run. Stop here.",
+      },
+      {
+        ok: false,
+        error:
+          "the buyer has opted out of texts with the texting provider, so no more texts go to them in this run. Stop here.",
+      },
+    ]);
+    // The refused reply stays failed, and no other text of the event was recorded: not the
+    // runner's send of the plain text, not the never-silent line.
+    if (asked.status !== "accepted") {
+      throw new Error("the question was not taken");
+    }
+    const texts = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ status: actions.status, key: actions.idempotencyKey })
+        .from(actions)
+        .innerJoin(runs, eq(runs.id, actions.runId))
+        .where(eq(runs.eventId, asked.eventId)),
+    );
+    expect(texts.map((text) => text.status)).toEqual(["failed"]);
   });
 
   it("starts no alert run for a buyer who turned alerts off after the check", async () => {
