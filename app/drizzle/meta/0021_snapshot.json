@@ -1,5 +1,5 @@
 {
-  "id": "bc012ee4-7c8a-44e7-beab-2cfaf229857f",
+  "id": "a2174d87-d07c-40ac-baf3-d68e290fbcf8",
   "prevId": "c195ee3e-b122-4b74-b1ff-cb95d27a2503",
   "version": "7",
   "dialect": "postgresql",
@@ -4804,6 +4804,12 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "site_claim_token": {
+          "name": "site_claim_token",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -4883,6 +4889,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "last_ask_arrival": {
+          "name": "last_ask_arrival",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
         "first_asked_at": {
           "name": "first_asked_at",
           "type": "timestamp with time zone",
@@ -4953,6 +4965,24 @@
         "not_known": {
           "name": "not_known",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dealers_with_car_floor": {
+          "name": "dealers_with_car_floor",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dealers_found": {
+          "name": "dealers_found",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reach_members": {
+          "name": "reach_members",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         }

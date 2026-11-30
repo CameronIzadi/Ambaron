@@ -7,18 +7,34 @@
 --   may read its buyer's row and write nothing. Owner-role code writes it (src/billing/pass-asks.ts).
 --   It hangs off customers with ON DELETE CASCADE (the generated migration's key), so a buyer's
 --   row goes with the deletion of their customers row.
--- - dealers.site_claimed_until is the lease a reach takes on reading a dealer's site. The run
---   role is given no right on it: the column grant of the dealer list's rights migration names the
---   columns a run may read, and this is not among them.
+-- - dealers.site_claimed_until and dealers.site_claim_token are the lease a reach takes on reading
+--   a dealer's site, and the token that owns it. The run role is given no right on either: the
+--   column grant of the dealer list's rights migration names the columns a run may read, and
+--   these are not among them.
+-- - listings.origin gains 'reach': a car the reach kept, which no scheduled check counts as held
+--   or offers as news (docs/listings.md, "Stored rows"). Only owner code stores one; the run
+--   role's rules on what it may store (0005_listing_rules.sql) still allow it 'saved' alone.
 
+ALTER TABLE listings DROP CONSTRAINT listings_origin_check;
+--> statement-breakpoint
+ALTER TABLE listings ADD CONSTRAINT listings_origin_check
+  CHECK (origin IN ('saved', 'check', 'reach'));
+--> statement-breakpoint
 ALTER TABLE pass_asks ADD CONSTRAINT pass_asks_check
   CHECK (outcome IN ('not_on_sale', 'not_in_state', 'too_few_dealers', 'offered')
     AND zip ~ '^[0-9]{5}$'
     AND (state IS NULL OR state ~ '^[A-Z]{2}$')
     AND char_length(last_ask_key) BETWEEN 1 AND 200
+    AND last_ask_arrival > 0
     AND asks >= 1
     AND last_asked_at >= first_asked_at
-    -- The reach's numbers are all there or none, and add up.
+    -- The reach's numbers and members are all there or none, and add up.
+    AND ((reach_at IS NULL) = (dealers_with_car_floor IS NULL))
+    AND ((reach_at IS NULL) = (dealers_found IS NULL))
+    AND ((reach_at IS NULL) = (reach_members IS NULL))
+    AND (reach_members IS NULL OR CASE WHEN jsonb_typeof(reach_members) = 'array'
+      THEN jsonb_array_length(reach_members) >= dealers_looked ELSE false END)
+    AND (reach_at IS NULL OR dealers_with_car <= dealers_found)
     AND ((reach_at IS NULL) = (dealers_with_car IS NULL))
     AND ((reach_at IS NULL) = (dealers_looked IS NULL))
     AND ((reach_at IS NULL) = (reachable IS NULL))
