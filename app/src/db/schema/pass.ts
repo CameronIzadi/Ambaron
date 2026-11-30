@@ -64,6 +64,36 @@ export type PassEndAsk = "cancel" | "bought_a_car";
  */
 export type PassRefundCase = "cancel_before_outreach" | "our_failure" | "at_provider";
 
+/** A refund's status as Stripe's Refund object gives it ("The Refund object", 2026-11-30). */
+export type ProviderRefundStatus =
+  | "pending"
+  | "requires_action"
+  | "succeeded"
+  | "failed"
+  | "canceled";
+
+/**
+ * Where a pass's refund of ours stands: owed (decided, not yet sent, waiting for the payment's
+ * present state), requested (sent; Stripe's record says what became of it), gone_through (Stripe
+ * says it succeeded), stopped (no refund from us after all: the payment was disputed or already
+ * refunded by someone else), or needs_owner (one of the outcomes Stripe's pages make the
+ * company's to act on, listed by `npm run passes -- owed`).
+ */
+export type RefundState = "owed" | "requested" | "gone_through" | "stopped" | "needs_owner";
+
+/** Why a refund stopped or needs the owner, in the outcomes table's words (docs/pass.md). */
+export type RefundReason =
+  | "disputed"
+  | "refunded_elsewhere"
+  | "balance_short"
+  | "requires_action"
+  | "returned"
+  | "stopped_by_hand"
+  | "mismatch"
+  | "unknown_after_a_day"
+  | "refused"
+  | "paid_another_way";
+
 /**
  * One row for each checkout Ambaron made for a Buying Pass (docs/pass.md). Written only by
  * owner-role code (src/billing/pass-store.ts), and only from what the payment provider says when
@@ -118,12 +148,22 @@ export const passes = pgTable(
     refundDecidedAt: ts("refund_decided_at"),
     /** When the provider was found to have refunded the payment in full. */
     refundMadeAt: ts("refund_made_at"),
-    /** How many refund actions code has recorded for this pass: PASS_REFUND_ATTEMPTS at most. */
-    refundAttempts: integer("refund_attempts").notNull().default(0),
     /** What the provider says has been refunded of the payment, in cents, when it has said. */
     refundedCents: integer("refunded_cents"),
     /** When the provider was first found to say the payment is disputed. */
     disputedAt: ts("disputed_at"),
+    /**
+     * A refund of ours is a stored obligation from the moment it is decided (docs/pass.md,
+     * rule 12): its state, the reason when it is stopped or is the owner's to act on, what is owed
+     * back in cents (fixed when it is decided), Stripe's own record of the one refund (its id and
+     * status as Stripe gave them), and when its one request was first sent.
+     */
+    refundState: text("refund_state").$type<RefundState>(),
+    refundReason: text("refund_reason").$type<RefundReason>(),
+    refundAmountCents: integer("refund_amount_cents"),
+    providerRefundId: text("provider_refund_id"),
+    providerRefundStatus: text("provider_refund_status").$type<ProviderRefundStatus>(),
+    refundRequestedAt: ts("refund_requested_at"),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [

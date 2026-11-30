@@ -1,6 +1,6 @@
 {
-  "id": "85b44bb2-72ec-4fcc-aec6-7c3bd3dcf435",
-  "prevId": "755caee3-a535-4f13-8298-a2168b69c5d9",
+  "id": "a6a95030-8b1c-4485-bb8b-3366743428a9",
+  "prevId": "0517d0e8-be72-4470-b9e7-2a2661f0faa6",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3641,13 +3641,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "refund_attempts": {
-          "name": "refund_attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
         "refunded_cents": {
           "name": "refunded_cents",
           "type": "integer",
@@ -3656,6 +3649,42 @@
         },
         "disputed_at": {
           "name": "disputed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refund_state": {
+          "name": "refund_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refund_reason": {
+          "name": "refund_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refund_amount_cents": {
+          "name": "refund_amount_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider_refund_id": {
+          "name": "provider_refund_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider_refund_status": {
+          "name": "provider_refund_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refund_requested_at": {
+          "name": "refund_requested_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

@@ -1456,7 +1456,7 @@ describe("the run role's rights on what listings, searches and plans need", () =
       () => scope.run((tx) => tx.select({ refund: passes.refundCase }).from(passes)),
       () => scope.run((tx) => tx.select({ made: passes.refundMadeAt }).from(passes)),
       () => scope.run((tx) => tx.select({ cents: passes.refundedCents }).from(passes)),
-      () => scope.run((tx) => tx.select({ tries: passes.refundAttempts }).from(passes)),
+      () => scope.run((tx) => tx.select({ tries: passes.refundState }).from(passes)),
       () => scope.run((tx) => tx.select({ disputed: passes.disputedAt }).from(passes)),
       () => scope.run((tx) => tx.update(passes).set({ endAskedReason: null, endAskedAt: null })),
       () => scope.run((tx) => tx.insert(passes).values(passFor(scope.customerId))),
@@ -1549,7 +1549,11 @@ describe("the run role's rights on what listings, searches and plans need", () =
         "passes_refund_check",
       ],
       [{ ...live(), refundMadeAt: new Date() }, "passes_refund_check"],
-      [{ ...live(), refundAttempts: -1 }, "passes_refund_check"],
+      [{ ...live(), refundState: "owed", refundAmountCents: 1 }, "passes_refund_state_check"],
+      [
+        { ...live(), boughtAt: new Date(), amountPaidCents: 100, providerPaymentId: null },
+        "passes_bought_has_payment",
+      ],
       [{ ...live(), refundedCents: -1 }, "passes_refund_check"],
     ];
     for (const [row, check] of refused) {

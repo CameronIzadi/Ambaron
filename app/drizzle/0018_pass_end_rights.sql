@@ -26,8 +26,26 @@ ALTER TABLE passes ADD CONSTRAINT passes_refund_check
     AND (refund_case IS NULL) = (refund_decided_at IS NULL)
     AND (refund_case IS NULL OR status = 'ended')
     AND (refund_made_at IS NULL OR refund_case IS NOT NULL)
-    AND refund_attempts >= 0
     AND (refunded_cents IS NULL OR refunded_cents >= 0));
+--> statement-breakpoint
+-- A refund of ours has its state and its amount from the moment it is decided, and a state and a
+-- reason are each one of their words (docs/pass.md, rule 12, and the outcomes table there).
+ALTER TABLE passes ADD CONSTRAINT passes_refund_state_check
+  CHECK ((refund_state IS NULL OR refund_state IN ('owed', 'requested', 'gone_through', 'stopped', 'needs_owner'))
+    AND (refund_reason IS NULL OR refund_reason IN ('disputed', 'refunded_elsewhere', 'balance_short',
+      'requires_action', 'returned', 'stopped_by_hand', 'mismatch', 'unknown_after_a_day', 'refused',
+      'paid_another_way'))
+    AND (refund_state IS NULL OR coalesce(refund_case IN ('cancel_before_outreach', 'our_failure'), false))
+    AND ((refund_state IS NULL) = (refund_amount_cents IS NULL))
+    AND (refund_amount_cents IS NULL OR refund_amount_cents >= 0)
+    AND (provider_refund_status IS NULL OR provider_refund_status IN ('pending', 'requires_action',
+      'succeeded', 'failed', 'canceled')));
+--> statement-breakpoint
+-- "The payment cannot be found" is ruled out, not a state (the changes of 2026-11-30, B.4): a pass
+-- that was ever bought (live, or ended after being live) has its payment's id, unless a code made it
+-- free.
+ALTER TABLE passes ADD CONSTRAINT passes_bought_has_payment
+  CHECK (bought_at IS NULL OR provider_payment_id IS NOT NULL OR amount_paid_cents = 0);
 --> statement-breakpoint
 -- The run role reads what a buyer's own run says of a pass: now also whether a question to end it
 -- is waiting, and since when. Nothing of the refund's record, the provider's word or the key.
