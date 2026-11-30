@@ -122,7 +122,9 @@ describe("the figures a setting decides", () => {
 });
 
 describe("Plus while payments are off", () => {
-  const PLUS_SOON = '<p class="kt-pricing__soon">Not on sale yet.</p>';
+  // Inside the price's own paragraph: the card is a grid of exactly four rows, and a fifth child
+  // broke it (the button then lay over the list).
+  const PLUS_SOON = '<span class="kt-pricing__soon">Not on sale yet.</span></p>';
   const MOVE = "To move to Plus, ask Ambaron in a text.";
 
   it("is marked not on sale, and the page does not say how to move to it or manage it", async () => {

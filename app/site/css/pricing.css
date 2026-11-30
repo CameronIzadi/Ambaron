@@ -209,6 +209,12 @@
   line-height: 1.45;
   color: var(--ink-3);
 }
+/* On the Plus card, while payments are off, the same line sits inside the price's own row of the
+   card's four, on a line of its own: a fifth child of the card would not fit its subgrid. */
+.kt-pricing__price .kt-pricing__soon {
+  flex-basis: 100%;
+  margin-top: 0;
+}
 .kt-pricing__pass-h {
   font: 400 clamp(30px, 2.8vw, 40px) / 1.12 var(--serif);
   letter-spacing: -0.015em;
