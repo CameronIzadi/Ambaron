@@ -466,6 +466,51 @@ describe("the inquiry form a reading finds", () => {
     expect(reading.formByScript).toBe(true);
     expect(formDemandsPhone(reading)).toBe("unknown");
   });
+
+  it("takes an inquiry form only on positive evidence, and the contact page's when several qualify", async () => {
+    const inquiry = (marker: string) =>
+      `<form id="${marker}"><input type="email" name="email"><textarea name="comments"></textarea></form>`;
+    for (const form of [
+      // An email and a name, but no message: not shown to be an inquiry.
+      `<form><input name="first_name"><input type="email" name="email"></form>`,
+      `<form><input type="email" name="email"><input type="password" name="password"><textarea name="m"></textarea></form>`,
+      `<form><input type="email" name="newsletter_email"><textarea name="comments"></textarea></form>`,
+      `<form><input type="email" name="email"><textarea name="comments"></textarea><input name="employer"></form>`,
+      `<form><input type="email" name="email"><textarea name="comments"></textarea><input name="appraisal_mileage"></form>`,
+      `<form><input name="q"><input type="email" name="email"><textarea name="m"></textarea></form>`,
+    ]) {
+      const { reading } = await readSite({}, {}, { home: { body: html("Northside", form) } });
+      expect(reading.form, form.slice(0, 60)).toBeNull();
+    }
+    const { reading } = await readSite(
+      {
+        "/contact/": { body: html("Contact", inquiry("on-contact")) },
+        "/staff/": { body: html("Staff", inquiry("on-staff")) },
+      },
+      {},
+      {
+        home: homeLinking({ "/staff/": "Staff", "/contact/": "Contact" }, inquiry("on-home")),
+      },
+    );
+    expect(reading.form?.url).toBe(`${SITE}/contact/`);
+  });
+
+  it("says a phone demand is unknown when the form had more fields than are read, and never false", async () => {
+    const many = Array.from({ length: 45 }, (_, at) => `<input name="f${at}">`).join("");
+    const { reading } = await readSite(
+      {
+        "/contact/": {
+          body: html(
+            "Contact",
+            `<form><input type="email" name="email"><textarea name="m"></textarea>${many}<input type="tel" name="phone" required></form>`,
+          ),
+        },
+      },
+      { "/contact/": "Contact" },
+    );
+    expect(reading.form?.complete).toBe(false);
+    expect(formDemandsPhone(reading)).toBe("unknown");
+  });
 });
 
 describe("the maker of a site", () => {
