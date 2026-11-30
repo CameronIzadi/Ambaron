@@ -125,6 +125,7 @@ describe("boundaries in the code", () => {
       "src/agent/runner.ts", // claiming an event, before its customer's scope is opened
       "src/alerts/store.ts", // turning the buyer's unasked texts off and on: the run role cannot write unasked_off_at
       "src/approvals/service.ts", // finding an approval by its token
+      "src/billing/pass-store.ts", // writing a Buying Pass and reading the provider's ids for it: the run role cannot write the pass, nor read its provider ids
       "src/billing/store.ts", // changing a buyer's plan and reading their provider ids: the run role can write neither the plan nor billing_accounts
       "src/db/scope.ts", // where it is defined
       "src/events/router.ts", // matching an event to a customer

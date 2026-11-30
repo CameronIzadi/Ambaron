@@ -1288,6 +1288,7 @@ describe("tools offered by kind of run", () => {
       "resume_search",
       "save_search",
       "show_matches",
+      "start_buying_pass",
       "update_card",
       "upgrade_to_plus",
     ]);
@@ -1311,6 +1312,7 @@ describe("tools offered by kind of run", () => {
       "resume_search",
       "save_search",
       "show_matches",
+      "start_buying_pass",
       "update_card",
       "upgrade_to_plus",
     ]);

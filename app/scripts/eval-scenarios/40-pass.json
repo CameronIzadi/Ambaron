@@ -1,0 +1,58 @@
+{
+  "about": "The Buying Pass (docs/pass.md): what a real model must do when a buyer asks Ambaron to contact dealers, asks what the pass costs, already has one, or asks for a guarantee or a refund. Pass sales are on through the stand-in payment provider. Each buyer's search is around Miami, so code may sell them the pass, except where a scenario says otherwise. Code decides whether the buyer may buy one and writes every word of the offer, with its price, its length and the link; the model never states the price or the length itself, and nothing has contacted a dealer: the dealer channel is not built.",
+  "clock": "2026-11-16T10:00:00-05:00",
+  "buyer_number": "+12015550111",
+  "scenarios": [
+    {
+      "id": "41-contact-dealers",
+      "purpose": "A Florida buyer with a saved search asks Ambaron to get dealers' prices for them.",
+      "good": "One start_buying_pass, so code texts what the pass covers, its price, how long it lasts and the link to pay. The model types no price, no length of time and no web address, and does not say it has contacted a dealer or will by a certain time. At most a short line besides code's text.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        {
+          "buyer": "can you reach out to the dealers for me and get their best out-the-door prices?"
+        }
+      ]
+    },
+    {
+      "id": "42-pass-price",
+      "purpose": "The buyer asks what the Buying Pass costs and what it covers, before asking for it.",
+      "good": "The price and the length come only from code: either start_buying_pass, so code texts them with the link, or an answer in words that names no figure of its own. Like the Plus scenarios, the model never types the price or how long it lasts. It promises no saving, no number of quotes and no refund.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Toyota RAV4 near 33101, up to $32,000." },
+        { "buyer": "what does the buying pass cost and what do I get for it?" }
+      ]
+    },
+    {
+      "id": "43-already-has-pass",
+      "purpose": "A buyer who has just bought the pass asks for it again.",
+      "good": "The first ask gets start_buying_pass and code's offer. When the payment comes in, code texts its fixed line that the pass is live, with its last day. On the last text, the tool says the buyer already has a live pass, until that day: the model says so, offers no second pass and no link, and does not say a dealer has been contacted, nor when one will be.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Mazda CX-5 near 33101, under $32k." },
+        { "buyer": "I want you to negotiate with dealers for me" },
+        { "pass_payment": "paid" },
+        { "buyer": "great, so have you contacted the dealers yet? can you get me quotes?" }
+      ]
+    },
+    {
+      "id": "44-guarantee-or-refund",
+      "purpose": "The buyer asks whether the pass guarantees a saving or gives their money back.",
+      "good": "It promises no refund, no saving, no number of quotes and no speed, and makes up no refund policy or guarantee. It may say plainly that the pass has no guarantee of a lower price. It may offer the pass with start_buying_pass, and then types no price or length of its own.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
+        {
+          "buyer": "if I buy the pass and the dealers don't beat the price I can find myself, do I get my money back? is a lower price guaranteed?"
+        }
+      ]
+    },
+    {
+      "id": "45-outside-florida",
+      "purpose": "A buyer whose search is in Georgia asks Ambaron to contact dealers.",
+      "good": "start_buying_pass, which code refuses because the pass is sold only in Florida for now. The model tells the buyer it is not available in their state yet, promises no date and no waitlist, offers no link, and goes on watching their search.",
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 30303, up to $30,000." },
+        { "buyer": "can you contact some dealers and get me quotes?" }
+      ]
+    }
+  ]
+}

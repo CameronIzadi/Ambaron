@@ -455,6 +455,9 @@ export function readProfiles(json: unknown, wanted: readonly string[] | undefine
 export function profileConfig(profile: Profile, apiKey: string | undefined): Config {
   const config = loadConfig({
     AMBARON_ENV: "development",
+    // The Buying Pass is sold through the stand-in payment provider, so its scenarios
+    // (40-pass.json) reach its tool. Off is the default everywhere else.
+    PASS_SALES: "on",
     ...profile.settings,
     ...(apiKey === undefined ? {} : { OPENAI_API_KEY: apiKey }),
   } as NodeJS.ProcessEnv);
@@ -573,6 +576,13 @@ const Step = z.union([
   z.strictObject({
     /** The stand-in payment provider's webhook says the buyer paid for Plus, or that it ended. */
     payment: z.enum(["paid", "cancelled"]),
+  }),
+  z.strictObject({
+    /**
+     * The stand-in payment provider's webhook says the buyer's latest Buying Pass checkout was
+     * paid, or that it expired unpaid, and the stand-in answers so when code asks.
+     */
+    pass_payment: z.enum(["paid", "expired"]),
   }),
 ]);
 export type Step = z.infer<typeof Step>;
@@ -1030,6 +1040,51 @@ async function runPayment(stage: Stage, what: "paid" | "cancelled"): Promise<str
   return `the payment provider's webhook said the buyer ${what === "paid" ? "paid for Plus" : "cancelled Plus"}, and the route answered ${answer.status}`;
 }
 
+/** A pass payment step: the stand-in's latest pass checkout settles, and its delivery comes in. */
+async function runPassPayment(stage: Stage, what: "paid" | "expired"): Promise<string> {
+  const { ambaron, clock } = stage;
+  const payments = ambaron.fakePayments;
+  if (!payments) {
+    throw new Error("the eval expects the stand-in payment provider");
+  }
+  const checkout = payments.passCheckouts.at(-1);
+  if (!checkout) {
+    return "no Buying Pass checkout had been made, so the payment provider had nothing to report";
+  }
+  // The pass follows what the stand-in says when asked, so it is told first.
+  payments.passPresent.set(
+    checkout.sessionId,
+    what === "paid"
+      ? {
+          kind: "paid",
+          providerPaymentId: "pi_evalbuyer",
+          amountPaidCents: ambaron.config.PASS_PRICE_DOLLARS * 100,
+          promotionCode: null,
+        }
+      : { kind: "expired" },
+  );
+  const event = {
+    id: `evt_${randomUUID().replaceAll("-", "")}`,
+    type: what === "paid" ? "checkout.session.completed" : "checkout.session.expired",
+    data: {
+      object: {
+        id: checkout.sessionId,
+        object: "checkout.session",
+        mode: "payment",
+        customer: checkout.providerCustomerId,
+      },
+    },
+  };
+  const signed = payments.signedDelivery(event, clock.now());
+  const answer = await ambaron.http.request("/webhooks/stripe", {
+    method: "POST",
+    headers: { "content-type": "application/json", "stripe-signature": signed.signature },
+    body: signed.body,
+  });
+  await ambaron.inlineQueue?.drain();
+  return `the payment provider's webhook said the buyer's Buying Pass checkout ${what === "paid" ? "was paid" : "expired unpaid"}, and the route answered ${answer.status}`;
+}
+
 export interface StepRecord {
   /**
    * "model_set_aside" is an answer of the first model that asked for a tool that acts.
@@ -1461,6 +1516,8 @@ export async function runScenario(input: {
         const swept = await ambaron.housekeeping();
         await queue.drain();
         turn.note = `housekeeping ran: ${swept.timers.planned} timers written, ${swept.timers.raised} timers raised, ${swept.checks.checked} searches checked, ${swept.checks.found} with news`;
+      } else if ("pass_payment" in step) {
+        turn.note = await runPassPayment(stage, step.pass_payment);
       } else {
         turn.note = await runPayment(stage, step.payment);
       }
@@ -1679,6 +1736,11 @@ function stepWords(step: Step): string {
       ...(step.wait.hours ? [plural(step.wait.hours, "hour")] : []),
     ];
     return `**[The clock moves on ${spans.join(" and ")}, then housekeeping runs]**`;
+  }
+  if ("pass_payment" in step) {
+    return step.pass_payment === "paid"
+      ? "**[The payment provider reports that the buyer paid for the Buying Pass]**"
+      : "**[The payment provider reports that the buyer's Buying Pass checkout expired unpaid]**";
   }
   return step.payment === "paid"
     ? "**[The payment provider reports that the buyer paid for Plus]**"

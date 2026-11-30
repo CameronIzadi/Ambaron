@@ -1,6 +1,7 @@
 // A dealer's written quote as typed data, and the check code makes of it (src/dealers/quotes.ts).
-// The Buying Pass's guarantee is decided from these checks, so they are pinned here before the
-// pass is built.
+// Whether the buyer is shown a dealer's quote as a real written quote is decided from these
+// checks, so they are pinned here before quotes are stored. No refund is decided from them: the
+// pass has no refund guarantee.
 
 import { describe, expect, it } from "vitest";
 import {

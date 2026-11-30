@@ -1,8 +1,10 @@
 // A dealer's written quote as typed data, and the check code makes of it. The Buying Pass reads
-// what a dealer wrote into this shape, stores it, and decides from the stored quotes alone
-// whether the pass's guarantee is met (itemised written out-the-door quotes from at least two
-// dealers). So whether a quote is itemised, and whether its lines add up to the total the
-// dealer stated, is worked out here by code and never taken from a model's word.
+// what a dealer wrote into this shape, stores it, and decides from the stored quote alone
+// whether the buyer is shown it as a real written out-the-door quote. So whether a quote is
+// itemised, and whether its lines add up to the total the dealer stated, is worked out here by
+// code and never taken from a model's word. Nothing counts quotes to decide a refund: the pass
+// has no refund guarantee (Cameron, 2026-11-29, which replaced a guarantee of two itemised
+// written quotes decided earlier that day).
 //
 // No table and no tool: the pass's session stores quotes and builds what reads them.
 
@@ -64,8 +66,8 @@ export type QuoteProblem =
 export interface QuoteCheck {
   /**
    * Itemised: real lines (none of the problems in UNREAL below), one price
-   * line, at least one tax or fee line, and a stated total above zero. What the pass's
-   * guarantee counts. A quote can be itemised and still not add up: that is a problem of its
+   * line, at least one tax or fee line, and a stated total above zero. What the buyer is shown
+   * as a written quote. A quote can be itemised and still not add up: that is a problem of its
    * own, raised with the dealer.
    */
   itemised: boolean;
@@ -180,7 +182,7 @@ export function checkQuote(quote: WrittenQuote): QuoteCheck {
 
   // Lines that are not real (too many to be a quote, an amount no quote has, a sign that reads a
   // discount as a charge) are neither itemised nor added up: a sum of them would agree with the
-  // total only by accident, and the guarantee must never count one.
+  // total only by accident, and the buyer must never be shown one as a real quote.
   const linesReal = !UNREAL.some((problem) => found.has(problem));
   const totalReal = total !== null && realCents(total) && total > 0;
   const differenceCents =

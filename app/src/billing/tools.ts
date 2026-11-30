@@ -30,8 +30,8 @@ export const LINK_REPLY_FIRST: ToolOutput = {
     "a link cannot be the first text to the buyer. Reply to them first, then call this again. This is not a failure, and it is not something to tell the buyer.",
 };
 
-/** What the model is told after the text with the link went out, or did not. */
-function reportSent(status: TextStatus): ToolOutput {
+/** What the model is told after the text with the link went out, or did not. The pass's tool says the same. */
+export function reportSent(status: TextStatus): ToolOutput {
   switch (status) {
     case "sent":
     case "already_sent":
