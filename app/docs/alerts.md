@@ -81,6 +81,7 @@ The message guard (`alertMessage`) catches figures, amounts, addresses and overl
 ## Accepted limits
 
 - An alert whose send could not be confirmed leaves its cars unsettled, so the buyer may hear about a car twice.
+- An unasked text already claimed for sending when the buyer's STOP arrives can still make its request to the texting provider a moment later, and if the buyer has by then sent an ordinary message, the provider's block has lifted and it goes out. The opt-out and quiet hours are checked when a text is claimed (`holdUnasked`), not again at the hand-over to the provider; closing that would mean holding the buyer's lock across the provider's call.
 - A text the provider took and later reported as not delivered stays settled: its cars stay `shown`, and the buyer's next conversation run is told it did not go through.
 - A `gone` item is trusted when its row is still `shown`: the alert does not ask the provider again before it tells the buyer the car is gone.
 - An approved alert left unsent by a crash is sent by recovery (the sweep of approved actions) without looking again at whether its search is still active or its cars still stand: only the opt-out and quiet hours are checked again, in the step that claims it.
