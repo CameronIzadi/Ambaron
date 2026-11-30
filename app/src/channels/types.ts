@@ -33,6 +33,15 @@ export interface OutboundMessage {
    * followed by every picture in `media`.
    */
   parts?: OutboundPart[];
+  /**
+   * True only on the one text that answers the recipient's own opt-out: the fixed confirmation
+   * the opt-out gate records when a buyer's STOP turns unasked texts off (docs/alerts.md, rule
+   * 11). A provider that blocks every send to a number once it has sent an opt-out keyword may
+   * let this one request through when asked (src/channels/linq.ts says how Linq is asked). The
+   * adapter asks for that on this text's request and on no other, and refuses before sending
+   * such a text that carries a picture, so that no second request can follow it.
+   */
+  confirmsOptOut?: true | undefined;
 }
 
 export interface SendResult {
@@ -77,5 +86,22 @@ export interface Adapters {
  * Any other error means the outcome is unknown.
  */
 export class DefiniteFailure extends Error {
-  override readonly name = "DefiniteFailure";
+  override readonly name: string = "DefiniteFailure";
+}
+
+/**
+ * A definite refusal because the recipient opted out at the provider: the provider turns down
+ * every send to them, before queuing, until they text something that is not an opt-out keyword
+ * (Linq: HTTP 403, code 2024). Final for the send it ends: nothing is sent again, as words alone
+ * or otherwise. Its status and code are the provider's numbers, never its words.
+ */
+export class RecipientOptedOut extends DefiniteFailure {
+  override readonly name: string = "RecipientOptedOut";
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: number,
+  ) {
+    super(message);
+  }
 }
