@@ -346,6 +346,15 @@ const Env = z.object({
    * to go stale.
    */
   STOP_GRACE_SECONDS: z.coerce.number().int().min(1).max(290).default(25),
+  /**
+   * How many hours late a scheduled check may run and still text the buyer. After the server
+   * was down, or fell behind, a check more than this past its time asks the listings provider
+   * nothing and waits for its next time; that check then looks from where the last check that
+   * ran left off, so nothing listed in between is missed, and the news comes at a time the
+   * buyer expects it and not hours late. A check's alert whose event waited longer than this to
+   * run sends nothing either, and the next check offers its cars again. A whole number, 1 to 48.
+   */
+  CHECK_LATE_HOURS: z.coerce.number().int().min(1).max(48).default(6),
 
   // --- The Buying Pass and the dealer channel. ---
   /**

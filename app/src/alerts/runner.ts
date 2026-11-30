@@ -11,6 +11,7 @@ import { ensureCustomerConversation } from "../db/queries.js";
 import { customers } from "../db/schema.js";
 import { loadListings } from "../listings/store.js";
 import { comparisonLine } from "../listings/wording.js";
+import { isTooLate } from "../searches/check.js";
 import type { SearchRow } from "../searches/fields.js";
 import { loadSearch } from "../searches/store.js";
 import { carForModel, searchForModel } from "../searches/view.js";
@@ -22,6 +23,8 @@ export interface AlertsDeps {
   outbox: Outbox;
   clock: Clock;
   limits: AlertLimits;
+  /** CHECK_LATE_HOURS: an event that waited longer than this to run sends nothing. */
+  lateHours: number;
 }
 
 const NO_RUN: RunSummary = { status: "done", steps: 0, toolsUsed: [], replied: false };
@@ -95,13 +98,18 @@ export class Alerts implements AlertRunner {
   }
 
   /**
-   * Whether this event is worth a model run, read in the buyer's scope: the buyer has unasked
-   * texts on, the search is theirs and active, at least one item stands, and an unasked text
-   * may be sent now. Nothing is changed when it is not: a held alert's cars are offered again
-   * by the next check that runs.
+   * Whether this event is worth a model run, read in the buyer's scope: the event has not
+   * waited too long, the buyer has unasked texts on, the search is theirs and active, at least
+   * one item stands, and an unasked text may be sent now. Nothing is changed when it is not: a
+   * held alert's cars are offered again by the next check that runs.
    */
   private async decide(tx: Tx, input: AlertRunInput): Promise<Decided> {
     const now = this.deps.clock.now();
+    // An event that waited through a gap is old news by now, and its cars may have sold since
+    // it was stored: the next check on schedule asks the provider again and offers what stands.
+    if (isTooLate(input.receivedAt, now, this.deps.lateHours)) {
+      return { run: false };
+    }
     const [buyer] = await tx
       .select({ unaskedOffAt: customers.unaskedOffAt, timezone: customers.timezone })
       .from(customers)

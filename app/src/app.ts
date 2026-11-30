@@ -405,6 +405,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       PRICE_DROP_MIN_DOLLARS: config.PRICE_DROP_MIN_DOLLARS,
       PRICE_DROP_MIN_PERCENT: config.PRICE_DROP_MIN_PERCENT,
     },
+    lateHours: config.CHECK_LATE_HOURS,
   });
 
   // How Ambaron is paid for Plus. Not PAY_ON_BEHALF, which is the agent paying for the buyer.

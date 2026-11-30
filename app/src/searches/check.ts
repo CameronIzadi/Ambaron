@@ -109,7 +109,18 @@ export type CheckSettings = PlanSettings &
     | "QUIET_HOURS_START"
     | "QUIET_HOURS_END"
     | "UNASKED_TEXTS_PER_DAY"
+    | "CHECK_LATE_HOURS"
   >;
+
+/**
+ * Whether a check is too late to run: more than CHECK_LATE_HOURS after the time it was due.
+ * Its news would reach the buyer hours after the time they expect it, and a second check
+ * could follow it within minutes. Measured from the time the pass found it due at, on the
+ * app's clock.
+ */
+export function isTooLate(dueAt: Date | null, now: Date, lateHours: number): boolean {
+  return dueAt !== null && now.getTime() - dueAt.getTime() > lateHours * HOUR_MS;
+}
 
 /** Time for the pace of requests. The real clock unless a test passes its own. */
 export interface PaceClock {
@@ -172,7 +183,8 @@ export interface CheckPass {
   failed: number;
   /**
    * Checks claimed and moved on without a provider call: for a search over the plan's limit,
-   * or for a buyer who could not be sent an alert now (quiet hours, or the day's cap reached).
+   * for a buyer who could not be sent an alert now (quiet hours, or the day's cap reached), or
+   * for a check too long after its time (CHECK_LATE_HOURS).
    */
   held: number;
 }
@@ -479,8 +491,10 @@ export class SearchCheck {
    * time. A search past the buyer's plan's limit of active searches, oldest first, is moved on
    * here and not checked (rule 11). So is a check whose news could not be sent now: in the
    * buyer's quiet hours, once they have had the day's unasked texts, or once they turned
-   * unasked texts off. It asks the provider nothing and leaves last_checked_at where it was,
-   * so the next check that runs asks from there and nothing listed in between is missed.
+   * unasked texts off. And so is a check more than CHECK_LATE_HOURS after its time, after the
+   * server was down or behind (docs/searches.md, rule 9). It asks the provider nothing and
+   * leaves last_checked_at where it was, so the next check that runs asks from there and
+   * nothing listed in between is missed.
    *
    * The plan, the clock and the switch are read here, in the claim's own transaction, and not
    * taken from the list of due searches: a pass checks one search after another, and the
@@ -522,6 +536,12 @@ export class SearchCheck {
         return "lost";
       }
       if (buyer.unaskedOffAt) {
+        return { row, held: true };
+      }
+      // A check run long after its time is dropped, not run late: the next check on schedule
+      // asks from the last kept check, so what this one would have found is found then. It
+      // needs nothing read, and every reason below holds the check the same way.
+      if (isTooLate(due.row.nextCheckAt, now, this.deps.settings.CHECK_LATE_HOURS)) {
         return { row, held: true };
       }
       const running = await tx

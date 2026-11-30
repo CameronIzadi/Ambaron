@@ -37,6 +37,8 @@ export interface AlertRunInput {
   eventId: string;
   /** The event as it was stored, checked against its schema. */
   event: SearchFound;
+  /** When the router stored the event (its received_at), on the app's clock. */
+  receivedAt: Date;
   /**
    * Starts this event's model run, as the runner runs every other: trust "alert", the model
    * MODEL_ALERTS names, the tools toolsFor("alert") offers, the trace and the runner's limits.
