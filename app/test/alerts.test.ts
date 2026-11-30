@@ -695,7 +695,7 @@ describe("what an event is trusted for", () => {
     expect((await carsOf(h, id))[0]?.status).toBe("considered");
   });
 
-  it("holds an event queued for a search the plan no longer covers, as the check would, and offers it again back on Plus", async () => {
+  it("holds an event queued for a search the plan no longer covers, leaves the older search active, and offers the car again back on Plus", async () => {
     const { h, phone, scope, answer } = await setup();
     await setPlan(h, scope, "plus");
     const first = await runningSearch(h, scope);
@@ -715,7 +715,7 @@ describe("what an event is trusted for", () => {
     expect(alertRequests(h)).toEqual([]);
     expect(h.messaging.bodies(phone)).toHaveLength(texts);
     expect((await carsOf(h, second)).map((car) => car.status)).toEqual(["considered"]);
-    // The older search is inside the limit and is checked as before.
+    // The older search, inside the limit, stays active.
     expect((await searchRow(h, first))?.status).toBe("active");
 
     // Back on Plus, the next check offers the same car, and it goes.
