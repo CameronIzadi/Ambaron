@@ -94,6 +94,11 @@ export class FakeDealerEmail implements DealerEmailAdapter {
   readonly confirmed: string[] = [];
   /** What the stand-in's SNS answers a confirmation with. A test sets 503 to see a retry. */
   confirmStatus = 200;
+  /**
+   * The references the next sends report, in order, in place of fresh ones: so a test can deliver
+   * a bounce about a send before that send's row is stored.
+   */
+  readonly nextRefs: string[] = [];
   private readonly attachments = new Map<string, FetchedAttachment>();
   private readonly received = new Map<string, Uint8Array>();
 
@@ -139,9 +144,10 @@ export class FakeDealerEmail implements DealerEmailAdapter {
     }
     // The provider's own id, which is not the one a caller might have chosen: a real provider
     // reports the Message-ID it used, and the caller must store that one.
+    const preset = this.nextRefs.shift();
     const result = {
       // In the form SES gives its ids (letters, digits and hyphens), so its reports read alike.
-      providerRef: `stand-in-${randomUUID()}`,
+      providerRef: preset ?? `stand-in-${randomUUID()}`,
       messageId: `<${randomUUID()}@stand-in.invalid>`,
     };
     this.sent.push({
@@ -232,16 +238,22 @@ export class FakeDealerEmail implements DealerEmailAdapter {
   report(
     providerRef: string,
     kind: "Bounce" | "Complaint",
-    options: { bounceType?: string; at?: Date } = {},
+    options: { bounceType?: string; at?: Date; recipients?: readonly string[] } = {},
   ): string {
     const at = (options.at ?? new Date()).toISOString();
+    const recipients = (options.recipients ?? []).map((emailAddress) => ({ emailAddress }));
     return this.notify(
       {
         eventType: kind,
         mail: { timestamp: at, messageId: providerRef, source: "q@stand-in.invalid" },
         ...(kind === "Bounce"
-          ? { bounce: { bounceType: options.bounceType ?? "Permanent", bouncedRecipients: [] } }
-          : { complaint: { complainedRecipients: [] } }),
+          ? {
+              bounce: {
+                bounceType: options.bounceType ?? "Permanent",
+                bouncedRecipients: recipients,
+              },
+            }
+          : { complaint: { complainedRecipients: recipients } }),
       },
       at,
     );

@@ -66,6 +66,7 @@ describe("what the model is sent that does not vary", () => {
       "record_quote",
       "record_dealer_financing",
     ]);
+    // Unlike the other pins, which hash the registry's form, this hashes the tool as declared to the model (after the strict-mode step).
     expect(hash(JSON.stringify(offered))).toBe(
       "f0a48e70fa1db54ed9536da45fd674cab5cc662832636c1791442c69d11e4f0f",
     );

@@ -92,7 +92,8 @@ const offersOf = (scope: Scope) => scope.run((tx) => tx.select().from(financingO
 
 /** A dealer's thread of the buyer's, with a written quote that adds up and the car it names. */
 async function quoteFor(scope: Scope, total = PRINTED_TOTAL) {
-  const thread = await scope.run((tx) =>
+  // Opened as the owner, as openDealerThread opens a pass's thread: a run may not insert one.
+  const thread = await systemRun(database.db, (tx) =>
     openThread(tx, {
       customerId: scope.customerId,
       counterparty: "dealer",

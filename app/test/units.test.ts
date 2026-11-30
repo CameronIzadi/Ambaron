@@ -211,6 +211,52 @@ describe("removing what must not be stored", () => {
     }
   });
 
+  it("removes a pasted dealer invite or confirmation link wherever it stands", () => {
+    for (const path of ["/dealer-invite/", "/dealer-confirm/"]) {
+      for (let i = 0; i < 50; i += 1) {
+        const token = newToken();
+        const link = `https://ambaron.test${path}${token}`;
+        const gone = `https://ambaron.test${path}[link removed]`;
+        for (const [before, after] of [
+          ["", ""],
+          ["", " is this safe?"],
+          ["forwarded: ", ""],
+          ["(", ")"],
+          ["", "."],
+          ["", ","],
+          ['"', '"'],
+          ["<", ">"],
+          ["", "?x=1"],
+          ["", "/"],
+          ["first line\n", "\nnext line"],
+          ["> ", "\r\n> quoted"],
+        ] as const) {
+          const text = `${before}${link}${after}`;
+          expect(redactInbound(text), text).toBe(`${before}${gone}${after}`);
+        }
+        const other = newToken();
+        expect(redactInbound(`${link} and ${path}${other}`)).toBe(
+          `${gone} and ${path}[link removed]`,
+        );
+      }
+    }
+  });
+
+  it("takes nothing but a whole token after either dealer link's path", () => {
+    for (const path of ["/dealer-invite/", "/dealer-confirm/"]) {
+      for (const text of [
+        `https://ambaron.test${path}${"a".repeat(42)}`,
+        `https://ambaron.test${path}${"a".repeat(44)}`,
+        `https://ambaron.test${path}${newToken()}A`,
+        `https://ambaron.test${path}`,
+        `https://ambaron.test${path.replace(/\/$/, "s/")}${"a".repeat(43)}`,
+        `https://dealer.example/dealer-invites/${"a".repeat(43)}`,
+      ]) {
+        expect(redactInbound(text), text).toBe(text);
+      }
+    }
+  });
+
   it("takes nothing but a whole token after /sign-in-link/ for a sign-in link", () => {
     for (const text of [
       `https://ambaron.test/sign-in-link/${"a".repeat(42)}`,
