@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ModelRequest, ModelResponse } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
-import { ALERT_NOTE_HEAD } from "../src/alerts/runner.js";
+import { ALERT_NOTE_HEAD, ALERT_NOTE_UNANSWERED } from "../src/alerts/runner.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { actions, conversations, type ProviderHealth, timers } from "../src/db/schema.js";
@@ -277,6 +277,34 @@ describe("a check and an alert while pacing holds them", () => {
     expect(h.model.requests.length).toBe(asked);
     expect(alertsTo(h, phone)).toHaveLength(0);
     expect((await carsOf(h, id)).filter((row) => row.status === "considered")).toHaveLength(1);
+  });
+
+  it("tells the alert run in one fixed sentence while a stretch is in force, and not otherwise", async () => {
+    const { h, scope } = await setup();
+    await runningSearch(h, scope, { id: NO_SPREAD });
+    await housekeep(h);
+    const notes = () =>
+      h.model.requests
+        .filter(isAlertRun)
+        .map((request) =>
+          request.messages
+            .flatMap((message) => (message.role === "user" ? [message.content] : []))
+            .find((content) => content.startsWith(ALERT_NOTE_HEAD)),
+        );
+    advanceTo(h, ny("2026-11-14", "08:00"));
+    newCar(h);
+    advanceTo(h, ny("2026-11-14", "09:00"));
+    await housekeep(h);
+    expect(notes()).toHaveLength(1);
+    expect(notes()[0]).not.toContain(ALERT_NOTE_UNANSWERED);
+    // At risk, a stretch begins; the next calendar day the ladder lets one alert through.
+    await setHealth(h, scope, { status: "at_risk", pacedSince: h.clock.now() });
+    advanceTo(h, ny("2026-11-15", "08:00"));
+    newCar(h);
+    advanceTo(h, ny("2026-11-15", "09:00"));
+    await housekeep(h);
+    expect(notes()).toHaveLength(2);
+    expect(notes()[1]).toContain(`${ALERT_NOTE_HEAD}\n\n${ALERT_NOTE_UNANSWERED}\n\n`);
   });
 
   it("never holds the answer to the buyer's own text", async () => {
