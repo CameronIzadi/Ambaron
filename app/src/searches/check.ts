@@ -38,7 +38,7 @@ import type { RecallQuery } from "../recalls/types.js";
 import { mustWait, timerSettingsFrom } from "../timers/settings.js";
 import { unaskedTextsToday } from "../timers/unasked.js";
 import { fieldsOf, queryOf, type SearchFields, type SearchRow } from "./fields.js";
-import { nextCheckAt } from "./schedule.js";
+import { lastCheckAtOrBefore, nextCheckAt } from "./schedule.js";
 import { groupOf, statsQuery } from "./similar.js";
 
 const HOUR_MS = 3_600_000;
@@ -124,13 +124,50 @@ export type CheckSettings = PlanSettings &
   Partial<Pick<Config, "RECALL_LOOKUPS_PER_CHECK">>;
 
 /**
- * Whether a check is too late to run: more than CHECK_LATE_HOURS after the time it was due.
- * Its news would reach the buyer hours after the time they expect it, and a second check
- * could follow it within minutes. Measured from the time the pass found it due at, on the
- * app's clock.
+ * Whether a check, or a check's event, is too late to run: more than CHECK_LATE_HOURS after
+ * the time it was due. Its news would reach the buyer hours after the time they expect it,
+ * and a second check could follow it within minutes. On the app's clock.
  */
 export function isTooLate(dueAt: Date | null, now: Date, lateHours: number): boolean {
   return dueAt !== null && now.getTime() - dueAt.getTime() > lateHours * HOUR_MS;
+}
+
+/**
+ * Makes the buyer's searches just resumed due now, as the owner role: the run role may not
+ * write next_check_at, and must not be given the right. A paused search keeps the check time
+ * it had, so without this its first check after the resume would be found late and dropped,
+ * and a buyer who resumes expects to hear. The caller names only the searches whose time had
+ * already passed when they were resumed, as it read them in the resume's own transaction: a
+ * search resumed before its time keeps that time, as before the rule on late checks. It is
+ * written after the resume has committed, and only while the search is still active. For the
+ * searches named it does not look at the time again: a pass may claim the search between the
+ * resume and this write, drop it as late and set a time ahead, and setting the time again
+ * makes the next pass check it. A check that then runs twice finds nothing new the second
+ * time and sends nothing. If this write fails or the process stops before it, the resume
+ * stands, its first check may be dropped as late, and the next one on schedule runs.
+ */
+export async function checkResumedNow(
+  db: Db,
+  clock: Clock,
+  customerId: string,
+  searchIds: readonly string[],
+): Promise<void> {
+  if (searchIds.length === 0) {
+    return;
+  }
+  const now = clock.now();
+  await systemRun(db, (tx) =>
+    tx
+      .update(searches)
+      .set({ nextCheckAt: now })
+      .where(
+        and(
+          eq(searches.customerId, customerId),
+          inArray(searches.id, [...searchIds]),
+          eq(searches.status, "active"),
+        ),
+      ),
+  );
 }
 
 /** Time for the pace of requests. The real clock unless a test passes its own. */
@@ -517,8 +554,21 @@ export class SearchCheck {
       }
       // A check run long after its time is dropped, not run late: the next check on schedule
       // asks from the last kept check, so what this one would have found is found then. It
-      // needs nothing read, and every reason below holds the check the same way.
-      if (isTooLate(due.row.nextCheckAt, now, this.deps.settings.CHECK_LATE_HOURS)) {
+      // needs nothing read, and every reason below holds the check the same way. Its time is
+      // the later of the search's own and the plan's latest time that has passed, so a check
+      // found after a gap stands for the latest time missed, not the first: a Plus buyer back
+      // at 18:30 gets the 18:00 check. A resume sets the search's own time to the resume.
+      const dueAt = new Date(
+        Math.max(
+          due.row.nextCheckAt?.getTime() ?? 0,
+          lastCheckAtOrBefore(now, {
+            times: allowed.checkTimes,
+            timezone: buyer.timezone,
+            searchId: due.row.id,
+          }).getTime(),
+        ),
+      );
+      if (isTooLate(dueAt, now, this.deps.settings.CHECK_LATE_HOURS)) {
         return { row, held: true, allowed };
       }
       const running = await tx

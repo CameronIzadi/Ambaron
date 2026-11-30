@@ -4,13 +4,13 @@
 // read from the buyer's words. Every query names the customer itself: row security does not
 // apply to the owner.
 
-import { eq } from "drizzle-orm";
+import { and, eq, lt } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { customers } from "../db/schema.js";
+import { customers, searches } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "./wording.js";
 
@@ -49,6 +49,21 @@ export async function setUnaskedTexts(
       .update(customers)
       .set({ unaskedOffAt: input.on ? null : (buyer.offAt ?? input.now) })
       .where(eq(customers.id, input.customerId));
+    if (input.on && buyer.offAt) {
+      // No check ran while alerts were off, so a search's time may have passed long ago: from
+      // that time its first check after START would be found late and dropped (docs/searches.md,
+      // rule 9). Its lateness counts from now instead. A time still ahead is left as it is.
+      await tx
+        .update(searches)
+        .set({ nextCheckAt: input.now })
+        .where(
+          and(
+            eq(searches.customerId, input.customerId),
+            eq(searches.status, "active"),
+            lt(searches.nextCheckAt, input.now),
+          ),
+        );
+    }
     const { action } = await outbox.record(tx, {
       customerId: input.customerId,
       kind: "message.send",

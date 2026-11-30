@@ -100,6 +100,8 @@ export interface RunnerDeps {
   payOnBehalf?: boolean;
   /** The one caller of the listings provider. Tools reach car listings only through it. */
   listings?: ListingDesk;
+  /** Makes resumed searches due now, as the owner role, for resume_search. */
+  checkResumed?: (customerId: string, searchIds: readonly string[]) => Promise<void>;
   /** The one caller of the recalls provider. Tools reach safety recalls only through it. */
   recalls?: RecallDesk;
   /** The settings each plan's limits are made from, for the search tools. */
@@ -772,6 +774,7 @@ export class Runner {
       plans: this.deps.plans,
       passes: this.deps.passes,
       listings: this.deps.listings,
+      checkResumed: this.deps.checkResumed,
       recalls: this.deps.recalls,
       planSettings: this.deps.planSettings,
       similarCallsAtSave: this.deps.similarCallsAtSave,
