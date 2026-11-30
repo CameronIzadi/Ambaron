@@ -500,6 +500,46 @@ describe("a Plus buyer's scheduled check", () => {
     ]);
   });
 
+  it("gives a check's only lookup to a new car, not to a shown car sold at a lower price", async () => {
+    const h = harness(database, {
+      script: searchScript({}),
+      settings: { RECALL_LOOKUPS_PER_CHECK: "1" },
+    });
+    const { scope } = await greetedBuyer(h);
+    await setPlan(h, scope, "plus");
+    h.clock.advanceMinutes(PAST_OVERLAP_MINUTES);
+    const searchId = await runningSearch(h, scope, { nextCheckAt: h.clock.now() });
+    const sold = newCrv(h, 2020, 25_000);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.insert(listings).values({
+        customerId: scope.customerId,
+        searchId,
+        provider: "stand-in",
+        providerRef: sold.id,
+        vin: sold.vin,
+        year: 2020,
+        make: "Honda",
+        model: "CR-V",
+        price: 25_000,
+        status: "shown",
+        origin: "saved",
+        firstSeenAt: h.clock.now(),
+        lastSeenAt: h.clock.now(),
+        shownAt: h.clock.now(),
+        shownPrice: 25_000,
+        expiresAt: new Date(h.clock.now().getTime() + 30 * 86_400_000),
+      }),
+    );
+    fakeListings(h).setPrice(sold.vin, 23_000);
+    fakeListings(h).sell(sold.vin);
+    newCrv(h, 2023);
+    const before = recallsOf(h).calls;
+    await checkFor(h).run();
+    expect(recallsOf(h).queries.slice(before)).toEqual([
+      { year: 2023, make: "Honda", model: "CR-V" },
+    ]);
+  });
+
   it("stores no answer for a buyer who left Plus while the check asked the provider", async () => {
     const { h, scope, searchId } = await due("plus");
     newCrv(h, 2021);

@@ -612,18 +612,20 @@ export class SearchCheck {
    * Shown cars this check's answers put below the price they were shown at by enough: the
    * price drops the event is likely to tell of, read before anything is written, for the recall
    * lookups. The write works the drops out again from the refreshed rows, and that alone decides.
+   * Only a car the provider says is for sale counts: a sold car at a lower price is told of as
+   * gone, whose card has no flags, and took a check's only lookup from a new car (the review of
+   * 2026-11-29).
    */
   private dropsLikely(asked: Asked, live: readonly ListingRow[]): ListingRow[] {
     return live.filter((row) => {
       if (row.status !== "shown" || row.shownPrice === null) {
         return false;
       }
-      const car =
-        asked.recheck?.found.find((entry) => entry.vin === row.vin) ??
-        asked.newest.find((entry) => entry.vin === row.vin);
+      const car = answeredFor(asked, row.vin);
       return (
-        car?.price !== null &&
-        car?.price !== undefined &&
+        car !== undefined &&
+        isForSale(car) &&
+        car.price !== null &&
         isPriceDrop(row.shownPrice, car.price, this.deps.settings)
       );
     });
