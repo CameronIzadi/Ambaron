@@ -2,31 +2,26 @@
 // Conventions require: the rules (src/agent/rules/dealer-run.ts), the thread's own emails, and one
 // note of role "state" that code writes, last. Read in the buyer's scope.
 //
-// What it is never given: the buyer's name, phone number, email address, street address or budget,
-// the buyer's own texts, any other dealer's name, or anything of another buyer's. Nothing here reads
-// the buyer's card, their messages or another thread, so the model cannot leak what it never had.
+// What it is never given: anything of the buyer's (not even the ZIP code: code writes every word a
+// dealer reads), the buyer's own texts, any other dealer's name, or anything of another buyer's.
+// Nothing here reads the buyer's card, their messages or another thread. Of the thread's inbound
+// mail it is shown only the dealership's own authenticated mail whose virus verdict passed, the
+// test the gate holds the run's own email to: a stranger's mail never reaches it.
 
-import { desc, eq } from "drizzle-orm";
-import { UNSEEN } from "../alerts/wording.js";
-import { passZipOf } from "../billing/pass-florida.js";
+import { asc, eq, inArray } from "drizzle-orm";
+import { cleanLabel } from "../core/clean.js";
 import { dealerEmails, dealers, dealerThreads } from "../db/schema/pass.js";
 import { listings } from "../db/schema.js";
 import type { Scope } from "../db/scope.js";
 import { emailsInDay } from "../dealers/outgoing.js";
 import { threadQuotes } from "../dealers/quote-store.js";
 import { quoteDollars } from "../dealers/quote-wording.js";
+import { isDealershipSender } from "../dealers/sender.js";
 import { redactInbound } from "../secrets/redact.js";
 import type { ModelMessage } from "./model.js";
 
 /** The most of a thread's emails a dealer's run is shown: the newest. */
 export const DEALER_EMAILS_SHOWN = 30;
-
-/**
- * What the buyer has approved to share beyond the ZIP code and that they are ready to buy: nothing
- * yet, until the piece that builds that tap (docs/dealers.md, "What a dealer may be told").
- */
-export const APPROVED_TO_SHARE_NOTHING =
-  "Nothing more. The buyer has approved sharing only their ZIP code and that they are ready to buy.";
 
 /** The emails of a thread a dealer's run is about, and the settings its note needs. */
 export interface DealerRunInput {
@@ -54,17 +49,18 @@ function readFrom(
 }
 
 /**
- * An attachment's name or type as the dealer's mail gave it (the reader already made the name fit
- * to store), shown in code's own line: unseen characters, brackets and markup become spaces, so it
- * cannot close the line or open another, and it is cut to its length.
+ * What kind of file an attachment is, in code's own word from its stored type: nothing the dealer
+ * wrote, so no file name and no type string of theirs is in code's line.
  */
-function plainName(value: string, max: number): string {
-  const plain = value
-    .replace(UNSEEN, " ")
-    .replace(/[[\]{}<>]/g, " ")
-    .replace(/ +/g, " ")
-    .trim();
-  return Array.from(plain).slice(0, max).join("").trim();
+function kindOf(contentType: string): string {
+  const type = contentType.trim().toLowerCase();
+  return type === "application/pdf"
+    ? "PDF"
+    : type.startsWith("image/")
+      ? "image"
+      : type.startsWith("text/")
+        ? "text file"
+        : "file";
 }
 
 /** The size of an attachment in words a reader takes in at once. */
@@ -113,12 +109,41 @@ export async function dealerRunContext(
           .where(eq(listings.id, thread.listingId))
           .limit(1)
       : [];
-    const emails = await tx
-      .select()
+    const [their] = await tx
+      .select({ theirAddress: dealerThreads.theirAddress })
+      .from(dealerThreads)
+      .where(eq(dealerThreads.id, input.threadId))
+      .limit(1);
+    // Which emails may be shown, by the gate's own test, before the newest are taken: ours, and
+    // the dealership's authenticated mail whose virus verdict passed. Then the newest of those.
+    const heads = await tx
+      .select({
+        id: dealerEmails.id,
+        direction: dealerEmails.direction,
+        fromAddress: dealerEmails.fromAddress,
+        verdicts: dealerEmails.verdicts,
+      })
       .from(dealerEmails)
       .where(eq(dealerEmails.threadId, input.threadId))
-      .orderBy(desc(dealerEmails.seq))
-      .limit(DEALER_EMAILS_SHOWN);
+      .orderBy(asc(dealerEmails.seq));
+    const shown = heads
+      .filter(
+        (email) =>
+          email.direction === "out" ||
+          (their !== undefined &&
+            isDealershipSender(email, their) &&
+            email.verdicts?.virus === "pass"),
+      )
+      .slice(-DEALER_EMAILS_SHOWN)
+      .map((email) => email.id);
+    const emails =
+      shown.length === 0
+        ? []
+        : await tx
+            .select()
+            .from(dealerEmails)
+            .where(inArray(dealerEmails.id, shown))
+            .orderBy(asc(dealerEmails.seq));
     const quotes = await threadQuotes(tx, input.threadId);
     const sent = await emailsInDay(tx, {
       threadId: input.threadId,
@@ -128,9 +153,8 @@ export async function dealerRunContext(
     return {
       thread,
       car,
-      emails: emails.reverse(),
+      emails,
       quotes,
-      zip: (await passZipOf(tx, scope.customerId)) ?? null,
       emailsLeft: Math.max(0, input.emailsPerDay - sent),
     };
   });
@@ -140,8 +164,7 @@ export async function dealerRunContext(
       return { role: "assistant", content: email.text };
     }
     const attachments = email.attachments.map(
-      (item, at) =>
-        `${at + 1}. ${plainName(item.name, 80) || "unnamed"} (${plainName(item.contentType, 60)}, ${sizeOf(item.bytes)})`,
+      (item, at) => `${at + 1}. ${kindOf(item.contentType)}, ${sizeOf(item.bytes)}`,
     );
     const line = `[From the dealer, ${whenWritten(email.createdAt)}, email ${email.id}${
       attachments.length > 0 ? `; attachments: ${attachments.join("; ")}` : "; no attachments"
@@ -161,17 +184,15 @@ export async function dealerRunContext(
     car: state.car
       ? {
           year: state.car.year,
-          make: state.car.make,
-          model: state.car.model,
-          trim: state.car.trim,
+          make: cleanLabel(state.car.make, 40),
+          model: cleanLabel(state.car.model, 60),
+          trim: state.car.trim === null ? null : cleanLabel(state.car.trim, 60),
           vin: state.car.vin,
           listed_price: state.car.price === null ? null : quoteDollars(state.car.price * 100),
           stock_number: "not on file",
         }
       : "The car's stored listing has run out: refer to it as the car you asked about.",
-    dealer: state.thread.dealerName ?? state.car?.dealerName ?? null,
-    buyer: { zip_code: state.zip, ready_to_buy: true },
-    approved_to_share: APPROVED_TO_SHARE_NOTHING,
+    dealer: cleanLabel(state.thread.dealerName ?? state.car?.dealerName ?? "", 80) || null,
     this_email_id: input.emailId,
     quotes_so_far: state.quotes.map((quote) => ({
       email_id: quote.emailId,
