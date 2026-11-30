@@ -341,6 +341,16 @@ const Env = z.object({
    * budget like any other.
    */
   SIMILAR_CALLS_AT_SAVE: wholeNumber(0, 5, 3),
+  /**
+   * The red flags on Plus (docs/listings.md, "Red flags"): a price under the median of similar
+   * cars by at least this percent of the median is flagged, since a price that low can be a
+   * mistake, a branded car or a lure.
+   */
+  FLAG_PRICE_UNDER_PERCENT: wholeNumber(5, 90, 20),
+  /** A price this many dollars or more above the one the buyer was shown is flagged. */
+  FLAG_PRICE_UP_MIN_DOLLARS: wholeNumber(1, 100_000, 250),
+  /** A car this many days or more on the market is flagged. */
+  FLAG_DAYS_ON_MARKET: wholeNumber(1, 3_650, 90),
 
   // --- Going live: the hosted database, the queue, the server's stop handling, hosting. ---
 
