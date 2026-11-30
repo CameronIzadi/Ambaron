@@ -1203,6 +1203,8 @@ describe("the settings of the red flags", () => {
     ["FLAG_PRICE_UNDER_PERCENT", 20, 5, 90],
     ["FLAG_PRICE_UP_MIN_DOLLARS", 250, 1, 100_000],
     ["FLAG_DAYS_ON_MARKET", 90, 1, 3_650],
+    ["RECALL_LOOKUPS_AT_SAVE", 3, 0, 5],
+    ["RECALL_LOOKUPS_PER_CHECK", 3, 0, 10],
   ] as const;
 
   it("has the defaults the contract gives, and names each in .env.example", () => {

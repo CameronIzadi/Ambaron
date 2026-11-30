@@ -23,12 +23,18 @@ import {
   type ListingRow,
   markListingsGone,
   markListingsPassed,
+  recallGroupOf,
+  recallsToStore,
+  recordRecalls,
   recordSimilar,
   refreshListings,
+  type StoredRecalls,
   storeListings,
 } from "../listings/store.js";
 import type { CleanListing } from "../listings/types.js";
 import { SIMILAR_MIN } from "../listings/wording.js";
+import type { RecallDesk } from "../recalls/desk.js";
+import type { RecallQuery } from "../recalls/types.js";
 import { mustWait, timerSettingsFrom } from "../timers/settings.js";
 import { unaskedTextsToday } from "../timers/unasked.js";
 import { fieldsOf, queryOf, type SearchFields, type SearchRow } from "./fields.js";
@@ -101,7 +107,10 @@ export const FAILING_LINE =
 /** The words logged when more new cars matched than a check reads. Fixed: no id, no figure of the provider's. */
 export const TOO_MANY_NEW_LINE = `searches: more new cars matched a search than one check reads (${NEW_CARS_MOST}); the oldest of them were not read`;
 
-/** The settings a check reads. */
+/**
+ * The settings a check reads. RECALL_LOOKUPS_PER_CHECK may be left out by a caller that passes
+ * no recalls desk: a check then looks up no recalls.
+ */
 export type CheckSettings = PlanSettings &
   Pick<
     Config,
@@ -110,7 +119,8 @@ export type CheckSettings = PlanSettings &
     | "QUIET_HOURS_START"
     | "QUIET_HOURS_END"
     | "UNASKED_TEXTS_PER_DAY"
-  >;
+  > &
+  Partial<Pick<Config, "RECALL_LOOKUPS_PER_CHECK">>;
 
 /** Time for the pace of requests. The real clock unless a test passes its own. */
 export interface PaceClock {
@@ -154,6 +164,12 @@ export interface SearchCheckDeps {
   db: Db;
   clock: Clock;
   listings: ListingDesk;
+  /**
+   * The one caller of the recalls provider. A Plus buyer's check looks up the cars it will offer
+   * or tell of that have no answer yet (docs/recalls.md, "Where the lookups are made"). Left
+   * out, or not connected, a check looks up none.
+   */
+  recalls?: RecallDesk | undefined;
   settings: CheckSettings;
   /** The router's ingest. A check's event reaches the alert run through it, like any event. */
   ingest: (event: InboundEvent) => Promise<IngestResult>;
@@ -198,6 +214,8 @@ interface Asked {
   fresh: CleanListing[];
   /** The figure against similar cars for each group of make, model, year and class asked about. */
   similar: Map<string, { count: number; median: number | null }>;
+  /** The recalls desk's answer for each model year, make and model looked up (recallGroupOf). */
+  recalls: Map<string, { group: RecallQuery; answer: StoredRecalls }>;
 }
 
 /** What one check's answers say about one VIN. */
@@ -396,7 +414,7 @@ export class SearchCheck {
     const search = claim.row;
     let asked: Asked;
     try {
-      asked = await this.ask(search);
+      asked = await this.ask(search, claim.allowed);
     } catch {
       await this.noteFailure(search);
       return "failed";
@@ -435,7 +453,9 @@ export class SearchCheck {
    * taken from the list of due searches: a pass checks one search after another, and the
    * buyer may have changed plan, moved or texted stop while an earlier one was asked about.
    */
-  private async claim(due: DueSearch): Promise<{ row: SearchRow; held: boolean } | "lost"> {
+  private async claim(
+    due: DueSearch,
+  ): Promise<{ row: SearchRow; held: boolean; allowed: Entitlements } | "lost"> {
     const now = this.deps.clock.now();
     return systemRun(this.deps.db, async (tx) => {
       const [buyer] = await tx
@@ -471,7 +491,7 @@ export class SearchCheck {
         return "lost";
       }
       if (buyer.unaskedOffAt) {
-        return { row, held: true };
+        return { row, held: true, allowed };
       }
       const running = await tx
         .select({ id: searches.id })
@@ -480,22 +500,22 @@ export class SearchCheck {
         .orderBy(asc(searches.createdAt), asc(searches.id));
       const place = running.findIndex((entry) => entry.id === row.id);
       if (place < 0 || place >= allowed.searchesMax) {
-        return { row, held: true };
+        return { row, held: true, allowed };
       }
       if (mustWait(now, buyer.timezone, timerSettingsFrom(this.deps.settings))) {
-        return { row, held: true };
+        return { row, held: true, allowed };
       }
       const today = await unaskedTextsToday(tx, {
         customerId: row.customerId,
         timezone: buyer.timezone,
         now,
       });
-      return { row, held: today >= this.deps.settings.UNASKED_TEXTS_PER_DAY };
+      return { row, held: today >= this.deps.settings.UNASKED_TEXTS_PER_DAY, allowed };
     });
   }
 
   /** Step 2: every provider request of one check, outside any transaction. */
-  private async ask(search: SearchRow): Promise<Asked> {
+  private async ask(search: SearchRow, allowed: Entitlements): Promise<Asked> {
     const at = this.deps.clock.now();
     const fields = fieldsOf(search);
     const caller = { customerId: search.customerId, searchId: search.id };
@@ -538,7 +558,7 @@ export class SearchCheck {
     // as sold or pending is not stored: it could only ever be news that it is gone.
     const known = new Set(stored.map((row) => row.vin));
     const fresh = newest.filter((car) => isForSale(car) && !known.has(car.vin));
-    const asked: Asked = { at, newest, recheck, fresh, similar: new Map() };
+    const asked: Asked = { at, newest, recheck, fresh, similar: new Map(), recalls: new Map() };
 
     // The statistics are asked for the cars likely to be offered that have no figure yet: the
     // best of the fresh cars and of the backlog this check found for sale, by what is known now.
@@ -571,7 +591,73 @@ export class SearchCheck {
         // No figure for this group this time: its cars are offered without a comparison.
       }
     }
+    if (allowed.redFlags) {
+      await this.lookUpRecalls(asked, [
+        ...this.dropsLikely(asked, live),
+        ...likely.map(({ car }) => car),
+      ]);
+    }
     return asked;
+  }
+
+  /**
+   * Shown cars this check's answers put below the price they were shown at by enough: the
+   * price drops the event is likely to tell of, read before anything is written, for the recall
+   * lookups. The write works the drops out again from the refreshed rows, and that alone decides.
+   */
+  private dropsLikely(asked: Asked, live: readonly ListingRow[]): ListingRow[] {
+    return live.filter((row) => {
+      if (row.status !== "shown" || row.shownPrice === null) {
+        return false;
+      }
+      const car =
+        asked.recheck?.found.find((entry) => entry.vin === row.vin) ??
+        asked.newest.find((entry) => entry.vin === row.vin);
+      return (
+        car?.price !== null &&
+        car?.price !== undefined &&
+        isPriceDrop(row.shownPrice, car.price, this.deps.settings)
+      );
+    });
+  }
+
+  /**
+   * The safety recalls listed for the cars a Plus buyer's check is likely to offer or tell of
+   * that have no answer stored yet (docs/recalls.md, "Where the lookups are made"): a new car, or
+   * a price drop on a car stored before the buyer was on Plus. One lookup for each distinct model
+   * year, make and model, in the order given, at most RECALL_LOOKUPS_PER_CHECK, outside any
+   * transaction, as the statistics calls are made; the write stores each answer on every row of
+   * its group that has none (recordRecalls). A lookup that could not be made stops the lookups
+   * of this check and fails nothing: its cars go unflagged, and a later check asks again. A
+   * stored answer is never asked for again.
+   */
+  private async lookUpRecalls(
+    asked: Asked,
+    cars: readonly (CleanListing | ListingRow)[],
+  ): Promise<void> {
+    const desk = this.deps.recalls;
+    const most = this.deps.settings.RECALL_LOOKUPS_PER_CHECK ?? 0;
+    if (!desk?.connected || most <= 0) {
+      return;
+    }
+    const groups = new Map<string, RecallQuery>();
+    for (const car of cars) {
+      if ("recallsCheckedAt" in car && car.recallsCheckedAt !== null) {
+        continue;
+      }
+      const group = recallGroupOf(car);
+      if (!groups.has(group)) {
+        groups.set(group, { year: car.year, make: car.make, model: car.model });
+      }
+    }
+    for (const [key, group] of [...groups].slice(0, most)) {
+      const result = await desk.lookUp(group);
+      const answer = recallsToStore(result);
+      if (!answer) {
+        return;
+      }
+      asked.recalls.set(key, { group, answer });
+    }
   }
 
   /**
@@ -691,6 +777,11 @@ export class SearchCheck {
       // Every fresh car is stored, whether or not this event names it: those it leaves out are
       // the search's backlog, offered by a later check until they run out.
       await storeListings(tx, search.customerId, search.id, asked.fresh, now, "check");
+      // After the fresh cars are stored, so that they take the answer too. Only rows with no
+      // answer are written: one stored is never replaced.
+      for (const { group, answer } of asked.recalls.values()) {
+        await recordRecalls(tx, search.id, group, answer);
+      }
       const backlog = await this.backlogOffered(tx, search, asked, now);
       const items: SearchFound["items"] = [];
       const add = (rows: readonly { id: string }[], kind: ItemKind) => {

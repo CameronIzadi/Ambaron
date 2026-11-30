@@ -21,7 +21,10 @@ import {
   type ListingRow,
   loadListings,
   numberStillCarries,
+  recallGroupOf,
+  recallsToStore,
   type SimilarFigure,
+  type StoredRecalls,
   searchListings,
   shownVins,
   storeListings,
@@ -323,17 +326,34 @@ function notSavedUnknown(change: boolean): string {
 }
 
 /**
+ * The cars a save's read-back will show, worked out as the transaction picks them: the first
+ * READ_BACK_CARS of the first results the buyer was not shown under the search a change
+ * replaces. The replaced search's shown cars are read here for that, before the provider is
+ * asked for anything more; the transaction reads them again under the buyer's lock, and its
+ * pick alone decides what is shown, so a car that differs between the two reads only goes
+ * without what was asked for it here.
+ */
+async function readBackCards(
+  ctx: ToolContext,
+  first: readonly CleanListing[],
+  replaces: SearchRow | undefined,
+  now: Date,
+): Promise<CleanListing[]> {
+  if (first.length === 0) {
+    return [];
+  }
+  const seen = replaces
+    ? await ctx.scope.run((tx) => shownVins(tx, replaces.id, now))
+    : new Map<string, Date | null>();
+  return first.filter((car) => !seen.has(car.vin)).slice(0, READ_BACK_CARS);
+}
+
+/**
  * The figure against similar cars (docs/listings.md, rule 7) for the cars a save's read-back
- * will show, keyed by their group (groupOf): one statistics call for each distinct make,
- * model, year and class among them, at most `similarCallsAtSave`, made outside any
- * transaction like the search itself. A scheduled check never asks again for a first result,
- * so without this a new search's first cards would never carry the comparison.
- *
- * The cards are worked out as the transaction picks them: the first READ_BACK_CARS of the
- * first results the buyer was not shown under the search a change replaces. The replaced
- * search's shown cars are read here for that, before the provider is asked; the transaction
- * reads them again under the buyer's lock, and its pick alone decides what is shown, so a car
- * that differs between the two reads only goes without its figure.
+ * will show (readBackCards), keyed by their group (groupOf): one statistics call for each
+ * distinct make, model, year and class among them, at most `similarCallsAtSave`, made outside
+ * any transaction like the search itself. A scheduled check never asks again for a first
+ * result, so without this a new search's first cards would never carry the comparison.
  *
  * The comparison is an extra, as in the check: a call that fails, for whatever reason the
  * desk gives (the provider, the day's budget), leaves its group without a figure and fails
@@ -343,23 +363,17 @@ function notSavedUnknown(change: boolean): string {
 async function similarForFirstCards(
   ctx: ToolContext,
   fields: SearchFields,
-  first: readonly CleanListing[],
-  replaces: SearchRow | undefined,
-  now: Date,
+  cardsOf: () => Promise<readonly CleanListing[]>,
   label: "save_search" | "change_search",
 ): Promise<Map<string, SimilarFigure>> {
   const figures = new Map<string, SimilarFigure>();
   const most = ctx.similarCallsAtSave ?? 0;
   const desk = ctx.listings;
-  if (most <= 0 || !desk || first.length === 0) {
+  if (most <= 0 || !desk) {
     return figures;
   }
-  const seen = replaces
-    ? await ctx.scope.run((tx) => shownVins(tx, replaces.id, now))
-    : new Map<string, Date | null>();
-  const cards = first.filter((car) => !seen.has(car.vin)).slice(0, READ_BACK_CARS);
   const groups = new Map<string, CleanListing>();
-  for (const car of cards) {
+  for (const car of await cardsOf()) {
     if (!groups.has(groupOf(car))) {
       groups.set(groupOf(car), car);
     }
@@ -378,6 +392,51 @@ async function similarForFirstCards(
     }
   }
   return figures;
+}
+
+/**
+ * The safety recalls listed for the model year, make and model of each car a Plus buyer's
+ * read-back will show (readBackCards), keyed by recallGroupOf: one lookup for each distinct
+ * group among them, at most `recallLookupsAtSave`, outside any transaction, with the names as
+ * stored. A Free buyer's save makes none: the flags are a Plus feature (entitlementsFor), and a
+ * lookup for a buyer who will never see its flag is a request for nothing.
+ *
+ * Like the comparison, it is an extra: a lookup that could not be made leaves its group with
+ * no answer stored and fails nothing. One line goes to the run's record and no further lookup
+ * is made, since the buyer is waiting and the next would most likely fail the same way. A name
+ * the safety agency did not match is an answer, stored with a null count (recallsToStore).
+ */
+async function recallsForFirstCards(
+  ctx: ToolContext,
+  cardsOf: () => Promise<readonly CleanListing[]>,
+  allowed: Entitlements,
+  label: "save_search" | "change_search",
+): Promise<Map<string, StoredRecalls>> {
+  const answers = new Map<string, StoredRecalls>();
+  const most = ctx.recallLookupsAtSave ?? 0;
+  const desk = ctx.recalls;
+  if (!allowed.redFlags || most <= 0 || !desk?.connected) {
+    return answers;
+  }
+  const groups = new Map<string, CleanListing>();
+  for (const car of await cardsOf()) {
+    if (!groups.has(recallGroupOf(car))) {
+      groups.set(recallGroupOf(car), car);
+    }
+  }
+  for (const [group, car] of [...groups].slice(0, most)) {
+    const result = await desk.lookUp({ year: car.year, make: car.make, model: car.model });
+    if (result.outcome === "not_asked") {
+      // The desk's own fixed words: nothing the provider said.
+      ctx.toolErrors.push(`${label}: the recall lookup: ${result.message}`);
+      break;
+    }
+    const stored = recallsToStore(result);
+    if (stored) {
+      answers.set(group, stored);
+    }
+  }
+  return answers;
 }
 
 /**
@@ -444,7 +503,14 @@ async function saveSearch(
     return refusedByWarnings(fields, found.warnings);
   }
   const first = found.listings.slice(0, FIRST_RESULTS);
-  const similar = await similarForFirstCards(ctx, fields, first, replaces, now, label);
+  // Read once, and only when something is asked for the cards.
+  let cards: Promise<CleanListing[]> | undefined;
+  const cardsOf = () => {
+    cards ??= readBackCards(ctx, first, replaces, now);
+    return cards;
+  };
+  const similar = await similarForFirstCards(ctx, fields, cardsOf, label);
+  const recalls = await recallsForFirstCards(ctx, cardsOf, early.allowed, label);
 
   const stored = await ctx.scope.run(
     async (
@@ -489,11 +555,12 @@ async function saveSearch(
       const seen = replaces
         ? await shownVins(tx, replaces.id, now)
         : new Map<string, Date | null>();
-      // Every first result of a group that was asked about gets its figure, not only the
-      // cards, so a later show_matches can show it too.
+      // Every first result of a group that was asked about gets its figure and its recall
+      // answer, not only the cards, so a later show_matches can show them too.
       const cars = await storeListings(tx, ctx.scope.customerId, searchId, first, now, "saved", {
         shownLife: new Set(seen.keys()),
         similarFor: (car) => similar.get(groupOf(car)),
+        recallsFor: (car) => recalls.get(recallGroupOf(car)),
       });
       const shown = cars.filter((car) => !seen.has(car.vin)).slice(0, READ_BACK_CARS);
       const carriedCars = cars.filter((car) => seen.has(car.vin));

@@ -93,9 +93,15 @@ export interface ToolContext {
   listings?: ListingDesk | undefined;
   /**
    * The one caller of the recalls provider (docs/recalls.md). The only way a tool reaches
-   * safety recalls. Left out, none is connected. No tool reads it yet.
+   * safety recalls: a save or change of a Plus buyer's search looks up its first cards' model
+   * years through it. Left out, none is connected.
    */
   recalls?: RecallDesk | undefined;
+  /**
+   * RECALL_LOOKUPS_AT_SAVE: the most recall lookups a save or change of a Plus buyer's search
+   * makes for its first cards (docs/recalls.md). Left out, a save makes none.
+   */
+  recallLookupsAtSave?: number | undefined;
   /** The settings each plan's limits are made from (docs/billing.md, rule 2). */
   planSettings?: PlanSettings | undefined;
   /**

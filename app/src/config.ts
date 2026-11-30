@@ -351,6 +351,14 @@ const Env = z.object({
   FLAG_PRICE_UP_MIN_DOLLARS: wholeNumber(1, 100_000, 250),
   /** A car this many days or more on the market is flagged. */
   FLAG_DAYS_ON_MARKET: wholeNumber(1, 3_650, 90),
+  /**
+   * The most recall lookups one save or change of a search makes for a Plus buyer's first
+   * cards, one for each distinct model year, make and model among them (docs/recalls.md,
+   * "Where the lookups are made"). 0 turns them off. The buyer is waiting for the read-back.
+   */
+  RECALL_LOOKUPS_AT_SAVE: wholeNumber(0, 5, 3),
+  /** The most recall lookups one scheduled check makes, for the cars it will offer or tell of. */
+  RECALL_LOOKUPS_PER_CHECK: wholeNumber(0, 10, 3),
 
   // --- Going live: the hosted database, the queue, the server's stop handling, hosting. ---
 
