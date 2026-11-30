@@ -1,15 +1,18 @@
-// `npm run passes -- <verb>`: Cameron's command for the Buying Pass's refunds that need him
-// (docs/pass.md, "The owner's command"; the verbs are in scripts/passes-lib.ts). Run by hand,
-// against the database that DATABASE_URL names. Everything is inside runEntryPoint, so no error
-// leaves with its own words: a driver's error can quote the database's address.
+// `npm run passes -- <verb> --settings <file>`: Cameron's command for the Buying Pass's refunds
+// that need him (docs/pass.md, "The owner's command"; the verbs are in scripts/passes-lib.ts). Run
+// by hand. Everything is inside runEntryPoint, so no error leaves with its own words: a driver's
+// error can quote the database's address.
 //
-// Settings come from the environment, and from one file: the one `--settings <file>` names, or
-// else .env the way the server reads it. No value of a setting is ever printed.
+// Its settings come only from the file `--settings <file>` names, read with Node's own reader, and
+// never from the environment it inherits: a production DATABASE_URL left in a shell cannot point
+// it at the wrong database (Sol's finding 15). Its first line names the environment and the
+// database it will use, the host and the database's name and never the password. No value of a
+// setting is printed beyond that.
 
 import { z } from "zod";
 import { loadEnvFile, runEntryPoint, SettingsError } from "../src/config.js";
 import { createDatabase } from "../src/db/client.js";
-import { runPasses } from "./passes-lib.js";
+import { databaseNamed, runPasses } from "./passes-lib.js";
 
 const CommandEnv = z.object({
   AMBARON_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -22,17 +25,14 @@ await runEntryPoint("The passes command", async () => {
   const at = argv.findIndex((arg) => arg === "--settings" || arg.startsWith("--settings="));
   const named =
     at < 0 ? undefined : argv[at]?.includes("=") ? argv[at]?.split("=")[1] : argv[at + 1];
-  if (at >= 0) {
-    if (!named) {
-      throw new SettingsError("--settings needs the path of a settings file");
-    }
-    if (loadEnvFile(named) === "missing") {
-      throw new SettingsError("the file --settings names was not found");
-    }
-  } else {
-    loadEnvFile();
+  if (!named) {
+    throw new SettingsError("the passes command needs --settings <file>, the file it reads alone");
   }
-  const parsed = CommandEnv.safeParse(process.env);
+  const fileEnv: NodeJS.ProcessEnv = {};
+  if (loadEnvFile(named, fileEnv) === "missing") {
+    throw new SettingsError("the file --settings names was not found");
+  }
+  const parsed = CommandEnv.safeParse(fileEnv);
   if (!parsed.success) {
     const names = [...new Set(parsed.error.issues.map((issue) => String(issue.path[0])))];
     throw new SettingsError(`these settings are not valid: ${names.join(", ")}`);
@@ -41,20 +41,33 @@ await runEntryPoint("The passes command", async () => {
   if (settings.AMBARON_ENV === "production" && !settings.DATABASE_URL) {
     throw new SettingsError("production needs DATABASE_URL");
   }
-  const taken = at < 0 ? 0 : argv[at]?.includes("=") ? 1 : 2;
-  const args = argv.filter((_, index) => index < at || index >= at + taken || at < 0);
+  const taken = argv[at]?.includes("=") ? 1 : 2;
+  const args = argv.filter((_, index) => index < at || index >= at + taken);
   const database = createDatabase({
     url: settings.DATABASE_URL,
     pgliteDataDir: settings.PGLITE_DATA_DIR,
   });
+  const interactive = process.stdin.isTTY === true && process.stdout.isTTY === true;
   try {
     process.stdout.write(
-      `Running against ${settings.AMBARON_ENV}: ${settings.DATABASE_URL ? "the database DATABASE_URL names" : "an in-process database on this machine"}.\n`,
+      `Running against ${settings.AMBARON_ENV}, from ${named}: ${databaseNamed(settings.DATABASE_URL, settings.PGLITE_DATA_DIR)}.\n`,
     );
     process.exitCode = await runPasses(args, {
       db: database.db,
       out: (line) => process.stdout.write(`${line}\n`),
       err: (line) => process.stderr.write(`${line}\n`),
+      terminal: {
+        interactive,
+        ask: async (question) => {
+          const { createInterface } = await import("node:readline/promises");
+          const terminal = createInterface({ input: process.stdin, output: process.stdout });
+          try {
+            return await terminal.question(question);
+          } finally {
+            terminal.close();
+          }
+        },
+      },
     });
   } finally {
     await database.close();

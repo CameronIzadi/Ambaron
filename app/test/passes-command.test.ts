@@ -19,15 +19,24 @@ afterEach(async () => {
   await database.close();
 });
 
-async function run(db: Database["db"], argv: string[]) {
+/** Runs a verb, at a terminal where the person types `typed`, or in no terminal at all. */
+async function run(db: Database["db"], argv: string[], typed?: string) {
   const out: string[] = [];
   const err: string[] = [];
+  const asked: string[] = [];
   const code = await runPasses(argv, {
     db,
     out: (line) => out.push(line),
     err: (line) => err.push(line),
+    terminal: {
+      interactive: typed !== undefined,
+      ask: async (question) => {
+        asked.push(question);
+        return typed ?? "";
+      },
+    },
   });
-  return { code, out, err };
+  return { code, out, err, asked };
 }
 
 describe("npm run passes", () => {
@@ -95,13 +104,11 @@ describe("npm run passes", () => {
       );
     }
     // A balance that is short is Stripe's to complete: it cannot be closed this way.
-    const refused = await run(h.ambaron.db, [
-      "paid-another-way",
-      other.passId,
-      "--by",
-      "Cameron",
-      "Zelle",
-    ]);
+    const refused = await run(
+      h.ambaron.db,
+      ["paid-another-way", other.passId, "--by", "Cameron", "Zelle"],
+      "199.00",
+    );
     expect(refused.code).toBe(1);
     expect((await passRow(h, other.passId)).refundState).toBe("needs_owner");
     // Wrong or missing words are refused before anything is read.
@@ -113,13 +120,22 @@ describe("npm run passes", () => {
     ]) {
       expect((await run(h.ambaron.db, argv)).code, argv.join(" ")).toBe(2);
     }
-    const done = await run(h.ambaron.db, [
+    const argv = [
       "paid-another-way",
       who.passId,
       "--by",
       "Cameron",
       "sent $199 by Zelle\non 2026-12-02",
+    ];
+    // Only at a terminal, and only with the refund's amount typed back.
+    expect((await run(h.ambaron.db, argv)).code).toBe(2);
+    const wrong = await run(h.ambaron.db, argv, "100");
+    expect(wrong.code).toBe(1);
+    expect(wrong.asked).toEqual([
+      "Type the refund's amount, $199.00, to record that you paid it another way: ",
     ]);
+    expect((await passRow(h, who.passId)).refundState).toBe("needs_owner");
+    const done = await run(h.ambaron.db, argv, "$199.00");
     expect(done.code).toBe(0);
     expect(await passRow(h, who.passId)).toMatchObject({
       refundState: "stopped",
