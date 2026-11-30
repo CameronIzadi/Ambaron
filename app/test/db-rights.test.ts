@@ -645,8 +645,8 @@ describe("what the run role may do in effect, not only what is granted to it by 
     // which reads currval with its owner's right, since the run role has none on the sequence.
     // It is a trigger function, which nothing can call but its trigger, with a fixed search
     // path, owned by the user that migrated, and executable by nobody else (its test is below).
-    // The second does the same for a written quote's place in the order, for every role
-    // (drizzle/0014_written_quote_rights.sql; its test is in test/dealers-quote-store.test.ts).
+    // The second gives a written quote its place in the order from the sequence, for every role
+    // (the written quotes' rights migration; its test is in test/dealers-quote-store.test.ts).
     const definers = await rowsOf<{ name: string }>(sql`
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'public' and p.prosecdef order by 1`);
