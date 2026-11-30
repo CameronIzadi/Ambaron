@@ -25,6 +25,7 @@ import {
   passesDue,
   passesOwed,
   passesWithFailedEmails,
+  passForPayment,
   passForSession,
   refundForOurFailure,
   type StoredPass,
@@ -51,6 +52,7 @@ import {
   type ReconcilePass,
 } from "./service.js";
 import { providerCustomerOf } from "./store.js";
+import type { PassPrompt } from "./stripe.js";
 
 /**
  * When an offered pass is asked about again if nothing has been heard of it: a day and an hour,
@@ -361,17 +363,29 @@ export class Passes implements PassEvents, PassLinks {
     return ended;
   }
 
-  /** The pass event a verified delivery about this checkout is a prompt for, if a pass names it. */
-  passFor(prompt: { eventId: string; sessionId: string }): Promise<PassChanged | undefined> {
+  /**
+   * The pass event a verified delivery about this checkout, or this payment, is a prompt for, if
+   * a stored pass names it.
+   */
+  passFor(prompt: PassPrompt): Promise<PassChanged | undefined> {
     const payments = this.deps.payments;
     if (!payments) {
       return Promise.resolve(undefined);
+    }
+    const owedBy = minutesFrom(this.deps.clock.now(), RECONCILE_FIRST_MINUTES);
+    if (prompt.paymentId !== undefined) {
+      return passForPayment(this.deps.db, {
+        provider: payments.name,
+        paymentId: prompt.paymentId,
+        eventId: prompt.eventId,
+        owedBy,
+      });
     }
     return passForSession(this.deps.db, {
       provider: payments.name,
       sessionId: prompt.sessionId,
       eventId: prompt.eventId,
-      owedBy: minutesFrom(this.deps.clock.now(), RECONCILE_FIRST_MINUTES),
+      owedBy,
     });
   }
 

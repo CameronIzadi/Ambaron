@@ -860,20 +860,48 @@ const PASS_PROMPTS = new Set([
 ]);
 
 /**
- * The provider's id for its event and the checkout a verified delivery is about, when it is one
- * of the four kinds a pass may be prompted by; undefined otherwise. Nothing else in the delivery
- * is read: not whether it was paid, not its customer, its metadata or its client reference. What
- * the pass is comes from asking Stripe (`presentPass`).
+ * The deliveries about a payment that may be a pass's (docs/pass.md, "A refund or a dispute made
+ * in Stripe"), read from Stripe's guide "Refund and cancel payments" and the Dispute and Refund
+ * objects on docs.stripe.com (2026-11-29): `charge.refunded` carries the charge,
+ * `charge.dispute.created` and `charge.dispute.closed` a dispute, and `refund.created`,
+ * `refund.updated` and `refund.failed` a refund. Each names the payment as `payment_intent`.
  */
-export function readPassPrompt(
-  payload: unknown,
-): { eventId: string; sessionId: string } | undefined {
+const PASS_PAYMENT_PROMPTS = new Set([
+  "charge.refunded",
+  "charge.dispute.created",
+  "charge.dispute.closed",
+  "refund.created",
+  "refund.updated",
+  "refund.failed",
+]);
+
+/** What a verified delivery may be a prompt to ask about for a pass: its checkout, or its payment. */
+export type PassPrompt =
+  | { eventId: string; sessionId: string; paymentId?: undefined }
+  | { eventId: string; paymentId: string; sessionId?: undefined };
+
+/**
+ * The provider's id for its event and the checkout or the payment a verified delivery is about,
+ * when it is one of the kinds a pass may be prompted by; undefined otherwise. Of a checkout only
+ * its id is read, and of a charge, a dispute or a refund only the payment it names: not whether
+ * it was paid or refunded, not its customer, its metadata or its client reference. What the pass
+ * is comes from asking Stripe (`presentPass`).
+ */
+export function readPassPrompt(payload: unknown): PassPrompt | undefined {
   const envelope = Envelope.safeParse(payload);
-  if (!envelope.success || !PASS_PROMPTS.has(envelope.data.type)) {
+  if (!envelope.success) {
     return undefined;
   }
-  const session = z
-    .object({ id: z.string().regex(STRIPE_ID) })
-    .safeParse(envelope.data.data.object);
-  return session.success ? { eventId: envelope.data.id, sessionId: session.data.id } : undefined;
+  const { id: eventId, type, data } = envelope.data;
+  if (PASS_PROMPTS.has(type)) {
+    const session = z.object({ id: z.string().regex(STRIPE_ID) }).safeParse(data.object);
+    return session.success ? { eventId, sessionId: session.data.id } : undefined;
+  }
+  if (PASS_PAYMENT_PROMPTS.has(type)) {
+    const payment = z.object({ payment_intent: IdOrObject }).safeParse(data.object);
+    return payment.success && payment.data.payment_intent
+      ? { eventId, paymentId: payment.data.payment_intent }
+      : undefined;
+  }
+  return undefined;
 }

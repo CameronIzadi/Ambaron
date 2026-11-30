@@ -32,9 +32,11 @@ import {
   endQuestionText,
   outreachFailureText,
   PASS_CANCELLED_TEXT,
+  PASS_DISPUTED_TEXT,
   PASS_ENDED_ON_WORD_TEXT,
   PASS_ENDED_SINCE_CONTACTED_TEXT,
   PASS_LINK,
+  PASS_REFUNDED_AT_PROVIDER_TEXT,
   PASS_STAYS_OPEN_TEXT,
   type PassRefundSettings,
   passLiveText,
@@ -375,34 +377,50 @@ async function settlePaidPass(
   input: {
     passId: string;
     customerId: string;
+    conversationId: string;
     present: Extract<PassPresent, { kind: "paid" }>;
     settings: Pick<PassRefundSettings, "PASS_REFUND_ATTEMPTS">;
     now: Date;
   },
-): Promise<{ again: Date | null; refund?: ActionRow | undefined }> {
+): Promise<{ again: Date | null; refund?: ActionRow | undefined; text?: ActionRow | undefined }> {
   const { present } = input;
   const [pass] = await tx
     .select({
+      status: passes.status,
       refundCase: passes.refundCase,
       refundMadeAt: passes.refundMadeAt,
       refundAttempts: passes.refundAttempts,
+      disputedAt: passes.disputedAt,
     })
     .from(passes)
     .where(eq(passes.id, input.passId))
     .limit(1);
+  if (!pass) {
+    return { again: null };
+  }
   await tx
     .update(passes)
     .set({ refundedCents: present.refundedCents })
     .where(eq(passes.id, input.passId));
-  const ours =
-    pass?.refundCase === "cancel_before_outreach" || pass?.refundCase === "our_failure"
-      ? pass.refundCase
-      : undefined;
-  if (!pass || !ours || pass.refundMadeAt) {
-    return { again: null };
-  }
   const refundedInFull =
     present.amountPaidCents > 0 && present.refundedCents >= present.amountPaidCents;
+  if (present.disputed && !pass.disputedAt) {
+    await tx.update(passes).set({ disputedAt: sql`now()` }).where(eq(passes.id, input.passId));
+  }
+  const ours =
+    pass.refundCase === "cancel_before_outreach" || pass.refundCase === "our_failure"
+      ? pass.refundCase
+      : undefined;
+  if (!ours) {
+    // No refund of ours was decided: what the provider says was done there is followed.
+    return {
+      again: null,
+      text: await followProvider(tx, outbox, { ...input, pass, refundedInFull }),
+    };
+  }
+  if (pass.refundMadeAt) {
+    return { again: null };
+  }
   if (refundedInFull) {
     await tx.update(passes).set({ refundMadeAt: sql`now()` }).where(eq(passes.id, input.passId));
     return { again: null };
@@ -861,6 +879,86 @@ async function isLatestOurs(
   return latest?.externalId?.endsWith(`:${providerRef}`) === true;
 }
 
+/** The key of the one text that tells the buyer their pass was refunded at the provider. */
+export function passRefundedAtProviderKey(passId: string): string {
+  return idempotencyKey("pass-refunded-at-provider", passId);
+}
+
+/** The key of the one text that tells the buyer their pass was closed for a dispute. */
+export function passDisputedKey(passId: string): string {
+  return idempotencyKey("pass-disputed", passId);
+}
+
+/**
+ * What a pass with no refund of ours does on the provider's word (docs/pass.md, "A refund or a
+ * dispute made in Stripe"), in applyPassAnswer's transaction:
+ * - refunded in full: the pass ends refunded, with the case at_provider and the refund recorded
+ *   as made there, its threads closed, and one text, keyed from the pass. A pass that had already
+ *   ended for another reason keeps that reason, records the refund, and gets the same one text,
+ *   since no text of ours about a refund was sent for it.
+ * - disputed: a live pass ends disputed, its threads closed, and one text, keyed from the pass.
+ *   An ended pass records the dispute and nothing more. A dispute later closed in our favour
+ *   does not bring the pass back.
+ * - refunded in part: what was refunded is recorded, and nothing else (Cameron's goodwill short
+ *   of a full refund does not end a pass).
+ * Returns the text to send, if one was recorded.
+ */
+async function followProvider(
+  tx: Tx,
+  outbox: Outbox,
+  input: {
+    passId: string;
+    customerId: string;
+    conversationId: string;
+    present: Extract<PassPresent, { kind: "paid" }>;
+    pass: { status: PassStatus; refundCase: PassRefundCase | null };
+    refundedInFull: boolean;
+  },
+): Promise<ActionRow | undefined> {
+  const text = async (key: string, body: string) =>
+    (
+      await outbox.record(tx, {
+        customerId: input.customerId,
+        kind: "message.send",
+        idempotencyKey: key,
+        payload: { conversationId: input.conversationId, body, notice: true },
+        status: "approved",
+        grant: allowMessageToCustomer("the fixed text about a Buying Pass the provider changed"),
+      })
+    ).action;
+  if (input.refundedInFull) {
+    if (input.pass.refundCase === "at_provider") {
+      return undefined;
+    }
+    if (input.pass.status === "live") {
+      await endLivePass(tx, {
+        passId: input.passId,
+        customerId: input.customerId,
+        reason: "refunded",
+        refundCase: "at_provider",
+      });
+    } else if (input.pass.status === "ended") {
+      await tx
+        .update(passes)
+        .set({ refundCase: "at_provider", refundDecidedAt: sql`now()` })
+        .where(eq(passes.id, input.passId));
+    } else {
+      return undefined;
+    }
+    await tx.update(passes).set({ refundMadeAt: sql`now()` }).where(eq(passes.id, input.passId));
+    return text(passRefundedAtProviderKey(input.passId), PASS_REFUNDED_AT_PROVIDER_TEXT);
+  }
+  if (input.present.disputed && input.pass.status === "live") {
+    await endLivePass(tx, {
+      passId: input.passId,
+      customerId: input.customerId,
+      reason: "disputed",
+    });
+    return text(passDisputedKey(input.passId), PASS_DISPUTED_TEXT);
+  }
+  return undefined;
+}
+
 /** A pass a timer about its end is owed for, and the moment the timer is about. */
 export interface PassTimerOwed {
   passId: string;
@@ -1001,6 +1099,45 @@ export async function passForSession(
     if (!owed) {
       return undefined;
     }
+    return {
+      type: "pass.changed",
+      source: "pass",
+      externalId: input.eventId,
+      customerId: found.customerId,
+      provider: input.provider,
+      providerCustomerId: null,
+      providerPaymentId: null,
+    };
+  });
+}
+
+/**
+ * The pass a verified delivery about a payment is a prompt for (a refund, a charge refunded, a
+ * dispute), found as the owner by the provider and the payment's id that the provider gave when
+ * the pass became live, and by nothing else in the delivery; undefined when no stored pass was
+ * paid with it. In the same step, under the buyer's lock, the pass is owed an ask and its
+ * `lookup_seq` moves on, as passForSession does for a checkout.
+ */
+export async function passForPayment(
+  db: Db,
+  input: { provider: string; paymentId: string; eventId: string; owedBy: Date },
+): Promise<PassChanged | undefined> {
+  return systemRun(db, async (tx) => {
+    const [found] = await tx
+      .select({ id: passes.id, customerId: passes.customerId })
+      .from(passes)
+      .where(
+        and(eq(passes.provider, input.provider), eq(passes.providerPaymentId, input.paymentId)),
+      )
+      .limit(1);
+    if (!found) {
+      return undefined;
+    }
+    await lockCustomer(tx, found.customerId);
+    await tx
+      .update(passes)
+      .set({ lookupSeq: sql`${passes.lookupSeq} + 1`, reconcileDueAt: dueBy(input.owedBy) })
+      .where(eq(passes.id, found.id));
     return {
       type: "pass.changed",
       source: "pass",
@@ -1214,12 +1351,13 @@ export async function applyPassAnswer(
       const done = await settlePaidPass(tx, outbox, {
         passId: input.passId,
         customerId: input.customerId,
+        conversationId: input.conversationId,
         present,
         settings: input.settings,
         now: input.now,
       });
       await tx.update(passes).set({ reconcileDueAt: done.again, updatedAt: input.now }).where(own);
-      return { applied: true, status: row.status, refund: done.refund };
+      return { applied: true, status: row.status, refund: done.refund, text: done.text };
     }
     const [otherLive] = await tx
       .select({ id: passes.id })

@@ -106,6 +106,17 @@ export function outreachFailureText(paidCents: number): string {
     : "I couldn't reach dealers for you because of a problem on my side, so I've cancelled your Buying Pass. I'm sorry about that.";
 }
 
+/**
+ * Sent once when the provider says a pass's payment was refunded in full and no refund of ours
+ * was decided: one made by hand in Stripe (docs/pass.md, "A refund or a dispute made in Stripe").
+ */
+export const PASS_REFUNDED_AT_PROVIDER_TEXT =
+  "Your Buying Pass has been refunded in full and is now closed.";
+
+/** Sent once when the provider says a live pass's payment was disputed with the buyer's bank. */
+export const PASS_DISPUTED_TEXT =
+  "Your Buying Pass has been closed because the payment was disputed with your bank. If that wasn't you, reply here and I'll help.";
+
 /** The answer to a NO to the question: nothing changes. */
 export const PASS_STAYS_OPEN_TEXT = "Okay, your Buying Pass stays open.";
 

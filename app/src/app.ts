@@ -19,6 +19,7 @@ import { Passes } from "./billing/pass-service.js";
 import { passTimerHandlers } from "./billing/pass-timers.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
+import type { PassPrompt } from "./billing/stripe.js";
 import { StripePayments } from "./billing/stripe.js";
 import type { ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
@@ -568,7 +569,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
             webhookSecret,
             provider: payments.name,
             buyerFor: (change: ProviderChange) => billing.buyerFor(change),
-            passFor: (prompt: { eventId: string; sessionId: string }) => passes.passFor(prompt),
+            passFor: (prompt: PassPrompt) => passes.passFor(prompt),
           }
         : undefined;
     })(),

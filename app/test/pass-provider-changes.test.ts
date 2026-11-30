@@ -1,0 +1,213 @@
+// A refund or a dispute made in Stripe without our code (docs/pass.md, "A refund or a dispute made
+// in Stripe"): a verified delivery about a stored pass's payment is a prompt to ask, found by the
+// payment's id alone, and the pass follows Stripe's present word: refunded in full ends it with
+// one text, refunded in part changes nothing but the amount, and a dispute ends it with one text.
+
+import { eq, sql } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { passRefundKey } from "../src/billing/pass-store.js";
+import { PASS_DISPUTED_TEXT, PASS_REFUNDED_AT_PROVIDER_TEXT } from "../src/billing/pass-wording.js";
+import { readPassPrompt } from "../src/billing/stripe.js";
+import type { Database } from "../src/db/client.js";
+import { dealerThreads, passes } from "../src/db/schema/pass.js";
+import { events } from "../src/db/schema.js";
+import { systemRun } from "../src/db/scope.js";
+import { openThread } from "../src/dealers/threads.js";
+import { freshDatabase, type Harness, harness } from "./helpers.js";
+import { bought, deliver, eventId, fake, paidState, passRow } from "./pass-helpers.js";
+
+let database: Database;
+beforeEach(async () => {
+  database = await freshDatabase();
+});
+afterEach(async () => {
+  await database.close();
+});
+
+type Bought = Awaited<ReturnType<typeof bought>>;
+
+/** Stripe's word about the buyer's payment, from now on. */
+function stripeSays(h: Harness, who: Bought, over: Parameters<typeof paidState>[0]) {
+  fake(h).passPresent.set(who.sessionId, paidState({ providerPaymentId: who.paymentId, ...over }));
+}
+
+/** A delivery about the buyer's payment, of one of the kinds a pass is prompted by. */
+function aboutPayment(type: string, paymentId: string | null) {
+  const object =
+    type === "charge.refunded"
+      ? { id: "ch_1", object: "charge", payment_intent: paymentId, refunded: true }
+      : type.startsWith("charge.dispute")
+        ? {
+            id: "du_1",
+            object: "dispute",
+            charge: "ch_1",
+            payment_intent: paymentId,
+            status: "won",
+          }
+        : {
+            id: "re_1",
+            object: "refund",
+            charge: "ch_1",
+            payment_intent: paymentId,
+            status: "succeeded",
+          };
+  return { id: eventId(), type, data: { object } };
+}
+
+async function thread(h: Harness, customerId: string) {
+  return systemRun(h.ambaron.db, (tx) =>
+    openThread(tx, {
+      customerId,
+      counterparty: "dealer",
+      theirAddress: "sales@north.example",
+      domain: "deals.ambaron.test",
+    }),
+  );
+}
+
+describe("a refund or a dispute made in Stripe", () => {
+  it("ends a live pass refunded in full at the provider, closes its threads, and texts once", async () => {
+    const h = harness(database);
+    const who = await bought(h);
+    const open = await thread(h, who.customerId);
+    stripeSays(h, who, { refundedCents: 19_900 });
+    const from = h.messaging.bodies(who.phone).length;
+    expect((await deliver(h, aboutPayment("charge.refunded", who.paymentId))).status).toBe(200);
+    expect(await passRow(h, who.passId)).toMatchObject({
+      status: "ended",
+      endReason: "refunded",
+      refundCase: "at_provider",
+      refundedCents: 19_900,
+    });
+    expect((await passRow(h, who.passId)).refundMadeAt).toBeInstanceOf(Date);
+    const [closed] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(dealerThreads).where(eq(dealerThreads.id, open.id)),
+    );
+    expect(closed?.status).toBe("closed");
+    for (const type of ["refund.created", "refund.updated"]) {
+      await deliver(h, aboutPayment(type, who.paymentId));
+    }
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([PASS_REFUNDED_AT_PROVIDER_TEXT]);
+    // No refund of ours is made on top of it.
+    expect(fake(h).refunds).toEqual([]);
+  });
+
+  it("records a refund in part and changes nothing else", async () => {
+    const h = harness(database);
+    const who = await bought(h);
+    stripeSays(h, who, { refundedCents: 5_000 });
+    const from = h.messaging.bodies(who.phone).length;
+    await deliver(h, aboutPayment("refund.created", who.paymentId));
+    expect(await passRow(h, who.passId)).toMatchObject({
+      status: "live",
+      refundedCents: 5_000,
+      refundCase: null,
+    });
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([]);
+  });
+
+  it("ends a live pass whose payment is disputed, texts once, and a dispute closed later does not bring it back", async () => {
+    const h = harness(database);
+    const who = await bought(h);
+    stripeSays(h, who, { disputed: true });
+    const from = h.messaging.bodies(who.phone).length;
+    await deliver(h, aboutPayment("charge.dispute.created", who.paymentId));
+    expect(await passRow(h, who.passId)).toMatchObject({ status: "ended", endReason: "disputed" });
+    expect((await passRow(h, who.passId)).disputedAt).toBeInstanceOf(Date);
+    await deliver(h, aboutPayment("charge.dispute.closed", who.paymentId));
+    expect((await passRow(h, who.passId)).status).toBe("ended");
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([PASS_DISPUTED_TEXT]);
+    expect(PASS_DISPUTED_TEXT).toBe(
+      "Your Buying Pass has been closed because the payment was disputed with your bank. If that wasn't you, reply here and I'll help.",
+    );
+  });
+
+  it("records a refund or a dispute of a pass that had already ended, and texts about a refund only when none was sent", async () => {
+    const h = harness(database);
+    const expired = await bought(h);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(passes)
+        .set({
+          startsAt: sql`now() - interval '90 days'`,
+          endsAt: sql`now() - interval '1 minute'`,
+        })
+        .where(eq(passes.id, expired.passId)),
+    );
+    await h.ambaron.housekeeping();
+    stripeSays(h, expired, { refundedCents: 19_900 });
+    const from = h.messaging.bodies(expired.phone).length;
+    await deliver(h, aboutPayment("charge.refunded", expired.paymentId));
+    expect(await passRow(h, expired.passId)).toMatchObject({
+      endReason: "expired",
+      refundCase: "at_provider",
+    });
+    expect(h.messaging.bodies(expired.phone).slice(from)).toEqual([PASS_REFUNDED_AT_PROVIDER_TEXT]);
+    // A pass refunded by us: Stripe's word marks our refund made, and sends nothing more.
+    const ours = await bought(h);
+    await h.text(ours.phone, "hello again");
+    const { endLivePass, recordPassRefund } = await import("../src/billing/pass-store.js");
+    const { lockCustomer } = await import("../src/db/queries.js");
+    const refund = await systemRun(h.ambaron.db, async (tx) => {
+      await lockCustomer(tx, ours.customerId);
+      await endLivePass(tx, {
+        passId: ours.passId,
+        customerId: ours.customerId,
+        reason: "refunded",
+        refundCase: "cancel_before_outreach",
+      });
+      return recordPassRefund(tx, h.ambaron.outbox, {
+        passId: ours.passId,
+        customerId: ours.customerId,
+        refundCase: "cancel_before_outreach",
+        attemptsBefore: 0,
+        settings: h.ambaron.config,
+        now: h.clock.now(),
+      });
+    });
+    await h.ambaron.outbox.dispatch(ours.scope, refund?.id ?? "");
+    const oursFrom = h.messaging.bodies(ours.phone).length;
+    await deliver(h, aboutPayment("charge.refunded", ours.paymentId));
+    expect((await passRow(h, ours.passId)).refundMadeAt).toBeInstanceOf(Date);
+    expect((await passRow(h, ours.passId)).refundCase).toBe("cancel_before_outreach");
+    expect(h.messaging.bodies(ours.phone).slice(oursFrom)).toEqual([]);
+    expect(fake(h).refunds.map((entry) => entry.idempotencyKey)).toEqual([
+      passRefundKey(ours.passId, 1),
+    ]);
+  });
+
+  it("changes nothing for a delivery about a payment that is no stored pass's", async () => {
+    const h = harness(database);
+    const who = await bought(h);
+    const before = await systemRun(h.ambaron.db, (tx) => tx.select().from(events));
+    for (const paymentId of ["pi_SomeoneElse1", null]) {
+      expect((await deliver(h, aboutPayment("charge.refunded", paymentId))).status).toBe(200);
+    }
+    const after = await systemRun(h.ambaron.db, (tx) => tx.select().from(events));
+    expect(after.filter((row) => row.type === "pass.changed").length).toBe(
+      before.filter((row) => row.type === "pass.changed").length,
+    );
+    expect((await passRow(h, who.passId)).status).toBe("live");
+  });
+});
+
+describe("what a delivery about a payment is read for", () => {
+  it("reads the payment the charge, dispute or refund names, and nothing else", () => {
+    for (const type of [
+      "charge.refunded",
+      "charge.dispute.created",
+      "charge.dispute.closed",
+      "refund.created",
+      "refund.updated",
+      "refund.failed",
+    ]) {
+      const event = aboutPayment(type, "pi_Paid1");
+      expect(readPassPrompt(event), type).toEqual({ eventId: event.id, paymentId: "pi_Paid1" });
+    }
+    expect(readPassPrompt(aboutPayment("charge.refunded", null))).toBeUndefined();
+    expect(readPassPrompt(aboutPayment("charge.refunded", "pi_1&x=1"))).toBeUndefined();
+    expect(
+      readPassPrompt({ ...aboutPayment("charge.refunded", "pi_Paid1"), type: "charge.updated" }),
+    ).toBeUndefined();
+  });
+});
