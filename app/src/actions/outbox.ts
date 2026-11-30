@@ -16,7 +16,7 @@ import {
   lockCustomer,
   threadHasOurText,
 } from "../db/queries.js";
-import { dealerEmails } from "../db/schema/pass.js";
+import { dealerEmails, passes } from "../db/schema/pass.js";
 import {
   type ActionKind,
   actions,
@@ -28,9 +28,11 @@ import {
   type Trust,
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
+import { settleEmailReceipt, startEmailReceipt } from "../dealers/directory.js";
+import { lockDealerKeys } from "../dealers/locks.js";
 import { DEALER_EMAILS_PER_DAY_DEFAULT, dealerEmailFor, emailsInDay } from "../dealers/outgoing.js";
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
-import { isSuppressed } from "../dealers/reach.js";
+import { dealerById, isSuppressed, reachOfDealer } from "../dealers/reach.js";
 import { threadById } from "../dealers/threads.js";
 import { storedCarCardLines } from "../estimate/listing.js";
 import {
@@ -136,7 +138,42 @@ export const DEALER_EMAIL_HELD = {
   closed: "the email's thread was closed, or is not the buyer's, when it was to be sent",
   suppressed: "the dealer or its address asked not to be contacted, so the email was not sent",
   dailyCap: "the thread had had as many emails as it may in a day, so the email was not sent",
+  unbound:
+    "the email's thread is no longer bound to the buyer's live Buying Pass and its dealer's address, so the email was not sent",
 } as const;
+
+/**
+ * Whether a thread is still what it was opened to (openDealerThread): a thread of the buyer's
+ * pass whose row is live now (whether it still allows outreach is the seam's, asked just before),
+ * with its dealer on the list, whose address reachOf gives now is the thread's. In the buyer's
+ * scope, reading only what the run role may read.
+ */
+async function threadStillBound(
+  tx: Tx,
+  customerId: string,
+  thread: { passId: string | null; dealerId: string | null; theirAddress: string },
+): Promise<boolean> {
+  if (!thread.passId || !thread.dealerId) {
+    return false;
+  }
+  const [pass] = await tx
+    .select({ id: passes.id })
+    .from(passes)
+    .where(
+      and(
+        eq(passes.id, thread.passId),
+        eq(passes.customerId, customerId),
+        eq(passes.status, "live"),
+      ),
+    )
+    .limit(1);
+  const dealer = pass ? await dealerById(tx, thread.dealerId) : undefined;
+  if (!dealer) {
+    return false;
+  }
+  const reach = await reachOfDealer(tx, dealer);
+  return "address" in reach && reach.address === thread.theirAddress;
+}
 
 /** The one line sent after the contact card has been shared. Fixed, written by code. */
 export const CONTACT_CARD_LINE =
@@ -460,6 +497,14 @@ export class Outbox {
     } catch (error) {
       const message = safeErrorText(error);
       const status = error instanceof DefiniteFailure ? "failed" : "unknown";
+      if (claimed.kind === "email.send") {
+        // Its receipt says what became of it; one left sending is taken as unknown later.
+        await settleEmailReceipt(this.deps.db, { actionId: claimed.id, state: status }).catch(
+          () => {
+            console.warn(`outbox: email ${claimed.id}: its receipt is left as sending`);
+          },
+        );
+      }
       // One step: mark the outcome and write the notice. A crash cannot separate them.
       const notice = await scope.run(async (tx) => {
         await lockCustomer(tx, claimed.customerId);
@@ -494,6 +539,16 @@ export class Outbox {
     if (sent.note) {
       // The action's own id and the fixed note: nothing the provider or the buyer wrote.
       console.warn(`outbox: text ${claimed.id} ${sent.note}`);
+    }
+    if (claimed.kind === "email.send") {
+      const at = sent.providerRef.indexOf(":");
+      await settleEmailReceipt(this.deps.db, {
+        actionId: claimed.id,
+        state: "sent",
+        providerRef: sent.providerRef.slice(at + 1),
+      }).catch(() => {
+        console.warn(`outbox: email ${claimed.id}: its receipt is left as sending`);
+      });
     }
     if (claimed.kind === "email.send" && this.deps.onDealerEmailSent) {
       // A report about this email that came before its row was stored is applied now. If this
@@ -756,11 +811,14 @@ export class Outbox {
     if (row?.kind !== "email.send") {
       return undefined;
     }
-    await lockCustomer(tx, customerId);
     // The thread is read here too, in the claim's own transaction: the claim is the cutoff
-    // (docs/dealers.md, rule 3), and a thread closed before it holds the email.
+    // (docs/dealers.md, rule 3), and a thread closed before it holds the email. The locks are
+    // taken in the one order (src/dealers/locks.ts): the buyer's, then the thread's dealer's and
+    // its address's, so no suppression can commit between this check and this claim's commit.
     const payload = DealerEmailPayload.safeParse(row.payload);
+    await lockCustomer(tx, customerId);
     const thread = payload.success ? await threadById(tx, payload.data.threadId) : undefined;
+    await lockDealerKeys(tx, { dealerIds: [thread?.dealerId], addresses: [thread?.theirAddress] });
     const reason = !this.deps.adapters.dealerEmail
       ? DEALER_EMAIL_HELD.off
       : thread?.status !== "open"
@@ -771,14 +829,16 @@ export class Outbox {
           ? DEALER_EMAIL_HELD.suppressed
           : !(await (this.deps.dealerOutreach ?? noOutreach).mayContact(tx, customerId))
             ? DEALER_EMAIL_HELD.outreach
-            : (await emailsInDay(tx, {
-                  threadId: thread.id,
-                  now: this.deps.clock.now(),
-                  approved: false,
-                  except: actionId,
-                })) >= (this.deps.dealerEmailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT)
-              ? DEALER_EMAIL_HELD.dailyCap
-              : undefined;
+            : !(await threadStillBound(tx, customerId, thread))
+              ? DEALER_EMAIL_HELD.unbound
+              : (await emailsInDay(tx, {
+                    threadId: thread.id,
+                    now: this.deps.clock.now(),
+                    approved: false,
+                    except: actionId,
+                  })) >= (this.deps.dealerEmailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT)
+                ? DEALER_EMAIL_HELD.dailyCap
+                : undefined;
     if (!reason) {
       return undefined;
     }
@@ -908,6 +968,18 @@ export class Outbox {
     const payload = await beforeSending(async () => DealerEmailPayload.parse(action.payload));
     const { email, thread } = await beforeSending(() =>
       scope.run((tx) => dealerEmailFor(tx, payload)),
+    );
+    // What code itself records of the send, as the owner, before the request goes out: a report
+    // about it is matched against this receipt and nothing a run wrote (docs/dealers.md).
+    await beforeSending(() =>
+      startEmailReceipt(this.deps.db, {
+        provider: adapter.name,
+        recipient: email.to,
+        customerId: scope.customerId,
+        threadId: thread.id,
+        actionId: action.id,
+        dealerId: thread.dealerId,
+      }),
     );
     const sent = await atProvider([], () => adapter.send(email, action.idempotencyKey));
     // The provider's name with its reference, as a text's is kept, since two providers can hand

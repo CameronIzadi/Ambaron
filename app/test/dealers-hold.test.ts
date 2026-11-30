@@ -12,7 +12,7 @@ import { actions } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing.js";
 import { isSuppressed } from "../src/dealers/reach.js";
-import { openThread } from "../src/dealers/threads.js";
+import { boundThread } from "./dealer-list-fixtures.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 
 let database: Database;
@@ -39,14 +39,7 @@ async function setUp(perDay?: string) {
   const scope = await h.scopeFor(phone);
   n += 1;
   const theirAddress = `sales${n}-${randomUUID().slice(0, 6)}@hold.example`;
-  const thread = await scope.run((tx) =>
-    openThread(tx, {
-      customerId: scope.customerId,
-      counterparty: "dealer",
-      theirAddress,
-      domain: "deals.example.org",
-    }),
-  );
+  const thread = await boundThread(h.ambaron.db, scope.customerId, { theirAddress });
   return { h, scope, thread, theirAddress };
 }
 

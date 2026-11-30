@@ -17,7 +17,7 @@ import { type Scope, systemRun } from "../src/db/scope.js";
 import { FakeDealerEmail } from "../src/dealers/fake.js";
 import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing.js";
 import type { DealerOutreach } from "../src/dealers/outreach.js";
-import { openThread } from "../src/dealers/threads.js";
+import { boundThread } from "./dealer-list-fixtures.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 
 let database: Database;
@@ -59,14 +59,10 @@ async function setUp(options: { channel?: boolean } = {}): Promise<Setup> {
   const phone = newPhone();
   await h.text(phone, "hi");
   const scope = await h.scopeFor(phone);
-  const thread = await scope.run((tx) =>
-    openThread(tx, {
-      customerId: scope.customerId,
-      counterparty: "dealer",
-      theirAddress: "sales@dealer.example",
-      domain: "deals.example.org",
-    }),
-  );
+  const thread = await boundThread(h.ambaron.db, scope.customerId, {
+    theirAddress: "sales@dealer.example",
+    domain: "deals.example.org",
+  });
   const fake = h.ambaron.fakeDealerEmail ?? new FakeDealerEmail();
   return { h, scope, fake, seam, thread };
 }
@@ -230,14 +226,10 @@ describe("the grant for an email to a dealer", () => {
 
   it("refuses an email that answers one of another thread", async () => {
     const s = await setUp();
-    const elsewhere = await s.scope.run((tx) =>
-      openThread(tx, {
-        customerId: s.scope.customerId,
-        counterparty: "dealer",
-        theirAddress: "other@dealer.example",
-        domain: "deals.example.org",
-      }),
-    );
+    const elsewhere = await boundThread(s.h.ambaron.db, s.scope.customerId, {
+      theirAddress: "other@dealer.example",
+      domain: "deals.example.org",
+    });
     const answered = await storeInbound({ ...s, thread: elsewhere }, "<a.1@mail.dealer.example>");
     expect(await record(s, { answers: answered })).toEqual({
       status: "refused",
