@@ -334,7 +334,7 @@ Nothing is hosted yet. `docs/deploy.md` is the runbook: the accounts, every sett
 
 `npm run settings`, or `node dist/settings-report.js` on the host, prints the names of the settings that are set and never a secret's value, any name that looks like a misspelt setting, and whether the loader accepts them. The migration and that report also refuse what only the server would refuse at its start (production with no texting provider), and the loader now refuses a vault key that is not 32 bytes and a port above 65535, so a deploy with such settings stops before anything takes traffic.
 
-`.github/workflows/checks.yml` runs `npm run check` and the real-PostgreSQL tests on GitHub after every merge into `agent-build` or `main`, never on a pull request. It has not run: it runs at the first push to either branch that carries it, and only when the push changes the app.
+`.github/workflows/checks.yml` runs `npm run check` and the real-PostgreSQL tests on GitHub after every merge into `main`, never on a pull request and not on `agent-build`, which is always the same commit. It has not run: it runs at the first push to `main` that carries it, and only when the push changes the app.
 
 The built server (compiled, development tools removed) used about 180 MB idle and 187 MB under 180 texts from 60 buyers on 2026-11-29, on this machine against PostgreSQL 18.7 with stand-ins for the providers.
 

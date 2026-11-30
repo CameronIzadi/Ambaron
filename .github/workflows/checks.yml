@@ -1,7 +1,9 @@
 # The same checks a piece passes before it is merged, run again on GitHub after every merge.
 #
-# It runs on a push to agent-build or main, never on a pull request: a merge waits for nothing
-# here. It reports afterwards, as a mark on the commit and an email from GitHub when it fails.
+# It runs on a push to main, never on a pull request: a merge waits for nothing here. It
+# reports afterwards, as a mark on the commit and an email from GitHub when it fails. Main
+# alone, and not agent-build as well: the two are always brought to the same commit, so naming
+# both ran everything twice for one change.
 #
 # Three jobs:
 #   check     npm run check: typecheck, lint and the tests on the in-process database.
@@ -11,14 +13,14 @@
 #             repository has a secret named TEST_DATABASE_URL (app/docs/deploy.md says how).
 #
 # A merge that changes nothing under app/ (a note at the top of the repository, say) does not
-# start it. Not run yet: it runs at the first push to either branch that carries this file,
+# start it. Not run yet: it runs at the first push to main that carries this file,
 # and can be started by hand only once it is on the default branch.
 
 name: Checks after a merge
 
 on:
   push:
-    branches: [agent-build, main]
+    branches: [main]
     paths:
       - "app/**"
       - "render.yaml"

@@ -176,7 +176,7 @@ Check: the welcome and one answer arrive on the phone, the log line is absent, a
 
 ### 8. The checks on GitHub
 
-`.github/workflows/checks.yml` runs the tests on GitHub after every merge into `agent-build` or `main` that changes the app: once on the in-process database, once on a PostgreSQL the job starts for itself. Neither needs anything from you. A third job runs them on Neon's `test` branch once the repository knows its address. In your own terminal:
+`.github/workflows/checks.yml` runs the tests on GitHub after every merge into `main` that changes the app (`main` alone: `agent-build` is always brought to the same commit, so one run covers both): once on the in-process database, once on a PostgreSQL the job starts for itself. Neither needs anything from you. A third job runs them on Neon's `test` branch once the repository knows its address. In your own terminal:
 
 ```powershell
 gh secret set TEST_DATABASE_URL -R CameronIzadi/Ambaron
