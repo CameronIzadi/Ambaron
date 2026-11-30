@@ -373,6 +373,34 @@ describe("a Plus buyer's comparison", () => {
     );
   });
 
+  it("reads a stored median of 0 as no median, as the card does, and shows a real one", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "plus");
+    const [mazda = "", toyota = ""] = buyer.ids;
+    await systemRun(h.ambaron.db, async (tx) => {
+      await tx
+        .update(listings)
+        .set({ similarMedian: 0, similarCount: 12 })
+        .where(eq(listings.id, mazda));
+      await tx
+        .update(listings)
+        .set({ similarMedian: 29_000, similarCount: 12 })
+        .where(eq(listings.id, toyota));
+    });
+    await compare(contextFor(h, buyer), [mazda, toyota]);
+    const [, mazdaBlock, toyotaBlock] = sent(h, buyer).at(-1)?.split("\n\n") ?? [];
+    // Not "About $30,000 over similar cars" for the Mazda.
+    expect(mazdaBlock).toBe(MAZDA_LINES.join("\n"));
+    // $28,000 against $29,000: the RAV4's card line, after its estimate.
+    expect(toyotaBlock).toBe(
+      [
+        ...TOYOTA_LINES.slice(0, 3),
+        "About $1,000 under similar cars",
+        ...TOYOTA_LINES.slice(3),
+      ].join("\n"),
+    );
+  });
+
   it("gives no line of flags when the run has no thresholds, as a card gets none", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "plus");

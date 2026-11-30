@@ -140,13 +140,14 @@ export function comparisonLine(
 ): string | null {
   const said = comparisonOf(row);
   const price = listedPrice(row.price);
-  if (said === null || price === null || row.similarMedian === null) {
+  const median = listedPrice(row.similarMedian);
+  if (said === null || price === null || median === null) {
     return null;
   }
   if (said === "in_line") {
     return "In line with similar cars";
   }
-  const rounded = Math.round(Math.abs(price - row.similarMedian) / 100) * 100;
+  const rounded = Math.round(Math.abs(price - median) / 100) * 100;
   return `About ${dollars(rounded)} ${said} similar cars`;
 }
 
@@ -159,15 +160,18 @@ export function comparisonOf(
   row: Pick<CardFacts, "price" | "similarMedian" | "similarCount">,
 ): "under" | "over" | "in_line" | null {
   const price = listedPrice(row.price);
+  // A median of 0 is no median, as a price of 0 is no price: no similar car is listed for $0,
+  // and the line would say the car is its whole price over them.
+  const median = listedPrice(row.similarMedian);
   if (
     price === null ||
-    row.similarMedian === null ||
+    median === null ||
     row.similarCount === null ||
     row.similarCount < SIMILAR_MIN
   ) {
     return null;
   }
-  const difference = price - row.similarMedian;
+  const difference = price - median;
   if (Math.abs(difference) < IN_LINE_DOLLARS) {
     return "in_line";
   }

@@ -118,6 +118,16 @@ describe("a car's card", () => {
     );
   });
 
+  it("reads a median of 0 as no median: no comparison with similar cars", () => {
+    // Not "About $25,500 over similar cars", which a median of $0 over 40 cars would make.
+    const noMedian = crv({ similarMedian: 0, similarCount: 40 });
+    expect(comparisonOf(noMedian)).toBeNull();
+    expect(comparisonLine(noMedian)).toBeNull();
+    expect(card(noMedian)).not.toContain("similar cars");
+    // A median of $1 is a median.
+    expect(comparisonLine(crv({ similarMedian: 1 }))).toBe("About $25,500 over similar cars");
+  });
+
   it("adds the price with dealer fees only when it is higher", () => {
     expect(card(crv({ priceWithFees: 26279 }))).toContain(
       `$25,480${DOT}31,204 miles\n$26,279 with dealer fees`,
