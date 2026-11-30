@@ -19,7 +19,12 @@ import {
   type SearchFields,
   yearsOf,
 } from "../src/searches/fields.js";
-import { instantOnClock, nextCheckAt, spreadMinutes } from "../src/searches/schedule.js";
+import {
+  instantOnClock,
+  lastCheckAtOrBefore,
+  nextCheckAt,
+  spreadMinutes,
+} from "../src/searches/schedule.js";
 import { timezoneOfZip } from "../src/searches/timezone.js";
 import { bestNotShown } from "../src/searches/tools.js";
 import { readBackText, searchName } from "../src/searches/wording.js";
@@ -381,6 +386,73 @@ describe("when a search is checked, on the buyer's clock", () => {
       searchId: spread,
     });
     expect(next.toISOString()).toBe("2026-11-28T05:15:00.000Z");
+  });
+});
+
+describe("the last check time at or before a moment, which lateness is measured from", () => {
+  const SPREAD_ZERO = "00000000-0000-4000-8000-000000000000";
+  const SPREAD_TEN = "0000000a-0000-4000-8000-000000000000";
+  const nine = [{ hour: 9, minute: 0 }];
+  const plus = [
+    { hour: 9, minute: 0 },
+    { hour: 18, minute: 0 },
+  ];
+  const last = (
+    at: string,
+    times: typeof nine,
+    searchId = SPREAD_ZERO,
+    timezone = "America/New_York",
+  ) => lastCheckAtOrBefore(new Date(at), { times, timezone, searchId }).toISOString();
+
+  it("is today's 9:00 from 9:00 on, and yesterday's before it, at one check a day", () => {
+    // 28 November 2026: New York is five hours behind UTC, so 9:00 there is 14:00 UTC.
+    expect(last("2026-11-28T14:00:00.000Z", nine)).toBe("2026-11-28T14:00:00.000Z");
+    expect(last("2026-11-28T13:59:00.000Z", nine)).toBe("2026-11-27T14:00:00.000Z");
+    expect(last("2026-11-29T01:30:00.000Z", nine)).toBe("2026-11-28T14:00:00.000Z");
+  });
+
+  it("takes the later of two times a day", () => {
+    // 18:30, 17:50 and 8:50 in New York.
+    expect(last("2026-11-28T23:30:00.000Z", plus)).toBe("2026-11-28T23:00:00.000Z");
+    expect(last("2026-11-28T22:50:00.000Z", plus)).toBe("2026-11-28T14:00:00.000Z");
+    expect(last("2026-11-28T13:50:00.000Z", plus)).toBe("2026-11-27T23:00:00.000Z");
+  });
+
+  it("adds the search's spread, as nextCheckAt does", () => {
+    expect(spreadMinutes(SPREAD_TEN)).toBe(10);
+    expect(last("2026-11-28T14:05:00.000Z", nine, SPREAD_TEN)).toBe("2026-11-27T14:10:00.000Z");
+    expect(last("2026-11-28T14:10:00.000Z", nine, SPREAD_TEN)).toBe("2026-11-28T14:10:00.000Z");
+  });
+
+  it("finds yesterday's evening time carried past midnight by the spread", () => {
+    const late = [{ hour: 23, minute: 55 }];
+    const spread = "00000014-0000-4000-8000-000000000000";
+    // 00:20 on 28 November in New York: the check of the 27th, at 23:55 and 20 minutes, was at 00:15.
+    expect(last("2026-11-28T05:20:00.000Z", late, spread)).toBe("2026-11-28T05:15:00.000Z");
+    // At 00:10 it has not come yet, so the last is the one of the 26th.
+    expect(last("2026-11-28T05:10:00.000Z", late, spread)).toBe("2026-11-27T05:15:00.000Z");
+  });
+
+  it("keeps 9:00 on the buyer's clock across both changes of daylight saving time", () => {
+    // Sunday 1 November 2026: 9:00 is 14:00 UTC; the day before it was 13:00 UTC.
+    expect(last("2026-11-01T13:30:00.000Z", nine)).toBe("2026-10-31T13:00:00.000Z");
+    expect(last("2026-11-01T14:00:00.000Z", nine)).toBe("2026-11-01T14:00:00.000Z");
+    // Sunday 8 March 2026: 9:00 is 13:00 UTC; the day before it was 14:00 UTC.
+    expect(last("2026-03-08T12:59:00.000Z", nine)).toBe("2026-03-07T14:00:00.000Z");
+    expect(last("2026-03-08T13:00:00.000Z", nine)).toBe("2026-03-08T13:00:00.000Z");
+  });
+
+  it("mirrors nextCheckAt: the next time after the last one is the next one after the moment", () => {
+    for (const at of [
+      "2026-11-28T15:00:00.000Z",
+      "2026-11-28T23:30:00.000Z",
+      "2026-03-08T06:00:00.000Z",
+    ]) {
+      const input = { times: plus, timezone: "America/Los_Angeles", searchId: SPREAD_TEN };
+      const before = lastCheckAtOrBefore(new Date(at), input);
+      expect(before.getTime()).toBeLessThanOrEqual(new Date(at).getTime());
+      expect(nextCheckAt(before, input).getTime()).toBe(nextCheckAt(new Date(at), input).getTime());
+    }
   });
 });
 

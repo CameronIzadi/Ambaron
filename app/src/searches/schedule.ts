@@ -115,3 +115,32 @@ export function nextCheckAt(
   // Not reached for any real timezone: three days always hold a time ahead.
   return new Date(after.getTime() + DAY_MS);
 }
+
+/**
+ * The mirror of nextCheckAt: the last check time at or before `at`, for the same times,
+ * timezone and search, the spread included. How late a check is, is measured from it
+ * (docs/searches.md, rule 9): a check found after a gap stands for the latest time that has
+ * passed, not the first one missed.
+ */
+export function lastCheckAtOrBefore(
+  at: Date,
+  input: { times: readonly ClockTime[]; timezone: string; searchId: string },
+): Date {
+  const zone = readableZone(input.timezone);
+  const spread = spreadMinutes(input.searchId) * MINUTE_MS;
+  const times = input.times.length > 0 ? input.times : [{ hour: 9, minute: 0 }];
+  let last: number | undefined;
+  // Two days back as well as today: the spread can carry yesterday's last time past
+  // midnight, and a day of a daylight-saving change is not 24 hours long.
+  for (let offset = -2; offset <= 1; offset += 1) {
+    const day = dayOnClock(new Date(at.getTime() + offset * DAY_MS), zone);
+    for (const time of times) {
+      const when = instantOnClock(day, time, zone).getTime() + spread;
+      if (when <= at.getTime() && (last === undefined || when > last)) {
+        last = when;
+      }
+    }
+  }
+  // Not reached for any real timezone: two days back always hold a time behind.
+  return new Date(last ?? at.getTime() - DAY_MS);
+}
