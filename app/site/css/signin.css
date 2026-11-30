@@ -1,0 +1,794 @@
+/* Signing up and signing in, from the design's sign-in page (prototypes/build-17/source/pages/signin/
+   10-signin.html). The mock held six states in one page and showed one at a time; the server sends each
+   as its own page, so the rules that switched states are gone, and so are "Continue with Google" and its
+   "or", which a later piece adds.
+   Layout A (the forms, "Check your texts", "One step left") is Claude's sign-in page: the form in a white
+   panel on the left, a rounded picture card on the right that holds our own product on its own colour
+   ground, as Lovable's does. Layout B (the texted link, a dead link, and every other one-message page) is
+   Harvey's: one centred column, one button. */
+.kt-signin {
+  --stage: clamp(520px, calc(100svh - 110px), 780px);
+  padding-block: 8px 40px;
+}
+
+/* ---------- Layout A ---------- */
+.kt-signin__a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.kt-signin__main {
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  min-width: 0;
+  padding-top: 24px;
+}
+.kt-signin__side {
+  display: none;
+}
+/* The footer's line that the page's listings are examples is about the drawn phone: it goes where the
+   phone goes, so a phone, which shows no drawing, does not read it. */
+.kt-foot__examples {
+  display: none;
+}
+.kt-signin__state {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  width: min(520px, 100%);
+  min-width: 0;
+  text-align: left;
+}
+.kt-signin__h1 {
+  font: 400 clamp(40px, 3.8vw, 56px) / 1.04 var(--serif);
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.kt-signin__lead {
+  margin-top: 16px;
+  font-size: clamp(17px, 1.25vw, 18.5px);
+  line-height: 1.48;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.kt-signin__small {
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+/* padding on an inline link widens what a thumb can hit to 44px without changing the line */
+.kt-signin__small .kt-link,
+.kt-signin__consent .kt-link {
+  padding-block: 14px;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* Claude's panel: white, a 1px edge, a soft shadow, about 24px round */
+.kt-signin__panel {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow:
+    0 1px 2px rgba(20, 20, 18, 0.04),
+    0 16px 40px -24px rgba(20, 20, 18, 0.2);
+}
+.kt-signin__form {
+  display: grid;
+  gap: 16px;
+  margin-top: 32px;
+  padding: 28px;
+}
+.kt-signin__form + .kt-signin__small {
+  margin-top: 20px;
+}
+.kt-signin__form > * {
+  min-width: 0;
+}
+@media (max-width: 359px) {
+  .kt-signin__form {
+    padding: 20px;
+  }
+}
+.kt-signin__lead + .kt-signin__small {
+  margin-top: 24px;
+}
+/* the one problem a form can have, said above the field it is about */
+.kt-signin__error {
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: #9a3412;
+  text-wrap: pretty;
+}
+
+/* One step left. The server puts the three ways in the order the visitor's device needs: a wide screen
+   gets the QR code first, a phone the button first (docs/account.md, rule 22). The mock had the QR block
+   twice and chose one by width; here each order is its own class. */
+.kt-signin__ways {
+  display: flex;
+  flex-direction: column;
+  margin-top: 32px;
+  min-width: 0;
+}
+.kt-signin__ways > * {
+  min-width: 0;
+}
+.kt-signin__scan {
+  container-type: inline-size;
+}
+.kt-signin__qrbox {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  padding: 8px 8px 20px;
+}
+.kt-signin__qrbox p {
+  padding-inline: 20px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+@container (min-width: 420px) {
+  .kt-signin__qrbox {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 0;
+    padding: 8px;
+  }
+  .kt-signin__qrbox p {
+    padding: 0 20px 0 8px;
+  }
+}
+.kt-signin .qr {
+  display: block;
+  width: 232px;
+  height: 232px;
+  flex: none;
+  background: #ffffff;
+}
+.kt-signin__phonenote {
+  margin-bottom: 12px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.kt-signin__already {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  margin-top: 24px;
+}
+.kt-signin__already p {
+  font-size: 15.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.kt-signin__manual {
+  margin-top: 24px;
+}
+.kt-signin__manual > p {
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.kt-signin__dl {
+  display: grid;
+  margin-top: 8px;
+  padding: 4px 16px;
+  border-radius: 16px;
+  background: var(--bg-2);
+}
+.kt-signin__dl > div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 12px;
+  padding-block: 8px;
+}
+.kt-signin__dl > div + div {
+  border-top: 1px solid var(--line);
+}
+.kt-signin__dl dt {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.kt-signin__dl dd {
+  font: 400 14px / 1.5 var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+}
+/* What texting Ambaron agrees to. On the page for every visitor, under the ways to send the first text,
+   and never smaller than the page's small text (docs/account.md, "The texting consent line"). */
+.kt-signin__consent {
+  margin-top: 20px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+.kt-signin__ways > .kt-signin__small {
+  margin-top: 20px;
+}
+
+/* a phone already has its messages app: the button first and full width, then the written-out text, then
+   the code for a computer */
+.kt-signin__ways--phone .kt-signin__sms {
+  display: flex;
+  width: 100%;
+}
+.kt-signin__ways--phone .kt-signin__manual {
+  margin-top: 24px;
+}
+.kt-signin__ways--phone .kt-signin__scan {
+  margin-top: 32px;
+}
+.kt-signin__ways--phone .kt-signin__qrbox {
+  justify-self: start;
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px;
+}
+@media (max-width: 299px) {
+  .kt-signin .qr {
+    width: 200px;
+    height: 200px;
+  }
+}
+@media (min-width: 960px) and (min-height: 640px) {
+  .kt-signin__side {
+    position: sticky;
+    top: calc(env(safe-area-inset-top, 0px) + 78px);
+  }
+}
+
+@media (min-width: 960px) {
+  .kt-signin__a {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 48px;
+  }
+  /* The column starts a fixed distance down, about where centring would put the form. It is not centred:
+     a centred column moves when the web fonts arrive and its lines wrap differently (measured: the heading
+     of "Check your texts" jumped 13px). The form and "Check your texts" start at the same height, so the
+     heading stays put when the form is sent. */
+  .kt-signin__main {
+    align-items: start;
+    min-height: var(--stage);
+    padding-top: 0;
+  }
+  .kt-signin__state {
+    width: min(420px, 100%);
+    padding-top: max(40px, calc((var(--stage) - 516px) / 2));
+  }
+  .kt-signin__state--start {
+    width: min(460px, 100%);
+    padding-block: 32px;
+  }
+  /* The card keeps its own height whatever the column beside it does, and stays in view under the nav
+     while a longer column ("One step left" on a short window) scrolls past it. */
+  .kt-foot__examples {
+    display: inline;
+  }
+  .kt-signin__side {
+    align-self: start;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    height: var(--stage);
+    padding: 32px 24px;
+    --s-shadow: rgba(132, 68, 24, 0.28);
+    --sun-x: 50%;
+    --sun-y: 58%;
+    --sun-w: 120%;
+    --sun-h: 76%;
+  }
+}
+
+/* ---------- The drawn iPhone: the hero's, copied under this page's prefix ---------- */
+.kt-signin .ip {
+  --blue: #006fe6;
+  --gray: #e9e9eb;
+  --sys: #6c6c70;
+  --glass: #f1f1f3;
+  position: relative;
+  width: min(340px, 100%);
+  padding: 10px;
+  border-radius: 56px;
+  background: rgba(255, 255, 255, 0.7);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.9),
+    0 0 0 1px rgba(20, 20, 18, 0.06),
+    0 44px 80px -34px var(--s-shadow);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: -0.012em;
+}
+.kt-signin .ip__screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 716px;
+  border-radius: 46px;
+  background: #ffffff;
+  color: #000000;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, 0.05);
+}
+.kt-signin .ip__status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: 46px;
+  padding: 12px 26px 0 32px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.kt-signin .ip__status span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.kt-signin .ip__head {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  flex: none;
+  padding: 6px 14px 2px;
+}
+.kt-signin .ip__btn {
+  width: 36px;
+  height: 36px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--glass);
+  color: #1c1c1e;
+  display: grid;
+  place-items: center;
+}
+.kt-signin .ip__head > :last-child {
+  justify-self: end;
+}
+.kt-signin .ip__who {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.kt-signin .ip__avatar {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: #1e5b3c;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  font: 500 23px / 1 var(--serif);
+}
+.kt-signin .ip__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px 3px 10px;
+  border-radius: 999px;
+  background: var(--glass);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #000000;
+}
+.kt-signin .ip__name svg {
+  color: #8e8e93;
+}
+.kt-signin .ip__thread {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 4px 14px 8px;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.kt-signin .im {
+  position: relative;
+  flex: none;
+  max-width: 80%;
+  padding: 6.5px 12px;
+  border-radius: 18px;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+  isolation: isolate;
+}
+.kt-signin .im--me {
+  align-self: flex-end;
+  background: var(--blue);
+  color: #ffffff;
+  text-wrap: balance;
+}
+.kt-signin .im--ag {
+  align-self: flex-start;
+  background: var(--gray);
+  color: #000000;
+}
+.kt-signin .im--me.im--tail::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  width: 18px;
+  height: 16px;
+  right: -5px;
+  background: var(--blue);
+  border-bottom-left-radius: 15px 13px;
+}
+.kt-signin .im--me.im--tail::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  width: 10px;
+  height: 16px;
+  right: -10px;
+  background: #ffffff;
+  border-bottom-left-radius: 9px;
+}
+.kt-signin .im--ag.im--tail::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  width: 18px;
+  height: 16px;
+  left: -5px;
+  background: var(--gray);
+  border-bottom-right-radius: 15px 13px;
+}
+.kt-signin .im--ag.im--tail::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  width: 10px;
+  height: 16px;
+  left: -10px;
+  background: #ffffff;
+  border-bottom-right-radius: 9px;
+}
+.kt-signin .im--time {
+  align-self: center;
+  max-width: none;
+  margin-top: 10px;
+  padding: 0 0 2px;
+  font-size: 11px;
+  color: var(--sys);
+  text-align: center;
+}
+.kt-signin .im--time b {
+  font-weight: 600;
+}
+/* parts of one text from the same sender sit close together; only the last has a tail */
+.kt-signin .im--next {
+  margin-top: 2px;
+}
+/* the match arrives as a photo with its details set over the lower edge */
+.kt-signin .im--card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 1px;
+  width: 80%;
+  aspect-ratio: 4 / 3;
+  padding: 11px 13px 10px;
+  border-radius: 18px;
+  background: #2a2a2c;
+  color: #ffffff;
+  overflow: hidden;
+}
+.kt-signin .im--card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    rgba(0, 0, 0, 0) 36%,
+    rgba(0, 0, 0, 0.6) 60%,
+    rgba(0, 0, 0, 0.84) 100%
+  );
+}
+.kt-signin img.im__photo {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 35%;
+}
+.kt-signin .im--card strong {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.kt-signin .im--card span {
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+.kt-signin .im--card em {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+/* the sign-in link, drawn as Messages draws a link: a picture band over a title row, no address */
+.kt-signin .im--link {
+  display: flex;
+  flex-direction: column;
+  width: 80%;
+  padding: 0;
+  overflow: hidden;
+}
+.kt-signin .im__band {
+  display: grid;
+  place-items: center;
+  height: 68px;
+  background: #f6f6f8;
+}
+.kt-signin .im__mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #1e5b3c;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  font: 500 17px / 1 var(--serif);
+}
+.kt-signin .im__title {
+  padding: 9px 12px 10px;
+  font-weight: 600;
+}
+.kt-signin .ip__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 6px 14px 4px;
+}
+.kt-signin .ip__plus {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #1c1c1e;
+  box-shadow:
+    0 0 0 1px #e3e3e7,
+    0 1px 3px rgba(0, 0, 0, 0.06);
+  display: grid;
+  place-items: center;
+}
+.kt-signin .ip__field {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  padding: 0 12px 0 14px;
+  border-radius: 18px;
+  box-shadow:
+    0 0 0 1px #e3e3e7,
+    0 1px 3px rgba(0, 0, 0, 0.05);
+  font-size: 15px;
+  color: #a0a0a6;
+}
+.kt-signin .ip__field svg {
+  color: #8e8e93;
+}
+.kt-signin .ip__home {
+  flex: none;
+  width: 124px;
+  height: 5px;
+  margin: 9px auto 8px;
+  border-radius: 3px;
+  background: #1c1c1e;
+}
+/* One step left: a new thread with the first text typed and not yet sent */
+.kt-signin .ip__bar--typed {
+  align-items: flex-end;
+}
+.kt-signin .ip__field--typed {
+  align-items: flex-end;
+  gap: 8px;
+  height: auto;
+  min-height: 36px;
+  padding: 7px 4px 4px 14px;
+  line-height: 1.3;
+  color: #000000;
+}
+.kt-signin .ip__field--typed > span:first-child {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 3px;
+  overflow-wrap: anywhere;
+}
+.kt-signin .ip__send {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--blue);
+  display: grid;
+  place-items: center;
+}
+.kt-signin .ip__new {
+  margin-top: 12px;
+  line-height: 1.4;
+}
+/* keep the whole phone inside the card, and the card inside the first screen, on shorter windows */
+@media (min-width: 960px) {
+  .kt-signin__side .ip {
+    zoom: 0.94;
+  }
+}
+@media (min-width: 960px) and (max-height: 889px) {
+  .kt-signin__side .ip {
+    zoom: 0.89;
+  }
+}
+@media (min-width: 960px) and (max-height: 849px) {
+  .kt-signin__side .ip {
+    zoom: 0.84;
+  }
+}
+@media (min-width: 960px) and (max-height: 809px) {
+  .kt-signin__side .ip {
+    zoom: 0.79;
+  }
+}
+@media (min-width: 960px) and (max-height: 769px) {
+  .kt-signin__side .ip {
+    zoom: 0.73;
+  }
+}
+@media (min-width: 960px) and (max-height: 729px) {
+  .kt-signin__side .ip {
+    zoom: 0.68;
+  }
+}
+@media (min-width: 960px) and (max-height: 689px) {
+  .kt-signin__side .ip {
+    zoom: 0.62;
+  }
+}
+@media (min-width: 960px) and (max-height: 649px) {
+  .kt-signin__side .ip {
+    zoom: 0.6;
+  }
+}
+
+/* ---------- Layout B: one message in one panel ---------- */
+.kt-signin__b {
+  max-width: 1240px;
+  margin-inline: auto;
+  padding-left: max(var(--gut), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--gut), env(safe-area-inset-right, 0px));
+}
+.kt-signin__bcard {
+  /* the panel hangs from the top at a fixed distance, so it grows downward and does not move when the
+     web fonts arrive (centred, it jumped 12px on a phone) */
+  display: grid;
+  place-items: start center;
+  min-height: clamp(440px, calc(100svh - 112px), 560px);
+  padding: clamp(48px, 11.5svh, 104px) 16px 48px;
+  --sun-x: 50%;
+  --sun-y: 104%;
+  --sun-w: 96%;
+  --sun-h: 86%;
+}
+.kt-signin__box {
+  display: grid;
+  justify-items: center;
+  width: min(440px, 100%);
+  padding: 32px 28px;
+  text-align: center;
+}
+.kt-signin__box .ip__avatar {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: #1e5b3c;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  font: 500 23px / 1 var(--serif);
+}
+.kt-signin__boxh1 {
+  margin-top: 20px;
+  font: 400 clamp(32px, 2.6vw, 38px) / 1.08 var(--serif);
+  letter-spacing: -0.018em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.kt-signin__box .kt-signin__lead {
+  margin-top: 12px;
+  font-size: 17px;
+}
+.kt-signin__box .kt-signin__lead .kt-link {
+  padding-block: 14px;
+  font-weight: 500;
+}
+.kt-signin__box > .btn,
+.kt-signin__box > form {
+  margin-top: 28px;
+}
+.kt-signin__box > form {
+  display: grid;
+  gap: 16px;
+  width: 100%;
+  text-align: left;
+}
+.kt-signin__box .kt-signin__small {
+  margin-top: 16px;
+}
+@media (max-width: 640px) {
+  .kt-signin__b {
+    padding-inline: max(6px, env(safe-area-inset-left, 0px))
+      max(6px, env(safe-area-inset-right, 0px));
+  }
+  .kt-signin__bcard {
+    padding: clamp(32px, 9svh, 80px) 16px 32px;
+  }
+  .kt-signin__box {
+    width: 100%;
+    padding: 28px 20px;
+  }
+}
+
+/* A list to choose from (the waitlist's states), drawn as the design's field. The arrow is two gradients,
+   so nothing is loaded for it. */
+.kt-field select {
+  width: 100%;
+  height: 56px;
+  padding: 0 48px 0 22px;
+  border: 0;
+  border-radius: 999px;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: var(--card);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ink-2) 50%),
+    linear-gradient(135deg, var(--ink-2) 50%, transparent 50%);
+  background-position:
+    calc(100% - 28px) 50%,
+    calc(100% - 22px) 50%;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+  box-shadow: inset 0 0 0 1px #8e8a82;
+  font: inherit;
+  font-size: 17px;
+  color: var(--ink);
+  cursor: pointer;
+  transition: box-shadow 0.2s ease;
+}
+.kt-field select:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ink);
+  border-radius: 999px;
+}
+@media (forced-colors: active) {
+  .kt-field select {
+    -webkit-appearance: auto;
+    appearance: auto;
+  }
+  .kt-field select:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

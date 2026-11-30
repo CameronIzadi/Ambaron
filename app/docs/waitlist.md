@@ -58,6 +58,8 @@ A customer who already exists is never affected by the cap. With `SIGNUP_REQUIRE
 
 The two paths of the state form and the invitation are private pages (`src/site/policy.ts`): no script, no referrer, `no-store`, and a form posted from another site is refused. The token is never logged: the app's error log names the route as registered.
 
+The design has no waitlist page, so each of these pages is the site's layout (`sitePage`, with the site's nav and footer) around one panel on a Dawn card, in the manner of the design's page for a sign-in link that does not work (`panelPage` in `src/account/pages.ts`, styles in `site/css/signin.css`). The list of states is drawn as the design's field, with an arrow made of two CSS gradients, so nothing is loaded for it, and the buttons are the design's. The headings and sentences are those below; only the page titles gained "| Ambaron", and the dead invitation's heading a full stop, to match the sign-in link's.
+
 ## Every fixed sentence
 
 The waitlist page (`waitlistFullPage`), the answer to a full sign-up:
@@ -89,7 +91,7 @@ The invitation's page (`joinPage`):
 
 A used, stale or unknown invitation (`deadInvitePage`):
 
-> **This link does not work**
+> **This link does not work.**
 > An invitation works once and for a few days. You can put your email address in again on the home page. (a link to `/`)
 
 ## What is not built
