@@ -1,0 +1,652 @@
+/* Hero: build-9's clean luminous atmospheric worlds (Dawn, Blue hour, Racing green), tightened to 1 clean desktop viewport. */
+.kt-hero {
+  margin-top: -70px;
+  padding-block: 10px clamp(44px, 5vw, 72px);
+}
+.kt-hero__scene {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  margin-inline: 10px;
+  border-radius: 28px;
+  display: grid;
+  align-items: center;
+  min-height: clamp(640px, calc(100svh - 24px), 856px);
+  padding-block: calc(70px + clamp(16px, 2.2vw, 32px)) clamp(28px, 3.6vw, 48px);
+  background: #fcf8f1;
+  color: var(--s-ink);
+}
+@media (max-width: 640px) {
+  .kt-hero__scene {
+    margin-inline: 6px;
+    border-radius: 22px;
+    min-height: auto;
+  }
+}
+
+/* The hero's colour world: Dawn */
+.kt-hero__scene[data-look="dawn"] {
+  --s-ink: #141412;
+  --s-ink2: #4a463f;
+  --s-accent: #141412;
+  --s-dot: rgba(20, 20, 18, 0.085);
+  --s-glow: radial-gradient(
+    closest-side,
+    rgba(255, 146, 86, 0.9) 0%,
+    rgba(255, 178, 124, 0.68) 28%,
+    rgba(255, 208, 162, 0.46) 56%,
+    rgba(255, 226, 192, 0) 100%
+  );
+  --s-shadow: rgba(132, 68, 24, 0.28);
+  --s-ring: rgba(20, 20, 18, 0.12);
+  --s-focus: #141412;
+  --s-send: #141412;
+  --s-send-ink: #ffffff;
+  --s-send-hover: #3a3834;
+  --s-grain: 0.11;
+  --s-blend: multiply;
+}
+
+/* Subtle dot field, film grain and a directional glow behind the iPhone */
+.kt-hero__scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -3;
+  pointer-events: none;
+  background-image: radial-gradient(circle, var(--s-dot) 1px, transparent 1.4px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 66% at 54% 48%, #000 18%, transparent 82%);
+  mask-image: radial-gradient(ellipse 80% 66% at 54% 48%, #000 18%, transparent 82%);
+}
+.kt-hero__scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: url("../img/grain.svg");
+  opacity: var(--s-grain);
+  mix-blend-mode: var(--s-blend);
+}
+.kt-hero__glow {
+  position: absolute;
+  z-index: -2;
+  pointer-events: none;
+  left: 50%;
+  top: 44%;
+  width: min(1100px, 160%);
+  height: 760px;
+  translate: -50% 0;
+  background: var(--s-glow);
+}
+@media (min-width: 960px) {
+  .kt-hero__glow {
+    left: 74%;
+    top: 50%;
+    width: 1020px;
+    height: 820px;
+    translate: -50% -50%;
+  }
+}
+
+/* Split opening layout */
+.kt-hero__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 36px;
+  align-items: center;
+}
+@media (min-width: 960px) {
+  .kt-hero__grid {
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+    gap: clamp(32px, 5vw, 88px);
+  }
+}
+
+/* Left column: 2-line display headline + crisp subhead + pure white prompt card */
+/* one column that cannot grow past the column it sits in, whatever its items would like to be */
+.kt-hero__copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 20px;
+  min-width: 0;
+}
+.kt-hero__h1 {
+  font: 400 clamp(42px, 4.9vw, 72px) / 1.04 var(--serif);
+  letter-spacing: -0.022em;
+  color: var(--s-ink);
+  max-width: 17ch;
+  text-wrap: balance;
+}
+.kt-hero__h1 .w {
+  display: inline-block;
+  animation: kt-word 0.75s var(--ease) both;
+  animation-delay: calc(var(--i) * 30ms + 30ms);
+}
+.kt-hero__h1 .kt-hero__accent {
+  color: var(--s-accent);
+}
+@keyframes kt-word {
+  from {
+    opacity: 0.25;
+    filter: blur(4px);
+    transform: translateY(0.28em);
+  }
+}
+.kt-hero__lead {
+  font-size: clamp(17px, 1.3vw, 19.5px);
+  line-height: 1.48;
+  /* The measure is in em, not ch: a ch is the width of the font's zero, so the box was narrower until
+     the web font arrived, the line wrapped differently, and the centred column moved by 14px. */
+  color: var(--s-ink2);
+  max-width: 24.6em;
+  text-wrap: pretty;
+}
+
+.kt-hero__ask {
+  width: min(520px, 100%);
+  margin-top: 10px;
+}
+
+/* Right column: an iPhone in the current Messages layout, in a light frame (Cameron's reference, 2026-11-23).
+   Larger type and a shorter thread than before, so the conversation has room. */
+.kt-hero__visual {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  min-width: 0;
+}
+.kt-hero .ip {
+  --blue: #006fe6;
+  --gray: #e9e9eb;
+  --sys: #6c6c70;
+  --glass: #f1f1f3;
+  position: relative;
+  width: min(340px, 100%);
+  padding: 10px;
+  border-radius: 56px;
+  background: rgba(255, 255, 255, 0.7);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.9),
+    0 0 0 1px rgba(20, 20, 18, 0.06),
+    0 44px 80px -34px var(--s-shadow);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: -0.012em;
+}
+/* the screen keeps its size when a new message arrives; older messages scroll up under the header */
+.kt-hero .ip__screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 716px;
+  border-radius: 46px;
+  background: #ffffff;
+  color: #000000;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, 0.05);
+}
+.kt-hero .ip__status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: 46px;
+  padding: 12px 26px 0 32px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.kt-hero .ip__status span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.kt-hero .ip__head {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  flex: none;
+  padding: 6px 14px 2px;
+}
+.kt-hero .ip__btn {
+  width: 36px;
+  height: 36px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--glass);
+  color: #1c1c1e;
+  display: grid;
+  place-items: center;
+}
+.kt-hero .ip__head > :last-child {
+  justify-self: end;
+}
+.kt-hero .ip__who {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.kt-hero .ip__avatar {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: #1e5b3c;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  font: 500 23px / 1 var(--serif);
+}
+.kt-hero .ip__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px 3px 10px;
+  border-radius: 999px;
+  background: var(--glass);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #000000;
+}
+.kt-hero .ip__name svg {
+  color: #8e8e93;
+}
+.kt-hero .ip__thread {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 0 14px 8px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.kt-hero .ip__thread::-webkit-scrollbar {
+  display: none;
+}
+.kt-hero .ip__thread:focus-visible {
+  outline-offset: -3px;
+  border-radius: 14px;
+}
+.kt-hero .im {
+  position: relative;
+  flex: none;
+  max-width: 80%;
+  padding: 6.5px 12px;
+  border-radius: 18px;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+  isolation: isolate;
+}
+.kt-hero .im--me {
+  align-self: flex-end;
+  background: var(--blue);
+  color: #ffffff;
+  text-wrap: balance;
+}
+.kt-hero .im--ag {
+  align-self: flex-start;
+  background: var(--gray);
+  color: #000000;
+}
+.kt-hero .im--me.im--tail::before,
+.kt-hero .im--ag.im--tail::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  width: 18px;
+  height: 16px;
+}
+.kt-hero .im--me.im--tail::after,
+.kt-hero .im--ag.im--tail::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  width: 10px;
+  height: 16px;
+  background: #ffffff;
+}
+.kt-hero .im--me.im--tail::before {
+  right: -5px;
+  background: var(--blue);
+  border-bottom-left-radius: 15px 13px;
+}
+.kt-hero .im--me.im--tail::after {
+  right: -10px;
+  border-bottom-left-radius: 9px;
+}
+.kt-hero .im--ag.im--tail::before {
+  left: -5px;
+  background: var(--gray);
+  border-bottom-right-radius: 15px 13px;
+}
+.kt-hero .im--ag.im--tail::after {
+  left: -10px;
+  border-bottom-right-radius: 9px;
+}
+.kt-hero .im--time {
+  align-self: center;
+  max-width: none;
+  margin-top: 10px;
+  padding: 0 0 2px;
+  font-size: 11px;
+  color: var(--sys);
+}
+.kt-hero .im--time b,
+.kt-hero .im--meta b {
+  font-weight: 600;
+}
+.kt-hero .im--meta {
+  align-self: flex-end;
+  max-width: none;
+  margin-top: 3px;
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--sys);
+}
+/* the match arrives as a photo with its details set over the lower edge */
+.kt-hero .im--card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 1px;
+  width: 80%;
+  aspect-ratio: 4 / 3;
+  padding: 11px 13px 10px;
+  border-radius: 18px;
+  background: #2a2a2c;
+  color: #ffffff;
+  overflow: hidden;
+}
+.kt-hero .im--card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    rgba(0, 0, 0, 0) 36%,
+    rgba(0, 0, 0, 0.6) 60%,
+    rgba(0, 0, 0, 0.84) 100%
+  );
+}
+.kt-hero img.im__photo {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 35%;
+}
+.kt-hero .im--card strong {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.kt-hero .im--card span:not(.sr) {
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+.kt-hero .im--card em {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.kt-hero .im--typing {
+  align-self: flex-start;
+  flex: none;
+  display: none;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 11px 13px;
+  border-radius: 18px;
+  background: var(--gray);
+}
+.kt-hero .im--typing.is-on {
+  display: flex;
+}
+.kt-hero .im--typing i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #8e8e93;
+  animation: kt-blink 1.2s ease-in-out infinite both;
+}
+.kt-hero .im--typing i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.kt-hero .im--typing i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes kt-blink {
+  0%,
+  80%,
+  100% {
+    opacity: 0.3;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+.kt-hero #im-extra {
+  display: contents;
+}
+.kt-hero .ip__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 6px 14px 4px;
+}
+.kt-hero .ip__plus {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #1c1c1e;
+  box-shadow:
+    0 0 0 1px #e3e3e7,
+    0 1px 3px rgba(0, 0, 0, 0.06);
+  display: grid;
+  place-items: center;
+}
+.kt-hero .ip__field {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  padding: 0 12px 0 14px;
+  border-radius: 18px;
+  box-shadow:
+    0 0 0 1px #e3e3e7,
+    0 1px 3px rgba(0, 0, 0, 0.05);
+  font-size: 15px;
+  color: #a0a0a6;
+}
+.kt-hero .ip__field svg {
+  color: #8e8e93;
+}
+.kt-hero .ip__home {
+  flex: none;
+  width: 124px;
+  height: 5px;
+  margin: 9px auto 8px;
+  border-radius: 3px;
+  background: #1c1c1e;
+}
+/* keep the whole phone inside the first screen on shorter desktop windows */
+@media (min-width: 960px) and (max-height: 868px) {
+  .kt-hero__visual .ip {
+    zoom: 0.94;
+  }
+}
+@media (min-width: 960px) and (max-height: 830px) {
+  .kt-hero__visual .ip {
+    zoom: 0.89;
+  }
+}
+@media (min-width: 960px) and (max-height: 790px) {
+  .kt-hero__visual .ip {
+    zoom: 0.84;
+  }
+}
+@media (min-width: 960px) and (max-height: 750px) {
+  .kt-hero__visual .ip {
+    zoom: 0.78;
+  }
+}
+@media (min-width: 960px) and (max-height: 710px) {
+  .kt-hero__visual .ip {
+    zoom: 0.73;
+  }
+}
+@media (min-width: 960px) and (max-height: 670px) {
+  .kt-hero__visual .ip {
+    zoom: 0.67;
+  }
+}
+@media (min-width: 960px) and (max-height: 630px) {
+  .kt-hero__visual .ip {
+    zoom: 0.62;
+  }
+}
+@media (min-width: 960px) and (max-height: 590px) {
+  .kt-hero__visual .ip {
+    zoom: 0.56;
+  }
+}
+/* on phones the page scrolls the phone's lower edge into view after a search, clear of the sticky nav */
+.kt-hero .ip {
+  scroll-margin-block: 84px 16px;
+}
+
+/* Playing states: NEVER wipe the initial match card; only animate replay or final live reply */
+.kt-hero.is-playing [data-t]:not(.is-shown) {
+  display: none;
+}
+.kt-hero.is-playing #im-extra {
+  display: none;
+}
+/* The design held the last exchange back with an inline script, before the first frame. The site's
+   one script is a file that runs once the page is read, after the first frames are painted, so until
+   it says it has started (.is-ready) the exchange is held back here, only where script runs and
+   motion is welcome: the same as the design's script does. With script off it is there at once. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  .kt-hero:not(.is-ready) [data-live="1"] {
+    display: none;
+  }
+}
+.kt-hero .is-new {
+  animation: kt-pop 0.38s var(--ease) both;
+}
+@keyframes kt-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+
+/* Below the hero frame: the partner strip */
+.kt-hero__below {
+  padding-top: clamp(32px, 4vw, 48px);
+}
+
+/* Partner logo strip */
+.kt-hero__logos {
+  display: grid;
+  gap: 10px;
+}
+.kt-hero__cells {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+@media (min-width: 640px) {
+  .kt-hero__cells {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 960px) {
+  .kt-hero__cells {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+/* biome-ignore lint/style/noDescendingSpecificity: the design's own order, as the mock renders it */
+.kt-hero__cells span {
+  display: grid;
+  place-items: center;
+  height: 68px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  font: 400 11px / 1 var(--mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+/* ---------- review fixes ---------- */
+@media (min-width: 960px) and (max-height: 730px) {
+  .kt-hero__h1 {
+    font-size: clamp(40px, 4.7vw, 66px);
+  }
+  .kt-hero__copy {
+    gap: 16px;
+  }
+}
+/* sentence-case labels */
+/* biome-ignore lint/style/noDescendingSpecificity: the design's own order, as the mock renders it */
+.kt-hero__cells span {
+  font: 400 12px / 1 var(--mono);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* ---------- review fixes, round 2 (Sol 6.2 review) ---------- */
+/* very short desktop windows: the scene follows its content, not a 640px minimum */
+@media (min-width: 960px) and (max-height: 664px) {
+  .kt-hero__scene {
+    min-height: 0;
+  }
+}
+
+/* The hero's content has a definite width. As a grid item with auto side margins it was sized by its text,
+   so it jumped sideways when the web fonts arrived and each time the prompt box's example changed. */
+.kt-hero__scene > .wrap {
+  width: 100%;
+}
+
+/* The colour arrives after the page does: the paper is there at once, then the two corner tints
+   and the glow behind the phone fade up (Decagon's opening does the same with its gradient). */
+.kt-hero__wash {
+  position: absolute;
+  inset: 0;
+  z-index: -4;
+  pointer-events: none;
+  background:
+    radial-gradient(1080px 620px at 8% -4%, var(--dawn-sky) 0%, rgba(211, 224, 247, 0) 72%),
+    radial-gradient(1040px 620px at 94% -4%, var(--dawn-rose) 0%, rgba(248, 210, 218, 0) 72%);
+  animation: kt-wash 3s cubic-bezier(0.45, 0.05, 0.55, 0.95) 0.15s both;
+}
+.kt-hero__glow {
+  animation: kt-glow 4.5s cubic-bezier(0.45, 0.05, 0.55, 0.95) 0.4s both;
+}
+@keyframes kt-wash {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes kt-glow {
+  from {
+    opacity: 0;
+  }
+}

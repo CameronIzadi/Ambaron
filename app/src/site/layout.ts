@@ -1,0 +1,79 @@
+// The whole document of a page of the website: the head, the nav, the page's own body inside
+// <main>, the closing with the email field when the page has one, and the footer. Every page of
+// the site is built through here, public or private, so each loads the same stylesheets and
+// fonts and the same nav, and only a public page loads the one script.
+
+import { assetPath } from "./assets.js";
+import { fillPart, type PartContext, type SitePageName } from "./parts.js";
+import type { PageKind } from "./policy.js";
+
+/** The stylesheets every page loads, first, in this order. The fonts come first of all. */
+const SHARED_STYLES = ["css/fonts.css", "css/base.css", "css/nav.css", "css/foot.css"] as const;
+
+/** The page the nav marks as the one being read. */
+export type CurrentPage = Extract<
+  SitePageName,
+  "home" | "pricing" | "signin" | "account" | "calculator" | "terms" | "privacy"
+>;
+
+export interface SitePageOptions {
+  /** The document's title. Written as given: the caller escapes any value in it with escapeHtml. */
+  title: string;
+  /** Public pages may load the site's script and are indexed; private ones are neither. */
+  kind: PageKind;
+  /** Which page this is, for the nav's mark and the page's own anchors. */
+  current?: CurrentPage | undefined;
+  /** Whether a buyer is signed in: the nav then shows Account in place of Log in and Get started. */
+  signedIn?: boolean | undefined;
+  /** What goes inside <main>. Written as given: the caller escapes every value in it. */
+  body: string;
+  /** Whether the page ends with the closing: the repeated headline with the email field. */
+  closing?: boolean | undefined;
+  /** The page's own stylesheets, as paths inside site/ ("css/pricing.css"), after the shared ones. */
+  styles?: readonly string[] | undefined;
+}
+
+function stylesheet(file: string): string {
+  return `<link rel="stylesheet" href="${assetPath(file)}">`;
+}
+
+/** The whole document. Throws for a stylesheet or a part the site does not have. */
+export function sitePage(options: SitePageOptions): string {
+  const context: PartContext = {
+    page: options.current,
+    closing: options.closing === true,
+    signedIn: options.signedIn === true,
+  };
+  const styles = [
+    ...SHARED_STYLES,
+    ...(context.closing ? ["css/close.css"] : []),
+    ...(options.styles ?? []),
+  ];
+  const head = [
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+    ...(options.kind === "private" ? ['<meta name="robots" content="noindex">'] : []),
+    `<title>${options.title}</title>`,
+    ...styles.map(stylesheet),
+    // The one script, only on a public page. Deferred: it runs once the page is read, and every
+    // part of the page works without it.
+    ...(options.kind === "public"
+      ? [`<script src="${assetPath("js/site.js")}" defer></script>`]
+      : []),
+  ];
+  return `<!doctype html>
+<html lang="en">
+<head>
+${head.join("\n")}
+</head>
+<body>
+${fillPart("shared/nav.html", context)}
+<main>
+${options.body}
+${context.closing ? fillPart("shared/close.html", context) : ""}
+</main>
+${fillPart("shared/foot.html", context)}
+</body>
+</html>
+`;
+}

@@ -1,0 +1,53 @@
+/* Footer on the light page ground */
+.kt-foot {
+  padding-block: 40px 56px;
+  background: var(--bg);
+}
+.kt-foot__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 40px;
+  flex-wrap: wrap;
+}
+.kt-foot__row > * {
+  min-width: 0;
+}
+.kt-foot__brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font: 500 26px / 1 var(--serif);
+  letter-spacing: -0.02em;
+  text-decoration: none;
+  color: var(--ink);
+}
+.kt-foot nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 28px;
+  font-size: 15px;
+}
+.kt-foot nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: none;
+  color: var(--ink-2);
+  transition: color 0.2s ease;
+}
+.kt-foot nav a:hover {
+  color: var(--ink);
+}
+.kt-foot__base {
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.kt-foot__legal {
+  max-width: 88ch;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}

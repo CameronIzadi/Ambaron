@@ -1,0 +1,441 @@
+/* Pricing page. Head, plan cards, compare table and questions after Granola's pricing page
+   (refs/granola-pricing-plans.png, -cards-foot, -compare, -questions); the Buying Pass as one wide card
+   under the row of plans after Clay's (refs/clay-pricing-wide-card.png), in the hero's Dawn colours.
+   Everything shares one content width of 1040px. */
+.kt-pricing__in {
+  max-width: 1040px;
+  margin-inline: auto;
+}
+
+/* Head: centred serif claim, one line under it, a lot of air before the cards */
+.kt-pricing__head {
+  padding-top: clamp(56px, 7.2vw, 104px);
+}
+.kt-pricing__intro {
+  display: grid;
+  justify-items: center;
+  gap: 20px;
+  text-align: center;
+}
+.kt-pricing__intro .h1 {
+  max-width: 13em;
+}
+.kt-pricing__intro .lead {
+  max-width: 30em;
+}
+
+/* Plans: two cards, rows shared through subgrid so prices, buttons and lists line up */
+.kt-pricing__plans {
+  padding-top: clamp(64px, 7.8vw, 112px);
+}
+.kt-pricing__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 20px;
+}
+@media (min-width: 720px) {
+  .kt-pricing__row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.kt-pricing__plan {
+  display: grid;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+  min-width: 0;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+}
+@media (max-width: 719px) {
+  .kt-pricing__plan + .kt-pricing__plan {
+    margin-top: 20px;
+  }
+}
+.kt-pricing__plan-top {
+  padding: 28px 32px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.kt-pricing__plan-name {
+  font: 500 19px / 1.3 var(--sans);
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.kt-pricing__plan-who {
+  margin-top: 4px;
+  font-size: 15.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+.kt-pricing__price {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 28px 32px 0;
+}
+.kt-pricing__fig {
+  font: 400 clamp(48px, 4.2vw, 60px) / 1 var(--serif);
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+.kt-pricing__unit {
+  font-size: 15.5px;
+  color: var(--ink-2);
+}
+.kt-pricing__act {
+  padding: 28px 32px 0;
+}
+.kt-pricing__list {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 32px 32px 36px;
+}
+.kt-pricing__list li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  font-size: 15.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.kt-pricing__list .kt-pricing__list-lead {
+  font-weight: 500;
+}
+@media (max-width: 479px) {
+  .kt-pricing__plan-top {
+    padding: 24px 24px 20px;
+  }
+  .kt-pricing__price {
+    padding: 24px 24px 0;
+  }
+  .kt-pricing__act {
+    padding: 24px 24px 0;
+  }
+  .kt-pricing__list {
+    padding: 28px 24px 32px;
+  }
+}
+
+/* The round check mark (cards and table), the plus that opens Plus's list, the dash for "not included" */
+.kt-pricing__tick,
+.kt-pricing__more {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+.kt-pricing__tick {
+  background: var(--accent-soft);
+}
+.kt-pricing__tick::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 5px;
+  width: 5px;
+  height: 9px;
+  border: solid var(--accent);
+  border-width: 0 1.75px 1.75px 0;
+  rotate: 45deg;
+}
+.kt-pricing__more {
+  background:
+    linear-gradient(#ffffff, #ffffff) center / 9px 1.75px no-repeat,
+    linear-gradient(#ffffff, #ffffff) center / 1.75px 9px no-repeat,
+    var(--ink);
+}
+.kt-pricing__dash {
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ink-3);
+  vertical-align: middle;
+}
+
+.kt-pricing__note {
+  margin-top: 28px;
+  text-align: center;
+  font-size: 15.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+  text-wrap: balance;
+}
+
+/* The Buying Pass: one wide Dawn card under the plans, the only colour on the page. The glow sits low on
+   the right, under the frosted cells, so no line of text is set on its brightest part. */
+.kt-pricing__pass {
+  margin-top: 48px;
+  padding: clamp(28px, 5vw, 56px);
+  --sun-x: 88%;
+  --sun-y: 102%;
+  --sun-w: 76%;
+  --sun-h: 84%;
+}
+@media (max-width: 959px) {
+  .kt-pricing__pass {
+    --sun-x: 96%;
+    --sun-y: 100%;
+    --sun-w: 110%;
+    --sun-h: 46%;
+  }
+}
+.kt-pricing__pass-top {
+  display: grid;
+  gap: 24px;
+}
+@media (min-width: 960px) {
+  .kt-pricing__pass-top {
+    grid-template-columns: 5fr 7fr;
+    gap: 40px;
+  }
+}
+.kt-pricing__pass-top > * {
+  min-width: 0;
+}
+.kt-pricing__pass .kt-pricing__price {
+  padding: 16px 0 0;
+}
+/* The pass cannot be bought yet: one quiet line under its price says so, and the card has no button */
+.kt-pricing__soon {
+  margin-top: 10px;
+  font-size: 15.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+.kt-pricing__pass-h {
+  font: 400 clamp(30px, 2.8vw, 40px) / 1.12 var(--serif);
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  text-wrap: balance;
+  max-width: 16em;
+}
+.kt-pricing__pass-line {
+  margin-top: 16px;
+  font-size: clamp(16.5px, 1.2vw, 18px);
+  line-height: 1.5;
+  color: var(--ink-2);
+  max-width: 32em;
+  text-wrap: pretty;
+}
+.kt-pricing__cells {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 40px;
+}
+@media (min-width: 600px) {
+  .kt-pricing__cells {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 960px) {
+  .kt-pricing__cells {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: 48px;
+  }
+}
+.kt-pricing__cell {
+  min-width: 0;
+  padding: 24px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, 0.06);
+}
+@media (max-width: 599px) {
+  .kt-pricing__cell {
+    padding: 20px;
+  }
+}
+.kt-pricing__cell h3 {
+  font: 500 18px / 1.3 var(--sans);
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.kt-pricing__cell p {
+  margin-top: 8px;
+  font-size: 15.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.kt-pricing__pass-foot {
+  margin-top: 40px;
+  padding-top: 24px;
+  border-top: 1px solid rgba(20, 20, 18, 0.14);
+  font-size: 15.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  max-width: 100%;
+}
+
+/* Compare: one bordered, rounded table, band rows per group, checks centred */
+.kt-pricing__sec {
+  padding-top: clamp(72px, 7.5vw, 116px);
+}
+.kt-pricing__sec:last-child {
+  padding-bottom: clamp(72px, 7.5vw, 116px);
+}
+.kt-pricing__sec-h {
+  text-align: center;
+  margin-bottom: clamp(32px, 4vw, 56px);
+}
+.kt-pricing__table {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.kt-pricing__table table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: 15.5px;
+  line-height: 1.4;
+}
+.kt-pricing__table col.kt-pricing__c1 {
+  width: 52%;
+}
+.kt-pricing__table col.kt-pricing__cv {
+  width: 24%;
+}
+.kt-pricing__table th,
+.kt-pricing__table td {
+  padding: 16px 24px;
+  text-align: center;
+  vertical-align: middle;
+  font-weight: 400;
+  color: var(--ink);
+}
+.kt-pricing__table th[scope="row"] {
+  text-align: left;
+}
+.kt-pricing__table thead th {
+  padding-block: 20px;
+  font-weight: 500;
+  font-size: 17px;
+}
+.kt-pricing__table thead th:first-child {
+  text-align: left;
+}
+.kt-pricing__table td,
+.kt-pricing__table thead th + th {
+  border-left: 1px solid var(--line);
+}
+.kt-pricing__table tbody tr > * {
+  border-top: 1px solid var(--line);
+}
+.kt-pricing__table .kt-pricing__band th {
+  padding-block: 12px;
+  background: var(--bg-2);
+  text-align: left;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.kt-pricing__table td .kt-pricing__tick {
+  vertical-align: middle;
+}
+@media (max-width: 599px) {
+  .kt-pricing__table table {
+    font-size: 14.5px;
+  }
+  .kt-pricing__table col.kt-pricing__c1 {
+    width: 44%;
+  }
+  .kt-pricing__table col.kt-pricing__cv {
+    width: 28%;
+  }
+  .kt-pricing__table th,
+  .kt-pricing__table td {
+    padding: 14px 8px;
+  }
+  .kt-pricing__table th[scope="row"],
+  .kt-pricing__table thead th:first-child,
+  .kt-pricing__table .kt-pricing__band th {
+    padding-left: 16px;
+  }
+  /* biome-ignore lint/style/noDescendingSpecificity: the design's own order, as the mock renders it */
+  .kt-pricing__table thead th {
+    font-size: 16px;
+  }
+}
+
+/* Questions: serif questions between hairlines, a chevron that turns, opened with no script */
+.kt-pricing__qs {
+  max-width: 768px;
+  margin-inline: auto;
+  border-top: 1px solid var(--line-2);
+}
+.kt-pricing__q {
+  border-bottom: 1px solid var(--line-2);
+}
+.kt-pricing__q summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 72px;
+  padding-block: 20px;
+  cursor: pointer;
+  list-style: none;
+  font: 400 clamp(20px, 1.7vw, 24px) / 1.3 var(--serif);
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.kt-pricing__q summary::-webkit-details-marker {
+  display: none;
+}
+.kt-pricing__q summary::marker {
+  content: "";
+}
+.kt-pricing__q summary svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--ink-2);
+  transition:
+    rotate 0.3s var(--ease),
+    color 0.2s ease;
+}
+.kt-pricing__q summary:hover svg {
+  color: var(--ink);
+}
+.kt-pricing__q[open] summary svg {
+  rotate: 180deg;
+}
+.kt-pricing__q summary:focus-visible {
+  outline-offset: 4px;
+}
+.kt-pricing__q::details-content {
+  block-size: 0;
+  overflow: hidden;
+  transition:
+    block-size 0.35s var(--ease),
+    content-visibility 0.35s allow-discrete;
+}
+.kt-pricing__q[open]::details-content {
+  block-size: auto;
+}
+.kt-pricing__a {
+  max-width: 40em;
+  padding: 0 44px 28px 0;
+  font-size: 16.5px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+@media (max-width: 599px) {
+  .kt-pricing__a {
+    padding-right: 0;
+  }
+}

@@ -1,22 +1,22 @@
-// The routes of the website: the start page, signing up, signing in and the buyer's settings.
-// docs/account.md is the contract. The pages are strings from src/account/pages.ts, and
-// everything that touches the database is in src/account/service.ts.
+// The website's private pages: signing up, signing in and the buyer's settings. docs/account.md
+// is the contract. The pages are strings from src/account/pages.ts, and everything that touches
+// the database is in src/account/service.ts. The public pages (home, pricing) and the site's
+// files are in src/http/site.ts, and the headers of both classes in src/site/policy.ts.
 
 import { BlockList, isIP } from "node:net";
 import type { Context, Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import {
   accountPage,
   deadLinkPage,
   linkPage,
+  plainStylesheet,
   refusedPage,
   signInAskedPage,
   signInForm,
   signUpDonePage,
   signUpForm,
   signUpLimitPage,
-  startPage,
 } from "../account/pages.js";
 import { normaliseUsPhone } from "../account/phone.js";
 import { signUpQrContent } from "../account/qr.js";
@@ -27,6 +27,7 @@ import {
   SIGNIN_LINK_PATH,
 } from "../account/service.js";
 import { signUpText } from "../account/signups.js";
+import { fromThisSite, PRIVATE_CSP, registerPagePath } from "../site/policy.js";
 
 export interface AccountHttpDeps {
   account: Account;
@@ -38,25 +39,15 @@ export interface AccountHttpDeps {
   clientAddressHeader?: string | undefined;
 }
 
-export const PAGE_CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+/**
+ * The private pages' header, under the name it had before src/site/policy.ts held both classes.
+ * Kept while code beside this file still imports it by that name; new code imports PRIVATE_CSP.
+ */
+export const PAGE_CSP = PRIVATE_CSP;
+export { fromThisSite };
 
-/** Every path the website answers on. The headers below are set for all of them. */
-const PATHS = [
-  "/",
-  "/signup",
-  "/signin",
-  `${SIGNIN_LINK_PATH}/*`,
-  "/account",
-  "/account/*",
-  "/signout",
-];
-
-/** A form here is a few short fields. Anything larger is turned away before it is read. */
-const MAX_FORM_BYTES = 8 * 1024;
-
-/** The whole answer to a form that is larger than that. Fixed words. */
-const FORM_TOO_LARGE = "That form is too large.";
+/** Every path of these pages. Each is a private page (src/site/policy.ts). */
+const PATHS = ["/signup", "/signin", `${SIGNIN_LINK_PATH}/*`, "/account", "/account/*", "/signout"];
 
 /** While the named header gives no usable address, that is logged at most this often. */
 export const UNREAD_ADDRESS_LOG_EVERY_MS = 60 * 60_000;
@@ -163,34 +154,41 @@ function clientAddress(
     : undefined;
 }
 
-/**
- * Whether a POST came from one of these pages and not from another site. The browser's
- * own word for it is Sec-Fetch-Site, which a page cannot set or change. Origin is read
- * only when that header is missing, as on an older browser, and a missing or "null"
- * Origin is let through: these pages send Referrer-Policy: no-referrer, and under it a
- * browser writes "null" as the Origin of a form it posts to its own site.
- */
-function fromThisSite(c: Context, baseUrl: string): boolean {
-  const site = c.req.header("sec-fetch-site");
-  if (site !== undefined) {
-    return site === "same-origin" || site === "none";
-  }
-  const origin = c.req.header("origin");
-  if (origin === undefined || origin === "null") {
-    return true;
-  }
-  try {
-    return origin === new URL(baseUrl).origin || new URL(origin).host === c.req.header("host");
-  } catch {
-    return false;
-  }
-}
-
 /** One named field of a posted form, when it is a plain string. */
 async function formField(c: Context, name: string): Promise<string | undefined> {
   const body = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
   const value = body[name];
   return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * The "One step left" page for a sign-up's code. POST /signup answers with it, and so does taking
+ * an invitation from the waitlist (src/http/waitlist.ts), which makes an ordinary sign-up.
+ */
+export function answerSignUpDone(
+  c: Context,
+  deps: Pick<AccountHttpDeps, "lineNumber">,
+  code: string,
+): Response | Promise<Response> {
+  const text = signUpText(code);
+  // The two ways a prepared text is written into an sms: address. Android takes ?body=
+  // and iPhone and Mac take &body=, so the one that fits the visitor's device is used.
+  // The number and the text are written out beside the button for a device where
+  // neither works.
+  const agent = c.req.header("user-agent") ?? "";
+  const android = /android/i.test(agent);
+  // A phone cannot scan its own screen, so it is shown the button before the QR code.
+  // A guess from the user agent is enough: a wrong one only changes the order, and an
+  // iPad that calls itself a Mac gets the laptop's order with the button still there.
+  const onPhone = android || /iphone|ipod|mobile/i.test(agent);
+  const line = deps.lineNumber
+    ? {
+        number: deps.lineNumber,
+        href: `sms:${deps.lineNumber}${android ? "?" : "&"}body=${encodeURIComponent(text)}`,
+        scan: signUpQrContent(deps.lineNumber, text),
+      }
+    : undefined;
+  return c.html(signUpDonePage({ text, line, onPhone }));
 }
 
 /** Adds the website's routes to the app. */
@@ -214,35 +212,11 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     }
   };
 
+  // The pages' stylesheet is found now, so a missing file stops the start.
+  plainStylesheet();
   for (const path of PATHS) {
-    // Set before a handler runs, so that an answer the app's error handler makes for one
-    // of these pages carries the same headers as the page would have.
-    app.use(path, async (c, next) => {
-      c.header("Content-Security-Policy", PAGE_CSP);
-      c.header("X-Content-Type-Options", "nosniff");
-      c.header("Referrer-Policy", "no-referrer");
-      if (c.req.path !== "/") {
-        // Everything but the start page is a form, an answer to one, or behind a link or
-        // a session. None of it should be kept by a browser or anything in between.
-        c.header("Cache-Control", "no-store");
-      }
-      if (c.req.method === "POST" && !fromThisSite(c, deps.baseUrl)) {
-        return c.html(refusedPage(), 403);
-      }
-      await next();
-    });
-    app.post(
-      path,
-      bodyLimit({
-        maxSize: MAX_FORM_BYTES,
-        // An answer made here goes out through this request's own context, so it carries
-        // the headers set above. The limit's own answer is a bare response without them.
-        onError: (c) => c.text(FORM_TOO_LARGE, 413),
-      }),
-    );
+    registerPagePath(app, path, "private", { baseUrl: deps.baseUrl, refused: refusedPage });
   }
-
-  app.get("/", (c) => c.html(startPage()));
 
   app.get("/signup", (c) => c.html(signUpForm()));
 
@@ -258,25 +232,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
         ? c.html(signUpForm("email"), 400)
         : c.html(signUpLimitPage(), 429);
     }
-    const text = signUpText(result.code);
-    // The two ways a prepared text is written into an sms: address. Android takes ?body=
-    // and iPhone and Mac take &body=, so the one that fits the visitor's device is used.
-    // The number and the text are written out beside the button for a device where
-    // neither works.
-    const agent = c.req.header("user-agent") ?? "";
-    const android = /android/i.test(agent);
-    // A phone cannot scan its own screen, so it is shown the button before the QR code.
-    // A guess from the user agent is enough: a wrong one only changes the order, and an
-    // iPad that calls itself a Mac gets the laptop's order with the button still there.
-    const onPhone = android || /iphone|ipod|mobile/i.test(agent);
-    const line = deps.lineNumber
-      ? {
-          number: deps.lineNumber,
-          href: `sms:${deps.lineNumber}${android ? "?" : "&"}body=${encodeURIComponent(text)}`,
-          scan: signUpQrContent(deps.lineNumber, text),
-        }
-      : undefined;
-    return c.html(signUpDonePage({ text, line, onPhone }));
+    return answerSignUpDone(c, deps, result.code);
   });
 
   app.get("/signin", (c) => c.html(signInForm()));

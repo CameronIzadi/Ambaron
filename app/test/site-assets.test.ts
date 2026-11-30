@@ -1,0 +1,188 @@
+// The website's files (src/site/assets.ts) and the reader of its parts (src/site/parts.ts): what is
+// served and how, what is refused, and that every file the pages name is in the repository, beside
+// the build and outside what a deploy removes.
+
+import { execFileSync } from "node:child_process";
+import { readdirSync, statSync } from "node:fs";
+import { join, posix, relative } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Hono } from "hono";
+import { describe, expect, it } from "vitest";
+import { registerSite } from "../src/http/site.js";
+import {
+  ASSET_NOT_FOUND,
+  addressStylesheet,
+  assetNamed,
+  assetPath,
+  SITE_FOLDER,
+  SiteFileError,
+  siteAssets,
+} from "../src/site/assets.js";
+import { homePage } from "../src/site/home.js";
+import { sitePage } from "../src/site/layout.js";
+import { checkPart, fillPart } from "../src/site/parts.js";
+import { pricingPage } from "../src/site/pricing.js";
+
+const APP = fileURLToPath(new URL("../", import.meta.url));
+
+function app(): Hono {
+  const served = new Hono();
+  registerSite(served, { baseUrl: "https://ambaron.test" });
+  return served;
+}
+
+describe("the site's files", () => {
+  it("are served at an address with a hash of their bytes, kept for a year", async () => {
+    const address = assetPath("css/base.css");
+    expect(address).toMatch(/^\/assets\/base\.[0-9a-f]{10}\.css$/);
+    const response = await app().request(address);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/css; charset=utf-8");
+    expect(response.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
+  it("answers an address it does not serve, or one that tries to leave the folder, with 404", async () => {
+    const served = app();
+    for (const path of [
+      "/assets/base.0000000000.css",
+      "/assets/nothing.css",
+      "/assets/..%2f..%2fpackage.json",
+      "/assets/..%2fparts%2fshared%2fnav.html",
+      "/assets/%2e%2e%2f%2e%2e%2fpackage.json",
+      "/assets/",
+    ]) {
+      const response = await served.request(path);
+      expect(response.status, path).toBe(404);
+      if (path !== "/assets/") {
+        expect(await response.text(), path).toBe(ASSET_NOT_FOUND);
+      }
+    }
+    expect(assetNamed("../../package.json")).toBeUndefined();
+  });
+
+  it("throws for a file a page names that does not exist", () => {
+    expect(() => assetPath("css/nothing.css")).toThrow(SiteFileError);
+    expect(() => assetPath("../package.json")).toThrow(SiteFileError);
+    expect(() =>
+      sitePage({ title: "x", kind: "public", body: "", styles: ["css/nothing.css"] }),
+    ).toThrow(SiteFileError);
+  });
+
+  it("serves the fonts from the app, with each url() in a sheet rewritten to its address", async () => {
+    const css = await (await app().request(assetPath("css/fonts.css"))).text();
+    const urls = [...css.matchAll(/url\("([^"]+)"\)/g)].map((m) => String(m[1]));
+    expect(urls).toHaveLength(4);
+    for (const url of urls) {
+      expect(url).toMatch(/^\/assets\/[a-z0-9-]+\.[0-9a-f]{10}\.woff2$/);
+    }
+    expect(css).toContain("font-display: swap");
+    // A url() to anything the site does not serve stops the start.
+    for (const bad of [
+      'a { background: url("data:image/svg+xml;utf8,<svg/>") }',
+      'a { background: url("https://fonts.gstatic.com/x.woff2") }',
+      'a { background: url("/assets/x.woff2") }',
+      'a { background: url("../fonts/missing.woff2") }',
+    ]) {
+      expect(() => addressStylesheet("css/x.css", bad), bad).toThrow(SiteFileError);
+    }
+    // A comment that mentions url() is not read as one.
+    expect(addressStylesheet("css/x.css", "/* url() */ a { color: red }")).not.toContain("url(");
+  });
+
+  it("names no other host in any stylesheet", () => {
+    for (const asset of siteAssets().values()) {
+      if (asset.file.endsWith(".css")) {
+        const text = new TextDecoder().decode(asset.body);
+        expect(text, asset.file).not.toMatch(/(?:https?:)?\/\/[a-z0-9]/i);
+        expect(text, asset.file).not.toMatch(/@import/);
+      }
+    }
+  });
+
+  it("are found from the module, so the built server finds the same folder", () => {
+    expect(posix.normalize(SITE_FOLDER.replaceAll("\\", "/"))).toBe(
+      posix.normalize(join(APP, "site/").replaceAll("\\", "/")),
+    );
+    // dist/site/assets.js is as far below app/ as src/site/assets.ts is.
+    const fromDist = fileURLToPath(
+      new URL("../../site/", pathToFileURL(join(APP, "dist", "site", "assets.js"))),
+    );
+    expect(fromDist.replaceAll("\\", "/")).toBe(join(APP, "site/").replaceAll("\\", "/"));
+  });
+
+  it("are all in the repository: none is ignored by git", () => {
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) walk(path);
+        else files.push(relative(APP, path).replaceAll("\\", "/"));
+      }
+    };
+    walk(SITE_FOLDER);
+    expect(files.length).toBeGreaterThan(20);
+    for (const file of [
+      "site/css/fonts.css",
+      "site/css/plain.css",
+      "site/js/site.js",
+      "site/img/p-01.jpg",
+      "site/parts/shared/nav.html",
+      "site/fonts/inter-OFL.txt",
+    ]) {
+      expect(files).toContain(file);
+    }
+    // git check-ignore lists the paths it ignores and exits 1 when it ignores none.
+    let ignored = "";
+    try {
+      ignored = execFileSync("git", ["check-ignore", "--", ...files], {
+        cwd: APP,
+        encoding: "utf8",
+      });
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      expect(status).toBe(1);
+    }
+    expect(ignored).toBe("");
+  });
+});
+
+describe("the parts", () => {
+  it("are filled for the page they are on", () => {
+    const nav = fillPart("shared/nav.html", { page: "pricing", closing: true, signedIn: false });
+    expect(nav).toContain('<a href="/pricing" aria-current="page">Pricing</a>');
+    expect(nav).toContain('<a href="/#what">Product</a>');
+    expect(nav).toContain('href="#close">Get started</a>');
+    expect(nav).not.toContain("Account");
+    const signedIn = fillPart("shared/nav.html", {
+      page: "account",
+      closing: false,
+      signedIn: true,
+    });
+    expect(signedIn).toContain('href="/account" aria-current="page">Account</a>');
+    expect(signedIn).not.toContain("Log in");
+    const elsewhere = fillPart("shared/nav.html", { closing: false, signedIn: false });
+    expect(elsewhere).toContain('href="/#start">Get started</a>');
+    expect(elsewhere).not.toMatch(/@@|<!--@/);
+  });
+
+  it("refuse, by the part's name, a token, a flag or a block they cannot read", () => {
+    for (const bad of [
+      "@@img:nothing@@",
+      "@@href:nowhere@@",
+      "@@p-01@@",
+      "<!--@if nobody-->x<!--@end-->",
+      "<!--@if pricing-->x",
+      "@@href:home#Bad Anchor@@",
+    ]) {
+      expect(() => checkPart("test/part.html", bad), bad).toThrow(/test\/part\.html/);
+    }
+    expect(() => checkPart("test/part.html", '<img src="@@img:p-01@@">')).not.toThrow();
+  });
+
+  it("build both public pages, with every token filled", () => {
+    for (const html of [homePage(), pricingPage()]) {
+      expect(html).not.toMatch(/@@|<!--@|biome-ignore/);
+    }
+  });
+});

@@ -1,0 +1,111 @@
+/* The private pages as they were before the site's design reached them (signing up, signing in,
+   the texted link and the account): the colours of the product brief, light only. Moved here from an
+   inline <style>, which the pages' header no longer allows. */
+body {
+  margin: 0;
+  background: #faf9f5;
+  color: #141413;
+  font:
+    17px / 1.5 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+}
+main {
+  max-width: 26rem;
+  margin: 0 auto;
+  padding: 2.5rem 1.25rem;
+}
+h1 {
+  font-size: 1.5rem;
+  line-height: 1.2;
+  margin: 0 0 1rem;
+}
+p {
+  color: #4c4b45;
+  margin: 0 0 1rem;
+}
+a {
+  color: #c15f3c;
+}
+label {
+  display: block;
+  font-weight: 600;
+  margin: 0 0 0.4rem;
+}
+input[type="text"],
+input[type="tel"],
+input[type="email"] {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.8rem;
+  border: 1px solid #cfccc0;
+  border-radius: 10px;
+  background: #fff;
+  color: #141413;
+  font: inherit;
+  margin: 0 0 1rem;
+}
+button,
+.button {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.9rem 1rem;
+  border: 0;
+  border-radius: 10px;
+  background: #c15f3c;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+button.plain {
+  background: transparent;
+  color: #c15f3c;
+  border: 1px solid #c15f3c;
+}
+.box {
+  background: #fff;
+  border: 1px solid #e3e0d6;
+  border-radius: 10px;
+  padding: 1rem;
+  margin: 0 0 1rem;
+}
+.box p:last-child {
+  margin: 0;
+}
+.value {
+  color: #141413;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.small {
+  font-size: 0.85rem;
+  color: #6b6a64;
+}
+.brand {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #141413;
+  margin: 0 0 2rem;
+}
+.error {
+  color: #9a3412;
+}
+.scan {
+  text-align: center;
+}
+.qr {
+  display: block;
+  margin: 0 auto 1rem;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid #e3e0d6;
+  border-radius: 10px;
+}
+form {
+  margin: 0 0 1rem;
+}

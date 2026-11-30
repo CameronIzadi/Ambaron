@@ -1,37 +1,18 @@
-// The pages of the website, as strings. Every word on them is fixed here, and every value
-// that is not (the buyer's email address, the code, their number) goes through escapeHtml.
-// There is no script and no outside file: the headers forbid both, and the pages need neither.
+// The private pages of the website, as strings. Every word on them is fixed here, and every
+// value that is not (the buyer's email address, the code, their number) goes through escapeHtml.
+// There is no script: the header forbids it (PRIVATE_CSP in src/site/policy.ts), and the pages
+// need none. Their one stylesheet is the site's own file, site/css/plain.css.
 
+import { assetPath } from "../site/assets.js";
+import { escapeHtml } from "../site/html.js";
 import { qrSvg } from "./qr.js";
 
-export function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
+export { escapeHtml };
 
-// The colours of the product brief: off-white, ink and clay. Light only.
-const STYLE = `body{margin:0;background:#faf9f5;color:#141413;font:17px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:26rem;margin:0 auto;padding:2.5rem 1.25rem}
-h1{font-size:1.5rem;line-height:1.2;margin:0 0 1rem}
-p{color:#4c4b45;margin:0 0 1rem}
-a{color:#c15f3c}
-label{display:block;font-weight:600;margin:0 0 .4rem}
-input[type=text],input[type=tel],input[type=email]{box-sizing:border-box;width:100%;padding:.8rem;border:1px solid #cfccc0;border-radius:10px;background:#fff;color:#141413;font:inherit;margin:0 0 1rem}
-button,.button{display:block;box-sizing:border-box;width:100%;padding:.9rem 1rem;border:0;border-radius:10px;background:#c15f3c;color:#fff;font:inherit;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}
-button.plain{background:transparent;color:#c15f3c;border:1px solid #c15f3c}
-.box{background:#fff;border:1px solid #e3e0d6;border-radius:10px;padding:1rem;margin:0 0 1rem}
-.box p:last-child{margin:0}
-.value{color:#141413;font-weight:600;overflow-wrap:anywhere}
-.small{font-size:.85rem;color:#6b6a64}
-.brand{font-weight:700;letter-spacing:.02em;color:#141413;margin:0 0 2rem}
-.error{color:#9a3412}
-.scan{text-align:center}
-.qr{display:block;margin:0 auto 1rem;max-width:100%;height:auto;border:1px solid #e3e0d6;border-radius:10px}
-form{margin:0 0 1rem}`;
+/** The address of the pages' stylesheet. Throws when the file is missing. */
+export function plainStylesheet(): string {
+  return assetPath("css/plain.css");
+}
 
 function page(title: string, body: string): string {
   return `<!doctype html>
@@ -41,7 +22,7 @@ function page(title: string, body: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${escapeHtml(title)}</title>
-<style>${STYLE}</style>
+<link rel="stylesheet" href="${plainStylesheet()}">
 </head>
 <body><main>
 <p class="brand">Ambaron</p>
@@ -50,22 +31,13 @@ ${body}
 </html>`;
 }
 
-/** The one field a sign-up asks for. On the start page and on the sign-up page alike. */
+/** The one field a sign-up asks for, on the sign-up page. The home page has its own, from the design. */
 function emailForm(button: string): string {
   return `<form method="post" action="/signup">
 <label for="email">Your email address</label>
 <input type="email" id="email" name="email" maxlength="254" autocomplete="email" required>
 <button type="submit">${escapeHtml(button)}</button>
 </form>`;
-}
-
-export function startPage(): string {
-  return page(
-    "Ambaron",
-    `<h1>Ambaron is the AI advocate for car buyers.</h1>
-${emailForm("Get started")}
-<p>Already texting Ambaron? <a href="/signin">Sign in</a></p>`,
-  );
 }
 
 export function signUpForm(problem?: "email"): string {

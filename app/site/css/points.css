@@ -1,0 +1,337 @@
+.kt-points .head .h2 {
+  max-width: 30ch;
+}
+.kt-points .head .lead {
+  max-width: 52ch;
+}
+.kt-points__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.kt-points__row > li {
+  min-width: 0;
+  display: flex;
+}
+/* Three columns only where each card is at least about 320px wide; between 640 and 1099 each card
+   lies on its side (text left, fragment right) so the fragment keeps its full size (rules at the end of this block) */
+@media (min-width: 1100px) {
+  .kt-points__row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.kt-points__card {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 16px 40px -24px rgba(20, 20, 18, 0.18);
+  transition:
+    transform 0.35s var(--ease),
+    box-shadow 0.35s var(--ease);
+}
+
+/* Visual area: fixed height so the three cards line up; the fragment is cropped by the card */
+.kt-points__vis {
+  position: relative;
+  height: 292px;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--card);
+  container-type: inline-size;
+}
+.kt-points__vis::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+  filter: blur(28px);
+  opacity: 0.85;
+  transition:
+    opacity 0.35s var(--ease),
+    transform 0.5s var(--ease);
+}
+/* Each glow is a soft field of its Dawn token plus a denser core (the same hue, a little more chroma) */
+.kt-points__vis--sky {
+  background:
+    radial-gradient(80% 85% at 50% 95%, var(--dawn-sky), rgba(223, 232, 245, 0)), var(--card);
+}
+.kt-points__vis--sky::before {
+  inset: 22% -6% -40%;
+  background: radial-gradient(closest-side, var(--dawn-sky) 20%, rgba(223, 232, 245, 0));
+  /* biome-ignore lint/suspicious/noDuplicateProperties: the first background is for a browser without relative colours */
+  background: radial-gradient(
+    closest-side,
+    oklch(from var(--dawn-sky) calc(l - 0.08) calc(c * 3) h) 24%,
+    rgba(223, 232, 245, 0)
+  );
+}
+.kt-points__vis--sun {
+  background:
+    radial-gradient(85% 80% at 85% 20%, rgba(255, 208, 162, 0.5), rgba(255, 208, 162, 0)),
+    var(--card);
+}
+.kt-points__vis--sun::before {
+  inset: 10% -30% 24% 30%;
+  opacity: 0.7;
+  background: radial-gradient(closest-side, var(--dawn-sun-3) 25%, rgba(255, 208, 162, 0));
+}
+.kt-points__vis--rose {
+  background:
+    radial-gradient(70% 90% at 0% 40%, var(--dawn-rose), rgba(248, 223, 226, 0)), var(--card);
+}
+.kt-points__vis--rose::before {
+  inset: -10% 50% -10% -30%;
+  background: radial-gradient(closest-side, var(--dawn-rose) 20%, rgba(248, 223, 226, 0));
+  /* biome-ignore lint/suspicious/noDuplicateProperties: the first background is for a browser without relative colours */
+  background: radial-gradient(
+    closest-side,
+    oklch(from var(--dawn-rose) calc(l - 0.04) calc(c * 1.8) h) 24%,
+    rgba(248, 223, 226, 0)
+  );
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kt-points__card:hover {
+    transform: translateY(-3px);
+    box-shadow:
+      0 0 0 1px var(--line-2),
+      0 22px 48px -26px rgba(20, 20, 18, 0.24);
+  }
+  .kt-points__card:hover .kt-points__vis::before {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  .kt-points__card:hover .kt-points__vis--sun::before {
+    opacity: 0.85;
+  }
+}
+
+.kt-points__txt {
+  display: grid;
+  gap: 8px;
+  padding: 24px 24px 32px;
+  min-width: 0;
+}
+.kt-points__t {
+  font: 600 17px / 1.3 var(--sans);
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.kt-points__d {
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  text-wrap: pretty;
+  max-width: 40ch;
+}
+
+/* Message bubbles (iMessage colours, 18px radius, tails) */
+.kt-points__b {
+  position: relative;
+  z-index: 0;
+  width: fit-content;
+  max-width: 78%;
+  padding: 8px 13px 9px;
+  border-radius: 18px;
+  font: 400 14px / 1.36 var(--sans);
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
+  font-size: clamp(13px, 3.9cqi, 14px);
+}
+.kt-points__b--in {
+  background: #e9e9eb;
+  color: #000000;
+  margin-right: auto;
+}
+.kt-points__b--out {
+  background: #006fe6;
+  color: #ffffff;
+  margin-left: auto;
+}
+/* Tail: a square with a quarter circle cut from its top corner, so it needs no ground colour */
+.kt-points__b::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  width: 26px;
+  height: 22px;
+  background: inherit;
+}
+.kt-points__b--out::before {
+  right: -8px;
+  -webkit-mask: radial-gradient(circle 20.5px at 38px 4px, transparent 20px, #000 20.5px);
+  mask: radial-gradient(circle 20.5px at 38px 4px, transparent 20px, #000 20.5px);
+}
+.kt-points__b--in::before {
+  left: -8px;
+  -webkit-mask: radial-gradient(circle 20.5px at -12px 4px, transparent 20px, #000 20.5px);
+  mask: radial-gradient(circle 20.5px at -12px 4px, transparent 20px, #000 20.5px);
+}
+
+/* Card 1: a phone, cropped by the bottom edge */
+.kt-points__phone {
+  position: absolute;
+  top: 36px;
+  left: 50%;
+  width: min(280px, calc(100% - 48px));
+  height: 360px;
+  transform: translateX(-50%);
+  padding: 7px;
+  border-radius: 46px;
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow:
+    0 0 0 1px rgba(20, 20, 18, 0.09),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.8),
+    0 18px 40px -20px rgba(36, 71, 107, 0.3);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.kt-points__screen {
+  height: 100%;
+  border-radius: 39px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(20, 20, 18, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 30px 18px 0;
+}
+.kt-points__screen .kt-points__b {
+  max-width: 82%;
+}
+.kt-points__screen .kt-points__b--out {
+  margin-bottom: 4px;
+}
+
+/* Card 2: the quote slip, cropped by the right edge, then the yes */
+.kt-points__ask {
+  position: absolute;
+  inset: 32px 0 0 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 24px;
+}
+.kt-points__slip {
+  margin-right: -48px;
+  padding: 20px 22px;
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 16px 40px -24px rgba(122, 58, 32, 0.28);
+  display: grid;
+  gap: 2px;
+  margin-bottom: 12px;
+}
+.kt-points__slip-k {
+  font: 500 13px / 1.3 var(--sans);
+  color: var(--ink-3);
+}
+.kt-points__slip-v {
+  font: 500 40px / 1.15 var(--mono);
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.kt-points__slip-ok {
+  font: 500 13.5px / 1.3 var(--sans);
+  color: var(--accent);
+  margin-top: 4px;
+}
+
+/* Card 3: the log, cropped by the right and bottom edges */
+.kt-points__log {
+  position: absolute;
+  top: 36px;
+  left: 40px;
+  width: calc(100% - 16px);
+  height: 300px;
+  border-radius: 14px;
+}
+.kt-points__log ol {
+  display: grid;
+}
+.kt-points__log li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  padding: 13px 48px 13px 16px;
+  border-bottom: 1px solid var(--line);
+  font: 400 13.5px / 1.4 var(--sans);
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  font-size: clamp(12.5px, 3.75cqi, 13.5px);
+}
+.kt-points__log li:last-child {
+  border-bottom: 0;
+}
+.kt-points__log time {
+  font: 400 12px / 1.4 var(--mono);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.kt-points__log b {
+  font-weight: 500;
+}
+
+/* Side-on cards between 640 and 1099 (see the note at the top) */
+@media (min-width: 640px) and (max-width: 1099px) {
+  .kt-points__card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    align-items: center;
+  }
+  .kt-points__vis {
+    order: 2;
+  }
+  .kt-points__txt {
+    order: 1;
+    padding: 32px 40px;
+  }
+  /* keep the glows off the seam between text and fragment */
+  .kt-points__vis--sky {
+    background:
+      radial-gradient(55% 85% at 56% 95%, var(--dawn-sky), rgba(223, 232, 245, 0)), var(--card);
+  }
+  .kt-points__vis--sky::before {
+    inset: 22% 16% -40%;
+  }
+  .kt-points__vis--rose {
+    background:
+      radial-gradient(50% 90% at 34% 40%, var(--dawn-rose), rgba(248, 223, 226, 0)), var(--card);
+  }
+  .kt-points__vis--rose::before {
+    inset: 0 44% -10% 10%;
+  }
+}
+
+/* Phones (stacked cards): the bubbles wrap to more lines here, so the fixed 292px crop sliced the third
+   bubble through a line of text and, below 375px, hid the log's last row. Show the whole thread with
+   room below it, and the log's last row; both frames still run off the bottom edge. */
+@media (max-width: 639px) {
+  .kt-points__vis--sky {
+    height: 352px;
+  }
+  .kt-points__d {
+    font-size: 15px;
+  }
+}
+@media (max-width: 374px) {
+  .kt-points__vis--rose {
+    height: 340px;
+  }
+  .kt-points__log {
+    height: 320px;
+  }
+}

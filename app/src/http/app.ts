@@ -22,6 +22,7 @@ import { InboundEvent, type PassChanged } from "../events/types.js";
 import { type AccountHttpDeps, registerAccount } from "./account.js";
 import { registerDevViewer } from "./dev-viewer.js";
 import type { HealthCheck } from "./health.js";
+import { registerSite } from "./site.js";
 
 export interface HttpDeps {
   router: Router;
@@ -78,7 +79,7 @@ export interface HttpDeps {
         onOutcome: (outcome: SendOutcome) => Promise<unknown>;
       }
     | undefined;
-  /** The website: the start page, signing up, signing in and the buyer's settings. */
+  /** The website: the home and pricing pages, signing up, signing in and the buyer's settings. */
   account?: AccountHttpDeps | undefined;
   /** The app's clock. Defaults to the system's. */
   now?: (() => Date) | undefined;
@@ -471,6 +472,8 @@ export function createHttpApp(deps: HttpDeps): Hono {
   }
 
   if (deps.account) {
+    // The public pages and the site's files, then the private pages, which share the stylesheets.
+    registerSite(app, { baseUrl: deps.account.baseUrl });
     registerAccount(app, deps.account);
   }
 

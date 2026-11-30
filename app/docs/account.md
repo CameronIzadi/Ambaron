@@ -14,11 +14,10 @@ Everything else here is the lead's design and is listed again at the end as choi
 
 ## The pages
 
-The same server that takes the webhooks serves them. There is no separate site and no script on any page. The one picture, the QR code after sign-up, is drawn by the server as an inline `<svg>` element, so nothing is loaded for it.
+The same server that takes the webhooks serves them. There is no separate site. The pages here are the site's private pages: they load no script, only the site's own stylesheet, served by the app (`src/site/`, rule 11). The one picture, the QR code after sign-up, is drawn by the server as an inline `<svg>` element, so nothing is loaded for it. The home page and the pricing page are the site's public pages, served from `src/http/site.ts`.
 
 | Path                        | What it is                                                                                                                                                                                                                                                                                                                                                                         |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /`                     | The start page: one line on what Ambaron is ("Ambaron is the AI advocate for car buyers."), the one email field with a button that posts to `/signup`, and a link to sign in.                                                                                                                                                                                                      |
 | `GET /signup`               | A form with one field, the buyer's email address.                                                                                                                                                                                                                                                                                                                                  |
 | `POST /signup`              | Takes the email address and answers with the page that starts the conversation: a QR code that the buyer's phone's camera reads, a button that opens their messages app, each with a text to Ambaron ready to send, and the number and the text written out below them for a phone that will open neither. A wide screen gets the QR code first and a phone gets the button first. |
 | `GET /signin`               | A form with one field, the buyer's phone number.                                                                                                                                                                                                                                                                                                                                   |
@@ -41,7 +40,7 @@ The same server that takes the webhooks serves them. There is no separate site a
 8. **The settings page shows only the buyer's own things:** their number with all but the last four digits hidden, the email address from their sign-up marked as not verified (there is no way to change it there yet), the switch with a plain sentence on what it does, and a sign-out button. The sentence says that the buyer's messages are still kept either way, because they are their conversation and Ambaron's memory, and that turning the switch off stops the record of how Ambaron worked on them from being written and keeps their conversations out of anything read to improve Ambaron.
 9. **The switch is changed by one function, as the owner.** The run role has no right to change that column, so nothing a model does can change it. The page calls the function with the customer id taken from the session and from nowhere else.
 10. **None of the tables behind this can be read or written by a run.** Sign-in tokens and sessions are not customer data a model needs. The run role gets no grant on them, and a test fails if it is ever given one.
-11. **Every page sends:** `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and, on any page behind a link or a session, `Cache-Control: no-store`. Every value written into a page is escaped.
+11. **Every page sends:** `Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` (`PRIVATE_CSP` in `src/site/policy.ts`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. No page has a script, an inline `<style>` or a `style` attribute. Every value written into a page is escaped.
 12. **Errors here follow the house rule:** fixed words, no token, no phone number, no provider's words.
 
 ## Signing up, and the buyer's first text
@@ -93,7 +92,7 @@ One fixed wording, with the link put in by code:
 
 ## The look
 
-The pages use the colours of the product brief: off-white `#faf9f5`, ink `#141413`, clay `#c15f3c`. Light only. Styles are inline in a `<style>` element, with no outside font or file.
+The pages use the colours of the product brief: off-white `#faf9f5`, ink `#141413`, clay `#c15f3c`. Light only. Their styles are one stylesheet, `site/css/plain.css`, served by the app at an address with a hash of the file; nothing comes from another site.
 
 ## How the code differs from this file, and what it chose
 
@@ -106,7 +105,6 @@ Written by the implementer of the pages (rules 1 to 14, 16 and 18), 2026-11-15. 
 - **Rule 3, the message history.** The text is kept in the buyer's thread as an approval text is: the fixed wording with a placeholder where the link went. A later run can see that a link was sent and never the link.
 - **Rule 2, the same path.** The answer is sent before any work is done, and the lookup and the send run behind it. A request is lost if the process dies in that moment.
 - **Rule 7, forms before a session.** The three forms that have no session yet (sign up, ask for a link, the tap) cannot carry a token tied to one. Every `POST` to these pages is refused when the browser marks it as coming from another site (`Sec-Fetch-Site`, and `Origin` where that header is missing). A browser that sends neither is let through. The two forms that need no session at all, `/signup` and `/signin`, are open to anyone on purpose, so a request from another site can do nothing a person could not do by typing into the form: at worst one sign-in text to a customer's own phone, inside the limits. That is why they carry no token of their own.
-- **Rule 11, `no-store`.** Sent on every page but the start page, which is more than the rule asks.
 - **Rule 6, the cookie's name.** `__Host-ambaron_session` when the address is `https`, which makes the browser hold it to `Secure`, `Path=/` and no domain. `ambaron_session` on plain `http`.
 - **Rule 10 and the architecture test.** `signups` has no customer id, and the test's one list for such a table demands that runs may read it. So the test has a second, stricter list for it: row security on, no policy, no grant. `signin_links` and `web_sessions` have the usual policy and no grant.
 - **Rule 14.** The code is eight characters from 31 letters and digits (no I, L, O, 0 or 1), such as `K7QM-2XHD`.
@@ -141,7 +139,7 @@ Written by the implementer of the pages (rules 1 to 14, 16 and 18), 2026-11-15. 
 - The buyer's searches, their preferences, or deleting their data from the page.
 - A sign-in for the owner of Ambaron to read conversations in production.
 - Verifying the email address, sending anything to it, and changing it on the settings page.
-- A privacy policy and terms. The start page links to neither until they are written.
+- A privacy policy and terms. The site's footer links to `/terms` and `/privacy`, which a later piece builds.
 - Asking for the link in the chat.
 
 ## What cannot be tried on a developer's machine

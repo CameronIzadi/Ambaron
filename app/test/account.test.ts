@@ -28,8 +28,9 @@ import {
   webSessions,
 } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
-import { PAGE_CSP, registerAccount, UNREAD_ADDRESS_LINE } from "../src/http/account.js";
+import { registerAccount, UNREAD_ADDRESS_LINE } from "../src/http/account.js";
 import { Vault } from "../src/secrets/vault.js";
+import { PRIVATE_CSP } from "../src/site/policy.js";
 import {
   everythingTheModelSaw,
   freshDatabase,
@@ -247,17 +248,19 @@ describe("the typed phone number", () => {
 });
 
 describe("the pages' headers (rules 11 and 12)", () => {
-  it("sends the fixed headers on every page, and no-store on all but the start page", async () => {
+  // The start page is now the site's public home page, with headers of its own
+  // (test/site-pages.test.ts). Every page here is a private page.
+  it("sends the fixed headers and no-store on every page", async () => {
     const h = harness(database);
-    for (const path of ["/", "/signup", "/signin", `/sign-in-link/${"x".repeat(43)}`, "/account"]) {
+    for (const path of ["/signup", "/signin", `/sign-in-link/${"x".repeat(43)}`, "/account"]) {
       const response = await h.ambaron.http.request(path);
-      expect(response.headers.get("content-security-policy"), path).toBe(PAGE_CSP);
+      expect(response.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
       expect(response.headers.get("x-content-type-options"), path).toBe("nosniff");
       expect(response.headers.get("referrer-policy"), path).toBe("no-referrer");
-      expect(response.headers.get("cache-control"), path).toBe(path === "/" ? null : "no-store");
+      expect(response.headers.get("cache-control"), path).toBe("no-store");
     }
-    expect(PAGE_CSP).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    expect(PRIVATE_CSP).toBe(
+      "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     );
     // Other routes are left as they were.
     expect((await h.ambaron.http.request("/health")).headers.get("content-security-policy")).toBe(
@@ -274,7 +277,7 @@ describe("the pages' headers (rules 11 and 12)", () => {
     );
     const response = await h.ambaron.http.request(`/sign-in-link/${token}`);
     expect(response.status).toBe(500);
-    expect(response.headers.get("content-security-policy")).toBe(PAGE_CSP);
+    expect(response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -283,12 +286,22 @@ describe("the pages' headers (rules 11 and 12)", () => {
     expect(said).not.toContain("5551000001");
   });
 
-  it("has no script and no outside file on any page", async () => {
+  // The one file the pages load is the site's own stylesheet, served by the app: no script, no
+  // inline style and nothing from another site.
+  it("has no script, no inline style and no outside file on any page", async () => {
     const h = harness(database);
-    for (const path of ["/", "/signup", "/signin"]) {
+    for (const path of ["/signup", "/signin"]) {
       const html = await (await h.ambaron.http.request(path)).text();
-      expect(html, path).not.toMatch(/<script|<link|<img|src=|@import|url\(/i);
-      expect(html, path).toContain("#faf9f5");
+      expect(html, path).not.toMatch(/<script|<style|\sstyle=|<img|src=|@import|url\(|https?:/i);
+      const links = [...html.matchAll(/<link [^>]*>/g)].map((m) => m[0]);
+      expect(links, path).toHaveLength(1);
+      const sheet = /^<link rel="stylesheet" href="(\/assets\/plain\.[0-9a-f]{10}\.css)">$/.exec(
+        String(links[0]),
+      )?.[1];
+      expect(sheet, path).toBeDefined();
+      // The pages look as they did: the stylesheet is the one that was inline.
+      const css = await (await h.ambaron.http.request(String(sheet))).text();
+      expect(css).toContain("#faf9f5");
     }
   });
 
@@ -356,15 +369,24 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     expect(row && row.expiresAt.getTime() - row.createdAt.getTime()).toBe(24 * 60 * 60_000);
   });
 
-  it("starts from the start page's one email field, which posts to the sign-up", async () => {
+  // The home page is the design's now (src/site/home.ts): its email field is there twice, in the
+  // opening and in the closing, and each is the one field of a form that posts to the sign-up.
+  it("starts from the home page's email field, which posts to the sign-up", async () => {
     const h = harness(database);
     const start = await (await h.ambaron.http.request("/")).text();
-    expect(start).toContain("Ambaron is the AI advocate for car buyers.");
-    expect(start.match(/<form /g)).toHaveLength(1);
-    expect(start).toContain('<form method="post" action="/signup">');
-    expect(start.match(/<input /g)).toHaveLength(1);
-    expect(start).toContain('<input type="email" id="email" name="email"');
-    expect(start).toContain('<a href="/signin">Sign in</a>');
+    expect(start).toContain("The AI advocate for car buyers.");
+    const forms = [...start.matchAll(/<form [^>]*>[\s\S]*?<\/form>/g)].map((m) => m[0]);
+    expect(forms).toHaveLength(2);
+    for (const one of forms) {
+      expect(one).toMatch(
+        /^<form class="kt-signup" id="[a-z0-9-]+" method="post" action="\/signup">/,
+      );
+      const inputs = [...one.matchAll(/<input [^>]*>/g)].map((m) => m[0]);
+      expect(inputs).toHaveLength(1);
+      expect(inputs[0]).toMatch(/ name="email" type="email" maxlength="254" /);
+      expect(inputs[0]).toContain(" required ");
+    }
+    expect(start).toContain('<a class="kt-nav__login" href="/signin">Log in</a>');
     // What that field sends is a sign-up like any other.
     const response = await h.ambaron.http.request("/signup", form({ email: "start@example.com" }));
     expect(response.status).toBe(200);
@@ -424,9 +446,9 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
 
     // Drawn in the page itself: the headers allow no image, no data address and no script.
     expect(html).not.toMatch(/<img|<script|<canvas|<object|<embed|<iframe|data:|src=|url\(/i);
-    expect(response.headers.get("content-security-policy")).toBe(PAGE_CSP);
-    expect(PAGE_CSP).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    expect(response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
+    expect(PRIVATE_CSP).toBe(
+      "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     );
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
@@ -1406,7 +1428,7 @@ describe("a form that is too large (rule 11)", () => {
         ),
       );
       expect(response.status, path).toBe(413);
-      expect(response.headers.get("content-security-policy"), path).toBe(PAGE_CSP);
+      expect(response.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
       expect(response.headers.get("x-content-type-options"), path).toBe("nosniff");
       expect(response.headers.get("referrer-policy"), path).toBe("no-referrer");
       expect(response.headers.get("cache-control"), path).toBe("no-store");
@@ -1504,7 +1526,7 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
         form({ use: "off", form: token }, { cookie, ...headers }),
       );
       expect(response.status, JSON.stringify(headers)).toBe(403);
-      expect(response.headers.get("content-security-policy")).toBe(PAGE_CSP);
+      expect(response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
       expect(await switchIsOn(h, customerId)).toBe(true);
     }
     // A link cannot be used up, or a browser signed in, from another site either.
