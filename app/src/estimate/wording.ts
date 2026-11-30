@@ -16,6 +16,7 @@ import {
   highestCountyRate,
   surtaxCounties,
 } from "./florida.js";
+import { isShippingTableSource } from "./shipping.js";
 import { stateRate } from "./states.js";
 import type {
   Assumption,
@@ -59,10 +60,18 @@ function hundreds(amount: number): number {
 /** The second line of a tax-only card. */
 export const TAX_ONLY_NOT_INCLUDED = "Local taxes and fees not included";
 
+/** A shipping line from the shipping table itself, by the table's own source (shipping.ts). */
+const fromShippingTable = (line: EstimateLine) =>
+  line.source.from === "table" && isShippingTableSource(line.source.source);
+
+const hasShipping = (estimate: OutTheDoorEstimate) =>
+  estimate.available && estimate.lines.some((line) => line.kind === "shipping");
+
 /**
  * The card's line or lines for an estimate, amounts to the nearest $100. A full estimate:
- * "Out the door: about $31,900 to $32,600", or one figure when both ends round alike. A tax-only
- * one: "With state sales tax: about $33,400", then TAX_ONLY_NOT_INCLUDED. None: no line.
+ * "Out the door: about $31,900 to $32,600", or one figure when both ends round alike; with a
+ * shipping line, "All in, with shipping: about $33,400 to $34,500" in its place. A tax-only one:
+ * "With state sales tax: about $33,400", then TAX_ONLY_NOT_INCLUDED. None: no line.
  */
 export function cardEstimateLines(estimate: OutTheDoorEstimate): readonly string[] {
   if (!estimate.available) {
@@ -72,6 +81,9 @@ export function cardEstimateLines(estimate: OutTheDoorEstimate): readonly string
   const high = hundreds(estimate.high);
   if (estimate.coverage === "tax_only") {
     return [`With state sales tax: about ${rangeText(low, high)}`, TAX_ONLY_NOT_INCLUDED];
+  }
+  if (hasShipping(estimate)) {
+    return [`All in, with shipping: about ${rangeText(low, high)}`];
   }
   return [`Out the door: about ${rangeText(low, high)}`];
 }
@@ -236,7 +248,17 @@ export function breakdownItems(
       case "state_fees":
         return stateFeesItem(line, estimate.assumptions);
       case "shipping":
-        return item("shipping", "Shipping", rangeText(line.low, line.high));
+        // Chosen by the line itself: one whose source is one of the shipping table's own says
+        // what it is; any other line, a caller's own with a citation of its own among them, is
+        // named only as shipping, since code cannot say more of it, whatever else the estimate
+        // assumes.
+        return item(
+          "shipping",
+          fromShippingTable(line)
+            ? "Shipping, a typical open-carrier haul of this distance"
+            : "Shipping",
+          rangeText(line.low, line.high),
+        );
       default: {
         // A kind added to the seam needs its own label here before any buyer reads it.
         const unworded: never = line.kind;
@@ -244,7 +266,13 @@ export function breakdownItems(
       }
     }
   });
-  items.push(item("total", "Total", rangeText(estimate.low, estimate.high)));
+  items.push(
+    item(
+      "total",
+      hasShipping(estimate) ? "Total, with shipping" : "Total",
+      rangeText(estimate.low, estimate.high),
+    ),
+  );
   return items;
 }
 
@@ -265,8 +293,17 @@ export function assumptionText(assumption: Assumption, estimate: OutTheDoorEstim
       return "The surtax covers each county your ZIP code reaches, since it crosses a county line.";
     case "zip_county_unknown":
       return "The surtax covers every Florida county's rate, since your ZIP code is not in the county table.";
+    case "shipping_typical":
+      return SHIPPING_TYPICAL;
   }
 }
+
+/**
+ * What the shipping line of an all-in estimate assumes, in two sentences: what the figure is
+ * and is not, why it is untaxed, and what costs more than it.
+ */
+export const SHIPPING_TYPICAL =
+  "Shipping is what an open-carrier haul of this distance typically costs inside Florida, from published rates: no shipper has been asked, so it is not an offer, and it is not taxed because you book and pay a shipper yourself. An enclosed carrier, a pickup truck or a lifted vehicle, a fixed pickup date, the Keys or a rural address, and the busy season cost more.";
 
 /** What a full estimate leaves out. */
 export const FULL_LEAVES_OUT =
@@ -311,6 +348,13 @@ export function breakdownText(estimate: OutTheDoorEstimate, facts: BreakdownFact
     return [heading, ...items, TAX_ONLY_LEAVES_OUT, TAX_ONLY_NOT_A_QUOTE].join("\n");
   }
   const heading = `What ${car} would cost out the door:`;
-  const assumed = estimate.assumptions.map((assumption) => assumptionText(assumption, estimate));
+  // The shipping sentence describes the table's line, so it is said only when that line is in
+  // the estimate: an estimate that assumes shipping_typical without it says nothing of shipping.
+  const tableShipping = estimate.lines.some(
+    (line) => line.kind === "shipping" && fromShippingTable(line),
+  );
+  const assumed = estimate.assumptions
+    .filter((assumption) => assumption !== "shipping_typical" || tableShipping)
+    .map((assumption) => assumptionText(assumption, estimate));
   return [heading, ...items, ...assumed, FULL_LEAVES_OUT, FULL_NOT_A_QUOTE].join("\n");
 }

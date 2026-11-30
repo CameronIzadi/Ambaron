@@ -488,9 +488,32 @@ async function journey(
   note(
     "the stand-in gains a 2023 Toyota RAV4 at a made-up dealer in Valdosta, Georgia, 352 miles away",
   );
+  listings.add(
+    madeUpCar({
+      slug: "2022-honda-cr-v-ex-l-jacksonville-demo",
+      dealerPath: "d8",
+      year: 2022,
+      make: "Honda",
+      model: "CR-V",
+      trim: "EX-L",
+      price: 25_900,
+      price_with_fees: 26_599,
+      fee_disclosure: "itemized",
+      miles: 24_300,
+      base_exterior_color: "Blue",
+      exterior_color: "Canyon River Blue Metallic",
+      dealer_name: "First Coast Honda",
+      city: "Jacksonville",
+      state: "FL",
+      distance_miles: 298,
+    }),
+  );
+  note(
+    "and a 2022 Honda CR-V at a made-up dealer in Jacksonville, Florida, 298 miles away: past the 150 miles from which a card counts shipping",
+  );
   await buyerTexts("I'd drive further for the right car. Look up to 500 miles away.");
   note(
-    "every card carries code's estimate: the full one at a Florida dealer, Florida's sales tax alone at the Georgia one",
+    "every card carries code's estimate: the full one at a nearby Florida dealer, the all-in one with a typical cost of shipping at the far-away Florida dealer, Florida's sales tax alone at the Georgia one",
   );
   later(10);
   asked = model.answers.length;

@@ -151,7 +151,7 @@ describe("the items behind it", () => {
         "County surtax, 1.5% (Hillsborough County) or 1% (Pasco County) of the first $5,000: $50 to $75",
         "Title and registration, moving your plate: $80 to $97",
         "Shipping: $400 to $800",
-        "Total: $33,390 to $33,832",
+        "Total, with shipping: $33,390 to $33,832",
         "The surtax covers each county your ZIP code reaches, since it crosses a county line.",
         LEAVES_OUT,
         NOT_A_QUOTE,

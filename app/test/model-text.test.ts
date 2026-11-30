@@ -13,6 +13,7 @@ import { buildContext, TRUST_NOTE } from "../src/agent/context.js";
 import { BASE_ALERT_RULES, BASE_RULES } from "../src/agent/rules/base.js";
 import { FEATURE_RULE_LINES } from "../src/agent/rules/features.js";
 import { PASS_RULE_LINES } from "../src/agent/rules/pass.js";
+import { SHIPPING_RULE_LINES } from "../src/agent/rules/shipping.js";
 import { ALERT_RULES, RULE_PARTS, RULES, withPartLines } from "../src/agent/rules.js";
 import { toolsFor } from "../src/agent/tools.js";
 import type { Database } from "../src/db/client.js";
@@ -26,7 +27,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("a01ff00b498141b7d2b0154237b650795edbcde8ea640db489c81faa7ee019f6");
+    expect(hash(RULES)).toBe("9e0e0882500b255da1b8339e7eb73fd05bc3fb19d86de3de4bc19a1a72d643f9");
     expect(hash(ALERT_RULES)).toBe(
       "87a9f0a86fc9ba682ed844e328cf258d73ce1c05ef693453ddc6f62ce1f30d31",
     );
@@ -93,9 +94,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "b30ed43e6460022b99170bbb4348928d98c4a23d8dd116932ce31a2d2cba6b11",
-      third_party: "9a2f0ce84274a18e254c29a07c91054cb8cabfee8138c694e9939f188df53383",
-      system: "d25a91629cc9672ad8187bbcd8521b95893ef41e7d4a078b4e191a3767ad3e4d",
+      customer: "a52b19ef2ff1e47892388b285ab8a6839166cee42a9131997e2eff58a4b44c04",
+      third_party: "ce79adb1dd21792e603ee7c2490ea9cfdedb777e526a1fcb71f3bda05a2d32b6",
+      system: "f339ce641d4d4d86d02d78dcba9744bd856329c1f9e9b3ad176c6c1da7e04066",
       alert: "543f9e6c503f9cf8c0a5cc76210ebec3647d0f84bf55689ee2ce4a6254cdd80a",
     });
   });
@@ -106,20 +107,31 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(RULE_PARTS.map(([name]) => name)).toEqual(["features", "pass", "dealers", "shipping"]);
   });
 
-  it("are the features' and the Buying Pass's so far, after the base word for word, and none yet for the other parts", () => {
+  it("are the features', the Buying Pass's and shipping's so far, after the base word for word, and none yet for the dealers", () => {
     for (const [name, part] of RULE_PARTS) {
-      if (name !== "features" && name !== "pass") {
+      if (name !== "features" && name !== "pass" && name !== "shipping") {
         expect(part, name).toEqual({ buyer: [], alert: [] });
       }
     }
     expect(PASS_RULE_LINES.buyer).toHaveLength(9);
     expect(PASS_RULE_LINES.alert).toEqual([]);
+    expect(SHIPPING_RULE_LINES.buyer).toHaveLength(1);
+    expect(SHIPPING_RULE_LINES.alert).toEqual([]);
+    // Shipping's line comes last, after the pass's and the dealers' (which has none yet).
     expect(RULES).toBe(
-      [BASE_RULES, ...FEATURE_RULE_LINES.buyer, ...PASS_RULE_LINES.buyer].join("\n"),
+      [
+        BASE_RULES,
+        ...FEATURE_RULE_LINES.buyer,
+        ...PASS_RULE_LINES.buyer,
+        ...SHIPPING_RULE_LINES.buyer,
+      ].join("\n"),
     );
+    expect(RULES.endsWith(`\n${SHIPPING_RULE_LINES.buyer[0]}`)).toBe(true);
     expect(ALERT_RULES).toBe([BASE_ALERT_RULES, ...FEATURE_RULE_LINES.alert].join("\n"));
-    // Nothing in the pass's lines that varies: no price, no length and no date.
+    // Nothing in the pass's lines or shipping's that varies: no price, no length, no date, no
+    // figure and no distance.
     expect(PASS_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
+    expect(SHIPPING_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
   });
 
   it("each go on a line of their own after the base, in the parts' order", () => {

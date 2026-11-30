@@ -167,7 +167,7 @@ describe("the demo's journey", () => {
     expect(part(8)?.notes).toContain("no model was asked for STOP, the check or START");
   });
 
-  it("9: shows the tax-only lines for a dealer across the state line, and texts the items behind a card", () => {
+  it("9: shows the tax-only lines for a dealer across the state line, the all-in line for a far-away Florida dealer, and texts the items behind a card", () => {
     const [changed, breakdown, ...rest] = fromAmbaron(part(9));
     expect(rest).toEqual([]);
     // A dealer in Georgia: Florida's sales tax alone, and what it leaves out.
@@ -180,23 +180,44 @@ describe("the demo's journey", () => {
         `352 miles away${DOT}listed today`,
       ].join("\n"),
     );
-    // Every other car in it is at a Florida dealer and carries the full line.
+    // A Florida dealer 298 miles away, past the 150 miles from which shipping counts: one all-in
+    // line in place of the out-the-door one, worked by hand for ZIP 33101 (Miami-Dade), the
+    // dealer's own fee of $699 and the plate not known: $25,900 + $699 + 6% of $26,599 ($1,596)
+    // + $50 + $80 to $391, and the typical $450 to $850 for a haul of 251 to 450 miles, so
+    // $28,775 to $29,486, to the nearest $100.
+    expect(changed).toContain(
+      [
+        "2022 Honda CR-V EX-L",
+        `$25,900${DOT}24,300 miles`,
+        "$26,599 with dealer fees",
+        "All in, with shipping: about $28,800 to $29,500",
+        `Blue${DOT}First Coast Honda`,
+        `298 miles away${DOT}listed today`,
+      ].join("\n"),
+    );
+    // Every other car in it is at a nearby Florida dealer and carries the full line.
     const cards = (changed ?? "")
       .split(/\n(?=\[photo: |\d+\. )/)
       .filter((card) => /^\d+\. /.test(card));
-    expect(cards.length).toBeGreaterThan(1);
+    expect(cards.length).toBeGreaterThan(2);
     for (const card of cards) {
       expect(card).toMatch(
-        card.includes("Peach State Toyota") ? /\nWith state sales tax: / : /\nOut the door: about /,
+        card.includes("Peach State Toyota")
+          ? /\nWith state sales tax: /
+          : card.includes("First Coast Honda")
+            ? /\nAll in, with shipping: about /
+            : /\nOut the door: about /,
       );
     }
     // The buyer is on Plus now, so a card whose car code flags ends its facts with the line. The
     // Georgia dealer's fee is not held to Florida's typical range, and the stand-in lists no
-    // recall for a RAV4, so that card has none. The stand-in lists one campaign for a 2024
-    // CR-V and no park warning, so under FLAG_RECALLS=park_warning it is no flag.
+    // recall for a RAV4, so that card has none. The far-away CR-V's dealer lists its fee, and
+    // the stand-in's three campaigns for a 2022 CR-V carry no park warning, so under
+    // FLAG_RECALLS=park_warning its card has no flags line: shipping changes only the estimate.
     expect(
       cards.map((card) => card.split("\n").filter((line) => line.startsWith("Flags: "))),
-    ).toEqual([[], ["Flags: dealer fee not listed"], ["Flags: dealer fee not listed"]]);
+    ).toEqual([[], [], ["Flags: dealer fee not listed"]]);
+    expect(changed?.match(/^All in, with shipping: /gm)).toHaveLength(1);
     // The buyer asks; the stand-in model calls the tool, and code texts every item.
     expect(breakdown).toBe(
       [

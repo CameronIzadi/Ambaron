@@ -1,5 +1,5 @@
 {
-  "id": "1a8b0b6c-74fc-40df-932e-420495e52305",
+  "id": "f035c5ff-3a72-46e3-8643-08e11b7f096c",
   "prevId": "c47bc456-7f64-4b73-a3ec-8ddc94157cfe",
   "version": "7",
   "dialect": "postgresql",
@@ -69,12 +69,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "failure_code": {
-          "name": "failure_code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -100,16 +94,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "refund_pass_id": {
-          "name": "refund_pass_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false,
-          "generated": {
-            "as": "case when kind = 'refund.make' then (payload ->> 'passId')::uuid end",
-            "type": "stored"
-          }
         }
       },
       "indexes": {
@@ -2038,6 +2022,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "resumed_at": {
+          "name": "resumed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "check_count": {
           "name": "check_count",
           "type": "integer",
@@ -2798,7 +2788,18 @@
           "name": "seq",
           "type": "bigint",
           "primaryKey": false,
-          "notNull": true
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "dealer_emails_seq_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
         },
         "customer_id": {
           "name": "customer_id",
@@ -5117,108 +5118,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "end_asked_reason": {
-          "name": "end_asked_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "end_asked_at": {
-          "name": "end_asked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "end_question_key": {
-          "name": "end_question_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refund_case": {
-          "name": "refund_case",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refund_decided_at": {
-          "name": "refund_decided_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refund_made_at": {
-          "name": "refund_made_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refunded_cents": {
-          "name": "refunded_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "disputed_at": {
-          "name": "disputed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refund_state": {
-          "name": "refund_state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refund_reason": {
-          "name": "refund_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refund_amount_cents": {
-          "name": "refund_amount_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "provider_refund_id": {
-          "name": "provider_refund_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "provider_refund_status": {
-          "name": "provider_refund_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refund_requested_at": {
-          "name": "refund_requested_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "paid_another_way_by": {
-          "name": "paid_another_way_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "paid_another_way_how": {
-          "name": "paid_another_way_how",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "paid_another_way_at": {
-          "name": "paid_another_way_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "updated_at": {
           "name": "updated_at",
           "type": "timestamp with time zone",
@@ -5292,44 +5191,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "passes_payment": {
-          "name": "passes_payment",
-          "columns": [
-            {
-              "expression": "provider",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "provider_payment_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"passes\".\"provider_payment_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "passes_live_ends": {
-          "name": "passes_live_ends",
-          "columns": [
-            {
-              "expression": "ends_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"passes\".\"status\" = 'live'",
           "concurrently": false,
           "method": "btree",
           "with": {}

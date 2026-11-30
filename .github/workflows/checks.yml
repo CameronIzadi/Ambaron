@@ -1,0 +1,125 @@
+# The same checks a piece passes before it is merged, run again on GitHub after every merge.
+#
+# It runs on a push to main, never on a pull request: a merge waits for nothing here. It
+# reports afterwards, as a mark on the commit and an email from GitHub when it fails. Main
+# alone, and not agent-build as well: the two are always brought to the same commit, so naming
+# both ran everything twice for one change.
+#
+# Three jobs:
+#   check     npm run check: typecheck, lint and the tests on the in-process database.
+#   postgres  the same tests on a real PostgreSQL 18 that the job starts for itself, as a login
+#             that is not a superuser. Needs nothing set up.
+#   hosted    the same tests on the hosted database's test branch. It does nothing until the
+#             repository has a secret named TEST_DATABASE_URL (app/docs/deploy.md says how).
+#
+# A merge that changes nothing under app/ (a note at the top of the repository, say) does not
+# start it. Not run yet: it runs at the first push to main that carries this file,
+# and can be started by hand only once it is on the default branch.
+
+name: Checks after a merge
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "render.yaml"
+      - ".github/workflows/checks.yml"
+  # So that it can also be started by hand, from the Actions page.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch replaces a run that is still going.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: app
+
+jobs:
+  check:
+    name: Typecheck, lint and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: app/.node-version
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run check
+
+  postgres:
+    name: Tests on a real PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          # A throwaway server that lives for this job only, reachable from this job only.
+          POSTGRES_PASSWORD: postgres
+        # Asked over the network, as the tests reach it: the plain check can say ready while
+        # the server is still starting up on its own socket.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: app/.node-version
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - name: Make a login that is not a superuser
+        run: node tools/ci/owner.mjs
+        env:
+          ADMIN_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+          OWNER_PASSWORD: throwaway1for2this3job
+      - name: Run the tests on that server
+        run: npx --no -- vitest run --maxWorkers=4
+        env:
+          TEST_DATABASE_URL: postgres://ambaron_owner:throwaway1for2this3job@localhost:5432/postgres
+
+  hosted:
+    name: Tests on the hosted test branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Only whether the secret exists: the word true or false. A secret cannot be read in an
+      # `if:` directly, so each step below looks at this instead. The address itself is given
+      # to the one step that runs the tests, and to no step that installs or sets anything up.
+      HAS_TEST_DATABASE: ${{ secrets.TEST_DATABASE_URL != '' }}
+    steps:
+      - name: Say so when there is nothing to run against
+        if: env.HAS_TEST_DATABASE != 'true'
+        working-directory: .
+        run: echo "No TEST_DATABASE_URL secret yet, so the hosted database was NOT tested."
+      - uses: actions/checkout@v7
+        if: env.HAS_TEST_DATABASE == 'true'
+      - uses: actions/setup-node@v7
+        if: env.HAS_TEST_DATABASE == 'true'
+        with:
+          node-version-file: app/.node-version
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+        if: env.HAS_TEST_DATABASE == 'true'
+      # The smallest hosted database takes about a hundred connections, and each test file
+      # opens a pool of its own, so only four files run side by side.
+      - name: Run the tests on the hosted test branch
+        if: env.HAS_TEST_DATABASE == 'true'
+        run: npx --no -- vitest run --maxWorkers=4
+        env:
+          TEST_DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
