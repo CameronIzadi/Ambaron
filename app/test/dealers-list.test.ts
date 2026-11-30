@@ -1,14 +1,22 @@
 // Ambaron's own list of dealers (docs/dealers.md, "The dealer list"): what is kept of a dealer,
 // the invite link and the three functions the going-live stream's page calls, the confirmation
-// email, the two other doors, a withdrawal, and the settings. Nothing reaches the network.
+// email and its setting, the logged reply and the thread's yes, a withdrawal. Nothing reaches the
+// network.
 
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
-import { dealerInvites, dealerOptins, dealers } from "../src/db/schema/pass.js";
+import {
+  dealerEmails,
+  dealerInvites,
+  dealerOptins,
+  dealerSendReceipts,
+  dealers,
+} from "../src/db/schema/pass.js";
 import { systemRun } from "../src/db/scope.js";
 import {
   acceptDealerInvite,
+  applyDeliveryReport,
   CONFIRMATION_SUBJECT,
   confirmByHand,
   confirmDealerAddress,
@@ -17,9 +25,10 @@ import {
   ensureDealer,
   logReply,
   makeInvite,
-  markAskedAboutFuture,
+  markFutureQuestion,
   OPT_IN_REFUSED,
   openItems,
+  REPLY_HELD,
   readDealerInvite,
   recordThreadOptIn,
   sendDealerConfirmations,
@@ -27,18 +36,20 @@ import {
   withdrawDealer,
 } from "../src/dealers/directory.js";
 import { FakeDealerEmail } from "../src/dealers/fake.js";
-import { reachOf, suppressionsFor } from "../src/dealers/reach.js";
-import { openThread } from "../src/dealers/threads.js";
+import { type DealerRow, reachOf, suppressionsFor } from "../src/dealers/reach.js";
 import {
+  boundThread,
   DOMAIN,
   listApp,
   listedDealer,
   newBuyer,
   readingWith,
   replyFromDealer,
+  sendInThread,
   unique,
 } from "./dealer-list-fixtures.js";
 import { freshDatabase, harness } from "./helpers.js";
+import { rawMail } from "./mail-fixtures.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -72,14 +83,25 @@ async function optinsOf(dealerId: string) {
   );
 }
 
+/** The domain of a listed dealer's own website. */
+function siteDomain(dealer: DealerRow): string {
+  return new URL(dealer.website ?? "https://none.example/").hostname;
+}
+
 async function invited(options: { address?: string | null } = {}) {
   const { h } = listApp(database);
   const dealer = await listedDealer(h, options);
-  const made = await makeInvite(database.db, { dealerId: dealer.id, days: 45, baseUrl: BASE });
+  const invitedAddress = `sales@${siteDomain(dealer)}`;
+  const made = await makeInvite(database.db, {
+    dealerId: dealer.id,
+    invitedAddress,
+    days: 45,
+    baseUrl: BASE,
+  });
   if (made.status !== "made") {
     throw new Error("the invite should be made");
   }
-  return { h, dealer, made, token: tokenOf(made.link, DEALER_INVITE_PATH) };
+  return { h, dealer, made, invitedAddress, token: tokenOf(made.link, DEALER_INVITE_PATH) };
 }
 
 const YES = {
@@ -88,6 +110,22 @@ const YES = {
   agreedByRole: "Internet Sales Director",
   evidence: "address=quotes@bayside.example\nname=Pat Example\nrole=Internet Sales Director\nyes",
 };
+
+function deps(adapter: FakeDealerEmail, otherDomain: "send" | "hold" = "send") {
+  return {
+    adapter,
+    baseUrl: BASE,
+    domain: DOMAIN,
+    localPart: "dealers",
+    confirmDays: 14,
+    otherDomain,
+  };
+}
+
+/** The confirmation emails the stand-in was asked to send to one address, at the adapter's call. */
+function sentTo(fake: FakeDealerEmail, address: string) {
+  return fake.sent.filter((sent) => sent.email.to === address);
+}
 
 describe("what the list keeps of a dealer", () => {
   it("keeps the provider's id, name and website, and nothing more of the provider's", async () => {
@@ -120,8 +158,8 @@ describe("what the list keeps of a dealer", () => {
         form: {
           url: "https://dealer.example/contact",
           fields: [
-            { kind: "email", label: "Email", required: true },
-            { kind: "phone", label: "Phone (required)", required: true },
+            { kind: "email", label: null, required: true },
+            { kind: "phone", label: null, required: true },
             { kind: "nonsense" as "other", label: "x".repeat(200), required: true },
           ],
           challenge: true,
@@ -129,18 +167,20 @@ describe("what the list keeps of a dealer", () => {
         },
       },
     });
-    expect(dealer).toMatchObject({
+    const stored = await dealerNow(dealer.id);
+    expect(stored).toMatchObject({
       publishedAddress: "sales@bayside.example",
       addressKind: "role",
       addressVisible: true,
       addressTitle: "Sales",
       formUrl: "https://dealer.example/contact",
       formChallenge: true,
+      formComplete: true,
       siteMaker: "Dealer.com",
       siteState: "read",
     });
-    expect(dealer.formFields?.[2]).toMatchObject({ kind: "other", required: true });
-    expect(dealer.formFields?.[2]?.label.length).toBeLessThanOrEqual(80);
+    expect(stored?.formFields?.[2]).toMatchObject({ kind: "other", required: true });
+    expect(stored?.formFields?.[2]?.label?.length).toBeLessThanOrEqual(40);
     await storeSiteReading(database.db, dealer.id, {
       ...readingWith("x@y.example"),
       state: "refused",
@@ -176,26 +216,19 @@ describe("what the list keeps of a dealer", () => {
     });
     expect((await dealerNow(dealer.id))?.publishedAddress).toBeNull();
   });
-
-  it("records the one time the question about future requests was put", async () => {
-    const { h } = listApp(database);
-    const dealer = await listedDealer(h);
-    expect(await markAskedAboutFuture(database.db, dealer.id)).toBe(true);
-    expect(await markAskedAboutFuture(database.db, dealer.id)).toBe(false);
-  });
 });
 
 describe("an invite link", () => {
-  it("is made for one dealer, names nothing of it, and is read back as that dealership", async () => {
-    const { dealer, made, token } = await invited();
+  it("is made for one dealer to an address Cameron writes to, names nothing of it, and is read back as that dealership", async () => {
+    const { dealer, made, token, invitedAddress } = await invited();
     expect(made.link.startsWith(`${BASE}${DEALER_INVITE_PATH}`)).toBe(true);
     expect(made.link).not.toContain(dealer.providerRef);
-    expect(made.link.toLowerCase()).not.toContain("motors");
     const [stored] = await systemRun(database.db, (tx) =>
       tx.select().from(dealerInvites).where(eq(dealerInvites.dealerId, dealer.id)),
     );
-    // Only the hash is kept.
+    // Only the hash is kept, with the address it was sent to.
     expect(JSON.stringify(stored)).not.toContain(token);
+    expect(stored?.invitedAddress).toBe(invitedAddress);
     expect(await readDealerInvite(database.db, token)).toEqual({
       status: "valid",
       dealershipName: dealer.name,
@@ -206,7 +239,47 @@ describe("an invite link", () => {
     expect(days).toBeLessThan(45.1);
   });
 
-  it("is accepted once, and is then invalid, as unknown, expired and withdrawn ones are", async () => {
+  it("says whether a link was made, replaced (the earlier no longer works), or not made for a store that opted in", async () => {
+    const first = await invited();
+    const again = await makeInvite(database.db, {
+      dealerId: first.dealer.id,
+      invitedAddress: first.invitedAddress,
+      days: 45,
+      baseUrl: BASE,
+    });
+    expect(again.status).toBe("replaced");
+    expect(await readDealerInvite(database.db, first.token)).toEqual({ status: "invalid" });
+    await logReplyAndConfirm(first.dealer.id, first.invitedAddress);
+    const opted = await makeInvite(database.db, {
+      dealerId: first.dealer.id,
+      invitedAddress: first.invitedAddress,
+      days: 45,
+      baseUrl: BASE,
+    });
+    expect(opted).toMatchObject({ status: "already_opted_in", dealershipName: first.dealer.name });
+    const forced = await makeInvite(database.db, {
+      dealerId: first.dealer.id,
+      invitedAddress: first.invitedAddress,
+      days: 45,
+      baseUrl: BASE,
+      again: true,
+    });
+    // The link made just before is still open, so this one replaces it.
+    expect(forced.status).toBe("replaced");
+    expect(
+      await makeInvite(database.db, {
+        dealerId: first.dealer.id,
+        invitedAddress: "not an address",
+        days: 45,
+        baseUrl: BASE,
+      }),
+    ).toEqual({
+      status: "refused",
+      reason: "the address to invite is not one Ambaron can send to",
+    });
+  });
+
+  it("is accepted once, and is then invalid, as unknown, malformed, expired and withdrawn ones are", async () => {
     const { dealer, token } = await invited();
     expect(await acceptDealerInvite(database.db, { token, ...YES })).toEqual({
       status: "accepted",
@@ -221,11 +294,17 @@ describe("an invite link", () => {
       agreedByRole: "Internet Sales Director",
       status: "unconfirmed",
       confirmation: "pending",
+      // On neither the invited address's domain nor the website's: marked, whatever the setting.
+      otherDomain: true,
     });
     expect(optin?.evidence).toContain("role=Internet Sales Director");
-
-    expect(await readDealerInvite(database.db, "x".repeat(43))).toEqual({ status: "invalid" });
-    expect(await readDealerInvite(database.db, "not/a token")).toEqual({ status: "invalid" });
+    for (const bad of ["x".repeat(43), "not/a token", "", "a".repeat(200)]) {
+      expect(await readDealerInvite(database.db, bad), bad).toEqual({ status: "invalid" });
+      expect(await acceptDealerInvite(database.db, { token: bad, ...YES }), bad).toEqual({
+        status: "invalid",
+      });
+      expect(await confirmDealerAddress(database.db, bad), bad).toEqual({ status: "invalid" });
+    }
     const expired = await invited();
     await systemRun(database.db, (tx) =>
       tx
@@ -240,16 +319,9 @@ describe("an invite link", () => {
     expect(await acceptDealerInvite(database.db, { token: expired.token, ...YES })).toEqual({
       status: "invalid",
     });
-    // A new invite withdraws the one before.
-    const older = await invited();
-    const newer = await makeInvite(database.db, {
-      dealerId: older.dealer.id,
-      days: 45,
-      baseUrl: BASE,
-    });
-    expect(newer.status).toBe("made");
-    expect(await readDealerInvite(database.db, older.token)).toEqual({ status: "invalid" });
-    expect(await acceptDealerInvite(database.db, { token: older.token, ...YES })).toEqual({
+    const withdrawn = await invited();
+    await withdrawDealer(database.db, withdrawn.dealer.id);
+    expect(await acceptDealerInvite(database.db, { token: withdrawn.token, ...YES })).toEqual({
       status: "invalid",
     });
   });
@@ -264,20 +336,27 @@ describe("an invite link", () => {
     expect(await optinsOf(dealer.id)).toHaveLength(1);
   });
 
-  it("refuses in fixed words, without using the invite up, a bad address, a missing name and a dealer that said no", async () => {
+  it("refuses in fixed words, without using the invite up, a bad address, one of our own domain, a missing name and a no", async () => {
     const { h, dealer, token } = await invited();
     for (const [input, reason] of [
       [{ ...YES, designatedAddress: "quotes at bayside" }, OPT_IN_REFUSED.address],
       [{ ...YES, designatedAddress: "<a@b.example>" }, OPT_IN_REFUSED.address],
+      [{ ...YES, designatedAddress: `dealers@${DOMAIN}` }, OPT_IN_REFUSED.address],
       [{ ...YES, agreedByName: "  " }, OPT_IN_REFUSED.missing],
       [{ ...YES, agreedByRole: "" }, OPT_IN_REFUSED.missing],
     ] as const) {
-      expect(await acceptDealerInvite(database.db, { token, ...input })).toEqual({
-        status: "refused",
-        reason,
-      });
+      expect(
+        await acceptDealerInvite(database.db, { token, ...input }, { ourMailDomain: DOMAIN }),
+      ).toEqual({ status: "refused", reason });
     }
-    // An address that said no, for any buyer, is refused too.
+    // The app's bound function refuses our own domain without being told it.
+    expect(
+      await h.ambaron.dealerInvitePage.acceptDealerInvite({
+        token,
+        ...YES,
+        designatedAddress: `anything@${DOMAIN}`,
+      }),
+    ).toEqual({ status: "refused", reason: OPT_IN_REFUSED.address });
     const quiet = await listedDealer(h);
     await systemRun(database.db, (tx) =>
       tx.execute(
@@ -296,24 +375,49 @@ describe("an invite link", () => {
     expect(await acceptDealerInvite(database.db, { token, ...YES })).toEqual({
       status: "accepted",
     });
-    // A dealer that said no gets no invite at all.
     await systemRun(database.db, (tx) =>
       tx.execute(
         sql`insert into dealer_suppressions (scope, dealer_id, reason) values ('dealer', ${quiet.id}, 'opt_out')`,
       ),
     );
-    expect(await makeInvite(database.db, { dealerId: quiet.id, days: 45, baseUrl: BASE })).toEqual({
-      status: "refused",
-      reason: "the dealer asked not to be contacted",
-    });
+    expect(
+      await makeInvite(database.db, {
+        dealerId: quiet.id,
+        invitedAddress: "a@quiet.example",
+        days: 45,
+        baseUrl: BASE,
+      }),
+    ).toEqual({ status: "refused", reason: "the dealer asked not to be contacted" });
   });
 });
 
+/** A logged reply on the invite's own domain, confirmed by the dealer's click. */
+async function logReplyAndConfirm(dealerId: string, invitedAddress: string) {
+  await logReply(database.db, {
+    dealerId,
+    address: invitedAddress,
+    from: invitedAddress,
+    name: "Sam Example",
+    role: "BDC Director",
+    at: new Date(),
+    words: "yes",
+  });
+  const fake = new FakeDealerEmail();
+  await sendDealerConfirmations(database.db, deps(fake));
+  const text = sentTo(fake, invitedAddress).at(-1)?.email.text ?? "";
+  const link = /https:\/\/\S+/.exec(text)?.[0] ?? "";
+  expect(await confirmDealerAddress(database.db, tokenOf(link, DEALER_CONFIRM_PATH))).toMatchObject(
+    { status: "confirmed" },
+  );
+}
+
 describe("the confirmation email", () => {
   /** An invite accepted with an address of its own, so each test finds its own email. */
-  async function accepted() {
+  async function accepted(options: { onSite?: boolean } = {}) {
     const made = await invited({ address: null });
-    const address = `${unique("quotes")}@bayside.example`;
+    const address = options.onSite
+      ? `${unique("quotes")}@${siteDomain(made.dealer)}`
+      : `${unique("quotes")}@bayside.example`;
     expect(
       await acceptDealerInvite(database.db, {
         token: made.token,
@@ -324,43 +428,71 @@ describe("the confirmation email", () => {
     return { ...made, address };
   }
 
-  function deps(adapter: FakeDealerEmail) {
-    return {
-      adapter,
-      baseUrl: BASE,
-      domain: DOMAIN,
-      localPart: "dealers",
-      confirmDays: 14,
-    };
-  }
-
-  it("is recorded before it is sent, sent once from our fixed address, and holds no person's name", async () => {
+  it("is recorded before it is sent, sent once from our fixed address, holds no person's name, and leaves a receipt", async () => {
     const { dealer, address } = await accepted();
+    const [before] = await optinsOf(dealer.id);
+    expect(before?.confirmation).toBe("pending");
     const fake = new FakeDealerEmail();
-    const done = await sendDealerConfirmations(database.db, deps(fake));
-    expect(done.sent).toBeGreaterThanOrEqual(1);
-    const mine = fake.sent.filter((sent) => sent.email.to === address);
-    expect(mine.length).toBeGreaterThanOrEqual(1);
-    const email = mine.at(-1)?.email;
-    expect(email).toMatchObject({
+    await sendDealerConfirmations(database.db, deps(fake));
+    // At the adapter's call.
+    const calls = sentTo(fake, address);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.email).toMatchObject({
       from: `dealers@${DOMAIN}`,
       counterparty: "dealer",
       subject: CONFIRMATION_SUBJECT,
     });
-    expect(email?.text).toContain(`Someone at ${dealer.name} asked`);
-    expect(email?.text).toContain(`${BASE}${DEALER_CONFIRM_PATH}`);
-    expect(email?.text).not.toContain("Pat");
+    expect(calls[0]?.email.text).toContain(`Someone at ${dealer.name} asked`);
+    expect(calls[0]?.email.text).toContain(`${BASE}${DEALER_CONFIRM_PATH}`);
+    expect(calls[0]?.email.text).not.toContain("Pat");
     const [optin] = await optinsOf(dealer.id);
-    expect(optin).toMatchObject({ confirmation: "sent", status: "unconfirmed" });
-    expect(optin?.confirmationMessageId).toBeTruthy();
+    expect(optin).toMatchObject({
+      confirmation: "sent",
+      status: "unconfirmed",
+      confirmationProviderRef: calls[0]?.result.providerRef,
+    });
+    const [receipt] = await systemRun(database.db, (tx) =>
+      tx
+        .select()
+        .from(dealerSendReceipts)
+        .where(eq(dealerSendReceipts.optinId, optin?.id ?? "")),
+    );
+    expect(receipt).toMatchObject({
+      kind: "confirmation",
+      recipient: address,
+      state: "sent",
+      providerRef: calls[0]?.result.providerRef,
+    });
     // Once: a second pass sends nothing more for it.
-    const before = fake.sent.length;
     await sendDealerConfirmations(database.db, deps(fake));
-    expect(fake.sent.filter((sent) => sent.email.to === address)).toHaveLength(mine.length);
-    expect(fake.sent.length).toBe(before);
+    expect(sentTo(fake, address)).toHaveLength(1);
   });
 
-  it("is never sent again after an unknown outcome, nor after a refusal", async () => {
+  it("goes to an address on another domain with DEALER_CONFIRM_OTHER_DOMAIN=send, and waits for Cameron with hold", async () => {
+    const sendFake = new FakeDealerEmail();
+    const toSend = await accepted();
+    await sendDealerConfirmations(database.db, deps(sendFake, "send"));
+    expect(sentTo(sendFake, toSend.address)).toHaveLength(1);
+    const holdFake = new FakeDealerEmail();
+    const toHold = await accepted();
+    const onSite = await accepted({ onSite: true });
+    await sendDealerConfirmations(database.db, deps(holdFake, "hold"));
+    expect(sentTo(holdFake, toHold.address)).toEqual([]);
+    expect((await optinsOf(toHold.dealer.id))[0]).toMatchObject({
+      confirmation: "held",
+      otherDomain: true,
+    });
+    // An address on the dealer's own website's domain goes, whatever the setting.
+    expect(sentTo(holdFake, onSite.address)).toHaveLength(1);
+    expect((await optinsOf(onSite.dealer.id))[0]?.otherDomain).toBe(false);
+    const open = await openItems(database.db);
+    expect(open.unconfirmed.find((row) => row.address === toHold.address)).toMatchObject({
+      otherDomain: true,
+      confirmation: "held",
+    });
+  });
+
+  it("is never sent again after an unknown outcome, nor after a refusal, nor once six hours have passed", async () => {
     const unknown = await accepted();
     const fake = new FakeDealerEmail();
     fake.mode = "unknown";
@@ -368,28 +500,45 @@ describe("the confirmation email", () => {
     expect((await optinsOf(unknown.dealer.id))[0]?.confirmation).toBe("unknown");
     fake.mode = "ok";
     await sendDealerConfirmations(database.db, deps(fake));
-    expect(fake.sent.filter((sent) => sent.email.to === unknown.address)).toEqual([]);
-    expect((await optinsOf(unknown.dealer.id))[0]?.confirmation).toBe("unknown");
+    expect(sentTo(fake, unknown.address)).toEqual([]);
     const refused = await accepted();
     fake.mode = "refuse";
     await sendDealerConfirmations(database.db, deps(fake));
     expect((await optinsOf(refused.dealer.id))[0]?.confirmation).toBe("failed");
-    // Both are listed for Cameron, with what to do.
+    fake.mode = "ok";
+    const stale = await accepted();
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerOptins)
+        .set({ createdAt: sql`now() - interval '6 hours 1 minute'` })
+        .where(eq(dealerOptins.dealerId, stale.dealer.id)),
+    );
+    await sendDealerConfirmations(database.db, deps(fake));
+    expect(sentTo(fake, stale.address)).toEqual([]);
+    expect((await optinsOf(stale.dealer.id))[0]?.confirmation).toBe("failed");
+    // Each is listed for Cameron, with what to do.
     const open = await openItems(database.db);
-    const why = open.unconfirmed
-      .filter((row) => [unknown.dealer.name, refused.dealer.name].includes(row.dealer))
-      .map((row) => row.why);
-    expect(why).toEqual([
+    const why = (address: string) => open.unconfirmed.find((row) => row.address === address)?.why;
+    expect(why(unknown.address)).toBe(
       "its confirmation email may not have gone out: make a new invite, or confirm it by hand",
-      "its confirmation email failed: make a new invite, or confirm it by hand",
-    ]);
+    );
+    for (const address of [refused.address, stale.address]) {
+      expect(why(address)).toBe(
+        "its confirmation email failed or was not sent in time: make a new invite, or confirm it by hand",
+      );
+    }
   });
 
-  it("waits, pending, while the dealer channel is off", async () => {
+  it("waits, pending, while the dealer channel is off, through housekeeping's own entry", async () => {
     const h = harness(database, { settings: { DEALER_EMAIL: "off" } });
     expect(h.ambaron.fakeDealerEmail).toBeUndefined();
     const dealer = await listedDealer(h);
-    const made = await makeInvite(database.db, { dealerId: dealer.id, days: 45, baseUrl: BASE });
+    const made = await makeInvite(database.db, {
+      dealerId: dealer.id,
+      invitedAddress: `sales@${siteDomain(dealer)}`,
+      days: 45,
+      baseUrl: BASE,
+    });
     if (made.status !== "made") {
       throw new Error("made");
     }
@@ -401,16 +550,36 @@ describe("the confirmation email", () => {
     expect((await optinsOf(dealer.id))[0]?.confirmation).toBe("pending");
   });
 
+  it("is sent by housekeeping's own entry when the channel is on", async () => {
+    const { h, fake } = listApp(database);
+    const dealer = await listedDealer(h, { address: null });
+    const made = await makeInvite(database.db, {
+      dealerId: dealer.id,
+      invitedAddress: `sales@${siteDomain(dealer)}`,
+      days: 45,
+      baseUrl: BASE,
+    });
+    if (made.status !== "made") {
+      throw new Error("made");
+    }
+    const address = `${unique("q")}@${siteDomain(dealer)}`;
+    await h.ambaron.dealerInvitePage.acceptDealerInvite({
+      token: tokenOf(made.link, DEALER_INVITE_PATH),
+      ...YES,
+      designatedAddress: address,
+    });
+    await h.ambaron.housekeeping();
+    expect(sentTo(fake, address)).toHaveLength(1);
+  });
+
   it("confirms the address with its link, and only then is the address used for anyone", async () => {
     const { dealer, address } = await accepted();
     const fake = new FakeDealerEmail();
-    // Unconfirmed, it is used for nobody.
     const before = await dealerNow(dealer.id);
     expect(before?.agreedAddress).toBeNull();
     expect(before && reachOf(before, [])).toMatchObject({ kind: "not_reachable" });
     await sendDealerConfirmations(database.db, deps(fake));
-    const text = fake.sent.find((sent) => sent.email.to === address)?.email.text;
-    const link = /https:\/\/\S+/.exec(text ?? "")?.[0] ?? "";
+    const link = /https:\/\/\S+/.exec(sentTo(fake, address)[0]?.email.text ?? "")?.[0] ?? "";
     const token = tokenOf(link, DEALER_CONFIRM_PATH);
     expect(await confirmDealerAddress(database.db, token)).toEqual({
       status: "confirmed",
@@ -418,27 +587,24 @@ describe("the confirmation email", () => {
     });
     const after = await dealerNow(dealer.id);
     expect(after).toMatchObject({ agreedAddress: address, agreedVia: "invite" });
-    expect(after && reachOf(after, [])).toEqual({
-      kind: "agreed_address",
-      address: address,
-    });
+    expect(after && reachOf(after, [])).toEqual({ kind: "agreed_address", address });
     expect((await optinsOf(dealer.id))[0]).toMatchObject({
       status: "confirmed",
       confirmedHow: "link",
     });
-    // A second click finds nothing to confirm.
     expect(await confirmDealerAddress(database.db, token)).toEqual({ status: "invalid" });
   });
 
-  it("is confirmed by nothing but the POST's function: a GET of the link confirms nothing", async () => {
+  it("is confirmed by nothing but the POST's function: a GET of the link through the HTTP app confirms nothing", async () => {
     const { h } = listApp(database);
     const { dealer, address } = await accepted();
     const fake = new FakeDealerEmail();
     await sendDealerConfirmations(database.db, deps(fake));
-    const text = fake.sent.find((sent) => sent.email.to === address)?.email.text;
-    const link = /https:\/\/\S+/.exec(text ?? "")?.[0] ?? "";
-    const response = await h.ambaron.http.request(new URL(link).pathname);
-    expect(response.status).toBe(404);
+    const link = /https:\/\/\S+/.exec(sentTo(fake, address)[0]?.email.text ?? "")?.[0] ?? "";
+    for (const method of ["GET", "HEAD"]) {
+      const response = await h.ambaron.http.request(new URL(link).pathname, { method });
+      expect(response.status, method).not.toBe(200);
+    }
     expect((await optinsOf(dealer.id))[0]?.status).toBe("unconfirmed");
     expect((await dealerNow(dealer.id))?.agreedAddress).toBeNull();
   });
@@ -448,9 +614,7 @@ describe("the confirmation email", () => {
     const fake = new FakeDealerEmail();
     await sendDealerConfirmations(database.db, deps(fake));
     const linkOf = (address: string) =>
-      /https:\/\/\S+/.exec(
-        fake.sent.filter((sent) => sent.email.to === address).at(-1)?.email.text ?? "",
-      )?.[0] ?? "";
+      /https:\/\/\S+/.exec(sentTo(fake, address).at(-1)?.email.text ?? "")?.[0] ?? "";
     const first = tokenOf(linkOf(expiring.address), DEALER_CONFIRM_PATH);
     await systemRun(database.db, (tx) =>
       tx
@@ -470,39 +634,139 @@ describe("the confirmation email", () => {
     expect(await confirmDealerAddress(database.db, second)).toEqual({ status: "invalid" });
     expect((await dealerNow(silenced.dealer.id))?.agreedAddress).toBeNull();
   });
+
+  it("withdraws its opt-in and suppresses its address, never the dealer, on a complaint about it", async () => {
+    const { dealer, address } = await accepted();
+    const fake = new FakeDealerEmail();
+    await sendDealerConfirmations(database.db, deps(fake));
+    const ref = sentTo(fake, address)[0]?.result.providerRef ?? "";
+    expect(
+      await applyDeliveryReport(database.db, fake.name, {
+        providerRef: ref,
+        kind: "complaint",
+        permanent: false,
+      }),
+    ).toBe("applied");
+    expect((await optinsOf(dealer.id))[0]).toMatchObject({
+      status: "withdrawn",
+      withdrawnReason: "complaint",
+    });
+    const fresh = await dealerNow(dealer.id);
+    const nos = fresh ? await systemRun(database.db, (tx) => suppressionsFor(tx, fresh)) : [];
+    expect(nos.filter((row) => row.scope === "dealer")).toEqual([]);
+    const byAddress = await systemRun(database.db, (tx) =>
+      tx.execute(sql`select reason from dealer_suppressions where address = ${address}`),
+    );
+    const rows = (
+      Array.isArray(byAddress) ? byAddress : (byAddress as { rows: unknown[] }).rows
+    ) as {
+      reason: string;
+    }[];
+    expect(rows.map((row) => row.reason)).toEqual(["complaint"]);
+  });
 });
 
-describe("the other doors, and a withdrawal", () => {
-  it("confirms a logged reply at once, with who said yes, when, and the reply's words", async () => {
-    const { h } = listApp(database);
-    const dealer = await listedDealer(h);
-    const at = new Date("2026-12-02T19:30:00Z");
-    expect(
-      await logReply(database.db, {
-        dealerId: dealer.id,
-        address: "Leads@Dealer.example",
-        name: "Sam Example",
-        role: "BDC Director",
-        at,
-        words: "Yes, send them to leads@dealer.example.",
-      }),
-    ).toEqual({ status: "confirmed", address: "leads@dealer.example" });
-    expect(await dealerNow(dealer.id)).toMatchObject({
-      agreedAddress: "leads@dealer.example",
-      agreedVia: "logged_reply",
+describe("a logged reply", () => {
+  it("does not confirm: its email goes by itself only to an address on the invited address's or the website's domain", async () => {
+    const onInvited = await invited({ address: null });
+    const invitedDomain = "bayside-group.example";
+    await makeInvite(database.db, {
+      dealerId: onInvited.dealer.id,
+      invitedAddress: `pat@${invitedDomain}`,
+      days: 45,
+      baseUrl: BASE,
     });
-    expect((await optinsOf(dealer.id))[0]).toMatchObject({
-      door: "logged_reply",
-      status: "confirmed",
-      confirmedHow: "on_record",
-      agreedAt: at,
-      agreedByName: "Sam Example",
-      evidence: "Yes, send them to leads@dealer.example.",
-      confirmation: null,
+    const viaInvited = await logReply(database.db, {
+      dealerId: onInvited.dealer.id,
+      address: `Leads@${invitedDomain}`,
+      from: "someone@elsewhere.example",
+      name: "Sam Example",
+      role: "BDC Director",
+      at: new Date("2026-11-28T19:30:00Z"),
+      words: "Yes, send them to leads@ that domain.",
+    });
+    expect(viaInvited).toMatchObject({ status: "recorded", confirmation: "pending" });
+    const onWebsite = await invited({ address: null });
+    const viaWebsite = await logReply(database.db, {
+      dealerId: onWebsite.dealer.id,
+      address: `leads@${siteDomain(onWebsite.dealer)}`,
+      from: `leads@${siteDomain(onWebsite.dealer)}`,
+      name: "Sam Example",
+      role: "BDC Director",
+      at: new Date(),
+      words: "yes",
+    });
+    expect(viaWebsite).toMatchObject({ status: "recorded", confirmation: "pending" });
+    const fake = new FakeDealerEmail();
+    await sendDealerConfirmations(database.db, deps(fake, "hold"));
+    expect(sentTo(fake, `leads@${invitedDomain}`)).toHaveLength(1);
+    expect(sentTo(fake, `leads@${siteDomain(onWebsite.dealer)}`)).toHaveLength(1);
+    for (const dealer of [onInvited.dealer, onWebsite.dealer]) {
+      const [optin] = await optinsOf(dealer.id);
+      expect(optin).toMatchObject({ door: "logged_reply", status: "unconfirmed" });
+      expect((await dealerNow(dealer.id))?.agreedAddress).toBeNull();
+    }
+    const [stored] = await optinsOf(onInvited.dealer.id);
+    expect(stored).toMatchObject({
+      replyFrom: "someone@elsewhere.example",
+      evidence: "Yes, send them to leads@ that domain.",
+      agreedAt: new Date("2026-11-28T19:30:00Z"),
     });
   });
 
-  it("confirms by hand the latest unconfirmed opt-in, and withdrawing clears the agreed address", async () => {
+  it("sends nothing and confirms nothing for a stranger's reply naming an address on the stranger's own domain", async () => {
+    const { dealer } = await invited({ address: null });
+    const logged = await logReply(database.db, {
+      dealerId: dealer.id,
+      address: "quotes@stranger.example",
+      from: "boss@stranger.example",
+      name: "Not The Dealer",
+      role: "Manager",
+      at: new Date(),
+      words: "Yes, send them to quotes@stranger.example",
+    });
+    expect(logged).toEqual({
+      status: "recorded",
+      address: "quotes@stranger.example",
+      confirmation: "held",
+      why: REPLY_HELD.otherDomain,
+      otherDomain: true,
+    });
+    for (const setting of ["send", "hold"] as const) {
+      const fake = new FakeDealerEmail();
+      await sendDealerConfirmations(database.db, deps(fake, setting));
+      expect(sentTo(fake, "quotes@stranger.example"), setting).toEqual([]);
+    }
+    expect((await optinsOf(dealer.id))[0]).toMatchObject({
+      status: "unconfirmed",
+      confirmation: "held",
+    });
+    const row = (await openItems(database.db)).unconfirmed.find(
+      (one) => one.address === "quotes@stranger.example",
+    );
+    expect(row).toMatchObject({
+      replyFrom: "boss@stranger.example",
+      otherDomain: true,
+      why: REPLY_HELD.otherDomain,
+    });
+  });
+
+  it("waits for Cameron when the store has no invite at all", async () => {
+    const { h } = listApp(database);
+    const dealer = await listedDealer(h, { address: null });
+    const logged = await logReply(database.db, {
+      dealerId: dealer.id,
+      address: `leads@${siteDomain(dealer)}`,
+      from: `leads@${siteDomain(dealer)}`,
+      name: "Sam",
+      role: "BDC",
+      at: new Date(),
+      words: "yes",
+    });
+    expect(logged).toMatchObject({ confirmation: "held", why: REPLY_HELD.noInvite });
+  });
+
+  it("is confirmed by hand, and a withdrawal clears the agreed address and adds no no", async () => {
     const { dealer, token } = await invited();
     await acceptDealerInvite(database.db, { token, ...YES });
     expect(await confirmByHand(database.db, dealer.id)).toEqual({
@@ -518,38 +782,63 @@ describe("the other doors, and a withdrawal", () => {
       status: "withdrawn",
       withdrawnReason: "by_cameron",
     });
-    // It withdrew, and said no to nothing: a withdrawal adds no suppression.
     expect(after && (await systemRun(database.db, (tx) => suppressionsFor(tx, after)))).toEqual([]);
   });
+});
 
-  it("takes a yes given in a buyer's thread from the thread's own sender, confirmed at once, with the email kept for the owner only", async () => {
-    const { h, fake } = listApp(database);
+describe("a yes given in a buyer's thread", () => {
+  async function threadWithQuestion(options: { ask?: boolean } = {}) {
+    const { h, fake } = listApp(database, {}, { mayContact: async () => true });
     const dealer = await listedDealer(h, { address: "sales@dealer.example" });
     const buyer = await newBuyer(h);
-    const thread = await buyer.scope.run((tx) =>
-      openThread(tx, {
-        customerId: buyer.scope.customerId,
-        counterparty: "dealer",
-        theirAddress: "sales@dealer.example",
-        domain: DOMAIN,
-      }),
+    const thread = await boundThread(h.ambaron.db, buyer.scope.customerId, {
+      theirAddress: "sales@dealer.example",
+      dealer,
+    });
+    const sent = await sendInThread(h, buyer.scope, thread.id);
+    expect(sent.status).toBe("sent");
+    const [out] = await systemRun(database.db, (tx) =>
+      tx
+        .select()
+        .from(dealerEmails)
+        .where(eq(dealerEmails.actionId, sent.actionId ?? "")),
     );
-    await systemRun(database.db, (tx) =>
-      tx.execute(sql`update dealer_threads set dealer_id = ${dealer.id} where id = ${thread.id}`),
+    if (options.ask !== false) {
+      expect(
+        await markFutureQuestion(database.db, {
+          customerId: buyer.scope.customerId,
+          emailId: out?.id ?? "",
+        }),
+      ).toBe(true);
+    }
+    return { h, fake, dealer, buyer, thread };
+  }
+
+  async function inboundId(threadId: string) {
+    const rows = await systemRun(database.db, (tx) =>
+      tx.select().from(dealerEmails).where(eq(dealerEmails.threadId, threadId)),
     );
-    expect((await replyFromDealer(h, fake, thread, "Yes, that's fine.")).status).toBe(200);
-    const [email] = await systemRun(database.db, (tx) =>
-      tx.execute(sql`select id from dealer_emails where thread_id = ${thread.id}`),
-    ).then(
-      (result) =>
-        (Array.isArray(result) ? result : (result as { rows: { id: string }[] }).rows) as {
-          id: string;
-        }[],
-    );
+    return rows.filter((row) => row.direction === "in").at(-1)?.id ?? "";
+  }
+
+  it("is taken from the dealership's authenticated sender, after the question, once, confirmed on the record", async () => {
+    const { h, fake, dealer, buyer, thread } = await threadWithQuestion();
+    h.clock.advanceMinutes(5);
+    await replyFromDealer(h, fake, thread, "Yes, that's fine.", "Pat <sales@dealer.example>");
+    const emailId = await inboundId(thread.id);
+    // Its caller decides it was a yes; without that, nothing.
     expect(
       await recordThreadOptIn(database.db, {
         customerId: buyer.scope.customerId,
-        emailId: email?.id ?? "",
+        emailId,
+        saidYes: false,
+      }),
+    ).toEqual({ status: "not_a_dealer_yes" });
+    expect(
+      await recordThreadOptIn(database.db, {
+        customerId: buyer.scope.customerId,
+        emailId,
+        saidYes: true,
       }),
     ).toEqual({ status: "confirmed", address: "sales@dealer.example" });
     expect(await dealerNow(dealer.id)).toMatchObject({
@@ -558,16 +847,71 @@ describe("the other doors, and a withdrawal", () => {
     });
     expect((await optinsOf(dealer.id))[0]).toMatchObject({
       door: "thread",
-      evidenceEmailId: email?.id,
+      confirmedHow: "on_record",
+      evidenceEmailId: emailId,
       customerId: buyer.scope.customerId,
     });
+    // One opt-in for one evidence email.
+    expect(
+      await recordThreadOptIn(database.db, {
+        customerId: buyer.scope.customerId,
+        emailId,
+        saidYes: true,
+      }),
+    ).toEqual({ status: "exists" });
     // Another buyer's email is no yes for this one.
     const other = await newBuyer(h);
     expect(
       await recordThreadOptIn(database.db, {
         customerId: other.scope.customerId,
-        emailId: email?.id ?? "",
+        emailId,
+        saidYes: true,
       }),
-    ).toEqual({ status: "not_a_dealer_reply" });
+    ).toEqual({ status: "not_a_dealer_yes" });
+  });
+
+  it("is not taken with no question put, from a stranger, or from a failed verdict", async () => {
+    const unasked = await threadWithQuestion({ ask: false });
+    await replyFromDealer(unasked.h, unasked.fake, unasked.thread, "Yes", "sales@dealer.example");
+    expect(
+      await recordThreadOptIn(database.db, {
+        customerId: unasked.buyer.scope.customerId,
+        emailId: await inboundId(unasked.thread.id),
+        saidYes: true,
+      }),
+    ).toEqual({ status: "not_a_dealer_yes" });
+    const stranger = await threadWithQuestion();
+    stranger.h.clock.advanceMinutes(5);
+    await replyFromDealer(stranger.h, stranger.fake, stranger.thread, "Yes", "a@stranger.example");
+    expect(
+      await recordThreadOptIn(database.db, {
+        customerId: stranger.buyer.scope.customerId,
+        emailId: await inboundId(stranger.thread.id),
+        saidYes: true,
+      }),
+    ).toEqual({ status: "not_a_dealer_yes" });
+    const spoofed = await threadWithQuestion();
+    spoofed.h.clock.advanceMinutes(5);
+    const { body } = spoofed.fake.receive(
+      rawMail({
+        to: spoofed.thread.ourAddress,
+        text: "Yes",
+        from: "sales@dealer.example",
+      }),
+      [spoofed.thread.ourAddress],
+      { at: spoofed.h.clock.now(), verdicts: { dmarc: "FAIL" } },
+    );
+    await spoofed.h.ambaron.http.request("/webhooks/dealer-email", {
+      method: "POST",
+      body,
+      headers: { "content-type": "text/plain; charset=UTF-8" },
+    });
+    expect(
+      await recordThreadOptIn(database.db, {
+        customerId: spoofed.buyer.scope.customerId,
+        emailId: await inboundId(spoofed.thread.id),
+        saidYes: true,
+      }),
+    ).toEqual({ status: "not_a_dealer_yes" });
   });
 });

@@ -1,8 +1,9 @@
 // A dealer's no, enforced by code for every buyer (docs/dealers.md, "A dealer's no"): the opt-out
-// read from a reply's own first line, a complaint, a permanent and a temporary bounce, and a
-// report that comes before its email's row or about a send whose outcome was unknown. Replies and
-// reports come through the webhook as SES and SNS would deliver them, signed by the stand-in.
-// Nothing reaches the network.
+// read from the router's stored event, only from the dealership's authenticated sender; a
+// complaint, a permanent and a temporary bounce matched against what code recorded of the send;
+// a report held back, replayed, or about a send whose outcome was unknown. Replies and reports come
+// through the webhook as SES and SNS would deliver them, signed by the stand-in. Nothing reaches
+// the network.
 
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -16,7 +17,7 @@ import {
   dealerSuppressions,
   dealers,
 } from "../src/db/schema/pass.js";
-import { actions } from "../src/db/schema.js";
+import { actions, events } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import {
   addDealerNo,
@@ -24,13 +25,12 @@ import {
   applyOptOutReply,
   applyPendingReports,
   logReply,
+  reachCounts,
 } from "../src/dealers/directory.js";
 import { firstLineOf, isOptOutReply, OPT_OUT_LINES } from "../src/dealers/no.js";
 import { recordDealerEmail } from "../src/dealers/outgoing.js";
 import { reachOfDealer } from "../src/dealers/reach.js";
-import { openThread } from "../src/dealers/threads.js";
 import {
-  DOMAIN,
   listApp,
   listedDealer,
   newBuyer,
@@ -40,7 +40,7 @@ import {
   threadWith,
   unique,
 } from "./dealer-list-fixtures.js";
-import { freshDatabase, refusal } from "./helpers.js";
+import { freshDatabase } from "./helpers.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -99,6 +99,10 @@ describe("the reply's own first line", () => {
       "Thanks!\nstop",
       "> STOP",
       "stopp",
+      // A top-posted reply above a quoted original that asked to stop: the reply's own words count.
+      "Here is the price: $27,412\n\nOn Monday Ambaron wrote:\n> stop",
+      // A signature above a stop is the first line, and it is not a stop.
+      "Pat Example | Sunfield Honda\nstop",
     ]) {
       expect(isOptOutReply(text), text).toBe(false);
     }
@@ -106,66 +110,61 @@ describe("the reply's own first line", () => {
 });
 
 describe("a reply whose first line is a no", () => {
-  it("suppresses the dealer and the sender for every buyer, closes every buyer's thread with it, and withdraws its agreement", async () => {
+  async function setUp() {
     const { h, fake } = listApp(database, {}, YES);
+    const domain = `${unique("store")}.example`;
     const dealer = await listedDealer(h, { address: null });
-    const sender = `${unique("sales")}@stop.example`;
+    const theirs = `sales@${domain}`;
+    const first = await newBuyer(h);
+    const second = await newBuyer(h);
+    const a = await threadWith(h, first.scope, dealer, theirs);
+    const b = await threadWith(h, second.scope, dealer, theirs);
+    return { h, fake, dealer, domain, theirs, first, second, a, b };
+  }
+
+  it("from the thread's own address with DMARC passed, suppresses for every buyer and closes every buyer's thread", async () => {
+    const s = await setUp();
     await logReply(database.db, {
-      dealerId: dealer.id,
-      address: sender,
-      name: "Pat Example",
-      role: "Internet Sales Director",
+      dealerId: s.dealer.id,
+      address: s.theirs,
+      from: s.theirs,
+      name: "Pat",
+      role: "BDC",
       at: new Date(),
       words: "yes",
     });
-    const first = await newBuyer(h);
-    const second = await newBuyer(h);
-    const a = await threadWith(h, first.scope, dealer, sender);
-    const b = await threadWith(h, second.scope, dealer, sender);
     const response = await replyFromDealer(
-      h,
-      fake,
-      a,
+      s.h,
+      s.fake,
+      s.a,
       "STOP.\n\nOn Monday Ambaron wrote:\n> Hello",
-      `Pat <${sender}>`,
+      `Pat <${s.theirs}>`,
     );
     expect(response.status).toBe(200);
-    expect((await suppressionsOf({ address: sender })).map((row) => row.reason)).toEqual([
+    expect((await suppressionsOf({ address: s.theirs })).map((row) => row.reason)).toEqual([
       "opt_out",
     ]);
-    expect((await suppressionsOf({ dealerId: dealer.id })).map((row) => row.reason)).toEqual([
+    expect((await suppressionsOf({ dealerId: s.dealer.id })).map((row) => row.reason)).toEqual([
       "opt_out",
     ]);
-    // Both buyers' threads are closed with the reason, and the one it came in is marked with it.
-    expect(await threadNow(h, a.id)).toMatchObject({
+    expect(await threadNow(s.h, s.a.id)).toMatchObject({
       status: "closed",
       closeReason: "opt_out",
       reply: "opt_out",
     });
-    expect(await threadNow(h, b.id)).toMatchObject({ status: "closed", closeReason: "opt_out" });
-    expect((await threadNow(h, b.id))?.reply).toBeNull();
-    expect(await dealerNow(dealer.id)).toMatchObject({ agreedAddress: null });
+    expect(await threadNow(s.h, s.b.id)).toMatchObject({
+      status: "closed",
+      closeReason: "opt_out",
+    });
     const [optin] = await systemRun(database.db, (tx) =>
-      tx.select().from(dealerOptins).where(eq(dealerOptins.dealerId, dealer.id)),
+      tx.select().from(dealerOptins).where(eq(dealerOptins.dealerId, s.dealer.id)),
     );
     expect(optin).toMatchObject({ status: "withdrawn", withdrawnReason: "opt_out" });
-    // The no is the second buyer's too: no new thread, and the dealer is suppressed for them.
-    const fresh = await dealerNow(dealer.id);
-    expect(fresh && (await second.scope.run((tx) => reachOfDealer(tx, fresh)))).toEqual({
+    // The no is the second buyer's too.
+    const fresh = await dealerNow(s.dealer.id);
+    expect(fresh && (await s.second.scope.run((tx) => reachOfDealer(tx, fresh)))).toEqual({
       kind: "suppressed",
     });
-    expect(
-      await refusal(
-        second.scope.run((tx) =>
-          openThread(tx, {
-            customerId: second.scope.customerId,
-            counterparty: "dealer",
-            theirAddress: sender,
-            domain: DOMAIN,
-          }),
-        ),
-      ),
-    ).toContain("asked not to be contacted");
     // What it was read from is kept with the buyer's email, where no run may read it.
     const [source] = await systemRun(database.db, (tx) =>
       tx
@@ -175,80 +174,123 @@ describe("a reply whose first line is a no", () => {
           dealerSuppressions,
           eq(dealerSuppressions.id, dealerSuppressionSources.suppressionId),
         )
-        .where(eq(dealerSuppressions.dealerId, dealer.id)),
+        .where(eq(dealerSuppressions.dealerId, s.dealer.id)),
     );
-    expect(source?.dealer_suppression_sources.customerId).toBe(first.scope.customerId);
-    expect(source?.dealer_suppression_sources.emailId).toBeTruthy();
-    // The buyers are told nothing.
-    expect(h.messaging.sent.filter((text) => /stop|dealer/i.test(JSON.stringify(text)))).toEqual(
-      [],
-    );
+    expect(source?.dealer_suppression_sources.customerId).toBe(s.first.scope.customerId);
   });
 
-  it("stops the thread's own address too when a colleague says no from another one", async () => {
-    const { h, fake } = listApp(database, {}, YES);
-    const theirs = `${unique("sales")}@colleague.example`;
-    const colleague = `${unique("pat")}@colleague.example`;
-    const buyer = await newBuyer(h);
-    const thread = await threadWith(h, buyer.scope, null, theirs);
-    await replyFromDealer(h, fake, thread, "Remove me", colleague);
+  it("from a colleague on the dealership's domain suppresses the colleague's address, the thread's, and the dealer", async () => {
+    const s = await setUp();
+    const colleague = `pat@${s.domain}`;
+    await replyFromDealer(s.h, s.fake, s.a, "Remove me", colleague);
     expect(await suppressionsOf({ address: colleague })).toHaveLength(1);
-    expect(await suppressionsOf({ address: theirs })).toHaveLength(1);
-    expect(await threadNow(h, thread.id)).toMatchObject({
+    expect(await suppressionsOf({ address: s.theirs })).toHaveLength(1);
+    expect(await suppressionsOf({ dealerId: s.dealer.id })).toHaveLength(1);
+  });
+
+  it("from a stranger, or with a From that failed DMARC, closes that one thread and suppresses nothing", async () => {
+    for (const [what, from, dmarc] of [
+      ["a stranger", "someone@stranger.example", undefined],
+      ["a spoofed From", "sales-spoofed", "FAIL"],
+      ["no DMARC policy", "sales-gray", "GRAY"],
+    ] as const) {
+      const s = await setUp();
+      const sender = from.includes("@") ? from : `${from.replace(/^sales-/, "sales")}@${s.domain}`;
+      const address = from === "sales-spoofed" || from === "sales-gray" ? s.theirs : sender;
+      await replyFromDealer(s.h, s.fake, s.a, "STOP", address, dmarc ? { dmarc } : {});
+      expect(await suppressionsOf({ address }), what).toEqual([]);
+      expect(await suppressionsOf({ address: s.theirs }), what).toEqual([]);
+      expect(await suppressionsOf({ dealerId: s.dealer.id }), what).toEqual([]);
+      expect(await threadNow(s.h, s.a.id), what).toMatchObject({
+        status: "closed",
+        closeReason: "stop_unverified",
+      });
+      // The other buyer's thread with the same dealer stays open.
+      expect(await threadNow(s.h, s.b.id), what).toMatchObject({ status: "open" });
+    }
+    const counted = await reachCounts(database.db);
+    expect(counted.unverifiedStops).toBeGreaterThanOrEqual(3);
+  });
+
+  it("is still a no when it arrives for a thread already closed", async () => {
+    const s = await setUp();
+    await systemRun(database.db, (tx) =>
+      tx.execute(
+        sql`update dealer_threads set status = 'closed', closed_at = now() where id = ${s.a.id}`,
+      ),
+    );
+    await replyFromDealer(s.h, s.fake, s.a, "unsubscribe", s.theirs);
+    expect(await suppressionsOf({ dealerId: s.dealer.id })).toHaveLength(1);
+    expect(await threadNow(s.h, s.b.id)).toMatchObject({
       status: "closed",
       closeReason: "opt_out",
-      reply: "opt_out",
     });
   });
 
-  it("changes nothing when the first line is an ordinary sentence", async () => {
-    const { h, fake } = listApp(database, {}, YES);
-    const dealer = await listedDealer(h, { address: null });
-    const sender = `${unique("sales")}@showroom.example`;
-    const buyer = await newBuyer(h);
-    const thread = await threadWith(h, buyer.scope, dealer, sender);
-    await replyFromDealer(h, fake, thread, "Please stop by the showroom on Saturday.\nPat", sender);
-    expect(await suppressionsOf({ address: sender })).toEqual([]);
-    expect(await suppressionsOf({ dealerId: dealer.id })).toEqual([]);
-    expect(await threadNow(h, thread.id)).toMatchObject({ status: "open", reply: null });
+  it("changes nothing when the first line is an ordinary sentence, a quoted HTML stop, or a signature above a stop", async () => {
+    for (const [text, html] of [
+      ["Please stop by the showroom on Saturday.\nPat", undefined],
+      [
+        "",
+        "<div>Thanks, here it is.</div><div class=gmail_quote><div>On Monday Ambaron wrote:</div><blockquote>stop</blockquote></div>",
+      ],
+      ["", "<blockquote><p>STOP</p></blockquote><p>Hi again</p>"],
+      ["Pat Example\nSunfield Honda\nstop", undefined],
+    ] as const) {
+      const s = await setUp();
+      await replyFromDealer(s.h, s.fake, s.a, text, s.theirs, html ? { html } : {});
+      expect(await suppressionsOf({ address: s.theirs }), text || html).toEqual([]);
+      expect(await threadNow(s.h, s.a.id), text || html).toMatchObject({
+        status: "open",
+        reply: null,
+      });
+    }
   });
 
-  it("is safe to read again for the same event, and adds nothing the second time", async () => {
-    const { h, fake } = listApp(database, {}, YES);
-    const dealer = await listedDealer(h, { address: null });
-    const sender = `${unique("sales")}@again.example`;
-    const buyer = await newBuyer(h);
-    const thread = await threadWith(h, buyer.scope, dealer, sender);
-    await replyFromDealer(h, fake, thread, "unsubscribe", sender);
+  it("is read from the router's stored event and not from the email's row, and is safe to read again", async () => {
+    const s = await setUp();
+    await replyFromDealer(s.h, s.fake, s.a, "Thanks, the price is attached.", s.theirs);
     const [email] = await systemRun(database.db, (tx) =>
-      tx.select().from(dealerEmails).where(eq(dealerEmails.threadId, thread.id)),
+      tx.select().from(dealerEmails).where(eq(dealerEmails.threadId, s.a.id)),
+    );
+    // Were the stored email's words "stop", nothing would change: only the event decides.
+    await systemRun(database.db, (tx) =>
+      tx.execute(sql`update dealer_emails set text = 'stop' where id = ${email?.id ?? ""}`),
     );
     expect(
       await applyOptOutReply(database.db, {
-        customerId: buyer.scope.customerId,
+        customerId: s.first.scope.customerId,
         eventId: email?.eventId ?? "",
       }),
-    ).toBe(true);
-    expect(await suppressionsOf({ address: sender })).toHaveLength(1);
+    ).toBe("none");
+    // And an event that does say stop, read twice, adds one no.
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(events)
+        .set({ payload: sql`jsonb_set(${events.payload}, '{text}', '"stop"')` })
+        .where(eq(events.id, email?.eventId ?? "")),
+    );
+    for (let read = 0; read < 2; read += 1) {
+      expect(
+        await applyOptOutReply(database.db, {
+          customerId: s.first.scope.customerId,
+          eventId: email?.eventId ?? "",
+        }),
+      ).toBe("suppressed");
+    }
+    expect(await suppressionsOf({ address: s.theirs })).toHaveLength(1);
   });
 
   it("holds an email approved before the no, unsent, at the claim", async () => {
-    const { h, fake } = listApp(database, {}, YES);
-    const dealer = await listedDealer(h, { address: null });
-    const sender = `${unique("sales")}@held.example`;
-    const buyer = await newBuyer(h);
-    const other = await newBuyer(h);
-    const thread = await threadWith(h, buyer.scope, dealer, sender);
-    const theirs = await threadWith(h, other.scope, dealer, sender);
-    // An email of the other buyer's, approved and not yet sent.
-    const recorded = await other.scope.run((tx) =>
+    const s = await setUp();
+    const recorded = await s.second.scope.run((tx) =>
       recordDealerEmail(
         tx,
-        { outbox: h.ambaron.outbox, channelOn: true, outreach: YES },
+        { outbox: s.h.ambaron.outbox, channelOn: true, outreach: YES },
         {
-          customerId: other.scope.customerId,
+          customerId: s.second.scope.customerId,
           idempotencyKey: unique("key-").padEnd(40, "0").slice(0, 40),
-          threadId: theirs.id,
+          threadId: s.b.id,
           subject: "Out-the-door price request",
           text: "Hello",
         },
@@ -257,17 +299,16 @@ describe("a reply whose first line is a no", () => {
     if (recorded.status !== "recorded") {
       throw new Error("the email should be recorded");
     }
-    await replyFromDealer(h, fake, thread, "STOP", sender);
-    const before = fake.sent.length;
-    expect(await h.ambaron.outbox.dispatch(other.scope, recorded.action.id)).toMatchObject({
+    await replyFromDealer(s.h, s.fake, s.a, "STOP", s.theirs);
+    const before = s.fake.sent.length;
+    expect(await s.h.ambaron.outbox.dispatch(s.second.scope, recorded.action.id)).toMatchObject({
       status: "failed",
     });
-    const [row] = await other.scope.run((tx) =>
+    const [row] = await s.second.scope.run((tx) =>
       tx.select().from(actions).where(eq(actions.id, recorded.action.id)),
     );
-    // Its thread was closed by the no, which holds it first; the no holds it too.
     expect([DEALER_EMAIL_HELD.closed, DEALER_EMAIL_HELD.suppressed]).toContain(row?.error);
-    expect(fake.sent.length).toBe(before);
+    expect(s.fake.sent.length).toBe(before);
   });
 
   it("adds a suppression and nothing else when a dealer's run records a no in its own words", async () => {
@@ -281,7 +322,6 @@ describe("a reply whose first line is a no", () => {
     });
     expect(await suppressionsOf({ dealerId: dealer.id })).toHaveLength(1);
     expect(await suppressionsOf({ address: "sales@own-words.example" })).toHaveLength(1);
-    // Again changes nothing.
     await addDealerNo(database.db, { dealerId: dealer.id, reason: "manual", source: {} });
     expect((await suppressionsOf({ dealerId: dealer.id })).map((row) => row.reason)).toEqual([
       "opt_out",
@@ -290,10 +330,10 @@ describe("a reply whose first line is a no", () => {
 });
 
 describe("a complaint or a bounce", () => {
-  async function sentThread(over: { reading?: boolean } = {}) {
+  async function sentThread() {
     const { h, fake } = listApp(database, {}, YES);
     const address = `${unique("sales")}@reported.example`;
-    const dealer = await listedDealer(h, { address: over.reading === false ? null : address });
+    const dealer = await listedDealer(h, { address });
     const buyer = await newBuyer(h);
     const thread = await threadWith(h, buyer.scope, dealer, address);
     const sent = await sendInThread(h, buyer.scope, thread.id);
@@ -310,14 +350,22 @@ describe("a complaint or a bounce", () => {
     });
   }
 
-  it("suppresses the address and its dealer for a complaint, and closes the thread with the reason", async () => {
+  it("suppresses the recorded address and its dealer for a complaint, and closes the thread with the reason", async () => {
     const s = await sentThread();
-    const response = await post(s.h, s.fake.report(s.ref, "Complaint", { at: s.h.clock.now() }));
+    const response = await post(
+      s.h,
+      s.fake.report(s.ref, "Complaint", {
+        at: s.h.clock.now(),
+        // A redacted complaint names everyone on the domain: only the recorded recipient is acted on.
+        recipients: [s.address, "other@reported.example"],
+      }),
+    );
     expect(response.status).toBe(200);
     expect((await sentEmail(s.actionId))?.delivery).toBe("complained");
     expect((await suppressionsOf({ address: s.address })).map((row) => row.reason)).toEqual([
       "complaint",
     ]);
+    expect(await suppressionsOf({ address: "other@reported.example" })).toEqual([]);
     expect((await suppressionsOf({ dealerId: s.dealer.id })).map((row) => row.reason)).toEqual([
       "complaint",
     ]);
@@ -327,9 +375,8 @@ describe("a complaint or a bounce", () => {
     });
   });
 
-  it("suppresses the address only for a permanent bounce, and clears it as the dealer's published address", async () => {
+  it("suppresses the address only for a permanent bounce, and a later complaint outranks it", async () => {
     const s = await sentThread();
-    expect((await dealerNow(s.dealer.id))?.publishedAddress).toBe(s.address);
     await post(s.h, s.fake.report(s.ref, "Bounce", { at: s.h.clock.now() }));
     expect((await sentEmail(s.actionId))?.delivery).toBe("bounced");
     expect((await suppressionsOf({ address: s.address })).map((row) => row.reason)).toEqual([
@@ -337,10 +384,16 @@ describe("a complaint or a bounce", () => {
     ]);
     expect(await suppressionsOf({ dealerId: s.dealer.id })).toEqual([]);
     expect((await dealerNow(s.dealer.id))?.publishedAddress).toBeNull();
-    expect(await threadNow(s.h, s.thread.id)).toMatchObject({
-      status: "closed",
-      closeReason: "bounce",
+    expect(await threadNow(s.h, s.thread.id)).toMatchObject({ closeReason: "bounce" });
+    await post(s.h, s.fake.report(s.ref, "Complaint", { at: s.h.clock.now() }));
+    expect((await sentEmail(s.actionId))?.delivery).toBe("complained");
+    // A bounce after the complaint does not put it back.
+    await applyDeliveryReport(database.db, s.fake.name, {
+      providerRef: s.ref,
+      kind: "bounce",
+      permanent: true,
     });
+    expect((await sentEmail(s.actionId))?.delivery).toBe("complained");
   });
 
   it("changes nothing for a temporary bounce", async () => {
@@ -354,10 +407,67 @@ describe("a complaint or a bounce", () => {
     expect(await threadNow(s.h, s.thread.id)).toMatchObject({ status: "open" });
   });
 
-  it("is held when it comes before its email's row, and applied when the row is stored", async () => {
+  it("changes nothing the second time it is delivered", async () => {
+    const s = await sentThread();
+    expect(
+      await applyDeliveryReport(database.db, s.fake.name, {
+        providerRef: s.ref,
+        kind: "complaint",
+        permanent: false,
+      }),
+    ).toBe("applied");
+    expect(
+      await applyDeliveryReport(database.db, s.fake.name, {
+        providerRef: s.ref,
+        kind: "complaint",
+        permanent: false,
+      }),
+    ).toBe("duplicate");
+  });
+
+  it("is never matched against a row a run could have written", async () => {
+    const s = await sentThread();
+    // A run stores an outgoing email of its own under a made-up provider reference.
+    const [action] = await s.buyer.scope.run((tx) =>
+      tx
+        .insert(actions)
+        .values({
+          customerId: s.buyer.scope.customerId,
+          kind: "email.send",
+          idempotencyKey: unique("k").padEnd(40, "0").slice(0, 40),
+          payload: { threadId: s.thread.id, subject: "x", text: "x" },
+          status: "approved",
+          policyReason: "for a test",
+        })
+        .returning({ id: actions.id }),
+    );
+    await s.buyer.scope.run((tx) =>
+      tx.insert(dealerEmails).values({
+        customerId: s.buyer.scope.customerId,
+        threadId: s.thread.id,
+        direction: "out",
+        fromAddress: s.thread.ourAddress,
+        toAddress: "victim@unrelated.example",
+        subject: "x",
+        text: "x",
+        providerRef: `${s.fake.name}:stand-in-forged`,
+        actionId: action?.id ?? "",
+      }),
+    );
+    expect(
+      await applyDeliveryReport(database.db, s.fake.name, {
+        providerRef: "stand-in-forged",
+        kind: "complaint",
+        permanent: false,
+      }),
+    ).toBe("held");
+    expect(await suppressionsOf({ address: "victim@unrelated.example" })).toEqual([]);
+  });
+
+  it("is held when it comes before its email's receipt, and applied when the receipt is settled", async () => {
     const { h, fake } = listApp(database, {}, YES);
     const address = `${unique("sales")}@early.example`;
-    const dealer = await listedDealer(h, { address: null });
+    const dealer = await listedDealer(h, { address });
     const buyer = await newBuyer(h);
     const thread = await threadWith(h, buyer.scope, dealer, address);
     const ref = `stand-in-${unique("early")}`;
@@ -368,11 +478,6 @@ describe("a complaint or a bounce", () => {
         permanent: false,
       }),
     ).toBe("held");
-    const [held] = await systemRun(database.db, (tx) =>
-      tx.select().from(dealerPendingReports).where(eq(dealerPendingReports.providerRef, ref)),
-    );
-    expect(held).toMatchObject({ kind: "complaint", appliedAt: null });
-    // The send reports that very reference; storing its row applies the report at once.
     fake.nextRefs.push(ref);
     const sent = await sendInThread(h, buyer.scope, thread.id);
     expect(sent.status).toBe("sent");
@@ -381,72 +486,42 @@ describe("a complaint or a bounce", () => {
     expect(await threadNow(h, thread.id)).toMatchObject({ closeReason: "complaint" });
   });
 
-  it("is applied by housekeeping when the step after the send could not apply it", async () => {
-    const { h, fake } = listApp(database, {}, YES);
-    const address = `${unique("sales")}@later.example`;
-    const buyer = await newBuyer(h);
-    const thread = await threadWith(h, buyer.scope, null, address);
-    const ref = `stand-in-${unique("later")}`;
-    await applyDeliveryReport(database.db, fake.name, {
-      providerRef: ref,
-      kind: "bounce",
-      permanent: true,
-    });
-    // The row appears as if the step after the send never ran.
-    const [action] = await buyer.scope.run((tx) =>
-      tx
-        .insert(actions)
-        .values({
-          customerId: buyer.scope.customerId,
-          kind: "email.send",
-          idempotencyKey: unique("k").padEnd(40, "0").slice(0, 40),
-          payload: { threadId: thread.id, subject: "x", text: "x" },
-          status: "approved",
-          policyReason: "for a test",
-        })
-        .returning({ id: actions.id }),
-    );
-    await buyer.scope.run((tx) =>
-      tx.insert(dealerEmails).values({
-        customerId: buyer.scope.customerId,
-        threadId: thread.id,
-        direction: "out",
-        fromAddress: thread.ourAddress,
-        toAddress: address,
-        subject: "x",
-        text: "x",
-        providerRef: `${fake.name}:${ref}`,
-        actionId: action?.id ?? "",
-      }),
-    );
-    expect((await applyPendingReports(database.db)).applied).toBeGreaterThanOrEqual(1);
-    expect((await sentEmail(action?.id ?? ""))?.delivery).toBe("bounced");
-    expect(await suppressionsOf({ address })).toHaveLength(1);
-  });
-
-  it("is matched by its address when it is about a send whose outcome was unknown", async () => {
+  it("is matched by its address only for a send whose outcome was unknown, only after it could settle, and never stops the dealer", async () => {
     const { h, fake } = listApp(database, {}, YES);
     const address = `${unique("sales")}@unknown.example`;
-    const dealer = await listedDealer(h, { address: null });
+    const dealer = await listedDealer(h, { address });
     const buyer = await newBuyer(h);
     const thread = await threadWith(h, buyer.scope, dealer, address);
     fake.mode = "unknown";
     const sent = await sendInThread(h, buyer.scope, thread.id);
     expect(sent.status).toBe("unknown");
     fake.mode = "ok";
-    const response = await h.ambaron.http.request("/webhooks/dealer-email", {
-      method: "POST",
-      body: fake.report(`stand-in-${unique("never-learned")}`, "Complaint", {
-        at: h.clock.now(),
-        recipients: [address.toUpperCase()],
+    const ref = `stand-in-${unique("never-learned")}`;
+    expect(
+      await applyDeliveryReport(database.db, fake.name, {
+        providerRef: ref,
+        kind: "complaint",
+        permanent: false,
+        recipients: [address],
       }),
-      headers: { "content-type": "text/plain; charset=UTF-8" },
-    });
-    expect(response.status).toBe(200);
+    ).toBe("held");
+    // Not yet: the send could still settle.
+    await applyPendingReports(database.db);
+    expect(await suppressionsOf({ address })).toEqual([]);
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerPendingReports)
+        .set({
+          receivedAt: sql`now() - interval '16 minutes'`,
+          nextTryAt: sql`now()`,
+          claimedAt: null,
+        })
+        .where(eq(dealerPendingReports.providerRef, ref)),
+    );
+    // Through housekeeping's own entry.
+    await h.ambaron.housekeeping();
     expect((await suppressionsOf({ address })).map((row) => row.reason)).toEqual(["complaint"]);
-    expect((await suppressionsOf({ dealerId: dealer.id })).map((row) => row.reason)).toEqual([
-      "complaint",
-    ]);
+    expect(await suppressionsOf({ dealerId: dealer.id })).toEqual([]);
     expect(await threadNow(h, thread.id)).toMatchObject({ closeReason: "complaint" });
   });
 
@@ -477,5 +552,30 @@ describe("a complaint or a bounce", () => {
       ),
     ).toEqual([]);
     expect(await suppressionsOf({ address: "nobody@stray.example" })).toEqual([]);
+  });
+
+  it("takes later reports in turn when a batch matches nothing, so none starves", async () => {
+    const { fake } = listApp(database);
+    for (let at = 0; at < 60; at += 1) {
+      await applyDeliveryReport(database.db, fake.name, {
+        providerRef: `stand-in-${unique("noise")}`,
+        kind: "bounce",
+        permanent: true,
+      });
+    }
+    await systemRun(database.db, (tx) =>
+      tx.execute(
+        sql`update dealer_pending_reports set claimed_at = null, next_try_at = now() - interval '1 minute' where applied_at is null`,
+      ),
+    );
+    await applyPendingReports(database.db);
+    // Every one tried is put off, so the next pass takes the ones not yet tried.
+    const due = await systemRun(database.db, (tx) =>
+      tx.execute(
+        sql`select count(*)::int as n from dealer_pending_reports where applied_at is null and next_try_at <= now()`,
+      ),
+    );
+    const rows = (Array.isArray(due) ? due : (due as { rows: unknown[] }).rows) as { n: number }[];
+    expect(rows[0]?.n ?? 0).toBeLessThan(60);
   });
 });

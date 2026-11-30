@@ -1,25 +1,36 @@
 // Ambaron's own list of dealers and their no (docs/dealers.md, "The dealer list"). Every write to
-// the list, the do-not-contact record, the invites and the opt-ins is here, as the owner role:
-// the run role may read the list and the record and write neither, and has no right on the
-// invites, the opt-ins, the sources of a no or the reports held back. That is why this file is
-// among those allowed systemRun (test/architecture.test.ts).
+// the list, the do-not-contact record, the invites, the opt-ins, the receipts of what was sent and
+// the reports held back is here, as the owner role: the run role may read only the routing facts
+// of the list and of the record, and has no right on the rest. That is why this file is among
+// those allowed systemRun (test/architecture.test.ts).
 //
 // A dealer comes onto the list when a buyer's pass, or a buyer's request for the reach, names it,
 // or when Cameron invites it. Its agreed address comes through one of three doors (its invite
 // link, a reply Cameron logs, a yes in a buyer's thread) and is used for nobody until it is
-// confirmed. No code here sends an invitation: Cameron writes to dealers himself. The one email
-// this file sends is the confirmation to an address a dealer has just given through its own link.
+// confirmed: by the dealer's own click on its confirmation email, by Cameron at a terminal, or,
+// for a yes in a thread, on the record. No code here sends an invitation: Cameron writes to
+// dealers himself. The one email this file sends is the confirmation.
+//
+// What decides for every buyer rests on what code itself recorded: a dealer's no is read from the
+// router's stored event (which no run can change), and a provider's report is matched against
+// the receipts owner-role code wrote when it sent (dealer_send_receipts), never against a row a
+// run could have written. Every step that writes a no, or moves an invite or an opt-in, takes its
+// locks in the one order of src/dealers/locks.ts.
 
-import { and, asc, desc, eq, gt, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
+import { timingSafeEqual } from "node:crypto";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, or, type SQL, sql } from "drizzle-orm";
+import { z } from "zod";
 import { DefiniteFailure } from "../channels/types.js";
 import { cleanLabel } from "../core/clean.js";
 import { idempotencyKey, newToken, sha256Hex } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import {
   dealerEmails,
+  dealerFutureQuestions,
   dealerInvites,
   dealerOptins,
   dealerPendingReports,
+  dealerSendReceipts,
   dealerSuppressionSources,
   dealerSuppressions,
   dealers,
@@ -29,12 +40,15 @@ import {
   type StoredFormField,
   type ThreadCloseReason,
 } from "../db/schema/pass.js";
-import { actions } from "../db/schema.js";
+import { actions, events } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
-import { cleanListingAddress } from "../listings/desk.js";
+import { DealerMessage } from "../events/types.js";
+import { cleanListingAddress, websiteHost } from "../listings/desk.js";
 import { cleanMailText } from "./clean-mail.js";
+import { lockDealerKeys } from "./locks.js";
 import { isOptOutReply } from "./no.js";
-import { type DealerRow, isSuppressed } from "./reach.js";
+import { type DealerRecord, isSuppressed } from "./reach.js";
+import { domainOf, isDealershipSender } from "./sender.js";
 import type { SendOutcome } from "./ses-inbound.js";
 import type { SiteReading } from "./site.js";
 import { type DealerEmailAdapter, isSendableAddress } from "./types.js";
@@ -43,18 +57,31 @@ import { type DealerEmailAdapter, isSendableAddress } from "./types.js";
 export const DEALER_INVITE_PATH = "/dealer-invite/";
 export const DEALER_CONFIRM_PATH = "/dealer-confirm/";
 
-/** A token as newToken makes one: URL-safe, and nothing else is looked up. */
+/** A token as newToken makes one: URL-safe. */
 const TOKEN = /^[A-Za-z0-9_-]{20,100}$/;
+/**
+ * What is looked up for a token that is not in a token's form, so that a malformed token takes the
+ * same path as an unknown one: no stored hash is this, since every stored one is of a random token.
+ */
+const DUMMY_HASH = sha256Hex("not a token of ours");
 const NAME_MAX = 100;
 const EVIDENCE_MAX = 4_000;
 const TITLE_MAX = 120;
 const SITE_MAKER_MAX = 60;
-const FIELD_LABEL_MAX = 80;
+const FIELD_LABEL_MAX = 40;
 const FIELDS_MAX = 40;
-/** How long a report that matched nothing is kept, waiting for its outgoing row. */
+/** How long a report is kept: until then it is matched, and it is the key a replay conflicts on. */
 const REPORT_HOLD = "7 days";
-/** A confirmation still "sending" after this was cut off by a crash, and is taken as unknown. */
-const SENDING_STALE = "15 minutes";
+/**
+ * How long a report waits before it is matched by its addresses alone: the time in which the send
+ * it is about could still settle and record its reference. A send still "sending" past this was
+ * cut off by a crash, and is taken as unknown.
+ */
+const SETTLE = "15 minutes";
+/** A claim of a held report older than this was cut off, and the report may be claimed again. */
+const CLAIM_STALE = "5 minutes";
+/** A confirmation still pending this long after it was recorded is not sent, as an approved action is not. */
+const CONFIRMATION_CUTOFF = "6 hours";
 const FORM_KINDS: readonly StoredFormField["kind"][] = [
   "first_name",
   "last_name",
@@ -95,7 +122,29 @@ export function confirmationText(dealershipName: string, link: string): string {
   ].join("\n");
 }
 
+/**
+ * What the invite page's door needs to know of the settings: our own mail domain, on which no
+ * designated address is taken, and DEALER_CONFIRM_OTHER_DOMAIN. The app hands the page these
+ * functions bound to its settings (Ambaron.dealerInvitePage in src/app.ts).
+ */
+export interface InviteDoorSettings {
+  /** DEALER_EMAIL_DOMAIN, when the dealer channel has one. */
+  ourMailDomain?: string | undefined;
+}
+
 const INVALID = { status: "invalid" } as const;
+
+/** A token's hash, or the fixed dummy's for anything that is not a token. */
+function hashOf(token: unknown): string {
+  return typeof token === "string" && TOKEN.test(token) ? sha256Hex(token) : DUMMY_HASH;
+}
+
+/** Two hashes compared in constant time. */
+function sameHash(stored: string, given: string): boolean {
+  const a = Buffer.from(stored, "hex");
+  const b = Buffer.from(given, "hex");
+  return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
+}
 
 /** A person's name or role as given on the page or in a reply, made safe to keep. */
 function personText(value: unknown): string {
@@ -103,7 +152,7 @@ function personText(value: unknown): string {
 }
 
 /** An address as the list keeps it: trimmed, lower case, and one this channel writes to. */
-function listAddress(value: unknown): string | undefined {
+export function listAddress(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
@@ -118,32 +167,53 @@ function evidenceText(value: unknown): string {
     .join("");
 }
 
+/**
+ * Whether an address is on the same domain as the invited address or as the dealer's website:
+ * exactly the same domain, compared lower case, with a leading "www." of the website left out.
+ */
+export function onVouchedDomain(
+  address: string,
+  invitedAddress: string | null | undefined,
+  website: string | null | undefined,
+): boolean {
+  const domain = domainOf(address);
+  if (domain === "") {
+    return false;
+  }
+  if (invitedAddress && domainOf(invitedAddress) === domain) {
+    return true;
+  }
+  return website ? websiteHost(website) === domain : false;
+}
+
 // --- The list itself --------------------------------------------------------------------------
+
+type NewDealer = { provider: string; providerRef: string; name: string; website: string | null };
+
+/** ensureDealer, in a transaction the caller holds. */
+async function ensureDealerIn(tx: Tx, input: NewDealer): Promise<DealerRecord> {
+  const name = cleanLabel(input.name, NAME_MAX + 20) || input.providerRef;
+  const website = input.website === null ? null : cleanListingAddress(input.website);
+  const [row] = await tx
+    .insert(dealers)
+    .values({ provider: input.provider, providerRef: input.providerRef, name, website })
+    .onConflictDoUpdate({
+      target: [dealers.provider, dealers.providerRef],
+      set: { name, website },
+    })
+    .returning();
+  if (!row) {
+    throw new Error("the dealer could not be stored");
+  }
+  return row;
+}
 
 /**
  * Puts a dealer on the list, or finds it there, by the listings provider's id for it, keeping
  * the provider's name and website for it current and nothing more of the provider's data.
  */
-export async function ensureDealer(
-  db: Db,
-  input: { provider: string; providerRef: string; name: string; website: string | null },
-): Promise<DealerRow> {
-  const name = cleanLabel(input.name, NAME_MAX + 20) || input.providerRef;
-  const website = input.website === null ? null : cleanListingAddress(input.website);
-  const [row] = await systemRun(db, (tx) =>
-    tx
-      .insert(dealers)
-      .values({ provider: input.provider, providerRef: input.providerRef, name, website })
-      .onConflictDoUpdate({
-        target: [dealers.provider, dealers.providerRef],
-        set: { name, website },
-      })
-      .returning(),
-  );
-  if (!row) {
-    throw new Error("the dealer could not be stored");
-  }
-  return row;
+export async function ensureDealer(db: Db, input: NewDealer): Promise<DealerRecord> {
+  return systemRun(db, (tx) => ensureDealerIn(tx, input));
 }
 
 /** A dealer on the list by the provider's id, as the owner reads it. */
@@ -151,7 +221,7 @@ export async function dealerOf(
   db: Db,
   provider: string,
   providerRef: string,
-): Promise<DealerRow | undefined> {
+): Promise<DealerRecord | undefined> {
   const [row] = await systemRun(db, (tx) =>
     tx
       .select()
@@ -183,6 +253,7 @@ export async function storeSiteReading(
           publishedAddress: address,
           addressKind: kind,
           addressSourceUrl: sourceUrl,
+          // The reader takes only an address a visitor can see.
           addressVisible: true,
           addressTitle: cleanLabel(reading.address?.title ?? "", TITLE_MAX) || null,
           addressFoundAt: reading.readAt,
@@ -194,10 +265,12 @@ export async function storeSiteReading(
         formUrl,
         formFields: (reading.form?.fields ?? []).slice(0, FIELDS_MAX).map((field) => ({
           kind: FORM_KINDS.includes(field.kind) ? field.kind : ("other" as const),
-          label: cleanLabel(field.label, FIELD_LABEL_MAX),
+          label: field.label === null ? null : cleanLabel(field.label, FIELD_LABEL_MAX) || null,
           required: field.required === true,
         })),
         formChallenge: reading.form?.challenge === true,
+        formComplete:
+          reading.form?.complete === true && (reading.form?.fields.length ?? 0) <= FIELDS_MAX,
         formFoundAt: reading.readAt,
       }
     : undefined;
@@ -240,6 +313,7 @@ export async function storeSiteReading(
                 formUrl: null,
                 formFields: null,
                 formChallenge: null,
+                formComplete: null,
                 formFoundAt: null,
               }),
               formByScript: reading.formByScript === true,
@@ -250,78 +324,176 @@ export async function storeSiteReading(
   );
 }
 
-/** Whether the dealer itself said no, as the owner asks it (the command's file of invites). */
+/** Whether the dealer itself said no, as the owner asks it. */
 export function isDealerSuppressed(db: Db, dealerId: string): Promise<boolean> {
   return systemRun(db, (tx) => isSuppressed(tx, { dealerId }));
 }
 
-/** Records the one time the fixed question about future requests was put. False when it was already. */
-export async function markAskedAboutFuture(db: Db, dealerId: string): Promise<boolean> {
-  const marked = await systemRun(db, (tx) =>
-    tx
-      .update(dealers)
-      .set({ askedAboutFutureAt: sql`now()` })
-      .where(and(eq(dealers.id, dealerId), isNull(dealers.askedAboutFutureAt)))
-      .returning({ id: dealers.id }),
-  );
-  return marked.length > 0;
-}
-
 // --- Invites, by Cameron's command ------------------------------------------------------------
 
+/** Why an invite was not made, in fixed words the command prints. */
+export const INVITE_REFUSED = {
+  suppressed: "the dealer asked not to be contacted",
+  address: "the address to invite is not one Ambaron can send to",
+} as const;
+
 export type InviteMade =
-  | { status: "made"; link: string; dealershipName: string; expiresAt: Date }
-  | { status: "refused"; reason: "the dealer asked not to be contacted" };
+  | {
+      /** made: the store's first link. replaced: an open link was replaced and no longer works. */
+      status: "made" | "replaced";
+      link: string;
+      dealershipName: string;
+      expiresAt: Date;
+    }
+  | { status: "already_opted_in"; dealershipName: string; agreedAddress: string }
+  | { status: "refused"; reason: (typeof INVITE_REFUSED)[keyof typeof INVITE_REFUSED] };
 
 /**
- * Makes an invite link for one dealer, for Cameron to paste into his own email. Only the token's
- * hash is kept, and nothing about the dealer is in the link. One live invite a dealer: an earlier
- * one still open is withdrawn. A dealer that said no gets none.
+ * One invite, in a transaction the caller holds, the dealer's lock taken first and then the
+ * invites' rows. A dealer that already opted in gets none unless `again`.
+ */
+async function inviteIn(
+  tx: Tx,
+  input: {
+    dealerId: string;
+    invitedAddress: string;
+    days: number;
+    baseUrl: string;
+    again: boolean;
+  },
+): Promise<InviteMade> {
+  const invited = listAddress(input.invitedAddress);
+  if (!invited) {
+    return { status: "refused", reason: INVITE_REFUSED.address };
+  }
+  await lockDealerKeys(tx, { dealerIds: [input.dealerId] });
+  const [dealer] = await tx
+    .select({ name: dealers.name, agreedAddress: dealers.agreedAddress })
+    .from(dealers)
+    .where(eq(dealers.id, input.dealerId));
+  if (!dealer) {
+    throw new Error("no such dealer on the list");
+  }
+  if (await isSuppressed(tx, { dealerId: input.dealerId })) {
+    return { status: "refused", reason: INVITE_REFUSED.suppressed };
+  }
+  if (dealer.agreedAddress && !input.again) {
+    return {
+      status: "already_opted_in",
+      dealershipName: dealer.name,
+      agreedAddress: dealer.agreedAddress,
+    };
+  }
+  const open = await tx
+    .update(dealerInvites)
+    .set({ withdrawnAt: sql`now()` })
+    .where(
+      and(
+        eq(dealerInvites.dealerId, input.dealerId),
+        isNull(dealerInvites.usedAt),
+        isNull(dealerInvites.withdrawnAt),
+        gt(dealerInvites.expiresAt, sql`now()`),
+      ),
+    )
+    .returning({ id: dealerInvites.id });
+  // An expired invite still unused is closed too, so the one-live index holds; it was no link.
+  await tx
+    .update(dealerInvites)
+    .set({ withdrawnAt: sql`now()` })
+    .where(
+      and(
+        eq(dealerInvites.dealerId, input.dealerId),
+        isNull(dealerInvites.usedAt),
+        isNull(dealerInvites.withdrawnAt),
+      ),
+    );
+  const token = newToken();
+  const [made] = await tx
+    .insert(dealerInvites)
+    .values({
+      dealerId: input.dealerId,
+      tokenHash: sha256Hex(token),
+      invitedAddress: invited,
+      expiresAt: sql`now() + make_interval(days => ${input.days}::int)`,
+    })
+    .returning({ expiresAt: dealerInvites.expiresAt });
+  if (!made) {
+    throw new Error("the invite could not be stored");
+  }
+  return {
+    status: open.length > 0 ? "replaced" : "made",
+    link: `${input.baseUrl.replace(/\/+$/, "")}${DEALER_INVITE_PATH}${token}`,
+    dealershipName: dealer.name,
+    expiresAt: made.expiresAt,
+  };
+}
+
+/**
+ * Makes an invite link for one dealer, for Cameron to paste into his own email to the address he
+ * names (kept with the invite as evidence of who was invited). Only the token's hash is kept, and
+ * nothing about the dealer is in the link. One live invite a dealer: an earlier one still open is
+ * withdrawn and no longer works, and the answer says so. A dealer that said no gets none; one that
+ * has already opted in gets none unless `again`.
  */
 export async function makeInvite(
   db: Db,
-  input: { dealerId: string; days: number; baseUrl: string },
+  input: {
+    dealerId: string;
+    invitedAddress: string;
+    days: number;
+    baseUrl: string;
+    again?: boolean;
+  },
 ): Promise<InviteMade> {
-  const token = newToken();
+  return systemRun(db, (tx) => inviteIn(tx, { ...input, again: input.again === true }));
+}
+
+/** Thrown inside the transaction of a file of invites to roll the whole of it back. */
+export class InviteFileRefused extends Error {
+  override readonly name = "InviteFileRefused";
+  constructor(
+    readonly index: number,
+    readonly made: InviteMade,
+  ) {
+    super("an invite of the file was refused");
+  }
+}
+
+/**
+ * The invites of a file, all or none, in one transaction: every dealer row and every invite is
+ * written there, and any refusal (a no, an opt-in already made without `again`) or failure rolls
+ * the whole of it back. The links exist for the caller only once this returns, after the commit.
+ * `beforeWrite` is for tests: it runs inside the transaction, after the checks of the file and
+ * before the first write.
+ */
+export async function makeInvites(
+  db: Db,
+  items: readonly (NewDealer & { invitedAddress: string })[],
+  options: {
+    days: number;
+    baseUrl: string;
+    again?: boolean;
+    beforeWrite?: (tx: Tx) => Promise<void>;
+  },
+): Promise<InviteMade[]> {
   return systemRun(db, async (tx) => {
-    const [dealer] = await tx
-      .select({ name: dealers.name })
-      .from(dealers)
-      .where(eq(dealers.id, input.dealerId))
-      .for("update");
-    if (!dealer) {
-      throw new Error("no such dealer on the list");
+    await options.beforeWrite?.(tx);
+    const made: InviteMade[] = [];
+    for (const [index, item] of items.entries()) {
+      const dealer = await ensureDealerIn(tx, item);
+      const one = await inviteIn(tx, {
+        dealerId: dealer.id,
+        invitedAddress: item.invitedAddress,
+        days: options.days,
+        baseUrl: options.baseUrl,
+        again: options.again === true,
+      });
+      if (one.status === "refused" || one.status === "already_opted_in") {
+        throw new InviteFileRefused(index, one);
+      }
+      made.push(one);
     }
-    if (await isSuppressed(tx, { dealerId: input.dealerId })) {
-      return { status: "refused", reason: "the dealer asked not to be contacted" } as const;
-    }
-    await tx
-      .update(dealerInvites)
-      .set({ withdrawnAt: sql`now()` })
-      .where(
-        and(
-          eq(dealerInvites.dealerId, input.dealerId),
-          isNull(dealerInvites.usedAt),
-          isNull(dealerInvites.withdrawnAt),
-        ),
-      );
-    const [made] = await tx
-      .insert(dealerInvites)
-      .values({
-        dealerId: input.dealerId,
-        tokenHash: sha256Hex(token),
-        expiresAt: sql`now() + make_interval(days => ${input.days}::int)`,
-      })
-      .returning({ expiresAt: dealerInvites.expiresAt });
-    if (!made) {
-      throw new Error("the invite could not be stored");
-    }
-    return {
-      status: "made",
-      link: `${input.baseUrl.replace(/\/+$/, "")}${DEALER_INVITE_PATH}${token}`,
-      dealershipName: dealer.name,
-      expiresAt: made.expiresAt,
-    } as const;
+    return made;
   });
 }
 
@@ -330,25 +502,25 @@ export async function readDealerInvite(
   db: Db,
   token: string,
 ): Promise<{ status: "valid"; dealershipName: string; expiresAt: Date } | { status: "invalid" }> {
-  if (!TOKEN.test(token)) {
-    return INVALID;
-  }
+  const hash = hashOf(token);
   const [row] = await systemRun(db, (tx) =>
     tx
-      .select({ name: dealers.name, expiresAt: dealerInvites.expiresAt })
+      .select({
+        tokenHash: dealerInvites.tokenHash,
+        name: dealers.name,
+        expiresAt: dealerInvites.expiresAt,
+        usable: sql<boolean>`${dealerInvites.usedAt} is null and ${dealerInvites.withdrawnAt} is null and ${dealerInvites.expiresAt} > now()`,
+      })
       .from(dealerInvites)
       .innerJoin(dealers, eq(dealers.id, dealerInvites.dealerId))
-      .where(
-        and(
-          eq(dealerInvites.tokenHash, sha256Hex(token)),
-          isNull(dealerInvites.usedAt),
-          isNull(dealerInvites.withdrawnAt),
-          gt(dealerInvites.expiresAt, sql`now()`),
-        ),
-      )
+      .where(eq(dealerInvites.tokenHash, hash))
       .limit(1),
   );
-  return row ? { status: "valid", dealershipName: row.name, expiresAt: row.expiresAt } : INVALID;
+  // Every answer takes the lookup's path; the stored hash is compared in constant time after it.
+  const valid = row !== undefined && sameHash(row.tokenHash, hash) && row.usable === true;
+  return valid && row
+    ? { status: "valid", dealershipName: row.name, expiresAt: row.expiresAt }
+    : INVALID;
 }
 
 /** The dealer's yes. Uses the invite up, stores the opt-in as unconfirmed, and records one confirmation email to the address. */
@@ -361,28 +533,35 @@ export async function acceptDealerInvite(
     agreedByRole: string;
     evidence: string; // the submitted fields as one text, as the page received them
   },
+  settings: InviteDoorSettings = {},
 ): Promise<
   { status: "accepted" } | { status: "invalid" } | { status: "refused"; reason: DealerOptInRefusal } // fixed words the page can show; the invite is NOT used up
 > {
-  if (typeof input.token !== "string" || !TOKEN.test(input.token)) {
-    return INVALID;
-  }
+  const hash = hashOf(input.token);
   return systemRun(db, async (tx) => {
-    // The invite's row is locked first, so two submissions of one invite take turns and the
-    // second finds it used.
+    // The dealer's lock first, then the invite's row (src/dealers/locks.ts): two submissions of
+    // one invite take turns, and a replacement of the invite and an acceptance cannot cross.
+    const [peek] = await tx
+      .select({ dealerId: dealerInvites.dealerId })
+      .from(dealerInvites)
+      .where(eq(dealerInvites.tokenHash, hash))
+      .limit(1);
+    await lockDealerKeys(tx, { dealerIds: [peek?.dealerId] });
     const [invite] = await tx
       .select({
         id: dealerInvites.id,
+        tokenHash: dealerInvites.tokenHash,
         dealerId: dealerInvites.dealerId,
-        usedAt: dealerInvites.usedAt,
-        withdrawnAt: dealerInvites.withdrawnAt,
-        live: sql<boolean>`${dealerInvites.expiresAt} > now()`,
+        invitedAddress: dealerInvites.invitedAddress,
+        usable: sql<boolean>`${dealerInvites.usedAt} is null and ${dealerInvites.withdrawnAt} is null and ${dealerInvites.expiresAt} > now()`,
+        website: dealers.website,
       })
       .from(dealerInvites)
-      .where(eq(dealerInvites.tokenHash, sha256Hex(input.token)))
+      .innerJoin(dealers, eq(dealers.id, dealerInvites.dealerId))
+      .where(eq(dealerInvites.tokenHash, hash))
       .limit(1)
-      .for("update");
-    if (!invite || invite.usedAt !== null || invite.withdrawnAt !== null || !invite.live) {
+      .for("update", { of: dealerInvites });
+    if (!invite || !sameHash(invite.tokenHash, hash) || invite.usable !== true) {
       return INVALID;
     }
     const name = personText(input.agreedByName);
@@ -391,9 +570,15 @@ export async function acceptDealerInvite(
       return { status: "refused", reason: OPT_IN_REFUSED.missing } as const;
     }
     const address = listAddress(input.designatedAddress);
-    if (!address) {
+    // An address on our own mail domain is ours, never a dealer's: refused before anything is used.
+    const ours =
+      address !== undefined &&
+      settings.ourMailDomain !== undefined &&
+      domainOf(address) === settings.ourMailDomain.toLowerCase();
+    if (!address || ours) {
       return { status: "refused", reason: OPT_IN_REFUSED.address } as const;
     }
+    await lockDealerKeys(tx, { addresses: [address] });
     if (await isSuppressed(tx, { dealerId: invite.dealerId, address })) {
       return { status: "refused", reason: OPT_IN_REFUSED.suppressed } as const;
     }
@@ -406,8 +591,10 @@ export async function acceptDealerInvite(
       agreedByRole: role,
       agreedAt: sql`now()`,
       evidence: evidenceText(input.evidence),
+      otherDomain: !onVouchedDomain(address, invite.invitedAddress, invite.website),
       status: "unconfirmed",
-      // Recorded before it is sent, in the same step as the yes: housekeeping sends it once.
+      // Recorded before it is sent, in the same step as the yes: housekeeping sends it once, or,
+      // for an address on another domain with DEALER_CONFIRM_OTHER_DOMAIN=hold, holds it.
       confirmation: "pending",
     });
     await tx
@@ -423,13 +610,18 @@ export async function confirmDealerAddress(
   db: Db,
   token: string,
 ): Promise<{ status: "confirmed"; dealershipName: string } | { status: "invalid" }> {
-  if (typeof token !== "string" || !TOKEN.test(token)) {
-    return INVALID;
-  }
+  const hash = hashOf(token);
   return systemRun(db, async (tx) => {
+    const [peek] = await tx
+      .select({ dealerId: dealerOptins.dealerId, address: dealerOptins.designatedAddress })
+      .from(dealerOptins)
+      .where(eq(dealerOptins.confirmTokenHash, hash))
+      .limit(1);
+    await lockDealerKeys(tx, { dealerIds: [peek?.dealerId], addresses: [peek?.address] });
     const [row] = await tx
       .select({
         id: dealerOptins.id,
+        tokenHash: dealerOptins.confirmTokenHash,
         dealerId: dealerOptins.dealerId,
         door: dealerOptins.door,
         address: dealerOptins.designatedAddress,
@@ -440,15 +632,16 @@ export async function confirmDealerAddress(
       })
       .from(dealerOptins)
       .innerJoin(dealers, eq(dealers.id, dealerOptins.dealerId))
-      .where(eq(dealerOptins.confirmTokenHash, sha256Hex(token)))
+      .where(eq(dealerOptins.confirmTokenHash, hash))
       .limit(1)
-      .for("update");
+      .for("update", { of: dealerOptins });
     // The link went out only once the confirmation was claimed for sending; one whose outcome
     // was unknown may have arrived, so its click counts too.
     if (
       row?.status !== "unconfirmed" ||
+      !sameHash(row.tokenHash ?? "", hash) ||
       (row.confirmation !== "sent" && row.confirmation !== "unknown") ||
-      !row.live
+      row.live !== true
     ) {
       return INVALID;
     }
@@ -462,7 +655,8 @@ export async function confirmDealerAddress(
 
 /**
  * Confirms one opt-in and makes its address the dealer's agreed address, in place of any other
- * the dealer had agreed to before (that one is withdrawn as replaced).
+ * the dealer had agreed to before (that one is withdrawn as replaced). The caller holds the
+ * dealer's lock.
  */
 async function confirmOptIn(
   tx: Tx,
@@ -494,23 +688,62 @@ async function confirmOptIn(
     .where(eq(dealers.id, optin.dealerId));
 }
 
-export type OptInRecorded =
-  | { status: "confirmed"; address: string }
-  | { status: "refused"; reason: DealerOptInRefusal };
+/** Why a logged reply was not recorded, in fixed words the command prints. */
+export const LOG_REPLY_REFUSED = {
+  from: "the address the reply came from is not an email address",
+} as const;
+
+export type ReplyLogged =
+  | {
+      status: "recorded";
+      address: string;
+      /** pending: its confirmation email goes by itself; held: it waits for Cameron. */
+      confirmation: "pending" | "held";
+      /** Why it waits, in fixed words, when it waits. */
+      why: string | null;
+      otherDomain: boolean;
+    }
+  | { status: "refused"; reason: DealerOptInRefusal | (typeof LOG_REPLY_REFUSED)["from"] };
+
+/** Why a logged reply's confirmation waits for Cameron, in fixed words list and the command show. */
+export const REPLY_HELD = {
+  noInvite:
+    "no invite was made for this store, so nothing is sent by itself: send the store its invite link so that it names the address on the page, or confirm it by hand",
+  otherDomain:
+    "the address is on neither the invited address's domain nor the dealer's website's, so nothing is sent by itself: send the store its invite link so that it names the address on the page, or confirm it by hand",
+} as const;
 
 /**
  * The second door: a dealer answered Cameron's own email with a yes and an address, and he
- * records it by hand (`npm run dealers -- log-reply`). Confirmed at once, since he read it.
+ * records it by hand (`npm run dealers -- log-reply`). It does not confirm. It stores the opt-in as
+ * unconfirmed, with the reply's words as evidence (stored, and read for nothing), and records one
+ * confirmation email to the designated address, which goes by itself only when that address is on
+ * the domain of the address the store's latest invite was sent to (its `--to`), or of the dealer's
+ * website. The reply's own sender is stored as evidence and decides nothing: whoever writes a reply
+ * chose their own sender. Otherwise, and when the store has no invite, the confirmation waits
+ * ("held") for Cameron, and list says why.
  */
 export async function logReply(
   db: Db,
-  input: { dealerId: string; address: string; name: string; role: string; at: Date; words: string },
-): Promise<OptInRecorded> {
+  input: {
+    dealerId: string;
+    address: string;
+    from: string;
+    name: string;
+    role: string;
+    at: Date;
+    words: string;
+  },
+): Promise<ReplyLogged> {
   const address = listAddress(input.address);
+  const from = listAddress(input.from);
   const name = personText(input.name);
   const role = personText(input.role);
   if (!address) {
     return { status: "refused", reason: OPT_IN_REFUSED.address };
+  }
+  if (!from) {
+    return { status: "refused", reason: LOG_REPLY_REFUSED.from };
   }
   if (name === "" || role === "") {
     return { status: "refused", reason: OPT_IN_REFUSED.missing };
@@ -519,50 +752,86 @@ export async function logReply(
     throw new Error("the time of the reply is not a time");
   }
   return systemRun(db, async (tx) => {
+    await lockDealerKeys(tx, { dealerIds: [input.dealerId], addresses: [address] });
     if (await isSuppressed(tx, { dealerId: input.dealerId, address })) {
       return { status: "refused", reason: OPT_IN_REFUSED.suppressed } as const;
     }
-    const [optin] = await tx
-      .insert(dealerOptins)
-      .values({
-        dealerId: input.dealerId,
-        door: "logged_reply",
-        designatedAddress: address,
-        agreedByName: name,
-        agreedByRole: role,
-        agreedAt: input.at,
-        evidence: evidenceText(input.words),
-        status: "unconfirmed",
-      })
-      .returning({ id: dealerOptins.id });
-    if (!optin) {
-      throw new Error("the reply could not be recorded");
-    }
-    await confirmOptIn(
-      tx,
-      { id: optin.id, dealerId: input.dealerId, door: "logged_reply", address },
-      "on_record",
-    );
-    return { status: "confirmed", address } as const;
+    const [dealer] = await tx
+      .select({ website: dealers.website })
+      .from(dealers)
+      .where(eq(dealers.id, input.dealerId));
+    const [invite] = await tx
+      .select({ id: dealerInvites.id, invitedAddress: dealerInvites.invitedAddress })
+      .from(dealerInvites)
+      .where(eq(dealerInvites.dealerId, input.dealerId))
+      .orderBy(desc(dealerInvites.createdAt))
+      .limit(1);
+    const vouched = invite
+      ? onVouchedDomain(address, invite.invitedAddress, dealer?.website)
+      : false;
+    const confirmation = vouched ? "pending" : "held";
+    await tx.insert(dealerOptins).values({
+      dealerId: input.dealerId,
+      door: "logged_reply",
+      inviteId: invite?.id ?? null,
+      designatedAddress: address,
+      replyFrom: from,
+      agreedByName: name,
+      agreedByRole: role,
+      agreedAt: input.at,
+      evidence: evidenceText(input.words),
+      otherDomain: !onVouchedDomain(address, invite?.invitedAddress, dealer?.website),
+      status: "unconfirmed",
+      confirmation,
+    });
+    return {
+      status: "recorded",
+      address,
+      confirmation,
+      why: vouched ? null : invite ? REPLY_HELD.otherDomain : REPLY_HELD.noInvite,
+      otherDomain: !onVouchedDomain(address, invite?.invitedAddress, dealer?.website),
+    } as const;
   });
 }
 
+/** A stored dealer email's event, as the router stored it: what no run can change. */
+const StoredEvent = DealerMessage.extend({ subject: z.string(), text: z.string() });
+
+/** The router's stored event of an inbound dealer email, by the email's event, as the owner reads it. */
+async function storedEvent(tx: Tx, customerId: string, eventId: string) {
+  const [event] = await tx
+    .select({ payload: events.payload, receivedAt: events.receivedAt })
+    .from(events)
+    .where(
+      and(
+        eq(events.id, eventId),
+        eq(events.customerId, customerId),
+        eq(events.type, "dealer.message"),
+      ),
+    )
+    .limit(1);
+  if (!event) {
+    return undefined;
+  }
+  const parsed = StoredEvent.safeParse(event.payload);
+  return parsed.success ? { ...parsed.data, receivedAt: event.receivedAt } : undefined;
+}
+
 /**
- * The third door: a dealer that answered a buyer was asked once, and said yes from the thread's
- * own address. Piece 11 writes the question and calls this with the stored inbound email that
- * said yes. Confirmed at once: the dealer answered from the address it was already answering
- * from. The email's id is kept with its buyer's id, on a row no run may read.
+ * Marks one outgoing email of a thread as the one that put the fixed question to its dealer:
+ * whether future requests may come to that address. The piece that writes the question calls this
+ * in the step that stores the email. One a thread; false when the thread has one already, or the
+ * email is not an outgoing email of a dealer's thread of this buyer.
  */
-export async function recordThreadOptIn(
+export async function markFutureQuestion(
   db: Db,
   input: { customerId: string; emailId: string },
-): Promise<OptInRecorded | { status: "not_a_dealer_reply" }> {
+): Promise<boolean> {
   return systemRun(db, async (tx) => {
     const [email] = await tx
       .select({
+        threadId: dealerEmails.threadId,
         direction: dealerEmails.direction,
-        from: dealerEmails.fromAddress,
-        senderMatches: dealerEmails.senderMatches,
         dealerId: dealerThreads.dealerId,
       })
       .from(dealerEmails)
@@ -575,11 +844,108 @@ export async function recordThreadOptIn(
       )
       .where(and(eq(dealerEmails.id, input.emailId), eq(dealerEmails.customerId, input.customerId)))
       .limit(1);
-    const address = email ? listAddress(email.from) : undefined;
-    if (email?.direction !== "in" || email.senderMatches !== true || !email.dealerId || !address) {
-      return { status: "not_a_dealer_reply" } as const;
+    if (email?.direction !== "out" || !email.dealerId) {
+      return false;
     }
-    if (await isSuppressed(tx, { dealerId: email.dealerId, address })) {
+    const [marked] = await tx
+      .insert(dealerFutureQuestions)
+      .values({
+        customerId: input.customerId,
+        threadId: email.threadId,
+        emailId: input.emailId,
+        dealerId: email.dealerId,
+        askedAt: sql`now()`,
+      })
+      .onConflictDoNothing()
+      .returning({ id: dealerFutureQuestions.id });
+    if (marked) {
+      await tx
+        .update(dealers)
+        .set({ askedAboutFutureAt: sql`now()` })
+        .where(and(eq(dealers.id, email.dealerId), isNull(dealers.askedAboutFutureAt)));
+    }
+    return marked !== undefined;
+  });
+}
+
+/**
+ * The third door: a dealer that answered a buyer was asked once, by the fixed question marked
+ * with markFutureQuestion, and answered yes. Its caller decides whether the answer was a yes and
+ * says so with `saidYes`, a boolean code passes; this helper reads no words for meaning. It takes
+ * the yes only from an email that came after the question, in that thread, whose router-stored
+ * event shows an authenticated dealership sender (isDealershipSender in src/dealers/sender.ts),
+ * and once for one email. Confirmed at once, on the record: the dealer answered from its own
+ * address in a thread it was already answering. The email's id is kept with its buyer's id, on a
+ * row no run may read.
+ */
+export async function recordThreadOptIn(
+  db: Db,
+  input: { customerId: string; emailId: string; saidYes: boolean },
+): Promise<
+  | { status: "confirmed"; address: string }
+  | { status: "refused"; reason: DealerOptInRefusal }
+  | { status: "not_a_dealer_yes" }
+  | { status: "exists" }
+> {
+  if (input.saidYes !== true) {
+    return { status: "not_a_dealer_yes" };
+  }
+  return systemRun(db, async (tx) => {
+    const [email] = await tx
+      .select({
+        direction: dealerEmails.direction,
+        eventId: dealerEmails.eventId,
+        seq: dealerEmails.seq,
+        threadId: dealerThreads.id,
+        dealerId: dealerThreads.dealerId,
+        theirAddress: dealerThreads.theirAddress,
+      })
+      .from(dealerEmails)
+      .innerJoin(
+        dealerThreads,
+        and(
+          eq(dealerThreads.id, dealerEmails.threadId),
+          eq(dealerThreads.customerId, dealerEmails.customerId),
+        ),
+      )
+      .where(and(eq(dealerEmails.id, input.emailId), eq(dealerEmails.customerId, input.customerId)))
+      .limit(1);
+    if (email?.direction !== "in" || !email.dealerId || !email.eventId) {
+      return { status: "not_a_dealer_yes" } as const;
+    }
+    const event = await storedEvent(tx, input.customerId, email.eventId);
+    const sender = event ? listAddress(event.from) : undefined;
+    if (
+      !event ||
+      !sender ||
+      !isDealershipSender({ from: sender, verdicts: event.verdicts }, email)
+    ) {
+      return { status: "not_a_dealer_yes" } as const;
+    }
+    // The question must come before this email in the thread: by the order the database stored
+    // the two emails in (dealer_emails.seq), which no clock can put the wrong way round.
+    const [question] = await tx
+      .select({ seq: dealerEmails.seq })
+      .from(dealerFutureQuestions)
+      .innerJoin(
+        dealerEmails,
+        and(
+          eq(dealerEmails.id, dealerFutureQuestions.emailId),
+          eq(dealerEmails.customerId, dealerFutureQuestions.customerId),
+        ),
+      )
+      .where(
+        and(
+          eq(dealerFutureQuestions.customerId, input.customerId),
+          eq(dealerFutureQuestions.threadId, email.threadId),
+        ),
+      )
+      .limit(1);
+    if (!question || question.seq >= email.seq) {
+      return { status: "not_a_dealer_yes" } as const;
+    }
+    await lockDealerKeys(tx, { dealerIds: [email.dealerId], addresses: [sender] });
+    if (await isSuppressed(tx, { dealerId: email.dealerId, address: sender })) {
       return { status: "refused", reason: OPT_IN_REFUSED.suppressed } as const;
     }
     const [optin] = await tx
@@ -587,35 +953,42 @@ export async function recordThreadOptIn(
       .values({
         dealerId: email.dealerId,
         door: "thread",
-        designatedAddress: address,
+        designatedAddress: sender,
         agreedAt: sql`now()`,
         evidenceEmailId: input.emailId,
         customerId: input.customerId,
         status: "unconfirmed",
       })
+      .onConflictDoNothing()
       .returning({ id: dealerOptins.id });
     if (!optin) {
-      throw new Error("the yes could not be recorded");
+      return { status: "exists" } as const;
     }
     await confirmOptIn(
       tx,
-      { id: optin.id, dealerId: email.dealerId, door: "thread", address },
+      { id: optin.id, dealerId: email.dealerId, door: "thread", address: sender },
       "on_record",
     );
-    return { status: "confirmed", address } as const;
+    return { status: "confirmed", address: sender } as const;
   });
 }
 
 /**
  * Cameron's way to settle by hand an opt-in still unconfirmed: the store told him the address is
- * right, or its confirmation email failed. The latest such opt-in of the dealer is confirmed, and
- * the record says he confirmed it, and when.
+ * right, or its confirmation email failed or was held. The command allows it only at a terminal,
+ * with the dealership's name typed back (scripts/dealers-lib.ts). The latest such opt-in of the
+ * dealer is confirmed, and the record says he confirmed it, and when.
  */
 export async function confirmByHand(
   db: Db,
   dealerId: string,
-): Promise<OptInRecorded | { status: "none" }> {
+): Promise<
+  | { status: "confirmed"; address: string }
+  | { status: "refused"; reason: DealerOptInRefusal }
+  | { status: "none" }
+> {
   return systemRun(db, async (tx) => {
+    await lockDealerKeys(tx, { dealerIds: [dealerId] });
     const [optin] = await tx
       .select({
         id: dealerOptins.id,
@@ -631,6 +1004,7 @@ export async function confirmByHand(
     if (!optin) {
       return { status: "none" } as const;
     }
+    await lockDealerKeys(tx, { addresses: [optin.address] });
     if (await isSuppressed(tx, { dealerId, address: optin.address })) {
       return { status: "refused", reason: OPT_IN_REFUSED.suppressed } as const;
     }
@@ -639,7 +1013,10 @@ export async function confirmByHand(
   });
 }
 
-/** Withdraws every opt-in of a dealer that is not withdrawn yet, and clears its agreed address. */
+/**
+ * Withdraws every opt-in of a dealer that is not withdrawn yet, and clears its agreed address. The
+ * caller holds the dealer's lock, so an acceptance cannot slip in between.
+ */
 async function withdrawOptIns(
   tx: Tx,
   dealerId: string,
@@ -664,11 +1041,13 @@ async function withdrawOptIns(
 
 /**
  * Cameron's withdrawal of a dealer's agreement (`npm run dealers -- withdraw`): every opt-in is
- * withdrawn, the agreed address cleared, and any invite still open withdrawn. It adds no
- * suppression: a dealer that asks not to be contacted at all is recorded by its own no.
+ * withdrawn, the agreed address cleared, and any invite still open withdrawn, under the dealer's
+ * lock. It adds no suppression: a dealer that asks not to be contacted at all is recorded by its
+ * own no.
  */
 export async function withdrawDealer(db: Db, dealerId: string): Promise<{ optins: number }> {
   return systemRun(db, async (tx) => {
+    await lockDealerKeys(tx, { dealerIds: [dealerId] });
     const optins = await withdrawOptIns(tx, dealerId, "by_cameron");
     await tx
       .update(dealerInvites)
@@ -684,6 +1063,67 @@ export async function withdrawDealer(db: Db, dealerId: string): Promise<{ optins
   });
 }
 
+// --- What owner-role code recorded of each send -----------------------------------------------
+
+/**
+ * Records, before the request goes to the provider, the email to a dealer the outbox has just
+ * claimed: its recipient, buyer, thread, action and dealer. The outbox calls it as the owner;
+ * reports are matched against this and nothing else.
+ */
+export async function startEmailReceipt(
+  db: Db,
+  input: {
+    provider: string;
+    recipient: string;
+    customerId: string;
+    threadId: string;
+    actionId: string;
+    dealerId: string | null;
+  },
+): Promise<void> {
+  await systemRun(db, (tx) =>
+    tx
+      .insert(dealerSendReceipts)
+      .values({
+        kind: "email",
+        provider: input.provider,
+        recipient: input.recipient.toLowerCase(),
+        customerId: input.customerId,
+        threadId: input.threadId,
+        actionId: input.actionId,
+        dealerId: input.dealerId,
+        state: "sending",
+      })
+      .onConflictDoNothing(),
+  );
+}
+
+/** Settles the receipt of an email to a dealer with what became of its send. */
+export async function settleEmailReceipt(
+  db: Db,
+  input: {
+    actionId: string;
+    state: "sent" | "failed" | "unknown";
+    providerRef?: string | undefined;
+  },
+): Promise<void> {
+  await systemRun(db, (tx) =>
+    tx
+      .update(dealerSendReceipts)
+      .set({
+        state: input.state,
+        providerRef: input.providerRef ?? null,
+        settledAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(dealerSendReceipts.actionId, input.actionId),
+          eq(dealerSendReceipts.state, "sending"),
+        ),
+      ),
+  );
+}
+
 // --- The confirmation email -------------------------------------------------------------------
 
 export interface ConfirmationDeps {
@@ -695,64 +1135,128 @@ export interface ConfirmationDeps {
   localPart: string;
   /** DEALER_CONFIRM_DAYS. */
   confirmDays: number;
+  /**
+   * DEALER_CONFIRM_OTHER_DOMAIN, for the invite page's door: "send" sends the confirmation to the
+   * address the store designated whatever its domain; "hold" holds one on another domain than the
+   * invited address's and the website's, for Cameron. A logged reply is held by its own rule.
+   */
+  otherDomain: "send" | "hold";
   /** The most sent in one pass of housekeeping. */
   limit?: number;
 }
 
 /**
  * Sends the confirmation emails recorded and not yet sent, from our fixed address on the dealer
- * domain, once each (a step of housekeeping, as the owner role). Each is claimed before it is
- * sent: its link's token is made in that step, only its hash is kept, and the link exists only in
- * the one request to the provider. An unknown outcome is never sent again, a failure neither; a
- * claim a crash cut off becomes unknown. Not run while the dealer channel is off, so it waits.
- * The email belongs to no buyer, so it is held on the opt-in's own row and not as an action.
+ * domain, once each (a step of housekeeping, as the owner role). One still pending
+ * CONFIRMATION_CUTOFF after it was recorded is not sent: it is settled as failed, and needs a new
+ * invite or Cameron's confirmation by hand. Each is claimed under the dealer's and the address's
+ * locks, and recorded in a receipt, before it is sent: its link's token is made in that step, only
+ * its hash is kept, and the link exists only in the one request to the provider. An unknown
+ * outcome is never sent again, a failure neither; a claim a crash cut off becomes unknown. Not run
+ * while the dealer channel is off, so it waits.
  */
 export async function sendDealerConfirmations(
   db: Db,
   deps: ConfirmationDeps,
-): Promise<{ sent: number; failed: number; unknown: number }> {
-  const done = { sent: 0, failed: 0, unknown: 0 };
-  await systemRun(db, (tx) =>
-    tx
+): Promise<{ sent: number; failed: number; unknown: number; held: number }> {
+  const done = { sent: 0, failed: 0, unknown: 0, held: 0 };
+  await systemRun(db, async (tx) => {
+    const cut = await tx
       .update(dealerOptins)
       .set({ confirmation: "unknown" })
       .where(
         and(
           eq(dealerOptins.confirmation, "sending"),
-          lt(dealerOptins.confirmationClaimedAt, sql`now() - ${SENDING_STALE}::interval`),
+          lt(dealerOptins.confirmationClaimedAt, sql`now() - ${SETTLE}::interval`),
         ),
-      ),
-  );
+      )
+      .returning({ id: dealerOptins.id });
+    if (cut.length > 0) {
+      await tx
+        .update(dealerSendReceipts)
+        .set({ state: "unknown", settledAt: sql`now()` })
+        .where(
+          and(
+            inArray(
+              dealerSendReceipts.optinId,
+              cut.map((row) => row.id),
+            ),
+            eq(dealerSendReceipts.state, "sending"),
+          ),
+        );
+    }
+    await tx
+      .update(dealerOptins)
+      .set({ confirmation: "failed" })
+      .where(
+        and(
+          eq(dealerOptins.confirmation, "pending"),
+          lt(dealerOptins.createdAt, sql`now() - ${CONFIRMATION_CUTOFF}::interval`),
+        ),
+      );
+  });
   const from = `${deps.localPart}@${deps.domain}`;
   for (let at = 0; at < (deps.limit ?? 10); at += 1) {
     const token = newToken();
     const claimed = await systemRun(db, async (tx) => {
-      const [optin] = await tx
+      const [next] = await tx
         .select({
           id: dealerOptins.id,
           dealerId: dealerOptins.dealerId,
           address: dealerOptins.designatedAddress,
+        })
+        .from(dealerOptins)
+        .where(
+          and(
+            eq(dealerOptins.confirmation, "pending"),
+            eq(dealerOptins.status, "unconfirmed"),
+            gt(dealerOptins.createdAt, sql`now() - ${CONFIRMATION_CUTOFF}::interval`),
+          ),
+        )
+        .orderBy(asc(dealerOptins.createdAt))
+        .limit(1);
+      if (!next) {
+        return undefined;
+      }
+      await lockDealerKeys(tx, { dealerIds: [next.dealerId], addresses: [next.address] });
+      const [optin] = await tx
+        .select({
+          id: dealerOptins.id,
+          dealerId: dealerOptins.dealerId,
+          door: dealerOptins.door,
+          address: dealerOptins.designatedAddress,
+          otherDomain: dealerOptins.otherDomain,
           name: dealers.name,
         })
         .from(dealerOptins)
         .innerJoin(dealers, eq(dealers.id, dealerOptins.dealerId))
         .where(
-          and(eq(dealerOptins.confirmation, "pending"), eq(dealerOptins.status, "unconfirmed")),
+          and(
+            eq(dealerOptins.id, next.id),
+            eq(dealerOptins.confirmation, "pending"),
+            eq(dealerOptins.status, "unconfirmed"),
+          ),
         )
-        .orderBy(asc(dealerOptins.createdAt))
         .limit(1)
         .for("update", { of: dealerOptins, skipLocked: true });
       if (!optin) {
-        return undefined;
+        return { skipped: "raced" as const };
       }
       // A no that came after the yes, or an address on our own domain, is never written to.
-      const ours = optin.address.endsWith(`@${deps.domain}`);
+      const ours = domainOf(optin.address) === deps.domain.toLowerCase();
       if (ours || (await isSuppressed(tx, { dealerId: optin.dealerId, address: optin.address }))) {
         await tx
           .update(dealerOptins)
           .set({ confirmation: "failed" })
           .where(eq(dealerOptins.id, optin.id));
-        return { skipped: true as const };
+        return { skipped: "failed" as const };
+      }
+      if (optin.door === "invite" && optin.otherDomain && deps.otherDomain === "hold") {
+        await tx
+          .update(dealerOptins)
+          .set({ confirmation: "held" })
+          .where(eq(dealerOptins.id, optin.id));
+        return { skipped: "held" as const };
       }
       await tx
         .update(dealerOptins)
@@ -763,18 +1267,30 @@ export async function sendDealerConfirmations(
           confirmExpiresAt: sql`now() + make_interval(days => ${deps.confirmDays}::int)`,
         })
         .where(eq(dealerOptins.id, optin.id));
+      await tx.insert(dealerSendReceipts).values({
+        kind: "confirmation",
+        provider: deps.adapter.name,
+        recipient: optin.address,
+        optinId: optin.id,
+        dealerId: optin.dealerId,
+        state: "sending",
+      });
       return optin;
     });
     if (!claimed) {
       break;
     }
     if ("skipped" in claimed) {
-      done.failed += 1;
+      if (claimed.skipped === "failed") {
+        done.failed += 1;
+      } else if (claimed.skipped === "held") {
+        done.held += 1;
+      }
       continue;
     }
     const link = `${deps.baseUrl.replace(/\/+$/, "")}${DEALER_CONFIRM_PATH}${token}`;
     let outcome:
-      | { confirmation: "sent"; messageId: string }
+      | { confirmation: "sent"; messageId: string; providerRef: string }
       | { confirmation: "failed" | "unknown" };
     try {
       const result = await deps.adapter.send(
@@ -787,13 +1303,17 @@ export async function sendDealerConfirmations(
         },
         idempotencyKey("dealer-confirmation", claimed.id),
       );
-      outcome = { confirmation: "sent", messageId: result.messageId.slice(0, 500) };
+      outcome = {
+        confirmation: "sent",
+        messageId: result.messageId.slice(0, 500),
+        providerRef: result.providerRef.slice(0, 200),
+      };
     } catch (error) {
       // Neither the link nor the provider's words are kept or logged.
       outcome = { confirmation: error instanceof DefiniteFailure ? "failed" : "unknown" };
     }
-    await systemRun(db, (tx) =>
-      tx
+    await systemRun(db, async (tx) => {
+      await tx
         .update(dealerOptins)
         .set(
           outcome.confirmation === "sent"
@@ -801,11 +1321,22 @@ export async function sendDealerConfirmations(
                 confirmation: "sent",
                 confirmationSentAt: sql`now()`,
                 confirmationMessageId: outcome.messageId,
+                confirmationProviderRef: outcome.providerRef,
               }
             : { confirmation: outcome.confirmation },
         )
-        .where(and(eq(dealerOptins.id, claimed.id), eq(dealerOptins.confirmation, "sending"))),
-    );
+        .where(and(eq(dealerOptins.id, claimed.id), eq(dealerOptins.confirmation, "sending")));
+      await tx
+        .update(dealerSendReceipts)
+        .set({
+          state: outcome.confirmation,
+          providerRef: outcome.confirmation === "sent" ? outcome.providerRef : null,
+          settledAt: sql`now()`,
+        })
+        .where(
+          and(eq(dealerSendReceipts.optinId, claimed.id), eq(dealerSendReceipts.state, "sending")),
+        );
+    });
     done[outcome.confirmation] += 1;
   }
   return done;
@@ -821,7 +1352,10 @@ type NoSource = {
   note?: string | undefined;
 };
 
-/** Adds one suppression, once, with what it was read from. Nothing here ever removes one. */
+/**
+ * Adds one suppression, once, with what it was read from. Nothing here ever removes one. The
+ * caller holds the dealer's or the address's lock (src/dealers/locks.ts).
+ */
 async function suppress(
   tx: Tx,
   target: { scope: "address"; address: string } | { scope: "dealer"; dealerId: string },
@@ -852,8 +1386,8 @@ async function suppress(
 
 /**
  * The one function the dealer's run of a later piece calls when a dealer refuses in its own
- * words: it only ever adds a suppression, of the dealer, its address, or both. Never removes one,
- * and never lifts anything else.
+ * words: it only ever adds a suppression, of the dealer, its address, or both, under their locks.
+ * Never removes one, and never lifts anything else.
  */
 export async function addDealerNo(
   db: Db,
@@ -866,6 +1400,7 @@ export async function addDealerNo(
 ): Promise<void> {
   const address = input.address ? listAddress(input.address) : undefined;
   await systemRun(db, async (tx) => {
+    await lockDealerKeys(tx, { dealerIds: [input.dealerId], addresses: [address] });
     if (input.dealerId) {
       await suppress(tx, { scope: "dealer", dealerId: input.dealerId }, input.reason, input.source);
     }
@@ -875,18 +1410,19 @@ export async function addDealerNo(
   });
 }
 
-/** Closes, for every buyer, each open thread with this dealer or to this address, with the reason. */
+/** Closes, for every buyer, each open thread with this dealer or to these addresses, with the reason. */
 async function closeThreads(
   tx: Tx,
-  target: { dealerId?: string | null | undefined; address?: string | undefined },
+  target: { dealerId?: string | null | undefined; addresses?: readonly (string | undefined)[] },
   reason: ThreadCloseReason,
 ): Promise<number> {
-  const conditions = [];
+  const conditions: SQL[] = [];
   if (target.dealerId) {
     conditions.push(eq(dealerThreads.dealerId, target.dealerId));
   }
-  if (target.address) {
-    conditions.push(eq(dealerThreads.theirAddress, target.address));
+  const addresses = (target.addresses ?? []).filter((one): one is string => !!one);
+  if (addresses.length > 0) {
+    conditions.push(inArray(dealerThreads.theirAddress, addresses));
   }
   if (conditions.length === 0) {
     return 0;
@@ -900,96 +1436,150 @@ async function closeThreads(
 }
 
 /**
- * Reads the stored inbound email of a dealer.message event and, when its own first line is one of
- * the opt-out lines (src/dealers/no.ts), records the dealer's no: the sender's address and the
- * thread's dealer are suppressed for every buyer, its opt-ins withdrawn and its agreed address
- * cleared, and every open thread with that dealer or to that address closed, for every buyer,
- * with the reason; the thread it came in is marked with the reply. The buyer is not texted
- * (docs/dealers.md). Safe to run again for the same event.
+ * Reads, from the router's own stored event of a dealer email (its words, its sender and its
+ * verdicts, which no run can change), whether its own first line is one of the opt-out lines
+ * (src/dealers/no.ts), and acts on it whether its thread is open or already closed. A dealer's no
+ * holds for every buyer only from an authenticated dealership sender (isDealershipSender in src/dealers/sender.ts):
+ * then the sender's address, the thread's own address and the thread's dealer are suppressed, its
+ * opt-ins withdrawn and its agreed address cleared, every open thread with that dealer or to those
+ * addresses closed, for every buyer, with the reason, and the thread it came in marked with the
+ * reply. A stop from anyone else closes that one thread, with the reason "stop_unverified", and
+ * suppresses nothing. The buyer is not texted (docs/dealers.md). Safe to run again for the event.
  */
 export async function applyOptOutReply(
   db: Db,
   input: { customerId: string; eventId: string },
-): Promise<boolean> {
+): Promise<"none" | "suppressed" | "unverified"> {
   return systemRun(db, async (tx) => {
-    const [email] = await tx
+    const event = await storedEvent(tx, input.customerId, input.eventId);
+    if (!event || !isOptOutReply(event.text)) {
+      return "none" as const;
+    }
+    const [thread] = await tx
       .select({
-        id: dealerEmails.id,
-        text: dealerEmails.text,
-        from: dealerEmails.fromAddress,
-        threadId: dealerThreads.id,
+        id: dealerThreads.id,
         dealerId: dealerThreads.dealerId,
         theirAddress: dealerThreads.theirAddress,
       })
-      .from(dealerEmails)
-      .innerJoin(
-        dealerThreads,
-        and(
-          eq(dealerThreads.id, dealerEmails.threadId),
-          eq(dealerThreads.customerId, dealerEmails.customerId),
-        ),
-      )
+      .from(dealerThreads)
       .where(
         and(
-          eq(dealerEmails.eventId, input.eventId),
-          eq(dealerEmails.customerId, input.customerId),
-          eq(dealerEmails.direction, "in"),
+          eq(dealerThreads.customerId, input.customerId),
+          eq(dealerThreads.ourAddress, event.to.trim().toLowerCase()),
         ),
       )
       .limit(1);
-    if (!email || !isOptOutReply(email.text)) {
-      return false;
+    if (!thread) {
+      return "none" as const;
     }
-    const source = { customerId: input.customerId, emailId: email.id };
-    const sender = listAddress(email.from);
-    if (sender) {
-      await suppress(tx, { scope: "address", address: sender }, "opt_out", source);
+    const sender = listAddress(event.from);
+    const authenticated =
+      sender !== undefined &&
+      isDealershipSender({ from: sender, verdicts: event.verdicts }, thread);
+    if (!authenticated) {
+      await tx
+        .update(dealerThreads)
+        .set({ status: "closed", closedAt: sql`now()`, closeReason: "stop_unverified" })
+        .where(and(eq(dealerThreads.id, thread.id), eq(dealerThreads.status, "open")));
+      return "unverified" as const;
     }
-    // The no is about the thread's other side too, when a colleague answered from another
-    // address: a thread with no dealer on the list has only its address to stop.
-    if (email.theirAddress !== sender) {
-      await suppress(tx, { scope: "address", address: email.theirAddress }, "opt_out", source);
+    await lockDealerKeys(tx, {
+      dealerIds: [thread.dealerId],
+      addresses: [sender, thread.theirAddress],
+    });
+    const [email] = await tx
+      .select({ id: dealerEmails.id })
+      .from(dealerEmails)
+      .where(
+        and(eq(dealerEmails.eventId, input.eventId), eq(dealerEmails.customerId, input.customerId)),
+      )
+      .limit(1);
+    const source = email
+      ? { customerId: input.customerId, emailId: email.id }
+      : { note: "a dealer's stop, read from its stored event" };
+    await suppress(tx, { scope: "address", address: sender }, "opt_out", source);
+    if (thread.theirAddress !== sender) {
+      await suppress(tx, { scope: "address", address: thread.theirAddress }, "opt_out", source);
     }
-    if (email.dealerId) {
-      await suppress(tx, { scope: "dealer", dealerId: email.dealerId }, "opt_out", source);
-      await withdrawOptIns(tx, email.dealerId, "opt_out");
+    if (thread.dealerId) {
+      await suppress(tx, { scope: "dealer", dealerId: thread.dealerId }, "opt_out", source);
+      await withdrawOptIns(tx, thread.dealerId, "opt_out");
     }
-    await closeThreads(tx, { dealerId: email.dealerId, address: sender }, "opt_out");
-    await closeThreads(tx, { address: email.theirAddress }, "opt_out");
+    await closeThreads(
+      tx,
+      { dealerId: thread.dealerId, addresses: [sender, thread.theirAddress] },
+      "opt_out",
+    );
     await tx
       .update(dealerThreads)
       .set({ reply: "opt_out" })
-      .where(and(eq(dealerThreads.id, email.threadId), isNull(dealerThreads.reply)));
-    return true;
+      .where(and(eq(dealerThreads.id, thread.id), isNull(dealerThreads.reply)));
+    return "suppressed" as const;
   });
 }
 
 /**
- * What a complaint or a permanent bounce about an address does: a complaint suppresses the address
- * and its dealer, withdraws the dealer's opt-ins and closes every open thread with either; a
- * permanent bounce suppresses the address only, clears it where it was the dealer's published or
- * agreed address, and closes the threads to it.
+ * What a complaint or a permanent bounce does when it matches a receipt exactly. About a thread's
+ * email: a complaint suppresses the address and its dealer, withdraws the dealer's opt-ins and
+ * closes every open thread with either; a permanent bounce suppresses the address only, clears it
+ * where it was the dealer's published or agreed address, and closes the threads to it. About a
+ * confirmation: either withdraws that opt-in and suppresses that address, never the dealer.
  */
-async function actOnReport(
+async function actOnReceipt(
   tx: Tx,
-  input: {
-    kind: "bounce" | "complaint";
-    address: string;
-    dealerId: string | null;
-    reportRef: string;
-  },
+  receipt: typeof dealerSendReceipts.$inferSelect,
+  kind: "bounce" | "complaint",
+  reportRef: string,
 ): Promise<void> {
-  const source = { reportRef: input.reportRef };
-  const address = input.address.toLowerCase();
-  if (input.kind === "complaint") {
-    await suppress(tx, { scope: "address", address }, "complaint", source);
-    if (input.dealerId) {
-      await suppress(tx, { scope: "dealer", dealerId: input.dealerId }, "complaint", source);
-      await withdrawOptIns(tx, input.dealerId, "complaint");
-    }
-    await closeThreads(tx, { dealerId: input.dealerId, address }, "complaint");
+  const source = { reportRef };
+  const address = receipt.recipient;
+  await lockDealerKeys(tx, { dealerIds: [receipt.dealerId], addresses: [address] });
+  if (receipt.kind === "email" && receipt.actionId) {
+    // A complaint outranks a bounce on the same email; a bounce never overwrites a complaint.
+    await tx
+      .update(dealerEmails)
+      .set({ delivery: kind === "complaint" ? "complained" : "bounced" })
+      .where(
+        and(
+          eq(dealerEmails.actionId, receipt.actionId),
+          eq(dealerEmails.direction, "out"),
+          kind === "complaint"
+            ? sql`${dealerEmails.delivery} is distinct from 'complained'`
+            : isNull(dealerEmails.delivery),
+        ),
+      );
+  }
+  if (receipt.kind === "confirmation" && receipt.optinId) {
+    await suppress(tx, { scope: "address", address }, kind, source);
+    await tx
+      .update(dealerOptins)
+      .set({ status: "withdrawn", withdrawnAt: sql`now()`, withdrawnReason: kind })
+      .where(
+        and(
+          eq(dealerOptins.id, receipt.optinId),
+          inArray(dealerOptins.status, ["unconfirmed", "confirmed"]),
+        ),
+      );
+    await tx
+      .update(dealers)
+      .set({ agreedAddress: null, agreedVia: null, agreedAt: null, agreedOptinId: null })
+      .where(eq(dealers.agreedOptinId, receipt.optinId));
     return;
   }
+  if (kind === "complaint") {
+    await suppress(tx, { scope: "address", address }, "complaint", source);
+    if (receipt.dealerId) {
+      await suppress(tx, { scope: "dealer", dealerId: receipt.dealerId }, "complaint", source);
+      await withdrawOptIns(tx, receipt.dealerId, "complaint");
+    }
+    await closeThreads(tx, { dealerId: receipt.dealerId, addresses: [address] }, "complaint");
+    return;
+  }
+  await bounceAddress(tx, address, source);
+}
+
+/** A permanent bounce of an address: suppressed, cleared from every dealer's row, its threads closed. */
+async function bounceAddress(tx: Tx, address: string, source: NoSource): Promise<void> {
   await suppress(tx, { scope: "address", address }, "bounce", source);
   await tx
     .update(dealers)
@@ -1007,99 +1597,111 @@ async function actOnReport(
     .from(dealers)
     .where(eq(dealers.agreedAddress, address));
   for (const dealer of agreedBy) {
+    await lockDealerKeys(tx, { dealerIds: [dealer.id] });
     await withdrawOptIns(tx, dealer.id, "bounce");
   }
-  await closeThreads(tx, { address }, "bounce");
-}
-
-/** The stored outgoing email a report is about, by the provider's reference for the send. */
-async function emailOfReport(tx: Tx, providerRef: string) {
-  const [email] = await tx
-    .select({
-      id: dealerEmails.id,
-      delivery: dealerEmails.delivery,
-      to: dealerEmails.toAddress,
-      dealerId: dealerThreads.dealerId,
-    })
-    .from(dealerEmails)
-    .innerJoin(
-      dealerThreads,
-      and(
-        eq(dealerThreads.id, dealerEmails.threadId),
-        eq(dealerThreads.customerId, dealerEmails.customerId),
-      ),
-    )
-    .where(and(eq(dealerEmails.direction, "out"), eq(dealerEmails.providerRef, providerRef)))
-    .limit(1);
-  return email;
+  await closeThreads(tx, { addresses: [address] }, "bounce");
 }
 
 /**
- * A report held back, matched another way: to a thread whose email had an unknown outcome (its
- * provider reference was never learned) and whose other side is among the addresses the report
- * names, or to a confirmation email sent to one of them. Says whether it matched anything.
+ * Applies one held report, claimed by the caller: exactly by the receipt of its provider's
+ * reference; or, once SETTLE has passed since it came, by its addresses alone, and then only to an
+ * address that is exactly the recipient of a recorded send of ours whose outcome is unknown, and
+ * only by suppressing that address and closing the threads to it, never the dealer. Says whether
+ * it was applied.
  */
-async function matchByRecipients(
-  tx: Tx,
-  report: { kind: "bounce" | "complaint"; recipients: readonly string[]; reportRef: string },
-): Promise<boolean> {
-  if (report.recipients.length === 0) {
+async function applyHeldReport(tx: Tx, reportId: string): Promise<boolean> {
+  const [report] = await tx
+    .select({
+      id: dealerPendingReports.id,
+      provider: dealerPendingReports.provider,
+      providerRef: dealerPendingReports.providerRef,
+      kind: dealerPendingReports.kind,
+      recipients: dealerPendingReports.recipients,
+      settled: sql<boolean>`${dealerPendingReports.receivedAt} <= now() - ${SETTLE}::interval`,
+      appliedAt: dealerPendingReports.appliedAt,
+    })
+    .from(dealerPendingReports)
+    .where(eq(dealerPendingReports.id, reportId))
+    .limit(1)
+    .for("update");
+  if (!report || report.appliedAt !== null) {
     return false;
   }
-  const threads = await tx
-    .select({ address: dealerThreads.theirAddress, dealerId: dealerThreads.dealerId })
-    .from(dealerThreads)
+  const reportRef = `${report.provider}:${report.providerRef}`;
+  const [receipt] = await tx
+    .select()
+    .from(dealerSendReceipts)
     .where(
       and(
-        inArray(dealerThreads.theirAddress, [...report.recipients]),
-        sql`exists (select 1 from ${actions} where ${actions.customerId} = ${dealerThreads.customerId}
-          and ${actions.kind} = 'email.send' and ${actions.status} = 'unknown'
-          and ${actions.payload} ->> 'threadId' = ${dealerThreads.id}::text)`,
+        eq(dealerSendReceipts.provider, report.provider),
+        eq(dealerSendReceipts.providerRef, report.providerRef),
       ),
-    );
-  const confirmations = await tx
-    .select({ address: dealerOptins.designatedAddress, dealerId: dealerOptins.dealerId })
-    .from(dealerOptins)
-    .where(
-      and(
-        inArray(dealerOptins.designatedAddress, [...report.recipients]),
-        inArray(dealerOptins.confirmation, ["sent", "unknown"]),
-      ),
-    );
-  for (const match of [...threads, ...confirmations]) {
-    await actOnReport(tx, {
-      kind: report.kind,
-      address: match.address,
-      dealerId: match.dealerId,
-      reportRef: report.reportRef,
-    });
+    )
+    .limit(1);
+  let applied = false;
+  if (receipt) {
+    await actOnReceipt(tx, receipt, report.kind, reportRef);
+    applied = true;
+  } else if (report.settled === true && report.recipients.length > 0) {
+    const unknown = await tx
+      .select({ recipient: dealerSendReceipts.recipient })
+      .from(dealerSendReceipts)
+      .where(
+        and(
+          eq(dealerSendReceipts.provider, report.provider),
+          inArray(dealerSendReceipts.recipient, report.recipients),
+          or(
+            eq(dealerSendReceipts.state, "unknown"),
+            and(
+              eq(dealerSendReceipts.state, "sending"),
+              lte(dealerSendReceipts.recordedAt, sql`now() - ${SETTLE}::interval`),
+            ),
+          ),
+        ),
+      );
+    const addresses = [...new Set(unknown.map((row) => row.recipient))];
+    for (const address of addresses) {
+      await lockDealerKeys(tx, { addresses: [address] });
+      await suppress(tx, { scope: "address", address }, report.kind, { reportRef });
+      await closeThreads(tx, { addresses: [address] }, report.kind);
+    }
+    applied = addresses.length > 0;
   }
-  return threads.length + confirmations.length > 0;
+  await tx
+    .update(dealerPendingReports)
+    .set(
+      applied
+        ? { appliedAt: sql`now()`, claimedAt: null }
+        : {
+            claimedAt: null,
+            // Later and later, so a report that matches nothing yet makes room for the rest.
+            nextTryAt: sql`now() + make_interval(mins => least(5 * (${dealerPendingReports.tries} + 1), 60))`,
+          },
+    )
+    .where(eq(dealerPendingReports.id, report.id));
+  return applied;
 }
 
 /**
- * What the provider reported about one of our sends: a complaint or a permanent bounce is acted
- * on (actOnReport) and marked on the stored outgoing email, once; a temporary bounce changes
- * nothing. A report that matches no stored outgoing email (it came before the row was stored, or
- * is about a send whose outcome was unknown) is kept for a while, matched by its addresses at
- * once, and by its reference when the row is stored (applyPendingReports).
+ * What the provider reported about one of our sends. A temporary bounce changes nothing. Every
+ * other report is first written down as held, under its provider's key, so a replay of it
+ * conflicts there and changes nothing; then it is applied at once if it can be (applyHeldReport),
+ * and otherwise by housekeeping, or when its send's receipt is settled.
  */
 export async function applyDeliveryReport(
   db: Db,
   provider: string,
   outcome: SendOutcome,
-): Promise<"applied" | "held" | "ignored"> {
+): Promise<"applied" | "held" | "ignored" | "duplicate"> {
   if (outcome.kind === "bounce" && !outcome.permanent) {
     return "ignored";
   }
-  const reportRef = `${provider}:${outcome.providerRef}`;
-  const recipients = (outcome.recipients ?? []).filter(isSendableAddress).slice(0, 10);
+  const recipients = (outcome.recipients ?? [])
+    .map((address) => address.toLowerCase())
+    .filter(isSendableAddress)
+    .slice(0, 10);
   return systemRun(db, async (tx) => {
-    const email = await emailOfReport(tx, reportRef);
-    if (email) {
-      await markAndAct(tx, email, outcome.kind, reportRef);
-      return "applied";
-    }
     const [held] = await tx
       .insert(dealerPendingReports)
       .values({
@@ -1110,108 +1712,97 @@ export async function applyDeliveryReport(
         recipients,
         receivedAt: sql`now()`,
         expiresAt: sql`now() + ${REPORT_HOLD}::interval`,
+        claimedAt: sql`now()`,
       })
       .onConflictDoNothing()
       .returning({ id: dealerPendingReports.id });
-    const matched = await matchByRecipients(tx, { kind: outcome.kind, recipients, reportRef });
-    if (matched && held) {
-      await tx
-        .update(dealerPendingReports)
-        .set({ appliedAt: sql`now()` })
-        .where(eq(dealerPendingReports.id, held.id));
+    if (!held) {
+      return "duplicate" as const;
     }
-    return matched ? "applied" : "held";
+    return (await applyHeldReport(tx, held.id)) ? ("applied" as const) : ("held" as const);
   });
 }
 
-async function markAndAct(
-  tx: Tx,
-  email: { id: string; delivery: string | null; to: string; dealerId: string | null },
-  kind: "bounce" | "complaint",
-  reportRef: string,
-): Promise<void> {
-  if (email.delivery === null) {
-    await tx
-      .update(dealerEmails)
-      .set({ delivery: kind === "bounce" ? "bounced" : "complained" })
-      .where(and(eq(dealerEmails.id, email.id), isNull(dealerEmails.delivery)));
-  }
-  await actOnReport(tx, { kind, address: email.to, dealerId: email.dealerId, reportRef });
-}
-
 /**
- * Applies every report held back that now matches a stored outgoing email, by its reference, and
- * removes those past their time. Housekeeping runs it, and the outbox right after it stores an
- * email as sent. With `providerRef`, only the reports about that one send are looked at.
+ * Applies the reports held back that now match, each claimed atomically before it is applied, in
+ * the order they are due, so a batch that matches nothing yet cannot starve later ones; and
+ * removes those past their time. Housekeeping runs it before it releases approved mail, and the
+ * outbox right after it records an email as sent (`only` that one send's reports).
  */
 export async function applyPendingReports(
   db: Db,
   only?: { provider: string; providerRef: string },
 ): Promise<{ applied: number }> {
-  return systemRun(db, async (tx) => {
-    const held = await tx
-      .select()
-      .from(dealerPendingReports)
-      .where(
-        and(
-          isNull(dealerPendingReports.appliedAt),
-          gt(dealerPendingReports.expiresAt, sql`now()`),
-          ...(only
-            ? [
-                eq(dealerPendingReports.provider, only.provider),
-                eq(dealerPendingReports.providerRef, only.providerRef),
-              ]
-            : []),
-        ),
-      )
-      .limit(100);
-    let applied = 0;
-    for (const report of held) {
-      const reportRef = `${report.provider}:${report.providerRef}`;
-      const email = await emailOfReport(tx, reportRef);
-      let matched = email !== undefined;
-      if (email) {
-        await markAndAct(tx, email, report.kind, reportRef);
-      } else {
-        matched = await matchByRecipients(tx, {
-          kind: report.kind,
-          recipients: report.recipients,
-          reportRef,
-        });
-      }
-      if (matched) {
-        applied += 1;
-        await tx
-          .update(dealerPendingReports)
-          .set({ appliedAt: sql`now()` })
-          .where(eq(dealerPendingReports.id, report.id));
-      }
+  const claimed = await systemRun(db, (tx) =>
+    tx.execute(sql`
+      update ${dealerPendingReports} set claimed_at = now()
+       where id in (
+         select id from ${dealerPendingReports}
+          where applied_at is null and expires_at > now()
+            and (claimed_at is null or claimed_at < now() - ${CLAIM_STALE}::interval)
+            ${only ? sql`and provider = ${only.provider} and provider_ref = ${only.providerRef}` : sql`and next_try_at <= now()`}
+          order by next_try_at, received_at
+          limit 50
+          for update skip locked)
+      returning id`),
+  );
+  const ids = (
+    (Array.isArray(claimed) ? claimed : (claimed as { rows: unknown[] }).rows) as { id: string }[]
+  ).map((row) => row.id);
+  let applied = 0;
+  for (const id of ids) {
+    if (await systemRun(db, (tx) => applyHeldReport(tx, id))) {
+      applied += 1;
     }
-    if (!only) {
-      await tx.delete(dealerPendingReports).where(lt(dealerPendingReports.expiresAt, sql`now()`));
-    }
-    return { applied };
-  });
+  }
+  if (!only) {
+    await systemRun(db, (tx) =>
+      tx.delete(dealerPendingReports).where(lt(dealerPendingReports.expiresAt, sql`now()`)),
+    );
+  }
+  return { applied };
 }
 
 // --- What Cameron reads -----------------------------------------------------------------------
 
 export interface OpenItems {
-  invites: { dealer: string; providerRef: string; createdAt: Date; expiresAt: Date }[];
+  invites: {
+    dealer: string;
+    providerRef: string;
+    invitedAddress: string;
+    createdAt: Date;
+    expiresAt: Date;
+  }[];
   unconfirmed: {
     dealer: string;
     providerRef: string;
     door: OptInDoor;
     address: string;
+    /** For a logged reply, the address it came from, when it is not the invited address. */
+    replyFrom: string | null;
+    /** True when the address is on another domain than the invited address and the website. */
+    otherDomain: boolean;
+    confirmation: string | null;
     why: string;
   }[];
 }
 
 /** Why an opt-in is still unconfirmed, in fixed words, from its confirmation's state. */
-function whyUnconfirmed(confirmation: string | null, linkLive: boolean | null): string {
+function whyUnconfirmed(
+  door: OptInDoor,
+  confirmation: string | null,
+  linkLive: boolean | null,
+  hasInvite: boolean,
+): string {
   switch (confirmation) {
     case "pending":
       return "its confirmation email is waiting to be sent (the dealer channel must be on)";
+    case "held":
+      return door === "logged_reply"
+        ? hasInvite
+          ? REPLY_HELD.otherDomain
+          : REPLY_HELD.noInvite
+        : "the address is on another domain than the invited address, so nothing is sent by itself (DEALER_CONFIRM_OTHER_DOMAIN=hold): make a new invite, or confirm it by hand";
     case "sending":
       return "its confirmation email is being sent";
     case "sent":
@@ -1219,7 +1810,7 @@ function whyUnconfirmed(confirmation: string | null, linkLive: boolean | null): 
         ? "its confirmation email was sent; waiting for the click"
         : "its confirmation link has expired: make a new invite, or confirm it by hand";
     case "failed":
-      return "its confirmation email failed: make a new invite, or confirm it by hand";
+      return "its confirmation email failed or was not sent in time: make a new invite, or confirm it by hand";
     case "unknown":
       return "its confirmation email may not have gone out: make a new invite, or confirm it by hand";
     default:
@@ -1234,6 +1825,7 @@ export async function openItems(db: Db): Promise<OpenItems> {
       .select({
         dealer: dealers.name,
         providerRef: dealers.providerRef,
+        invitedAddress: dealerInvites.invitedAddress,
         createdAt: dealerInvites.createdAt,
         expiresAt: dealerInvites.expiresAt,
       })
@@ -1253,11 +1845,16 @@ export async function openItems(db: Db): Promise<OpenItems> {
         providerRef: dealers.providerRef,
         door: dealerOptins.door,
         address: dealerOptins.designatedAddress,
+        replyFrom: dealerOptins.replyFrom,
+        otherDomain: dealerOptins.otherDomain,
         confirmation: dealerOptins.confirmation,
+        inviteId: dealerOptins.inviteId,
+        invitedAddress: dealerInvites.invitedAddress,
         linkLive: sql<boolean | null>`${dealerOptins.confirmExpiresAt} > now()`,
       })
       .from(dealerOptins)
       .innerJoin(dealers, eq(dealers.id, dealerOptins.dealerId))
+      .leftJoin(dealerInvites, eq(dealerInvites.id, dealerOptins.inviteId))
       .where(eq(dealerOptins.status, "unconfirmed"))
       .orderBy(asc(dealerOptins.createdAt));
     return {
@@ -1267,21 +1864,29 @@ export async function openItems(db: Db): Promise<OpenItems> {
         providerRef: row.providerRef,
         door: row.door,
         address: row.address,
-        why: whyUnconfirmed(row.confirmation, row.linkLive),
+        replyFrom: row.replyFrom && row.replyFrom !== row.invitedAddress ? row.replyFrom : null,
+        otherDomain: row.otherDomain,
+        confirmation: row.confirmation,
+        why: whyUnconfirmed(row.door, row.confirmation, row.linkLive, row.inviteId !== null),
       })),
     };
   });
 }
 
-/** One line of the counts: dealers by how they were reached, or by why not, and by site maker. */
+/** The counts Cameron reads (`npm run dealers -- counts`). Field names are stable. */
 export interface ReachCounts {
   /** Each dealer once, by how its latest look answered: reach, and the reason when not reachable. */
   byReach: { reach: string; reason: string | null; dealers: number }[];
   /** Of the dealers not reachable: how many have a form, and how many of those demand a phone. */
   notReachable: { dealers: number; withForm: number; formDemandsPhone: number };
-  /** Of the dealers written to: by what came back, once a later piece classifies it. */
+  /**
+   * Of the dealers written to (a thread of a pass with an email sent, or whose outcome is
+   * unknown): by what came back, once a later piece classifies it.
+   */
   writtenTo: { dealers: number; byReply: { reply: string; dealers: number }[] };
-  /** The same three, by the maker of the dealer's site (unknown when no reading named one). */
+  /** Stops that closed one thread only, because their sender was not the dealership's. */
+  unverifiedStops: number;
+  /** The same, by the maker of the dealer's site (unknown when no reading named one). */
   bySiteMaker: {
     siteMaker: string;
     dealers: number;
@@ -1297,8 +1902,8 @@ export interface ReachCounts {
  * The counts Cameron named, readable on one screen: every dealer with a comparable car in any
  * buyer's pass or reach, by how it was reached or why not; of the not reachable, how many have a
  * form and how many of those demand a phone; of those written to, how many gave no reply and how
- * many asked for a call or a text; and all of it by the maker of the dealer's site. Owner role,
- * across buyers, and it names no buyer.
+ * many asked for a call or a text; the stops not held to the dealership; and all of it by the
+ * maker of the dealer's site. Owner role, across buyers, and it names no buyer.
  */
 export async function reachCounts(db: Db): Promise<ReachCounts> {
   return systemRun(db, async (tx) => {
@@ -1323,14 +1928,22 @@ export async function reachCounts(db: Db): Promise<ReachCounts> {
           count(*) filter (where l.has_form = 'yes' and l.demands_phone = 'yes')::int as demands_phone
         from ${latest} l where l.reach = 'not_reachable'`,
     );
-    // A dealer written to is one with a thread of a pass; its reply is the latest classified.
-    const written = sql`(select distinct on (${dealerThreads.dealerId}) ${dealerThreads.dealerId} as dealer_id,
-        coalesce(${dealerThreads.reply}, 'not classified yet') as reply
-      from ${dealerThreads} where ${dealerThreads.dealerId} is not null
-      order by ${dealerThreads.dealerId}, ${dealerThreads.reply} is null, ${dealerThreads.createdAt} desc)`;
+    // A dealer written to is one with a thread of a pass whose email was sent, or may have gone
+    // out (an unknown outcome); its reply is the latest classified.
+    const written = sql`(select distinct on (t.dealer_id) t.dealer_id as dealer_id,
+        coalesce(t.reply, 'not classified yet') as reply
+      from ${dealerThreads} t
+      where t.dealer_id is not null and exists (
+        select 1 from ${actions} a where a.customer_id = t.customer_id and a.kind = 'email.send'
+          and a.status in ('sent', 'unknown') and a.payload ->> 'threadId' = t.id::text)
+      order by t.dealer_id, t.reply is null, t.created_at desc)`;
     const byReply = await rows<{ reply: string; dealers: number }>(
       tx,
       sql`select w.reply, count(*)::int as dealers from ${written} w group by w.reply order by w.reply`,
+    );
+    const [stops] = await rows<{ stops: number }>(
+      tx,
+      sql`select count(*)::int as stops from ${dealerThreads} where close_reason = 'stop_unverified'`,
     );
     const bySiteMaker = await rows<{
       site_maker: string;
@@ -1366,6 +1979,7 @@ export async function reachCounts(db: Db): Promise<ReachCounts> {
         dealers: byReply.reduce((total, row) => total + row.dealers, 0),
         byReply,
       },
+      unverifiedStops: stops?.stops ?? 0,
       bySiteMaker: bySiteMaker.map((row) => ({
         siteMaker: row.site_maker,
         dealers: row.dealers,

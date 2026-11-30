@@ -25,9 +25,12 @@ import { type Config, listingsFrom, paymentsFrom, SettingsError } from "./config
 import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import {
+  acceptDealerInvite,
   applyDeliveryReport,
   applyOptOutReply,
   applyPendingReports,
+  confirmDealerAddress,
+  readDealerInvite,
   sendDealerConfirmations,
 } from "./dealers/directory.js";
 import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
@@ -124,6 +127,18 @@ export interface Ambaron {
    */
   dealerOutreach: DealerOutreach;
   /**
+   * The three functions the going-live stream's invite and confirmation pages call, bound to this
+   * app's database and settings (src/dealers/directory.ts): call these, not the bare ones, so the
+   * page's door refuses an address on our own mail domain.
+   */
+  dealerInvitePage: {
+    readDealerInvite: (token: string) => ReturnType<typeof readDealerInvite>;
+    acceptDealerInvite: (
+      input: Parameters<typeof acceptDealerInvite>[1],
+    ) => ReturnType<typeof acceptDealerInvite>;
+    confirmDealerAddress: (token: string) => ReturnType<typeof confirmDealerAddress>;
+  };
+  /**
    * The whole messages code acts on by itself past the allowance's grace. A later slice
    * registers its own words here (docs/billing.md, rule 4).
    */
@@ -165,6 +180,8 @@ export interface Ambaron {
     /** The same for the Buying Pass's checkouts (docs/pass.md). */
     passes: ReconcilePass;
     stuck: number;
+    /** How many held reports of bounces and complaints were applied (docs/dealers.md). */
+    reports: number;
     released: number;
     requeued: number;
   }>;
@@ -465,6 +482,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       // Beside the timer pass: a check of a search is code alone, and may raise an event.
       checks: await searchCheck.run(),
       stuck: await outbox.sweepStuck(),
+      // Reports of bounces and complaints held back are reconciled before approved mail is
+      // released, so an email to an address that bounced is not sent first (docs/dealers.md).
+      reports: await dealerReports(),
       released: await outbox.sweepApproved(),
       requeued: router ? await router.requeueStale() : 0,
     };
@@ -474,8 +494,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     await router?.sweepTurnedAway();
     // And the stored cars whose time is up (docs/listings.md, rule 4).
     await listingSweep.run();
-    // The dealer list (docs/dealers.md): reports held back that now match, and the confirmation
-    // emails recorded and not sent, which wait while the channel is off.
+    // The dealer list (docs/dealers.md): the confirmation emails recorded and not sent, which
+    // wait while the channel is off.
     await dealerListPass();
     // Last: the asks of the payment provider that are owed (docs/billing.md, rule 12). Each may
     // wait on the provider for its ten seconds, so nothing above waits on them. A text it
@@ -489,9 +509,18 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   };
   // A failure is logged in fixed words and leaves the rest of housekeeping to go on: each step
   // here is safe to run again at the next pass.
+  const dealerReports = async (): Promise<number> => {
+    try {
+      return (await applyPendingReports(db)).applied;
+    } catch {
+      console.error(
+        "dealers: the reports held back could not be reconciled, and the next housekeeping tries again",
+      );
+      return 0;
+    }
+  };
   const dealerListPass = async () => {
     try {
-      await applyPendingReports(db);
       if (dealerAdapter) {
         await sendDealerConfirmations(db, {
           adapter: dealerAdapter,
@@ -499,6 +528,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           domain: config.DEALER_EMAIL_DOMAIN ?? STAND_IN_DOMAIN,
           localPart: config.DEALER_NOTICES_LOCAL_PART,
           confirmDays: config.DEALER_CONFIRM_DAYS,
+          otherDomain: config.DEALER_CONFIRM_OTHER_DOMAIN,
         });
       }
     } catch (error) {
@@ -621,6 +651,12 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     billing,
     passes,
     dealerOutreach,
+    dealerInvitePage: {
+      readDealerInvite: (token) => readDealerInvite(db, token),
+      acceptDealerInvite: (input) =>
+        acceptDealerInvite(db, input, { ourMailDomain: config.DEALER_EMAIL_DOMAIN }),
+      confirmDealerAddress: (token) => confirmDealerAddress(db, token),
+    },
     commands,
     fakePayments,
     listings,
