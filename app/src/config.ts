@@ -121,7 +121,8 @@ const modelName = () => z.string().regex(/^[!-~]+$/);
 
 const Env = z.object({
   AMBARON_ENV: z.enum(["development", "test", "production"]).default("development"),
-  PORT: z.coerce.number().int().positive().default(3000),
+  // No port is above 65535: a larger number would pass here and fail only when the server listens.
+  PORT: z.coerce.number().int().positive().max(65535).default(3000),
   /**
    * Where approval pages and the website are reached from the buyer's phone. Only http and https
    * are taken, and in production only https: the session cookie is marked Secure exactly
@@ -392,6 +393,15 @@ const Env = z.object({
    * to go stale.
    */
   STOP_GRACE_SECONDS: z.coerce.number().int().min(1).max(290).default(25),
+  /**
+   * How many hours late a scheduled check may run and still text the buyer. After the server
+   * was down, or fell behind, a check more than this past its time asks the listings provider
+   * nothing and waits for its next time; that check then looks from where the last check that
+   * ran left off, so nothing listed in between is missed, and the news comes at a time the
+   * buyer expects it and not hours late. A check's alert whose event waited longer than this to
+   * run sends nothing either, and the next check offers its cars again. A whole number, 1 to 48.
+   */
+  CHECK_LATE_HOURS: z.coerce.number().int().min(1).max(48).default(6),
 
   // --- The Buying Pass and the dealer channel. ---
   /**
@@ -566,7 +576,17 @@ const Env = z.object({
  * The name of every setting there is. The eval tool checks a profile against it, so that a
  * profile naming a setting this code does not have is refused and not quietly ignored.
  */
-export const SETTING_NAMES: readonly string[] = Object.keys(Env.shape);
+export const SETTING_NAMES: readonly string[] = Object.freeze(Object.keys(Env.shape));
+
+/**
+ * The environment the loader would take these settings for, read by the loader's own rule for
+ * AMBARON_ENV (unset is development), or undefined when the setting is none of the three. For
+ * the settings report (src/settings-report.ts), which must name it even when the rest fails.
+ */
+export function environmentOf(env: NodeJS.ProcessEnv): Config["AMBARON_ENV"] | undefined {
+  const read = Env.shape.AMBARON_ENV.safeParse(env.AMBARON_ENV);
+  return read.success ? read.data : undefined;
+}
 
 const LINQ_TOGETHER = ["LINQ_API_KEY", "LINQ_WEBHOOK_SECRET", "LINQ_FROM_NUMBER"] as const;
 const STRIPE_TOGETHER = [
@@ -847,8 +867,49 @@ function checkFeatureSettings(config: Config): void {
   }
 }
 
+/**
+ * What keeps the server from starting on settings that loadConfig accepts, as its one fixed
+ * sentence, or undefined when nothing does. loadConfig takes production with no texting
+ * provider at all, because the three LINQ_ settings are "all or none"; the server refuses it,
+ * since the stand-in reports success and sends nothing. The migration and the settings report
+ * ask this too, so that a deploy with no texting provider stops at its migration step in
+ * these words, and not minutes later with a server that never becomes healthy.
+ */
+export function serverStartFault(config: Config): string | undefined {
+  const linq = config.LINQ_API_KEY && config.LINQ_WEBHOOK_SECRET && config.LINQ_FROM_NUMBER;
+  if (config.AMBARON_ENV === "production" && !linq) {
+    return NO_TEXTING_PROVIDER;
+  }
+  return undefined;
+}
+
+/**
+ * loadConfig, and then the refusal of what the server itself would not start on. For the two
+ * entry points that stand before and beside the server: the migration and the settings report.
+ */
+export function loadConfigForServer(source: NodeJS.ProcessEnv = process.env): Config {
+  const config = loadConfig(source);
+  const fault = serverStartFault(config);
+  if (fault) {
+    throw new SettingsError(fault);
+  }
+  return config;
+}
+
+/** The server's refusal to start in production on the texting stand-in. */
+export const NO_TEXTING_PROVIDER =
+  "production needs a real texting provider, and none is connected";
+
 /** The checks of the settings for going live. */
 function checkLiveSettings(config: Config): void {
+  // The vault takes a key of exactly 32 bytes and refuses any other when the server starts,
+  // which on a host is after the step before a deploy has passed. Said here, by name.
+  if (
+    config.AMBARON_VAULT_KEY !== undefined &&
+    Buffer.from(config.AMBARON_VAULT_KEY, "base64").length !== 32
+  ) {
+    throw new SettingsError("AMBARON_VAULT_KEY must be 32 random bytes, written as base64");
+  }
   if (config.AMBARON_ENV === "production" && !config.CLIENT_ADDRESS_HEADER) {
     // The connection's own address would be the proxy's, so the limit on sign-ups from one
     // address would hold every visitor together and shut real people out.

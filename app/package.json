@@ -22,7 +22,8 @@
     "test:postgres": "node tools/local-postgres/run.mjs",
     "check": "npm run typecheck && npm run lint && npm run test",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx src/db/migrate.ts"
+    "db:migrate": "tsx src/db/migrate.ts",
+    "settings": "tsx src/settings-report.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.16",

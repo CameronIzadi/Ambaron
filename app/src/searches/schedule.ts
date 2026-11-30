@@ -19,25 +19,44 @@ export function spreadMinutes(searchId: string): number {
 
 function readableZone(timezone: string): string {
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+    formatterFor(timezone);
     return timezone;
   } catch {
     return DEFAULT_TIMEZONE;
   }
 }
 
+/**
+ * One formatter for each timezone, made once: making one is far slower than using it, and a
+ * check pass reads many times on the same few clocks. Only zones the runtime accepts are kept,
+ * and the store is emptied past a bound no real set of buyers reaches.
+ */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+function formatterFor(timezone: string): Intl.DateTimeFormat {
+  let formatter = formatters.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    });
+    if (formatters.size >= 1_000) {
+      formatters.clear();
+    }
+    formatters.set(timezone, formatter);
+  }
+  return formatter;
+}
+
 /** The wall-clock reading of an instant in a timezone, as the UTC instant with those numbers. */
 function wallClock(at: Date, timezone: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    hour: "numeric",
-    minute: "numeric",
-    second: "numeric",
-  }).formatToParts(at);
+  const parts = formatterFor(timezone).formatToParts(at);
   const part = (type: string) => Number(parts.find((entry) => entry.type === type)?.value);
   return Date.UTC(
     part("year"),
@@ -80,6 +99,30 @@ function dayOnClock(at: Date, timezone: string): { year: number; month: number; 
 }
 
 /**
+ * The calendar days from `from` to `to` days away from the day `at` falls on, on this clock.
+ * Stepped as dates and not as 24 hours of elapsed time: a day the clocks change is 23 or 25
+ * hours long, and stepping by 24 hours across it can land on the day after next and skip it.
+ */
+function calendarDays(
+  at: Date,
+  zone: string,
+  from: number,
+  to: number,
+): { year: number; month: number; day: number }[] {
+  const today = dayOnClock(at, zone);
+  const days: { year: number; month: number; day: number }[] = [];
+  for (let offset = from; offset <= to; offset += 1) {
+    const date = new Date(Date.UTC(today.year, today.month - 1, today.day + offset));
+    days.push({
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth() + 1,
+      day: date.getUTCDate(),
+    });
+  }
+  return days;
+}
+
+/**
  * The instant the current calendar day began on a clock in this timezone: midnight there. A
  * timezone the runtime cannot read is taken as the default, as the timers do. On a day whose
  * midnight the clock skips, it is the first moment the clock shows that day.
@@ -103,8 +146,7 @@ export function nextCheckAt(
   const times = input.times.length > 0 ? input.times : [{ hour: 9, minute: 0 }];
   // Yesterday on the buyer's clock is looked at too: its last time, moved on by the spread,
   // can still be ahead of a moment just after midnight.
-  for (let offset = -1; offset <= 2; offset += 1) {
-    const day = dayOnClock(new Date(after.getTime() + offset * DAY_MS), zone);
+  for (const day of calendarDays(after, zone, -1, 2)) {
     for (const time of times) {
       const at = instantOnClock(day, time, zone).getTime() + spread;
       if (at > after.getTime()) {
@@ -114,4 +156,32 @@ export function nextCheckAt(
   }
   // Not reached for any real timezone: three days always hold a time ahead.
   return new Date(after.getTime() + DAY_MS);
+}
+
+/**
+ * The mirror of nextCheckAt: the last check time at or before `at`, for the same times,
+ * timezone and search, the spread included. How late a check is, is measured from it
+ * (docs/searches.md, rule 9): a check found after a gap stands for the latest time that has
+ * passed, not the first one missed.
+ */
+export function lastCheckAtOrBefore(
+  at: Date,
+  input: { times: readonly ClockTime[]; timezone: string; searchId: string },
+): Date {
+  const zone = readableZone(input.timezone);
+  const spread = spreadMinutes(input.searchId) * MINUTE_MS;
+  const times = input.times.length > 0 ? input.times : [{ hour: 9, minute: 0 }];
+  let last: number | undefined;
+  // Yesterday as well as today: the spread can carry yesterday's last time past midnight. Two
+  // days back and one ahead are looked at too, at no cost, as nextCheckAt does.
+  for (const day of calendarDays(at, zone, -2, 1)) {
+    for (const time of times) {
+      const when = instantOnClock(day, time, zone).getTime() + spread;
+      if (when <= at.getTime() && (last === undefined || when > last)) {
+        last = when;
+      }
+    }
+  }
+  // Not reached for any real timezone: two days back always hold a time behind.
+  return new Date(last ?? at.getTime() - DAY_MS);
 }

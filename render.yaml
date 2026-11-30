@@ -1,0 +1,81 @@
+# The host's configuration for Ambaron's server: one web service on Render.
+# app/docs/deploy.md is the runbook that goes with this file. Read it before changing anything here.
+#
+# What Render does with it, in order, at every deploy:
+#   1. buildCommand, with development tools installed (the compiler is one of them);
+#   2. preDeployCommand on an instance of its own: the database's migrations. If it fails, the
+#      deploy stops and the version that is running keeps serving;
+#   3. startCommand on a new instance, which takes traffic only once GET /health answers 200;
+#   4. sixty seconds after traffic has moved, SIGTERM to the old instance, and SIGKILL
+#      maxShutdownDelaySeconds after that.
+#
+# Field names were read on render.com/docs/blueprint-spec on 2026-11-29. Nothing in this file
+# has been deployed yet: app/docs/deploy.md says what has never been run.
+#
+# test/deploy-files.test.ts holds this file to the code: every setting named here is one the
+# app's loader knows, and the values here pass its checks for production.
+
+services:
+  - type: web
+    name: ambaron
+    runtime: node
+    # Virginia, beside the database (Neon, aws-us-east-1). A region cannot be changed later.
+    region: virginia
+    # 0.5 CPU and 512 MB. The built server used about 180 MB idle and 187 MB under load on
+    # 2026-11-29 (app/docs/deploy.md, "Memory"). The next size is 1c-2g: nothing lies between.
+    plan: 0.5c-512mb
+    numInstances: 1
+    branch: main
+    # The app is in a folder of the repository, and every command below runs inside it.
+    rootDir: app
+    # Deploys are started by hand until Cameron chooses otherwise (app/docs/deploy.md,
+    # "Deploying a new version"). Quoted: a bare off is YAML's word for false.
+    autoDeployTrigger: "off"
+    # Development tools are needed to compile and are removed again before the server starts.
+    buildCommand: npm ci --include=dev && npm run build && npm prune --omit=dev
+    # The compiled migration entry: the development tool that `npm run db:migrate` uses is gone
+    # by now. It reads the same settings as the server, so a setting the loader refuses stops
+    # the deploy here, before anything takes traffic.
+    preDeployCommand: node dist/db/migrate.js
+    # node itself, not npm: a stop signal must reach the server, not a wrapper around it.
+    startCommand: node dist/server.js
+    healthCheckPath: /health
+    # The server gives running work STOP_GRACE_SECONDS and needs about four seconds more to
+    # close (src/stop.ts), so this must be at least five more than that setting.
+    maxShutdownDelaySeconds: 60
+    envVars:
+      # The version the tests ran on (app/.node-version says the same, for the checks on GitHub).
+      - key: NODE_VERSION
+        value: 26.13.1
+      - key: AMBARON_ENV
+        value: production
+      # The queue and housekeeping run in the server's own process. No Inngest at launch.
+      - key: QUEUE
+        value: inline
+      - key: QUEUE_WORKERS
+        value: "4"
+      - key: STOP_GRACE_SECONDS
+        value: "50"
+      # The header Render's proxy writes whole with the visitor's address. Read from answers by
+      # Render's staff and one public test, not from Render's documentation.
+      - key: CLIENT_ADDRESS_HEADER
+        value: true-client-ip
+      - key: SIGNUP_REQUIRED
+        value: "on"
+      # Asked for once, when the Blueprint is first created, and never stored in this file.
+      # app/docs/deploy.md says where each comes from. A setting added later (listings,
+      # payments, the dealer channel) is added by hand on the service's Environment page.
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: AMBARON_VAULT_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: LINQ_API_KEY
+        sync: false
+      - key: LINQ_WEBHOOK_SECRET
+        sync: false
+      - key: LINQ_FROM_NUMBER
+        sync: false
