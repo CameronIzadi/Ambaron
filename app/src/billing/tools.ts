@@ -1,5 +1,6 @@
 // The tools for the buyer's plan: upgrade_to_plus and manage_plan. docs/billing.md is the
-// contract.
+// contract. compare_cars (src/listings/compare-tool.ts) texts a free buyer the Plus offer through
+// whyNoLink and textLink here, so the offer and its link are made one way.
 //
 // Both are for a run the buyer's own message started (trust ["customer"]), and neither is
 // marked `acts`: each texts the buyer a link and reaches nobody else. The link is made by code
@@ -7,12 +8,19 @@
 // the address never reaches a tool's output, the trace or the model (rule 5). Nothing here
 // imports the code of src/agent/tools.ts, only its types.
 
+import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
 import type { Tx } from "../db/client.js";
 import { threadHasOurText } from "../db/queries.js";
-import { customers, type Plan } from "../db/schema.js";
-import { MANAGE_PLAN_TEXT, NO_PLAN_TO_MANAGE_TEXT, PLAN_LINK, upgradeText } from "./wording.js";
+import { actions, customers, type Plan, runs } from "../db/schema.js";
+import {
+  comparisonOfferText,
+  MANAGE_PLAN_TEXT,
+  NO_PLAN_TO_MANAGE_TEXT,
+  PLAN_LINK,
+  upgradeText,
+} from "./wording.js";
 
 async function planOf(tx: Tx): Promise<Plan> {
   const [customer] = await tx.select({ plan: customers.plan }).from(customers).limit(1);
@@ -54,7 +62,7 @@ export function reportSent(status: TextStatus): ToolOutput {
 }
 
 /** Why no link can be texted in this run, if there is a reason. Asked before a key is taken. */
-async function whyNoLink(ctx: ToolContext, kit: ToolKit): Promise<ToolOutput | undefined> {
+export async function whyNoLink(ctx: ToolContext, kit: ToolKit): Promise<ToolOutput | undefined> {
   if (!ctx.plans?.connected) {
     return {
       ok: false,
@@ -71,7 +79,7 @@ async function whyNoLink(ctx: ToolContext, kit: ToolKit): Promise<ToolOutput | u
  * Texts the buyer one fixed text with a sealed link. A second try of the event finds the text
  * by its key and only sends it, so no second link is asked for.
  */
-async function textLink(
+export async function textLink(
   ctx: ToolContext,
   kit: ToolKit,
   key: string,
@@ -95,6 +103,47 @@ async function textLink(
   );
   return reportSent(await kit.dispatchText(ctx, action));
 }
+
+/**
+ * Whether a text with these exact stored words was recorded by a run of this event and has not
+ * surely failed: how one plan tool learns that another already texted the buyer the Plus offer in
+ * this turn, whatever key it was recorded under. The stored words keep the link's placeholder,
+ * so they are the fixed text itself. In the buyer's scope.
+ */
+export async function textedInEvent(tx: Tx, eventId: string, body: string): Promise<boolean> {
+  const sameEvent = await tx.select({ id: runs.id }).from(runs).where(eq(runs.eventId, eventId));
+  if (sameEvent.length === 0) {
+    return false;
+  }
+  const recorded = await tx
+    .select({ payload: actions.payload, status: actions.status })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.kind, "message.send"),
+        inArray(
+          actions.runId,
+          sameEvent.map((run) => run.id),
+        ),
+      ),
+    );
+  return recorded.some(
+    (row) =>
+      (row.payload as { body?: unknown } | null)?.body === body &&
+      row.status !== "failed" &&
+      row.status !== "cancelled",
+  );
+}
+
+/**
+ * What upgrade_to_plus answers when compare_cars has already texted the buyer the Plus offer in
+ * this event, and compare_cars when upgrade_to_plus has: one offer of Plus a turn.
+ */
+export const PLUS_ALREADY_OFFERED: ToolOutput = {
+  ok: true,
+  status: "already_offered",
+  note: "Code has already texted the buyer the Plus offer, with its link, in this turn. Do not repeat it, do not write a web address, and do not offer Plus again now.",
+};
 
 /**
  * Texts a buyer with no provider customer on record the fixed words that there is no paid
@@ -143,12 +192,17 @@ export function billingTools(kit: ToolKit): ToolDef<any>[] {
       const state = await ctx.scope.run(async (tx) => ({
         plan: await planOf(tx),
         linkable: await threadHasOurText(tx, ctx.conversationId),
+        offered: await textedInEvent(tx, ctx.eventId, comparisonOfferText(settings)),
       }));
       if (state.plan === "plus") {
         return {
           ok: false,
           error: "the buyer is already on Plus. To change the card or cancel, use manage_plan.",
         };
+      }
+      // compare_cars texts a free buyer this same offer; one event sends it once.
+      if (state.offered) {
+        return PLUS_ALREADY_OFFERED;
       }
       if (!state.linkable) {
         return LINK_REPLY_FIRST;

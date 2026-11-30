@@ -20,6 +20,11 @@ export const FEATURE_RULE_LINES: RuleLines = {
     // words; the line keeps the model to those words, and above all from reading a recall flag
     // as a fact about this one car, which the safety agency's data cannot say.
     "- On Plus a card may end with a line of flags that code works out from the listing: the title, rental or fleet use, a price far under similar cars or one that went up, a long time on the market, the dealer's fee in Florida, and safety recalls listed for the model year. car_details gives a car's flags in words. Explain a flag only as what it says, and add nothing to it. A recall flag means the US safety agency lists recall campaigns for that model year, make and model, which usually cover only some of its cars: it does not mean this car has an open recall, and a car with no recall flag has not been cleared, so tell the buyer to check the car's VIN with the safety agency's recall lookup, named in words and never by its web address. On the free plan cards carry no flags, and checking for them is part of Plus: offer it with upgrade_to_plus only when the buyer asks about flags or recalls.",
+    // Code writes the comparison from the stored rows by the cards' own functions, and on the
+    // free plan texts the Plus offer instead (src/listings/compare-tool.ts). The line keeps the
+    // model from typing a figure of its own beside it, and leaves the base rule's general
+    // comparison of two models as it is.
+    "- When the buyer asks to compare two or three of their cars side by side, or which of them is the better buy on the numbers, call compare_cars with their listing_ids, and code texts the comparison with every figure. On the free plan code texts the Plus offer instead, since a side-by-side comparison is part of Plus. Never type a figure of those cars yourself. A one-line opinion on two cars in your own words, with no figure, is fine on any plan, and so is a general comparison of two models from what you know.",
   ],
   alert: [
     '- The one thing your message may say about a car is why it fits: a judgement tied to something its card shows or to something the buyer asked for, in words and with no figure, such as "under your budget, and the colour you wanted". Praise tied to nothing is ruled out: never "great deal", "strong match", "worth a look", "top of your list" or anything like them.',
