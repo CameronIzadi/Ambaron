@@ -467,7 +467,17 @@ const Env = z.object({
  * The name of every setting there is. The eval tool checks a profile against it, so that a
  * profile naming a setting this code does not have is refused and not quietly ignored.
  */
-export const SETTING_NAMES: readonly string[] = Object.keys(Env.shape);
+export const SETTING_NAMES: readonly string[] = Object.freeze(Object.keys(Env.shape));
+
+/**
+ * The environment the loader would take these settings for, read by the loader's own rule for
+ * AMBARON_ENV (unset is development), or undefined when the setting is none of the three. For
+ * the settings report (src/settings-report.ts), which must name it even when the rest fails.
+ */
+export function environmentOf(env: NodeJS.ProcessEnv): Config["AMBARON_ENV"] | undefined {
+  const read = Env.shape.AMBARON_ENV.safeParse(env.AMBARON_ENV);
+  return read.success ? read.data : undefined;
+}
 
 const LINQ_TOGETHER = ["LINQ_API_KEY", "LINQ_WEBHOOK_SECRET", "LINQ_FROM_NUMBER"] as const;
 const STRIPE_TOGETHER = [
@@ -733,6 +743,39 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 function checkFeatureSettings(_config: Config): void {
   // None yet.
 }
+
+/**
+ * What keeps the server from starting on settings that loadConfig accepts, as its one fixed
+ * sentence, or undefined when nothing does. loadConfig takes production with no texting
+ * provider at all, because the three LINQ_ settings are "all or none"; the server refuses it,
+ * since the stand-in reports success and sends nothing. The migration and the settings report
+ * ask this too, so that a deploy with no texting provider stops at its migration step in
+ * these words, and not minutes later with a server that never becomes healthy.
+ */
+export function serverStartFault(config: Config): string | undefined {
+  const linq = config.LINQ_API_KEY && config.LINQ_WEBHOOK_SECRET && config.LINQ_FROM_NUMBER;
+  if (config.AMBARON_ENV === "production" && !linq) {
+    return NO_TEXTING_PROVIDER;
+  }
+  return undefined;
+}
+
+/**
+ * loadConfig, and then the refusal of what the server itself would not start on. For the two
+ * entry points that stand before and beside the server: the migration and the settings report.
+ */
+export function loadConfigForServer(source: NodeJS.ProcessEnv = process.env): Config {
+  const config = loadConfig(source);
+  const fault = serverStartFault(config);
+  if (fault) {
+    throw new SettingsError(fault);
+  }
+  return config;
+}
+
+/** The server's refusal to start in production on the texting stand-in. */
+export const NO_TEXTING_PROVIDER =
+  "production needs a real texting provider, and none is connected";
 
 /** The checks of the settings for going live. */
 function checkLiveSettings(config: Config): void {

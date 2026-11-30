@@ -1,14 +1,16 @@
 // Applies the SQL migrations in ./drizzle to the configured database.
 // Usage: npm run db:migrate
 
-import { loadConfig, loadEnvFile, runEntryPoint } from "../config.js";
+import { loadConfigForServer, loadEnvFile, runEntryPoint } from "../config.js";
 import { createDatabase } from "./client.js";
 
 // Everything is inside this one call, so that no error leaves the process with its own
 // words: the driver can throw while it reads the address, and quote all of it.
 await runEntryPoint("The migration", async () => {
   loadEnvFile();
-  const config = loadConfig();
+  // On the host this is the step before a new version takes traffic. Settings the server
+  // itself would refuse stop the deploy here, in the same sentence.
+  const config = loadConfigForServer();
   const database = createDatabase({
     url: config.DATABASE_URL,
     pgliteDataDir: config.PGLITE_DATA_DIR,
