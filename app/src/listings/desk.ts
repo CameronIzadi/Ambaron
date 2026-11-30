@@ -514,7 +514,28 @@ export class ListingDesk {
     work: () => Promise<ProviderAnswer<T>>,
   ): Promise<ProviderAnswer<T>> {
     await this.mustBeUnderCap();
-    const answer = await this.read(work);
+    let answer: ProviderAnswer<T>;
+    try {
+      answer = await this.read(work);
+    } catch (error) {
+      // An answer that was charged and then refused for its content is recorded first.
+      if (error instanceof ListingSearchError && error.details.costMicros !== undefined) {
+        await this.record(kind, caller, error.details.costMicros, error.details.usageClass);
+      }
+      throw error;
+    }
+    await this.record(kind, caller, answer?.costMicros, answer?.usageClass);
+    return answer;
+  }
+
+  /** Writes one call's cost down; a call whose cost cannot be written is not used. */
+  private async record(
+    kind: ListingCallKind,
+    caller: ListingCaller,
+    reported: unknown,
+    reportedClass: unknown,
+  ): Promise<void> {
+    const answer = { costMicros: reported, usageClass: reportedClass };
     const costMicros =
       typeof answer?.costMicros === "number" &&
       Number.isInteger(answer.costMicros) &&
@@ -537,7 +558,6 @@ export class ListingDesk {
       // answer is not used.
       throw new ListingSearchError("the cost of a listings call could not be recorded");
     }
-    return answer;
   }
 
   private async mustBeUnderCap(): Promise<void> {
@@ -582,6 +602,8 @@ export class ListingDesk {
         throw new ListingSearchError(error.message, {
           status: error.details.status,
           code: error.details.code,
+          costMicros: error.details.costMicros,
+          usageClass: error.details.usageClass,
         });
       }
       throw new ListingSearchError("the listings search failed");
@@ -615,7 +637,15 @@ export function websiteHost(value: unknown): string | undefined {
  * the result is held to rule 5. Anything else is null.
  */
 function cleanWebsite(value: unknown): string | null {
-  if (typeof value !== "string" || value.length > ADDRESS_MAX) {
+  // Held to rule 5's characters as given, before anything is rewritten: a space or an unseen
+  // character must not be removed by the parser and so pass.
+  if (
+    typeof value !== "string" ||
+    value.length > ADDRESS_MAX ||
+    NOT_IN_AN_ADDRESS.test(value) ||
+    value.includes("{") ||
+    value.includes("}")
+  ) {
     return null;
   }
   const upgraded = value.replace(/^http:\/\//i, "https://");
@@ -642,7 +672,8 @@ export function cleanDealer(raw: unknown, provider: string): CleanDealer | undef
     return undefined;
   }
   const address = isRecord(raw.address) ? raw.address : {};
-  const state = name(raw.state, 2);
+  // A state is taken only as a whole field of two capital letters, never cut from a longer one.
+  const state = typeof raw.state === "string" && /^[A-Z]{2}$/.test(raw.state) ? raw.state : null;
   return {
     provider,
     ref,
@@ -650,7 +681,7 @@ export function cleanDealer(raw: unknown, provider: string): CleanDealer | undef
     website: cleanWebsite(raw.website),
     street: name(address.line1, 100),
     city: name(raw.city),
-    state: state && /^[A-Z]{2}$/.test(state) ? state : null,
+    state,
     postalCode:
       typeof raw.postal_code === "string" && /^\d{5}(-\d{4})?$/.test(raw.postal_code)
         ? raw.postal_code.slice(0, 5)

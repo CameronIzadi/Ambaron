@@ -160,6 +160,30 @@ describe("finding a dealer through the desk", () => {
     }
   });
 
+  it("judges a website by its characters as given, and keeps a state only when the whole field is two capitals", () => {
+    for (const website of [
+      `https://deal${NUL}er.example/`,
+      `https://dealer.example/${OVERRIDE}`,
+      "https://dealer.example/ cars",
+      `https://dealer.example/${String.fromCharCode(0x200b)}`,
+      "https://dealer.example/{id}",
+    ]) {
+      expect(cleanDealer({ dealer_id: "x", name: "X", website }, "visor")?.website, website).toBe(
+        null,
+      );
+    }
+    for (const [state, kept] of [
+      ["FL", "FL"],
+      ["fl", null],
+      [" FL", null],
+      ["FL ", null],
+      ["FLA", null],
+      [`F${NUL}L`, null],
+    ] as const) {
+      expect(cleanDealer({ dealer_id: "x", name: "X", state }, "visor")?.state, state).toBe(kept);
+    }
+  });
+
   it("compares websites by their host alone", () => {
     expect(websiteHost("https://www.Dealer.example/cars")).toBe("dealer.example");
     expect(websiteHost("dealer.example")).toBe("dealer.example");
@@ -278,5 +302,35 @@ describe("Visor's dealer lookups", () => {
         )
       ).message,
     ).toBe("the listings provider's answer could not be read");
+  });
+
+  it("records what a call was charged before it judges the answer: an unreadable body, a 404 and a refusal with a cost", async () => {
+    const charged = { "x-usage-class": "dealer_lookup", "x-usage-cost-micros": "2500" };
+    const desk = (fetch: Fetch) => {
+      const ledger = new MemoryLedger();
+      const clock = new ManualClock("2026-11-29T15:00:00.000Z");
+      return {
+        ledger,
+        desk: new ListingDesk({
+          provider: new VisorListings({ apiKey: KEY, fetch }),
+          ledger,
+          clock,
+          dailyBudgetCents: 200,
+          photosMinForReal: 4,
+          log: () => {},
+        }),
+      };
+    };
+    const unreadable = desk(answering(200, { data: "not a list" }, charged).fetch);
+    expect((await failure(unreadable.desk.findDealers({ name: "Example" }))).message).toBe(
+      "the listings provider's answer could not be read",
+    );
+    expect(unreadable.ledger.entries.map((entry) => entry.costMicros)).toEqual([2500]);
+    const missing = desk(answering(404, { _tag: "NotFound" }, charged).fetch);
+    expect(await missing.desk.dealer("8d4c5a5e-1d1f-4a35-9a3e-2b8f4b7d1a10")).toBeNull();
+    expect(missing.ledger.entries.map((entry) => entry.costMicros)).toEqual([2500]);
+    const refused = desk(answering(403, { error: {} }, charged).fetch);
+    await failure(refused.desk.findDealers({ name: "Example" }));
+    expect(refused.ledger.entries.map((entry) => entry.costMicros)).toEqual([2500]);
   });
 });

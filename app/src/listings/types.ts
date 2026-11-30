@@ -167,7 +167,16 @@ export class ListingSearchError extends Error {
 
   constructor(
     message: string,
-    readonly details: { status?: number | undefined; code?: number | undefined } = {},
+    readonly details: {
+      status?: number | undefined;
+      code?: number | undefined;
+      /**
+       * What the answer that failed was charged, when the provider reported a cost for it, so the
+       * desk records it against the day's cap before it refuses the content.
+       */
+      costMicros?: number | undefined;
+      usageClass?: string | undefined;
+    } = {},
   ) {
     super(message);
   }

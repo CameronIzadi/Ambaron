@@ -222,7 +222,10 @@ export class VisorListings implements ListingProvider {
     params.set("limit", String(Math.min(100, Math.max(1, query.limit))));
     const { body, usageClass, costMicros } = await this.get("dealers", params, "dealer_lookup");
     if (!Array.isArray(body.data)) {
-      throw new ListingSearchError("the listings provider's answer could not be read");
+      throw new ListingSearchError("the listings provider's answer could not be read", {
+        costMicros,
+        usageClass,
+      });
     }
     // Returned as they came: the desk reads the named fields and cleans them.
     return { data: { dealers: body.data }, usageClass, costMicros };
@@ -240,17 +243,19 @@ export class VisorListings implements ListingProvider {
       "dealer_lookup",
       { notFound: true },
     );
-    if (found === "not_found") {
-      // Whether a 404 is charged is not documented, so it is counted as if it were.
+    if ("notFound" in found) {
       return {
         data: { dealer: null },
-        usageClass: "dealer_lookup",
-        costMicros: DOCUMENTED_COST.dealer_lookup,
+        usageClass: found.usageClass,
+        costMicros: found.costMicros,
       };
     }
     const { body, usageClass, costMicros } = found;
     if (!isRecord(body.data)) {
-      throw new ListingSearchError("the listings provider's answer could not be read");
+      throw new ListingSearchError("the listings provider's answer could not be read", {
+        costMicros,
+        usageClass,
+      });
     }
     return { data: { dealer: body.data }, usageClass, costMicros };
   }
@@ -271,7 +276,8 @@ export class VisorListings implements ListingProvider {
     expected: keyof typeof DOCUMENTED_COST,
     options: { notFound: true },
   ): Promise<
-    { body: Record<string, unknown>; usageClass: string; costMicros: number } | "not_found"
+    | { body: Record<string, unknown>; usageClass: string; costMicros: number }
+    | { notFound: true; usageClass: string; costMicros: number }
   >;
   private async get(
     path: string,
@@ -279,7 +285,8 @@ export class VisorListings implements ListingProvider {
     expected: keyof typeof DOCUMENTED_COST,
     options: { notFound?: boolean } = {},
   ): Promise<
-    { body: Record<string, unknown>; usageClass: string; costMicros: number } | "not_found"
+    | { body: Record<string, unknown>; usageClass: string; costMicros: number }
+    | { notFound: true; usageClass: string; costMicros: number }
   > {
     // Looked up at call time, so a test that replaces the global one is honoured.
     const send = this.options.fetch ?? globalThis.fetch;
@@ -306,34 +313,44 @@ export class VisorListings implements ListingProvider {
       );
     }
     const status = response.status;
+    const usageClass = response.headers.get("x-usage-class") ?? "";
+    const cost = response.headers.get("x-usage-cost-micros") ?? "";
+    // What the answer was charged, read before its content is judged, so an answer that is then
+    // refused still counts against the day's cap (the desk records it from the error).
+    const charged = COST_HEADER.test(cost) ? Number(cost) : undefined;
+    const costMicros = charged ?? DOCUMENTED_COST[expected];
+    const klass = CLASS_HEADER.test(usageClass) ? usageClass : expected;
     if (status === 404 && options.notFound) {
-      return "not_found";
+      // Whether a 404 is charged is not documented: its header's cost when it has one, the
+      // documented cost otherwise.
+      return { notFound: true, usageClass: klass, costMicros };
     }
     if (!response.ok) {
-      throw refusal(status, text);
+      const refused = refusal(status, text);
+      throw charged === undefined
+        ? refused
+        : new ListingSearchError(refused.message, {
+            ...refused.details,
+            costMicros: charged,
+            usageClass: klass,
+          });
     }
+    // A success was charged: whatever is wrong with its body, its cost is reported with the error.
+    const unreadable = (message: string) =>
+      new ListingSearchError(message, { status, costMicros, usageClass: klass });
     if (text.length > ANSWER_MAX) {
-      throw new ListingSearchError("the listings provider's answer was too long to read", {
-        status,
-      });
+      throw unreadable("the listings provider's answer was too long to read");
     }
     let body: unknown;
     try {
       body = JSON.parse(text);
     } catch {
-      throw new ListingSearchError("the listings provider's answer could not be read", { status });
+      throw unreadable("the listings provider's answer could not be read");
     }
     if (!isRecord(body)) {
-      throw new ListingSearchError("the listings provider's answer could not be read", { status });
+      throw unreadable("the listings provider's answer could not be read");
     }
-    const usageClass = response.headers.get("x-usage-class") ?? "";
-    const cost = response.headers.get("x-usage-cost-micros") ?? "";
-    return {
-      body,
-      usageClass: CLASS_HEADER.test(usageClass) ? usageClass : expected,
-      // A cost that cannot be read still counts against the day's cap, at the documented one.
-      costMicros: COST_HEADER.test(cost) ? Number(cost) : DOCUMENTED_COST[expected],
-    };
+    return { body, usageClass: klass, costMicros };
   }
 }
 
