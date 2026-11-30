@@ -13,7 +13,7 @@ import { customers } from "../db/schema.js";
 import { type FlagSettings, redFlags } from "../listings/flags.js";
 import { loadListings } from "../listings/store.js";
 import { comparisonLine } from "../listings/wording.js";
-import { isTooLate } from "../searches/check.js";
+import { isTooLate, overSearchLimit } from "../searches/check.js";
 import type { SearchRow } from "../searches/fields.js";
 import { loadSearch } from "../searches/store.js";
 import { carForModel, searchForModel } from "../searches/view.js";
@@ -28,11 +28,12 @@ export interface AlertsDeps {
   /** CHECK_LATE_HOURS: an event that waited longer than this to run sends nothing. */
   lateHours: number;
   /**
-   * The settings each plan is made from, and the thresholds of the red flags. Given both, the
-   * note of a buyer whose plan has red flags lists each offered car's flags in code's words
-   * (docs/alerts.md, "What the run is given"). Left out, no note lists any.
+   * The settings each plan is made from, and the thresholds of the red flags. The plan's limit
+   * of active searches is read from the first. Given both, the note of a buyer whose plan has
+   * red flags lists each offered car's flags in code's words (docs/alerts.md, "What the run is
+   * given"). Without the thresholds, no note lists any.
    */
-  planSettings?: PlanSettings | undefined;
+  planSettings: PlanSettings;
   flags?: FlagSettings | undefined;
 }
 
@@ -122,7 +123,8 @@ export class Alerts implements AlertRunner {
 
   /**
    * Whether this event is worth a model run, read in the buyer's scope: the event has not
-   * waited too long, the buyer has unasked texts on, the search is theirs and active, at least
+   * waited too long, the buyer has unasked texts on, the search is theirs, active and inside
+   * the plan's limit of active searches (the check's own test, overSearchLimit), at least
    * one item stands, and an unasked text may be sent now. Nothing is changed when it is not: a
    * held alert's cars are offered again by the next check that runs.
    */
@@ -147,6 +149,13 @@ export class Alerts implements AlertRunner {
     // Row security shows the buyer's own search only, so another buyer's search is not found.
     const search = await loadSearch(tx, input.event.searchId);
     if (!search || search.customerId !== input.scope.customerId || search.status !== "active") {
+      return { run: false };
+    }
+    // A search the plan no longer covers, as when the buyer left Plus after the check queued
+    // this event, is held as the check would hold it: nothing is settled, so its news is
+    // offered again if the buyer comes back to Plus.
+    const allowed = entitlementsFor(buyer.plan, this.deps.planSettings);
+    if (await overSearchLimit(tx, search, allowed.searchesMax)) {
       return { run: false };
     }
     const ids = [...new Set(input.event.items.map((item) => item.listingId))];

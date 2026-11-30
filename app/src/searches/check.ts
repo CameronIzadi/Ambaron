@@ -132,6 +132,26 @@ export function isTooLate(dueAt: Date | null, now: Date, lateHours: number): boo
   return dueAt !== null && now.getTime() - dueAt.getTime() > lateHours * HOUR_MS;
 }
 
+/**
+ * Whether a search is past its buyer's plan's limit of active searches, counted oldest first,
+ * or no longer active. The check is not run for such a search, and an alert already queued for
+ * it is held the same way (Alerts.decide), so both read the limit from this one place. Reads
+ * the buyer's searches in the transaction given: as the owner role, or in the buyer's scope.
+ */
+export async function overSearchLimit(
+  tx: Tx,
+  search: { id: string; customerId: string },
+  searchesMax: number,
+): Promise<boolean> {
+  const running = await tx
+    .select({ id: searches.id })
+    .from(searches)
+    .where(and(eq(searches.customerId, search.customerId), eq(searches.status, "active")))
+    .orderBy(asc(searches.createdAt), asc(searches.id));
+  const place = running.findIndex((entry) => entry.id === search.id);
+  return place < 0 || place >= searchesMax;
+}
+
 /** Time for the pace of requests. The real clock unless a test passes its own. */
 export interface PaceClock {
   now(): number;
@@ -545,13 +565,7 @@ export class SearchCheck {
       if (isTooLate(dueAt, claimedAt, this.deps.settings.CHECK_LATE_HOURS)) {
         return { row, held: true, allowed };
       }
-      const running = await tx
-        .select({ id: searches.id })
-        .from(searches)
-        .where(and(eq(searches.customerId, row.customerId), eq(searches.status, "active")))
-        .orderBy(asc(searches.createdAt), asc(searches.id));
-      const place = running.findIndex((entry) => entry.id === row.id);
-      if (place < 0 || place >= allowed.searchesMax) {
+      if (await overSearchLimit(tx, row, allowed.searchesMax)) {
         return { row, held: true, allowed };
       }
       if (mustWait(now, buyer.timezone, timerSettingsFrom(this.deps.settings))) {

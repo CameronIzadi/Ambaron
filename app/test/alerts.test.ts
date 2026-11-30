@@ -680,6 +680,37 @@ describe("what an event is trusted for", () => {
     expect(alertRequests(h)).toEqual([]);
     expect((await carsOf(h, id))[0]?.status).toBe("considered");
   });
+
+  it("holds an event queued for a search the plan no longer covers, as the check would, and offers it again back on Plus", async () => {
+    const { h, phone, scope, answer } = await setup();
+    await setPlan(h, scope, "plus");
+    const first = await runningSearch(h, scope);
+    h.clock.advanceMinutes(1);
+    const second = await runningSearch(h, scope, { models: ["RAV4"], makes: ["Toyota"] });
+    fakeListings(h).add({ make: "Toyota", model: "RAV4" });
+    answer.now = sendCars();
+    const texts = h.messaging.bodies(phone).length;
+    // The check runs on Plus; the buyer leaves Plus before the router runs its event, so the
+    // newer search is past Free's limit of one.
+    const ingest = h.ambaron.router.ingest.bind(h.ambaron.router);
+    vi.spyOn(h.ambaron.router, "ingest").mockImplementationOnce(async (event) => {
+      await setPlan(h, scope, "free");
+      return ingest(event);
+    });
+    expect(await checkNow(h, second)).toMatchObject({ found: 1 });
+    expect(alertRequests(h)).toEqual([]);
+    expect(h.messaging.bodies(phone)).toHaveLength(texts);
+    expect((await carsOf(h, second)).map((car) => car.status)).toEqual(["considered"]);
+    // The older search is inside the limit and is checked as before.
+    expect((await searchRow(h, first))?.status).toBe("active");
+
+    // Back on Plus, the next check offers the same car, and it goes.
+    await setPlan(h, scope, "plus");
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, second)).toMatchObject({ found: 1 });
+    expect((await carsOf(h, second))[0]?.status).toBe("shown");
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+  });
 });
 
 describe("the limits on an alert", () => {
