@@ -39,9 +39,19 @@ export interface ComparedCar {
   estimateLines: readonly string[];
   /**
    * The totals of the car's full out-the-door estimate, or null when it has none (a tax-only
-   * estimate, or none at all). Only full ones are held against each other.
+   * estimate, or none at all). Only full ones are held against each other. `withShipping` is true
+   * when the estimate holds a shipping line (long distance: docs/estimate.md, "Shipping across
+   * distance"), so its totals are the all-in figure its block shows; left out, it holds none.
+   * `shippingUnknown` is true when shipping is counted for this comparison and the car's
+   * distance is not known, so whether it needs shipping cannot be said and its total is not
+   * clear-cut against another's.
    */
-  fullEstimate: { low: number; high: number } | null;
+  fullEstimate: {
+    low: number;
+    high: number;
+    withShipping?: boolean;
+    shippingUnknown?: boolean;
+  } | null;
   /** The card's line against similar cars (comparisonLine), or null when the card has none. */
   similarLine: string | null;
   dealerName: string | null;
@@ -165,13 +175,23 @@ export function differenceLines(cars: readonly ComparedCar[]): string[] {
     say(newest.at, (name) => `Newest: ${name}.`);
   }
   const estimates = cars.map((car) => car.fullEstimate);
-  if (estimates.every((estimate) => estimate !== null)) {
-    const full = estimates as readonly { low: number; high: number }[];
+  // A car whose shipping cannot be known could cost hundreds more to get than its total says,
+  // so no car is called lowest while one is among them (the review of 2026-11-30).
+  if (
+    estimates.every((estimate) => estimate !== null) &&
+    !estimates.some((estimate) => estimate?.shippingUnknown === true)
+  ) {
+    const full = estimates as readonly NonNullable<ComparedCar["fullEstimate"]>[];
     const at = full.findIndex((one, i) =>
       full.every((other, j) => j === i || one.high + OUT_THE_DOOR_GAP <= other.low),
     );
     if (at >= 0) {
-      say(at, (name) => `Lowest out the door: ${name}.`);
+      // The totals held against each other are the ones the blocks show: all in for a car with
+      // shipping, out the door for a car without, which is what getting each car costs. When any
+      // of them counts shipping, the line says all in, so it never calls a total with shipping
+      // an out-the-door one.
+      const allIn = full.some((one) => one.withShipping === true);
+      say(at, (name) => (allIn ? `Lowest all in: ${name}.` : `Lowest out the door: ${name}.`));
     }
   }
   return lines;

@@ -23,7 +23,12 @@ import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer, threadHasOurText } from "../db/queries.js";
 import { type ActionStatus, searches } from "../db/schema.js";
-import { storedCarCardLines, storedCarEstimate } from "../estimate/listing.js";
+import {
+  type StoredCarOptions,
+  storedCarCardLines,
+  storedCarEstimate,
+} from "../estimate/listing.js";
+import { isKnownDistance } from "../estimate/shipping.js";
 import { isForSale } from "../searches/check.js";
 import { planOf } from "../searches/store.js";
 import { REPLY_FIRST } from "../searches/tools.js";
@@ -108,14 +113,23 @@ function fullEstimateOf(
   row: ListingRow,
   zip: string | undefined,
   now: Date,
+  options: StoredCarOptions,
 ): ComparedCar["fullEstimate"] {
   if (zip === undefined) {
     return null;
   }
   try {
-    const estimate = storedCarEstimate(row, zip, now);
+    const estimate = storedCarEstimate(row, zip, now, undefined, options);
     return estimate.available && estimate.coverage === "full"
-      ? { low: estimate.low, high: estimate.high }
+      ? {
+          low: estimate.low,
+          high: estimate.high,
+          withShipping: estimate.lines.some((line) => line.kind === "shipping"),
+          // Shipping is counted for this comparison and this car's distance is not stored: its
+          // total may lack a shipping line it should have, so it is not held against another's.
+          shippingUnknown:
+            options.shippingFromMiles !== undefined && !isKnownDistance(row.distanceMiles),
+        }
       : null;
   } catch (error) {
     if (error instanceof RangeError) {
@@ -128,13 +142,16 @@ function fullEstimateOf(
 /**
  * One stored car as the comparison is given it: each line by the function that writes it on the
  * car's card, from the row as stored, the ZIP code of its own search and the moment now. Nothing
- * of it is stored.
+ * of it is stored. `options` carries SHIPPING_FROM_MILES as the outbox and out_the_door get it,
+ * so for the same stored row and settings a far-away car's block and its card agree about
+ * shipping; left out, no block counts shipping, as no card does.
  */
 export function comparedCar(
   row: ListingRow,
   zip: string | undefined,
   now: Date,
   flags: FlagSettings | undefined,
+  options: StoredCarOptions = {},
 ): ComparedCar {
   return {
     year: row.year,
@@ -146,8 +163,8 @@ export function comparedCar(
       row.shownSeq !== null && numberStillCarries(row.shownAt, now) ? row.shownSeq : undefined,
     price: row.price,
     miles: row.miles,
-    estimateLines: storedCarCardLines(row, zip, now),
-    fullEstimate: fullEstimateOf(row, zip, now),
+    estimateLines: storedCarCardLines(row, zip, now, options),
+    fullEstimate: fullEstimateOf(row, zip, now, options),
     similarLine: comparisonLine(row),
     dealerName: row.dealerName,
     distanceMiles: row.distanceMiles,
@@ -381,7 +398,11 @@ export function compareTools(kit: ToolKit): ToolDef<any>[] {
           const flags = allowed.redFlags ? ctx.flagSettings : undefined;
           const zips = await searchZips(tx, rows);
           const body = comparisonText(
-            rows.map((row) => comparedCar(row, zips.get(row.searchId), now, flags)),
+            rows.map((row) =>
+              comparedCar(row, zips.get(row.searchId), now, flags, {
+                shippingFromMiles: ctx.longDistance?.SHIPPING_FROM_MILES,
+              }),
+            ),
           );
           // The outbox reads the plan again when it sends: the text needs comparisons.
           const { action } = await kit.recordText(ctx, tx, key, body, { needs: "comparisons" });

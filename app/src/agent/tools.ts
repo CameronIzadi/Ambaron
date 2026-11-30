@@ -10,6 +10,7 @@ import type { PassLinks } from "../billing/pass-service.js";
 import { passTools } from "../billing/pass-tools.js";
 import { billingTools } from "../billing/tools.js";
 import type { PlanLinks } from "../billing/types.js";
+import type { LongDistanceSettings } from "../config.js";
 import { cleanLabel } from "../core/clean.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -125,6 +126,11 @@ export interface ToolContext {
    * a save makes none.
    */
   similarCallsAtSave?: number | undefined;
+  /**
+   * Long distance's settings: where a far-away car's estimate starts counting shipping, and when
+   * a read-back offers to look across Florida. Left out, neither is ever done.
+   */
+  longDistance?: LongDistanceSettings | undefined;
   /**
    * What the last reply_to_customer call that reached its handler gave as `finished`. The
    * runner clears it before it carries out an answer and reads it afterwards, to decide

@@ -138,15 +138,29 @@
     {
       "idx": 19,
       "version": "7",
-      "when": 1796072598066,
-      "tag": "0019_dealer_run",
+      "when": 1796070563206,
+      "tag": "0019_search_resumed_at",
       "breakpoints": true
     },
     {
       "idx": 20,
       "version": "7",
-      "when": 1796072600869,
-      "tag": "0020_dealer_run_rights",
+      "when": 1796070566365,
+      "tag": "0020_search_resumed_at_rights",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796076649262,
+      "tag": "0021_dealer_run",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796076650489,
+      "tag": "0022_dealer_run_rights",
       "breakpoints": true
     }
   ]

@@ -16,6 +16,7 @@ import { storeListings } from "../src/listings/store.js";
 import { type CardFacts, cardText } from "../src/listings/wording.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 import { DOT, visorRow } from "./listing-fixtures.js";
+import { setPlan } from "./search-helpers.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -308,6 +309,137 @@ describe("which cards carry it", () => {
     expect(cards.map(estimateLinesOf)).toEqual([
       ["Out the door: about $31,900 to $32,200"],
       ["With state sales tax: about $31,900", "Local taxes and fees not included"],
+    ]);
+  });
+});
+
+describe("the all-in line of a far-away car (long distance)", () => {
+  const allInOf = (card: readonly string[]) =>
+    card.filter((line) => line.startsWith("All in, with shipping:"));
+
+  it("replaces the out-the-door line on a Florida buyer's card for a Florida dealer from 150 miles, in its place", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerAt(h, "33101");
+    // $30,000 + $1,800 + $50 + $80 to $391, and $450 to $850 for 352 miles: $32,380 to $33,091.
+    const card = await oneCard(h, buyer, {
+      ...CAR,
+      fee_disclosure: "no_dealer_fees",
+      city: "Jacksonville",
+      distance_miles: 352,
+    });
+    expect(card.slice(1, 5)).toEqual([
+      `$30,000${DOT}18,612 miles`,
+      "All in, with shipping: about $32,400 to $33,100",
+      `Red${DOT}Example Mazda`,
+      `352 miles away${DOT}listed today`,
+    ]);
+    expect(estimateLinesOf(card)).toEqual([]);
+  });
+
+  it("is not on the card of a car nearer than 150 miles, nor at a Georgia dealer far away", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerAt(h, "33101");
+    const near = await oneCard(h, buyer, {
+      ...CAR,
+      fee_disclosure: "no_dealer_fees",
+      distance_miles: 149.4,
+    });
+    expect(allInOf(near)).toEqual([]);
+    expect(estimateLinesOf(near)).toEqual(["Out the door: about $31,900 to $32,200"]);
+    const georgia = await oneCard(h, buyer, {
+      ...CAR,
+      state: "GA",
+      fee_disclosure: "itemized",
+      distance_miles: 352,
+    });
+    expect(allInOf(georgia)).toEqual([]);
+    expect(estimateLinesOf(georgia)).toEqual([
+      "With state sales tax: about $31,800",
+      "Local taxes and fees not included",
+    ]);
+  });
+
+  it("follows the setting, and a Texas buyer's card for a far-away Florida dealer has none", async () => {
+    const h = harness(database, {
+      script: replyOnce("Hello."),
+      settings: { SHIPPING_FROM_MILES: "400" },
+    });
+    const buyer = await buyerAt(h, "33101");
+    const at352 = await oneCard(h, buyer, {
+      ...CAR,
+      fee_disclosure: "no_dealer_fees",
+      distance_miles: 352,
+    });
+    expect(allInOf(at352)).toEqual([]);
+    // 420 miles is past the setting, in the second band.
+    const at420 = await oneCard(h, buyer, {
+      ...CAR,
+      fee_disclosure: "no_dealer_fees",
+      distance_miles: 420,
+    });
+    expect(allInOf(at420)).toEqual(["All in, with shipping: about $32,400 to $33,100"]);
+    const texan = await buyerAt(h, "75201");
+    const texas = await oneCard(h, texan, { ...CAR, distance_miles: 420 });
+    expect(allInOf(texas)).toEqual([]);
+  });
+
+  it("is on a price drop's card too, at the price now", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerAt(h, "33101");
+    const id = await storedCar(h, buyer, {
+      ...CAR,
+      fee_disclosure: "no_dealer_fees",
+      distance_miles: 500,
+    });
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(listings)
+        .set({ status: "shown", shownAt: h.clock.now(), shownSeq: 1, shownPrice: 31_000 })
+        .where(eq(listings.id, id)),
+    );
+    const [card] = await cardsSent(h, buyer, [{ listing: id, drop: true }]);
+    // $31,930 to $32,241, and $600 to $1,000 for 500 miles: $32,530 to $33,241.
+    expect(card?.slice(1, 4)).toEqual([
+      `$30,000${DOT}18,612 miles`,
+      "Down $1,000 from $31,000",
+      "All in, with shipping: about $32,500 to $33,200",
+    ]);
+  });
+
+  it("gives a Plus buyer's far-away card the all-in line and the same flags as the car nearby", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerAt(h, "33101");
+    await setPlan(h, buyer.scope, "plus");
+    // A dealer's own fee of $1,500, above the typical Florida range, and a price far under the
+    // similar cars' median: two flags that read the price and the fee, which shipping must not
+    // move.
+    const facts = { ...CAR, price_with_fees: 31_500, fee_disclosure: "itemized" };
+    const near = await storedCar(h, buyer, { ...facts, distance_miles: 20 });
+    const far = await storedCar(h, buyer, { ...facts, distance_miles: 352 });
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(listings).set({ similarMedian: 40_000, similarCount: 12 }),
+    );
+    const [nearCard = [], farCard = []] = await cardsSent(h, buyer, [
+      { listing: near },
+      { listing: far },
+    ]);
+    const flagsOf = (card: readonly string[]) => card.filter((line) => line.startsWith("Flags: "));
+    expect(flagsOf(farCard)).toEqual(flagsOf(nearCard));
+    expect(flagsOf(farCard)).toEqual([
+      "Flags: priced far under similar cars, dealer fee above the usual range",
+    ]);
+    // $30,000 + $1,500 + 6% of $31,500 ($1,890) + $50 + $80 to $391: $33,520 to $33,831, and
+    // $450 to $850 for 352 miles: $33,970 to $34,681.
+    expect(estimateLinesOf(nearCard)).toEqual(["Out the door: about $33,500 to $33,800"]);
+    expect(farCard).toEqual([
+      "2025 Mazda CX-5 2.5 S Select",
+      `$30,000${DOT}18,612 miles`,
+      "$31,500 with dealer fees",
+      "All in, with shipping: about $34,000 to $34,700",
+      "About $10,000 under similar cars",
+      `Red${DOT}Example Mazda`,
+      `352 miles away${DOT}listed today`,
+      "Flags: priced far under similar cars, dealer fee above the usual range",
     ]);
   });
 });

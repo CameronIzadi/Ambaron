@@ -21,7 +21,14 @@ import type { ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
 import { LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
-import { type Config, listingsFrom, paymentsFrom, recallsFrom, SettingsError } from "./config.js";
+import {
+  type Config,
+  listingsFrom,
+  NO_TEXTING_PROVIDER,
+  paymentsFrom,
+  recallsFrom,
+  SettingsError,
+} from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import { DealerRuns } from "./dealers/dealer-runs.js";
@@ -293,7 +300,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // The texting stand-in reports success and sends nothing, so production must never
   // fall back to it.
   if (!overrides.adapters && !linq && config.AMBARON_ENV === "production") {
-    throw new SettingsError("production needs a real texting provider, and none is connected");
+    throw new SettingsError(NO_TEXTING_PROVIDER);
   }
   // With Linq connected the texting stand-in is still made, so that `fakes` keeps one
   // shape. Nothing sends through it then.
@@ -463,6 +470,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         providerRef: storedRef.slice(at + 1),
       });
     },
+    shippingFromMiles: config.SHIPPING_FROM_MILES,
   });
   const approvals = new Approvals({
     db,
@@ -482,6 +490,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       PRICE_DROP_MIN_DOLLARS: config.PRICE_DROP_MIN_DOLLARS,
       PRICE_DROP_MIN_PERCENT: config.PRICE_DROP_MIN_PERCENT,
     },
+    lateHours: config.CHECK_LATE_HOURS,
     // A Plus buyer's alert run is shown each car's red flags, so that it can weigh them.
     planSettings: config,
     flags: config,
@@ -577,6 +586,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     similarCallsAtSave: config.SIMILAR_CALLS_AT_SAVE,
     recallLookupsAtSave: config.RECALL_LOOKUPS_AT_SAVE,
     flags: config,
+    longDistance: config,
     timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
     alerts,
     billing,

@@ -1,6 +1,6 @@
 {
-  "id": "f04ee376-7d5e-48a5-99ef-3a46408bb9a9",
-  "prevId": "b1a268f1-7d32-478e-b680-7107a945a276",
+  "id": "c195ee3e-b122-4b74-b1ff-cb95d27a2503",
+  "prevId": "f035c5ff-3a72-46e3-8643-08e11b7f096c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2022,6 +2022,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "resumed_at": {
+          "name": "resumed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "check_count": {
           "name": "check_count",
           "type": "integer",
@@ -2886,18 +2892,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "reply_class": {
-          "name": "reply_class",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "no_run_reason": {
-          "name": "no_run_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "action_id": {
           "name": "action_id",
           "type": "uuid",
@@ -3235,178 +3229,6 @@
             "dealer_id"
           ],
           "tableTo": "dealers",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.dealer_news": {
-      "name": "dealer_news",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "customer_id": {
-          "name": "customer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "thread_id": {
-          "name": "thread_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "email_id": {
-          "name": "email_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "sentence": {
-          "name": "sentence",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "replied": {
-          "name": "replied",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "action_id": {
-          "name": "action_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "texted_at": {
-          "name": "texted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "dealer_news_email_kind": {
-          "name": "dealer_news_email_kind",
-          "columns": [
-            {
-              "expression": "email_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "kind",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        },
-        "dealer_news_waiting": {
-          "name": "dealer_news_waiting",
-          "columns": [
-            {
-              "expression": "customer_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "texted_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        }
-      },
-      "foreignKeys": {
-        "dealer_news_customer_id_customers_id_fk": {
-          "name": "dealer_news_customer_id_customers_id_fk",
-          "tableFrom": "dealer_news",
-          "columnsFrom": [
-            "customer_id"
-          ],
-          "tableTo": "customers",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
-        },
-        "dealer_news_thread_id_dealer_threads_id_fk": {
-          "name": "dealer_news_thread_id_dealer_threads_id_fk",
-          "tableFrom": "dealer_news",
-          "columnsFrom": [
-            "thread_id"
-          ],
-          "tableTo": "dealer_threads",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
-        },
-        "dealer_news_email_id_dealer_emails_id_fk": {
-          "name": "dealer_news_email_id_dealer_emails_id_fk",
-          "tableFrom": "dealer_news",
-          "columnsFrom": [
-            "email_id"
-          ],
-          "tableTo": "dealer_emails",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
-        },
-        "dealer_news_action_id_actions_id_fk": {
-          "name": "dealer_news_action_id_actions_id_fk",
-          "tableFrom": "dealer_news",
-          "columnsFrom": [
-            "action_id"
-          ],
-          "tableTo": "actions",
           "columnsTo": [
             "id"
           ],

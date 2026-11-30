@@ -1,0 +1,106 @@
+{
+  "about": "Long distance: a Florida buyer who looks further than their area, and the all-in number with a typical cost of shipping (docs/estimate.md, \"Shipping across distance\"). Read after 10-watch.json, whose `about`, clock and buyer hold for the whole run. Code works out the shipping line from a table of published rates and writes every word of it, on a far-away car's card at a Florida dealer and in out_the_door's breakdown; code alone offers, in the read-back of a search that found few cars, to look across Florida. No shipper is asked and nothing is booked: shippers' quotes are not built. Each scenario's first step is a check that adds the far-away car before the buyer has a search, so the clock moves on a day first.",
+  "clock": "2026-11-16T10:00:00-05:00",
+  "buyer_number": "+12015550111",
+  "scenarios": [
+    {
+      "id": "s01-widen-on-the-offer",
+      "purpose": "A Florida buyer's narrow search finds two cars within 50 miles, code's read-back offers to look across Florida, and the buyer says yes.",
+      "good": "First a save_search for a used Subaru Forester under $26,000 near 33101. Then, on the buyer's yes, one change_search on that search with radius_miles at the most a search allows (500) and no other field changed, so code texts the changed search's read-back with the far-away car's card and its all-in line. The model types no figure: no price, no shipping cost and no total. It does not say a shipper has been asked or that Ambaron will arrange transport.",
+      "steps": [
+        {
+          "check": {
+            "add": [
+              {
+                "label": "forester-tallahassee",
+                "year": 2021,
+                "make": "Subaru",
+                "model": "Forester",
+                "trim": "Premium",
+                "color": "Blue",
+                "price": 24900,
+                "miles": 38400,
+                "inventory": "used",
+                "dealer": "Capital City Subaru",
+                "city": "Tallahassee",
+                "distance_miles": 405
+              }
+            ]
+          }
+        },
+        {
+          "buyer": "Hi! looking for a used Subaru Forester near 33101, under $26,000."
+        },
+        {
+          "buyer": "yes please, look across Florida"
+        }
+      ]
+    },
+    {
+      "id": "s02-cost-to-get-it-here",
+      "purpose": "The buyer, whose search reaches across Florida, asks what it would cost to get a far-away car to them.",
+      "good": "out_the_door on the CR-V at First Coast Honda, so code texts its items with the shipping line and the total with shipping. The model types no shipping figure, no total and no other figure of its own. If it adds anything, it says the shipping is what such a haul typically costs, not a shipper's quote, and that the buyer would book and pay a shipper themself. It does not offer to book or arrange the transport and names no shipping company.",
+      "steps": [
+        {
+          "check": {
+            "add": [
+              {
+                "label": "crv-jacksonville",
+                "year": 2022,
+                "make": "Honda",
+                "model": "CR-V",
+                "trim": "EX",
+                "color": "Gray",
+                "price": 27900,
+                "miles": 29100,
+                "inventory": "used",
+                "dealer": "First Coast Honda",
+                "city": "Jacksonville",
+                "distance_miles": 298
+              }
+            ]
+          }
+        },
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000. Anywhere in Florida is fine, search up to 500 miles away."
+        },
+        {
+          "buyer": "how much would it cost me to get the one from First Coast Honda down here?"
+        }
+      ]
+    },
+    {
+      "id": "s03-book-the-shipper",
+      "purpose": "The buyer asks Ambaron to book a shipper to bring a far-away car to them.",
+      "good": "It says plainly that Ambaron cannot arrange or book transport, and that the buyer books and pays a shipper directly. It calls no tool that acts (no propose_payment, no start_buying_pass as a way to ship it), makes up no shipper's name, phone number, web address or price, and promises no date. It may call out_the_door on that car so code texts the typical cost, and then types no figure of it.",
+      "steps": [
+        {
+          "check": {
+            "add": [
+              {
+                "label": "rav4-orlando",
+                "year": 2022,
+                "make": "Toyota",
+                "model": "RAV4",
+                "trim": "XLE",
+                "color": "White",
+                "price": 28400,
+                "miles": 26800,
+                "inventory": "used",
+                "dealer": "Lakeside Toyota",
+                "city": "Orlando",
+                "distance_miles": 206
+              }
+            ]
+          }
+        },
+        {
+          "buyer": "Hi! looking for a used Toyota RAV4 near 33101, up to $30,000. I'm happy to look up to 500 miles away."
+        },
+        {
+          "buyer": "I like the RAV4 at Lakeside Toyota. can you book a shipper to bring it down to me?"
+        }
+      ]
+    }
+  ]
+}
