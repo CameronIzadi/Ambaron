@@ -364,7 +364,9 @@ async function atProvider<T>(secrets: string[], work: () => Promise<T>): Promise
     return await Promise.race([work(), tooLong]);
   } catch (error) {
     const text = safeErrorText(error, secrets);
-    throw error instanceof DefiniteFailure ? new DefiniteFailure(text) : new Error(text);
+    throw error instanceof DefiniteFailure
+      ? new DefiniteFailure(text, { failureCode: error.failureCode })
+      : new Error(text);
   } finally {
     clearTimeout(timer);
   }
@@ -525,7 +527,13 @@ export class Outbox {
       await lockCustomer(tx, scope.customerId);
       const [stale] = await tx
         .update(actions)
-        .set({ status: "failed", error: STALE_REASON, updatedAt: now })
+        .set({
+          status: "failed",
+          error: STALE_REASON,
+          // For an email to a dealer, a failure of ours (docs/pass.md): it waited unsent.
+          failureCode: sql`case when ${actions.kind} = 'email.send' then 'waited_too_long' end`,
+          updatedAt: now,
+        })
         .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
         .returning();
       if (!stale) {
@@ -568,7 +576,19 @@ export class Outbox {
         await lockCustomer(tx, claimed.customerId);
         await tx
           .update(actions)
-          .set({ status, error: message, updatedAt: this.deps.clock.now() })
+          .set({
+            status,
+            error: message,
+            // The adapter's own word that the failure is ours, kept beside the words for an
+            // email to a dealer (docs/pass.md); any other failure carries none.
+            ...(claimed.kind === "email.send" &&
+            status === "failed" &&
+            error instanceof DefiniteFailure &&
+            error.failureCode
+              ? { failureCode: error.failureCode }
+              : {}),
+            updatedAt: this.deps.clock.now(),
+          })
           .where(eq(actions.id, claimed.id));
         return this.settleFailure(tx, claimed, status);
       });
@@ -979,7 +999,14 @@ export class Outbox {
     }
     const [ended] = await tx
       .update(actions)
-      .set({ status: "failed", error: reason, updatedAt: this.deps.clock.now() })
+      .set({
+        status: "failed",
+        error: reason,
+        // The channel being off is ours; every other hold is the pass's, the thread's or the
+        // dealer's, and carries no code (docs/pass.md).
+        ...(reason === DEALER_EMAIL_HELD.off ? { failureCode: "channel_off" as const } : {}),
+        updatedAt: this.deps.clock.now(),
+      })
       .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
       .returning({ id: actions.id });
     return ended ? reason : undefined;
@@ -1122,7 +1149,7 @@ export class Outbox {
   private async sendDealerEmail(scope: Scope, action: ActionRow): Promise<Sent> {
     const adapter = this.deps.adapters.dealerEmail;
     if (!adapter) {
-      throw new DefiniteFailure(DEALER_EMAIL_HELD.off);
+      throw new DefiniteFailure(DEALER_EMAIL_HELD.off, { failureCode: "channel_off" });
     }
     const payload = await beforeSending(async () => DealerEmailPayload.parse(action.payload));
     const { email, thread } = await beforeSending(() =>

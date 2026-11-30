@@ -2,6 +2,7 @@
 // behind this interface. Linq has one, in linq.ts, which met the live service in part on
 // 2026-11-15, 2026-11-28 and 2026-11-29.
 
+import type { OurFailureCode } from "../db/schema.js";
 import type { DealerEmailAdapter } from "../dealers/types.js";
 
 /**
@@ -73,9 +74,26 @@ export interface Adapters {
 }
 
 /**
+ * Why a send that definitely failed is the service's own failure, as the code that knows it
+ * states it (OurFailureCode in src/db/schema.ts; docs/pass.md, "When a failure of ours prevents
+ * outreach"). Only these count toward refunding a pass for a failure of ours; a failure with no
+ * code never does. An adapter of the dealer channel gives provider_refused when the provider
+ * refused the request itself for a reason that is ours to fix (our account, our sending domain,
+ * our request) and nothing went out, and email_fault when code wrote an email it would not offer.
+ */
+export type SendFailureCode = OurFailureCode;
+
+/**
  * Thrown by an adapter when the provider clearly refused and nothing went out.
  * Any other error means the outcome is unknown.
  */
 export class DefiniteFailure extends Error {
   override readonly name = "DefiniteFailure";
+  /** Set only when the failure is the service's own, by the code that knows it is. */
+  readonly failureCode: SendFailureCode | undefined;
+
+  constructor(message?: string, options: { failureCode?: SendFailureCode | undefined } = {}) {
+    super(message);
+    this.failureCode = options.failureCode;
+  }
 }

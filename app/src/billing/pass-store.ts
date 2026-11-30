@@ -7,9 +7,22 @@
 // (docs/billing.md, rule 12): each ask takes the next `lookup_seq` under the buyer's lock, and
 // an answer is applied only while that number is still the latest.
 
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  ne,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
-import { DEALER_EMAIL_HELD, MONEY_NOTICE_HELD } from "../actions/outbox.js";
+import { MONEY_NOTICE_HELD } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { cleanLabel } from "../core/clean.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -22,7 +35,7 @@ import {
   type PassStatus,
   passes,
 } from "../db/schema/pass.js";
-import { actions, billingAccounts, customers, events } from "../db/schema.js";
+import { actions, billingAccounts, customers, events, OUR_FAILURE_CODES } from "../db/schema.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
 import type { PassChanged } from "../events/types.js";
 import type { BuyerPass } from "./entitlements.js";
@@ -323,14 +336,26 @@ export async function recordRefundOutcome(
 }
 
 /**
- * Whether dealer outreach has begun for the buyer since `since` (docs/pass.md, rule
- * 11): any email to a dealer of the buyer's recorded since then that is sent, being sent, or
- * unknown, since an unknown one may have reached a dealer. One approved and not yet claimed does
- * not count: ending the pass in the same transaction under the buyer's lock is what stops it, as
- * the outbox's claim asks whether outreach is allowed under that same lock (holdDealerEmail).
- * Read in the caller's transaction, which holds the buyer's lock.
+ * The emails of one pass: email.send actions in a dealer thread opened for that pass
+ * (`dealer_threads.pass_id`). A shipper's thread and another pass's are not this pass's. The
+ * buyer and the pass are values, or the columns of an outer query.
  */
-export async function outreachBegun(tx: Tx, customerId: string, since: Date): Promise<boolean> {
+function ofPassThreads(customerId: string | SQL, passId: string | SQL): SQL {
+  return sql`(${actions.payload} ->> 'threadId') in (
+    select t.id::text from ${dealerThreads} t
+    where t.customer_id = ${customerId} and t.pass_id = ${passId} and t.counterparty = 'dealer'
+  )`;
+}
+
+/**
+ * Whether dealer outreach has begun for this pass (docs/pass.md, rule 11): an email of one of the
+ * pass's own dealer threads that is sent, being sent, or unknown, since an unknown one may have
+ * reached a dealer. A fact about the pass's rows: no clock is compared (Sol's finding 3). One
+ * approved and not yet claimed does not count: ending the pass in the same transaction under the
+ * buyer's lock is what stops it, as the outbox's claim asks whether outreach is allowed under that
+ * same lock (holdDealerEmail). Read in the caller's transaction, which holds the buyer's lock.
+ */
+export async function outreachBegun(tx: Tx, customerId: string, passId: string): Promise<boolean> {
   const [row] = await tx
     .select({ id: actions.id })
     .from(actions)
@@ -339,7 +364,7 @@ export async function outreachBegun(tx: Tx, customerId: string, since: Date): Pr
         eq(actions.customerId, customerId),
         eq(actions.kind, "email.send"),
         inArray(actions.status, ["sending", "sent", "unknown"]),
-        sql`${actions.createdAt} >= ${since.toISOString()}::timestamptz`,
+        ofPassThreads(customerId, passId),
       ),
     )
     .limit(1);
@@ -347,68 +372,43 @@ export async function outreachBegun(tx: Tx, customerId: string, since: Date): Pr
 }
 
 /**
- * Why an email to a dealer that failed is not a failure of ours (docs/pass.md, "When a failure
- * of ours prevents outreach"): it was held because the pass itself no longer allowed outreach,
- * or because its thread had been closed, which only an end of the pass does. Every other failed
- * email is: the provider refused it, the channel was off, or it waited past the outbox's six
- * hours unsent.
+ * A failed email of the pass's own dealer threads that is a failure of ours: its stored failure
+ * carries one of the structured codes the outbox and the adapter write (OUR_FAILURE_CODES: the
+ * provider refused it for a reason of ours, code wrote an email the adapter would not offer, the
+ * channel was off, it waited past six hours unsent). A failure with no code, one that is the
+ * dealer's (a suppressed address, a bounce) and a hold of the pass's or the thread's never count
+ * (Sol's finding 4).
  */
-const NOT_OUR_FAILURE: readonly string[] = [DEALER_EMAIL_HELD.outreach, DEALER_EMAIL_HELD.closed];
-
-/**
- * One way a failure of ours can keep a pass's outreach from starting: given the buyer and when
- * the pass started, the moment of the first such failure, or undefined. The pieces that choose
- * which dealers are written to and that take the buyer's approval of the first email add theirs
- * to OUTREACH_FAILURES; until then this is the only one, and since no code records an email to
- * a dealer yet, it cannot arise outside a test.
- */
-type OutreachFailure = (
-  tx: Tx,
-  input: { customerId: string; since: Date },
-) => Promise<Date | undefined>;
-
-/** The first email to a dealer of the buyer's since the pass started that failed for a reason of ours. */
-const failedDealerEmail: OutreachFailure = async (tx, input) => {
-  const [row] = await tx
-    .select({ first: sql<Date | null>`min(${actions.updatedAt})`.mapWith(actions.updatedAt) })
-    .from(actions)
-    .where(
-      and(
-        eq(actions.customerId, input.customerId),
-        eq(actions.kind, "email.send"),
-        eq(actions.status, "failed"),
-        sql`${actions.createdAt} >= ${input.since.toISOString()}::timestamptz`,
-        sql`coalesce(${actions.error}, '') not in (${sql.join(
-          NOT_OUR_FAILURE.map((reason) => sql`${reason}`),
-          sql`, `,
-        )})`,
-      ),
-    );
-  return row?.first ?? undefined;
-};
-
-const OUTREACH_FAILURES: readonly OutreachFailure[] = [failedDealerEmail];
+function ourFailedEmail(customerId: string | SQL, passId: string | SQL): SQL {
+  return sql`${actions.customerId} = ${customerId}
+    and ${actions.kind} = 'email.send'
+    and ${actions.status} = 'failed'
+    and ${actions.failureCode} in (${sql.join(
+      OUR_FAILURE_CODES.map((code) => sql`${code}`),
+      sql`, `,
+    )})
+    and ${ofPassThreads(customerId, passId)}`;
+}
 
 /**
  * Whether a failure of ours has kept the buyer's live pass from reaching any dealer for at least
- * `days` (case (b) of the two refunds, docs/pass.md): no dealer email since the pass started has
- * gone out, is going out or ended unknown, and the first failure of ours was at least `days`
- * before `now`. A buyer who approved nothing has no failure, and never meets it.
+ * `days` (case (b) of the two refunds, docs/pass.md): no email of the pass has gone out, is going
+ * out or ended unknown, and its first failure of ours was at least `days` before `now`. Both
+ * times are the app's clock, as the outbox wrote the failure. A buyer who approved nothing has no
+ * failure, and never meets it.
  */
 export async function outreachFailedByUs(
   tx: Tx,
-  input: { customerId: string; since: Date; now: Date; days: number },
+  input: { customerId: string; passId: string; now: Date; days: number },
 ): Promise<boolean> {
-  if (await outreachBegun(tx, input.customerId, input.since)) {
+  if (await outreachBegun(tx, input.customerId, input.passId)) {
     return false;
   }
-  for (const failure of OUTREACH_FAILURES) {
-    const first = await failure(tx, input);
-    if (first && input.now.getTime() - first.getTime() >= input.days * 86_400_000) {
-      return true;
-    }
-  }
-  return false;
+  const [row] = await tx
+    .select({ first: sql<Date | null>`min(${actions.updatedAt})`.mapWith(actions.updatedAt) })
+    .from(actions)
+    .where(ourFailedEmail(input.customerId, input.passId));
+  return row?.first != null && input.now.getTime() - row.first.getTime() >= input.days * 86_400_000;
 }
 
 /** The key of the one apology a pass cancelled for a failure of ours may send. */
@@ -419,23 +419,40 @@ export function passFailureTextKey(passId: string): string {
 /** The most live passes with a failed dealer email that one housekeeping pass looks at. */
 const FAILURE_PASSES_PER_PASS = 100;
 
-/** The live passes whose buyer has a failed email to a dealer: the ones case (b) may apply to. */
+/**
+ * The live passes case (b) applies to now: a failure of ours in the pass's own threads at least
+ * `days` before `now`, and no email of the pass gone out, going out or unknown. Filtered in the
+ * query before the limit, so passes already handled or not yet due cannot crowd out those that
+ * are (Sol's finding 13). Each is decided again under the buyer's lock (refundForOurFailure).
+ */
 export async function passesWithFailedEmails(
   db: Db,
+  input: { now: Date; days: number },
 ): Promise<{ passId: string; customerId: string }[]> {
+  const dueBy = new Date(input.now.getTime() - input.days * 86_400_000).toISOString();
+  const buyer = sql`${passes.customerId}`;
+  const pass = sql`${passes.id}`;
   return systemRun(db, (tx) =>
     tx
-      .selectDistinct({ passId: passes.id, customerId: passes.customerId })
+      .select({ passId: passes.id, customerId: passes.customerId })
       .from(passes)
-      .innerJoin(
-        actions,
+      .where(
         and(
-          eq(actions.customerId, passes.customerId),
-          eq(actions.kind, "email.send"),
-          eq(actions.status, "failed"),
+          eq(passes.status, "live"),
+          sql`exists (
+            select 1 from ${actions}
+            where ${ourFailedEmail(buyer, pass)} and ${actions.updatedAt} <= ${dueBy}::timestamptz
+          )`,
+          sql`not exists (
+            select 1 from ${actions}
+            where ${actions.customerId} = ${buyer}
+              and ${actions.kind} = 'email.send'
+              and ${actions.status} in ('sending', 'sent', 'unknown')
+              and ${ofPassThreads(buyer, pass)}
+          )`,
         ),
       )
-      .where(eq(passes.status, "live"))
+      .orderBy(asc(passes.startsAt))
       .limit(FAILURE_PASSES_PER_PASS),
   );
 }
@@ -474,7 +491,7 @@ export async function refundForOurFailure(
     }
     const failed = await outreachFailedByUs(tx, {
       customerId: input.customerId,
-      since: pass.startsAt,
+      passId: input.passId,
       now: input.now,
       days: input.days,
     });
@@ -514,7 +531,11 @@ export async function refundCaseNow(
     await lockCustomer(tx, customerId);
     await endExpiredIn(tx, customerId);
     const [pass] = await tx
-      .select({ startsAt: passes.startsAt, amountPaidCents: passes.amountPaidCents })
+      .select({
+        id: passes.id,
+        startsAt: passes.startsAt,
+        amountPaidCents: passes.amountPaidCents,
+      })
       .from(passes)
       .where(and(eq(passes.customerId, customerId), eq(passes.status, "live")))
       .limit(1);
@@ -522,7 +543,7 @@ export async function refundCaseNow(
       return undefined;
     }
     return {
-      outreachBegun: await outreachBegun(tx, customerId, pass.startsAt),
+      outreachBegun: await outreachBegun(tx, customerId, pass.id),
       paidCents: pass.amountPaidCents ?? 0,
     };
   });
@@ -578,7 +599,7 @@ export async function askToEndPass(
     if (!pass?.startsAt) {
       return { refused: "no_live_pass" as const };
     }
-    const begun = await outreachBegun(tx, input.customerId, pass.startsAt);
+    const begun = await outreachBegun(tx, input.customerId, pass.id);
     const { action } = await outbox.record(tx, {
       customerId: input.customerId,
       runId: input.runId,
@@ -754,7 +775,7 @@ export async function answerEndQuestion(
       });
       return { kind: "answered", send: [await record(PASS_ENDED_ON_WORD_TEXT)] };
     }
-    if (await outreachBegun(tx, input.customerId, asked.startsAt)) {
+    if (await outreachBegun(tx, input.customerId, asked.id)) {
       await endLivePass(tx, {
         passId: asked.id,
         customerId: input.customerId,

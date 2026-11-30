@@ -2,6 +2,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
 import { answerEndQuestion } from "../src/billing/pass-store.js";
+import { idempotencyKey } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation, lockArrival, lockCustomer } from "../src/db/queries.js";
 import {
@@ -14,10 +15,11 @@ import {
   runs,
 } from "../src/db/schema.js";
 import { ClaimLost, systemRun } from "../src/db/scope.js";
+import { recordDealerEmail } from "../src/dealers/outgoing.js";
 import { QuoteStore } from "../src/dealers/quote-store.js";
 import { openThread } from "../src/dealers/threads.js";
 import { byBuyerText, freshDatabase, harness, newPhone, replyOnce } from "./helpers.js";
-import { bought, passRow } from "./pass-helpers.js";
+import { bought, passRow, passThread } from "./pass-helpers.js";
 import { NOW, newBuyer, PRINTED, PRINTED_TOTAL, takeOver } from "./quote-fixtures.js";
 
 // What only a real Postgres server can show: several connections at the same moment.
@@ -411,28 +413,30 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
         settings: { DEALER_EMAIL: "stand-in", DEALER_EMAIL_DOMAIN: "deals.ambaron.test" },
       });
       const who = await bought(h);
-      const { actionId } = await systemRun(h.ambaron.db, async (tx) => {
-        const thread = await openThread(tx, {
-          customerId: who.customerId,
-          counterparty: "dealer",
-          theirAddress: "sales@dealer.example",
-          domain: "deals.ambaron.test",
-        });
-        const [row] = await tx
-          .insert(actions)
-          .values({
+      // The email as its real writer records it, in a thread of this pass's (Sol's finding 3).
+      const threadId = await passThread(h, who);
+      const recorded = await who.scope.run((tx) =>
+        recordDealerEmail(
+          tx,
+          {
+            outbox: h.ambaron.outbox,
+            channelOn: true,
+            outreach: h.ambaron.dealerOutreach,
+            emailsPerDay: h.ambaron.config.DEALER_EMAILS_PER_THREAD_PER_DAY,
+          },
+          {
             customerId: who.customerId,
-            kind: "email.send",
-            idempotencyKey: `email-${first}-${who.customerId}`,
-            payload: { threadId: thread.id, subject: "A price, please", text: "Hello" },
-            status: "approved",
-            policyReason: "for a test",
-            createdAt: sql`now()`,
-            updatedAt: sql`now()`,
-          })
-          .returning({ id: actions.id });
-        return { actionId: row?.id ?? "" };
-      });
+            idempotencyKey: idempotencyKey("pass-cancel-order", `${first}-${who.customerId}`),
+            threadId,
+            subject: "Out-the-door price request",
+            text: "Hello,\n\nCould you send an itemized out-the-door price?\n",
+          },
+        ),
+      );
+      if (recorded.status !== "recorded") {
+        throw new Error("the email was not recorded");
+      }
+      const actionId = recorded.action.id;
       await h.text(who.phone, "cancel my pass");
       const conversationId = await who.scope.run((tx) =>
         ensureCustomerConversation(tx, who.customerId),

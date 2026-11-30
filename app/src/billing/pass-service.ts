@@ -327,7 +327,11 @@ export class Passes implements PassEvents, PassLinks {
    */
   async refundOurFailures(): Promise<number> {
     let ended = 0;
-    for (const pass of await passesWithFailedEmails(this.deps.db)) {
+    const due = {
+      now: this.deps.clock.now(),
+      days: this.deps.settings.PASS_OUTREACH_FAILURE_DAYS,
+    };
+    for (const pass of await passesWithFailedEmails(this.deps.db, due)) {
       const send = await refundForOurFailure(this.deps.db, this.deps.outbox, {
         ...pass,
         days: this.deps.settings.PASS_OUTREACH_FAILURE_DAYS,

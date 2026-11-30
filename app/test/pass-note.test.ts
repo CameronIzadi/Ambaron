@@ -17,7 +17,7 @@ import { actions } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { openThread } from "../src/dealers/threads.js";
 import { byBuyerText, freshDatabase, type Harness, harness, newPhone } from "./helpers.js";
-import { bought, passRow } from "./pass-helpers.js";
+import { bought, passRow, passThread } from "./pass-helpers.js";
 
 let database: Database;
 beforeEach(async () => {
@@ -146,18 +146,13 @@ describe("explain_pass_refund", () => {
     expect(h.messaging.bodies(who.phone).slice(from)).toEqual([
       `${passRefundRuleText(h.ambaron.config)} No dealer has been emailed yet, so you can still cancel for a full refund.`,
     ]);
+    const threadId = await passThread(h, who);
     await systemRun(h.ambaron.db, async (tx) => {
-      const thread = await openThread(tx, {
-        customerId: who.customerId,
-        counterparty: "dealer",
-        theirAddress: "sales@north.example",
-        domain: "deals.ambaron.test",
-      });
       await tx.insert(actions).values({
         customerId: who.customerId,
         kind: "email.send",
         idempotencyKey: `email-${who.customerId}`,
-        payload: { threadId: thread.id, subject: "A price, please", text: "Hello" },
+        payload: { threadId, subject: "A price, please", text: "Hello" },
         status: "sent",
         policyReason: "for a test",
         createdAt: sql`now()`,

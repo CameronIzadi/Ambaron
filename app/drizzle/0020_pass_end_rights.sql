@@ -153,3 +153,13 @@ END
 $$;
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION dealer_emails_seq_given() FROM PUBLIC;
+--> statement-breakpoint
+-- Why a failed email to a dealer is a failure of ours, beside the fixed words of its error
+-- (docs/pass.md, "When a failure of ours prevents outreach"): only on a failed email.send, and only
+-- one of OurFailureCode's four words. The outbox writes it in the step that settles the failure,
+-- as the run role does the error, so the run role may write this one column too.
+ALTER TABLE actions ADD CONSTRAINT actions_failure_code_check
+  CHECK (failure_code IS NULL OR (kind = 'email.send' AND status = 'failed'
+    AND failure_code IN ('provider_refused', 'email_fault', 'channel_off', 'waited_too_long')));
+--> statement-breakpoint
+GRANT UPDATE (failure_code) ON actions TO ambaron_app;

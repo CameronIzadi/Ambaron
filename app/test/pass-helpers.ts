@@ -11,6 +11,8 @@ import { ensureCustomerConversation } from "../src/db/queries.js";
 import { passes } from "../src/db/schema/pass.js";
 import { runs, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
+import { openThread } from "../src/dealers/threads.js";
+import { listedDealer } from "./dealer-list-fixtures.js";
 import { type Harness, newPhone } from "./helpers.js";
 
 export function fake(h: Harness): FakePayments {
@@ -141,4 +143,39 @@ export async function passRow(h: Harness, passId: string) {
     throw new Error("no such pass");
   }
   return row;
+}
+
+/**
+ * A dealer thread of the buyer's pass, as openDealerThread leaves one: for the pass, on a dealer of
+ * the list, in the first wave. With `pass: null`, a thread of the buyer's that names no pass, as a
+ * shipper's does; with `shipper`, a shipper's thread.
+ */
+export async function passThread(
+  h: Harness,
+  who: { customerId: string; passId: string },
+  kind: "pass" | "no_pass" | "shipper" = "pass",
+): Promise<string> {
+  const dealer = kind === "pass" ? await listedDealer(h) : undefined;
+  return systemRun(h.ambaron.db, async (tx) => {
+    const thread = await openThread(tx, {
+      customerId: who.customerId,
+      counterparty: kind === "shipper" ? "shipper" : "dealer",
+      // The dealer's own published address, as reachOf gives it, so the thread stays bound to it.
+      theirAddress:
+        dealer?.publishedAddress ?? `sales@${Math.random().toString(36).slice(2, 8)}.example`,
+      domain: "deals.ambaron.test",
+      ...(dealer
+        ? {
+            about: {
+              passId: who.passId,
+              listingId: null,
+              dealerId: dealer.id,
+              wave: 1 as const,
+              reachedBy: "published_sales_address" as const,
+            },
+          }
+        : {}),
+    });
+    return thread.id;
+  });
 }

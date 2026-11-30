@@ -1,4 +1,5 @@
 ALTER TABLE "dealer_emails" ALTER COLUMN "seq" DROP IDENTITY;--> statement-breakpoint
+ALTER TABLE "actions" ADD COLUMN "failure_code" text;--> statement-breakpoint
 ALTER TABLE "actions" ADD COLUMN "refund_pass_id" uuid GENERATED ALWAYS AS (case when kind = 'refund.make' then (payload ->> 'passId')::uuid end) STORED;--> statement-breakpoint
 ALTER TABLE "passes" ADD COLUMN "end_asked_reason" text;--> statement-breakpoint
 ALTER TABLE "passes" ADD COLUMN "end_asked_at" timestamp with time zone;--> statement-breakpoint

@@ -1,7 +1,9 @@
 // Case (b) of the two refunds (docs/pass.md, "When a failure of ours prevents outreach"): a live
 // pass that a failure of ours has kept from every dealer for PASS_OUTREACH_FAILURE_DAYS is
-// cancelled and refunded in full by housekeeping, with one apology, once; never for an email held
-// because the pass itself stopped allowing outreach, and never for a buyer who approved nothing.
+// cancelled and refunded in full by housekeeping, with one apology, once. Only the pass's own dealer
+// emails count, and only failures whose stored code says they are ours: never an email held
+// because the pass itself stopped allowing outreach, a failure with no code, another thread's
+// email, or a buyer who approved nothing.
 
 import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -9,11 +11,11 @@ import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
 import { REFUND_READ_AFTER_MINUTES } from "../src/billing/pass-refund-store.js";
 import { outreachFailureText, refundGoneThroughText } from "../src/billing/pass-wording.js";
 import type { Database } from "../src/db/client.js";
-import { type ActionStatus, actions } from "../src/db/schema.js";
+import { type ActionStatus, actions, type OurFailureCode } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
-import { openThread } from "../src/dealers/threads.js";
+import { sendInThread } from "./dealer-list-fixtures.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
-import { type Buyer, bought, fake, passRow } from "./pass-helpers.js";
+import { type Buyer, bought, fake, passRow, passThread } from "./pass-helpers.js";
 
 let database: Database;
 beforeEach(async () => {
@@ -25,28 +27,38 @@ afterEach(async () => {
 
 const DAY_MINUTES = 24 * 60;
 
-/** An email to a dealer of the buyer's, recorded now on the database's clock and in this state. */
-async function email(h: Harness, who: Buyer, status: ActionStatus, error: string | null = null) {
-  await systemRun(h.ambaron.db, async (tx) => {
-    const thread = await openThread(tx, {
-      customerId: who.customerId,
-      counterparty: "dealer",
-      theirAddress: `sales@${Math.random().toString(36).slice(2, 8)}.example`,
-      domain: "deals.ambaron.test",
-    });
-    await tx.insert(actions).values({
+type Bought = Buyer & { passId: string };
+
+/** A failure of ours, as the outbox writes it: its fixed words and its code. */
+const REFUSED = { error: "the provider refused the email", code: "provider_refused" } as const;
+
+/**
+ * An email to a dealer in a thread of the buyer's (the pass's own unless told otherwise), in this
+ * state, with this failure when it failed, written as the outbox leaves one: when it failed, on
+ * the app's clock.
+ */
+async function email(
+  h: Harness,
+  who: Bought,
+  status: ActionStatus,
+  failure: { error: string; code?: OurFailureCode } | null = null,
+  thread: "pass" | "no_pass" | "shipper" = "pass",
+) {
+  const threadId = await passThread(h, who, thread);
+  await systemRun(h.ambaron.db, (tx) =>
+    tx.insert(actions).values({
       customerId: who.customerId,
       kind: "email.send",
       idempotencyKey: `email-${Math.random()}`,
-      payload: { threadId: thread.id, subject: "A price, please", text: "Hello" },
+      payload: { threadId, subject: "A price, please", text: "Hello" },
       status,
-      error,
+      error: failure?.error ?? null,
+      failureCode: failure?.code ?? null,
       policyReason: "for a test",
       createdAt: sql`now()`,
-      // When it failed, on the app's clock, as the outbox writes it.
       updatedAt: h.clock.now(),
-    });
-  });
+    }),
+  );
 }
 
 async function refunds(h: Harness, customerId: string) {
@@ -62,7 +74,7 @@ describe("a pass a failure of ours kept from every dealer", () => {
   it("is cancelled and refunded in full once PASS_OUTREACH_FAILURE_DAYS have passed since the first failure, with one apology, once", async () => {
     const h = harness(database);
     const who = await bought(h);
-    await email(h, who, "failed", "the provider refused the email");
+    await email(h, who, "failed", REFUSED);
     h.clock.advanceMinutes(2 * DAY_MINUTES);
     expect((await h.ambaron.housekeeping()).passFailures).toBe(0);
     expect((await passRow(h, who.passId)).status).toBe("live");
@@ -93,42 +105,104 @@ describe("a pass a failure of ours kept from every dealer", () => {
     expect(fake(h).refunds).toHaveLength(1);
   });
 
-  it("counts the channel being off and an email that waited too long as failures of ours", async () => {
+  it("counts each structured code of ours: refused for a reason of ours, an email code would not offer, the channel off, and an email that waited too long", async () => {
     const h = harness(database);
-    for (const error of [DEALER_EMAIL_HELD.off, "it waited too long to be sent"]) {
+    for (const failure of [
+      REFUSED,
+      { error: "the email was not sent: the subject is empty or too long", code: "email_fault" },
+      { error: DEALER_EMAIL_HELD.off, code: "channel_off" },
+      { error: "it waited too long to be sent", code: "waited_too_long" },
+    ] as const) {
       const who = await bought(h);
-      await email(h, who, "failed", error);
+      await email(h, who, "failed", failure);
       h.clock.advanceMinutes(3 * DAY_MINUTES);
       await h.ambaron.housekeeping();
-      expect((await passRow(h, who.passId)).refundCase, error).toBe("our_failure");
+      expect((await passRow(h, who.passId)).refundCase, failure.code).toBe("our_failure");
     }
   });
 
-  it("never fires for an email held because the pass or its thread no longer allowed it, for a buyer who approved nothing, or once a dealer was reached", async () => {
+  it("never fires for a hold of the pass's or the dealer's, a failure with no code, another thread's email, a buyer who approved nothing, or once a dealer was reached", async () => {
     const h = harness(database);
     const held = await bought(h);
-    await email(h, held, "failed", DEALER_EMAIL_HELD.outreach);
+    await email(h, held, "failed", { error: DEALER_EMAIL_HELD.outreach });
     const closed = await bought(h);
-    await email(h, closed, "failed", DEALER_EMAIL_HELD.closed);
+    await email(h, closed, "failed", { error: DEALER_EMAIL_HELD.closed });
+    // The dealer said no: the dealer's side, not ours.
+    const suppressed = await bought(h);
+    await email(h, suppressed, "failed", { error: DEALER_EMAIL_HELD.suppressed });
+    // The same words with no code: never counted.
+    const uncoded = await bought(h);
+    await email(h, uncoded, "failed", { error: REFUSED.error });
+    // A failure of ours in a thread that is not this pass's: a shipper's, or one with no pass.
+    const shipper = await bought(h);
+    await email(h, shipper, "failed", REFUSED, "shipper");
+    const other = await bought(h);
+    await email(h, other, "failed", REFUSED, "no_pass");
     const nothing = await bought(h);
     const reached = await bought(h);
-    await email(h, reached, "failed", "the provider refused the email");
+    await email(h, reached, "failed", REFUSED);
     await email(h, reached, "sent");
     const unknown = await bought(h);
-    await email(h, unknown, "failed", "the provider refused the email");
+    await email(h, unknown, "failed", REFUSED);
     await email(h, unknown, "unknown");
     h.clock.advanceMinutes(10 * DAY_MINUTES);
     expect((await h.ambaron.housekeeping()).passFailures).toBe(0);
-    for (const who of [held, closed, nothing, reached, unknown]) {
+    for (const who of [
+      held,
+      closed,
+      suppressed,
+      uncoded,
+      shipper,
+      other,
+      nothing,
+      reached,
+      unknown,
+    ]) {
       expect((await passRow(h, who.passId)).status).toBe("live");
       expect(await refunds(h, who.customerId)).toEqual([]);
     }
   });
 
+  it("is reached through the real writers: the outbox codes the provider's refusal and the channel being off as ours", async () => {
+    const h = harness(database, {
+      settings: { DEALER_EMAIL: "stand-in", DEALER_EMAIL_DOMAIN: "deals.ambaron.test" },
+    });
+    const who = await bought(h);
+    const threadId = await passThread(h, who);
+    const stand = h.ambaron.fakeDealerEmail;
+    if (!stand) {
+      throw new Error("the stand-in should be on");
+    }
+    stand.mode = "refuse";
+    expect((await sendInThread(h, who.scope, threadId)).status).toBe("failed");
+    const [row] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ error: actions.error, failureCode: actions.failureCode })
+        .from(actions)
+        .where(and(eq(actions.customerId, who.customerId), eq(actions.kind, "email.send"))),
+    );
+    expect(row).toEqual({ error: REFUSED.error, failureCode: "provider_refused" });
+    h.clock.advanceMinutes(3 * DAY_MINUTES);
+    expect((await h.ambaron.housekeeping()).passFailures).toBe(1);
+    expect((await passRow(h, who.passId)).refundCase).toBe("our_failure");
+    // With the channel off, the outbox's claim holds the email and codes it as ours.
+    const off = harness(database);
+    const later = await bought(off);
+    const offThread = await passThread(off, later);
+    expect((await sendInThread(off, later.scope, offThread)).status).toBe("failed");
+    const [held] = await systemRun(off.ambaron.db, (tx) =>
+      tx
+        .select({ error: actions.error, failureCode: actions.failureCode })
+        .from(actions)
+        .where(and(eq(actions.customerId, later.customerId), eq(actions.kind, "email.send"))),
+    );
+    expect(held).toEqual({ error: DEALER_EMAIL_HELD.off, failureCode: "channel_off" });
+  });
+
   it("refunds at once in the buyer's quiet hours, and holds the apology to the morning", async () => {
     const h = harness(database);
     const who = await bought(h);
-    await email(h, who, "failed", "the provider refused the email");
+    await email(h, who, "failed", REFUSED);
     // Three days on, and 03:00 in New York: the money goes back now; the text waits.
     h.clock.advanceMinutes(3 * DAY_MINUTES + 17 * 60);
     const from = h.messaging.bodies(who.phone).length;

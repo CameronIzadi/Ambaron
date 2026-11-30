@@ -24,9 +24,8 @@ import type { Database } from "../src/db/client.js";
 import { dealerThreads } from "../src/db/schema/pass.js";
 import { type ActionStatus, actions, messages } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
-import { openThread } from "../src/dealers/threads.js";
 import { byBuyerText, freshDatabase, type Harness, harness } from "./helpers.js";
-import { type Buyer, bought, fake, passRow } from "./pass-helpers.js";
+import { type Buyer, bought, fake, passRow, passThread } from "./pass-helpers.js";
 
 let database: Database;
 beforeEach(async () => {
@@ -61,29 +60,29 @@ function since(h: Harness, who: Buyer, from: number): string[] {
   return h.messaging.bodies(who.phone).slice(from);
 }
 
-/** An email to a dealer of the buyer's in a thread of theirs, recorded now on the database's clock. */
-async function dealerEmail(h: Harness, who: Buyer, status: ActionStatus) {
+/** An email to a dealer in a thread of the buyer's pass (or of no pass), in this state. */
+async function dealerEmail(
+  h: Harness,
+  who: Buyer & { passId: string },
+  status: ActionStatus,
+  thread: "pass" | "no_pass" = "pass",
+) {
+  const threadId = await passThread(h, who, thread);
   return systemRun(h.ambaron.db, async (tx) => {
-    const thread = await openThread(tx, {
-      customerId: who.customerId,
-      counterparty: "dealer",
-      theirAddress: `sales@${Math.random().toString(36).slice(2, 8)}.example`,
-      domain: "deals.ambaron.test",
-    });
     const [row] = await tx
       .insert(actions)
       .values({
         customerId: who.customerId,
         kind: "email.send",
         idempotencyKey: `email-${Math.random()}`,
-        payload: { threadId: thread.id, subject: "A price, please", text: "Hello" },
+        payload: { threadId, subject: "A price, please", text: "Hello" },
         status,
         policyReason: "for a test",
         createdAt: sql`now()`,
         updatedAt: sql`now()`,
       })
       .returning({ id: actions.id });
-    return { threadId: thread.id, actionId: row?.id ?? "" };
+    return { threadId, actionId: row?.id ?? "" };
   });
 }
 

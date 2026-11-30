@@ -64,6 +64,19 @@ export type ActionStatus =
   | "unknown"
   | "failed"
   | "cancelled";
+/**
+ * Why an email to a dealer failed, when the failure is the service's own (docs/pass.md, "When a
+ * failure of ours prevents outreach"): the provider refused the request for a reason of ours, code
+ * wrote an email the adapter would not offer, the dealer channel was off, or the email waited past
+ * six hours unsent. Written beside the fixed words of `error`, and only on a failed email.send.
+ */
+export type OurFailureCode = "provider_refused" | "email_fault" | "channel_off" | "waited_too_long";
+export const OUR_FAILURE_CODES: readonly OurFailureCode[] = [
+  "provider_refused",
+  "email_fault",
+  "channel_off",
+  "waited_too_long",
+];
 export type EventStatus = "received" | "processing" | "done" | "failed" | "dropped";
 export type BasisRef = { type: "message" | "action" | "event"; id: string };
 
@@ -334,6 +347,8 @@ export const actions = pgTable(
     policyReason: text("policy_reason").notNull(),
     providerRef: text("provider_ref"),
     error: text("error"),
+    /** The structured reason beside `error` when a failed email to a dealer is ours (OurFailureCode). */
+    failureCode: text("failure_code").$type<OurFailureCode>(),
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
     sentAt: ts("sent_at"),
