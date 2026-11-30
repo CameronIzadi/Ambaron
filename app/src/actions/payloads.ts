@@ -115,6 +115,17 @@ export const PaymentPayload = z.object({
 export type PaymentPayload = z.infer<typeof PaymentPayload>;
 
 /**
+ * A refund of a Buying Pass's payment, in full (docs/pass.md, "Refunds"). The pass and which of
+ * the two cases code refunds, and nothing else: no amount and no payment id. When the outbox
+ * sends it, code reads the pass's stored payment and refunds that payment in full.
+ */
+export const RefundPayload = z.strictObject({
+  passId: z.uuid(),
+  case: z.enum(["cancel_before_outreach", "our_failure"]),
+});
+export type RefundPayload = z.infer<typeof RefundPayload>;
+
+/**
  * An email to a dealer or a shipper, in one of the buyer's threads (docs/dealers.md). No address
  * is here, and none may be: the object is strict, so an extra field is refused. When the outbox
  * sends it, code reads the thread's row and writes the From and To addresses and the threading

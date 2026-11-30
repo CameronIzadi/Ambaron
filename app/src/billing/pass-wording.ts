@@ -13,6 +13,9 @@ import { secretPlaceholder } from "../secrets/vault.js";
 /** The settings the pass's texts are made from. */
 export type PassSettings = Pick<Config, "PASS_PRICE_DOLLARS" | "PASS_DAYS">;
 
+/** The settings the pass's refunds are decided by, beside its texts'. */
+export type PassRefundSettings = PassSettings & Pick<Config, "PASS_REFUND_ATTEMPTS">;
+
 /**
  * Sent once, PASS_ENDING_NOTICE_DAYS before a live pass ends, as an unasked text (the
  * pass_ending timer). With a pass ending on 27 February: "Your Buying Pass ends on February 27.

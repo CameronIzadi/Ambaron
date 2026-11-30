@@ -55,6 +55,7 @@ import {
   type PassPresent,
   type PaymentsAdapter,
   PaymentsError,
+  PaymentsRefused,
   type PresentState,
 } from "./payments.js";
 import type { ProviderChange } from "./types.js";
@@ -82,6 +83,13 @@ const STRIPE_ID = /^[A-Za-z0-9_]{1,200}$/;
  * Our own numbers for the kinds of error Stripe names in an error answer. An error carries
  * the number and never Stripe's words, which can repeat what was sent.
  */
+/**
+ * The HTTP statuses of an error answer that are a refusal with nothing done: a request Stripe
+ * would not take (400), a card error (402) and an object it does not know (404). A 409 (a key
+ * still in use), a 429 and every 5xx are not: the request may yet go through.
+ */
+const REFUSED = new Set([400, 402, 404]);
+
 const ERROR_TYPE_CODES: Record<string, number> = {
   api_error: 1,
   card_error: 2,
@@ -361,6 +369,53 @@ export class StripePayments implements PaymentsAdapter {
       .object({ id: z.literal(promotionId), code: z.string().regex(PROMOTION_CODE) })
       .safeParse(code);
     return read.success ? { ...state, promotionCode: read.data.code } : state;
+  }
+
+  /**
+   * Refunds one payment in full (`POST /v1/refunds` with `payment_intent` and no `amount`), under
+   * our own Idempotency-Key, as "Create a refund" on docs.stripe.com describes it (read
+   * 2026-11-29): with no amount the whole of what is left is refunded; a charge refunded in full
+   * cannot be refunded again, and that, an unknown id and an amount above what is left are
+   * refused with an error. Stripe's guide "Refund and cancel payments" (the same day) says a
+   * refund to a card can stay pending and later fail (`refund.failed`), which the pass learns
+   * from the payment's charge when it next asks. A 400, 402 or 404 answer, and a refund Stripe
+   * answers as failed or canceled, are refusals that refunded nothing (PaymentsRefused); any
+   * other error is an outcome not known.
+   */
+  async refundPass(input: {
+    providerPaymentId: string;
+    idempotencyKey: string;
+  }): Promise<{ refundId: string }> {
+    if (!STRIPE_ID.test(input.providerPaymentId)) {
+      throw new PaymentsRefused("the Stripe payment id is not in Stripe's shape");
+    }
+    let answer: unknown;
+    try {
+      answer = await this.post(
+        "/v1/refunds",
+        new URLSearchParams({ payment_intent: input.providerPaymentId }),
+        input.idempotencyKey,
+      );
+    } catch (error) {
+      if (error instanceof PaymentsError && REFUSED.has(error.details.status ?? 0)) {
+        throw new PaymentsRefused("Stripe refused the refund", error.details);
+      }
+      throw error;
+    }
+    const read = z
+      .object({
+        id: z.string().regex(STRIPE_ID),
+        payment_intent: IdOrObject,
+        status: z.string().regex(/^[a-z_]{1,40}$/),
+      })
+      .safeParse(answer);
+    if (!read.success || read.data.payment_intent !== input.providerPaymentId) {
+      throw new PaymentsError("Stripe's refund answer could not be read");
+    }
+    if (read.data.status === "failed" || read.data.status === "canceled") {
+      throw new PaymentsRefused("Stripe says the refund failed");
+    }
+    return { refundId: read.data.id };
   }
 
   private post(path: string, form: URLSearchParams, idempotencyKey?: string): Promise<unknown> {

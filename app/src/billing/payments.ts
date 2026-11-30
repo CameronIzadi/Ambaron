@@ -61,6 +61,14 @@ export interface PaymentsAdapter {
    * payment, is refused in fixed words and never answered.
    */
   presentPass(input: { providerCustomerId: string; sessionId: string }): Promise<PassPresent>;
+  /**
+   * Refunds one payment in full, under our own key, so a repeat of the same key is the same
+   * refund (docs/pass.md, "Refunds"). Throws PaymentsRefused when the provider clearly refused
+   * and refunded nothing; any other error means the outcome is not known.
+   */
+  refundPass(input: { providerPaymentId: string; idempotencyKey: string }): Promise<{
+    refundId: string;
+  }>;
 }
 
 /**
@@ -140,6 +148,13 @@ export class PaymentsError extends Error {
 }
 
 /**
+ * The provider clearly refused, and nothing changed at the provider: a refund of a payment
+ * already refunded, an id it does not know, a refund it says failed. Only this is a definite
+ * failure of a refund; every other error is an unknown outcome.
+ */
+export class PaymentsRefused extends PaymentsError {}
+
+/**
  * The stand-in. It makes up addresses on a host the test names and reaches nothing. It can
  * also sign a delivery the way Stripe signs one, with a secret of its own, so that a test
  * sends the webhook route exactly what Stripe would.
@@ -193,6 +208,14 @@ export class FakePayments implements PaymentsAdapter {
    */
   passPriceCents = 19_900;
   passCurrency = "usd";
+  /** Every refund asked for, oldest first, with the refund it made when it made one. */
+  readonly refunds: { providerPaymentId: string; idempotencyKey: string; refundId?: string }[] = [];
+  /**
+   * What the next refund does: "made" refunds the payment in full; "refused" refuses it and
+   * changes nothing; "lost" refunds it and then fails to answer; "down" fails to answer having
+   * done nothing.
+   */
+  refundAnswer: "made" | "refused" | "lost" | "down" = "made";
 
   constructor(options: { host?: string; webhookSecret?: string } = {}) {
     this.host = options.host ?? "payments.stand-in.test";
@@ -304,6 +327,47 @@ export class FakePayments implements PaymentsAdapter {
   }): Promise<PassPresent> {
     this.passAsked.push([input.providerCustomerId, input.sessionId]);
     return { ...this.ownPass(input) };
+  }
+
+  async refundPass(input: {
+    providerPaymentId: string;
+    idempotencyKey: string;
+  }): Promise<{ refundId: string }> {
+    const earlier = this.refunds.find(
+      (entry) => entry.idempotencyKey === input.idempotencyKey && entry.refundId,
+    );
+    if (earlier?.refundId) {
+      // As Stripe: the same key answers with the same refund.
+      return { refundId: earlier.refundId };
+    }
+    const asked: (typeof this.refunds)[number] = { ...input };
+    this.refunds.push(asked);
+    if (this.refundAnswer === "refused") {
+      throw new PaymentsRefused("Stripe refused the request", { status: 400, code: 4 });
+    }
+    if (this.refundAnswer === "down") {
+      throw new PaymentsError("the stand-in payment provider did not answer", { status: 503 });
+    }
+    const alreadyWhole = [...this.passPresent.values()].some(
+      (state) =>
+        state.kind === "paid" &&
+        state.providerPaymentId === input.providerPaymentId &&
+        state.refundedCents >= state.amountPaidCents,
+    );
+    if (alreadyWhole) {
+      // As Stripe: a charge refunded in full cannot be refunded again.
+      throw new PaymentsRefused("Stripe refused the request", { status: 400, code: 4 });
+    }
+    asked.refundId = `re_standin_${randomBytes(12).toString("hex")}`;
+    for (const [sessionId, state] of this.passPresent) {
+      if (state.kind === "paid" && state.providerPaymentId === input.providerPaymentId) {
+        this.passPresent.set(sessionId, { ...state, refundedCents: state.amountPaidCents });
+      }
+    }
+    if (this.refundAnswer === "lost") {
+      throw new PaymentsError("the stand-in payment provider did not answer", { status: 503 });
+    }
+    return { refundId: asked.refundId };
   }
 
   /**

@@ -27,7 +27,7 @@ import {
   startPassLookup,
   storeOffer,
 } from "./pass-store.js";
-import { type PassSettings, passOfferText } from "./pass-wording.js";
+import { type PassRefundSettings, type PassSettings, passOfferText } from "./pass-wording.js";
 import {
   type PassCheckout,
   type PassPresent,
@@ -151,7 +151,7 @@ export interface PassesDeps {
   payments?: PaymentsAdapter | undefined;
   /** The one place a buyer is bound to a provider customer (docs/billing.md, rule 8). */
   billing: { providerCustomerFor(customerId: string): Promise<string> };
-  settings: PassSettings & { PASS_SALES: "on" | "off" };
+  settings: PassRefundSettings & { PASS_SALES: "on" | "off" };
 }
 
 export class Passes implements PassEvents, PassLinks {
@@ -202,6 +202,9 @@ export class Passes implements PassEvents, PassLinks {
         continue;
       }
       const done = await this.askAndApply(payments, pass, lookupSeq, conversationId);
+      if (done.refund) {
+        await this.deps.outbox.dispatch(scope, done.refund.id);
+      }
       if (done.text) {
         // If this send does not happen now, the outbox's sweep sends the recorded text.
         const sent = await this.deps.outbox.dispatch(scope, done.text.id);
@@ -255,6 +258,10 @@ export class Passes implements PassEvents, PassLinks {
         }
         if (result.applied) {
           done.applied += 1;
+        }
+        if (result.refund) {
+          // If this send does not happen now, the outbox's sweep sends the recorded refund.
+          await this.deps.outbox.dispatch(scope, result.refund.id);
         }
         if (result.text) {
           // If this send does not happen now, the outbox's sweep sends the recorded text.
@@ -399,6 +406,7 @@ export class Passes implements PassEvents, PassLinks {
     status?: StoredPass["status"] | undefined;
     present?: PassPresent;
     text?: ActionRow | undefined;
+    refund?: ActionRow | undefined;
   }> {
     const binding = await providerCustomerOf(this.deps.db, pass.customerId);
     // A pass's checkout is the bound customer's; ids of another provider mean nothing here.

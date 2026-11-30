@@ -421,6 +421,12 @@ const Env = z.object({
    * (docs/pass.md, "Before the end"). Fewer than PASS_DAYS.
    */
   PASS_ENDING_NOTICE_DAYS: wholeNumber(1, 60, 7),
+  /**
+   * The most refunds code records for one pass, a day apart, while the provider says the payment
+   * is still whole (docs/pass.md, "Refunds"). After the last, one fixed line is logged and the
+   * refund needs Cameron in Stripe.
+   */
+  PASS_REFUND_ATTEMPTS: wholeNumber(1, 10, 3),
 
   // --- Long distance: shippers' quotes and the all-in number. ---
 });

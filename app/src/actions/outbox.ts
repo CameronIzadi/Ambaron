@@ -4,7 +4,9 @@ import {
   allowMessageToCustomer,
   type Grant,
   isDealerEmailGrant,
+  isPassRefundGrant,
 } from "../agent/policy.js";
+import type { PassRefunds } from "../billing/pass-refunds.js";
 import { sendablePhoto } from "../channels/pictures.js";
 import { type Adapters, DefiniteFailure, type OutboundPart } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
@@ -49,6 +51,7 @@ import {
   DealerEmailPayload,
   MessagePayload,
   PaymentPayload,
+  RefundPayload,
   SignInPayload,
 } from "./payloads.js";
 
@@ -102,6 +105,11 @@ export interface OutboxDeps {
    * is no, and no such email is sent.
    */
   dealerOutreach?: DealerOutreach | undefined;
+  /**
+   * What refunds a Buying Pass's payment when a refund.make action is sent
+   * (src/billing/pass-refunds.ts). Left out, every refund fails before anything is asked.
+   */
+  refunds?: PassRefunds | undefined;
 }
 
 /**
@@ -323,6 +331,15 @@ export class Outbox {
     ) {
       throw new Error(
         "an email to a dealer is recorded as approved only with its own grant, and that grant only for one",
+      );
+    }
+    // And a refund of a pass only with the grant made for one (docs/pass.md, "Refunds").
+    if (
+      input.status === "approved" &&
+      (input.kind === "refund.make") !== isPassRefundGrant(input.grant)
+    ) {
+      throw new Error(
+        "a refund is recorded as approved only with its own grant, and that grant only for one",
       );
     }
     const now = this.deps.clock.now();
@@ -855,9 +872,30 @@ export class Outbox {
       case "email.send":
         return this.sendDealerEmail(scope, action);
       case "refund.make":
-        // Nothing records one yet: the refund's sender comes with the code that records it.
-        throw new DefiniteFailure("refunds are not connected yet");
+        return this.sendRefund(action);
     }
+  }
+
+  /**
+   * Refunds a Buying Pass's payment in full. The payload names the pass and nothing else: what is
+   * refunded is read from the stored pass by the refunder, never from the payload. One request,
+   * under the action's own key; an unknown outcome is never sent again (rule 3), and the
+   * provider's later answer about the payment settles it (docs/pass.md, "Refunds").
+   */
+  private async sendRefund(action: ActionRow): Promise<Sent> {
+    const refunds = this.deps.refunds;
+    if (!refunds) {
+      throw new DefiniteFailure("refunds are not connected");
+    }
+    const payload = await beforeSending(async () => RefundPayload.parse(action.payload));
+    const made = await atProvider([], () =>
+      refunds.refund({
+        customerId: action.customerId,
+        passId: payload.passId,
+        idempotencyKey: action.idempotencyKey,
+      }),
+    );
+    return { providerRef: made.providerRef };
   }
 
   /**

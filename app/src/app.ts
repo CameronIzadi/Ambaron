@@ -13,6 +13,7 @@ import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
 import { passOutreach } from "./billing/pass-outreach.js";
+import { PassRefunder } from "./billing/pass-refunds.js";
 import { Passes } from "./billing/pass-service.js";
 import { passTimerHandlers } from "./billing/pass-timers.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
@@ -306,6 +307,30 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   const listingSweep = new ListingSweep({ db, clock });
 
+  // How Ambaron is paid for Plus and the Buying Pass, and how a pass is refunded. Built before the
+  // outbox, which sends a pass's refund through the refunder. Not PAY_ON_BEHALF, which is the
+  // agent paying for the buyer.
+  const paymentsMode = paymentsFrom(config);
+  const fakePayments = paymentsMode === "stand-in" ? new FakePayments() : undefined;
+  let payments: PaymentsAdapter | undefined = fakePayments;
+  if (paymentsMode === "stripe") {
+    // loadConfig lets PAYMENTS=stripe through only with all three Stripe settings.
+    if (!config.STRIPE_SECRET_KEY || !config.STRIPE_PRICE_PLUS || !config.STRIPE_WEBHOOK_SECRET) {
+      throw new SettingsError("PAYMENTS=stripe needs all of the STRIPE_ settings");
+    }
+    payments = new StripePayments({
+      secretKey: config.STRIPE_SECRET_KEY,
+      pricePlus: config.STRIPE_PRICE_PLUS,
+      pricePass: config.STRIPE_PRICE_PASS,
+      returnUrl: config.PUBLIC_BASE_URL,
+      ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+    });
+  }
+  // A made-up checkout would take a buyer's word for a payment that never happened.
+  if (fakePayments && config.AMBARON_ENV === "production") {
+    throw new SettingsError("production needs PAYMENTS to be stripe or unset");
+  }
+
   const timerSettings = timerSettingsFrom(config);
   // Whether the Buying Pass allows dealer outreach for a buyer now (src/billing/pass-outreach.ts).
   // A test may pass its own. noOutreach stays the default of anything not wired to the pass.
@@ -322,6 +347,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The dealer channel asks the Buying Pass this when an email to a dealer is claimed for
     // sending: yes only while the buyer's pass is live, read on the database's clock.
     dealerOutreach,
+    // A Buying Pass's refund is sent by reading the pass's own payment (docs/pass.md).
+    refunds: new PassRefunder({ db, payments }),
   });
   const approvals = new Approvals({
     db,
@@ -343,27 +370,6 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     },
   });
 
-  // How Ambaron is paid for Plus. Not PAY_ON_BEHALF, which is the agent paying for the buyer.
-  const paymentsMode = paymentsFrom(config);
-  const fakePayments = paymentsMode === "stand-in" ? new FakePayments() : undefined;
-  let payments: PaymentsAdapter | undefined = fakePayments;
-  if (paymentsMode === "stripe") {
-    // loadConfig lets PAYMENTS=stripe through only with all three Stripe settings.
-    if (!config.STRIPE_SECRET_KEY || !config.STRIPE_PRICE_PLUS || !config.STRIPE_WEBHOOK_SECRET) {
-      throw new SettingsError("PAYMENTS=stripe needs all of the STRIPE_ settings");
-    }
-    payments = new StripePayments({
-      secretKey: config.STRIPE_SECRET_KEY,
-      pricePlus: config.STRIPE_PRICE_PLUS,
-      pricePass: config.STRIPE_PRICE_PASS,
-      returnUrl: config.PUBLIC_BASE_URL,
-      ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
-    });
-  }
-  // A made-up checkout would take a buyer's word for a payment that never happened.
-  if (fakePayments && config.AMBARON_ENV === "production") {
-    throw new SettingsError("production needs PAYMENTS to be stripe or unset");
-  }
   const billing = new Billing({ db, outbox, vault, clock, payments, settings: config });
   const passes = new Passes({ db, outbox, vault, clock, payments, billing, settings: config });
   const commands = new WholeMessageCommands();
