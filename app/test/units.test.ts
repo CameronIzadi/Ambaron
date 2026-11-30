@@ -1337,6 +1337,14 @@ describe("tools offered by kind of run", () => {
           .sort(),
       ).toEqual(["send_alert", "send_nothing"]);
     }
+    // A run a dealer's email started is offered record_quote and nothing else.
+    for (const on of [{}, { payOnBehalf: true }]) {
+      expect(
+        toolsFor("dealer", on)
+          .map((tool) => tool.name)
+          .sort(),
+      ).toEqual(["record_quote"]);
+    }
   });
 });
 

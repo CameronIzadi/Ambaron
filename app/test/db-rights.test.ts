@@ -168,6 +168,8 @@ const SCOPED_TABLES = [
   "customer_identities",
   "customers",
   "dealer_emails",
+  "dealer_quote_lines",
+  "dealer_quotes",
   "dealer_threads",
   "events",
   "listing_calls",
@@ -662,17 +664,23 @@ describe("what the run role may do in effect, not only what is granted to it by 
     // which reads currval with its owner's right, since the run role has none on the sequence.
     // It is a trigger function, which nothing can call but its trigger, with a fixed search
     // path, owned by the user that migrated, and executable by nobody else (its test is below).
+    // The second gives a written quote its place in the order from the sequence, for every role
+    // (the written quotes' rights migration; its test is in test/dealers-quote-store.test.ts).
     // Looked for in every schema but the server's own (the catalog, the information schema, and
-    // the schemas of TOAST tables and of each session's temporary tables): public, drizzle,
-    // where the migrator keeps its journal, and any other.
+    // the schemas of TOAST tables and of each session's temporary tables), matched by literal
+    // prefixes: in LIKE an unescaped underscore is a wildcard, and would skip a user schema.
     const definers = await rowsOf<{ schema: string; name: string }>(sql`
       select n.nspname as schema, p.proname as name
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where p.prosecdef
          and n.nspname not in ('pg_catalog', 'information_schema')
-         and n.nspname not like 'pg\_toast%'
-         and n.nspname not like 'pg\_temp\_%'`);
-    expect(definers).toEqual([{ schema: "public", name: "dealer_emails_seq_given" }]);
+         and left(n.nspname, 8) <> 'pg_toast'
+         and left(n.nspname, 8) <> 'pg_temp_'
+       order by 1, 2`);
+    expect(definers).toEqual([
+      { schema: "public", name: "dealer_emails_seq_given" },
+      { schema: "public", name: "dealer_quotes_seq_given" },
+    ]);
     const sequences = await rowsOf<{
       name: string;
       usage: boolean;

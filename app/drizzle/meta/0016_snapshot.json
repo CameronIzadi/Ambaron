@@ -1,6 +1,6 @@
 {
-  "id": "51b54cee-8e05-4b96-8af0-9b1c5fc2d6a8",
-  "prevId": "4f3378b3-7983-4a3a-b97d-3485500e61ae",
+  "id": "a492926e-f758-44fe-a970-79b579f402d4",
+  "prevId": "503666e3-3487-4969-9621-7df36511ba1c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3034,6 +3034,366 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.dealer_quote_lines": {
+      "name": "dealer_quote_lines",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quote_id": {
+          "name": "quote_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cents": {
+          "name": "cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "dealer_quote_lines_position": {
+          "name": "dealer_quote_lines_position",
+          "columns": [
+            {
+              "expression": "quote_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "dealer_quote_lines_customer_id_customers_id_fk": {
+          "name": "dealer_quote_lines_customer_id_customers_id_fk",
+          "tableFrom": "dealer_quote_lines",
+          "columnsFrom": [
+            "customer_id"
+          ],
+          "tableTo": "customers",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "dealer_quote_lines_quote_id_dealer_quotes_id_fk": {
+          "name": "dealer_quote_lines_quote_id_dealer_quotes_id_fk",
+          "tableFrom": "dealer_quote_lines",
+          "columnsFrom": [
+            "quote_id"
+          ],
+          "tableTo": "dealer_quotes",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.dealer_quotes": {
+      "name": "dealer_quotes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "seq": {
+          "name": "seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "thread_id": {
+          "name": "thread_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "listing_id": {
+          "name": "listing_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "email_id": {
+          "name": "email_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attachment_ref": {
+          "name": "attachment_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "supersedes_id": {
+          "name": "supersedes_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_check": {
+          "name": "source_check",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stated_total_cents": {
+          "name": "stated_total_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "itemised": {
+          "name": "itemised",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sums": {
+          "name": "sums",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "difference_cents": {
+          "name": "difference_cents",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "problems": {
+          "name": "problems",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "flags": {
+          "name": "flags",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expected_tax_low_cents": {
+          "name": "expected_tax_low_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expected_tax_high_cents": {
+          "name": "expected_tax_high_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tax_reason": {
+          "name": "tax_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "line_count": {
+          "name": "line_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "dealer_quotes_seq_unique": {
+          "name": "dealer_quotes_seq_unique",
+          "columns": [
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "dealer_quotes_thread": {
+          "name": "dealer_quotes_thread",
+          "columns": [
+            {
+              "expression": "thread_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "dealer_quotes_email": {
+          "name": "dealer_quotes_email",
+          "columns": [
+            {
+              "expression": "email_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "dealer_quotes_listing": {
+          "name": "dealer_quotes_listing",
+          "columns": [
+            {
+              "expression": "listing_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "dealer_quotes_customer_id_customers_id_fk": {
+          "name": "dealer_quotes_customer_id_customers_id_fk",
+          "tableFrom": "dealer_quotes",
+          "columnsFrom": [
+            "customer_id"
+          ],
+          "tableTo": "customers",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "dealer_quotes_thread_id_dealer_threads_id_fk": {
+          "name": "dealer_quotes_thread_id_dealer_threads_id_fk",
+          "tableFrom": "dealer_quotes",
+          "columnsFrom": [
+            "thread_id"
+          ],
+          "tableTo": "dealer_threads",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "dealer_quotes_listing_id_listings_id_fk": {
+          "name": "dealer_quotes_listing_id_listings_id_fk",
+          "tableFrom": "dealer_quotes",
+          "columnsFrom": [
+            "listing_id"
+          ],
+          "tableTo": "listings",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "set null"
+        },
+        "dealer_quotes_email_id_dealer_emails_id_fk": {
+          "name": "dealer_quotes_email_id_dealer_emails_id_fk",
+          "tableFrom": "dealer_quotes",
+          "columnsFrom": [
+            "email_id"
+          ],
+          "tableTo": "dealer_emails",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.dealer_threads": {
       "name": "dealer_threads",
       "schema": "",
@@ -3246,61 +3606,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "end_asked_reason": {
-          "name": "end_asked_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "end_asked_at": {
-          "name": "end_asked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "end_question_key": {
-          "name": "end_question_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refund_case": {
-          "name": "refund_case",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refund_decided_at": {
-          "name": "refund_decided_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refund_made_at": {
-          "name": "refund_made_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refund_attempts": {
-          "name": "refund_attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "refunded_cents": {
-          "name": "refunded_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "disputed_at": {
-          "name": "disputed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "updated_at": {
           "name": "updated_at",
           "type": "timestamp with time zone",
@@ -3376,43 +3681,6 @@
           "isUnique": false,
           "with": {},
           "method": "btree",
-          "concurrently": false
-        },
-        "passes_payment": {
-          "name": "passes_payment",
-          "columns": [
-            {
-              "expression": "provider",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "provider_payment_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        },
-        "passes_live_ends": {
-          "name": "passes_live_ends",
-          "columns": [
-            {
-              "expression": "ends_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "where": "\"passes\".\"status\" = 'live'",
           "concurrently": false
         }
       },

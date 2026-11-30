@@ -517,6 +517,14 @@ const Env = z.object({
    * ours prevents outreach").
    */
   PASS_OUTREACH_FAILURE_DAYS: wholeNumber(1, 30, 3),
+  /**
+   * How far a dealer's written tax may be from the tax the estimator expects on the quote's own
+   * figures, either way, and still read as expected: for a dealer's own rounding (docs/dealers.md,
+   * "The written quote"). In cents: 500 is $5.
+   */
+  QUOTE_TAX_TOLERANCE_CENTS: wholeNumber(0, 10_000, 500),
+  /** The most current quotes shown to the buyer side by side, for one search. */
+  QUOTES_SIDE_BY_SIDE_MAX: wholeNumber(2, 10, 4),
 
   // --- Long distance: shippers' quotes and the all-in number. ---
 });

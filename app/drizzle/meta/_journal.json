@@ -110,15 +110,29 @@
     {
       "idx": 15,
       "version": "7",
-      "when": 1796006135998,
-      "tag": "0015_pass_end",
+      "when": 1796006110085,
+      "tag": "0015_written_quotes",
       "breakpoints": true
     },
     {
       "idx": 16,
       "version": "7",
-      "when": 1796006137364,
-      "tag": "0016_pass_end_rights",
+      "when": 1796006121213,
+      "tag": "0016_written_quote_rights",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796066597108,
+      "tag": "0017_pass_end",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796066597891,
+      "tag": "0018_pass_end_rights",
       "breakpoints": true
     }
   ]
