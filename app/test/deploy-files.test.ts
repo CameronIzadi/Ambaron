@@ -48,9 +48,14 @@ function scalar(raw: string, line: number): Scalar {
   if (text.length === 0) {
     throw new BlueprintShape(`render.yaml line ${line}: a value is missing`);
   }
-  if (/\s#/.test(text) && !/^["']/.test(text)) {
+  if (/(^|\s)#/.test(text) && !/^["']/.test(text)) {
     // A comment after a value is legal YAML, but this reader takes the shape plainer than that.
+    // A value that is only a comment is no value at all to YAML.
     throw new BlueprintShape(`render.yaml line ${line}: put a comment on a line of its own`);
+  }
+  if (/^[[{&*!|>%@`]/.test(text)) {
+    // A list, a map, an anchor, a tag or a block: YAML reads these as something other than text.
+    throw new BlueprintShape(`render.yaml line ${line}: a value this reader cannot read as text`);
   }
   for (const quote of ['"', "'"]) {
     if (text.startsWith(quote)) {
@@ -286,6 +291,29 @@ describe("render.yaml against the app", () => {
     expect(config.AMBARON_ENV).toBe("production");
   });
 
+  it("asks for exactly the seven secrets and addresses, and stores none of them in the file", () => {
+    // A secret given a value here would be in the repository, and the test below, which
+    // leaves each asked-for setting out in turn, would stop looking at it.
+    const asked = blueprint.envVars.filter((entry) => entry.asked).map((entry) => entry.key);
+    expect(asked.sort()).toEqual(
+      [
+        "AMBARON_VAULT_KEY",
+        "DATABASE_URL",
+        "LINQ_API_KEY",
+        "LINQ_FROM_NUMBER",
+        "LINQ_WEBHOOK_SECRET",
+        "OPENAI_API_KEY",
+        "PUBLIC_BASE_URL",
+      ].sort(),
+    );
+    const fixed = blueprint.envVars.filter((entry) => !entry.asked).map((entry) => entry.key);
+    for (const key of fixed) {
+      expect(key, `${key} has a value in render.yaml, so it must not be a secret`).not.toMatch(
+        /KEY|SECRET|TOKEN|PASSWORD|DATABASE_URL/,
+      );
+    }
+  });
+
   it("asks for nothing the loader can do without: with any one left out, production refuses, naming it", () => {
     const asked = blueprint.envVars.filter((entry) => entry.asked);
     expect(asked.length).toBeGreaterThan(0);
@@ -337,8 +365,8 @@ describe("render.yaml against the app", () => {
     expect(fixed.AMBARON_ENV, "AMBARON_ENV in render.yaml").toBe("production");
     expect(fixed.QUEUE, "QUEUE in render.yaml: Inngest is not used at launch").toBe("inline");
     expect(fixed.SIGNUP_REQUIRED, "SIGNUP_REQUIRED in render.yaml").toBe("on");
-    // Set here it would apply at build time too, and npm ci would then leave out the compiler,
-    // a development dependency, so the build would fail.
+    // The host sets it when the server runs. Nothing here needs it: the build command asks for
+    // the development tools by name, whatever NODE_ENV says.
     expect(
       blueprint.envVars.some((entry) => entry.key === "NODE_ENV"),
       "NODE_ENV must not be set in render.yaml",
@@ -368,11 +396,14 @@ describe("render.yaml against the app", () => {
       await database.close();
     });
 
-    it("is a path the app answers with 200", async () => {
+    it("is /health, the one path that asks the database, and the app answers it with 200", async () => {
+      // Not any path that answers 200: the home page does too, and it says nothing about
+      // whether the server can reach its database.
       const path = field("healthCheckPath").text;
-      expect(path).toMatch(/^\/\S*$/);
+      expect(path, "healthCheckPath must be the health check itself").toBe("/health");
       const response = await harness(database).ambaron.http.request(path);
       expect(response.status, `GET ${path} should answer 200`).toBe(200);
+      expect(await response.json()).toEqual({ ok: true });
     });
   });
 
@@ -574,13 +605,37 @@ describe("the workflow", () => {
     }
   });
 
-  it("reads the secret TEST_DATABASE_URL in one place, a job's env, never in an if: or a run:", () => {
+  it("gives the secret TEST_DATABASE_URL to the one step that runs the tests, and to nothing that installs", () => {
     const uses = workflowCode.filter(({ text }) => /\bsecrets\b/.test(text));
+    // GitHub's own placeholders, put together so that the linter does not take them for ours.
+    const whetherItExists = ["HAS_TEST_DATABASE: ", "$", "{{ secrets.TEST_DATABASE_URL != '' }}"];
+    const theAddress = ["TEST_DATABASE_URL: ", "$", "{{ secrets.TEST_DATABASE_URL }}"];
     expect(
       uses.map(({ text }) => text.trim()),
-      "the only use of a secret in the workflow",
-      // GitHub's own placeholder, put together so that the linter does not take it for ours.
-    ).toEqual([["TEST_DATABASE_URL: ", "$", "{{ secrets.TEST_DATABASE_URL }}"].join("")]);
+      "the only uses of a secret in the workflow",
+    ).toEqual([whetherItExists.join(""), theAddress.join("")]);
+    // The address is in the env: of a step, six or more spaces in, and that step runs vitest.
+    const address = uses[1];
+    expect(
+      indent(address?.text ?? ""),
+      "the address is given to a step, not to a job",
+    ).toBeGreaterThan(8);
+    const before = workflowCode.slice(
+      0,
+      workflowCode.indexOf(address as (typeof workflowCode)[number]),
+    );
+    const step = before.reverse().find(({ text }) => /^ {6}- /.test(text));
+    const stepRuns = workflowCode
+      .slice(workflowCode.indexOf(step as (typeof workflowCode)[number]))
+      .find(({ text }) => /^\s+run:/.test(text));
+    expect(stepRuns?.text.trim(), "the step that is given the address").toBe(
+      "run: npx --no -- vitest run --maxWorkers=4",
+    );
+    for (const { text } of workflowCode) {
+      if (/^\s+(?:if|run):/.test(text)) {
+        expect(text, "no if: or run: line reads a secret").not.toMatch(/\bsecrets\b/);
+      }
+    }
     const use = uses[0];
     if (!use) {
       return;
