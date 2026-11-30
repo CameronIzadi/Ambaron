@@ -266,6 +266,26 @@ describe("each difference line at its edge", () => {
     expect(starting(CRV, touching, "Lowest all")).toEqual([]);
   });
 
+  it("names no lowest total while any car's shipping cannot be known", () => {
+    const unknown = {
+      ...CRV,
+      fullEstimate: { low: 28_120, high: 28_690, shippingUnknown: true },
+    } as ComparedCar;
+    // The CR-V would be lowest by the $100 rule, all in or out the door, and is not named.
+    expect(starting(unknown, RAV4, "Lowest out")).toEqual([]);
+    const far = {
+      ...RAV4,
+      fullEstimate: { low: 29_610, high: 30_180, withShipping: true },
+    } as ComparedCar;
+    expect(starting(unknown, far, "Lowest all")).toEqual([]);
+    // Known, or false: as before.
+    const known = {
+      ...CRV,
+      fullEstimate: { low: 28_120, high: 28_690, shippingUnknown: false },
+    } as ComparedCar;
+    expect(starting(known, far, "Lowest all")).toEqual(["Lowest all in: the 2022 Honda CR-V EX."]);
+  });
+
   it("writes no difference section when nothing is clear-cut", () => {
     const twin = { ...RAV4, year: 2022, price: 25_480, miles: 31_204, fullEstimate: null };
     expect(differenceLines([CRV, twin])).toEqual([]);

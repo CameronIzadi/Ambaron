@@ -93,6 +93,15 @@ export const SHIPPING_FROM_MILES_MIN = 50;
 export const SHIPPING_FROM_MILES_MAX = 500;
 
 /**
+ * Whether a stored distance can be read at all: a finite number of miles, not negative. A car
+ * whose distance is not known cannot be said to need no shipping, only to have none counted, so
+ * a comparison holds no such car's total against another's (compare-tool.ts).
+ */
+export function isKnownDistance(distanceMiles: number | null | undefined): distanceMiles is number {
+  return typeof distanceMiles === "number" && Number.isFinite(distanceMiles) && distanceMiles >= 0;
+}
+
+/**
  * The band for a car at a distance, with shipping starting at `fromMiles` (SHIPPING_FROM_MILES),
  * or undefined when there is none. The distance is the one the listing stores, from the buyer's
  * ZIP code, and may be a fraction or missing: it is rounded to whole miles as the card rounds it
@@ -115,7 +124,7 @@ export function shippingBand(
     // The setting is checked when the settings are read, so this is a fault in the caller.
     throw new RangeError("shipping starts at a whole number of miles from 50 to 500");
   }
-  if (typeof distanceMiles !== "number" || !Number.isFinite(distanceMiles) || distanceMiles < 0) {
+  if (!isKnownDistance(distanceMiles)) {
     return undefined;
   }
   const miles = Math.round(distanceMiles);

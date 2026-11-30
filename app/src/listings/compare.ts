@@ -42,8 +42,16 @@ export interface ComparedCar {
    * estimate, or none at all). Only full ones are held against each other. `withShipping` is true
    * when the estimate holds a shipping line (long distance: docs/estimate.md, "Shipping across
    * distance"), so its totals are the all-in figure its block shows; left out, it holds none.
+   * `shippingUnknown` is true when shipping is counted for this comparison and the car's
+   * distance is not known, so whether it needs shipping cannot be said and its total is not
+   * clear-cut against another's.
    */
-  fullEstimate: { low: number; high: number; withShipping?: boolean } | null;
+  fullEstimate: {
+    low: number;
+    high: number;
+    withShipping?: boolean;
+    shippingUnknown?: boolean;
+  } | null;
   /** The card's line against similar cars (comparisonLine), or null when the card has none. */
   similarLine: string | null;
   dealerName: string | null;
@@ -167,7 +175,12 @@ export function differenceLines(cars: readonly ComparedCar[]): string[] {
     say(newest.at, (name) => `Newest: ${name}.`);
   }
   const estimates = cars.map((car) => car.fullEstimate);
-  if (estimates.every((estimate) => estimate !== null)) {
+  // A car whose shipping cannot be known could cost hundreds more to get than its total says,
+  // so no car is called lowest while one is among them (the review of 2026-11-30).
+  if (
+    estimates.every((estimate) => estimate !== null) &&
+    !estimates.some((estimate) => estimate?.shippingUnknown === true)
+  ) {
     const full = estimates as readonly NonNullable<ComparedCar["fullEstimate"]>[];
     const at = full.findIndex((one, i) =>
       full.every((other, j) => j === i || one.high + OUT_THE_DOOR_GAP <= other.low),

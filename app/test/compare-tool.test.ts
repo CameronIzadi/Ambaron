@@ -525,6 +525,66 @@ describe("a comparison with a far-away car (long distance)", () => {
     expect(text).toContain("\nLowest out the door: the 2022 Toyota RAV4 XLE.\n");
     expect(text).not.toMatch(/hipping|all in/i);
   });
+
+  describe("a car whose distance is not stored", () => {
+    // The review's pair, for ZIP 33101, both at Florida dealers that charge no fee of their own,
+    // the plate not known. The RAV4: $25,500 + 6% ($1,530) + $50 + $80 to $391, so $27,160 to
+    // $27,471 out the door, with no distance stored. The Mazda, 150 miles away: $26,000 + $1,560 +
+    // $50 + $80 to $391 + $350 to $625 of shipping, so $28,040 to $28,626 all in.
+    const NO_DISTANCE = {
+      ...TOYOTA,
+      price: 25_500,
+      price_with_fees: 25_500,
+      fee_disclosure: "no_dealer_fees",
+      distance_miles: null,
+    };
+    const AT_150 = {
+      ...MAZDA,
+      price: 26_000,
+      price_with_fees: 26_000,
+      fee_disclosure: "no_dealer_fees",
+      distance_miles: 150,
+    };
+    const lowestOf = (text: string) =>
+      text.split("\n").filter((line) => line.startsWith("Lowest "));
+
+    it("names no lowest total when shipping is counted, since its shipping cannot be known", async () => {
+      const h = harness(database, { script: replyOnce("Hello.") });
+      const buyer = await buyerWithCars(h, "plus", [NO_DISTANCE, AT_150]);
+      await compare(withShipping(h, buyer), buyer.ids);
+      const text = sent(h, buyer).at(-1) ?? "";
+      expect(text).toContain("\nOut the door: about $27,200 to $27,500\n");
+      expect(text).toContain("\nAll in, with shipping: about $28,000 to $28,600\n");
+      // Its $27,471 is more than $100 under $28,040, and still no car is called lowest.
+      expect(lowestOf(text)).toEqual(["Lowest price: the 2023 Toyota RAV4 XLE, by $500."]);
+    });
+
+    it("behaves as before once both distances are known, and when no shipping is counted", async () => {
+      const h = harness(database, { script: replyOnce("Hello.") });
+      // 500 miles away: $27,160 to $27,471 and $600 to $1,000, so $27,760 to $28,471, which
+      // overlaps the Mazda's $28,040 to $28,626: no lowest total.
+      const far = await buyerWithCars(h, "plus", [{ ...NO_DISTANCE, distance_miles: 500 }, AT_150]);
+      await compare(withShipping(h, far), far.ids);
+      expect(lowestOf(sent(h, far).at(-1) ?? "")).toEqual([
+        "Lowest price: the 2023 Toyota RAV4 XLE, by $500.",
+      ]);
+      // 20 miles away: no shipping, $27,471 is more than $100 under $28,040, all in.
+      const near = await buyerWithCars(h, "plus", [{ ...NO_DISTANCE, distance_miles: 20 }, AT_150]);
+      await compare(withShipping(h, near), near.ids);
+      expect(lowestOf(sent(h, near).at(-1) ?? "")).toEqual([
+        "Lowest price: the 2023 Toyota RAV4 XLE, by $500.",
+        "Lowest all in: the 2023 Toyota RAV4 XLE.",
+      ]);
+      // No long-distance settings: nothing changes for the distance that is not stored. The
+      // Mazda is $27,690 to $28,001 without shipping, more than $100 above $27,471.
+      const plain = await buyerWithCars(h, "plus", [NO_DISTANCE, AT_150]);
+      await compare(contextFor(h, plain), plain.ids);
+      expect(lowestOf(sent(h, plain).at(-1) ?? "")).toEqual([
+        "Lowest price: the 2023 Toyota RAV4 XLE, by $500.",
+        "Lowest out the door: the 2023 Toyota RAV4 XLE.",
+      ]);
+    });
+  });
 });
 
 describe("what the tool refuses", () => {

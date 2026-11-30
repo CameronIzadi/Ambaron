@@ -28,6 +28,7 @@ import {
   storedCarCardLines,
   storedCarEstimate,
 } from "../estimate/listing.js";
+import { isKnownDistance } from "../estimate/shipping.js";
 import { isForSale } from "../searches/check.js";
 import { planOf } from "../searches/store.js";
 import { REPLY_FIRST } from "../searches/tools.js";
@@ -124,6 +125,10 @@ function fullEstimateOf(
           low: estimate.low,
           high: estimate.high,
           withShipping: estimate.lines.some((line) => line.kind === "shipping"),
+          // Shipping is counted for this comparison and this car's distance is not stored: its
+          // total may lack a shipping line it should have, so it is not held against another's.
+          shippingUnknown:
+            options.shippingFromMiles !== undefined && !isKnownDistance(row.distanceMiles),
         }
       : null;
   } catch (error) {
