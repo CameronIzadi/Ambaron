@@ -71,6 +71,13 @@
       "when": 1795988854000,
       "tag": "0009_pass_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795995773269,
+      "tag": "0010_listing_dealer_fees",
+      "breakpoints": true
     }
   ]
 }

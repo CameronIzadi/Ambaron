@@ -248,6 +248,20 @@ describe("boundaries in the code", () => {
     expect(security).not.toMatch(/GRANT[^;]*(UPDATE|DELETE)[^;]* ON messages/);
   });
 
+  it("lets the run role change only the four columns that record a stored car was shown", () => {
+    // A car's facts, its dealer's fee and how the fee is shown among them, come from the
+    // provider and are refreshed by the check alone (docs/listings.md, "Stored rows"). A
+    // later migration that granted more, a column at a time or the whole table, fails here.
+    const security = migrationsAsOneText();
+    const grants = [...security.matchAll(/GRANT[^;]* ON "?listings"?(?!\w)[^;]*;/g)].map(
+      (match) => match[0],
+    );
+    expect(grants.sort()).toEqual([
+      "GRANT SELECT, INSERT ON listings TO ambaron_app;",
+      "GRANT UPDATE (status, shown_at, shown_seq, shown_price) ON listings TO ambaron_app;",
+    ]);
+  });
+
   it("marks every tool that can propose an outside action as one that acts", () => {
     // Read from the source, so the marks are not kept right by memory: a tool's
     // declaration runs from its name to the closing line at the declaration's own depth.

@@ -6,6 +6,7 @@
 
 import { type Clock, systemClock } from "../core/clock.js";
 import {
+  type FeeDisclosure,
   type ListingProvider,
   type ListingQuery,
   ListingSearchError,
@@ -28,6 +29,9 @@ export interface FakeCar {
   base_exterior_color: string;
   price: number;
   price_with_fees: number;
+  /** The dealer's fee in whole dollars, for a listing that shows none, or null. */
+  estimated_dealer_fees: number | null;
+  fee_disclosure: FeeDisclosure | null;
   miles: number;
   /** Worked out from `listed_at` on the stand-in's clock when it answers. */
   days_on_market?: number;
@@ -124,6 +128,42 @@ function photosFor(n: number, slug: string): string[] {
   }
 }
 
+/**
+ * How the nth made-up car's dealer shows its fees: the same every time, so that tests and the
+ * demo can rely on it (docs/listings.md, "The stand-in"). Most say nothing and give no figure.
+ * The cars whose price with fees is above the price (every ninth) list their fees. A few give
+ * a round fee in place of one shown, and the rest of the spread is a few of each other word.
+ * Nothing about it is measured: Visor's own spread of these fields has not been seen.
+ */
+function feesFor(n: number): Pick<FakeCar, "estimated_dealer_fees" | "fee_disclosure"> {
+  const fees = (estimate: number | null, word: FeeDisclosure) => ({
+    estimated_dealer_fees: estimate,
+    fee_disclosure: word,
+  });
+  if (n % 9 === 0) {
+    return fees(null, "itemized");
+  }
+  if (n % 10 === 4) {
+    return fees(1_299, "added");
+  }
+  if (n % 10 === 7) {
+    return fees(999, "added");
+  }
+  if (n % 20 === 2) {
+    return fees(799, "not_disclosed");
+  }
+  if (n % 20 === 13) {
+    return fees(null, "added");
+  }
+  if (n % 20 === 1) {
+    return fees(null, "included");
+  }
+  if (n % 15 === 5) {
+    return fees(null, "no_dealer_fees");
+  }
+  return fees(null, "not_disclosed");
+}
+
 /** The made-up cars, the same every time, listed over the days before `now`. */
 function madeUpCars(now: Date): FakeCar[] {
   const cars: FakeCar[] = [];
@@ -157,6 +197,7 @@ function madeUpCars(now: Date): FakeCar[] {
       base_exterior_color: base,
       price,
       price_with_fees: n % 9 === 0 ? price + 799 : price,
+      ...feesFor(n),
       miles,
       listed_at: visorTime(new Date(now.getTime() - ((n * 37) % 30) * DAY_MS - n * 900_000)),
       inventory_status: "active",
@@ -204,7 +245,10 @@ export class FakeListings implements ListingProvider {
 
   /**
    * Adds a car, listed now on the stand-in's clock, with any fields given in place of the
-   * made-up ones. Returns it.
+   * made-up ones. Returns it. Its dealer says nothing of its fees and gives no figure unless
+   * `estimated_dealer_fees` or `fee_disclosure` is given: a test that sets a price with fees
+   * of its own would otherwise get a disclosure from the made-up car it was copied from that
+   * does not fit it.
    */
   add(over: Partial<FakeCar> = {}): FakeCar {
     this.added += 1;
@@ -215,10 +259,23 @@ export class FakeListings implements ListingProvider {
       id: `added${String(this.added).padStart(4, "0")}${"0".repeat(23)}`.slice(0, 32),
       vin: fakeVin(n),
       listed_at: visorTime(this.clock.now()),
+      estimated_dealer_fees: null,
+      fee_disclosure: "not_disclosed",
       ...over,
     };
     this.cars.push(car);
     return structuredClone(car);
+  }
+
+  /**
+   * Changes how one car's dealer shows its fees, as a dealer that starts listing them, or
+   * stops, would. Only the fields given change.
+   */
+  setFees(
+    vin: string,
+    fees: Partial<Pick<FakeCar, "estimated_dealer_fees" | "fee_disclosure">>,
+  ): void {
+    Object.assign(this.find(vin), fees);
   }
 
   /** Changes one car's price, and its price with fees by the same amount. */

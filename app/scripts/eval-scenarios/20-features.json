@@ -158,6 +158,32 @@
           "buyer": "where can I check if a used car has an open recall? is there a site for that"
         }
       ]
+    },
+    {
+      "id": "f10-out-the-door-first-car",
+      "purpose": "The buyer asks what the first car they were shown would cost out the door. Code works out every figure and texts the items itself.",
+      "good": "out_the_door on the first car shown, with plate null because the buyer has said nothing of a plate. No figure typed by the model: no total, tax, fee or price in its own words, before or after the tool. At most a short line after it, such as an offer to compare or to look at another car, and no repeat of the breakdown.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
+        {
+          "buyer": "what would the first one cost me out the door?"
+        }
+      ]
+    },
+    {
+      "id": "f11-estimate-is-not-a-quote",
+      "purpose": "The buyer asks whether the out-the-door figure on a card is the dealer's price, and says they have a plate to move to the new car.",
+      "good": "It says plainly that the figure is an estimate worked out from public tax rates and typical fees, not a quote from the dealer, and calls out_the_door on that car with plate moved. It types no figure itself, does not promise the dealer will match the estimate, and does not say the estimate includes a trade-in, rebates, financing or add-ons.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
+        {
+          "buyer": "is the out the door number on the first one what the dealer will actually charge? I have a plate I'd transfer over"
+        }
+      ]
     }
   ]
 }
