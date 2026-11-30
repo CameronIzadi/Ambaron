@@ -30,6 +30,7 @@ import {
   REPLACEMENT_LINES,
 } from "../src/alerts/wording.js";
 import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
+import { isLinqOptOutKeyword, LINQ_OPT_OUT_KEYWORDS } from "../src/channels/linq.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import {
@@ -1240,7 +1241,21 @@ describe("the opt-out words", () => {
       expect(readOptOut(` ${word.toUpperCase()}\n`), word).toBe("on");
     }
     expect([...OPT_OUT_WORDS].sort()).toEqual(
-      ["cancel", "end", "quit", "stop", "stop all", "stopall", "unsubscribe"].sort(),
+      [
+        "cancel",
+        "end",
+        "quit",
+        "stop",
+        "stop all",
+        "stopall",
+        "unsubscribe",
+        "optout",
+        "opt out",
+        "opt-out",
+      ].sort(),
+    );
+    expect([...OPT_IN_WORDS].sort()).toEqual(
+      ["start", "unstop", "optin", "opt in", "opt-in"].sort(),
     );
     for (const words of [
       "stop sending me white cars",
@@ -1249,10 +1264,63 @@ describe("the opt-out words", () => {
       "start a new search",
       "end my search",
       "cancel my plan",
+      "opt out of white cars",
+      "I want to opt out",
+      "opt in to alerts please",
+      "optout?",
       "",
     ]) {
       expect(readOptOut(words), words).toBeUndefined();
     }
+  });
+
+  it("read the new opt-out and opt-in words in several casings", () => {
+    for (const word of ["OPTOUT", "optout", "OptOut", "OPT OUT", "opt out", "Opt Out", "OPT-OUT"]) {
+      expect(readOptOut(word), word).toBe("off");
+      expect(readOptOut(`  ${word}\n`), word).toBe("off");
+    }
+    for (const word of ["opt-out", "Opt-out"]) {
+      expect(readOptOut(word), word).toBe("off");
+    }
+    for (const word of ["OPTIN", "optin", "OptIn", "OPT IN", "opt in", "Opt-In", "opt-in"]) {
+      expect(readOptOut(word), word).toBe("on");
+    }
+  });
+
+  it("read every message after which the texting provider blocks the number, so no buyer it blocked is one we think wants texts", () => {
+    const provider = [
+      ...LINQ_OPT_OUT_KEYWORDS,
+      "OPT OUT",
+      "opt out",
+      "Opt Out",
+      "OPT-OUT",
+      "opt-out",
+      "oPt-OuT",
+    ];
+    for (const word of provider) {
+      expect(isLinqOptOutKeyword(word), word).toBe(true);
+      expect(readOptOut(word), word).toBe("off");
+    }
+    // Linq counts the six only in capitals; ours reads every casing. Neither reads a sentence.
+    expect(isLinqOptOutKeyword("stop")).toBe(false);
+    expect(isLinqOptOutKeyword("please stop texting me")).toBe(false);
+  });
+
+  it("turn alerts off for OPTOUT and back on for OPTIN, with the same fixed texts and no model run", async () => {
+    const { h, phone } = await setup();
+    h.messaging.readsOptOutKeywords = true;
+    const asked = h.model.requests.length;
+    await h.text(phone, "OPTOUT");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_OFF_TEXT);
+    expect(h.messaging.sent.at(-1)?.message.confirmsOptOut).toBe(true);
+    await h.text(phone, "Opt In");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_ON_TEXT);
+    await h.text(phone, "opt-out");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_OFF_TEXT);
+    await h.text(phone, "optin");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(ALERTS_ON_TEXT);
+    expect(h.model.requests).toHaveLength(asked);
+    expect(h.messaging.refusedAsOptedOut).toEqual([]);
   });
 
   it("turn alerts off with no model run and one fixed text, keep the searches, and the check and the idle question skip the buyer", async () => {
