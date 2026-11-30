@@ -62,17 +62,18 @@ export interface PaymentsAdapter {
    */
   presentPass(input: { providerCustomerId: string; sessionId: string }): Promise<PassPresent>;
   /**
-   * Refunds one payment in full, under our own key, so a repeat of the same key is the same
-   * refund (docs/pass.md, rule 12). Throws PaymentsRefused when the provider clearly refused
-   * and refunded nothing; any other error means the outcome is not known.
+   * Refunds one payment, for the amount given, under our own key, so a repeat of the same key is
+   * the same refund (docs/pass.md, rule 12). The amount is always given: a request without one
+   * does not exist. Throws PaymentsRefused when the provider clearly refused and refunded
+   * nothing; any other error means the outcome is not known.
    */
   refundPass(input: {
     providerPaymentId: string;
     idempotencyKey: string;
     /** Our pass, written into the refund's metadata so the refund can be told as ours. */
     passId: string;
-    /** Left out, what is left of the payment is refunded in full. */
-    amountCents?: number | undefined;
+    /** The whole captured amount, in cents, as stored with the refund before the request. */
+    amountCents: number;
   }): Promise<ProviderRefundRecord>;
   /** Every refund the provider holds of one payment, newest first. */
   listRefunds(input: { providerPaymentId: string }): Promise<ProviderRefundRecord[]>;
@@ -187,6 +188,8 @@ export interface ProviderRefundRecord {
   pendingReason: string | null;
   /** Why it failed, as its Refund object names it, or null. */
   failureReason: string | null;
+  /** When the provider made it, by its own clock (Stripe's `created`, whole seconds). */
+  createdAt: Date;
 }
 
 /**
@@ -243,13 +246,18 @@ export class FakePayments implements PaymentsAdapter {
    */
   passPriceCents = 19_900;
   passCurrency = "usd";
-  /** Every refund asked for, oldest first, with the refund it made when it made one. */
+  /**
+   * Every refund asked for, oldest first, with the refund it made when it made one: a repeat of
+   * a key that answered is listed too, as a call Stripe received.
+   */
   readonly refunds: {
     providerPaymentId: string;
     idempotencyKey: string;
-    amountCents?: number | undefined;
+    amountCents: number;
     refundId?: string;
   }[] = [];
+  /** Every call about a pass's payment, in order: what a test reads the order of calls from. */
+  readonly passCalls: ("present" | "list" | "refund")[] = [];
   /** Every refund the stand-in holds, by payment, newest first, as Stripe lists them. */
   readonly refundRecords = new Map<string, ProviderRefundRecord[]>();
   /** Every payment whose refunds were listed, oldest first. */
@@ -260,6 +268,10 @@ export class FakePayments implements PaymentsAdapter {
    * then fails to answer; "down" fails to answer having done nothing.
    */
   refundAnswer: "made" | "pending" | "refused" | "lost" | "down" = "made";
+  /** Set by a test to make the list of a payment's refunds unreadable alone. */
+  listFailing = false;
+  /** Stripe's code the next refusal carries, when `refundAnswer` is "refused". */
+  refusalCode: string | undefined;
 
   constructor(options: { host?: string; webhookSecret?: string } = {}) {
     this.host = options.host ?? "payments.stand-in.test";
@@ -370,6 +382,7 @@ export class FakePayments implements PaymentsAdapter {
     sessionId: string;
   }): Promise<PassPresent> {
     this.passAsked.push([input.providerCustomerId, input.sessionId]);
+    this.passCalls.push("present");
     return { ...this.ownPass(input) };
   }
 
@@ -377,23 +390,26 @@ export class FakePayments implements PaymentsAdapter {
     providerPaymentId: string;
     idempotencyKey: string;
     passId: string;
-    amountCents?: number | undefined;
+    amountCents: number;
   }): Promise<ProviderRefundRecord> {
+    this.passCalls.push("refund");
     const records = this.refundRecords.get(input.providerPaymentId) ?? [];
     const earlier = this.refunds.find(
       (entry) => entry.idempotencyKey === input.idempotencyKey && entry.refundId,
     );
     const known = records.find((record) => record.id === earlier?.refundId);
-    if (known) {
-      // As Stripe: the same key answers with the same refund.
-      return { ...known };
-    }
     const asked: (typeof this.refunds)[number] = { ...input };
     this.refunds.push(asked);
+    if (known) {
+      // As Stripe: the same key answers with the same refund.
+      asked.refundId = known.id;
+      return { ...known };
+    }
     if (this.refundAnswer === "refused") {
       throw new PaymentsRefused("Stripe refused the request", {
         status: 400,
         code: 4,
+        ...(this.refusalCode ? { stripeCode: this.refusalCode } : {}),
         readable: true,
       });
     }
@@ -408,7 +424,7 @@ export class FakePayments implements PaymentsAdapter {
       .filter((record) => record.status !== "failed" && record.status !== "canceled")
       .reduce((sum, record) => sum + record.amountCents, 0);
     const left = paid - taken;
-    const amount = input.amountCents ?? left;
+    const amount = input.amountCents;
     if (left <= 0 || amount > left) {
       // As Stripe: a charge refunded in full cannot be refunded again, nor for more than is left.
       throw new PaymentsAlreadyRefunded("Stripe refused the refund", {
@@ -425,6 +441,8 @@ export class FakePayments implements PaymentsAdapter {
       passId: input.passId,
       pendingReason: this.refundAnswer === "pending" ? "processing" : null,
       failureReason: null,
+      // Whole seconds, as Stripe's `created`.
+      createdAt: new Date(Math.floor(Date.now() / 1000) * 1000),
     };
     asked.refundId = record.id;
     this.refundRecords.set(input.providerPaymentId, [record, ...records]);
@@ -437,7 +455,8 @@ export class FakePayments implements PaymentsAdapter {
 
   async listRefunds(input: { providerPaymentId: string }): Promise<ProviderRefundRecord[]> {
     this.refundsListed.push(input.providerPaymentId);
-    if (this.failing) {
+    this.passCalls.push("list");
+    if (this.failing || this.listFailing) {
       throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
     }
     return (this.refundRecords.get(input.providerPaymentId) ?? []).map((record) => ({

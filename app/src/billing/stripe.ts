@@ -377,11 +377,10 @@ export class StripePayments implements PaymentsAdapter {
   }
 
   /**
-   * Refunds one payment in full (`POST /v1/refunds` with `payment_intent` and no `amount`), under
-   * our own Idempotency-Key, as "Create a refund" on docs.stripe.com describes it (read
-   * 2026-11-29): with no amount the whole of what is left is refunded; a charge refunded in full
-   * cannot be refunded again, and that, an unknown id and an amount above what is left are
-   * refused with an error. Stripe's guide "Refund and cancel payments" (the same day) says a
+   * Refunds one payment in full (`POST /v1/refunds` with `payment_intent` and the whole captured
+   * `amount`, always given), under our own Idempotency-Key, as "Create a refund" on
+   * docs.stripe.com describes it (read 2026-11-29): a charge refunded in full cannot be refunded
+   * again, and that, an unknown id and an amount above what is left are refused with an error. Stripe's guide "Refund and cancel payments" (the same day) says a
    * refund to a card can stay pending and later fail (`refund.failed`), which the pass learns
    * from the payment's charge when it next asks. A 400, 402 or 404 answer, and a refund Stripe
    * answers as failed or canceled, are refusals that refunded nothing (PaymentsRefused); any
@@ -391,24 +390,21 @@ export class StripePayments implements PaymentsAdapter {
     providerPaymentId: string;
     idempotencyKey: string;
     passId: string;
-    amountCents?: number | undefined;
+    amountCents: number;
   }): Promise<ProviderRefundRecord> {
     if (!STRIPE_ID.test(input.providerPaymentId)) {
       throw new PaymentsRefused("the Stripe payment id is not in Stripe's shape");
     }
-    if (
-      input.amountCents !== undefined &&
-      (!Number.isInteger(input.amountCents) || input.amountCents <= 0)
-    ) {
+    if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) {
       throw new PaymentsRefused("the refund's amount is not a whole number of cents above zero");
     }
     const form = new URLSearchParams({ payment_intent: input.providerPaymentId });
     // Our pass in the refund's metadata, so a refund read back from Stripe is known as ours
     // ("Advanced error handling": include a local identifier in the object's metadata).
     form.set(`metadata[${PASS_METADATA_KEY}]`, input.passId);
-    if (input.amountCents !== undefined) {
-      form.set("amount", String(input.amountCents));
-    }
+    // Always explicit: the whole captured amount, as stored before the request (docs/pass.md,
+    // rule 12). A request without an amount does not exist.
+    form.set("amount", String(input.amountCents));
     let answer: unknown;
     try {
       answer = await this.post("/v1/refunds", form, input.idempotencyKey);
@@ -820,6 +816,8 @@ const RefundRecord = z.object({
   metadata: z.record(z.string(), z.string()).nullish(),
   pending_reason: z.string().max(60).nullish(),
   failure_reason: z.string().max(60).nullish(),
+  /** Unix seconds. */
+  created: z.number().int().positive(),
 });
 
 /** The metadata key a refund of ours carries our pass under. */
@@ -839,6 +837,7 @@ function refundRecordOf(row: z.infer<typeof RefundRecord>): ProviderRefundRecord
       row.pending_reason && CODE_SHAPE.test(row.pending_reason) ? row.pending_reason : null,
     failureReason:
       row.failure_reason && CODE_SHAPE.test(row.failure_reason) ? row.failure_reason : null,
+    createdAt: new Date(row.created * 1000),
   };
 }
 
