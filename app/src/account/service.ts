@@ -120,6 +120,10 @@ export class Account {
         ? undefined
         : this.deps.vault.keyedHash("ambaron sign-up address", address);
     return systemRun(this.deps.db, async (tx): Promise<SignUpResult> => {
+      // The cap's lock before the sign-ups key and before any row, in the one order every path
+      // keeps (CAP_LOCK in src/account/waitlist.ts), so the count and the insert below are one
+      // consistent reading. It is taken with no cap set too: the order is the same either way.
+      await lockCap(tx);
       await lockKey(tx, "ambaron sign-ups");
       await sweepSignUps(tx, now);
       const since = new Date(now.getTime() - DAY_MS);
@@ -143,13 +147,12 @@ export class Account {
           return { ok: false, reason: "limit" };
         }
       }
-      const cap = this.deps.cap;
-      if (cap?.SIGNUP_CAP !== undefined) {
-        // Taken after the sweep above, so that this transaction holds no sign-up's row while it
-        // waits for the cap, which a first text may hold while it waits for that row.
-        await lockCap(tx);
-        const taken = await placesTaken(tx, cap, now);
-        if (taken.customers + taken.held >= cap.SIGNUP_CAP) {
+      const cap = this.deps.cap?.SIGNUP_CAP;
+      if (cap !== undefined) {
+        // An ordinary sign-up holds no place and promises none: while there is room it is made,
+        // and the first to text gets a free place (docs/waitlist.md). No room, the waitlist.
+        const taken = await placesTaken(tx, now);
+        if (taken.customers + taken.held >= cap) {
           return {
             ok: false,
             reason: "full",
@@ -429,6 +432,10 @@ export class Account {
   async sweep(): Promise<void> {
     const now = this.deps.clock.now();
     await systemRun(this.deps.db, async (tx) => {
+      // The cap's lock first, as every path that changes a sign-up or a waitlist row takes it
+      // (CAP_LOCK in src/account/waitlist.ts): without it, this and inviteNext could take the same
+      // rows in opposite orders.
+      await lockCap(tx);
       await sweepSignUps(tx, now);
       // State tokens and invitations from the waitlist that have run out. The rows stay.
       await sweepWaitlist(tx, now);

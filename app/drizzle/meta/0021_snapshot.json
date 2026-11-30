@@ -1,5 +1,5 @@
 {
-  "id": "9ae212fc-87b5-46cc-a89a-9d5b7a801b43",
+  "id": "5c4e621e-4737-4dbb-8f93-6e9cbb67f15c",
   "prevId": "c195ee3e-b122-4b74-b1ff-cb95d27a2503",
   "version": "7",
   "dialect": "postgresql",
@@ -2296,6 +2296,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "holds_place": {
+          "name": "holds_place",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2755,7 +2762,7 @@
               "nulls": "last"
             }
           ],
-          "isUnique": true,
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}

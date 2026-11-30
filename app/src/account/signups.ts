@@ -81,16 +81,21 @@ function hashOf(code: string): string {
   return sha256Hex(`ambaron sign-up code\u001f${code}`);
 }
 
-/** Stores a sign-up and returns its code, which is kept nowhere. Owner role only. */
+/**
+ * Stores a sign-up and returns its code, which is kept nowhere. Owner role only. `holdsPlace` is
+ * set only by taking an invitation from the waitlist (src/account/waitlist.ts), under the cap's
+ * lock: an ordinary sign-up holds no place under SIGNUP_CAP.
+ */
 export async function storeSignUp(
   tx: Tx,
-  input: { email: string; addressHash: string | undefined; now: Date },
+  input: { email: string; addressHash: string | undefined; now: Date; holdsPlace?: boolean },
 ): Promise<string> {
   const code = newSignUpCode();
   await tx.insert(signups).values({
     codeHash: hashOf(code),
     email: input.email,
     addressHash: input.addressHash,
+    holdsPlace: input.holdsPlace === true,
     expiresAt: new Date(input.now.getTime() + SIGNUP_LIFE_MS),
     createdAt: input.now,
   });
@@ -121,15 +126,16 @@ export async function claimSignUp(
 }
 
 /**
- * claimSignUp, also handing back when the sign-up was made. The router uses it: a code claimed
- * when every place under the cap is taken puts its address on the waitlist from that moment
- * (docs/waitlist.md). The same rules and the same one update.
+ * claimSignUp, also handing back when the sign-up was made and whether it holds a place. The
+ * router uses it under the cap's lock (docs/waitlist.md): a sign-up from an invitation is let in
+ * on its own place, and a code that finds no place puts its address on the waitlist from when the
+ * sign-up was made. The same rules and the same one update.
  */
 export async function claimSignUpWithTime(
   tx: Tx,
   codeAsWritten: string,
   now: Date,
-): Promise<{ email: string; createdAt: Date } | undefined> {
+): Promise<{ email: string; createdAt: Date; holdsPlace: boolean } | undefined> {
   const code = codeAsWritten.trim().toUpperCase();
   if (!WHOLE_CODE.test(code)) {
     return undefined;
@@ -139,7 +145,11 @@ export async function claimSignUpWithTime(
     .update(signups)
     .set({ usedAt: now })
     .where(liveCode(code, now))
-    .returning({ email: signups.email, createdAt: signups.createdAt });
+    .returning({
+      email: signups.email,
+      createdAt: signups.createdAt,
+      holdsPlace: signups.holdsPlace,
+    });
   return claimed;
 }
 

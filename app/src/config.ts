@@ -404,9 +404,10 @@ const Env = z.object({
   CHECK_LATE_HOURS: z.coerce.number().int().min(1).max(48).default(6),
   /**
    * How many buyers can be signed up at once: customers who can text Ambaron, plus the places
-   * held by new sign-ups and by invitations from the waitlist (docs/waitlist.md). Past it, the
-   * email field puts the address on the waitlist, and a first text with a live code is turned
-   * away and listed. A whole number from 0 to 1,000,000, or unset for no cap. Written as digits
+   * held by invitations from the waitlist (docs/waitlist.md). An ordinary sign-up holds none.
+   * Past it, the email field puts the address on the waitlist, and a first text with a live code
+   * that finds no free place is turned away and listed. A whole number from 0 to 1,000,000.
+   * Production refuses to start without it; elsewhere, unset means no cap. Written as digits
    * only, so that a blank value is refused and never read as a cap of 0.
    */
   SIGNUP_CAP: z
@@ -414,8 +415,6 @@ const Env = z.object({
     .regex(/^(0|[1-9][0-9]{0,6})$/)
     .transform(Number)
     .optional(),
-  /** Minutes a new sign-up holds a place under SIGNUP_CAP before its first text, 5 to 1,440. */
-  SIGNUP_HOLD_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
   /** Days an invitation from the waitlist holds a place, 1 to 30. */
   WAITLIST_INVITE_DAYS: z.coerce.number().int().min(1).max(30).default(3),
 
@@ -922,7 +921,16 @@ function checkLiveSettings(config: Config): void {
   if (config.SIGNUP_CAP !== undefined && config.SIGNUP_CAP > SIGNUP_CAP_MAX) {
     throw new SettingsError("SIGNUP_CAP must be a whole number from 0 to 1,000,000, or unset");
   }
+  if (config.AMBARON_ENV === "production" && config.SIGNUP_CAP === undefined) {
+    // The texting line's own limit on contacts is real, so a setting missing from the host must
+    // not open the pilot to everyone. No limit is a large number set on purpose.
+    throw new SettingsError(SIGNUP_CAP_MISSING);
+  }
 }
+
+/** The loader's refusal of production without a sign-up cap. */
+export const SIGNUP_CAP_MISSING =
+  "production needs SIGNUP_CAP: the number of buyers who can be signed up at once. To run without a limit, set a large number on purpose";
 
 /** The largest SIGNUP_CAP the loader takes. */
 export const SIGNUP_CAP_MAX = 1_000_000;

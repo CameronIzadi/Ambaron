@@ -12,7 +12,8 @@ CREATE TABLE "waitlist" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX "waitlist_email_key" ON "waitlist" USING btree ("email_key");--> statement-breakpoint
+ALTER TABLE "signups" ADD COLUMN "holds_place" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+CREATE INDEX "waitlist_email_key" ON "waitlist" USING btree ("email_key");--> statement-breakpoint
 CREATE UNIQUE INDEX "waitlist_state_token_hash" ON "waitlist" USING btree ("state_token_hash");--> statement-breakpoint
 CREATE UNIQUE INDEX "waitlist_invite_token_hash" ON "waitlist" USING btree ("invite_token_hash");--> statement-breakpoint
 CREATE INDEX "waitlist_created" ON "waitlist" USING btree ("created_at");

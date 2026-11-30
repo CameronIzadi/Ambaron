@@ -433,6 +433,13 @@ export const signups = pgTable(
     addressHash: text("address_hash"),
     expiresAt: ts("expires_at").notNull(),
     usedAt: ts("used_at"),
+    /**
+     * True only for a sign-up made by taking an invitation from the waitlist (docs/waitlist.md):
+     * the one kind that holds a place under SIGNUP_CAP, until it is used or its day is over. An
+     * ordinary sign-up from the form holds none, so the form cannot be used to fill the pilot, and
+     * the first to text gets a free place.
+     */
+    holdsPlace: boolean("holds_place").notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [
@@ -445,10 +452,12 @@ export const signups = pgTable(
  * The waitlist (docs/waitlist.md): an email address that came to sign up while every place under
  * SIGNUP_CAP was taken. Nobody's yet, so no customer id, and never read or written by a run.
  *
- * Unlike signups, the address is unique here (email_key). That is about one place in a queue, not
- * an identity: typing an address twice must not give it two places, and the page answers the same
- * whether or not the address was on the list, so nothing tells a visitor that an address is known.
- * The address is still unverified and never goes to customer_identities.
+ * One address may be here more than once: every submission that lands on the list is a row of its
+ * own, with its own state token, so a second submitter of an address can neither change the first
+ * one's state nor stop their form, and the limits on sign-ups count each row as they count a
+ * sign-up, so they say nothing about whether an address was known. An address takes its place in
+ * the order by its earliest row, and gets one invitation however many rows it has. The address is
+ * unverified and never goes to customer_identities.
  */
 export const waitlist = pgTable(
   "waitlist",
@@ -456,7 +465,7 @@ export const waitlist = pgTable(
     id: id(),
     /** As cleanSignUpEmail keeps it. Not verified. */
     email: text("email").notNull(),
-    /** The whole address in lower case: one address, one place. */
+    /** The whole address in lower case, which groups an address's rows. Not unique. */
     emailKey: text("email_key").notNull(),
     /** Two letters, from the page's list. Null until the visitor gives it. */
     state: text("state"),
@@ -473,7 +482,7 @@ export const waitlist = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
-    uniqueIndex("waitlist_email_key").on(t.emailKey),
+    index("waitlist_email_key").on(t.emailKey),
     uniqueIndex("waitlist_state_token_hash").on(t.stateTokenHash),
     uniqueIndex("waitlist_invite_token_hash").on(t.inviteTokenHash),
     index("waitlist_created").on(t.createdAt),

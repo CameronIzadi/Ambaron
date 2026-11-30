@@ -24,7 +24,7 @@ export function waitlistFullPage(stateToken: string): WaitlistPage {
   return {
     title: "You're on the list | Ambaron",
     heading: "You're on the list",
-    body: `<p class="kt-signin__lead">Every place is taken right now. Your email address is saved, and you'll get an email when there is room.</p>
+    body: `<p class="kt-signin__lead">Every place is taken right now. Your email address is saved on the list, and when a place opens, an invitation may come to it by email.</p>
 <form method="post" action="${WAITLIST_STATE_PATH}">
 <input type="hidden" name="token" value="${escapeHtml(stateToken)}">
 <div class="kt-field">
@@ -36,7 +36,7 @@ ${options}
 </div>
 <button class="btn btn--lg btn--block" type="submit">Save</button>
 </form>
-<p class="kt-signin__small">Ambaron watches listings everywhere in the United States. Your state helps us know where to open next.</p>`,
+<p class="kt-signin__small">Searches are not limited to one state. Your state tells us where people are waiting.</p>`,
   };
 }
 
@@ -45,7 +45,7 @@ export function stateSavedPage(): WaitlistPage {
   return {
     title: "Thanks, that's saved | Ambaron",
     heading: "Thanks, that's saved",
-    body: `<p class="kt-signin__lead">You'll get an email when there is room.</p>`,
+    body: `<p class="kt-signin__lead">When a place opens, an invitation may come to your email address.</p>`,
   };
 }
 
@@ -66,7 +66,7 @@ export function joinPage(): WaitlistPage {
   return {
     title: "There's room for you | Ambaron",
     heading: "There's room for you",
-    body: `<p class="kt-signin__lead">Tap the button to start. You'll send Ambaron one text, and that is all it takes.</p>
+    body: `<p class="kt-signin__lead">Tap the button to get your sign-up code and the first text to send Ambaron.</p>
 <form method="post"><button class="btn btn--lg btn--block" type="submit">Continue</button></form>`,
   };
 }
@@ -76,7 +76,7 @@ export function deadInvitePage(): WaitlistPage {
   return {
     title: "This link does not work | Ambaron",
     heading: "This link does not work.",
-    body: `<p class="kt-signin__lead">An invitation works once and for a few days. You can put your email address in again on the <a class="kt-link" href="/">home page</a>.</p>`,
+    body: `<p class="kt-signin__lead">An invitation works once and for a limited time. You can put your email address in again on the <a class="kt-link" href="/">home page</a>.</p>`,
   };
 }
 

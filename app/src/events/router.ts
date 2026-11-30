@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { claimSignUpWithTime, isSignUpCode, SIGNUP_CODE_SHAPE } from "../account/signups.js";
-import { capReachedAtClaim, listFromClaim } from "../account/waitlist.js";
+import { listFromClaim, lockCap, mayJoinAtClaim } from "../account/waitlist.js";
 import { DefiniteFailure, type MessagingAdapter } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -69,7 +69,7 @@ export const TURNED_AWAY_TEXT =
  * is taken (docs/waitlist.md). Fixed, written by code, and with no web address for the same reason.
  */
 export const WAITLISTED_TEXT =
-  "Hi, this is Ambaron. Every place is taken right now, so I've put your email address on the waiting list. You'll get an email when there is room.";
+  "Hi, this is Ambaron. Every place is taken right now, so I've put your email address on the waiting list. When a place opens, an invitation may come to it by email.";
 /** A number that has not signed up is answered at most once in this long. */
 export const TURNED_AWAY_ANSWER_EVERY_MS = 24 * 60 * 60_000;
 /** What is kept about such a number is removed this long after it was last answered. */
@@ -240,11 +240,11 @@ export class Router {
       // Rule 7: the buyer's events must take their arrival numbers in the order they become
       // visible, so this is held from before the insert numbers the event until it commits.
       // No deadlock: an ingest takes its locks in one order (the phone lock in whoTexted, for a
-      // claimed code under a cap the cap's lock after it, this one, then the insert, which can
-      // wait only on a concurrent insert of the same dedupe key and, for the foreign key, on the
-      // customer's row); no other code takes a phone: or arrival: key, and code that holds the
-      // cap's lock (src/account/waitlist.ts) waits on neither, nor on a sign-up's row; so
-      // nothing an ingest waits on can be waiting on an ingest.
+      // text with a word of a code's shape the cap's lock after it and before any sign-up's row,
+      // this one, then the insert, which can wait only on a concurrent insert of the same dedupe
+      // key and, for the foreign key, on the customer's row); no other code takes a phone: or
+      // arrival: key, and code that holds the cap's lock (src/account/waitlist.ts) waits on
+      // neither; so nothing an ingest waits on can be waiting on an ingest.
       const arrivalOf = texter ?? claimedCustomer(event);
       if (arrivalOf !== undefined) {
         await lockArrival(tx, arrivalOf);
@@ -311,17 +311,29 @@ export class Router {
     if (made) {
       return { customerId: made };
     }
+    // The cap's lock before the claim changes the sign-up's row, in the one order every path
+    // keeps (CAP_LOCK in src/account/waitlist.ts). Only a text with a word of a code's shape can
+    // claim one, so no other stranger's text waits on it.
+    if (this.codesTried(message.body).length > 0) {
+      await lockCap(tx);
+    }
     const signUp = await this.claimCodeIn(tx, message.body, now);
     if (!signUp && this.deps.signUpRequired) {
       return { none: "not_signed_up" };
     }
     // The texting provider's limit is on numbers that text, so the cap holds here, where a
-    // number becomes a customer's (docs/waitlist.md). The code stays used up, and its address
-    // goes on the waitlist with its place from when the sign-up was made.
+    // number becomes a customer's (docs/waitlist.md): the first to text gets a free place, a
+    // sign-up from an invitation comes on its own, and nobody takes a place an invitation holds.
+    // Otherwise the code stays used up, and its address goes on the waitlist with its place from
+    // when the sign-up was made.
     if (
       signUp &&
       this.deps.signUpCap !== undefined &&
-      (await capReachedAtClaim(tx, this.deps.signUpCap))
+      !(await mayJoinAtClaim(tx, {
+        cap: this.deps.signUpCap,
+        holdsPlace: signUp.holdsPlace,
+        now,
+      }))
     ) {
       await listFromClaim(tx, { email: signUp.email, signedUpAt: signUp.createdAt });
       return { none: "waitlisted" };
@@ -404,7 +416,7 @@ export class Router {
     tx: Tx,
     body: string,
     now: Date,
-  ): Promise<{ email: string; createdAt: Date } | undefined> {
+  ): Promise<{ email: string; createdAt: Date; holdsPlace: boolean } | undefined> {
     for (const candidate of this.codesTried(body)) {
       const claimed = await claimSignUpWithTime(tx, candidate, now);
       if (claimed) {

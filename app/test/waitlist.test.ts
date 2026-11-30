@@ -1,5 +1,6 @@
 // The sign-up cap and the waitlist (docs/waitlist.md): the count, the form when every place is
-// taken, the state form, the cap at the buyer's first text, and moving people from the list.
+// taken, the state form, the cap at the buyer's first text, moving people from the list, and the
+// cap's settings.
 // Each test has a database of its own, because the count is of every customer in it.
 
 import { asc, eq, type SQL, sql } from "drizzle-orm";
@@ -17,7 +18,7 @@ import {
   WAITLIST_STATE_PATH,
 } from "../src/account/waitlist.js";
 import { joinLink } from "../src/account/waitlist-pages.js";
-import { loadConfig } from "../src/config.js";
+import { loadConfig, SettingsError, SIGNUP_CAP_MISSING } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import {
   customerCards,
@@ -72,10 +73,18 @@ function form(fields: Record<string, string>): RequestInit {
   };
 }
 
-/** A sign-up stored as the form stores one, at a given moment. Returns its code. */
-async function storedSignUp(h: Harness, email: string, at = h.clock.now()): Promise<string> {
+/**
+ * A sign-up stored as the form stores one (holding no place), or as taking an invitation stores
+ * one (holding a place), at a given moment. Returns its code.
+ */
+async function storedSignUp(
+  h: Harness,
+  email: string,
+  at = h.clock.now(),
+  holdsPlace = false,
+): Promise<string> {
   return systemRun(h.ambaron.db, (tx) =>
-    storeSignUp(tx, { email, addressHash: undefined, now: at }),
+    storeSignUp(tx, { email, addressHash: undefined, now: at, holdsPlace }),
   );
 }
 
@@ -142,18 +151,19 @@ describe("the count", () => {
     expect(room).toEqual({ cap: 10, customers: 2, held: 0, room: 8 });
   });
 
-  it("holds a place for a sign-up inside the hold, and none outside it or once used", async () => {
-    const h = capped(await newDatabase(), 10, { SIGNUP_HOLD_MINUTES: "30" });
-    const settings = { SIGNUP_HOLD_MINUTES: 30 };
-    const at = (minutesAgo: number) => new Date(h.clock.now().getTime() - minutesAgo * 60_000);
-    await storedSignUp(h, "inside@example.com", at(29));
-    await storedSignUp(h, "outside@example.com", at(31));
-    const used = await storedSignUp(h, "used@example.com", at(1));
-    const taken = () => systemRun(h.ambaron.db, (tx) => placesTaken(tx, settings, h.clock.now()));
+  it("holds no place for an ordinary sign-up, and one for a sign-up from an invitation until it is used or its day is over", async () => {
+    const h = capped(await newDatabase(), 10);
+    const taken = () => systemRun(h.ambaron.db, (tx) => placesTaken(tx, h.clock.now()));
+    for (let i = 0; i < 5; i += 1) {
+      await storedSignUp(h, `ordinary${i}@example.com`);
+    }
+    expect(await taken()).toEqual({ customers: 0, held: 0 });
+    const used = await storedSignUp(h, "invited@example.com", h.clock.now(), true);
+    await storedSignUp(h, "invited2@example.com", h.clock.now(), true);
     expect(await taken()).toEqual({ customers: 0, held: 2 });
     await systemRun(h.ambaron.db, (tx) => claimSignUp(tx, used, h.clock.now()));
     expect(await taken()).toEqual({ customers: 0, held: 1 });
-    h.clock.advanceMinutes(2);
+    h.clock.advanceMinutes(24 * 60 + 1);
     expect(await taken()).toEqual({ customers: 0, held: 0 });
   });
 
@@ -161,8 +171,8 @@ describe("the count", () => {
     const database = await newDatabase();
     const h = capped(database, 1);
     const settings = settingsWith(10);
-    // The cap of 1 puts three addresses on the list once one sign-up holds the place.
-    await storedSignUp(h, "holder@example.com");
+    // One customer fills the cap of 1, so the form puts three addresses on the list.
+    await customerWith(h, "phone");
     for (const email of ["a@example.com", "b@example.com", "c@example.com"]) {
       expect((await h.ambaron.account.signUp(email, undefined)).ok).toBe(false);
     }
@@ -171,16 +181,16 @@ describe("the count", () => {
       now: h.clock.now(),
     });
     const room = () => roomNow(database.db, settings, h.clock.now());
-    expect(await room()).toMatchObject({ customers: 0, held: 3 });
-    // Used: the row is gone, and the sign-up it made holds the place in its stead.
+    expect(await room()).toMatchObject({ customers: 1, held: 2 });
+    // Used: the address's rows are gone, and the sign-up it made holds the place in its stead.
     const used = await h.ambaron.http.request(`${JOIN_PATH}/${first?.token}`, { method: "POST" });
     expect(used.status).toBe(200);
-    expect(await room()).toMatchObject({ held: 3 });
-    // The hold of a sign-up ends after an hour; the invitation goes on for its three days.
-    h.clock.advanceMinutes(61);
+    expect(await room()).toMatchObject({ held: 2 });
+    // The sign-up's hold ends with its day; the invitation goes on for its three days.
+    h.clock.advanceMinutes(24 * 60 + 1);
     expect(await room()).toMatchObject({ held: 1 });
     expect(await invitationIsLive(database.db, second?.token ?? "", h.clock.now())).toBe(true);
-    h.clock.advanceMinutes(3 * 24 * 60);
+    h.clock.advanceMinutes(2 * 24 * 60);
     expect(await room()).toMatchObject({ held: 0 });
   });
 
@@ -205,7 +215,7 @@ describe("the form when every place is taken", () => {
     expect(status).toBe(200);
     expect(page).toContain(`<h1 class="kt-signin__boxh1">You're on the list</h1>`);
     expect(page).toContain(
-      "Every place is taken right now. Your email address is saved, and you'll get an email when there is room.",
+      "Every place is taken right now. Your email address is saved on the list, and when a place opens, an invitation may come to it by email.",
     );
     expect(page).toContain('<label for="state">Which state do you live in?</label>');
     expect(page).toContain('<option value=""></option>');
@@ -213,21 +223,22 @@ describe("the form when every place is taken", () => {
     expect(page).toContain('<button class="btn btn--lg btn--block" type="submit">Save</button>');
     expect(page).toContain('<select id="state" name="state" required>');
     expect(page).toContain(
-      "Ambaron watches listings everywhere in the United States. Your state helps us know where to open next.",
+      "Searches are not limited to one state. Your state tells us where people are waiting.",
     );
     expect(page).not.toContain("<script");
     // A private page: its styles come from the site's own files, which its policy allows.
     expect(page).not.toContain("<style");
     expect(page).not.toMatch(/\sstyle=/);
     expect(page).toMatch(/<link rel="stylesheet" href="\/assets\/signin\.[0-9a-f]+\.css">/);
-    const headers = (await h.ambaron.http.request("/signup", form({ email }))).headers;
+    const headers = (await h.ambaron.http.request("/signup", form({ email: "x@example.org" })))
+      .headers;
     expect(headers.get("content-security-policy")).toBe(PRIVATE_CSP);
     expect(headers.get("cache-control")).toBe("no-store");
     expect(page.toLowerCase()).not.toContain("maya");
     expect(page.toLowerCase()).not.toContain("example.com");
     expect([...page.matchAll(/<option value="[A-Z]{2}">/g)]).toHaveLength(51);
     expect(US_STATES).toHaveLength(51);
-    const rows = await listRows(h);
+    const rows = (await listRows(h)).filter((row) => row.emailKey !== "x@example.org");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       email: "Maya.Lee@example.com",
@@ -238,46 +249,56 @@ describe("the form when every place is taken", () => {
     expect(await systemRun(h.ambaron.db, (tx) => tx.$count(signups))).toBe(0);
   });
 
-  it("keeps one row and its place for an address typed twice, and answers the same bytes but the token", async () => {
+  it("gives an address typed twice a row and a working form each, neither changing the other's, and the same bytes but the token", async () => {
     const h = capped(await newDatabase(), 0);
     const first = await fullAnswer(h, "sam@example.com");
-    const [row] = await listRows(h);
     h.clock.advanceMinutes(5);
     const second = await fullAnswer(h, "SAM@example.com");
     const rows = await listRows(h);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.id).toBe(row?.id);
-    expect(rows[0]?.createdAt).toEqual(row?.createdAt);
-    expect(rows[0]?.email).toBe("sam@example.com");
+    expect(rows.map((row) => [row.email, row.emailKey])).toEqual([
+      ["sam@example.com", "sam@example.com"],
+      ["SAM@example.com", "sam@example.com"],
+    ]);
     expect(second.status).toBe(first.status);
     const withoutToken = (page: string) => page.replace(stateTokenOf(page), "TOKEN");
     expect(stateTokenOf(second.page)).not.toBe(stateTokenOf(first.page));
     expect(withoutToken(second.page)).toBe(withoutToken(first.page));
-    // The newest token replaces the old one.
-    const saved = async (token: string) =>
-      (await h.ambaron.http.request(WAITLIST_STATE_PATH, form({ token, state: "FL" }))).status;
-    expect(await saved(stateTokenOf(first.page))).toBe(400);
-    expect(await saved(stateTokenOf(second.page))).toBe(200);
+    // Each form works, on its own row alone, in either order and more than once.
+    const saved = async (page: string, state: string) =>
+      (
+        await h.ambaron.http.request(
+          WAITLIST_STATE_PATH,
+          form({ token: stateTokenOf(page), state }),
+        )
+      ).status;
+    expect(await saved(second.page, "FL")).toBe(200);
+    expect(await saved(first.page, "TX")).toBe(200);
+    expect((await listRows(h)).map((row) => row.state)).toEqual(["TX", "FL"]);
+    expect(await saved(first.page, "GA")).toBe(200);
+    expect((await listRows(h)).map((row) => row.state)).toEqual(["GA", "FL"]);
   });
 
-  it("counts a row the form put on the list against the limit by network address", async () => {
-    const h = capped(await newDatabase(), 2);
-    const address = "203.0.113.7";
-    const results = [];
-    for (let i = 0; i < SIGNUPS_PER_ADDRESS + 1; i += 1) {
-      results.push(await h.ambaron.account.signUp(`person${i}@example.com`, address));
-    }
-    expect(results.slice(0, 2).every((result) => result.ok)).toBe(true);
-    expect(
-      results
-        .slice(2, SIGNUPS_PER_ADDRESS)
-        .every((result) => !result.ok && result.reason === "full"),
-    ).toBe(true);
-    expect(results.at(-1)).toEqual({ ok: false, reason: "limit" });
-    expect(await listRows(h)).toHaveLength(SIGNUPS_PER_ADDRESS - 2);
-    // Another address is not held to this one's count.
-    const other = await h.ambaron.account.signUp("other@example.com", "203.0.113.8");
-    expect(other).toMatchObject({ ok: false, reason: "full" });
+  it("counts a repeated address against the limit by network address exactly as a new one", async () => {
+    // Sol's fixture: nine recent submissions from one network address, then an address already on
+    // the list (first typed from another), then one more, which is refused. A new address in the
+    // tenth place gives the same answers, so the limit cannot tell a known address from a new one.
+    const answers = async (tenth: string) => {
+      const h = capped(await newDatabase(), 0);
+      const here = "203.0.113.7";
+      expect(await h.ambaron.account.signUp("known@example.com", "198.51.100.9")).toMatchObject({
+        reason: "full",
+      });
+      const results = [];
+      for (let i = 0; i < SIGNUPS_PER_ADDRESS - 1; i += 1) {
+        results.push(await h.ambaron.account.signUp(`person${i}@example.com`, here));
+      }
+      results.push(await h.ambaron.account.signUp(tenth, here));
+      results.push(await h.ambaron.account.signUp("one-more@example.com", here));
+      return results.map((result) => (result.ok ? "ok" : result.reason));
+    };
+    const expected = [...Array(SIGNUPS_PER_ADDRESS).fill("full"), "limit"];
+    expect(await answers("known@example.com")).toEqual(expected);
+    expect(await answers("new@example.com")).toEqual(expected);
   });
 
   it("asks again for a badly formed address, and stores nothing", async () => {
@@ -301,17 +322,21 @@ describe("the form when every place is taken", () => {
     expect(await systemRun(h.ambaron.db, (tx) => tx.$count(signups))).toBe(5);
   });
 
-  it("lets a sign-up through while a place is free, and counts the places it holds", async () => {
-    const h = capped(await newDatabase(), 2);
-    expect((await h.ambaron.account.signUp("a@example.com", undefined)).ok).toBe(true);
-    expect((await h.ambaron.account.signUp("b@example.com", undefined)).ok).toBe(true);
-    expect(await h.ambaron.account.signUp("c@example.com", undefined)).toMatchObject({
+  it("fills only with customers and invitations: any number of sign-ups go through while a place is free", async () => {
+    const database = await newDatabase();
+    const h = capped(database, 2);
+    // Sol's finding: twenty form posts with no phone could fill the pilot. They hold nothing now.
+    for (let i = 0; i < 25; i += 1) {
+      expect((await h.ambaron.account.signUp(`p${i}@example.com`, undefined)).ok).toBe(true);
+    }
+    await customerWith(h, "phone");
+    // An address listed while the cap was 1, then invited into the one place left: the form is full.
+    await fullAnswer(capped(database, 1), "listed@example.com");
+    await inviteNext(database.db, settingsWith(2), { count: 1, now: h.clock.now() });
+    expect(await h.ambaron.account.signUp("late@example.com", undefined)).toMatchObject({
       ok: false,
       reason: "full",
     });
-    // An hour later the two holds have lapsed, and the form lets people in again.
-    h.clock.advanceMinutes(61);
-    expect((await h.ambaron.account.signUp("d@example.com", undefined)).ok).toBe(true);
   });
 });
 
@@ -332,7 +357,7 @@ describe("the state form", () => {
     expect(saved.status).toBe(200);
     expect(saved.page).toContain(`<h1 class="kt-signin__boxh1">Thanks, that's saved</h1>`);
     expect(saved.page).toContain(
-      `<p class="kt-signin__lead">You'll get an email when there is room.</p>`,
+      `<p class="kt-signin__lead">When a place opens, an invitation may come to your email address.</p>`,
     );
     expect(saved.response.headers.get("cache-control")).toBe("no-store");
     expect((await listRows(h))[0]?.state).toBe("TX");
@@ -374,11 +399,13 @@ describe("the state form", () => {
   it("clears tokens and invitations that have run out in housekeeping, and keeps the rows", async () => {
     const database = await newDatabase();
     const h = capped(database, 1);
-    await storedSignUp(h, "holder@example.com");
+    await customerWith(h, "phone");
     await onTheList(h, "a@example.com");
     await onTheList(h, "b@example.com");
     h.clock.advanceMinutes(61);
-    await inviteNext(database.db, settingsWith(1), { count: 1, now: h.clock.now() });
+    expect(
+      await inviteNext(database.db, settingsWith(2), { count: 1, now: h.clock.now() }),
+    ).toHaveLength(1);
     h.clock.advanceMinutes(3 * 24 * 60 + 1);
     await h.ambaron.account.sweep();
     const rows = await listRows(h);
@@ -440,34 +467,79 @@ describe("the buyer's first text at the cap", () => {
     expect(await counts(h)).toEqual(before);
   });
 
-  it("keeps the earlier place of an address already on the list", async () => {
-    const h = capped(await newDatabase(), 1);
+  it("lists a bumped address as a row of its own at its sign-up's time, which places the address by its earliest row", async () => {
+    const database = await newDatabase();
+    const h = capped(database, 1);
     await customerWith(h, "phone");
     const signedUpAt = new Date(h.clock.now().getTime() - 60 * 60_000);
     const code = await storedSignUp(h, "early@example.com", signedUpAt);
+    await fullAnswer(h, "middle@example.com");
+    h.clock.advanceMinutes(1);
     await fullAnswer(h, "EARLY@example.com");
-    const listedAt = (await listRows(h))[0]?.createdAt;
-    expect(listedAt).toEqual(h.clock.now());
     await h.text(newPhone(), code);
     const rows = await listRows(h);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.createdAt).toEqual(signedUpAt);
-    expect(rows[0]?.email).toBe("EARLY@example.com");
+    expect(rows.map((row) => [row.email, row.createdAt])).toEqual([
+      ["early@example.com", signedUpAt],
+      ["middle@example.com", new Date(h.clock.now().getTime() - 60_000)],
+      ["EARLY@example.com", h.clock.now()],
+    ]);
+    const invited = await inviteNext(database.db, settingsWith(3), {
+      count: 2,
+      now: h.clock.now(),
+    });
+    expect(invited.map((invite) => invite.email)).toEqual([
+      "early@example.com",
+      "middle@example.com",
+    ]);
   });
 
-  it("makes a customer as before while there is room, places held or not", async () => {
+  it("gives the place to the first to text: ordinary sign-ups hold nothing, and the next is listed", async () => {
     const h = capped(await newDatabase(), 2);
     await customerWith(h, "phone");
-    // Two sign-ups hold places, so the form is full, but one more customer can still text.
-    const code = await storedSignUp(h, "in@example.com");
-    await storedSignUp(h, "also@example.com");
+    const first = await storedSignUp(h, "in@example.com");
+    const second = await storedSignUp(h, "also@example.com");
     const phone = newPhone();
-    const result = await h.text(phone, `Hi Ambaron! My sign-up code is ${code}`);
-    expect(result.status).toBe("accepted");
+    expect((await h.text(phone, `Hi Ambaron! My sign-up code is ${first}`)).status).toBe(
+      "accepted",
+    );
     const scope = await h.scopeFor(phone);
     const [card] = await scope.run((tx) => tx.select().from(customerCards));
     expect(card?.data).toEqual({ email: "in@example.com", email_verified: false });
-    expect(await listRows(h)).toEqual([]);
+    expect(await h.text(newPhone(), second)).toMatchObject({
+      status: "turned_away",
+      waitlisted: true,
+    });
+    expect((await listRows(h)).map((row) => row.email)).toEqual(["also@example.com"]);
+  });
+
+  it("never lets an ordinary first text take a place an invitation holds, and lets the invited person in even last", async () => {
+    const database = await newDatabase();
+    const h = capped(database, 2);
+    await customerWith(h, "phone");
+    // An ordinary sign-up made while there was room, before anyone was invited.
+    const ordinary = await storedSignUp(h, "ordinary@example.com");
+    await fullAnswer(capped(database, 1), "invited@example.com");
+    const [invite] = await inviteNext(database.db, settingsWith(2), {
+      count: 1,
+      now: h.clock.now(),
+    });
+    // While the invitation is untaken, and again once it is a sign-up that holds the place.
+    expect(await h.text(newPhone(), ordinary)).toMatchObject({ waitlisted: true });
+    const tapped = await h.ambaron.http.request(`${JOIN_PATH}/${invite?.token}`, {
+      method: "POST",
+    });
+    const code = /[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}/.exec(await tapped.text())?.[0] ?? "";
+    const another = await storedSignUp(h, "another@example.com");
+    expect(await h.text(newPhone(), another)).toMatchObject({ waitlisted: true });
+    expect((await h.text(newPhone(), `Hi Ambaron! My sign-up code is ${code}`)).status).toBe(
+      "accepted",
+    );
+    expect(await roomNow(database.db, settingsWith(2), h.clock.now())).toEqual({
+      cap: 2,
+      customers: 2,
+      held: 0,
+      room: 0,
+    });
   });
 
   it("never touches a customer who already exists", async () => {
@@ -552,7 +624,7 @@ describe("moving from the list", () => {
       const page = await opened.text();
       expect(page).toContain(`<h1 class="kt-signin__boxh1">There's room for you</h1>`);
       expect(page).toContain(
-        "Tap the button to start. You'll send Ambaron one text, and that is all it takes.",
+        "Tap the button to get your sign-up code and the first text to send Ambaron.",
       );
       expect(page).toContain(
         '<form method="post"><button class="btn btn--lg btn--block" type="submit">Continue</button></form>',
@@ -565,9 +637,14 @@ describe("moving from the list", () => {
     expect(page).toContain('<h1 class="kt-signin__h1">One step left.</h1>');
     expect(await listRows(h)).toEqual([]);
     const [made] = await systemRun(h.ambaron.db, (tx) => tx.select().from(signups));
-    expect(made).toMatchObject({ email: "joiner@example.com", addressHash: null, usedAt: null });
-    // The code on the page is an ordinary one: the first text with it makes the customer, since
-    // the cap was raised to two.
+    expect(made).toMatchObject({
+      email: "joiner@example.com",
+      addressHash: null,
+      usedAt: null,
+      holdsPlace: true,
+    });
+    // The code on the page holds the place the invitation held: the first text with it makes the
+    // customer, since the cap was raised to two.
     const code = /[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}/.exec(page)?.[0] ?? "";
     const raised = capped(database, 2);
     expect((await raised.text(newPhone(), `Hi Ambaron! My sign-up code is ${code}`)).status).toBe(
@@ -580,7 +657,9 @@ describe("moving from the list", () => {
     const settings = settingsWith(2);
     const [used] = await inviteNext(database.db, settings, { count: 1, now: h.clock.now() });
     await h.ambaron.http.request(`${JOIN_PATH}/${used?.token}`, { method: "POST" });
-    h.clock.advanceMinutes(61);
+    // The sign-up it made holds the place until its day is over.
+    expect(await inviteNext(database.db, settings, { count: 1, now: h.clock.now() })).toEqual([]);
+    h.clock.advanceMinutes(24 * 60 + 1);
     const [stale] = await inviteNext(database.db, settings, { count: 1, now: h.clock.now() });
     expect(stale?.email).toBe("b@example.com");
     expect((await roomNow(database.db, settings, h.clock.now())).room).toBe(0);
@@ -601,11 +680,52 @@ describe("moving from the list", () => {
     const page = [...pages][0] ?? "";
     expect(page).toContain('<h1 class="kt-signin__boxh1">This link does not work.</h1>');
     expect(page).toContain(
-      'An invitation works once and for a few days. You can put your email address in again on the <a class="kt-link" href="/">home page</a>.',
+      'An invitation works once and for a limited time. You can put your email address in again on the <a class="kt-link" href="/">home page</a>.',
     );
     expect((await listRows(h)).map((row) => row.email)).toEqual(["b@example.com"]);
     const [again] = await inviteNext(database.db, settings, { count: 1, now: h.clock.now() });
     expect(again?.email).toBe("b@example.com");
+  });
+
+  it("invites an address listed three times once, with its earliest row's state, and removes all three when it is taken", async () => {
+    const { database, h } = await listed(1, []);
+    const tokens: string[] = [];
+    for (const email of [
+      "Ada@example.com",
+      "bo@example.com",
+      "ADA@example.com",
+      "ada@example.com",
+    ]) {
+      tokens.push(stateTokenOf((await fullAnswer(h, email)).page));
+      h.clock.advanceMinutes(1);
+    }
+    // The earliest row's state is the one carried; a later row's is not.
+    const save = (token: string | undefined, state: string) =>
+      h.ambaron.http.request(WAITLIST_STATE_PATH, form({ token: token ?? "", state }));
+    expect((await save(tokens[0], "NY")).status).toBe(200);
+    expect((await save(tokens[2], "CA")).status).toBe(200);
+    const invited = await inviteNext(database.db, settingsWith(10), {
+      count: 5,
+      now: h.clock.now(),
+    });
+    expect(invited.map((invite) => [invite.email, invite.state])).toEqual([
+      ["Ada@example.com", "NY"],
+      ["bo@example.com", null],
+    ]);
+    // One invitation an address, on its earliest row, and none more while it is live.
+    const rows = await listRows(h);
+    expect(rows.filter((row) => row.inviteTokenHash !== null).map((row) => row.email)).toEqual([
+      "Ada@example.com",
+      "bo@example.com",
+    ]);
+    expect(
+      await inviteNext(database.db, settingsWith(10), { count: 5, now: h.clock.now() }),
+    ).toEqual([]);
+    const tapped = await h.ambaron.http.request(`${JOIN_PATH}/${invited[0]?.token}`, {
+      method: "POST",
+    });
+    expect(tapped.status).toBe(200);
+    expect((await listRows(h)).map((row) => row.email)).toEqual(["bo@example.com"]);
   });
 
   it("refuses a tap posted from another site", async () => {
@@ -620,6 +740,42 @@ describe("moving from the list", () => {
     });
     expect(refused.status).toBe(403);
     expect(await listRows(h)).toHaveLength(1);
+  });
+});
+
+describe("the cap's settings", () => {
+  const production = {
+    AMBARON_ENV: "production",
+    DATABASE_URL: "postgres://unused",
+    AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
+    OPENAI_API_KEY: "unused",
+    CLIENT_ADDRESS_HEADER: "true-client-ip",
+    PUBLIC_BASE_URL: "https://ambaron.example",
+  };
+  const load = (values: Record<string, string>) => loadConfig(values as NodeJS.ProcessEnv);
+
+  it("refuses production without SIGNUP_CAP, in fixed words that name it, and starts with one", () => {
+    expect(() => load(production)).toThrow(new SettingsError(SIGNUP_CAP_MISSING));
+    expect(SIGNUP_CAP_MISSING).toContain("SIGNUP_CAP");
+    expect(load({ ...production, SIGNUP_CAP: "20" }).SIGNUP_CAP).toBe(20);
+    // No limit is a large number set on purpose.
+    expect(load({ ...production, SIGNUP_CAP: "1000000" }).SIGNUP_CAP).toBe(1_000_000);
+  });
+
+  it("means no cap when unset outside production, and refuses a blank, a sign or too large a number", () => {
+    const test = { AMBARON_ENV: "test", PUBLIC_BASE_URL: "https://ambaron.test" };
+    expect(load(test).SIGNUP_CAP).toBeUndefined();
+    expect(load({ ...test, SIGNUP_CAP: "0" }).SIGNUP_CAP).toBe(0);
+    for (const bad of ["", " 20", "-1", "20.5", "020", "1e3"]) {
+      expect(() => load({ ...test, SIGNUP_CAP: bad }), bad).toThrow(
+        new SettingsError("these settings are not valid: SIGNUP_CAP"),
+      );
+    }
+    expect(() => load({ ...test, SIGNUP_CAP: "1000001" })).toThrow(
+      new SettingsError("SIGNUP_CAP must be a whole number from 0 to 1,000,000, or unset"),
+    );
+    // The hold of an ordinary sign-up is gone: the setting is not read.
+    expect("SIGNUP_HOLD_MINUTES" in load({ ...test, SIGNUP_HOLD_MINUTES: "60" })).toBe(false);
   });
 });
 

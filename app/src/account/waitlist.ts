@@ -2,14 +2,16 @@
 //
 // The pilot is at most SIGNUP_CAP buyers, because the texting provider's free tier carries that
 // many contacts. So the one count that matters is the buyers who can actually text Ambaron, plus
-// the places that sign-ups and invitations hold for people about to. Everything that asks "is
-// there room" asks placesTaken, and everything that changes the answer takes the cap's lock.
+// the places that invitations from the list hold for people about to. An ordinary sign-up holds
+// nothing: the first to text gets a free place, and a visitor who never texts blocks nobody.
+// Everything that asks "is there room" asks placesTaken, and everything that changes the answer
+// takes the cap's lock.
 //
 // Nothing here is reachable from a run: waitlist has no grant for the run role, so every function
 // below works in a transaction of the owner role. Nothing here sends anything to an address on the
 // list: the owner writes to each invited person from his own mailbox.
 
-import { and, asc, count, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, isNotNull, lte, notInArray, sql } from "drizzle-orm";
 import type { Config } from "../config.js";
 import { newToken, sha256Hex } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
@@ -19,10 +21,7 @@ import { systemRun } from "../db/scope.js";
 import { storeSignUp } from "./signups.js";
 
 /** The settings the cap reads. The app's config has them all. */
-export type CapSettings = Pick<
-  Config,
-  "SIGNUP_CAP" | "SIGNUP_HOLD_MINUTES" | "WAITLIST_INVITE_DAYS"
->;
+export type CapSettings = Pick<Config, "SIGNUP_CAP" | "WAITLIST_INVITE_DAYS">;
 
 /** Where an invitation's link points. Its token follows, as /join/<token>. */
 export const JOIN_PATH = "/join";
@@ -35,8 +34,19 @@ const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /**
- * The cap's own lock. Never the buyer's lock or the arrival lock: the router takes this one
- * inside an ingest, after the number's lock, and nothing that holds this one waits on either.
+ * The cap's own lock, never the buyer's lock or the arrival lock. The one order every path keeps,
+ * so that no two can wait on each other: the cap's lock is taken BEFORE any row of `signups` or
+ * `waitlist` the transaction will change, and nothing is waited on while holding it but rows.
+ * - the form (Account.signUp): the cap's lock, the sign-ups key, then rows;
+ * - the first text of a number that is no customer's, with a word of a code's shape in it
+ *   (Router.whoTexted): the number's key, the cap's lock, the sign-up's row, the customer's rows
+ *   or a waitlist row, and only after all of them the new customer's arrival key;
+ * The form and the first text take it with no cap set too: the order is the same either way.
+ * - housekeeping's sweep (Account.sweep), inviteNext, taking an invitation and the state form:
+ *   the cap's lock, then rows.
+ * So while holding it a path waits only on rows that every other holder also takes after it, on
+ * the sign-ups key (taken only by the form, and only after the cap's lock), and on the arrival key
+ * of a customer it has just made, which no other transaction can know yet.
  */
 const CAP_LOCK = "ambaron sign-up cap";
 
@@ -107,7 +117,7 @@ function inviteTokenHash(token: string): string {
   return sha256Hex(`ambaron waitlist invite\u001f${token}`);
 }
 
-/** Takes the cap's lock until the transaction ends. Every change to the count takes it. */
+/** Takes the cap's lock until the transaction ends, in the order CAP_LOCK states. */
 export async function lockCap(tx: Tx): Promise<void> {
   await lockKey(tx, CAP_LOCK);
 }
@@ -122,29 +132,26 @@ export interface PlacesTaken {
    */
   customers: number;
   /**
-   * Places held: sign-ups not used, not expired and made less than SIGNUP_HOLD_MINUTES ago,
-   * and invitations from the list not yet taken and not run out.
+   * Places held, all of them from the waitlist: invitations not yet taken and not run out, and
+   * sign-ups made by taking an invitation (signups.holds_place), not used and not expired. An
+   * ordinary sign-up holds no place.
    */
   held: number;
 }
 
 /**
  * The count, in one query so that it is one moment's answer. In the caller's transaction, which
- * must be the owner role's: the run role can read neither signups nor waitlist.
+ * must be the owner role's: the run role can read neither signups nor waitlist. Every moment that
+ * asks whether there is room (the form, the first text, inviteNext) asks this.
  */
-export async function placesTaken(
-  tx: Tx,
-  settings: Pick<CapSettings, "SIGNUP_HOLD_MINUTES">,
-  now: Date,
-): Promise<PlacesTaken> {
+export async function placesTaken(tx: Tx, now: Date): Promise<PlacesTaken> {
   const at = sql`${now.toISOString()}::timestamptz`;
-  const holdSince = sql`${new Date(now.getTime() - settings.SIGNUP_HOLD_MINUTES * MINUTE_MS).toISOString()}::timestamptz`;
   // An aggregate with no grouping gives one row even when nothing matches.
   const [row] = await tx
     .select({
       customers: sql<number>`count(distinct ${customerIdentities.customerId})`.mapWith(Number),
       signUps:
-        sql<number>`(select count(*) from ${signups} where ${signups.usedAt} is null and ${signups.expiresAt} > ${at} and ${signups.createdAt} > ${holdSince})`.mapWith(
+        sql<number>`(select count(*) from ${signups} where ${signups.holdsPlace} and ${signups.usedAt} is null and ${signups.expiresAt} > ${at})`.mapWith(
           Number,
         ),
       invitations:
@@ -177,84 +184,67 @@ function roomOf(cap: number | undefined, taken: PlacesTaken): Room {
 
 /** The cap, what fills it and the room left, as the owner role. */
 export async function roomNow(db: Db, settings: CapSettings, now: Date): Promise<Room> {
-  return systemRun(db, async (tx) =>
-    roomOf(settings.SIGNUP_CAP, await placesTaken(tx, settings, now)),
-  );
+  return systemRun(db, async (tx) => roomOf(settings.SIGNUP_CAP, await placesTaken(tx, now)));
 }
 
 /**
- * At a buyer's first text with a live code, in the router's transaction: whether the customers
- * who can text have reached the cap, so that no customer may be made. Takes the cap's lock first.
- * Places held are not counted here: they are held for people like this one, and the provider's
- * limit is on numbers that text.
+ * At a buyer's first text, once its code is claimed, in the router's transaction and under the
+ * cap's lock, which the router took before the claim: whether this person may become a customer.
+ * A sign-up from an invitation comes on its own place, so it is let in while the customers are
+ * under the cap. An ordinary sign-up holds none, so it is let in only while the customers and every
+ * place held are under the cap: it never takes a place an invitation holds. The claim has already
+ * marked this sign-up used, so its own place, if it had one, is not among those counted.
  */
-export async function capReachedAtClaim(tx: Tx, cap: number): Promise<boolean> {
-  await lockCap(tx);
-  const [row] = await tx
-    .select({
-      customers: sql<number>`count(distinct ${customerIdentities.customerId})`.mapWith(Number),
-    })
-    .from(customerIdentities)
-    .where(eq(customerIdentities.kind, "phone"));
-  return (row?.customers ?? 0) >= cap;
+export async function mayJoinAtClaim(
+  tx: Tx,
+  input: { cap: number; holdsPlace: boolean; now: Date },
+): Promise<boolean> {
+  const { customers, held } = await placesTaken(tx, input.now);
+  return input.holdsPlace ? customers < input.cap : customers + held < input.cap;
 }
 
 /**
- * Puts a claimed sign-up's address on the list, its place counted from when the sign-up was made.
- * An address already on the list keeps the earlier of the two places. No network address is kept:
- * the sign-up was counted against its own when it was made. The caller holds the cap's lock.
+ * Puts a claimed sign-up's address on the list as a row of its own, its place counted from when
+ * the sign-up was made. No network address is kept: the sign-up was counted against its own when
+ * it was made. The caller holds the cap's lock.
  */
 export async function listFromClaim(
   tx: Tx,
   input: { email: string; signedUpAt: Date },
 ): Promise<void> {
-  await tx
-    .insert(waitlist)
-    .values({
-      email: input.email,
-      emailKey: input.email.toLowerCase(),
-      createdAt: input.signedUpAt,
-    })
-    .onConflictDoUpdate({
-      target: waitlist.emailKey,
-      set: { createdAt: sql`least(${waitlist.createdAt}, excluded.created_at)` },
-    });
+  await tx.insert(waitlist).values({
+    email: input.email,
+    emailKey: input.email.toLowerCase(),
+    createdAt: input.signedUpAt,
+  });
 }
 
 /**
- * Puts an address from the form on the list, or finds it there, and gives the page a new token
- * for its state form. An address already on the list keeps its place and everything else it has:
- * only its token is replaced, so the page is the same either way. Returns the token, which is
- * kept nowhere. The caller holds the cap's lock.
+ * Puts an address from the form on the list as a row of its own, with its own token for the
+ * page's state form, whether or not the address has rows already: a second submitter of an
+ * address can change nothing of the first one's, and the page is the same either way. Returns the
+ * token, which is kept nowhere. The caller holds the cap's lock.
  */
 export async function listFromForm(
   tx: Tx,
   input: { email: string; addressHash: string | undefined; now: Date },
 ): Promise<string> {
   const token = newToken();
-  const tokenHash = stateTokenHash(token);
-  const expiresAt = new Date(input.now.getTime() + STATE_TOKEN_LIFE_MS);
-  await tx
-    .insert(waitlist)
-    .values({
-      email: input.email,
-      emailKey: input.email.toLowerCase(),
-      addressHash: input.addressHash,
-      stateTokenHash: tokenHash,
-      stateTokenExpiresAt: expiresAt,
-      createdAt: input.now,
-    })
-    .onConflictDoUpdate({
-      target: waitlist.emailKey,
-      set: { stateTokenHash: tokenHash, stateTokenExpiresAt: expiresAt },
-    });
+  await tx.insert(waitlist).values({
+    email: input.email,
+    emailKey: input.email.toLowerCase(),
+    addressHash: input.addressHash,
+    stateTokenHash: stateTokenHash(token),
+    stateTokenExpiresAt: new Date(input.now.getTime() + STATE_TOKEN_LIFE_MS),
+    createdAt: input.now,
+  });
   return token;
 }
 
 /**
- * Rows placed after `since`, all of them or one network address's,
- * for the limits on sign-ups, which count them as they count a sign-up. A row put on the list at
- * a first text keeps no network address, so it is not counted against one.
+ * Rows placed after `since`, all of them or one network address's, for the limits on sign-ups,
+ * which count each row as they count a sign-up. A row put on the list at a first text keeps no
+ * network address, so it is not counted against one.
  */
 export async function waitlistRowsSince(
   tx: Tx,
@@ -278,8 +268,9 @@ export function isListedState(value: unknown): value is string {
 }
 
 /**
- * Stores the state the page's form gave, when its token is good and the state is listed.
- * Otherwise changes nothing. Returns whether it was stored, and never which part failed.
+ * Stores the state the page's form gave, on the one row its token belongs to, when the token is
+ * good and the state is listed. Otherwise changes nothing. Returns whether it was stored, and never
+ * which part failed.
  */
 export async function saveState(
   db: Db,
@@ -289,8 +280,9 @@ export async function saveState(
   if (typeof token !== "string" || !TOKEN_SHAPE.test(token) || !isListedState(state)) {
     return false;
   }
-  const saved = await systemRun(db, (tx) =>
-    tx
+  const saved = await systemRun(db, async (tx) => {
+    await lockCap(tx);
+    return tx
       .update(waitlist)
       .set({ state })
       .where(
@@ -299,23 +291,25 @@ export async function saveState(
           gt(waitlist.stateTokenExpiresAt, now),
         ),
       )
-      .returning({ id: waitlist.id }),
-  );
+      .returning({ id: waitlist.id });
+  });
   return saved.length > 0;
 }
 
 /** One invitation inviteNext made, for the owner to send from his own mailbox. */
 export interface Invitation {
   email: string;
-  /** Two letters, or null when the person did not give one. */
+  /** Two letters from the address's earliest row, or null when that row has none. */
   state: string | null;
   /** The token for /join/<token>. Kept nowhere: only its hash is stored. */
   token: string;
 }
 
 /**
- * Gives invitations to the oldest rows that have no live invitation, at most `count` and at most
- * the room left, as the owner role and under the cap's lock. Each holds a place from now for
+ * Gives invitations to the addresses whose earliest row is oldest, among those with no live
+ * invitation on any row, one invitation an address however many rows it has, at most `count` and
+ * at most the room left, as the owner role and under the cap's lock. The invitation is stored on
+ * the address's earliest row and carries that row's state. Each holds a place from now for
  * WAITLIST_INVITE_DAYS. With no cap set, only `count` limits it. Sends nothing.
  */
 export async function inviteNext(
@@ -330,16 +324,31 @@ export async function inviteNext(
   }
   return systemRun(db, async (tx) => {
     await lockCap(tx);
-    const { room } = roomOf(settings.SIGNUP_CAP, await placesTaken(tx, settings, now));
+    const { room } = roomOf(settings.SIGNUP_CAP, await placesTaken(tx, now));
     const most = room === undefined ? wanted : Math.min(wanted, room);
     if (most === 0) {
       return [];
     }
-    const next = await tx
-      .select({ id: waitlist.id, email: waitlist.email, state: waitlist.state })
+    const invited = tx
+      .select({ key: waitlist.emailKey })
       .from(waitlist)
-      .where(or(isNull(waitlist.inviteTokenHash), lte(waitlist.inviteExpiresAt, now)))
-      .orderBy(asc(waitlist.createdAt), asc(waitlist.id))
+      .where(and(isNotNull(waitlist.inviteTokenHash), gt(waitlist.inviteExpiresAt, now)));
+    // Each address's earliest row, then the oldest of those.
+    const earliest = tx
+      .selectDistinctOn([waitlist.emailKey], {
+        id: waitlist.id,
+        email: waitlist.email,
+        state: waitlist.state,
+        createdAt: waitlist.createdAt,
+      })
+      .from(waitlist)
+      .where(notInArray(waitlist.emailKey, invited))
+      .orderBy(waitlist.emailKey, asc(waitlist.createdAt), asc(waitlist.id))
+      .as("earliest");
+    const next = await tx
+      .select()
+      .from(earliest)
+      .orderBy(asc(earliest.createdAt), asc(earliest.id))
       .limit(most);
     const expiresAt = new Date(now.getTime() + settings.WAITLIST_INVITE_DAYS * DAY_MS);
     const made: Invitation[] = [];
@@ -380,11 +389,12 @@ export async function invitationIsLive(db: Db, token: string, now: Date): Promis
 }
 
 /**
- * Takes an invitation: removes the row, which uses the invitation up, and makes an ordinary
- * sign-up for its address, both or neither. The place moves from the invitation to the sign-up,
- * which holds it by the usual rule. Returns the sign-up's code, or undefined for a used, stale
- * or unknown token, which are not told apart. The sign-up keeps no network address: it did not
- * come from the form, and the row was counted against its address when it was made.
+ * Takes an invitation: removes every row of its address, which uses the invitation up, and makes
+ * a sign-up for the address that holds a place (signups.holds_place), both or neither. The place
+ * moves from the invitation to the sign-up, which keeps it until it is used or its day is over.
+ * Returns the sign-up's code, or undefined for a used, stale or unknown token, which are not told
+ * apart. The sign-up keeps no network address: it did not come from the form, and the rows were
+ * counted against their addresses when they were made.
  */
 export async function joinFromInvitation(
   db: Db,
@@ -396,26 +406,29 @@ export async function joinFromInvitation(
   }
   return systemRun(db, async (tx) => {
     await lockCap(tx);
-    // Only one tap can win this delete.
     const [taken] = await tx
-      .delete(waitlist)
+      .select({ email: waitlist.email, emailKey: waitlist.emailKey })
+      .from(waitlist)
       .where(
         and(
           eq(waitlist.inviteTokenHash, inviteTokenHash(token)),
           gt(waitlist.inviteExpiresAt, now),
         ),
       )
-      .returning({ email: waitlist.email });
+      .limit(1);
     if (!taken) {
       return undefined;
     }
-    return storeSignUp(tx, { email: taken.email, addressHash: undefined, now });
+    // Two taps on one link take turns on the cap's lock, so the second finds no row.
+    await tx.delete(waitlist).where(eq(waitlist.emailKey, taken.emailKey));
+    return storeSignUp(tx, { email: taken.email, addressHash: undefined, now, holdsPlace: true });
   });
 }
 
 /**
- * Clears state tokens and invitations that have run out, in housekeeping. A row itself stays
- * until it is taken by an invitation or the owner removes it (docs/waitlist.md).
+ * Clears state tokens and invitations that have run out, in housekeeping. The caller holds the
+ * cap's lock (Account.sweep), so this never takes rows in another order than inviteNext. A row
+ * itself stays until its address takes an invitation or the owner removes it (docs/waitlist.md).
  */
 export async function sweepWaitlist(tx: Tx, now: Date): Promise<void> {
   await tx
