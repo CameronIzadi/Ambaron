@@ -1102,6 +1102,37 @@ describe("news a check reports until its alert settles it", () => {
     expect(await checkNow(h, id)).toMatchObject({ checked: 1, found: 0 });
   });
 
+  it("keeps what a check wrote when its event cannot be handed over, and the next check offers the car", async () => {
+    const { h, phone, scope, answer } = await setup();
+    const id = await runningSearch(h, scope);
+    newCar(h);
+    answer.now = sendCars();
+    const texts = h.messaging.bodies(phone).length;
+    const lines: string[] = [];
+    vi.spyOn(h.ambaron.router, "ingest").mockRejectedValueOnce(new Error("the database went away"));
+    h.clock.advanceMinutes(1);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(searches).set({ nextCheckAt: h.clock.now() }).where(eq(searches.id, id)),
+    );
+    expect(await checkFor(h, undefined, (line) => lines.push(line)).run()).toMatchObject({
+      found: 1,
+    });
+    expect(lines).toEqual([
+      "searches: a check found cars and its event could not be handed to the router",
+    ]);
+    // The result was committed before the hand-over: the car is stored, unsettled, and the
+    // search has moved on.
+    expect((await carsOf(h, id)).map((car) => car.status)).toEqual(["considered"]);
+    expect((await searchRow(h, id))?.lastCheckedAt).not.toBeNull();
+    expect(alertRequests(h)).toEqual([]);
+
+    // The next check finds no fresh car, and offers this one from the backlog.
+    h.clock.advanceMinutes(60);
+    expect(await checkNow(h, id)).toMatchObject({ found: 1 });
+    expect((await carsOf(h, id))[0]?.status).toBe("shown");
+    expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
+  });
+
   it("puts the drop under the price on its card, from the stored row, and measures the next from the new price", async () => {
     expect(dropLine(24_880, 25_480)).toBe("Down $600 from $25,480");
     expect(dropLine(25_480, 25_480)).toBeNull();
