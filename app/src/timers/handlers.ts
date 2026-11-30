@@ -265,11 +265,11 @@ export class TimerHandlers {
       if (running.length === 0) {
         return { skip: "no search is running" };
       }
-      // Pacing (docs/alerts.md, rule 13), read under the lock with the rest. The ordinary question
-      // goes on "open"; any question goes on "question" once it is due, in the words with an easy
-      // way out, as the last text of the stretch; the paced one goes on nothing else; and the
-      // pause goes only on "open", so a buyer in a stretch keeps their searches, whose checks
-      // are held, until they text.
+      // Pacing (docs/alerts.md, rule 13), read under the lock with the rest. In a stretch the
+      // ordinary timers do not run, whatever its rung: the only question of a stretch is the paced
+      // one, sent on "question" once it is due, and the pause waits, so a buyer in a stretch keeps
+      // their searches until they text. Outside a stretch the ordinary question and the pause go
+      // on "open" alone (a stored critical or opted_out holds them).
       const now = this.deps.clock.now();
       const pacing = await pacingNow(
         tx,
@@ -280,15 +280,16 @@ export class TimerHandlers {
         },
         this.deps.pacing,
       );
-      const questionDue = pacing.state === "question" && now.getTime() >= pacing.dueAt.getTime();
-      if (about.data.step === "ask") {
-        if (questionDue) {
-          return { body: STILL_LOOKING_PACED_TEXT };
-        }
-        return pacing.state === "open" && !paced ? { body: STILL_LOOKING_TEXT } : { skip: "paced" };
+      if (paced) {
+        return pacing.state === "question" && now.getTime() >= pacing.dueAt.getTime()
+          ? { body: STILL_LOOKING_PACED_TEXT }
+          : { skip: "paced" };
       }
-      if (pacing.state !== "open") {
+      if (pacing.inStretch || pacing.state !== "open") {
         return { skip: "paced" };
+      }
+      if (about.data.step === "ask") {
+        return { body: STILL_LOOKING_TEXT };
       }
       await tx
         .update(searches)

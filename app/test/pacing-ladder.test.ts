@@ -13,7 +13,7 @@ import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { ALERT_NOTE_HEAD, ALERT_NOTE_UNANSWERED } from "../src/alerts/runner.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { actions, conversations, type ProviderHealth, timers } from "../src/db/schema.js";
+import { actions, conversations, type ProviderHealth, searches, timers } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { pacingNow } from "../src/timers/pacing.js";
 import { healthCountLine, TimerSweep } from "../src/timers/sweep.js";
@@ -390,6 +390,86 @@ describe("the timers while pacing holds the buyer", () => {
     expect(h.messaging.bodies(phone)).not.toContain(STILL_LOOKING_PAUSED_TEXT);
     expect(h.messaging.bodies(phone)).not.toContain(STILL_LOOKING_TEXT);
     // About thirty housekeeping passes; the limit is there to end a hang.
+  }, 120_000);
+
+  it("never pause a search in a stretch, even on an open rung, planned or already waiting (Sol's first sequence)", async () => {
+    const { h, phone, scope } = await setup();
+    const id = await runningSearch(h, scope, { id: NO_SPREAD });
+    // The buyer was asked on Saturday morning, and that question started a stretch.
+    const asked = ny("2026-11-14", "10:00");
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(searches).set({ idleAskedAt: asked }).where(eq(searches.id, id)),
+    );
+    await unaskedText(h, scope, asked);
+    await setHealth(h, scope, { status: "at_risk", pacedSince: asked });
+    // Nine days on, past the seven before a pause, the ladder's first rung is open.
+    advanceTo(h, ny("2026-11-23", "10:00"));
+    expect(await pacing(h, scope)).toEqual({ state: "open", inStretch: true });
+    await housekeep(h);
+    const planned = () =>
+      systemRun(h.ambaron.db, (tx) =>
+        tx.select().from(timers).where(eq(timers.customerId, scope.customerId)),
+      );
+    expect(await planned()).toEqual([]);
+    // A pause planned before the stretch began, and due now, is held when it fires.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.insert(timers).values({
+        customerId: scope.customerId,
+        kind: "still_looking",
+        dueAt: h.clock.now(),
+        dedupeKey: `test-pause-${randomUUID()}`,
+        subjectAt: asked,
+        data: { step: "pause", searchIds: [id] },
+      }),
+    );
+    await housekeep(h);
+    expect((await planned()).map((timer) => timer.outcome)).toEqual(["skipped: paced"]);
+    const [search] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(searches).where(eq(searches.id, id)),
+    );
+    expect(search?.status).toBe("active");
+    expect(h.messaging.bodies(phone)).not.toContain(STILL_LOOKING_PAUSED_TEXT);
+  });
+
+  it("ask no ordinary question in a stretch, so its one question is the paced one (Sol's second sequence)", async () => {
+    const { h, phone, scope } = await setup();
+    const id = await runningSearch(h, scope, { id: NO_SPREAD });
+    // A stretch began on 1 December; by 4 December, 21 days after the buyer's last text, the
+    // ladder's second rung is open.
+    await unaskedText(h, scope, ny("2026-12-01", "09:00"));
+    await setHealth(h, scope, { status: "at_risk", pacedSince: ny("2026-12-01", "09:00") });
+    await unaskedText(h, scope, ny("2026-12-01", "09:05"));
+    advanceTo(h, ny("2026-12-04", "10:00"));
+    expect(await pacing(h, scope)).toEqual({ state: "open", inStretch: true });
+    await housekeep(h);
+    expect(
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.select().from(timers).where(eq(timers.customerId, scope.customerId)),
+      ),
+    ).toEqual([]);
+    // An ordinary question planned before the stretch began, and due now, is held when it fires.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.insert(timers).values({
+        customerId: scope.customerId,
+        kind: "still_looking",
+        dueAt: h.clock.now(),
+        dedupeKey: `test-ask-${randomUUID()}`,
+        subjectAt: ny("2026-11-13", "10:00"),
+        data: { step: "ask", searchIds: [id] },
+      }),
+    );
+    await housekeep(h);
+    // The rung lets one more text through: an alert would take it, and with it the ladder comes
+    // to its question, which is the only one asked.
+    await unaskedText(h, scope, ny("2026-12-04", "10:05"));
+    for (const day of ["05", "06", "07", "08", "09", "10"]) {
+      advanceTo(h, ny(`2026-12-${day}`, "10:00"));
+      await housekeep(h);
+    }
+    const questions = h.messaging
+      .bodies(phone)
+      .filter((body) => body === STILL_LOOKING_TEXT || body === STILL_LOOKING_PACED_TEXT);
+    expect(questions).toEqual([STILL_LOOKING_PACED_TEXT]);
   }, 120_000);
 
   it("ask the ordinary question after 21 quiet days and pause after it, unchanged, for a healthy conversation", async () => {

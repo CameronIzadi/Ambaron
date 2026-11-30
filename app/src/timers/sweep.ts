@@ -258,9 +258,10 @@ export class TimerSweep {
     }
     // Pacing (docs/alerts.md, rule 13), read under the buyer's lock. When the ladder has come
     // to its one question, that question is planned, due when the ladder says, whether or not
-    // the buyer has been quiet for IDLE_ASK_DAYS. Otherwise an ordinary step is planned only on
-    // "open": the question and the pause are unasked texts like any other, and a buyer in a
-    // stretch keeps their searches running, with every check held, until they text.
+    // the buyer has been quiet for IDLE_ASK_DAYS. In a stretch nothing ordinary is planned, on
+    // any rung: its only question is the paced one, and a buyer in a stretch keeps their searches
+    // running until they text. Outside one, an ordinary step is planned only on "open".
+    // `ordinary` says whether the ordinary question or pause may be planned now.
     const pacing = await pacingNow(
       tx,
       { customerId: buyer.customerId, timezone: buyer.timezone, now },
@@ -271,11 +272,12 @@ export class TimerSweep {
         ? 0
         : this.planStep(tx, buyer, "ask", pacing.pacedSince, ids, now, pacing.dueAt);
     }
+    const ordinary = pacing.state === "open" && !pacing.inStretch;
     if (askedAt) {
       if (buyer.unaskedOffAt || now.getTime() < askedAt.getTime() + idle.pauseDays * DAY_MS) {
         return 0;
       }
-      if (pacing.state !== "open") {
+      if (!ordinary) {
         return 0;
       }
       const asked = running.filter((row) => row.idleAskedAt !== null).map((row) => row.id);
@@ -339,7 +341,7 @@ export class TimerSweep {
         );
       return 0;
     }
-    if (pacing.state !== "open") {
+    if (!ordinary) {
       return 0;
     }
     return this.planStep(tx, buyer, "ask", since, ids, now);
