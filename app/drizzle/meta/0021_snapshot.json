@@ -1,5 +1,5 @@
 {
-  "id": "a690e2bf-f7da-4ca0-8b41-14ec2a403507",
+  "id": "3d76b24d-0721-40f4-870d-cc2135121fb4",
   "prevId": "c195ee3e-b122-4b74-b1ff-cb95d27a2503",
   "version": "7",
   "dialect": "postgresql",
@@ -72,6 +72,12 @@
         "failure_code": {
           "name": "failure_code",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failure_at": {
+          "name": "failure_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
@@ -5020,6 +5026,127 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.pass_notices": {
+      "name": "pass_notices",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pass_id": {
+          "name": "pass_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action_id": {
+          "name": "action_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reserved_action_id": {
+          "name": "reserved_action_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "done_at": {
+          "name": "done_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "done": {
+          "name": "done",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "pass_notices_pass_kind": {
+          "name": "pass_notices_pass_kind",
+          "columns": [
+            {
+              "expression": "pass_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "pass_notices_open": {
+          "name": "pass_notices_open",
+          "columns": [
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"pass_notices\".\"done_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "pass_notices_customer_id_customers_id_fk": {
+          "name": "pass_notices_customer_id_customers_id_fk",
+          "tableFrom": "pass_notices",
+          "tableTo": "customers",
+          "columnsFrom": [
+            "customer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.passes": {
       "name": "passes",
       "schema": "",
@@ -5141,6 +5268,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "end_question_action_id": {
+          "name": "end_question_action_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "refund_case": {
           "name": "refund_case",
           "type": "text",
@@ -5204,6 +5337,18 @@
         "refund_requested_at": {
           "name": "refund_requested_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refund_replayed_at": {
+          "name": "refund_replayed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refund_detail": {
+          "name": "refund_detail",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -5352,7 +5497,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },

@@ -347,8 +347,13 @@ export const actions = pgTable(
     policyReason: text("policy_reason").notNull(),
     providerRef: text("provider_ref"),
     error: text("error"),
-    /** The structured reason beside `error` when a failed email to a dealer is ours (OurFailureCode). */
+    /**
+     * The structured reason beside `error` when a failed email to a dealer is ours
+     * (OurFailureCode), and when it was found: both written by owner code alone, since they are
+     * what a refund for a failure of ours rests on (docs/pass.md).
+     */
     failureCode: text("failure_code").$type<OurFailureCode>(),
+    failureAt: ts("failure_at"),
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
     sentAt: ts("sent_at"),

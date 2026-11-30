@@ -73,26 +73,46 @@ export type ProviderRefundStatus =
   | "canceled";
 
 /**
- * Where a pass's refund of ours stands: owed (decided, not yet sent, waiting for the payment's
- * present state), requested (sent; Stripe's record says what became of it), gone_through (Stripe
- * says it succeeded), stopped (no refund from us after all: the payment was disputed or already
- * refunded by someone else), or needs_owner (one of the outcomes Stripe's pages make the
- * company's to act on, listed by `npm run passes -- owed`).
+ * Where a pass's refund stands: owed (decided, not yet sent, waiting for the payment's present
+ * state), requested (a send is recorded; Stripe's record says what became of it), gone_through
+ * (Stripe says ours succeeded), stopped (no refund from us after all: the payment was disputed,
+ * refunded in full by someone else, or paid another way by the owner), or needs_owner (an outcome
+ * code does not settle by itself, listed by `npm run passes -- owed`). Only forward: a trigger in
+ * the pass_end_rights migration holds the moves (docs/pass.md, rule 12).
  */
 export type RefundState = "owed" | "requested" | "gone_through" | "stopped" | "needs_owner";
 
+/** Why a refund stopped: only with the state stopped. */
+export const STOPPED_REASONS = ["disputed", "refunded_elsewhere", "paid_another_way"] as const;
+
+/**
+ * Why a refund needs the owner: only with the state needs_owner (docs/pass.md, "Every outcome of
+ * a refund"). balance_short: Stripe holds ours pending for the balance; balance_gave_up: it failed
+ * for the balance after 45 days; requires_action, stopped_by_hand (cancelled in the Dashboard),
+ * returned (the bank sent it back): Stripe's record of ours; mismatch: the payment or what was
+ * captured is not what the pass recorded; unknown_after_a_day, unknown_after_replay: no refund
+ * of ours is known and no more may be sent; refused: Stripe refused the request (its code in
+ * refund_detail); found_other_refunds: the payment has refunds nobody here made, so code sends
+ * nothing; ambiguous_refunds: more than one could be ours; provider_refund_failed: a refund made
+ * at the provider that had closed the pass later failed.
+ */
+export const OWNER_REASONS = [
+  "balance_short",
+  "balance_gave_up",
+  "requires_action",
+  "returned",
+  "stopped_by_hand",
+  "mismatch",
+  "unknown_after_a_day",
+  "unknown_after_replay",
+  "refused",
+  "found_other_refunds",
+  "ambiguous_refunds",
+  "provider_refund_failed",
+] as const;
+
 /** Why a refund stopped or needs the owner, in the outcomes table's words (docs/pass.md). */
-export type RefundReason =
-  | "disputed"
-  | "refunded_elsewhere"
-  | "balance_short"
-  | "requires_action"
-  | "returned"
-  | "stopped_by_hand"
-  | "mismatch"
-  | "unknown_after_a_day"
-  | "refused"
-  | "paid_another_way";
+export type RefundReason = (typeof STOPPED_REASONS)[number] | (typeof OWNER_REASONS)[number];
 
 /**
  * One row for each checkout Ambaron made for a Buying Pass (docs/pass.md). Written only by
@@ -106,7 +126,7 @@ export const passes = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     customerId: uuid("customer_id")
       .notNull()
-      .references(() => customers.id),
+      .references(() => customers.id, { onDelete: "cascade" }),
     status: text("status").$type<PassStatus>().notNull().default("offered"),
     endReason: text("end_reason").$type<PassEndReason>(),
     /** The adapter whose ids these are, as billing_accounts.provider: "stripe" or "stand-in". */
@@ -143,6 +163,11 @@ export const passes = pgTable(
     endAskedAt: ts("end_asked_at"),
     /** The key of the text that asked the question, so the YES can be matched to it. */
     endQuestionKey: text("end_question_key"),
+    /**
+     * The question's own action, paired with the customer id by a foreign key: the one the owner
+     * recorded for this request, never one a run wrote under the same key.
+     */
+    endQuestionActionId: uuid("end_question_action_id"),
     /** Why the pass is refunded in full, once that is decided or found, or null. */
     refundCase: text("refund_case").$type<PassRefundCase>(),
     refundDecidedAt: ts("refund_decided_at"),
@@ -163,7 +188,19 @@ export const passes = pgTable(
     refundAmountCents: integer("refund_amount_cents"),
     providerRefundId: text("provider_refund_id"),
     providerRefundStatus: text("provider_refund_status").$type<ProviderRefundStatus>(),
+    /**
+     * When the one request left, on the database's clock, written at the door immediately before
+     * it (docs/pass.md, rule 12). Null while no request has left. The 24 hours a key is kept are
+     * counted from it.
+     */
     refundRequestedAt: ts("refund_requested_at"),
+    /** When the one permitted replay of the same keyed request left, or null. */
+    refundReplayedAt: ts("refund_replayed_at"),
+    /**
+     * What the owner's list shows beside a needs_owner reason: Stripe's code for a refusal, or what
+     * the read of the payment's refunds showed (counts and statuses, in code's words).
+     */
+    refundDetail: text("refund_detail"),
     /**
      * For a refund the bank returned, that the owner paid the buyer another way: who, how, in
      * his own words, and when it was recorded (`npm run passes -- paid-another-way`). No money
@@ -186,6 +223,47 @@ export const passes = pgTable(
       .on(t.provider, t.providerPaymentId)
       .where(sql`${t.providerPaymentId} is not null`),
     index("passes_live_ends").on(t.endsAt).where(sql`${t.status} = 'live'`),
+  ],
+);
+
+/**
+ * The texts about a pass the buyer did not ask for (docs/pass.md, rule 14): the money notices, the
+ * text that a pass is live, and the two texts about its end.
+ */
+export type PassNoticeKind =
+  | "refund_gone_through"
+  | "disputed"
+  | "refunded_elsewhere"
+  | "our_failure"
+  | "pass_live"
+  | "pass_ending"
+  | "pass_ended";
+
+/**
+ * One text about a pass the buyer did not ask for, kept so that nothing of it is lost to STOP or
+ * the night (docs/pass.md, rule 14): its own action when one was recorded (null when it was kept
+ * for a buyer who had said STOP before it was written), the catch-up text it was reserved for,
+ * and when it was settled, told or dropped as no longer true. Written only by owner code
+ * (src/billing/pass-store.ts); the run role has no right on it.
+ */
+export const passNotices = pgTable(
+  "pass_notices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    passId: uuid("pass_id").notNull(),
+    kind: text("kind").$type<PassNoticeKind>().notNull(),
+    actionId: uuid("action_id"),
+    reservedActionId: uuid("reserved_action_id"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    doneAt: ts("done_at"),
+    done: text("done").$type<"told" | "dropped">(),
+  },
+  (t) => [
+    uniqueIndex("pass_notices_pass_kind").on(t.passId, t.kind),
+    index("pass_notices_open").on(t.customerId).where(sql`${t.doneAt} is null`),
   ],
 );
 

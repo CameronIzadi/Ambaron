@@ -10,13 +10,21 @@ ALTER TABLE passes DROP CONSTRAINT passes_end_reason_check;
 ALTER TABLE passes ADD CONSTRAINT passes_end_reason_check
   CHECK (end_reason IS NULL OR end_reason IN ('expired', 'purchased', 'cancelled', 'refunded', 'disputed', 'checkout_expired'));
 --> statement-breakpoint
--- A request to end a pass waits only on a live pass, and has its reason, its time and the key of
--- its question together or none of them.
+-- A request to end a pass waits only on a live pass, and has its reason, its time, the key of its
+-- question and the question's own action together or none of them.
 ALTER TABLE passes ADD CONSTRAINT passes_end_asked_check
   CHECK ((end_asked_reason IS NULL OR end_asked_reason IN ('cancel', 'bought_a_car'))
     AND (end_asked_reason IS NULL) = (end_asked_at IS NULL)
     AND (end_asked_reason IS NULL) = (end_question_key IS NULL)
+    AND (end_asked_reason IS NULL) = (end_question_action_id IS NULL)
     AND (end_asked_reason IS NULL OR status = 'live'));
+--> statement-breakpoint
+-- The question is the action the owner recorded for it, paired with the customer id, so a text a
+-- run wrote under the same key is never taken for it (Sol's finding 6). The buyer's deletion
+-- removes the action with the buyer; then the link is cleared and nothing else.
+ALTER TABLE passes ADD CONSTRAINT passes_end_question_same_customer
+  FOREIGN KEY (customer_id, end_question_action_id) REFERENCES actions (customer_id, id)
+  ON DELETE SET NULL (end_question_action_id);
 --> statement-breakpoint
 -- A refund's case is one of its words and has the time it was decided or found; a pass refunded
 -- by us or at the provider has ended with the reason refunded, or ended for another reason
@@ -28,18 +36,70 @@ ALTER TABLE passes ADD CONSTRAINT passes_refund_check
     AND (refund_made_at IS NULL OR refund_case IS NOT NULL)
     AND (refunded_cents IS NULL OR refunded_cents >= 0));
 --> statement-breakpoint
--- A refund of ours has its state and its amount from the moment it is decided, and a state and a
--- reason are each one of their words (docs/pass.md, rule 12, and the outcomes table there).
+-- A refund has its state and its amount from the moment it is decided; a state is one of its words;
+-- a reason belongs to its state (stopped or needs_owner, each with its own words, and no reason for
+-- any other state); the amount is never more than was paid; a detail for the owner only with
+-- needs_owner; a replay only after a first request (docs/pass.md, rule 12, and "Every outcome of a
+-- refund"). A refund made at the provider has a state only when its question is reopened for the
+-- owner, and when it is closed again.
 ALTER TABLE passes ADD CONSTRAINT passes_refund_state_check
   CHECK ((refund_state IS NULL OR refund_state IN ('owed', 'requested', 'gone_through', 'stopped', 'needs_owner'))
-    AND (refund_reason IS NULL OR refund_reason IN ('disputed', 'refunded_elsewhere', 'balance_short',
-      'requires_action', 'returned', 'stopped_by_hand', 'mismatch', 'unknown_after_a_day', 'refused',
-      'paid_another_way'))
-    AND (refund_state IS NULL OR coalesce(refund_case IN ('cancel_before_outreach', 'our_failure'), false))
+    AND (refund_state IS NULL
+      OR coalesce(refund_case IN ('cancel_before_outreach', 'our_failure'), false)
+      OR coalesce(refund_case = 'at_provider' AND refund_state IN ('needs_owner', 'stopped'), false))
     AND ((refund_state IS NULL) = (refund_amount_cents IS NULL))
-    AND (refund_amount_cents IS NULL OR refund_amount_cents >= 0)
+    AND (refund_amount_cents IS NULL
+      OR (refund_amount_cents >= 0 AND refund_amount_cents <= coalesce(amount_paid_cents, 0)))
     AND (provider_refund_status IS NULL OR provider_refund_status IN ('pending', 'requires_action',
-      'succeeded', 'failed', 'canceled')));
+      'succeeded', 'failed', 'canceled'))
+    AND (coalesce(refund_state = 'stopped' AND refund_reason IN ('disputed', 'refunded_elsewhere',
+          'paid_another_way'), false)
+      OR coalesce(refund_state = 'needs_owner' AND refund_reason IN ('balance_short', 'balance_gave_up',
+          'requires_action', 'returned', 'stopped_by_hand', 'mismatch', 'unknown_after_a_day',
+          'unknown_after_replay', 'refused', 'found_other_refunds', 'ambiguous_refunds',
+          'provider_refund_failed'), false)
+      OR (coalesce(refund_state NOT IN ('stopped', 'needs_owner'), true) AND refund_reason IS NULL))
+    AND (refund_detail IS NULL
+      OR (refund_state = 'needs_owner' AND length(refund_detail) BETWEEN 1 AND 200))
+    AND (refund_replayed_at IS NULL OR refund_requested_at IS NOT NULL));
+--> statement-breakpoint
+-- A refund moves only forward, for every role, the owner too, and its amount never changes once
+-- set (Sol's finding 11): not yet decided to owed, to gone through for a pass that took no money,
+-- or to the owner for a refund made at the provider that later failed; owed to requested, gone
+-- through, stopped or the owner; requested to gone through, stopped or the owner; the owner's to
+-- gone through or stopped, and back to requested only from a short balance Stripe then processes;
+-- gone through to the owner only when Stripe later fails it; a refund made elsewhere to the owner
+-- when it later fails. Stopped otherwise is final.
+CREATE FUNCTION passes_refund_moves() RETURNS trigger
+  LANGUAGE plpgsql
+  AS $$
+BEGIN
+  IF OLD.refund_amount_cents IS NOT NULL
+     AND NEW.refund_amount_cents IS DISTINCT FROM OLD.refund_amount_cents THEN
+    RAISE EXCEPTION 'a refund''s amount does not change once it is set';
+  END IF;
+  IF NEW.refund_state IS NOT DISTINCT FROM OLD.refund_state THEN
+    RETURN NEW;
+  END IF;
+  IF NOT (
+       (OLD.refund_state IS NULL AND NEW.refund_state IN ('owed', 'gone_through', 'needs_owner'))
+    OR (OLD.refund_state = 'owed' AND NEW.refund_state IN ('requested', 'gone_through', 'stopped', 'needs_owner'))
+    OR (OLD.refund_state = 'requested' AND NEW.refund_state IN ('gone_through', 'stopped', 'needs_owner'))
+    OR (OLD.refund_state = 'needs_owner' AND NEW.refund_state IN ('gone_through', 'stopped'))
+    OR (OLD.refund_state = 'needs_owner' AND OLD.refund_reason = 'balance_short'
+        AND NEW.refund_state = 'requested')
+    OR (OLD.refund_state = 'gone_through' AND NEW.refund_state = 'needs_owner')
+    OR (OLD.refund_state = 'stopped' AND OLD.refund_reason = 'refunded_elsewhere'
+        AND NEW.refund_state = 'needs_owner')
+  ) THEN
+    RAISE EXCEPTION 'a refund moves only forward';
+  END IF;
+  RETURN NEW;
+END
+$$;
+--> statement-breakpoint
+CREATE TRIGGER passes_refund_moves BEFORE UPDATE ON passes
+  FOR EACH ROW EXECUTE FUNCTION passes_refund_moves();
 --> statement-breakpoint
 -- A refund the owner paid another way names who, how and when, all three, only with that reason.
 ALTER TABLE passes ADD CONSTRAINT passes_paid_another_way_check
@@ -52,8 +112,10 @@ ALTER TABLE passes ADD CONSTRAINT passes_paid_another_way_check
 -- "The payment cannot be found" is ruled out, not a state (the changes of 2026-11-30, B.4): a pass
 -- that was ever bought (live, or ended after being live) has its payment's id, unless a code made it
 -- free.
+-- An explicit zero: a NULL amount does not pass (Sol's finding 11).
 ALTER TABLE passes ADD CONSTRAINT passes_bought_has_payment
-  CHECK (bought_at IS NULL OR provider_payment_id IS NOT NULL OR amount_paid_cents = 0);
+  CHECK (bought_at IS NULL OR provider_payment_id IS NOT NULL
+    OR coalesce(amount_paid_cents = 0, false));
 --> statement-breakpoint
 -- The run role reads what a buyer's own run says of a pass: now also whether a question to end it
 -- is waiting, and since when. Nothing of the provider's word or the key.
@@ -84,9 +146,10 @@ ALTER TABLE actions ADD CONSTRAINT actions_kind_check
 ALTER TABLE actions ADD CONSTRAINT actions_refund_names_pass
   CHECK (kind <> 'refund.make' OR refund_pass_id IS NOT NULL);
 --> statement-breakpoint
--- On passes_customer_and_id, which the dealer list's rights made.
+-- On passes_customer_and_id, which the dealer list's rights made. The buyer's deletion removes the
+-- pass and its refunds with the buyer.
 ALTER TABLE actions ADD CONSTRAINT actions_refund_pass_same_customer
-  FOREIGN KEY (customer_id, refund_pass_id) REFERENCES passes (customer_id, id);
+  FOREIGN KEY (customer_id, refund_pass_id) REFERENCES passes (customer_id, id) ON DELETE CASCADE;
 --> statement-breakpoint
 -- One refund of a pass on its way at a time: approved or being sent. One that ended unknown is
 -- never sent again, and a new one is recorded only after the provider's own record of the
@@ -166,12 +229,41 @@ $$;
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION dealer_emails_seq_given() FROM PUBLIC;
 --> statement-breakpoint
--- Why a failed email to a dealer is a failure of ours, beside the fixed words of its error
--- (docs/pass.md, "When a failure of ours prevents outreach"): only on a failed email.send, and only
--- one of OurFailureCode's four words. The outbox writes it in the step that settles the failure,
--- as the run role does the error, so the run role may write this one column too.
+-- Why a failed email to a dealer is a failure of ours, beside the fixed words of its error, and
+-- when it was found (docs/pass.md, "When a failure of ours prevents outreach"): only on a failed
+-- email.send, only one of OurFailureCode's four words, and the two together. They are what a
+-- refund for a failure of ours rests on, so only owner code writes them (the outbox, after the
+-- failure is settled): the run role has no right on either (Sol's finding 6).
 ALTER TABLE actions ADD CONSTRAINT actions_failure_code_check
-  CHECK (failure_code IS NULL OR (kind = 'email.send' AND status = 'failed'
-    AND failure_code IN ('provider_refused', 'email_fault', 'channel_off', 'waited_too_long')));
+  CHECK ((failure_code IS NULL) = (failure_at IS NULL)
+    AND (failure_code IS NULL OR (kind = 'email.send' AND status = 'failed'
+      AND failure_code IN ('provider_refused', 'email_fault', 'channel_off', 'waited_too_long'))));
 --> statement-breakpoint
-GRANT UPDATE (failure_code) ON actions TO ambaron_app;
+-- Each text about a pass the buyer did not ask for, kept so that nothing of it is lost to STOP or
+-- the night (docs/pass.md, rule 14). Only the owner writes it: the run role has no right at all, so
+-- nothing a run writes decides what the catch-up tells. Every link is paired with the customer id;
+-- the buyer's deletion removes the rows with the buyer, and an action's removal clears only its
+-- link.
+ALTER TABLE pass_notices ADD CONSTRAINT pass_notices_check
+  CHECK (kind IN ('refund_gone_through', 'disputed', 'refunded_elsewhere', 'our_failure', 'pass_live',
+      'pass_ending', 'pass_ended')
+    AND (done IS NULL OR done IN ('told', 'dropped'))
+    AND (done IS NULL) = (done_at IS NULL));
+--> statement-breakpoint
+ALTER TABLE pass_notices ADD CONSTRAINT pass_notices_pass_same_customer
+  FOREIGN KEY (customer_id, pass_id) REFERENCES passes (customer_id, id) ON DELETE CASCADE;
+--> statement-breakpoint
+ALTER TABLE pass_notices ADD CONSTRAINT pass_notices_action_same_customer
+  FOREIGN KEY (customer_id, action_id) REFERENCES actions (customer_id, id)
+  ON DELETE SET NULL (action_id);
+--> statement-breakpoint
+ALTER TABLE pass_notices ADD CONSTRAINT pass_notices_reserved_same_customer
+  FOREIGN KEY (customer_id, reserved_action_id) REFERENCES actions (customer_id, id)
+  ON DELETE SET NULL (reserved_action_id);
+--> statement-breakpoint
+ALTER TABLE pass_notices ENABLE ROW LEVEL SECURITY;
+--> statement-breakpoint
+CREATE POLICY customer_scope ON pass_notices FOR ALL TO ambaron_app
+  USING (customer_id = app_customer_id()) WITH CHECK (customer_id = app_customer_id());
+--> statement-breakpoint
+REVOKE ALL ON pass_notices FROM ambaron_app;
