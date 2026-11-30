@@ -188,14 +188,17 @@ describe("save_search and change_search", () => {
     price_max: 26_000,
   };
 
-  it("make the offer from the provider's total, with no second provider call", async () => {
+  it("make the offer from the provider's total, with no second listing search", async () => {
     const h = harness(database, {
       script: searchScript({ "a forester": once("save_search", NARROW) }),
     });
     const buyer = await greetedBuyer(h);
-    const asked = fakeListings(h).queries.length;
+    // The save's statistics calls for the figure against similar cars are its own: the offer
+    // adds no search of listings.
+    const searched = () => fakeListings(h).queries.filter((query) => query.kind === "search");
+    const asked = searched().length;
     await says(h, buyer.phone, "a forester");
-    expect(fakeListings(h).queries.length - asked).toBe(1);
+    expect(searched().length - asked).toBe(1);
     const words = wordsOf(h.messaging.bodies(buyer.phone).at(-1));
     expect(words.split("\n\n").slice(1)).toEqual([
       "Only 2 cars match within 50 miles. Want me to look across Florida? For a car far away at a Florida dealer, I show the all-in price with shipping.",

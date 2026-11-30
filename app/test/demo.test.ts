@@ -211,11 +211,12 @@ describe("the demo's journey", () => {
     }
     // The buyer is on Plus now, so a card whose car code flags ends its facts with the line. The
     // Georgia dealer's fee is not held to Florida's typical range, and the stand-in lists no
-    // recall for a RAV4, so that card has none. The stand-in lists one campaign for a 2024
-    // CR-V and no park warning, so under FLAG_RECALLS=park_warning it is no flag.
+    // recall for a RAV4, so that card has none. The far-away CR-V's dealer lists its fee, and
+    // the stand-in's three campaigns for a 2022 CR-V carry no park warning, so under
+    // FLAG_RECALLS=park_warning its card has no flags line: shipping changes only the estimate.
     expect(
       cards.map((card) => card.split("\n").filter((line) => line.startsWith("Flags: "))),
-    ).toEqual([[], ["Flags: dealer fee not listed"], ["Flags: dealer fee not listed"]]);
+    ).toEqual([[], [], ["Flags: dealer fee not listed"]]);
     expect(changed?.match(/^All in, with shipping: /gm)).toHaveLength(1);
     // The buyer asks; the stand-in model calls the tool, and code texts every item.
     expect(breakdown).toBe(
