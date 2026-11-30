@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { declareForStrictMode } from "../src/agent/arguments.js";
 import { buildContext, TRUST_NOTE } from "../src/agent/context.js";
 import { BASE_ALERT_RULES, BASE_RULES } from "../src/agent/rules/base.js";
+import { DEALER_RUN_RULES } from "../src/agent/rules/dealer-run.js";
 import { FEATURE_RULE_LINES } from "../src/agent/rules/features.js";
 import { PASS_RULE_LINES } from "../src/agent/rules/pass.js";
 import { ALERT_RULES, RULE_PARTS, RULES, withPartLines } from "../src/agent/rules.js";
@@ -30,6 +31,18 @@ describe("what the model is sent that does not vary", () => {
     expect(hash(ALERT_RULES)).toBe(
       "87a9f0a86fc9ba682ed844e328cf258d73ce1c05ef693453ddc6f62ce1f30d31",
     );
+  });
+
+  it("has the rules of a dealer's run and its sentence, word for word", () => {
+    // A dealer's run has rules of its own (src/agent/rules/dealer-run.ts), never the buyer's.
+    expect(hash(DEALER_RUN_RULES)).toBe(
+      "64686cda3b0bf10558140d82b76bd02800ff4cf58c3108140c27fffe5e2e61fa",
+    );
+    expect(hash(`${DEALER_RUN_RULES}\n\nThis run: ${TRUST_NOTE.dealer}`)).toBe(
+      "4ece6a153daf57c6cf7858ca4cb292807b683bfcd6e34cd37043356e7320edee",
+    );
+    // Nothing in it that varies: no figure, no name of a dealer or a car.
+    expect(DEALER_RUN_RULES).not.toMatch(/\d|\$/);
   });
 
   it("has the sentence on what started each kind of run, word for word", () => {

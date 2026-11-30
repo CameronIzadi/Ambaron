@@ -70,14 +70,14 @@ describe("a run a dealer's email starts", () => {
       }
     }
   });
-  it("has no rules yet, so no context is built for it", async () => {
+  it("is never given the buyer's rules or context: without its thread no context is built", async () => {
     await expect(
       buildContext({} as Scope, {
         trust: "dealer",
         clock: new ManualClock(),
         conversationId: "00000000-0000-4000-8000-000000000001",
       }),
-    ).rejects.toThrow("a dealer's run has no rules yet");
+    ).rejects.toThrow("a dealer's run needs its thread and its email");
   });
 });
 
