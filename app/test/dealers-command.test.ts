@@ -645,11 +645,19 @@ describe("log-reply, confirm, withdraw, list and counts", () => {
     const json = command();
     expect(await json.run("counts", "--json")).toBe(0);
     expect(Object.keys(JSON.parse(json.lines[0] ?? "")).sort()).toEqual(
-      ["byReach", "bySiteMaker", "notReachable", "unverifiedStops", "writtenTo"].sort(),
+      [
+        "byReach",
+        "bySiteMaker",
+        "emailsByClass",
+        "notReachable",
+        "unverifiedStops",
+        "writtenTo",
+      ].sort(),
     );
     const plain = command();
     expect(await plain.run("counts")).toBe(0);
     expect(plain.lines).toContain("Dealers with a comparable car, by how they were reached:");
+    expect(plain.lines).toContain("Dealers' emails, by what their run classed them:");
   });
 
   it("shows how to use it for anything else", async () => {

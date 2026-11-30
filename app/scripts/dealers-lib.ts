@@ -809,13 +809,17 @@ async function counts(deps: DealersDeps, json: boolean): Promise<number> {
   for (const row of found.writtenTo.byReply) {
     deps.out(`  ${row.reply}: ${row.dealers}`);
   }
+  deps.out("Dealers' emails, by what their run classed them:");
+  for (const row of found.emailsByClass) {
+    deps.out(`  ${row.class}: ${row.emails}`);
+  }
   deps.out(
     `Stops that closed one thread only (sender not the dealership's): ${found.unverifiedStops}`,
   );
   deps.out("By the maker of the dealer's site:");
   for (const row of found.bySiteMaker) {
     deps.out(
-      `  ${printable(row.siteMaker)}: ${row.dealers} dealers, ${row.notReachable} not reachable (${row.withForm} with a form), ${row.writtenTo} written to, ${row.noReply} no reply, ${row.askedForCallOrText} asked for a call or a text`,
+      `  ${printable(row.siteMaker)}: ${row.dealers} dealers, ${row.notReachable} not reachable (${row.withForm} with a form), ${row.writtenTo} written to, ${row.noReply} no reply, ${row.askedForCallOrText} asked for a call or a text, ${row.needsFreeText} wrote what no fixed reply answers, ${row.quoteInAttachment} sent a price only in an attachment`,
     );
   }
   return 0;
