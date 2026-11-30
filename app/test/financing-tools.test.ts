@@ -390,7 +390,7 @@ describe("record_dealer_financing, in a dealer's run", () => {
       clock: { now: () => NOW },
       offersMax: 6,
       toleranceCents: 200,
-    planSettings: PLAN_SETTINGS,
+      planSettings: PLAN_SETTINGS,
     });
   });
 
