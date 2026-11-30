@@ -9,7 +9,9 @@ import { cleanLabel, cleanRef } from "../core/clean.js";
 import type { Clock } from "../core/clock.js";
 import type { ListingCallKind, ListingCallLedger } from "./calls.js";
 import {
+  type CleanDealer,
   type CleanListing,
+  type DealerQuery,
   type ListingProvider,
   type ListingQuery,
   ListingSearchError,
@@ -78,6 +80,10 @@ export const STOCK_MARKERS: readonly string[] = [
 ];
 
 const NOT_CONNECTED = "no listings provider is connected";
+const NO_DEALER_LOOKUP = "the listings provider has no dealer lookup";
+/** How many dealers one lookup asks for, and how many of the matches are shown. */
+const DEALERS_ASKED = 50;
+const DEALERS_SHOWN = 20;
 const OVER_BUDGET =
   "the day's spending on car listings has reached its cap, so no search runs until tomorrow (UTC)";
 
@@ -413,6 +419,76 @@ export class ListingDesk {
     return { count: count ?? 0, median };
   }
 
+  /**
+   * The provider's dealers matching a name (and a town, kept to on the desk's side, since the
+   * provider takes no town), or a website, for Cameron to choose one to invite (docs/listings.md,
+   * "Dealer lookups"). One call, of its own kind, counted against the day's cap. At most
+   * DEALERS_SHOWN, cleaned; nothing is stored here.
+   */
+  async findDealers(
+    search: { name: string; town?: string | undefined } | { website: string },
+    caller: ListingCaller = {},
+  ): Promise<CleanDealer[]> {
+    const { provider, providerName } = this.provider();
+    const find = provider.findDealers?.bind(provider);
+    if (!find) {
+      throw new ListingSearchError(NO_DEALER_LOOKUP);
+    }
+    let query: DealerQuery;
+    let host: string | undefined;
+    if ("website" in search) {
+      host = websiteHost(search.website);
+      if (!host) {
+        throw new ListingSearchError("a dealer is found by a website written as a web address");
+      }
+      query = { q: host, state: null, limit: DEALERS_ASKED };
+    } else {
+      const words = cleanLabel(search.name, DEALER_NAME_MAX);
+      if (words.length < 2) {
+        throw new ListingSearchError("a dealer is found by a name of at least two letters");
+      }
+      query = { q: words, state: null, limit: DEALERS_ASKED };
+    }
+    const answer = await this.call("dealer_lookup", caller, () => find(query));
+    const data: unknown = answer.data;
+    const rows = isRecord(data) && Array.isArray(data.dealers) ? data.dealers : [];
+    const town =
+      "website" in search ? undefined : cleanLabel(search.town ?? "", NAME_MAX).toLowerCase();
+    const found: CleanDealer[] = [];
+    for (const raw of rows.slice(0, DEALERS_ASKED)) {
+      const dealer = cleanDealer(raw, providerName);
+      if (!dealer || found.some((kept) => kept.ref === dealer.ref)) {
+        continue;
+      }
+      if (town && dealer.city?.toLowerCase() !== town) {
+        continue;
+      }
+      if (host && (dealer.website === null || websiteHost(dealer.website) !== host)) {
+        continue;
+      }
+      found.push(dealer);
+    }
+    return found.slice(0, DEALERS_SHOWN);
+  }
+
+  /** One dealer by the provider's id, cleaned, or null when the provider knows none by it. */
+  async dealer(ref: string, caller: ListingCaller = {}): Promise<CleanDealer | null> {
+    const { provider, providerName } = this.provider();
+    const one = provider.dealer?.bind(provider);
+    if (!one) {
+      throw new ListingSearchError(NO_DEALER_LOOKUP);
+    }
+    const asked = cleanRef(ref, 100);
+    if (asked === undefined || asked !== ref) {
+      throw new ListingSearchError("a dealer is named by the provider's id for it");
+    }
+    const answer = await this.call("dealer_lookup", caller, () => one(asked));
+    const data: unknown = answer.data;
+    const dealer = isRecord(data) ? cleanDealer(data.dealer, providerName) : undefined;
+    // An answer about another dealer than the one asked for is no answer.
+    return dealer && dealer.ref === asked ? dealer : null;
+  }
+
   private provider(): { provider: ListingProvider; providerName: string } {
     const provider = this.deps.provider;
     // The provider's name is stored with every listing, so it is held to the rule for an id.
@@ -508,6 +584,73 @@ export class ListingDesk {
       clearTimeout(timer);
     }
   }
+}
+
+/**
+ * A dealer's website's host, lower case and without a leading "www.", or undefined when the
+ * value is not a web address. Used only to compare two websites, never to reach one.
+ */
+export function websiteHost(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > ADDRESS_MAX) {
+    return undefined;
+  }
+  let url: URL;
+  try {
+    url = new URL(/^https?:\/\//i.test(value.trim()) ? value.trim() : `https://${value.trim()}`);
+  } catch {
+    return undefined;
+  }
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
+  return isPublicHost(host) ? host : undefined;
+}
+
+/**
+ * A dealer's website from the provider, as it may be stored: an http address is taken as the
+ * same address over https, which is the only way a reader of the dealer's site asks for it, and
+ * the result is held to rule 5. Anything else is null.
+ */
+function cleanWebsite(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > ADDRESS_MAX) {
+    return null;
+  }
+  const upgraded = value.replace(/^http:\/\//i, "https://");
+  let url: URL;
+  try {
+    url = new URL(upgraded);
+  } catch {
+    return null;
+  }
+  return cleanListingAddress(url.href);
+}
+
+/**
+ * One dealer from a dealer lookup, or undefined when it has no id or no name. Only the fields
+ * named in docs/listings.md, "Dealer lookups", are read.
+ */
+export function cleanDealer(raw: unknown, provider: string): CleanDealer | undefined {
+  if (!isRecord(raw)) {
+    return undefined;
+  }
+  const ref = cleanRef(raw.dealer_id, 100);
+  const dealerName = name(raw.name, DEALER_NAME_MAX);
+  if (ref === undefined || !dealerName) {
+    return undefined;
+  }
+  const address = isRecord(raw.address) ? raw.address : {};
+  const state = name(raw.state, 2);
+  return {
+    provider,
+    ref,
+    name: dealerName,
+    website: cleanWebsite(raw.website),
+    street: name(address.line1, 100),
+    city: name(raw.city),
+    state: state && /^[A-Z]{2}$/.test(state) ? state : null,
+    postalCode:
+      typeof raw.postal_code === "string" && /^\d{5}(-\d{4})?$/.test(raw.postal_code)
+        ? raw.postal_code.slice(0, 5)
+        : null,
+  };
 }
 
 /** A query no provider would take is refused before any call is made, in fixed words. */

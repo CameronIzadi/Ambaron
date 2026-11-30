@@ -39,6 +39,41 @@ export interface ListingProvider {
   priceStats(
     query: ListingQuery,
   ): Promise<ProviderAnswer<{ count: number; median: number | null }>>;
+  /**
+   * Dealers whose name or website matches the words, for Cameron to choose one to invite
+   * (docs/listings.md, "Dealer lookups"). Optional, so a provider with no dealer lookup still
+   * serves listings: the desk then refuses the call in fixed words.
+   */
+  findDealers?(query: DealerQuery): Promise<ProviderAnswer<{ dealers: unknown[] }>>;
+  /** One dealer by the provider's own id; `dealer` is null when the provider knows none by it. */
+  dealer?(ref: string): Promise<ProviderAnswer<{ dealer: unknown }>>;
+}
+
+/** A search of the provider's dealers. */
+export interface DealerQuery {
+  /** The words to match, as Visor's `q`: the dealer's name or its website's domain. */
+  q: string;
+  /** A two-letter state to keep to, or null. */
+  state: string | null;
+  /** At most 100. */
+  limit: number;
+}
+
+/**
+ * One dealer after the desk has cleaned it. Only `ref`, `name` and `website` may be stored (on
+ * Ambaron's list of dealers); the street address is for showing Cameron which store it is, on his
+ * own screen, and is never stored.
+ */
+export interface CleanDealer {
+  provider: string;
+  ref: string;
+  name: string;
+  /** The dealer's website, held to rule 5, or null. */
+  website: string | null;
+  street: string | null;
+  city: string | null;
+  state: string | null;
+  postalCode: string | null;
 }
 
 export interface ProviderAnswer<T> {

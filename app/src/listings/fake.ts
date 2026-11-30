@@ -6,6 +6,7 @@
 
 import { type Clock, systemClock } from "../core/clock.js";
 import {
+  type DealerQuery,
   type ListingProvider,
   type ListingQuery,
   ListingSearchError,
@@ -165,7 +166,7 @@ function madeUpCars(now: Date): FakeCar[] {
       previous_use: n % 7 === 0 ? "rental" : "personal",
       features: n % 2 === 0 ? ["apple_carplay", "backup_camera"] : ["backup_camera"],
       vdp_url: `${PAGE_BASE}/${dealerId}/inventory/${slug}`,
-      dealer_id: `00000000-0000-4000-8000-0000000000${dealerId.slice(1).padStart(2, "0")}`,
+      dealer_id: fakeDealerId(dealerId),
       dealer_name: dealerName,
       city,
       state: "FL",
@@ -175,6 +176,44 @@ function madeUpCars(now: Date): FakeCar[] {
   }
   return cars;
 }
+
+/** One made-up dealer, in the shape of a Visor dealer lookup's row, with the fields read. */
+export interface FakeDealer {
+  dealer_id: string;
+  name: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  website: string | null;
+  address: { line1: string; city: string; state: string; postal_code: string; country: string };
+}
+
+/** The provider's id for one of the made-up dealers, as their cars carry it. */
+function fakeDealerId(short: string): string {
+  return `00000000-0000-4000-8000-0000000000${short.slice(1).padStart(2, "0")}`;
+}
+
+/** The made-up dealers behind the made-up cars. Their websites are on .example and answer nothing. */
+function madeUpDealers(): FakeDealer[] {
+  return DEALERS.map(([short, name, city], n) => ({
+    dealer_id: fakeDealerId(short),
+    name,
+    city,
+    state: "FL",
+    postal_code: "33101",
+    website: `https://www.${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.example/`,
+    address: {
+      line1: `${100 + n * 10} Example Way`,
+      city,
+      state: "FL",
+      postal_code: "33101",
+      country: "US",
+    },
+  }));
+}
+
+/** The cost Visor's price page gives a dealer lookup, which the stand-in reports. */
+export const FAKE_DEALER_COST = 1_000;
 
 const lower = (values: readonly string[]) => values.map((value) => value.toLowerCase());
 const isIn = (wanted: readonly string[], value: string | null) =>
@@ -186,6 +225,10 @@ export class FakeListings implements ListingProvider {
   mode: "ok" | "fail" | "busy" = "ok";
   /** Every query received, including ones that then failed. */
   readonly queries: { kind: "search" | "priceStats"; query: ListingQuery }[] = [];
+  /** Every dealer lookup received: the search's query, or the id asked for. */
+  readonly dealerLookups: (DealerQuery | { ref: string })[] = [];
+  /** The made-up dealers, which a test may add to. */
+  readonly dealers: FakeDealer[] = madeUpDealers();
   /** Rows returned first, exactly as given, whatever was asked. For tests of the desk. */
   readonly extra: unknown[] = [];
   private readonly cars: FakeCar[];
@@ -303,6 +346,41 @@ export class FakeListings implements ListingProvider {
       data: { count: prices.length, median },
       usageClass: "facet_counts",
       costMicros: FAKE_COSTS.priceStats,
+    };
+  }
+
+  /**
+   * The made-up dealers whose name holds every one of the query's words, or whose website's
+   * host is the query, in Visor's shape. Kept to the state when one is given.
+   */
+  async findDealers(query: DealerQuery): Promise<ProviderAnswer<{ dealers: unknown[] }>> {
+    this.dealerLookups.push(query);
+    this.mustAnswer();
+    const words = query.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const matched = this.dealers.filter((dealer) => {
+      const host = dealer.website ? new URL(dealer.website).hostname.replace(/^www\./, "") : "";
+      const byName = words.every((word) => dealer.name.toLowerCase().includes(word));
+      return (
+        (byName || host === query.q.toLowerCase()) &&
+        (query.state === null || dealer.state === query.state)
+      );
+    });
+    return {
+      data: { dealers: matched.slice(0, query.limit).map((dealer) => structuredClone(dealer)) },
+      usageClass: "dealer_lookup",
+      costMicros: FAKE_DEALER_COST,
+    };
+  }
+
+  /** One made-up dealer by its id, or none. */
+  async dealer(ref: string): Promise<ProviderAnswer<{ dealer: unknown }>> {
+    this.dealerLookups.push({ ref });
+    this.mustAnswer();
+    const found = this.dealers.find((dealer) => dealer.dealer_id === ref);
+    return {
+      data: { dealer: found ? structuredClone(found) : null },
+      usageClass: "dealer_lookup",
+      costMicros: FAKE_DEALER_COST,
     };
   }
 

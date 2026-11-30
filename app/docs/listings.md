@@ -64,6 +64,9 @@ export interface ListingProvider {
   priceStats(
     query: ListingQuery,
   ): Promise<ProviderAnswer<{ count: number; median: number | null }>>;
+  // Optional: "Dealer lookups" below.
+  findDealers?(query: DealerQuery): Promise<ProviderAnswer<{ dealers: unknown[] }>>;
+  dealer?(ref: string): Promise<ProviderAnswer<{ dealer: unknown }>>;
 }
 export interface ProviderAnswer<T> {
   data: T;
@@ -81,6 +84,15 @@ How the Visor adapter maps this:
 - Costs come from the `X-Usage-Class` and `X-Usage-Cost-Micros` response headers.
 - One request, 10 seconds, no retry inside the adapter. A `429` or `503` is a `ListingSearchError` the caller may try again at the next check. A `400` whose code is `invalid_query_parameter` or `unknown_query_parameter` is reported as "the search was not understood" with the parameter's name and nothing else.
 - `meta.warnings` (a make, model or trim that matched nothing) is returned as `warnings`, cleaned.
+
+## Dealer lookups
+
+Added for Ambaron's own list of dealers (`docs/dealers.md`, "The dealer list"), so that Cameron can find a store by its name and town, or its website, and invite it without knowing the provider's id. Two optional calls on `ListingProvider`, so a provider without them still serves listings: `findDealers(query)` with `{ q, state, limit }`, and `dealer(ref)`. Both are called only through the desk (`ListingDesk.findDealers` and `ListingDesk.dealer`), each as one call of its own kind, `dealer_lookup` in `listing_calls`, with its cost counted against `LISTINGS_DAILY_BUDGET_CENTS` like every other call (rule 8). A provider with no lookup is refused in fixed words (`the listings provider has no dealer lookup`).
+
+- Visor: `findDealers` is `GET /v1/dealers` with `q` (by the API reference, matched on the dealer's name, its website's domain or its group's name; best match first), `state` when given, and `limit`; `dealer` is `GET /v1/dealers/{dealer_id}`, whose unknown id is a 404 and is answered as no dealer. Usage class `dealer_lookup`, about $0.001 a call by Visor's price page (1,000 micros, used only when the header cannot be read; a 404 is counted at it too, since whether one is charged is not documented). Read on 29 November 2026 from `https://api.visor.vin/docs/api-reference/dealers/search-dealers.md` and `get-a-dealer.md`. **Never run against Visor.**
+- The desk asks for at most 50 and shows at most 20. A name is matched by the provider; a town is kept to by the desk, on the dealer's `city`, since the provider takes no town. A website is asked as its host and kept to the dealers whose website has the same host, with or without `www.`.
+- **Fields read**: `dealer_id` (`cleanRef`), `name` (`cleanLabel`, 80 characters), `website`, `city`, `state` (two capital letters or nothing), `postal_code` (five digits), and `address.line1` (100 characters). Nothing else: not the phone, the hours, the makes, the group or the coordinates. A dealer with no id or no name is dropped. The website is held to rule 5; an `http` address is taken as the same address over `https`, the only way a reader of the dealer's own site asks for it.
+- **What may be stored**: the provider's id, the name and the website, on the dealer's row of the list, and nothing more. The street address, town, state and ZIP code are printed on Cameron's own screen by `npm run dealers -- find`, so he can tell one store from another, and are never stored (the licence allows storing the provider's data only as the product needs it).
 
 ## Fields taken
 
@@ -170,3 +182,6 @@ A provider answer with extra fields stores none of them. A malformed row is drop
 - A listing's photo and page addresses are not held to a list of hosts.
 - A car whose dealer has a real set of photos and none that can be sent (all `.webp` or `.avif`, say) gets no photo and no last line about photos: "No photos from the dealer yet" would be untrue of it, and no wording has been chosen in its place.
 - When Linq refuses a text's pictures, the whole text is offered again as its words alone (when they pass the checks and the time limit allows), with nothing added to say the photos were left out.
+- A dealer's `http` website is kept as the same address over `https`, and a dealer lookup that Visor answers with a 404 is counted at the documented cost.
+
+Dealer lookups (`test/listings-dealers.test.ts`): the stand-in's dealers found by name, kept to a town, and found by website host with or without `www.`; one dealer by its id, and none for an id the provider does not know; each call recorded as a `dealer_lookup` with its cost, and refused at the cap; a provider with no lookup refused in fixed words; every field cleaned and nothing else carried; the Visor adapter's request and its 404, tested with its own `fetch`, with a refusal in its own words.

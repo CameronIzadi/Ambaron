@@ -26,8 +26,14 @@
 // like there. Not shown either: whether each list sent comma-separated was read as a list of
 // alternatives (the documentation says so for `year` and `vin`), and whether a recheck by
 // VIN with no postal code still gives a distance. Keep this notice true as more is run.
+//
+// NEVER RUN AGAINST VISOR: the two dealer lookups, `findDealers` (`GET /v1/dealers`) and
+// `dealer` (`GET /v1/dealers/{dealer_id}`), written on 29 November 2026 from the API
+// reference's "Search dealers" and "Get a dealer" pages and its llms.txt index. Neither the
+// answer's shape, the 404 of an unknown dealer, what `q` matches, nor the cost has been seen.
 
 import {
+  type DealerQuery,
   type ListingProvider,
   type ListingQuery,
   ListingSearchError,
@@ -111,8 +117,16 @@ const PARAMETERS: readonly string[] = [
   "facets",
 ];
 
-/** The documented cost of each call, used only when an answer's header cannot be read. */
-const DOCUMENTED_COST = { listing_search: 2_000, facet_counts: 3_000 } as const;
+/**
+ * The documented cost of each call, used only when an answer's header cannot be read. A dealer
+ * lookup's is from Visor's price page as the stream's research read it on 29 November 2026
+ * ("Dealer Lookup: $0.001/ call"); the API reference itself states no price.
+ */
+const DOCUMENTED_COST = {
+  listing_search: 2_000,
+  facet_counts: 3_000,
+  dealer_lookup: 1_000,
+} as const;
 /** The most of an answer that is read. A full page of 100 cars is far under this. */
 const ANSWER_MAX = 2_000_000;
 const COST_HEADER = /^\d{1,10}$/;
@@ -182,21 +196,87 @@ export class VisorListings implements ListingProvider {
   }
 
   /**
+   * A search of Visor's dealers: `GET /v1/dealers` with `q` (matched, by the API reference, on
+   * the dealer's name, its website's domain or its group's name), `state` when given, and
+   * `limit`. Best match first. Read from the reference's "Search dealers" page on 29 November
+   * 2026; never run against Visor.
+   */
+  async findDealers(query: DealerQuery): Promise<ProviderAnswer<{ dealers: unknown[] }>> {
+    const params = new URLSearchParams();
+    params.set("q", query.q);
+    if (query.state !== null) {
+      params.set("state", query.state);
+    }
+    params.set("limit", String(Math.min(100, Math.max(1, query.limit))));
+    const { body, usageClass, costMicros } = await this.get("dealers", params, "dealer_lookup");
+    if (!Array.isArray(body.data)) {
+      throw new ListingSearchError("the listings provider's answer could not be read");
+    }
+    // Returned as they came: the desk reads the named fields and cleans them.
+    return { data: { dealers: body.data }, usageClass, costMicros };
+  }
+
+  /**
+   * One dealer: `GET /v1/dealers/{dealer_id}`, whose unknown id is a 404 (`not_found_error`),
+   * answered here as no dealer. Read from the reference's "Get a dealer" page on 29 November
+   * 2026; never run against Visor.
+   */
+  async dealer(ref: string): Promise<ProviderAnswer<{ dealer: unknown }>> {
+    const found = await this.get(
+      `dealers/${encodeURIComponent(ref)}`,
+      new URLSearchParams(),
+      "dealer_lookup",
+      { notFound: true },
+    );
+    if (found === "not_found") {
+      // Whether a 404 is charged is not documented, so it is counted as if it were.
+      return {
+        data: { dealer: null },
+        usageClass: "dealer_lookup",
+        costMicros: DOCUMENTED_COST.dealer_lookup,
+      };
+    }
+    const { body, usageClass, costMicros } = found;
+    if (!isRecord(body.data)) {
+      throw new ListingSearchError("the listings provider's answer could not be read");
+    }
+    return { data: { dealer: body.data }, usageClass, costMicros };
+  }
+
+  /**
    * One GET, with a time limit and no retry. No error from here carries words that Visor or
-   * the runtime wrote: only fixed wording and the HTTP status.
+   * the runtime wrote: only fixed wording and the HTTP status. With `notFound`, a 404 is the
+   * answer "not_found" rather than an error.
    */
   private async get(
     path: string,
     params: URLSearchParams,
     expected: keyof typeof DOCUMENTED_COST,
-  ): Promise<{ body: Record<string, unknown>; usageClass: string; costMicros: number }> {
+  ): Promise<{ body: Record<string, unknown>; usageClass: string; costMicros: number }>;
+  private async get(
+    path: string,
+    params: URLSearchParams,
+    expected: keyof typeof DOCUMENTED_COST,
+    options: { notFound: true },
+  ): Promise<
+    { body: Record<string, unknown>; usageClass: string; costMicros: number } | "not_found"
+  >;
+  private async get(
+    path: string,
+    params: URLSearchParams,
+    expected: keyof typeof DOCUMENTED_COST,
+    options: { notFound?: boolean } = {},
+  ): Promise<
+    { body: Record<string, unknown>; usageClass: string; costMicros: number } | "not_found"
+  > {
     // Looked up at call time, so a test that replaces the global one is honoured.
     const send = this.options.fetch ?? globalThis.fetch;
     const signal = AbortSignal.timeout(this.timeoutMs);
     let response: Response;
     let text: string;
+    const query = params.toString();
     try {
-      response = await send(`${this.baseUrl}/${path}?${params.toString()}`, {
+      response = await send(`${this.baseUrl}/${path}${query === "" ? "" : `?${query}`}`, {
         method: "GET",
         headers: {
           authorization: `Bearer ${this.options.apiKey}`,
@@ -214,6 +294,9 @@ export class VisorListings implements ListingProvider {
       );
     }
     const status = response.status;
+    if (status === 404 && options.notFound) {
+      return "not_found";
+    }
     if (!response.ok) {
       throw refusal(status, text);
     }
