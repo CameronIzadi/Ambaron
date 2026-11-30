@@ -945,6 +945,11 @@ export async function applyOptOutReply(
     if (sender) {
       await suppress(tx, { scope: "address", address: sender }, "opt_out", source);
     }
+    // The no is about the thread's other side too, when a colleague answered from another
+    // address: a thread with no dealer on the list has only its address to stop.
+    if (email.theirAddress !== sender) {
+      await suppress(tx, { scope: "address", address: email.theirAddress }, "opt_out", source);
+    }
     if (email.dealerId) {
       await suppress(tx, { scope: "dealer", dealerId: email.dealerId }, "opt_out", source);
       await withdrawOptIns(tx, email.dealerId, "opt_out");

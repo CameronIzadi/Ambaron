@@ -185,6 +185,22 @@ describe("a reply whose first line is a no", () => {
     );
   });
 
+  it("stops the thread's own address too when a colleague says no from another one", async () => {
+    const { h, fake } = listApp(database, {}, YES);
+    const theirs = `${unique("sales")}@colleague.example`;
+    const colleague = `${unique("pat")}@colleague.example`;
+    const buyer = await newBuyer(h);
+    const thread = await threadWith(h, buyer.scope, null, theirs);
+    await replyFromDealer(h, fake, thread, "Remove me", colleague);
+    expect(await suppressionsOf({ address: colleague })).toHaveLength(1);
+    expect(await suppressionsOf({ address: theirs })).toHaveLength(1);
+    expect(await threadNow(h, thread.id)).toMatchObject({
+      status: "closed",
+      closeReason: "opt_out",
+      reply: "opt_out",
+    });
+  });
+
   it("changes nothing when the first line is an ordinary sentence", async () => {
     const { h, fake } = listApp(database, {}, YES);
     const dealer = await listedDealer(h, { address: null });
