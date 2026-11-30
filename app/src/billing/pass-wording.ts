@@ -78,7 +78,7 @@ export function endQuestionText(reason: EndAsk, outreachBegun: boolean, paidCent
 export function cancelledWithRefundText(paidCents: number, saidStop: boolean): string {
   // A buyer who said STOP is promised no later text: Ambaron does not text them first.
   return saidStop
-    ? `Your Buying Pass is cancelled, and I've started your ${dollarsText(paidCents)} refund. You can see when it has gone through on your account page, or ask me anytime.`
+    ? `Your Buying Pass is cancelled, and I've started your ${dollarsText(paidCents)} refund. Ask me anytime and I'll tell you where it stands.`
     : `Your Buying Pass is cancelled. I've started your ${dollarsText(paidCents)} refund and will text you when it has gone through.`;
 }
 
@@ -150,7 +150,7 @@ export const PASS_DISPUTED_TEXT =
 /** Where the buyer stands under the refund rule, as refundNow in pass-store.ts reads it. */
 export type RefundStanding =
   | { kind: "live"; outreachBegun: boolean; paidCents: number }
-  | { kind: "ended"; refund: string; amountCents: number; paidCents: number };
+  | { kind: "ended"; refund: string; amountCents: number; paidCents: number; stopped: boolean };
 
 /**
  * WAITS FOR CAMERON'S APPROVAL, AND NOTHING SENDS IT: the draft text for a buyer whose bank sent
@@ -161,7 +161,18 @@ export type RefundStanding =
  * the buyer's customer id, and no text goes to the buyer.
  */
 export function refundReturnedDraftText(cents: number): string {
-  return `Your bank sent back your ${dollarsText(cents)} refund, which can happen when a card has been closed or replaced. Reply here and I'll get it to you another way.`;
+  return `Your bank sent back your ${dollarsText(cents)} refund, which can happen when a card has been closed. You're still owed it, and it will be sent another way. You won't be asked for a card or bank number here.`;
+}
+
+/**
+ * For a refund that is the owner's to act on, when the buyer asks where it stands: true, and
+ * nothing of why (no words for a bank's return are approved). The second sentence is left out
+ * for a buyer who said STOP.
+ */
+export function refundNotThroughYetText(cents: number, saidStop: boolean): string {
+  return saidStop
+    ? `Your ${dollarsText(cents)} refund hasn't gone through yet.`
+    : `Your ${dollarsText(cents)} refund hasn't gone through yet. I'll text you when it has.`;
 }
 
 /** The one sentence about a bank, only after a refund has gone through (Cameron, 2026-11-30). */
@@ -183,8 +194,12 @@ export const ASK_YOUR_BANK_TEXT =
  * about asking one's bank.
  */
 export function passRefundRuleText(settings: PassSettings, now?: RefundStanding): string {
-  const paid = now && now.paidCents > 0 ? now.paidCents : settings.PASS_PRICE_DOLLARS * 100;
-  const rule = `Here's how refunds work for the Buying Pass: if you cancel before I've emailed any dealer, you get your ${dollarsText(paid)} back in full. If a problem on my side keeps me from reaching dealers, you get it back too. Once I've emailed a dealer, it isn't refunded. I can't promise a lower price or a set number of quotes.`;
+  // A pass a code made free names no sum: there is nothing to give back (Sol's finding 13).
+  const free = now !== undefined && now.paidCents <= 0;
+  const back = free
+    ? "what you paid"
+    : `your ${dollarsText(now ? now.paidCents : settings.PASS_PRICE_DOLLARS * 100)}`;
+  const rule = `Here's how refunds work for the Buying Pass: if you cancel before I've emailed any dealer, you get ${back} back in full. If a problem on my side keeps me from reaching dealers, you get it back too. Once I've emailed a dealer, it isn't refunded. I can't promise a lower price or a set number of quotes.`;
   if (!now) {
     return rule;
   }
@@ -203,12 +218,16 @@ export function passRefundRuleText(settings: PassSettings, now?: RefundStanding)
   if (now.amountCents > 0 && now.refund === "refund gone through") {
     return `${rule} Your ${amount} refund has gone through. ${ASK_YOUR_BANK_TEXT}`;
   }
+  if (now.amountCents > 0 && now.refund === "refund not gone through yet") {
+    return `${rule} ${refundNotThroughYetText(now.amountCents, now.stopped)}`;
+  }
   return rule;
 }
 
 /**
- * The line that opens the one text telling a buyer who said STOP, at their next text, what
- * happened to their money while Ambaron was silent; each kept notice follows in its own words.
+ * The line that opens the one text telling a buyer, at their next text, what about their pass they
+ * were not told at the time (kept for STOP, or waiting for the morning); each notice follows in
+ * its own words, written then.
  */
 export const HELD_NOTICES_OPENING = "While I wasn't texting you:";
 
@@ -257,6 +276,18 @@ export function passOfferText(settings: PassSettings): string {
  */
 export function passLiveText(endsAt: Date, timezone: string, settings: PassSettings): string {
   return `Your Buying Pass is live until ${passEndDate(endsAt, timezone, settings)}. Before I email any dealer, I'll text you the first email to approve.`;
+}
+
+/**
+ * The live text as the catch-up tells it to a buyer who was not told at the time (docs/pass.md,
+ * rule 14): without the promise of a later text, which a buyer who said STOP is not owed.
+ */
+export function passLiveCatchUpText(
+  endsAt: Date,
+  timezone: string,
+  settings: PassSettings,
+): string {
+  return `Your Buying Pass is live until ${passEndDate(endsAt, timezone, settings)}.`;
 }
 
 /**

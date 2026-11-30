@@ -22,7 +22,6 @@ import {
   sql,
 } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
-import { MONEY_NOTICE_HELD } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { cleanLabel } from "../core/clean.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -31,22 +30,29 @@ import { lockCustomer } from "../db/queries.js";
 import {
   dealerThreads,
   type PassEndReason,
+  type PassNoticeKind,
   type PassRefundCase,
   type PassStatus,
   passes,
+  passNotices,
   type RefundReason,
 } from "../db/schema/pass.js";
 import { actions, billingAccounts, customers, events, OUR_FAILURE_CODES } from "../db/schema.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
 import type { PassChanged } from "../events/types.js";
 import type { BuyerPass } from "./entitlements.js";
+import { type PassNoticeFacts, passNoticeStillTrue } from "./pass-notice-truth.js";
 import {
-  type MoneyNoticeKind,
+  keepPassNotice,
   openRefund,
+  passNoticeKey,
+  REFUND_KEY_HOURS,
   type RefundRow,
-  recordMoneyNotice,
+  recordPassNotice,
+  refundsSeen,
   saidStop,
   settleRefund,
+  succeededCents,
 } from "./pass-refund-store.js";
 import {
   cancelledWithRefundText,
@@ -58,12 +64,16 @@ import {
   PASS_DISPUTED_TEXT,
   PASS_ENDED_ON_WORD_TEXT,
   PASS_ENDED_SINCE_CONTACTED_TEXT,
+  PASS_ENDED_TEXT,
   PASS_LINK,
   PASS_REFUNDED_AT_PROVIDER_TEXT,
   PASS_STAYS_OPEN_TEXT,
   type PassSettings,
   passAlreadyEndedText,
+  passEndingText,
+  passLiveCatchUpText,
   passLiveText,
+  refundGoneThroughText,
 } from "./pass-wording.js";
 import type { PassPresent, ProviderRefundRecord } from "./payments.js";
 
@@ -166,6 +176,7 @@ export async function endLivePass(
       endAskedReason: null,
       endAskedAt: null,
       endQuestionKey: null,
+      endQuestionActionId: null,
       ...(input.refundCase ? { refundCase: input.refundCase, refundDecidedAt: sql`now()` } : {}),
       updatedAt: sql`now()`,
     })
@@ -247,7 +258,7 @@ export {
   passRefundProviderKey,
 } from "./pass-refund-store.js";
 
-/** What the refunder may refund for a pass: its one payment, while a refund of ours is owed. */
+/** What the refunder may refund for a pass: its one payment, while a send of ours is recorded. */
 export async function refundTarget(
   db: Db,
   input: { customerId: string; passId: string },
@@ -257,7 +268,6 @@ export async function refundTarget(
       providerPaymentId: string;
       sessionId: string;
       amountCents: number;
-      paidCents: number;
     }
   | undefined
 > {
@@ -271,7 +281,7 @@ export async function refundTarget(
         refundCase: passes.refundCase,
         refundState: passes.refundState,
         refundAmountCents: passes.refundAmountCents,
-        paidCents: passes.amountPaidCents,
+        providerRefundId: passes.providerRefundId,
       })
       .from(passes)
       .where(and(eq(passes.id, input.passId), eq(passes.customerId, input.customerId)))
@@ -282,8 +292,8 @@ export async function refundTarget(
     row.status !== "ended" ||
     (row.refundCase !== "cancel_before_outreach" && row.refundCase !== "our_failure") ||
     row.refundState !== "requested" ||
-    !row.refundAmountCents ||
-    !row.paidCents
+    row.providerRefundId ||
+    !row.refundAmountCents
   ) {
     return undefined;
   }
@@ -292,48 +302,244 @@ export async function refundTarget(
     providerPaymentId: row.providerPaymentId,
     sessionId: row.sessionId,
     amountCents: row.refundAmountCents,
-    paidCents: row.paidCents,
   };
 }
 
+/** The database's clock now, read as the owner. */
+export async function databaseNow(db: Db): Promise<Date> {
+  const [row] = await systemRun(db, (tx) =>
+    tx
+      .select({ now: sql<Date>`clock_timestamp()`.mapWith(passes.updatedAt) })
+      .from(sql`(select 1) as one`),
+  );
+  return row?.now ?? new Date();
+}
+
+/** How long a claim of a refund's action is good for at the door: the request leaves inside it. */
+export const REFUND_CLAIM_MS = 120_000;
+
 /**
- * What a send of a pass's refund learned, written by the refunder as the owner under the buyer's
- * lock (docs/pass.md, the outcomes table): Stripe's record of the refund when it answered; a
- * refusal with a reason, which stops or hands the refund to the owner and is never sent again; or
- * nothing, when the outcome is not known. Either way the pass is owed an ask, at `askAt`, so the
- * payment's refunds at Stripe say what became of it.
+ * The door a refund request passes immediately before it leaves (docs/pass.md, rule 12, N4), as
+ * the owner under the buyer's lock, with the database's clock read here. It opens only when: the
+ * obligation is the current one (the pass is ended with a case of ours, its state requested, no
+ * refund of ours known yet, and the payment and the amount the read just confirmed are the ones
+ * stored); the action is the pass's latest send, still `sending` under this worker's own claim
+ * (its claim time unchanged and younger than REFUND_CLAIM_MS); and, for a replay, the replay is
+ * unused and the first request left less than 24 hours ago less the margin. It writes when the
+ * request leaves: the first request's time, or the replay's. Anything else shuts it.
  */
-export async function recordRefundOutcome(
+export async function refundDoor(
   db: Db,
   input: {
-    passId: string;
     customerId: string;
-    record?: ProviderRefundRecord | undefined;
-    stop?: "disputed" | "refused" | undefined;
-    askAt: Date;
+    passId: string;
+    actionId: string;
+    claimedAt: Date;
+    now: Date;
+    providerPaymentId: string;
+    amountCents: number;
+    marginMinutes: number;
   },
+): Promise<{ open: true } | { open: false; why: string }> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const [pass] = await tx
+      .select({
+        status: passes.status,
+        refundCase: passes.refundCase,
+        refundState: passes.refundState,
+        providerRefundId: passes.providerRefundId,
+        providerPaymentId: passes.providerPaymentId,
+        refundAmountCents: passes.refundAmountCents,
+        refundRequestedAt: passes.refundRequestedAt,
+        refundReplayedAt: passes.refundReplayedAt,
+        asOf: sql<Date>`clock_timestamp()`.mapWith(passes.updatedAt),
+      })
+      .from(passes)
+      .where(and(eq(passes.id, input.passId), eq(passes.customerId, input.customerId)))
+      .limit(1);
+    if (
+      pass?.status !== "ended" ||
+      (pass.refundCase !== "cancel_before_outreach" && pass.refundCase !== "our_failure") ||
+      pass.refundState !== "requested" ||
+      pass.providerRefundId ||
+      pass.providerPaymentId !== input.providerPaymentId ||
+      pass.refundAmountCents !== input.amountCents
+    ) {
+      return { open: false, why: "the refund is no longer the one this send was for" };
+    }
+    const sends = await tx
+      .select({ id: actions.id, status: actions.status, updatedAt: actions.updatedAt })
+      .from(actions)
+      .where(
+        and(
+          eq(actions.customerId, input.customerId),
+          eq(actions.kind, "refund.make"),
+          eq(actions.refundPassId, input.passId),
+        ),
+      )
+      .orderBy(desc(actions.createdAt));
+    const [latest] = sends;
+    if (
+      latest?.id !== input.actionId ||
+      latest.status !== "sending" ||
+      latest.updatedAt.getTime() !== input.claimedAt.getTime() ||
+      input.now.getTime() - input.claimedAt.getTime() > REFUND_CLAIM_MS
+    ) {
+      return { open: false, why: "this worker no longer holds the send's claim" };
+    }
+    if (!pass.refundRequestedAt) {
+      await tx
+        .update(passes)
+        .set({ refundRequestedAt: pass.asOf })
+        .where(eq(passes.id, input.passId));
+      return { open: true };
+    }
+    if (pass.refundReplayedAt) {
+      return { open: false, why: "the one replay has been used" };
+    }
+    const deadline =
+      pass.refundRequestedAt.getTime() +
+      REFUND_KEY_HOURS * 3_600_000 -
+      input.marginMinutes * 60_000;
+    if (pass.asOf.getTime() >= deadline) {
+      return { open: false, why: "the first request is too old for its key to be trusted" };
+    }
+    await tx.update(passes).set({ refundReplayedAt: pass.asOf }).where(eq(passes.id, input.passId));
+    return { open: true };
+  });
+}
+
+/**
+ * What the create request's answer does (Sol's finding 10): it stores the refund's id, so that
+ * settlement follows that refund from then on (N3), and has the pass read again at `askAt`. It
+ * writes no status: a read that may already have settled the refund is newer than this answer.
+ * Only while the refund is still the one requested and no id is stored.
+ */
+export async function recordRefundCreated(
+  db: Db,
+  input: { passId: string; customerId: string; refundId: string; askAt: Date },
 ): Promise<void> {
   await systemRun(db, async (tx) => {
     await lockCustomer(tx, input.customerId);
     await tx
       .update(passes)
-      .set({
-        reconcileDueAt: dueBy(input.askAt),
-        ...(input.record
-          ? { providerRefundId: input.record.id, providerRefundStatus: input.record.status }
-          : {}),
-        ...(input.stop === "disputed" ? { refundState: "stopped", refundReason: "disputed" } : {}),
-        ...(input.stop === "refused"
-          ? { refundState: "needs_owner", refundReason: "refused" }
-          : {}),
-      })
-      .where(and(eq(passes.id, input.passId), eq(passes.customerId, input.customerId)));
+      .set({ providerRefundId: input.refundId, reconcileDueAt: dueBy(input.askAt) })
+      .where(
+        and(
+          eq(passes.id, input.passId),
+          eq(passes.customerId, input.customerId),
+          eq(passes.refundState, "requested"),
+          isNull(passes.providerRefundId),
+        ),
+      );
   });
-  if (input.stop === "refused") {
+}
+
+/**
+ * A request Stripe definitely refused (Sol's finding 9): never sent again. Already refunded leads
+ * to reads only (found_other_refunds); any other refusal keeps Stripe's code for the owner's list
+ * (refused). A disputed payment is recorded with its text by the read that follows, which sees
+ * the dispute. Only while the refund is still the one requested.
+ */
+export async function recordRefundRefused(
+  db: Db,
+  input: {
+    passId: string;
+    customerId: string;
+    reason: "refused" | "found_other_refunds";
+    detail: string;
+    askAt: Date;
+  },
+): Promise<void> {
+  const changed = await systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    return tx
+      .update(passes)
+      .set({
+        refundState: "needs_owner",
+        refundReason: input.reason,
+        refundDetail: input.detail,
+        reconcileDueAt: dueBy(input.askAt),
+        updatedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(passes.id, input.passId),
+          eq(passes.customerId, input.customerId),
+          eq(passes.refundState, "requested"),
+        ),
+      )
+      .returning({ id: passes.id });
+  });
+  if (changed.length > 0) {
     console.error(
-      `pass: Stripe refused a refund with a reason, and it is listed by npm run passes -- owed (pass ${input.passId})`,
+      `pass: Stripe refused a refund (${input.reason}), and it is listed by npm run passes -- owed (pass ${input.passId})`,
     );
   }
+}
+
+/** A send that ended before an answer: the pass is read again at `askAt`, and nothing else. */
+export async function recordRefundAsk(
+  db: Db,
+  input: { passId: string; customerId: string; askAt: Date },
+): Promise<void> {
+  await systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    await tx
+      .update(passes)
+      .set({ reconcileDueAt: dueBy(input.askAt) })
+      .where(and(eq(passes.id, input.passId), eq(passes.customerId, input.customerId)));
+  });
+}
+
+/**
+ * Housekeeping's path to the owner for a refund whose outcome is still not known as the key's
+ * lifetime runs out (N4), with no provider call, so it is reached whether or not the provider can
+ * be read: a request left, no refund of ours is known, and the first request is 24 hours old less
+ * the margin, on the database's clock. Returns how many it handed over.
+ */
+export async function refundDeadlines(db: Db, marginMinutes: number): Promise<number> {
+  const due = sql`${passes.refundRequestedAt} <= clock_timestamp() - make_interval(mins => ${
+    REFUND_KEY_HOURS * 60 - marginMinutes
+  }::int)`;
+  const owed = await systemRun(db, (tx) =>
+    tx
+      .select({ id: passes.id, customerId: passes.customerId })
+      .from(passes)
+      .where(and(eq(passes.refundState, "requested"), isNull(passes.providerRefundId), due))
+      .limit(PASS_ENDS_PER_PASS),
+  );
+  let handed = 0;
+  for (const row of owed) {
+    const changed = await systemRun(db, async (tx) => {
+      await lockCustomer(tx, row.customerId);
+      return tx
+        .update(passes)
+        .set({
+          refundState: "needs_owner",
+          refundReason: "unknown_after_a_day",
+          refundDetail: null,
+          updatedAt: sql`now()`,
+        })
+        .where(
+          and(
+            eq(passes.id, row.id),
+            eq(passes.refundState, "requested"),
+            isNull(passes.providerRefundId),
+            due,
+          ),
+        )
+        .returning({ id: passes.id });
+    });
+    if (changed.length > 0) {
+      handed += 1;
+      console.error(
+        `pass: a refund needs the owner (unknown_after_a_day), and is listed by npm run passes -- owed (pass ${row.id})`,
+      );
+    }
+  }
+  return handed;
 }
 
 /**
@@ -406,7 +612,7 @@ export async function outreachFailedByUs(
     return false;
   }
   const [row] = await tx
-    .select({ first: sql<Date | null>`min(${actions.updatedAt})`.mapWith(actions.updatedAt) })
+    .select({ first: sql<Date | null>`min(${actions.failureAt})`.mapWith(actions.updatedAt) })
     .from(actions)
     .where(ourFailedEmail(input.customerId, input.passId));
   return row?.first != null && input.now.getTime() - row.first.getTime() >= input.days * 86_400_000;
@@ -442,7 +648,7 @@ export async function passesWithFailedEmails(
           eq(passes.status, "live"),
           sql`exists (
             select 1 from ${actions}
-            where ${ourFailedEmail(buyer, pass)} and ${actions.updatedAt} <= ${dueBy}::timestamptz
+            where ${ourFailedEmail(buyer, pass)} and ${actions.failureAt} <= ${dueBy}::timestamptz
           )`,
           sql`not exists (
             select 1 from ${actions}
@@ -509,13 +715,13 @@ export async function refundForOurFailure(
     // An unasked text about the buyer's money (docs/pass.md, rule 14): held through the night,
     // and kept for a buyer who said STOP, in words that promise no later text.
     const stopped = await saidStop(tx, input.customerId);
-    const text = await recordMoneyNotice(tx, outbox, {
+    const text = await recordPassNotice(tx, outbox, {
       customerId: input.customerId,
       passId: input.passId,
       kind: "our_failure",
       body: outreachFailureText(pass.amountPaidCents ?? 0, stopped),
     });
-    return [text];
+    return text ? [text] : [];
   });
 }
 
@@ -527,7 +733,14 @@ export async function refundForOurFailure(
  */
 export type RefundNow =
   | { kind: "live"; outreachBegun: boolean; paidCents: number }
-  | { kind: "ended"; refund: RefundLabel; amountCents: number; paidCents: number };
+  | {
+      kind: "ended";
+      refund: RefundLabel;
+      amountCents: number;
+      paidCents: number;
+      /** Whether the buyer has said STOP: a sentence that promises a text is left out then. */
+      stopped: boolean;
+    };
 
 export async function refundNow(db: Db, customerId: string): Promise<RefundNow | undefined> {
   return systemRun(db, async (tx) => {
@@ -574,8 +787,10 @@ export async function refundNow(db: Db, customerId: string): Promise<RefundNow |
     return {
       kind: "ended" as const,
       refund: refundLabelOf(ended),
-      amountCents: ended.refundAmountCents ?? ended.refundedCents ?? ended.paidCents ?? 0,
+      // The refund's own stored amount (N2); a refund made at the provider is what was paid.
+      amountCents: ended.refundAmountCents ?? ended.paidCents ?? 0,
       paidCents: ended.paidCents ?? 0,
+      stopped: await saidStop(tx, customerId),
     };
   });
 }
@@ -583,16 +798,14 @@ export async function refundNow(db: Db, customerId: string): Promise<RefundNow |
 /**
  * Where a pass's refund stands, as the buyer's own run is told it (the note's `refund`, docs/pass.md,
  * "What the model is told") and as explain_pass_refund's text reads it: a plain function of the
- * stored codes. "refund started" is said only of a refund Stripe took or that is on its way to it;
- * "refund still owed" of one Stripe refused, or whose record does not match the pass, which the
- * owner works from `npm run passes -- owed`.
+ * stored codes. Every refund that is the owner's to act on is one label, "refund not gone through
+ * yet": no words for a bank's return are approved, and the model must not be the first to say it.
  */
 export type RefundLabel =
   | "no refund"
   | "refund started"
   | "refund gone through"
-  | "refund still owed"
-  | "refund returned by the bank"
+  | "refund not gone through yet"
   | "refund paid another way";
 
 export function refundLabelOf(row: {
@@ -600,9 +813,6 @@ export function refundLabelOf(row: {
   refundState: string | null;
   refundReason: string | null;
 }): RefundLabel {
-  if (row.refundCase === "at_provider") {
-    return "refund gone through";
-  }
   switch (row.refundState) {
     case "owed":
     case "requested":
@@ -610,13 +820,7 @@ export function refundLabelOf(row: {
     case "gone_through":
       return "refund gone through";
     case "needs_owner":
-      return row.refundReason === "returned"
-        ? "refund returned by the bank"
-        : row.refundReason === "refused" ||
-            row.refundReason === "mismatch" ||
-            row.refundReason === "stopped_by_hand"
-          ? "refund still owed"
-          : "refund started";
+      return "refund not gone through yet";
     case "stopped":
       return row.refundReason === "refunded_elsewhere"
         ? "refund gone through"
@@ -624,7 +828,7 @@ export function refundLabelOf(row: {
           ? "refund paid another way"
           : "no refund";
     default:
-      return "no refund";
+      return row.refundCase === "at_provider" ? "refund gone through" : "no refund";
   }
 }
 
@@ -663,7 +867,22 @@ export async function askToEndPass(
     await lockCustomer(tx, input.customerId);
     const earlier = await outbox.findByKey(tx, input.textKey);
     if (earlier) {
-      return { action: earlier };
+      // An earlier try's question stands only when a pass of the buyer's names it: a text a run
+      // wrote under the same key is never taken for the question (Sol's finding 6).
+      const [named] = await tx
+        .select({ id: passes.id })
+        .from(passes)
+        .where(
+          and(eq(passes.customerId, input.customerId), eq(passes.endQuestionActionId, earlier.id)),
+        )
+        .limit(1);
+      if (named) {
+        return { action: earlier };
+      }
+      console.error(
+        `pass: a text stood under the question's key that no pass names, so no question was asked (customer ${input.customerId})`,
+      );
+      return { refused: "no_live_pass" as const };
     }
     await endExpiredIn(tx, input.customerId);
     const [pass] = await tx
@@ -697,6 +916,7 @@ export async function askToEndPass(
         endAskedReason: input.reason,
         endAskedAt: input.now,
         endQuestionKey: input.textKey,
+        endQuestionActionId: action.id,
         updatedAt: sql`now()`,
       })
       .where(eq(passes.id, pass.id));
@@ -775,7 +995,8 @@ export async function answerEndQuestion(
         endsAt: passes.endsAt,
         amountPaidCents: passes.amountPaidCents,
         reason: passes.endAskedReason,
-        questionKey: passes.endQuestionKey,
+        questionActionId: passes.endQuestionActionId,
+        refundAmountCents: passes.refundAmountCents,
         timezone: customers.timezone,
       })
       .from(passes)
@@ -788,7 +1009,7 @@ export async function answerEndQuestion(
         ),
       )
       .limit(1);
-    if (!asked?.reason || !asked.questionKey || !asked.startsAt || !asked.endsAt) {
+    if (!asked?.reason || !asked.questionActionId || !asked.startsAt || !asked.endsAt) {
       return { kind: "not_ours" };
     }
     if ((await endExpiredIn(tx, input.customerId)) > 0) {
@@ -804,6 +1025,7 @@ export async function answerEndQuestion(
           endAskedReason: null,
           endAskedAt: null,
           endQuestionKey: null,
+          endQuestionActionId: null,
           updatedAt: sql`now()`,
         })
         .where(eq(passes.id, asked.id));
@@ -812,7 +1034,12 @@ export async function answerEndQuestion(
       .from(events)
       .where(and(eq(events.id, input.eventId), eq(events.customerId, input.customerId)))
       .limit(1);
-    const question = await outbox.findByKey(tx, asked.questionKey);
+    // The question is the action the pass names, paired with the buyer (a foreign key holds it).
+    const [question] = await tx
+      .select()
+      .from(actions)
+      .where(and(eq(actions.id, asked.questionActionId), eq(actions.customerId, input.customerId)))
+      .limit(1);
     if (!event || !question) {
       return { kind: "not_ours" };
     }
@@ -876,9 +1103,16 @@ export async function answerEndQuestion(
     });
     await openRefund(tx, { passId: asked.id, customerId: input.customerId, now: input.now });
     const stopped = await saidStop(tx, input.customerId);
+    // The amount is the refund's own, stored with it (N2): the whole of what was paid.
+    const [opened] = await tx
+      .select({ amount: passes.refundAmountCents })
+      .from(passes)
+      .where(eq(passes.id, asked.id))
+      .limit(1);
+    const owed = opened?.amount ?? 0;
     return {
       kind: "answered",
-      send: [await record(paid > 0 ? cancelledWithRefundText(paid, stopped) : PASS_CANCELLED_TEXT)],
+      send: [await record(owed > 0 ? cancelledWithRefundText(owed, stopped) : PASS_CANCELLED_TEXT)],
     };
   });
 }
@@ -921,15 +1155,17 @@ async function anotherTextBetween(
 
 /**
  * What a pass with no refund of ours does on the provider's word (docs/pass.md, rule 13), in
- * applyPassAnswer's transaction:
- * - refunded in full: a live pass ends refunded, with the case at_provider and the refund recorded
- *   as made there, its threads closed, and one money notice. A pass that had already ended for
- *   another reason keeps that reason (an expired pass stays expired), records the refund, and
- *   gets the same one notice, since no text of ours about a refund was sent for it.
- * - disputed: a live pass ends disputed, its threads closed, and one money notice. An ended pass
- *   records the dispute and nothing more. A dispute later closed does not bring the pass back.
+ * applyPassAnswer's transaction. Money has gone back only by succeeded refunds (Sol's finding 5):
+ * - refunded in full by succeeded refunds: a live pass ends refunded, with the case at_provider,
+ *   its threads closed, and one notice. A pass that had already ended for another reason keeps
+ *   that reason, records the refund, and gets the same one notice.
+ * - a refund still pending: nothing is decided; the pass is read again later.
+ * - a pass closed as refunded at the provider whose succeeded refunds no longer cover what was
+ *   paid (one later failed): the question is reopened for the owner (provider_refund_failed).
+ * - disputed: a live pass ends disputed, its threads closed, and one notice. An ended pass records
+ *   the dispute and nothing more. A dispute later closed does not bring the pass back.
  * - refunded in part: what was refunded is recorded, and nothing else.
- * The notices are unasked texts (rule 14). Returns the one to send, if one was recorded.
+ * Returns the texts to send and when to read again (null when nothing more is owed).
  */
 async function followProvider(
   tx: Tx,
@@ -938,20 +1174,47 @@ async function followProvider(
     passId: string;
     customerId: string;
     present: Extract<PassPresent, { kind: "paid" }>;
-    pass: { status: PassStatus; refundCase: PassRefundCase | null };
-    refundedInFull: boolean;
+    refunds: readonly ProviderRefundRecord[];
+    pass: {
+      status: PassStatus;
+      refundCase: PassRefundCase | null;
+      refundState: string | null;
+      refundReason: string | null;
+    };
+    later: Date;
   },
-): Promise<ActionRow | undefined> {
-  const notice = (kind: MoneyNoticeKind, body: string) =>
-    recordMoneyNotice(tx, outbox, {
+): Promise<{ texts: ActionRow[]; again: Date | null }> {
+  const notice = async (kind: PassNoticeKind, body: string) => {
+    const text = await recordPassNotice(tx, outbox, {
       customerId: input.customerId,
       passId: input.passId,
       kind,
       body,
     });
-  if (input.refundedInFull) {
+    return text ? [text] : [];
+  };
+  const paid = input.present.capturedCents;
+  const back = succeededCents(input.refunds);
+  const inFull = paid > 0 && back >= paid;
+  const pending = input.refunds.some((refund) => refund.status === "pending");
+  if (input.present.disputed && input.pass.status === "live") {
+    await endLivePass(tx, {
+      passId: input.passId,
+      customerId: input.customerId,
+      reason: "disputed",
+    });
+    return { texts: await notice("disputed", PASS_DISPUTED_TEXT), again: null };
+  }
+  if (inFull) {
     if (input.pass.refundCase === "at_provider") {
-      return undefined;
+      if (input.pass.refundState === "needs_owner") {
+        // Covered again in full by succeeded refunds: the owner's question is closed.
+        await tx
+          .update(passes)
+          .set({ refundState: "stopped", refundReason: "refunded_elsewhere", refundDetail: null })
+          .where(eq(passes.id, input.passId));
+      }
+      return { texts: [], again: null };
     }
     if (input.pass.status === "live") {
       await endLivePass(tx, {
@@ -966,20 +1229,36 @@ async function followProvider(
         .set({ refundCase: "at_provider", refundDecidedAt: sql`now()` })
         .where(eq(passes.id, input.passId));
     } else {
-      return undefined;
+      return { texts: [], again: null };
     }
     await tx.update(passes).set({ refundMadeAt: sql`now()` }).where(eq(passes.id, input.passId));
-    return notice("refunded_elsewhere", PASS_REFUNDED_AT_PROVIDER_TEXT);
+    return {
+      texts: await notice("refunded_elsewhere", PASS_REFUNDED_AT_PROVIDER_TEXT),
+      again: null,
+    };
   }
-  if (input.present.disputed && input.pass.status === "live") {
-    await endLivePass(tx, {
-      passId: input.passId,
-      customerId: input.customerId,
-      reason: "disputed",
-    });
-    return notice("disputed", PASS_DISPUTED_TEXT);
+  if (pending) {
+    // Money not yet back: nothing is decided until Stripe's record says so.
+    return { texts: [], again: input.later };
   }
-  return undefined;
+  if (input.pass.refundCase === "at_provider" && input.pass.refundState !== "needs_owner") {
+    // A refund made at the provider closed the pass, and its succeeded refunds no longer cover
+    // what was paid: one later failed. The owner's to settle; no text is sent for it.
+    await tx
+      .update(passes)
+      .set({
+        refundState: "needs_owner",
+        refundReason: "provider_refund_failed",
+        refundAmountCents: sql`coalesce(${passes.refundAmountCents}, ${paid})`,
+        refundDetail: refundsSeen(input.refunds),
+        updatedAt: sql`now()`,
+      })
+      .where(eq(passes.id, input.passId));
+    console.error(
+      `pass: a refund made at the provider later failed, and it is listed by npm run passes -- owed (pass ${input.passId})`,
+    );
+  }
+  return { texts: [], again: null };
 }
 
 /** A pass a timer about its end is owed for, and the moment the timer is about. */
@@ -993,8 +1272,9 @@ export interface PassTimerOwed {
 
 /**
  * The live passes whose notice before the end is owed now, by the database's clock: those that
- * end within `noticeDays` and more than `lastHours` from now, of buyers whose unasked texts are
- * on. The timer pass writes the timers (src/timers/sweep.ts); this only finds them.
+ * end within `noticeDays` and more than `lastHours` from now. A buyer who said STOP is not
+ * skipped: the handler keeps the text for their catch-up (docs/pass.md, rule 14). The timer pass
+ * writes the timers (src/timers/sweep.ts); this only finds them.
  */
 export async function passNoticesOwed(
   tx: Tx,
@@ -1012,7 +1292,6 @@ export async function passNoticesOwed(
     .where(
       and(
         eq(passes.status, "live"),
-        isNull(customers.unaskedOffAt),
         lte(passes.endsAt, sql`now() + make_interval(days => ${input.noticeDays}::int)`),
         gt(passes.endsAt, sql`now() + make_interval(hours => ${input.lastHours}::int)`),
         stillOwed("pass_ending", input.tryAgain),
@@ -1067,7 +1346,6 @@ export async function passEndTextsOwed(
       and(
         eq(passes.status, "ended"),
         eq(passes.endReason, "expired"),
-        isNull(customers.unaskedOffAt),
         gt(passes.endedAt, sql`now() - make_interval(days => ${input.withinDays}::int)`),
         stillOwed("pass_ended", input.tryAgain),
       ),
@@ -1087,63 +1365,189 @@ const REFUND_ROW = {
   refundReason: passes.refundReason,
   refundAmountCents: passes.refundAmountCents,
   refundRequestedAt: passes.refundRequestedAt,
+  refundReplayedAt: passes.refundReplayedAt,
+  providerRefundId: passes.providerRefundId,
   amountPaidCents: passes.amountPaidCents,
   providerPaymentId: passes.providerPaymentId,
 } satisfies Record<keyof RefundRow, unknown>;
 
+/** The key of the one catch-up text an event may carry. */
+export function heldNoticesKey(eventId: string): string {
+  return idempotencyKey("held-pass-notices", eventId);
+}
+
+/** What the catch-up did for one inbound message. */
+export type HeldNotices =
+  | { kind: "none" }
+  /** An earlier try of the event recorded its catch-up and it is still being sent: the try fails. */
+  | { kind: "in_flight" }
+  /** The catch-up text to send (a retry finds an earlier try's, which the outbox sends once). */
+  | { kind: "text"; action: ActionRow };
+
+/** The words a notice is told in, from the pass as it is now: undefined when it is no longer true. */
+function noticeWords(
+  kind: PassNoticeKind,
+  pass: PassNoticeFacts & { refundAmountCents: number | null },
+  input: { asOf: Date; timezone: string; settings: PassSettings; stopped: boolean },
+): string | undefined {
+  if (!passNoticeStillTrue(kind, pass, input.asOf)) {
+    return undefined;
+  }
+  const amount = pass.refundAmountCents ?? 0;
+  switch (kind) {
+    case "refund_gone_through":
+      return amount > 0 ? refundGoneThroughText(amount) : undefined;
+    case "disputed":
+      return PASS_DISPUTED_TEXT;
+    case "refunded_elsewhere":
+      return PASS_REFUNDED_AT_PROVIDER_TEXT;
+    case "our_failure":
+      return outreachFailureText(amount, input.stopped);
+    case "pass_live":
+      return pass.endsAt
+        ? passLiveCatchUpText(pass.endsAt, input.timezone, input.settings)
+        : undefined;
+    case "pass_ending":
+      return pass.endsAt ? passEndingText(pass.endsAt, input.timezone, input.settings) : undefined;
+    case "pass_ended":
+      return PASS_ENDED_TEXT;
+  }
+}
+
 /**
- * The money notices kept unsent for a buyer who said STOP, told once at their next text (docs/
- * pass.md, rule 14): one text, oldest first, each in its own fixed words, after one fixed line,
- * keyed from the event so a retry adds nothing, and marking each notice told by naming it. As the
- * owner under the buyer's lock, fenced by the event's claim. Undefined when nothing waits.
+ * The catch-up (docs/pass.md, rule 14): at the buyer's message, one text telling what about their
+ * pass they were not told, the notices kept for STOP and any left waiting for the morning, oldest
+ * first, each in words written now from the pass as it is now, so nothing is told that is no
+ * longer true and nothing is told twice. As the owner under the buyer's lock, fenced by the
+ * event's claim. Each notice row is reserved for the one catch-up text in the transaction that
+ * records it, and is marked told only once that text is confirmed sent (settleHeldNotices); a
+ * definite failure frees the rows for the next message, an unknown outcome leaves them unresolved
+ * for good. A notice whose own text is being sent, or whose outcome is not known, is left alone.
+ * A notice waiting for the morning is released here and its own text cancelled.
  */
-export async function tellHeldMoneyNotices(
+export async function tellHeldNotices(
   db: Db,
   outbox: Outbox,
-  input: { customerId: string; eventId: string; claim?: Claim | undefined; conversationId: string },
-): Promise<ActionRow | undefined> {
-  return systemRun(db, async (tx) => {
+  input: {
+    customerId: string;
+    eventId: string;
+    claim?: Claim | undefined;
+    conversationId: string;
+    settings: PassSettings;
+  },
+): Promise<HeldNotices> {
+  return systemRun(db, async (tx): Promise<HeldNotices> => {
     await lockCustomer(tx, input.customerId);
     if (input.claim) {
       await renewClaim(tx, input.claim);
     }
-    const key = idempotencyKey("held-money-notices", input.eventId);
+    const key = heldNoticesKey(input.eventId);
     const earlier = await outbox.findByKey(tx, key);
     if (earlier) {
-      return earlier;
+      const [reserved] = await tx
+        .select({ id: passNotices.id })
+        .from(passNotices)
+        .where(
+          and(
+            eq(passNotices.customerId, input.customerId),
+            eq(passNotices.reservedActionId, earlier.id),
+          ),
+        )
+        .limit(1);
+      if (!reserved && earlier.status !== "sent") {
+        // Not one of ours: a text a run wrote under the key is never sent as the catch-up.
+        return { kind: "none" };
+      }
+      return earlier.status === "approved" || earlier.status === "sending"
+        ? { kind: "in_flight" }
+        : { kind: "none" };
     }
-    const held = await tx
-      .select({ id: actions.id, payload: actions.payload })
-      .from(actions)
+    await settleOpenNotices(tx, input.customerId);
+    const open = await tx
+      .select({
+        id: passNotices.id,
+        passId: passNotices.passId,
+        kind: passNotices.kind,
+        actionId: passNotices.actionId,
+        actionStatus: actions.status,
+      })
+      .from(passNotices)
+      .leftJoin(
+        actions,
+        and(eq(actions.id, passNotices.actionId), eq(actions.customerId, passNotices.customerId)),
+      )
       .where(
         and(
-          eq(actions.customerId, input.customerId),
-          eq(actions.kind, "message.send"),
-          eq(actions.status, "failed"),
-          eq(actions.error, MONEY_NOTICE_HELD),
+          eq(passNotices.customerId, input.customerId),
+          isNull(passNotices.doneAt),
+          isNull(passNotices.reservedActionId),
         ),
       )
-      .orderBy(asc(actions.createdAt));
-    if (held.length === 0) {
-      return undefined;
+      .orderBy(asc(passNotices.createdAt));
+    const releasable = open.filter(
+      (row) =>
+        !row.actionId ||
+        row.actionStatus === "approved" ||
+        row.actionStatus === "failed" ||
+        row.actionStatus === "cancelled",
+    );
+    if (releasable.length === 0) {
+      return { kind: "none" };
     }
-    const told = await tx
-      .select({ tells: sql<string[] | null>`${actions.payload} -> 'tells'` })
-      .from(actions)
-      .where(
-        and(
-          eq(actions.customerId, input.customerId),
-          eq(actions.kind, "message.send"),
-          sql`${actions.payload} ? 'tells'`,
-          ne(actions.status, "failed"),
-        ),
-      );
-    const toldIds = new Set(told.flatMap((row) => row.tells ?? []));
-    const untold = held.filter((row) => !toldIds.has(row.id));
-    if (untold.length === 0) {
-      return undefined;
+    const [buyer] = await tx
+      .select({ timezone: customers.timezone, off: customers.unaskedOffAt })
+      .from(customers)
+      .where(eq(customers.id, input.customerId))
+      .limit(1);
+    const lines: string[] = [];
+    const told: string[] = [];
+    const cancel: string[] = [];
+    for (const row of releasable) {
+      const [pass] = await tx
+        .select({
+          status: passes.status,
+          endReason: passes.endReason,
+          endsAt: passes.endsAt,
+          refundCase: passes.refundCase,
+          refundState: passes.refundState,
+          refundReason: passes.refundReason,
+          refundAmountCents: passes.refundAmountCents,
+          asOf: sql<Date>`clock_timestamp()`.mapWith(passes.updatedAt),
+        })
+        .from(passes)
+        .where(and(eq(passes.id, row.passId), eq(passes.customerId, input.customerId)))
+        .limit(1);
+      const words = pass
+        ? noticeWords(row.kind, pass, {
+            asOf: pass.asOf,
+            timezone: buyer?.timezone ?? "",
+            settings: input.settings,
+            stopped: Boolean(buyer?.off),
+          })
+        : undefined;
+      if (row.actionId && row.actionStatus === "approved") {
+        cancel.push(row.actionId);
+      }
+      if (!words) {
+        await tx
+          .update(passNotices)
+          .set({ doneAt: sql`now()`, done: "dropped" })
+          .where(eq(passNotices.id, row.id));
+        continue;
+      }
+      lines.push(words);
+      told.push(row.id);
     }
-    const lines = untold.map((row) => String(row.payload.body ?? "")).filter(Boolean);
+    if (cancel.length > 0) {
+      // Released into the catch-up: the text waiting for the morning is not sent as well.
+      await tx
+        .update(actions)
+        .set({ status: "cancelled", error: HELD_NOTICE_RELEASED, updatedAt: sql`now()` })
+        .where(and(inArray(actions.id, cancel), eq(actions.status, "approved")));
+    }
+    if (lines.length === 0) {
+      return { kind: "none" };
+    }
     const { action } = await outbox.record(tx, {
       customerId: input.customerId,
       kind: "message.send",
@@ -1152,12 +1556,94 @@ export async function tellHeldMoneyNotices(
         conversationId: input.conversationId,
         body: [HELD_NOTICES_OPENING, ...lines].join("\n"),
         notice: true,
-        tells: untold.map((row) => row.id),
       },
       status: "approved",
-      grant: allowMessageToCustomer("what happened to the buyer's money while Ambaron was silent"),
+      grant: allowMessageToCustomer("what happened to the buyer's pass while Ambaron was silent"),
     });
-    return action;
+    await tx
+      .update(passNotices)
+      .set({ reservedActionId: action.id })
+      .where(inArray(passNotices.id, told));
+    return { kind: "text", action };
+  });
+}
+
+/** Why a notice's own text was cancelled: the catch-up told it instead. */
+export const HELD_NOTICE_RELEASED = "told in the catch-up at the buyer's next message instead";
+
+/**
+ * Settles what the texts of a buyer's open notices became, under the caller's lock: a notice
+ * whose own text was sent, or whose catch-up text was sent, is told; a catch-up text that
+ * definitely failed frees its notices for the next message; anything else is left as it is.
+ */
+async function settleOpenNotices(tx: Tx, customerId: string): Promise<void> {
+  const rows = await tx
+    .select({
+      id: passNotices.id,
+      actionId: passNotices.actionId,
+      reservedActionId: passNotices.reservedActionId,
+    })
+    .from(passNotices)
+    .where(and(eq(passNotices.customerId, customerId), isNull(passNotices.doneAt)));
+  for (const row of rows) {
+    const ids = [row.actionId, row.reservedActionId].filter((id): id is string => Boolean(id));
+    const statuses =
+      ids.length === 0
+        ? []
+        : await tx
+            .select({ id: actions.id, status: actions.status })
+            .from(actions)
+            .where(and(eq(actions.customerId, customerId), inArray(actions.id, ids)));
+    const of = (id: string | null) => statuses.find((status) => status.id === id)?.status;
+    if (of(row.actionId) === "sent" || of(row.reservedActionId) === "sent") {
+      await tx
+        .update(passNotices)
+        .set({ doneAt: sql`now()`, done: "told" })
+        .where(eq(passNotices.id, row.id));
+    } else if (
+      row.reservedActionId &&
+      (of(row.reservedActionId) === "failed" || of(row.reservedActionId) === "cancelled")
+    ) {
+      await tx
+        .update(passNotices)
+        .set({ reservedActionId: null })
+        .where(eq(passNotices.id, row.id));
+    }
+  }
+}
+
+/** After a catch-up text's send: its notices are told, freed or left, as its outcome says. */
+export async function settleHeldNotices(db: Db, customerId: string): Promise<void> {
+  await systemRun(db, async (tx) => {
+    await lockCustomer(tx, customerId);
+    await settleOpenNotices(tx, customerId);
+  });
+}
+
+/**
+ * For the two timers about a pass's end: when the buyer has said STOP, the text is kept for their
+ * catch-up instead of being written (docs/pass.md, rule 14). As the owner under the buyer's
+ * lock. Says whether it kept it.
+ */
+export async function keepNoticeIfStopped(
+  db: Db,
+  input: { customerId: string; passId: string; kind: "pass_ending" | "pass_ended" },
+): Promise<boolean> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    if (!(await saidStop(tx, input.customerId))) {
+      return false;
+    }
+    const [pass] = await tx
+      .select({ id: passes.id })
+      .from(passes)
+      .where(and(eq(passes.id, input.passId), eq(passes.customerId, input.customerId)))
+      .limit(1);
+    if (!pass) {
+      return false;
+    }
+    await keepPassNotice(tx, input);
+    return true;
   });
 }
 
@@ -1168,6 +1654,8 @@ export interface RefundForOwner {
   customerId: string;
   reason: RefundReason;
   amountCents: number;
+  /** Stripe's code for a refusal, or what a read showed: code's own words. */
+  detail: string | null;
   /** When the refund last changed. */
   since: Date;
 }
@@ -1187,6 +1675,7 @@ export async function refundsForOwner(db: Db): Promise<RefundForOwner[]> {
         customerId: passes.customerId,
         reason: passes.refundReason,
         amountCents: passes.refundAmountCents,
+        detail: passes.refundDetail,
         since: passes.updatedAt,
       })
       .from(passes)
@@ -1198,15 +1687,42 @@ export async function refundsForOwner(db: Db): Promise<RefundForOwner[]> {
   );
 }
 
+/** The reasons a refund may be paid another way: Stripe can no longer send it. */
+export const PAY_ANOTHER_WAY: readonly RefundReason[] = [
+  "returned",
+  "balance_gave_up",
+  "provider_refund_failed",
+];
+
 /** What recording a refund paid another way did. */
 export type PaidAnotherWay = "recorded" | "no_such_pass" | "not_returned";
 
+/** The refund a pass owes, for the owner's command: its amount and why it needs him. */
+export async function ownerRefundOf(
+  db: Db,
+  passId: string,
+): Promise<{ amountCents: number; reason: RefundReason | null; state: string | null } | undefined> {
+  const [row] = await systemRun(db, (tx) =>
+    tx
+      .select({
+        amountCents: passes.refundAmountCents,
+        reason: passes.refundReason,
+        state: passes.refundState,
+      })
+      .from(passes)
+      .where(eq(passes.id, passId))
+      .limit(1),
+  );
+  return row ? { ...row, amountCents: row.amountCents ?? 0 } : undefined;
+}
+
 /**
- * Records that the owner paid a buyer another way for a refund their bank returned: who and how,
- * in his own words, and when. It moves no money and asks no one; it closes the obligation (state
- * stopped, reason paid_another_way). Only a refund the bank returned may be closed this way: Stripe's
- * page says to arrange an alternative way for that case alone ("Refund and cancel payments",
- * read 2026-11-30). As the owner, under the buyer's lock.
+ * Records that the owner paid a buyer another way for a refund Stripe can no longer send (the
+ * bank returned it, the balance never covered it, or a refund made at the provider failed): who
+ * and how, in his own words, and when. It moves no money and asks no one; it closes the obligation
+ * (state stopped, reason paid_another_way). Stripe's page says to arrange an alternative way for a
+ * failed refund ("Refund and cancel payments", read 2026-11-30). As the owner, under the buyer's
+ * lock.
  */
 export async function recordPaidAnotherWay(
   db: Db,
@@ -1227,6 +1743,7 @@ export async function recordPaidAnotherWay(
       .set({
         refundState: "stopped",
         refundReason: "paid_another_way",
+        refundDetail: null,
         paidAnotherWayBy: input.by,
         paidAnotherWayHow: input.how,
         paidAnotherWayAt: sql`now()`,
@@ -1237,14 +1754,14 @@ export async function recordPaidAnotherWay(
         and(
           eq(passes.id, input.passId),
           eq(passes.refundState, "needs_owner"),
-          eq(passes.refundReason, "returned"),
+          inArray(passes.refundReason, [...PAY_ANOTHER_WAY]),
         ),
       )
       .returning({ id: passes.id });
     if (!done) {
       return "not_returned";
     }
-    console.info(`pass: a returned refund was recorded as paid another way (pass ${input.passId})`);
+    console.info(`pass: a refund was recorded as paid another way (pass ${input.passId})`);
     return "recorded";
   });
 }
@@ -1560,7 +2077,7 @@ export interface PassApplied {
 
 /** The key of the text that tells the buyer a pass is live: from the pass, so it is written once. */
 export function passLiveKey(passId: string): string {
-  return idempotencyKey("pass-live", passId);
+  return passNoticeKey(passId, "pass_live");
 }
 
 /**
@@ -1591,6 +2108,10 @@ export async function applyPassAnswer(
     present: PassPresent;
     /** The payment's refunds at Stripe, read with the answer; undefined when they could not be. */
     refunds?: readonly ProviderRefundRecord[] | undefined;
+    /** The database's clock when this ask began, before the provider was read. */
+    readBegunAt: Date;
+    /** PASS_REFUND_REPLAY_MARGIN_MINUTES: how far inside the key's 24 hours a replay must leave. */
+    refundMarginMinutes: number;
     lookupSeq: number;
     conversationId: string;
     settings: PassSettings;
@@ -1698,7 +2219,9 @@ export async function applyPassAnswer(
           pass,
           present,
           refunds: input.refunds,
+          readBegunAt: input.readBegunAt,
           now: input.now,
+          marginMinutes: input.refundMarginMinutes,
         });
         await tx
           .update(passes)
@@ -1706,20 +2229,32 @@ export async function applyPassAnswer(
           .where(own);
         return { applied: true, status: row.status, refund: done.refund, texts: done.texts };
       }
-      const refundedInFull =
-        present.amountPaidCents > 0 && present.refundedCents >= present.amountPaidCents;
-      const text = await followProvider(tx, outbox, {
+      if (!input.refunds) {
+        // Money back is read from the refunds alone: unreadable, nothing is decided.
+        await tx
+          .update(passes)
+          .set({ reconcileDueAt: input.again, updatedAt: input.now })
+          .where(own);
+        return { applied: true, status: row.status };
+      }
+      const followed = await followProvider(tx, outbox, {
         passId: input.passId,
         customerId: input.customerId,
         present,
+        refunds: input.refunds,
         pass: {
           status: pass.status as PassStatus,
           refundCase: pass.refundCase as PassRefundCase | null,
+          refundState: pass.refundState,
+          refundReason: pass.refundReason,
         },
-        refundedInFull,
+        later: input.again,
       });
-      await tx.update(passes).set(settled).where(own);
-      return { applied: true, status: row.status, texts: text ? [text] : [] };
+      await tx
+        .update(passes)
+        .set({ reconcileDueAt: followed.again, updatedAt: input.now })
+        .where(own);
+      return { applied: true, status: row.status, texts: followed.texts };
     }
     const [otherLive] = await tx
       .select({ id: passes.id })
@@ -1750,8 +2285,14 @@ export async function applyPassAnswer(
       );
       return { applied: false };
     }
+    if (present.amountPaidCents > 0 && !input.refunds) {
+      // A payment's refunds say whether its money has gone back: unreadable, nothing is applied
+      // and the ask stays owed.
+      return { applied: false };
+    }
+    // Money back is counted by succeeded refunds alone (Sol's finding 5).
     const refundedInFull =
-      present.amountPaidCents > 0 && present.refundedCents >= present.amountPaidCents;
+      present.amountPaidCents > 0 && succeededCents(input.refunds ?? []) >= present.capturedCents;
     if (refundedInFull || present.disputed) {
       // The first paid answer already shows the money back or disputed: the pass never goes live
       // and no live text is sent; it ends at once with that reason and its one notice (Sol's
@@ -1773,13 +2314,13 @@ export async function applyPassAnswer(
             : { disputedAt: sql`now()` }),
         })
         .where(own);
-      const text = await recordMoneyNotice(tx, outbox, {
+      const text = await recordPassNotice(tx, outbox, {
         customerId: input.customerId,
         passId: input.passId,
         kind: refundedInFull ? "refunded_elsewhere" : "disputed",
         body: refundedInFull ? PASS_REFUNDED_AT_PROVIDER_TEXT : PASS_DISPUTED_TEXT,
       });
-      return { applied: true, status: "ended", texts: [text] };
+      return { applied: true, status: "ended", texts: text ? [text] : [] };
     }
     const [made] = await tx
       .update(passes)
@@ -1806,17 +2347,14 @@ export async function applyPassAnswer(
       .from(customers)
       .where(eq(customers.id, input.customerId))
       .limit(1);
-    const { action } = await outbox.record(tx, {
+    // It comes from the provider's delivery, not from the buyer's message: a text the buyer did
+    // not ask for, held for STOP and the night and kept for the catch-up (docs/pass.md, rule 14).
+    const action = await recordPassNotice(tx, outbox, {
       customerId: input.customerId,
-      kind: "message.send",
-      idempotencyKey: passLiveKey(input.passId),
-      payload: {
-        conversationId: input.conversationId,
-        body: passLiveText(made.endsAt, buyer?.timezone ?? "", input.settings),
-        notice: true,
-      },
-      status: "approved",
-      grant: allowMessageToCustomer("the fixed text that a Buying Pass is live"),
+      passId: input.passId,
+      kind: "pass_live",
+      body: passLiveText(made.endsAt, buyer?.timezone ?? "", input.settings),
+      unasked: true,
     });
     return { applied: true, status: "live", text: action };
   });

@@ -12,7 +12,7 @@ import { Alerts } from "./alerts/runner.js";
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
-import { heldMoneyNoticesGate, passEndGate } from "./billing/pass-end-gate.js";
+import { heldNoticesGate, passEndGate } from "./billing/pass-end-gate.js";
 import { passOutreach } from "./billing/pass-outreach.js";
 import { PassRefunder } from "./billing/pass-refunds.js";
 import { Passes } from "./billing/pass-service.js";
@@ -242,6 +242,7 @@ export interface Ambaron {
     passEnds: number;
     /** How many live passes a failure of ours kept from every dealer were refunded. */
     passFailures: number;
+    refundDeadlines: number;
     timers: { planned: number; raised: number };
     /** The scheduled check of buyers' searches (docs/searches.md). */
     checks: CheckPass;
@@ -490,7 +491,12 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // sending: yes only while the buyer's pass is live, read on the database's clock.
     dealerOutreach,
     // A Buying Pass's refund is sent by reading the pass's own payment (docs/pass.md).
-    refunds: new PassRefunder({ db, clock, payments }),
+    refunds: new PassRefunder({
+      db,
+      clock,
+      payments,
+      marginMinutes: config.PASS_REFUND_REPLAY_MARGIN_MINUTES,
+    }),
     // Waits on counsel: off unless set, and nothing turns it on (docs/pass.md, rule 14).
     moneyNoticesAfterStop: config.PASS_NOTICES_AFTER_STOP === "on",
     // The dealer list (docs/dealers.md): the day's cap asked again at the claim, and a bounce or
@@ -541,12 +547,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // The welcome comes after the opt-out words, so "stop" as a first text is not welcomed, and
   // before the allowance, so the first text is welcomed whatever the month's count says.
   const gates: readonly MessageGate[] = overrides.gates ?? [
+    // First of all, on every message but an opt-out word: the buyer is told what about their
+    // Buying Pass they were not told while Ambaron was silent or asleep (docs/pass.md, rule 14).
+    heldNoticesGate({ ...gateDeps, db, settings: config }),
     optOutGate({ ...gateDeps, db }),
     ...(overrides.welcome === false ? [] : [welcomeGate(gateDeps)]),
     // The buyer's YES or NO to the question before a Buying Pass ends: before the allowance, so a
     // buyer past their month's messages can still end a pass (docs/pass.md).
-    // A buyer who said STOP is told at their next text what happened to their money meanwhile.
-    heldMoneyNoticesGate({ ...gateDeps, db }),
     passEndGate({
       ...gateDeps,
       db,
@@ -592,7 +599,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       clock,
       settings: timerSettings,
       // The notice before a Buying Pass ends and the text once it has (docs/pass.md).
-      more: passTimerHandlers({ outbox, clock, settings: timerSettings, pass: config }),
+      more: passTimerHandlers({ outbox, clock, settings: timerSettings, pass: config, db }),
     }),
     alerts,
     billing,
@@ -636,6 +643,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       // Passes a failure of ours kept from every dealer are cancelled and refunded (docs/pass.md).
       passFailures: await passStep("refunding the passes a failure of ours kept from dealers", () =>
         passes.refundOurFailures(),
+      ),
+      // Refunds whose outcome is still not known as the key's day runs out go to the owner,
+      // with no provider call (docs/pass.md, rule 12).
+      refundDeadlines: await passStep("handing unknown refunds to the owner at the deadline", () =>
+        passes.refundDeadlines(),
       ),
       // First of the rest, so that a text a timer wrote down in this pass is seen by the sweeps
       // below.

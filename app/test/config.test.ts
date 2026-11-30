@@ -1071,6 +1071,7 @@ describe("the settings of listings, searches and plans", () => {
       "PASS_ENDING_NOTICE_DAYS",
       "PASS_NOTICES_AFTER_STOP",
       "PASS_OUTREACH_FAILURE_DAYS",
+      "PASS_REFUND_REPLAY_MARGIN_MINUTES",
       "QUOTE_TAX_TOLERANCE_CENTS",
       "QUOTES_SIDE_BY_SIDE_MAX",
       "DEALER_EMAIL_DOMAIN",
@@ -1117,6 +1118,8 @@ describe("the settings of the Buying Pass", () => {
     expect(config.PASS_NOTICES_AFTER_STOP).toBe("off");
     // And a failure of ours to reach any dealer cancels and refunds a pass after three days.
     expect(config.PASS_OUTREACH_FAILURE_DAYS).toBe(3);
+    // A refund's one replay leaves at least an hour inside the key's 24 hours.
+    expect(config.PASS_REFUND_REPLAY_MARGIN_MINUTES).toBe(60);
     // A written quote's tax may be $5 off either way, and four quotes are shown side by side.
     expect([config.QUOTE_TAX_TOLERANCE_CENTS, config.QUOTES_SIDE_BY_SIDE_MAX]).toEqual([500, 4]);
     // Off is valid in production, where Free and Plus run before the pass is switched on.
@@ -1183,6 +1186,8 @@ describe("the settings of the Buying Pass", () => {
       ["PASS_NOTICES_AFTER_STOP", "yes"],
       ["PASS_OUTREACH_FAILURE_DAYS", "0"],
       ["PASS_OUTREACH_FAILURE_DAYS", "31"],
+      ["PASS_REFUND_REPLAY_MARGIN_MINUTES", "9"],
+      ["PASS_REFUND_REPLAY_MARGIN_MINUTES", "361"],
       ["QUOTE_TAX_TOLERANCE_CENTS", "-1"],
       ["QUOTE_TAX_TOLERANCE_CENTS", "10001"],
       ["QUOTE_TAX_TOLERANCE_CENTS", "2.5"],

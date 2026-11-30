@@ -17,6 +17,7 @@ import {
   applyPassAnswer,
   askToEndPass,
   claimPassLookup,
+  databaseNow,
   type EndAskRefused,
   endExpiredFor,
   endExpiredPasses,
@@ -28,6 +29,7 @@ import {
   passForPayment,
   passForSession,
   type RefundNow,
+  refundDeadlines,
   refundForOurFailure,
   refundNow,
   type StoredPass,
@@ -180,6 +182,7 @@ export interface PassesDeps {
   settings: PassSettings & {
     PASS_SALES: "on" | "off";
     PASS_OUTREACH_FAILURE_DAYS: number;
+    PASS_REFUND_REPLAY_MARGIN_MINUTES: number;
   };
 }
 
@@ -309,6 +312,15 @@ export class Passes implements PassEvents, PassLinks {
 
   async endIfOver(customerId: string): Promise<void> {
     await endExpiredFor(this.deps.db, customerId);
+  }
+
+  /**
+   * Housekeeping's hand-over to the owner of every refund whose outcome is still not known as the
+   * key's 24 hours run out, less the margin (docs/pass.md, rule 12): no provider call, so it is
+   * reached whether or not the provider can be read.
+   */
+  refundDeadlines(): Promise<number> {
+    return refundDeadlines(this.deps.db, this.deps.settings.PASS_REFUND_REPLAY_MARGIN_MINUTES);
   }
 
   /**
@@ -548,6 +560,9 @@ export class Passes implements PassEvents, PassLinks {
       providerCustomerId: binding.providerCustomerId,
       sessionId: pass.providerSessionId,
     };
+    // The database's clock as this ask begins, before the provider is read: a refund's replay is
+    // allowed only by a read begun after the wait (docs/pass.md, rule 12).
+    const readBegunAt = await databaseNow(this.deps.db);
     let present: PassPresent;
     let refunds: ProviderRefundRecord[] | undefined;
     try {
@@ -579,6 +594,8 @@ export class Passes implements PassEvents, PassLinks {
       providerCustomerId: binding.providerCustomerId,
       present,
       refunds,
+      readBegunAt,
+      refundMarginMinutes: this.deps.settings.PASS_REFUND_REPLAY_MARGIN_MINUTES,
       lookupSeq,
       conversationId,
       settings: this.deps.settings,

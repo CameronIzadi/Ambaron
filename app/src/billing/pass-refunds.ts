@@ -1,20 +1,33 @@
-// What sends a Buying Pass's one refund (docs/pass.md, rule 12, and the outcomes table there).
+// What sends a Buying Pass's one refund (docs/pass.md, rule 12, and "Every outcome of a refund").
 // The outbox calls it when it sends a refund.make action that pass-refund-store.ts recorded. It
-// reads, as the owner, the one payment the pass was bought with and the amount fixed when the
-// refund was decided: the action names the pass and nothing more, so no amount and no payment id
-// ever comes from a model, a tool or the payload.
+// reads, as the owner, the one payment the pass was bought with and the amount stored with the
+// obligation: the action names the pass and nothing more, so no amount and no payment id ever
+// comes from a model, a tool or the payload.
 //
-// It is one request under one idempotency key made from the pass, so a send that finds out what
-// became of an earlier one is the same request at Stripe. Immediately before it, the payment's
-// present state is read: a disputed payment, or one already refunded in full, gets no refund
-// from us (Sol's finding 6). What Stripe answers is written on the pass; whatever it is, the pass
-// is owed an ask, and the payment's refunds at Stripe say what became of the refund.
+// In this order, and nothing leaves until the last step:
+// 1. The payment's present state and its refunds are read fresh. Only a payment that is paid,
+//    not disputed, captured for exactly the stored amount, and has no refund at all, of any
+//    status (N1), may be refunded by code; anything else sends nothing, and the pass is read
+//    again at once, where the outcome is settled for its cause.
+// 2. The door (refundDoor in pass-store.ts): under the buyer's lock, on the database's clock,
+//    this is still the current obligation and the current send, under this worker's own claim;
+//    a replay is unused and inside the key's 24 hours less the margin (N4).
+// 3. One request, for the stored amount always (N2), under the one key made from the pass.
+// What Stripe answers stores only the refund's id (N3) or a refusal's disposition; the read that
+// follows settles the rest.
 
 import { DefiniteFailure } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import type { Db } from "../db/client.js";
 import { REFUND_READ_AFTER_MINUTES } from "./pass-refund-store.js";
-import { passRefundProviderKey, recordRefundOutcome, refundTarget } from "./pass-store.js";
+import {
+  passRefundProviderKey,
+  recordRefundAsk,
+  recordRefundCreated,
+  recordRefundRefused,
+  refundDoor,
+  refundTarget,
+} from "./pass-store.js";
 import { type PaymentsAdapter, PaymentsAlreadyRefunded, PaymentsRefused } from "./payments.js";
 import { providerCustomerOf } from "./store.js";
 
@@ -23,27 +36,35 @@ export interface PassRefunds {
   refund(input: {
     customerId: string;
     passId: string;
+    /** The send's own action, and its claim time as the outbox set it: the door checks both. */
+    actionId: string;
+    claimedAt: Date;
     /** The action's own key, kept for the record: the provider's key is made from the pass. */
     idempotencyKey: string;
   }): Promise<{ providerRef: string }>;
 }
 
-/** The refusals that mean the payment is disputed: the dispute decides, and we refund nothing. */
-const DISPUTED_CODES = new Set(["charge_disputed", "refund_disputed_payment"]);
-
 export class PassRefunder implements PassRefunds {
   constructor(
-    private readonly deps: { db: Db; clock: Clock; payments?: PaymentsAdapter | undefined },
+    private readonly deps: {
+      db: Db;
+      clock: Clock;
+      payments?: PaymentsAdapter | undefined;
+      /** PASS_REFUND_REPLAY_MARGIN_MINUTES. */
+      marginMinutes: number;
+    },
   ) {}
 
   async refund(input: {
     customerId: string;
     passId: string;
+    actionId: string;
+    claimedAt: Date;
     idempotencyKey: string;
   }): Promise<{ providerRef: string }> {
     const target = await refundTarget(this.deps.db, input);
     if (!target) {
-      throw new DefiniteFailure("the pass has no refund to make");
+      throw new DefiniteFailure("the pass has no refund to send");
     }
     const payments = this.deps.payments;
     const binding = await providerCustomerOf(this.deps.db, input.customerId);
@@ -52,62 +73,93 @@ export class PassRefunder implements PassRefunds {
     }
     const now = () => this.deps.clock.now();
     const soon = () => new Date(now().getTime() + REFUND_READ_AFTER_MINUTES * 60_000);
-    // The payment as Stripe has it now, read immediately before the request.
-    let present: Awaited<ReturnType<PaymentsAdapter["presentPass"]>>;
+    const ask = { passId: input.passId, customerId: input.customerId };
+    // 1. The payment as Stripe has it now, and its refunds, read immediately before the request.
+    let fresh:
+      | {
+          present: Awaited<ReturnType<PaymentsAdapter["presentPass"]>>;
+          refunds: Awaited<ReturnType<PaymentsAdapter["listRefunds"]>>;
+        }
+      | undefined;
     try {
-      present = await payments.presentPass({
+      const present = await payments.presentPass({
         providerCustomerId: binding.providerCustomerId,
         sessionId: target.sessionId,
       });
+      const refunds = await payments.listRefunds({ providerPaymentId: target.providerPaymentId });
+      fresh = { present, refunds };
     } catch {
-      await recordRefundOutcome(this.deps.db, { ...input, askAt: soon() });
-      throw new DefiniteFailure(
-        "the payment's present state could not be read, so no refund was sent",
-      );
+      await recordRefundAsk(this.deps.db, { ...ask, askAt: soon() });
+      throw new DefiniteFailure("the payment could not be read, so no refund was sent");
     }
+    const { present, refunds } = fresh;
     if (
       present.kind !== "paid" ||
+      present.providerPaymentId !== target.providerPaymentId ||
+      present.capturedCents !== target.amountCents ||
       present.disputed ||
-      present.refundedCents >= present.amountPaidCents
+      present.refundedCents !== 0 ||
+      refunds.length > 0
     ) {
-      await recordRefundOutcome(this.deps.db, { ...input, askAt: now() });
+      // Not a payment code refunds by itself (N1, N2): nothing is sent, and the read that
+      // follows at once settles it for its cause.
+      await recordRefundAsk(this.deps.db, { ...ask, askAt: now() });
       throw new DefiniteFailure(
-        "the payment is disputed or already refunded, so no refund was sent",
+        "the payment is not one code refunds by itself now, so no refund was sent",
       );
     }
+    // 2. The door, immediately before the request leaves.
+    const door = await refundDoor(this.deps.db, {
+      ...ask,
+      actionId: input.actionId,
+      claimedAt: input.claimedAt,
+      now: now(),
+      providerPaymentId: target.providerPaymentId,
+      amountCents: target.amountCents,
+      marginMinutes: this.deps.marginMinutes,
+    });
+    if (!door.open) {
+      await recordRefundAsk(this.deps.db, { ...ask, askAt: now() });
+      throw new DefiniteFailure(`no refund was sent: ${door.why}`);
+    }
+    // 3. The one request.
     try {
       const made = await payments.refundPass({
         providerPaymentId: target.providerPaymentId,
         idempotencyKey: passRefundProviderKey(input.passId),
         passId: input.passId,
-        amountCents: target.amountCents < target.paidCents ? target.amountCents : undefined,
+        amountCents: target.amountCents,
       });
-      // Read again after a while, even when Stripe answered succeeded: the buyer has just been
-      // told the refund started, and hears it went through from Stripe's record of it, later.
-      await recordRefundOutcome(this.deps.db, { ...input, record: made, askAt: soon() });
+      // Its id and a read after a while: the buyer has just been told the refund started, and
+      // hears it went through from Stripe's record of it, later (Sol's finding 10).
+      await recordRefundCreated(this.deps.db, { ...ask, refundId: made.id, askAt: soon() });
       // The provider's name with its id, as a text's reference is kept.
       return { providerRef: `${payments.name}:${made.id}` };
     } catch (error) {
       // The provider's words are not kept: they can quote what was sent.
       if (error instanceof PaymentsAlreadyRefunded) {
-        // This request added nothing; the refunds at Stripe say what happened.
-        await recordRefundOutcome(this.deps.db, { ...input, askAt: now() });
-        throw new DefiniteFailure("the payment was already refunded in full");
-      }
-      if (error instanceof PaymentsRefused) {
-        const code = error.details.stripeCode;
-        const disputed = code !== undefined && DISPUTED_CODES.has(code);
-        await recordRefundOutcome(this.deps.db, {
-          ...input,
-          stop: disputed ? "disputed" : "refused",
+        // This request added nothing, and someone refunded the payment meanwhile: reads only.
+        await recordRefundRefused(this.deps.db, {
+          ...ask,
+          reason: "found_other_refunds",
+          detail: "charge_already_refunded",
           askAt: now(),
         });
-        throw new DefiniteFailure(
-          disputed ? "the payment is disputed" : "the payment provider refused the refund",
-        );
+        throw new DefiniteFailure("the payment was already refunded");
+      }
+      if (error instanceof PaymentsRefused) {
+        // Never sent again; Stripe's code is kept for the owner's list. A disputed payment is
+        // recorded with its text by the read that follows, which sees the dispute.
+        await recordRefundRefused(this.deps.db, {
+          ...ask,
+          reason: "refused",
+          detail: error.details.stripeCode ?? "no_code",
+          askAt: now(),
+        });
+        throw new DefiniteFailure("the payment provider refused the refund");
       }
       // Not known: found out by reading the payment's refunds after a while, never retried blind.
-      await recordRefundOutcome(this.deps.db, { ...input, askAt: soon() });
+      await recordRefundAsk(this.deps.db, { ...ask, askAt: soon() });
       throw new Error("the payment provider did not confirm the refund");
     }
   }

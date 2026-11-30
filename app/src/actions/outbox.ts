@@ -7,6 +7,7 @@ import {
   isPassRefundGrant,
 } from "../agent/policy.js";
 import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
+import { passNoticeStillTrue } from "../billing/pass-notice-truth.js";
 import type { PassRefunds } from "../billing/pass-refunds.js";
 import { sendablePhoto } from "../channels/pictures.js";
 import { type Adapters, DefiniteFailure, type OutboundPart } from "../channels/types.js";
@@ -27,6 +28,7 @@ import {
   conversations,
   customers,
   messages,
+  type OurFailureCode,
   searches,
   type Trust,
 } from "../db/schema.js";
@@ -176,6 +178,10 @@ export const DEALER_EMAIL_HELD = {
  * and told at their next text (docs/pass.md, rule 14).
  */
 export const MONEY_NOTICE_HELD = "kept for a buyer who turned unasked texts off";
+
+/** Why a text about a pass was not sent: what it said was no longer true when it was to go. */
+export const PASS_NOTICE_UNTRUE =
+  "what it said of the Buying Pass was no longer true when it was to be sent";
 
 /** Why a pass's timer text was not sent when its turn came: its pass or its moment had gone. */
 export const PASS_TIMER_HELD = "the Buying Pass's text was no longer due when it was to be sent";
@@ -385,6 +391,18 @@ async function atProvider<T>(secrets: string[], work: () => Promise<T>): Promise
   }
 }
 
+/**
+ * The condition a refund's outcome is written under: the action is still `sending` under the
+ * claim this worker made (its claim time unchanged), so a worker that was too late, whose action
+ * the sweep of stuck sends has already settled, writes nothing (docs/pass.md, rule 12). Every other
+ * kind of action is written as before.
+ */
+function stillClaimed(claimed: ActionRow) {
+  return claimed.kind === "refund.make"
+    ? and(eq(actions.status, "sending"), eq(actions.updatedAt, claimed.updatedAt))
+    : undefined;
+}
+
 /** An approved action that has waited this long without being sent is too old to send. */
 const STALE_APPROVED_MS = 6 * 60 * 60_000;
 const STALE_REASON = "it waited too long to be sent";
@@ -505,7 +523,7 @@ export class Outbox {
       if (timerHeld) {
         return { held: timerHeld };
       }
-      const money = await this.holdMoneyNotice(tx, scope.customerId, actionId);
+      const money = await this.holdPassNotice(tx, scope.customerId, actionId);
       if (money === "wait") {
         return { waiting: true as const };
       }
@@ -529,7 +547,7 @@ export class Outbox {
             eq(actions.status, "approved"),
             // A money notice is never dropped for its wait (docs/pass.md, rule 14): it is held
             // through quiet hours however long they, or an outage, last.
-            or(gt(actions.updatedAt, tooOld), sql`${actions.payload} ? 'moneyNotice'`),
+            or(gt(actions.updatedAt, tooOld), sql`${actions.payload} ? 'passNotice'`),
           ),
         )
         .returning();
@@ -540,13 +558,7 @@ export class Outbox {
       await lockCustomer(tx, scope.customerId);
       const [stale] = await tx
         .update(actions)
-        .set({
-          status: "failed",
-          error: STALE_REASON,
-          // For an email to a dealer, a failure of ours (docs/pass.md): it waited unsent.
-          failureCode: sql`case when ${actions.kind} = 'email.send' then 'waited_too_long' end`,
-          updatedAt: now,
-        })
+        .set({ status: "failed", error: STALE_REASON, updatedAt: now })
         .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
         .returning();
       if (!stale) {
@@ -562,9 +574,16 @@ export class Outbox {
       return { status: "skipped" };
     }
     if (claim.held !== undefined) {
+      if (claim.held === DEALER_EMAIL_HELD.off) {
+        // The channel being off is ours; every other hold is the pass's, the thread's or the
+        // dealer's, and carries no code (docs/pass.md).
+        await this.recordFailureCode(actionId, "channel_off");
+      }
       return { status: "failed", error: claim.held };
     }
     if ("expired" in claim) {
+      // For an email to a dealer, a failure of ours: it waited unsent (docs/pass.md).
+      await this.recordFailureCode(actionId, "waited_too_long");
       const told = claim.notice ? await this.dispatch(scope, claim.notice.id) : undefined;
       return { status: "failed", error: STALE_REASON, ...(told ? { notice: told.status } : {}) };
     }
@@ -589,22 +608,15 @@ export class Outbox {
         await lockCustomer(tx, claimed.customerId);
         await tx
           .update(actions)
-          .set({
-            status,
-            error: message,
-            // The adapter's own word that the failure is ours, kept beside the words for an
-            // email to a dealer (docs/pass.md); any other failure carries none.
-            ...(claimed.kind === "email.send" &&
-            status === "failed" &&
-            error instanceof DefiniteFailure &&
-            error.failureCode
-              ? { failureCode: error.failureCode }
-              : {}),
-            updatedAt: this.deps.clock.now(),
-          })
-          .where(eq(actions.id, claimed.id));
+          .set({ status, error: message, updatedAt: this.deps.clock.now() })
+          .where(and(eq(actions.id, claimed.id), stillClaimed(claimed)));
         return this.settleFailure(tx, claimed, status);
       });
+      if (status === "failed" && error instanceof DefiniteFailure && error.failureCode) {
+        // The adapter's own word that the failure is ours, beside the words for an email to a
+        // dealer, written by the owner (docs/pass.md).
+        await this.recordFailureCode(claimed.id, error.failureCode);
+      }
       // The caller is told what became of the notice. If it could not be confirmed either,
       // a run must stop texting the buyer, the same as after any text that could not be confirmed.
       const told = notice ? await this.dispatch(scope, notice.id) : undefined;
@@ -624,7 +636,7 @@ export class Outbox {
           updatedAt: this.deps.clock.now(),
           ...(sent.note ? { error: sent.note } : {}),
         })
-        .where(eq(actions.id, claimed.id));
+        .where(and(eq(actions.id, claimed.id), stillClaimed(claimed)));
       return sent.finalize?.(tx);
     });
     if (sent.note) {
@@ -779,6 +791,27 @@ export class Outbox {
   }
 
   /**
+   * Writes why a failed email to a dealer is a failure of ours, and when, as the owner: what a
+   * refund for a failure of ours rests on is never the run role's to write (docs/pass.md, Sol's
+   * finding 6). Only on a failed email.send with no code yet; anything else is left as it is.
+   */
+  private async recordFailureCode(actionId: string, code: OurFailureCode): Promise<void> {
+    await systemRun(this.deps.db, (tx) =>
+      tx
+        .update(actions)
+        .set({ failureCode: code, failureAt: this.deps.clock.now() })
+        .where(
+          and(
+            eq(actions.id, actionId),
+            eq(actions.kind, "email.send"),
+            eq(actions.status, "failed"),
+            isNull(actions.failureCode),
+          ),
+        ),
+    );
+  }
+
+  /**
    * Finds actions left in "sending" by a crash and marks them unknown. They are not sent
    * again. Each customer is told. Runs across customers, so the search uses the system scope.
    */
@@ -924,14 +957,16 @@ export class Outbox {
   }
 
   /**
-   * What an approved money notice may do now (docs/pass.md, rule 14), read under the buyer's lock
-   * on the clock read now. To a buyer who said STOP it is not sent: it is ended with
-   * MONEY_NOTICE_HELD and kept, to be told at their next text (unless PASS_NOTICES_AFTER_STOP is
-   * on, which waits on counsel). In their quiet hours it waits: left approved and sent by the sweep
-   * of approved actions once the quiet hours are over. It is never dropped: the six hours an
-   * approved action may wait do not apply to it.
+   * What an approved text about a pass the buyer did not ask for may do now (docs/pass.md, rule
+   * 14), read under the buyer's lock on the clock read now. One no longer true of the pass (a
+   * "gone through" notice for a refund since sent back, the live text for a pass that has since
+   * ended) is ended with PASS_NOTICE_UNTRUE and never sent. To a buyer who said STOP it is not
+   * sent: it is ended with MONEY_NOTICE_HELD and kept for their next text (unless
+   * PASS_NOTICES_AFTER_STOP is on, which waits on counsel). In their quiet hours it waits: left
+   * approved and sent by the sweep of approved actions once they are over. It is never dropped for
+   * its wait: the six hours an approved action may wait do not apply to it.
    */
-  private async holdMoneyNotice(
+  private async holdPassNotice(
     tx: Tx,
     customerId: string,
     actionId: string,
@@ -941,7 +976,10 @@ export class Outbox {
       .from(actions)
       .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
       .limit(1);
-    if (row?.kind !== "message.send" || !row.payload.moneyNotice) {
+    const carried =
+      row?.kind === "message.send" ? MessagePayload.safeParse(row.payload) : undefined;
+    const about = carried?.success ? carried.data.passNotice : undefined;
+    if (!about) {
       return undefined;
     }
     await lockCustomer(tx, customerId);
@@ -950,14 +988,33 @@ export class Outbox {
       .from(customers)
       .where(eq(customers.id, customerId))
       .limit(1);
+    const [pass] = await tx
+      .select({
+        status: passes.status,
+        endReason: passes.endReason,
+        endsAt: passes.endsAt,
+        refundCase: passes.refundCase,
+        refundState: passes.refundState,
+        refundReason: passes.refundReason,
+        asOf: sql<Date>`clock_timestamp()`.mapWith(passes.endsAt),
+      })
+      .from(passes)
+      .where(eq(passes.id, about.passId))
+      .limit(1);
     const now = this.deps.clock.now();
-    if (buyer?.unaskedOffAt && !this.deps.moneyNoticesAfterStop) {
+    const end = async (reason: string) => {
       const [ended] = await tx
         .update(actions)
-        .set({ status: "failed", error: MONEY_NOTICE_HELD, updatedAt: now })
+        .set({ status: "failed", error: reason, updatedAt: now })
         .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
         .returning({ id: actions.id });
-      return ended ? MONEY_NOTICE_HELD : undefined;
+      return ended ? reason : undefined;
+    };
+    if (!pass || !passNoticeStillTrue(about.kind, pass, pass.asOf)) {
+      return end(PASS_NOTICE_UNTRUE);
+    }
+    if (buyer?.unaskedOffAt && !this.deps.moneyNoticesAfterStop) {
+      return end(MONEY_NOTICE_HELD);
     }
     return isQuiet(now, buyer?.timezone ?? DEFAULT_TIMEZONE, this.deps.quietHours)
       ? "wait"
@@ -1016,14 +1073,7 @@ export class Outbox {
     }
     const [ended] = await tx
       .update(actions)
-      .set({
-        status: "failed",
-        error: reason,
-        // The channel being off is ours; every other hold is the pass's, the thread's or the
-        // dealer's, and carries no code (docs/pass.md).
-        ...(reason === DEALER_EMAIL_HELD.off ? { failureCode: "channel_off" as const } : {}),
-        updatedAt: this.deps.clock.now(),
-      })
+      .set({ status: "failed", error: reason, updatedAt: this.deps.clock.now() })
       .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
       .returning({ id: actions.id });
     return ended ? reason : undefined;
@@ -1151,6 +1201,9 @@ export class Outbox {
       refunds.refund({
         customerId: action.customerId,
         passId: payload.passId,
+        // The door checks the claim is still this worker's, by the time the claim set.
+        actionId: action.id,
+        claimedAt: action.updatedAt,
         idempotencyKey: action.idempotencyKey,
       }),
     );

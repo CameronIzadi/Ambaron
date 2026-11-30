@@ -567,6 +567,12 @@ const Env = z.object({
    */
   PASS_OUTREACH_FAILURE_DAYS: wholeNumber(1, 30, 3),
   /**
+   * How far inside Stripe's 24 hours for an idempotency key the one replay of a refund request
+   * must leave, and after which a refund whose outcome is still not known goes to the owner
+   * (docs/pass.md, rule 12). In minutes.
+   */
+  PASS_REFUND_REPLAY_MARGIN_MINUTES: wholeNumber(10, 360, 60),
+  /**
    * How far a dealer's written tax may be from the tax the estimator expects on the quote's own
    * figures, either way, and still read as expected: for a dealer's own rounding (docs/dealers.md,
    * "The written quote"). In cents: 500 is $5.

@@ -16,20 +16,26 @@ export const MessagePayload = z.object({
    */
   unasked: z.boolean().optional(),
   /**
-   * Set on a money notice: a text the buyer did not ask for that tells them what happened to
-   * their money or their Buying Pass (docs/pass.md, rule 14). It is an unasked text in all but the
-   * day's cap, which it does not use up: in the buyer's quiet hours the outbox leaves it approved
-   * and sends it once they are over, and to a buyer who said STOP it is kept unsent, ended with
-   * MONEY_NOTICE_HELD, and told at their next text. Never dropped.
+   * Set on a text about a pass the buyer did not ask for (docs/pass.md, rule 14): a money notice,
+   * the text that a pass is live, or a text about its end. Its row in pass_notices, which only the
+   * owner writes, is what the catch-up reads; this is what the outbox's claim checks: the text
+   * must still be true of the pass, is kept for a buyer who said STOP, waits through their quiet
+   * hours and is never dropped for its wait.
    */
-  moneyNotice: z
+  passNotice: z
     .object({
       passId: z.uuid(),
-      kind: z.enum(["refund_gone_through", "disputed", "refunded_elsewhere", "our_failure"]),
+      kind: z.enum([
+        "refund_gone_through",
+        "disputed",
+        "refunded_elsewhere",
+        "our_failure",
+        "pass_live",
+        "pass_ending",
+        "pass_ended",
+      ]),
     })
     .optional(),
-  /** The money notices kept for a buyer who said STOP that this text tells them, by action id. */
-  tells: z.array(z.uuid()).optional(),
   /**
    * The pass a timer's text is about, which kind of timer wrote it, and the last moment it may
    * still go (docs/pass.md, rule 9). The outbox checks them again when it claims the text: a

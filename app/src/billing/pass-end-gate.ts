@@ -9,9 +9,10 @@
 // finds that answer by its key and only sends it (answerEndQuestion).
 
 import type { GateDeps, MessageGate } from "../agent/gates.js";
+import { readOptOut } from "../alerts/opt-out.js";
 import type { Db } from "../db/client.js";
 import { wholeMessage } from "./allowance.js";
-import { answerEndQuestion, tellHeldMoneyNotices } from "./pass-store.js";
+import { answerEndQuestion, settleHeldNotices, tellHeldNotices } from "./pass-store.js";
 import type { PassSettings } from "./pass-wording.js";
 
 /** The whole messages that confirm the question. */
@@ -65,25 +66,38 @@ export function passEndGate(
 export const PASS_END_ANSWER_IN_FLIGHT =
   "the answer to the buyer's word on their pass is still being sent";
 
+/** Why a try of the catch-up's gate failed: its own text was still being sent by another worker. */
+export const HELD_NOTICES_IN_FLIGHT = "the catch-up text of this message is still being sent";
+
 /**
- * The gate that tells a buyer who said STOP, at their next text, what happened to their money
- * while Ambaron was silent (docs/pass.md, rule 14). Every money notice that was kept unsent for
- * the opt-out goes in one text, oldest first, each in its own fixed words, opened by one fixed
- * line, keyed from the event so a retry adds nothing. It never handles the message: the next
- * gate, then the model, answers it as usual.
+ * The catch-up gate (docs/pass.md, rule 14): first of all the gates, on every inbound message but
+ * an opt-out word (START included), it sends one text telling what about the buyer's pass they
+ * were not told (the texts kept for STOP and any left waiting for the morning), each in words
+ * written now from the pass as it is now, keyed from the event, before anything else answers the
+ * message. It never handles the message: the next gates, then the model, answer it as usual, and
+ * not before the catch-up is settled, so two workers cannot interleave: a catch-up still in
+ * another worker's hands fails the try (AGENTS.md, "Gates").
  */
-export function heldMoneyNoticesGate(deps: GateDeps & { db: Db }): MessageGate {
+export function heldNoticesGate(deps: GateDeps & { db: Db; settings: PassSettings }): MessageGate {
   return {
-    name: "held-money-notices",
+    name: "held-pass-notices",
     async check(input) {
-      const text = await tellHeldMoneyNotices(deps.db, deps.outbox, {
+      if (readOptOut(input.message.body) === "off") {
+        return "go_on";
+      }
+      const held = await tellHeldNotices(deps.db, deps.outbox, {
         customerId: input.scope.customerId,
         eventId: input.eventId,
         claim: input.scope.claim,
         conversationId: input.message.conversationId,
+        settings: deps.settings,
       });
-      if (text) {
-        await deps.outbox.dispatch(input.scope, text.id);
+      if (held.kind === "in_flight") {
+        throw new Error(HELD_NOTICES_IN_FLIGHT);
+      }
+      if (held.kind === "text") {
+        await deps.outbox.dispatch(input.scope, held.action.id);
+        await settleHeldNotices(deps.db, input.scope.customerId);
       }
       return "go_on";
     },

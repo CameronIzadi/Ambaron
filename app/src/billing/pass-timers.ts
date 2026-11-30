@@ -6,11 +6,12 @@
 // The timer pass plans them (src/timers/sweep.ts); nothing here writes a timer.
 
 import { eq, sql } from "drizzle-orm";
-import type { Tx } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { passes } from "../db/schema/pass.js";
 import { customers, type TimerKind } from "../db/schema.js";
 import { type KindHandler, sendTimerText, type TimerSendDeps } from "../timers/handlers.js";
 import { PASS_ENDED_TEXT_DAYS, PASS_NOTICE_LAST_HOURS } from "../timers/sweep.js";
+import { keepNoticeIfStopped } from "./pass-store.js";
 import { PASS_ENDED_TEXT, type PassSettings, passEndingText } from "./pass-wording.js";
 
 const HOUR_MS = 3_600_000;
@@ -43,10 +44,32 @@ async function passNow(tx: Tx, passId: string) {
 
 /** The handlers of the two pass timers, for TimerHandlers' `more`. */
 export function passTimerHandlers(
-  deps: TimerSendDeps & { pass: PassSettings },
+  deps: TimerSendDeps & { pass: PassSettings; db: Db },
 ): Partial<Record<TimerKind, KindHandler>> {
+  /**
+   * For a buyer who said STOP, the text is kept for their catch-up and not written (docs/pass.md,
+   * rule 14); one the outbox held at its claim for a STOP since is kept the same way. Nothing of
+   * it is dropped.
+   */
+  const keptOr =
+    (kind: "pass_ending" | "pass_ended", send: KindHandler): KindHandler =>
+    async (scope, timer) => {
+      const passId = passIdOf(timer.data);
+      const keep = () =>
+        passId
+          ? keepNoticeIfStopped(deps.db, { customerId: scope.customerId, passId, kind })
+          : Promise.resolve(false);
+      if (await keep()) {
+        return KEPT_FOR_CATCH_UP;
+      }
+      const outcome = await send(scope, timer);
+      if (outcome === "skipped: unasked texts are off" && (await keep())) {
+        return KEPT_FOR_CATCH_UP;
+      }
+      return outcome;
+    };
   return {
-    pass_ending: (scope, timer) =>
+    pass_ending: keptOr("pass_ending", (scope, timer) =>
       sendTimerText(deps, scope, timer, async (tx) => {
         const passId = passIdOf(timer.data);
         const pass = passId ? await passNow(tx, passId) : undefined;
@@ -75,7 +98,8 @@ export function passTimerHandlers(
           },
         };
       }),
-    pass_ended: (scope, timer) =>
+    ),
+    pass_ended: keptOr("pass_ended", (scope, timer) =>
       sendTimerText(deps, scope, timer, async (tx) => {
         const passId = passIdOf(timer.data);
         const pass = passId ? await passNow(tx, passId) : undefined;
@@ -99,5 +123,9 @@ export function passTimerHandlers(
           },
         };
       }),
+    ),
   };
 }
+
+/** How a timer about a pass's end ends for a buyer who said STOP: kept for their catch-up. */
+export const KEPT_FOR_CATCH_UP = "kept for the catch-up";
