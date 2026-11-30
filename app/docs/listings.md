@@ -279,5 +279,4 @@ The side-by-side comparison. The words (`test/listings-compare.test.ts`): two ca
 - A Plus offer recorded while the buyer is on Free and sent just after they paid goes out all the same, the race `upgrade_to_plus` has always had.
 - A car that sells between the recording and the sending of one comparison is still in it, as for the estimate's breakdown: the outbox does not read the cars of a comparison again.
 - A replay of an event after one of its cars has run out is refused as a car that is no longer kept, since the key is the cars' VINs, read from the rows; nothing is sent, and a comparison recorded and not yet sent is sent by housekeeping.
-- A car listed at a price of 0 with a price with fees above it reads, in `dealerFeeFromListing`, as a disclosed fee of the whole price with fees, so a Florida card and a comparison of such a car can carry "dealer fee above the usual range".
 - What the model says beside the comparison, and on the free plan in its one-line opinion, is held to the rules and not checked by code; the eval measures it (`scripts/eval-scenarios/20-features.json`, f15 to f17).

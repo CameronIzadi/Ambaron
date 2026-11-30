@@ -348,7 +348,9 @@ describe("a Plus buyer's comparison", () => {
   it("reads a price of 0 as no price, as the card does: no $0, no estimate and no price difference", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "plus", [
-      { ...MAZDA, price: 0, price_with_fees: 0 },
+      // A price with fees above the price of 0 is no fee of $29,000: the flag says the fee is not
+      // listed, not that it is above the usual range.
+      { ...MAZDA, price: 0, price_with_fees: 29_000 },
       TOYOTA,
     ]);
     await compare(contextFor(h, buyer), buyer.ids);
