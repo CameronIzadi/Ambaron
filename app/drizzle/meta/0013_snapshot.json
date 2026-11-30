@@ -1,5 +1,5 @@
 {
-  "id": "23e07d47-35c1-4d59-bea2-12598fee353a",
+  "id": "93b2c767-e99c-4d77-9599-e1786bdb5bb0",
   "prevId": "f9e8674f-b038-40b9-9c3e-fb27c4d2e986",
   "version": "7",
   "dialect": "postgresql",
@@ -3115,17 +3115,7 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true,
-          "identity": {
-            "type": "always",
-            "name": "dealer_quotes_seq_seq",
-            "schema": "public",
-            "increment": "1",
-            "startWith": "1",
-            "minValue": "1",
-            "maxValue": "9223372036854775807",
-            "cache": "1",
-            "cycle": false
-          }
+          "default": 0
         },
         "customer_id": {
           "name": "customer_id",
@@ -3157,6 +3147,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "supersedes_id": {
+          "name": "supersedes_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_check": {
+          "name": "source_check",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "stated_total_cents": {
           "name": "stated_total_cents",
           "type": "integer",
@@ -3177,7 +3179,7 @@
         },
         "difference_cents": {
           "name": "difference_cents",
-          "type": "integer",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": false
         },
@@ -3210,6 +3212,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "line_count": {
+          "name": "line_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
         },
         "recorded_at": {
           "name": "recorded_at",
@@ -3245,6 +3253,21 @@
             },
             {
               "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "dealer_quotes_email": {
+          "name": "dealer_quotes_email",
+          "columns": [
+            {
+              "expression": "email_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -3326,16 +3349,7 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "dealer_quotes_source": {
-          "name": "dealer_quotes_source",
-          "nullsNotDistinct": true,
-          "columns": [
-            "email_id",
-            "attachment_ref"
-          ]
-        }
-      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false

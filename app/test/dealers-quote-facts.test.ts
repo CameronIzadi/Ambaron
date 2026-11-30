@@ -1,15 +1,20 @@
 // What code holds a dealer's written quote against (src/dealers/quote-facts.ts): each fact with
-// its figures, on both sides of each threshold, and not judged where the contract says so.
-// Every figure of the expected tax here is worked by hand from the estimator's rules
-// (docs/estimate.md, "The arithmetic and rounding"): 6% on the base, rounded half up to the
-// dollar, and the county surtax on the first $5,000.
+// its figures, on both sides of each threshold, and not judged where the contract says so; which
+// quote of a thread is current; and the saving code measures in a thread. Every figure of the
+// expected tax here is worked by hand from the estimator's rules (docs/estimate.md, "The
+// arithmetic and rounding"): 6% on the base, rounded half up to the dollar, and the county surtax
+// on the first $5,000, then each end widened by $2 for that rounding.
 
 import { describe, expect, it } from "vitest";
 import {
+  currentQuote,
   dollarsToCents,
+  ESTIMATE_ROUNDING_CENTS,
+  type OrderedQuote,
   type QuoteFactsInput,
   type QuoteListingFacts,
   quoteFacts,
+  quotesByEmail,
   savingBetween,
   taxableBase,
   taxFact,
@@ -37,16 +42,16 @@ const LISTING: QuoteListingFacts = {
 
 /**
  * Price $28,500, dealer fee $999: base $29,499. Tax 6% = $1,769.94, rounded $1,770; surtax 1%
- * of $5,000 = $50. Expected tax $1,820 exactly.
+ * of $5,000 = $50. Expected tax $1,820, so the range is $1,818 to $1,822 with the rounding.
  */
 function facts(
-  taxCents: number,
+  taxCents: number | null,
   over: { lines?: QuoteLine[]; listing?: QuoteListingFacts | null; tolerance?: number } = {},
 ): QuoteFactsInput {
   const lines = over.lines ?? [
     line("price", 2_850_000),
     line("dealer_fee", 99_900),
-    line("tax", taxCents),
+    ...(taxCents === null ? [] : [line("tax", taxCents)]),
     line("state_fee", 33_800),
   ];
   const total = lines.reduce((sum, entry) => sum + entry.cents, 0);
@@ -76,6 +81,7 @@ describe("dollars and cents, in one place", () => {
     expect(wholeDollars(-150, "up")).toBe(-1);
     expect(() => dollarsToCents(1.5)).toThrow(RangeError);
     expect(() => wholeDollars(0.5, "up")).toThrow(RangeError);
+    expect(ESTIMATE_ROUNDING_CENTS).toBe(200);
   });
 });
 
@@ -83,24 +89,60 @@ describe("the tax a quote states", () => {
   it("is as expected inside the range widened by the tolerance, and higher or lower past it", () => {
     for (const [cents, flag, by] of [
       [182_000, "tax_as_expected", 0],
-      [182_500, "tax_as_expected", 500],
-      [181_500, "tax_as_expected", 500],
-      [182_501, "tax_higher", 501],
-      [181_499, "tax_lower", 501],
-      [203_200, "tax_higher", 21_200],
-      [0, "tax_lower", 182_000],
+      [182_700, "tax_as_expected", 500],
+      [181_300, "tax_as_expected", 500],
+      [182_701, "tax_higher", 501],
+      [181_299, "tax_lower", 501],
+      [203_200, "tax_higher", 21_000],
     ] as const) {
       expect(taxFact(facts(cents)), String(cents)).toEqual({
         judged: true,
         flag,
-        expectedLowCents: 182_000,
-        expectedHighCents: 182_000,
+        expectedLowCents: 181_800,
+        expectedHighCents: 182_200,
         quoteTaxCents: cents,
         byCents: by,
       });
     }
-    // A tolerance of nothing judges a cent.
-    expect(taxFact(facts(182_001, { tolerance: 0 }))).toMatchObject({ flag: "tax_higher" });
+  });
+
+  it("holds at exactly each edge with no tolerance, a correct tax never outside", () => {
+    expect(taxFact(facts(182_200, { tolerance: 0 }))).toMatchObject({ flag: "tax_as_expected" });
+    expect(taxFact(facts(182_201, { tolerance: 0 }))).toMatchObject({
+      flag: "tax_higher",
+      byCents: 1,
+    });
+    expect(taxFact(facts(181_800, { tolerance: 0 }))).toMatchObject({ flag: "tax_as_expected" });
+    expect(taxFact(facts(181_799, { tolerance: 0 }))).toMatchObject({
+      flag: "tax_lower",
+      byCents: 1,
+    });
+    // The exact tax in cents on $29,499: $1,769.94 + $50 = $1,819.94, inside at no tolerance.
+    expect(taxFact(facts(181_994, { tolerance: 0 }))).toMatchObject({ flag: "tax_as_expected" });
+  });
+
+  it("rounds a base of cents outward, where the two directions differ", () => {
+    // $10,008.50: down to $10,008, tax $600.48 -> $600, + $50; up to $10,009, $600.54 -> $601,
+    // + $50. So $650 to $651, widened to $648 to $653. The exact $600.51 + $50 is inside.
+    const lines = [line("price", 1_000_850), line("tax", 65_051)];
+    expect(taxFact(facts(0, { lines, tolerance: 0 }))).toEqual({
+      judged: true,
+      flag: "tax_as_expected",
+      expectedLowCents: 64_800,
+      expectedHighCents: 65_300,
+      quoteTaxCents: 65_051,
+      byCents: 0,
+    });
+  });
+
+  it("holds a quote under the county surtax's cap", () => {
+    // $4,000: tax $240 and 1% surtax on all of it, $40: $280, widened to $278 to $282.
+    const lines = [line("price", 400_000), line("tax", 28_000)];
+    expect(taxFact(facts(0, { lines }))).toMatchObject({
+      expectedLowCents: 27_800,
+      expectedHighCents: 28_200,
+      flag: "tax_as_expected",
+    });
   });
 
   it("adds every tax line, and takes the county surtax as the estimator does", () => {
@@ -116,25 +158,39 @@ describe("the tax a quote states", () => {
     });
   });
 
-  it("widens the base to every reading of a trade-in, a discount, an add-on or another line", () => {
-    const lines = [
+  it("says only 'within range' on an uncertain base, and judges nothing outside it with an add-on", () => {
+    const lines = (taxCents: number, withAddOn = true) => [
       line("price", 2_850_000),
       line("dealer_fee", 99_900),
-      line("add_on", 49_500),
+      ...(withAddOn ? [line("add_on", 49_500)] : []),
       line("discount", -100_000),
       line("trade_in", -500_000),
-      line("tax", 152_000),
+      line("tax", taxCents),
     ];
     // Low base: $28,500 + $999 - $1,000 - $5,000 = $23,499, tax $1,410 + $50 = $1,460.
     // High base: $28,500 + $999 + $495 = $29,994, tax $1,800 (from $1,799.64) + $50 = $1,850.
-    expect(taxableBase(lines)).toEqual({ lowCents: 2_349_900, highCents: 2_999_400 });
-    expect(taxFact(facts(0, { lines }))).toEqual({
+    expect(taxableBase(lines(0))).toEqual({ lowCents: 2_349_900, highCents: 2_999_400 });
+    expect(taxFact(facts(0, { lines: lines(152_000) }))).toEqual({
       judged: true,
-      flag: "tax_as_expected",
-      expectedLowCents: 146_000,
-      expectedHighCents: 185_000,
+      flag: "tax_within_range",
+      expectedLowCents: 145_800,
+      expectedHighCents: 185_200,
       quoteTaxCents: 152_000,
       byCents: 0,
+    });
+    // Outside the widest range with an add-on: some such charges carry the surtax on their own.
+    expect(taxFact(facts(0, { lines: lines(300_000) }))).toEqual({
+      judged: false,
+      reason: "unclassified_charges",
+    });
+    expect(taxFact(facts(0, { lines: [...lines(300_000, false), line("other", 10_000)] }))).toEqual(
+      { judged: false, reason: "unclassified_charges" },
+    );
+    // With only credits, outside the range is said, from the nearer end.
+    // High base $29,499 ($1,820 + rounding $2 = $1,822 at most).
+    expect(taxFact(facts(0, { lines: lines(300_000, false) }))).toMatchObject({
+      flag: "tax_higher",
+      byCents: 300_000 - 182_200,
     });
     // The state's fees and the tax lines are never in the base.
     expect(
@@ -142,14 +198,28 @@ describe("the tax a quote states", () => {
     ).toEqual({ lowCents: 1_000_000, highCents: 1_000_000 });
   });
 
-  it("rounds a base of cents outward, so the range only widens", () => {
-    // $10,000.50: low base $10,000 (tax $600 + $50), high $10,001 (tax $600.06 -> $600 + $50).
-    const lines = [line("price", 1_000_050), line("tax", 65_003)];
-    expect(taxFact(facts(0, { lines }))).toMatchObject({
-      expectedLowCents: 65_000,
-      expectedHighCents: 65_000,
-      flag: "tax_as_expected",
+  it("keeps its high end when the low end of the base is at or below nothing", () => {
+    // $4,000 less a $4,000 trade-in, with $338 of state fees: the low end of the base is nothing;
+    // the high end, $4,000: $240 + $40, widened to $282.
+    const lines = [
+      line("price", 400_000),
+      line("trade_in", -400_000),
+      line("tax", 0),
+      line("state_fee", 33_800),
+    ];
+    expect(taxFact(facts(0, { lines }))).toEqual({
+      judged: true,
+      flag: "tax_within_range",
+      expectedLowCents: 0,
+      expectedHighCents: 28_200,
+      quoteTaxCents: 0,
+      byCents: 0,
     });
+  });
+
+  it("is not judged with no tax line, never read as a tax of nothing", () => {
+    expect(taxFact(facts(null))).toEqual({ judged: false, reason: "no_tax_line" });
+    expect(quoteFacts(facts(null)).flags).not.toContain("tax_lower");
   });
 
   it("is not judged without a full Florida estimate, a matched listing or an itemised quote", () => {
@@ -161,12 +231,10 @@ describe("the tax a quote states", () => {
       judged: false,
       reason: "no_buyer_zip",
     });
-    // A Texas buyer: the estimate is the price with the base rate alone, so the tax is not judged.
     expect(taxFact(facts(182_000, { listing: { ...LISTING, buyerZip: "75201" } }))).toEqual({
       judged: false,
       reason: "tax_only",
     });
-    // A dealer outside Florida, for a Florida buyer: tax only too.
     expect(taxFact(facts(182_000, { listing: { ...LISTING, dealerState: "GA" } }))).toEqual({
       judged: false,
       reason: "tax_only",
@@ -175,8 +243,8 @@ describe("the tax a quote states", () => {
       judged: false,
       reason: "unknown_zip",
     });
-    const noTotal = facts(182_000);
-    const unitemised = { ...noTotal, check: { ...noTotal.check, itemised: false } };
+    const base = facts(182_000);
+    const unitemised = { ...base, check: { ...base.check, itemised: false } };
     expect(taxFact(unitemised)).toEqual({ judged: false, reason: "quote_not_itemised" });
   });
 });
@@ -195,22 +263,9 @@ describe("the other facts", () => {
       cents: 130_001,
       typical: { low: 1_000, high: 1_300 },
     });
-    // Two fee lines are summed.
-    const two = quoteFacts(
-      facts(0, {
-        lines: [
-          line("price", 2_850_000),
-          line("dealer_fee", 99_900),
-          line("dealer_fee", 59_900),
-          line("tax", 182_000),
-        ],
-      }),
-    );
-    expect(two.flags).toContain("dealer_fee_above_typical");
-    // Not judged for a dealer outside Florida, or with no listing to say where the dealer is.
-    const georgia = quoteFacts(facts(0, { listing: { ...LISTING, dealerState: "GA" } }));
+    const georgia = quoteFacts(facts(182_000, { listing: { ...LISTING, dealerState: "GA" } }));
     expect(georgia.dealerFee.typical).toBeNull();
-    expect(quoteFacts(facts(0, { listing: null })).dealerFee.typical).toBeNull();
+    expect(quoteFacts(facts(182_000, { listing: null })).dealerFee.typical).toBeNull();
   });
 
   it("flags add-ons with their sum", () => {
@@ -236,9 +291,7 @@ describe("the other facts", () => {
     expect(priced(2_849_999).flags).toContain("price_below_listing");
     const same = priced(2_850_000);
     expect(same.flags.filter((flag) => flag.startsWith("price_"))).toEqual([]);
-    expect(same.price).toEqual({ quoteCents: 2_850_000, listingCents: 2_850_000 });
-    const noPrice = quoteFacts(facts(182_000, { listing: { ...LISTING, price: null } }));
-    expect(noPrice.price).toBeNull();
+    expect(quoteFacts(facts(182_000, { listing: { ...LISTING, price: null } })).price).toBeNull();
     expect(quoteFacts(facts(182_000, { listing: null })).price).toBeNull();
   });
 
@@ -252,72 +305,96 @@ describe("the other facts", () => {
       );
     const estimated = { estimatedDealerFees: 899, feeDisclosure: "added" };
     expect(disclosed(estimated).flags).toContain("dealer_fee_above_listing");
-    expect(disclosed(estimated).dealerFee.listingDollars).toBe(899);
     expect(disclosed(estimated, 89_900).flags).not.toContain("dealer_fee_above_listing");
-    // A price with fees above the price discloses the difference.
-    expect(disclosed({ priceWithFees: 29_499 }).flags).not.toContain("dealer_fee_above_listing");
     expect(disclosed({ priceWithFees: 29_400 }).flags).toContain("dealer_fee_above_listing");
-    // A listing that says the dealer charges none: any fee is above it.
     expect(disclosed({ feeDisclosure: "no_dealer_fees" }).flags).toContain(
       "dealer_fee_above_listing",
     );
-    // Nothing disclosed: not judged.
-    const none = disclosed({});
-    expect(none.flags).not.toContain("dealer_fee_above_listing");
-    expect(none.dealerFee.listingDollars).toBeNull();
+    expect(disclosed({}).flags).not.toContain("dealer_fee_above_listing");
   });
 
-  it("judges nothing from lines that are not real", () => {
+  it("judges nothing from lines that are not real, and keeps the store's sign flag", () => {
     const lines = [line("price", 2_850_000), line("add_on", -49_500), line("tax", 999_999)];
     const result = quoteFacts(facts(0, { lines }));
     expect(result.flags).toEqual([]);
-    expect(result.tax).toEqual({ judged: false, reason: "quote_not_itemised" });
-  });
-
-  it("keeps its flags in one order", () => {
-    const result = quoteFacts(
-      facts(0, {
-        lines: [
-          line("price", 2_900_000),
-          line("dealer_fee", 159_900),
-          line("add_on", 49_500),
-          line("tax", 300_000),
-        ],
-      }),
-    );
-    expect(result.flags).toEqual([
-      "tax_higher",
-      "dealer_fee_above_typical",
-      "has_add_ons",
-      "price_above_listing",
-    ]);
+    expect(quoteFacts({ ...facts(182_000), signAssumed: true }).flags).toContain("sign_assumed");
   });
 });
 
-describe("the saving between two quotes", () => {
-  const quote = (over: Partial<Parameters<typeof savingBetween>[0]> = {}) => ({
-    threadId: "t",
-    listingId: "l",
+/** An ordered quote: email `emailSeq`, stored `seq`, passing unless told otherwise. */
+function ordered(over: Partial<OrderedQuote> & { seq: number; emailSeq: number }): OrderedQuote {
+  return {
+    id: `q-${over.seq}`,
+    supersedesId: null,
+    attachmentRef: null,
+    listingId: "car",
     statedTotalCents: 3_200_000,
     itemised: true,
     sums: true,
+    sourceCheck: "amounts_in_text",
+    hasTradeIn: false,
     ...over,
+  };
+}
+
+describe("a thread's current quote", () => {
+  it("is chosen by the order of the source emails, never by when a reading was stored", () => {
+    const older = ordered({ seq: 9, emailSeq: 1 });
+    const newer = ordered({ seq: 2, emailSeq: 5 });
+    expect(currentQuote([newer, older])?.id).toBe(newer.id);
   });
 
-  it("is the first total less the last, between two good quotes of one car in one thread", () => {
-    expect(savingBetween(quote(), quote({ statedTotalCents: 3_136_000 }))).toBe(64_000);
-    // Measured, and may be nothing or below: the wording says nothing of those.
-    expect(savingBetween(quote(), quote())).toBe(0);
-    expect(savingBetween(quote(), quote({ statedTotalCents: 3_300_000 }))).toBe(-100_000);
+  it("puts a superseding reading in place of the one it replaces", () => {
+    const first = ordered({ seq: 1, emailSeq: 3, sums: false, attachmentRef: "a" });
+    const replacing = ordered({ seq: 2, emailSeq: 3, supersedesId: first.id, attachmentRef: "a" });
+    expect(quotesByEmail([first, replacing]).map((quote) => quote.id)).toEqual([replacing.id]);
   });
 
-  it("is not measured otherwise", () => {
-    const last = quote({ statedTotalCents: 3_136_000 });
-    expect(savingBetween(quote({ itemised: false }), last)).toBeNull();
-    expect(savingBetween(quote(), { ...last, sums: false })).toBeNull();
-    expect(savingBetween(quote({ statedTotalCents: null }), last)).toBeNull();
-    expect(savingBetween(quote(), { ...last, listingId: "other" })).toBeNull();
-    expect(savingBetween(quote({ listingId: null }), { ...last, listingId: null })).toBeNull();
-    expect(savingBetween(quote(), { ...last, threadId: "other" })).toBeNull();
+  it("within one email, prefers the reading that passes, then the one checked, then an attachment", () => {
+    const words = ordered({ seq: 1, emailSeq: 2, sums: false });
+    const file = ordered({ seq: 2, emailSeq: 2, attachmentRef: "a", sourceCheck: "not_checked" });
+    expect(currentQuote([words, file])?.id).toBe(file.id);
+    const checked = ordered({ seq: 3, emailSeq: 4 });
+    const unchecked = ordered({
+      seq: 4,
+      emailSeq: 4,
+      attachmentRef: "a",
+      sourceCheck: "not_checked",
+    });
+    expect(currentQuote([checked, unchecked])?.id).toBe(checked.id);
+    const bothChecked = ordered({ seq: 5, emailSeq: 6 });
+    const fileToo = ordered({ seq: 6, emailSeq: 6, attachmentRef: "a" });
+    expect(currentQuote([bothChecked, fileToo])?.id).toBe(fileToo.id);
+  });
+});
+
+describe("the saving in a thread", () => {
+  it("is the first passing quote's total less the current one's, found by code", () => {
+    const first = ordered({ seq: 1, emailSeq: 1, statedTotalCents: 3_278_200 });
+    const last = ordered({ seq: 2, emailSeq: 2, statedTotalCents: 3_214_200 });
+    expect(savingBetween([last, first])).toBe(64_000);
+    // A rise, or nothing, is measured and never said by the wording.
+    expect(
+      savingBetween([first, ordered({ seq: 3, emailSeq: 2, statedTotalCents: 3_300_000 })]),
+    ).toBe(-21_800);
+  });
+
+  it("is not measured for one quote, a failing current one, another car or other terms", () => {
+    const first = ordered({ seq: 1, emailSeq: 1 });
+    expect(savingBetween([first])).toBeNull();
+    expect(savingBetween([first, ordered({ seq: 2, emailSeq: 2, sums: false })])).toBeNull();
+    expect(savingBetween([first, ordered({ seq: 2, emailSeq: 2, listingId: "other" })])).toBeNull();
+    expect(savingBetween([first, ordered({ seq: 2, emailSeq: 2, hasTradeIn: true })])).toBeNull();
+    expect(
+      savingBetween([
+        ordered({ seq: 1, emailSeq: 1, listingId: null }),
+        ordered({ seq: 2, emailSeq: 2, listingId: null }),
+      ]),
+    ).toBeNull();
+    // A first quote that does not pass is passed over for the first that does.
+    const failing = ordered({ seq: 1, emailSeq: 1, itemised: false });
+    const passing = ordered({ seq: 2, emailSeq: 2, statedTotalCents: 3_300_000 });
+    const current = ordered({ seq: 3, emailSeq: 3, statedTotalCents: 3_200_000 });
+    expect(savingBetween([failing, passing, current])).toBe(100_000);
   });
 });

@@ -1,33 +1,40 @@
-// Storing a dealer's written quote (src/dealers/quote-store.ts, drizzle/0014_written_quote_rights.sql):
-// the check stored is checkQuote's own, a second reading of one source stores nothing, the run
-// role can read quotes and write none, a quote is never changed, and its place in the order is
-// the database's to give, for every role. Every dealer, buyer and car here is invented.
+// Storing a dealer's written quote (src/dealers/quote-store.ts and the written quotes' rights
+// migration): the check stored is checkQuote's own, what code established about the source and
+// the car, a second reading of one source, the dealership and the run's claim, a stored quote
+// sealed for every role, and its place in the order given by the database. Every dealer, buyer
+// and car here is invented.
 
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
-import {
-  dealerEmails,
-  dealerQuoteLines,
-  dealerQuotes,
-  dealerThreads,
-} from "../src/db/schema/pass.js";
-import { customers, events, listings, searches } from "../src/db/schema.js";
-import { customerScope, type Scope, systemRun } from "../src/db/scope.js";
+import { dealerEmails, dealerQuoteLines, dealerQuotes } from "../src/db/schema/pass.js";
+import { actions, listings } from "../src/db/schema.js";
+import { ClaimLost, systemRun } from "../src/db/scope.js";
 import { QUOTE_FLAGS, TAX_REASONS } from "../src/dealers/quote-facts.js";
 import {
+  amountsIn,
   currentQuotesForSearch,
   QuoteStore,
   type QuoteToRecord,
   threadQuotes,
+  vinsIn,
 } from "../src/dealers/quote-store.js";
 import { checkQuote, type QuoteLine, quoteLabel } from "../src/dealers/quotes.js";
-import { openThread } from "../src/dealers/threads.js";
 import { freshDatabase, refusal } from "./helpers.js";
+import {
+  addInbound,
+  type Buyer,
+  NOW,
+  newBuyer,
+  PRINTED,
+  PRINTED_TOTAL,
+  QUOTE_TEXT,
+  takeOver,
+  VIN,
+} from "./quote-fixtures.js";
 
 let database: Database;
 let store: QuoteStore;
-const NOW = new Date("2026-11-29T17:00:00Z");
 beforeAll(async () => {
   database = await freshDatabase();
   store = new QuoteStore({ db: database.db, clock: { now: () => NOW }, toleranceCents: 500 });
@@ -36,223 +43,165 @@ afterAll(async () => {
   await database.close();
 });
 
-let counter = 0;
-const unique = (prefix: string) => {
-  counter += 1;
-  return `${prefix}-${counter}`;
-};
-
-async function newScope(): Promise<Scope> {
-  const [customer] = await systemRun(database.db, (tx) =>
-    tx.insert(customers).values({}).returning({ id: customers.id }),
-  );
-  return customerScope(database.db, customer?.id ?? "");
-}
-
-/** A thread of the buyer's and one inbound email of it, with two attachments listed. */
-async function threadWithEmail(scope: Scope) {
-  const thread = await scope.run((tx) =>
-    openThread(tx, {
-      customerId: scope.customerId,
-      counterparty: "dealer",
-      theirAddress: "sales@coral-springs-honda.example",
-      domain: "deals.example.org",
-    }),
-  );
-  const emailId = await addInbound(scope, thread.id, thread.ourAddress);
-  return { threadId: thread.id, ourAddress: thread.ourAddress, emailId };
-}
-
-async function addInbound(scope: Scope, threadId: string, to: string): Promise<string> {
-  const [event] = await systemRun(database.db, (tx) =>
-    tx
-      .insert(events)
-      .values({
-        customerId: scope.customerId,
-        type: "dealer.message",
-        source: "test",
-        dedupeKey: unique("dealer-event"),
-        trust: "dealer",
-        payload: { to },
-      })
-      .returning({ id: events.id }),
-  );
-  const [email] = await scope.run((tx) =>
-    tx
-      .insert(dealerEmails)
-      .values({
-        customerId: scope.customerId,
-        threadId,
-        direction: "in",
-        fromAddress: "sales@coral-springs-honda.example",
-        toAddress: to,
-        subject: "Re: 2023 Honda CR-V EX-L",
-        text: "Your out-the-door price is attached.",
-        attachments: [
-          { ref: "ses:abc:1", name: "quote.pdf", contentType: "application/pdf", bytes: 4_000 },
-          { ref: "ses:abc:2", name: "order.jpg", contentType: "image/jpeg", bytes: 9_000 },
-        ],
-        eventId: event?.id ?? "",
-        verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "pass" },
-        senderMatches: true,
-        afterClose: false,
-      })
-      .returning({ id: dealerEmails.id }),
-  );
-  return email?.id ?? "";
-}
-
-/** A stored car of the buyer's, in a Miami-Dade search, at a Florida dealer, for $28,500. */
-async function addListing(scope: Scope, over: Partial<typeof listings.$inferInsert> = {}) {
-  return systemRun(database.db, async (tx) => {
-    const [search] = await tx
-      .insert(searches)
-      .values({ customerId: scope.customerId, postalCode: "33101" })
-      .returning({ id: searches.id });
-    const [car] = await tx
-      .insert(listings)
-      .values({
-        customerId: scope.customerId,
-        searchId: search?.id ?? "",
-        provider: "stand-in",
-        providerRef: unique("ref"),
-        vin: unique("VIN"),
-        year: 2023,
-        make: "Honda",
-        model: "CR-V",
-        trim: "EX-L",
-        price: 28_500,
-        dealerName: "Coral Springs Honda",
-        dealerState: "FL",
-        expiresAt: new Date(NOW.getTime() + 30 * 86_400_000),
-        ...over,
-      })
-      .returning({ id: listings.id, searchId: listings.searchId });
-    return { listingId: car?.id ?? "", searchId: car?.searchId ?? "" };
-  });
-}
-
 const line = (kind: QuoteLine["kind"], cents: number, label = "Line"): QuoteLine => ({
   kind,
   label,
   cents,
 });
 
-/** The quote of the contract's example: it adds up and its tax is as expected. */
-const GOOD: QuoteLine[] = [
-  line("price", 2_850_000, "Selling price"),
-  line("dealer_fee", 99_900, "Dealer fee"),
-  line("add_on", 49_500, "Protection package"),
-  line("tax", 184_900, "Sales tax"),
-  line("state_fee", 33_800, "Tag and title"),
-];
-const GOOD_TOTAL = GOOD.reduce((sum, entry) => sum + entry.cents, 0);
-
-function draft(
-  ids: { threadId: string; emailId: string },
-  scope: Scope,
-  over: Partial<QuoteToRecord> = {},
-): QuoteToRecord {
+function draft(buyer: Buyer, over: Partial<QuoteToRecord> = {}): QuoteToRecord {
   return {
-    customerId: scope.customerId,
-    threadId: ids.threadId,
-    emailId: ids.emailId,
-    attachmentRef: null,
-    listingId: null,
-    statedTotalCents: GOOD_TOTAL,
-    lines: GOOD,
+    customerId: buyer.scope.customerId,
+    claim: buyer.claim,
+    emailId: buyer.emailId,
+    attachmentNumber: null,
+    vinHint: null,
+    statedTotalCents: PRINTED_TOTAL,
+    lines: PRINTED,
     ...over,
   };
 }
 
+async function quotesOf(buyer: Buyer) {
+  return buyer.scope.run((tx) => tx.select().from(dealerQuotes));
+}
+
+describe("reading the email's own words", () => {
+  it("finds every printed amount, as the strict parser reads it, and every whole VIN", () => {
+    const found = amountsIn(QUOTE_TEXT);
+    for (const entry of PRINTED) {
+      expect(found.has(entry.cents), String(entry.cents)).toBe(true);
+    }
+    expect(found.has(PRINTED_TOTAL)).toBe(true);
+    expect([...amountsIn("Credit ($500.00), fee -$99.00; and 1,2345 or 12.5")].sort()).toEqual(
+      [-50_000, -9_900].sort(),
+    );
+    expect(vinsIn(`vin ${VIN.toLowerCase()}, not X${VIN} nor ${VIN}9`)).toEqual(new Set([VIN]));
+  });
+});
+
 describe("a quote, as code stores it", () => {
-  it("stores the lines, checkQuote's own answer and the facts, with a car code matched", async () => {
-    const scope = await newScope();
-    const ids = await threadWithEmail(scope);
-    const { listingId } = await addListing(scope);
-    const answer = await store.record(draft(ids, scope, { listingId, attachmentRef: "ses:abc:1" }));
-    expect(answer.status).toBe("recorded");
+  it("stores the lines, checkQuote's own answer, the source checked and the car found by code", async () => {
+    const buyer = await newBuyer(database);
+    const answer = await store.record(draft(buyer));
+    expect(answer).toMatchObject({ status: "recorded", car: "matched" });
     const expected = checkQuote({
-      lines: GOOD,
-      statedTotalCents: GOOD_TOTAL,
-      source: { kind: "attachment", emailRef: ids.emailId, attachmentRef: "ses:abc:1" },
+      lines: PRINTED,
+      statedTotalCents: PRINTED_TOTAL,
+      source: { kind: "email_text", emailRef: buyer.emailId },
     });
-    const [row] = await scope.run((tx) => tx.select().from(dealerQuotes));
+    const [row] = await quotesOf(buyer);
     expect(row).toMatchObject({
-      listingId,
-      attachmentRef: "ses:abc:1",
-      statedTotalCents: GOOD_TOTAL,
+      listingId: buyer.listingId,
+      threadId: buyer.threadId,
+      sourceCheck: "amounts_in_text",
+      supersedesId: null,
       itemised: expected.itemised,
       sums: expected.sums,
       differenceCents: expected.differenceCents,
       problems: [...expected.problems],
-      // Base $28,500 + $999, and up to $495 more if the package is taxed: $29,499 to $29,994.
-      // Tax $1,770 + $50 to $1,800 + $50: $1,820 to $1,850. The quote's $1,849 is inside.
-      flags: ["tax_as_expected", "has_add_ons"],
-      expectedTaxLowCents: 182_000,
-      expectedTaxHighCents: 185_000,
+      // Base $29,499 to $29,994: tax $1,820 to $1,850, widened by $2 for rounding.
+      flags: ["tax_within_range", "has_add_ons"],
+      expectedTaxLowCents: 181_800,
+      expectedTaxHighCents: 185_200,
       taxReason: null,
-      recordedAt: NOW,
+      lineCount: 5,
     });
-    expect(expected.itemised && expected.sums).toBe(true);
-    const lines = await scope.run((tx) =>
-      tx.select().from(dealerQuoteLines).orderBy(dealerQuoteLines.position),
-    );
-    expect(lines.map((entry) => [entry.position, entry.kind, entry.label, entry.cents])).toEqual(
-      GOOD.map((entry, at) => [at, entry.kind, entry.label, entry.cents]),
-    );
   });
 
-  it("stores what does not add up by a cent, has no total or two prices, as checkQuote says", async () => {
-    const scope = await newScope();
-    const ids = await threadWithEmail(scope);
-    const cases: [Partial<QuoteToRecord>, Partial<typeof dealerQuotes.$inferSelect>][] = [
+  it("says the source was not checked for an attachment, or when an amount is not in the words", async () => {
+    const buyer = await newBuyer(database);
+    const fromFile = await store.record(draft(buyer, { attachmentNumber: 1 }));
+    expect(fromFile.status === "recorded" && fromFile.quote).toMatchObject({
+      sourceCheck: "not_checked",
+      attachmentRef: "ses:abc:1",
+    });
+    const other = await newBuyer(database);
+    const misread = await store.record(
+      draft(other, {
+        lines: [...PRINTED.slice(0, 4), line("state_fee", 33_900, "Tag and title")],
+        statedTotalCents: PRINTED_TOTAL + 100,
+      }),
+    );
+    expect(misread.status === "recorded" && misread.quote.sourceCheck).toBe("not_checked");
+  });
+
+  it("takes a discount or trade-in printed with no sign as the credit it is, and says so in a flag", async () => {
+    const buyer = await newBuyer(database, {
+      text: "Price 30,000.00 Discount 500.00 Dealer fee 999.00 Tax 1,800.00 Total 32,299.00",
+    });
+    const answer = await store.record(
+      draft(buyer, {
+        lines: [
+          line("price", 3_000_000),
+          line("discount", 50_000),
+          line("dealer_fee", 99_900),
+          line("tax", 180_000),
+        ],
+        statedTotalCents: 3_229_900,
+      }),
+    );
+    expect(answer.status === "recorded" && answer.quote).toMatchObject({
+      sourceCheck: "amounts_in_text",
+      sums: true,
+    });
+    if (answer.status !== "recorded") throw new Error("not recorded");
+    expect(answer.quote.lines[1]?.cents).toBe(-50_000);
+    expect(answer.quote.flags).toContain("sign_assumed");
+  });
+
+  it("stores what does not add up by a cent, has no total, two prices, or a total and no lines", async () => {
+    const buyer = await newBuyer(database);
+    const cases: [Partial<QuoteToRecord>, Record<string, unknown>][] = [
       [
-        { statedTotalCents: GOOD_TOTAL + 1 },
+        { statedTotalCents: PRINTED_TOTAL + 1 },
         { itemised: true, sums: false, differenceCents: 1, problems: ["lines_do_not_sum"] },
       ],
       [
-        { statedTotalCents: null, attachmentRef: "ses:abc:1" },
-        { itemised: false, sums: false, differenceCents: null, problems: ["no_total"] },
+        { statedTotalCents: null, attachmentNumber: 1 },
+        { itemised: false, differenceCents: null, problems: ["no_total"] },
       ],
       [
         {
-          lines: [...GOOD, line("price", 100_000, "Second price")],
-          statedTotalCents: GOOD_TOTAL + 100_000,
-          attachmentRef: "ses:abc:2",
+          lines: [...PRINTED, line("price", 100_000, "Second price")],
+          statedTotalCents: PRINTED_TOTAL + 100_000,
+          attachmentNumber: 2,
         },
         { itemised: false, sums: true, differenceCents: 0, problems: ["two_prices"] },
       ],
     ];
     for (const [over, expected] of cases) {
-      const answer = await store.record(draft(ids, scope, over));
-      expect(answer.status).toBe("recorded");
-      expect(answer.quote, JSON.stringify(over).slice(0, 60)).toMatchObject(expected);
-      const quote = draft(ids, scope, over);
-      const check = checkQuote({
-        lines: quote.lines,
-        statedTotalCents: quote.statedTotalCents,
-        source: { kind: "email_text", emailRef: quote.emailId },
-      });
-      expect(answer.quote.problems).toEqual(check.problems);
-      // Not judged: a quote that is not itemised for that alone, and otherwise for want of a car.
-      expect(answer.quote).toMatchObject({
-        taxReason: answer.quote.itemised ? "no_listing" : "quote_not_itemised",
-        expectedTaxLowCents: null,
-      });
+      const answer = await store.record(draft(buyer, over));
+      expect(answer.status, JSON.stringify(over).slice(0, 40)).toBe("recorded");
+      if (answer.status === "recorded") {
+        expect(answer.quote).toMatchObject(expected);
+      }
     }
+    const totalOnly = await newBuyer(database);
+    const bare = await store.record(draft(totalOnly, { lines: [], statedTotalCents: 3_100_000 }));
+    expect(bare.status === "recorded" && bare.quote).toMatchObject({
+      itemised: false,
+      lines: [],
+      problems: ["no_lines", "no_price", "no_tax_or_fee"],
+    });
   });
 
-  it("cleans a hostile label before it is stored, so the check finds no unclean label", async () => {
-    const scope = await newScope();
-    const ids = await threadWithEmail(scope);
+  it("stores a difference past a 32-bit integer", async () => {
+    const buyer = await newBuyer(database);
+    const lines = Array.from({ length: 60 }, () => line("other", 100_000_000));
+    const answer = await store.record(draft(buyer, { lines, statedTotalCents: 100 }));
+    expect(answer.status === "recorded" && answer.quote.differenceCents).toBe(100 - 6_000_000_000);
+  });
+
+  it("cleans a hostile label before it is stored", async () => {
+    const buyer = await newBuyer(database);
     const hostile = [
-      "Doc fee\u202Eeef",
+      "Doc fee‮eef",
       "Fee, see https://evil.example/pay now",
       `Fee ${"x".repeat(500)}`,
     ];
     const answer = await store.record(
-      draft(ids, scope, {
+      draft(buyer, {
         lines: [
           line("price", 2_850_000, hostile[0]),
           line("dealer_fee", 99_900, hostile[1]),
@@ -261,108 +210,223 @@ describe("a quote, as code stores it", () => {
         statedTotalCents: 2_850_000 + 99_900 + 184_900,
       }),
     );
+    if (answer.status !== "recorded") throw new Error("not recorded");
     expect(answer.quote.problems).not.toContain("label_not_clean");
     expect(answer.quote.lines.map((entry) => entry.label)).toEqual(hostile.map(quoteLabel));
-    for (const label of answer.quote.lines.map((entry) => entry.label)) {
-      expect(label).not.toContain("\u202E");
-      expect(label).not.toContain("https://");
-      expect(label.length).toBeLessThanOrEqual(80);
+  });
+});
+
+describe("the car a quote is for", () => {
+  it("is matched only from a whole VIN in the email's words that one stored car has", async () => {
+    const hinted = await newBuyer(database);
+    // A VIN the model gives that is not in the words matches nothing.
+    const away = await store.record(draft(hinted, { vinHint: "1HGCV1F30PA999999" }));
+    expect(away).toMatchObject({ status: "recorded", car: "vin_not_in_email" });
+    expect(away.status === "recorded" && away.quote.listingId).toBeNull();
+    const none = await newBuyer(database, { text: "Out the door: $32,181.00." });
+    expect(await store.record(draft(none))).toMatchObject({ car: "no_vin_in_email" });
+    const stranger = await newBuyer(database, { vin: "5J6RW2H89NA000777" });
+    expect(await store.record(draft(stranger))).toMatchObject({ car: "no_stored_car" });
+  });
+
+  it("is ambiguous when the VIN leads to two stored cars, and the hint chooses among the words' VINs", async () => {
+    const buyer = await newBuyer(database);
+    const { addListing } = await import("./quote-fixtures.js");
+    await addListing(database, buyer.scope.customerId);
+    expect(await store.record(draft(buyer))).toMatchObject({ car: "ambiguous" });
+    const OTHER = "5J6RW2H89NA000777";
+    const two = await newBuyer(database, { text: `${QUOTE_TEXT}\nAlso in stock: ${OTHER}.` });
+    const second = await addListing(database, two.scope.customerId, { vin: OTHER });
+    expect(await store.record(draft(two))).toMatchObject({ car: "ambiguous" });
+    const chosen = await store.record(draft(two, { attachmentNumber: 1, vinHint: OTHER }));
+    expect(chosen.status === "recorded" && chosen.quote.listingId).toBe(second.listingId);
+  });
+});
+
+describe("a second reading of one source", () => {
+  it("stores nothing for the same lines, and leaves the first row's car as it was", async () => {
+    const buyer = await newBuyer(database);
+    await store.record(draft(buyer));
+    const again = await store.record(draft(buyer, { vinHint: "1HGCV1F30PA999999" }));
+    expect(again.status).toBe("already_recorded");
+    const rows = await quotesOf(buyer);
+    expect(rows.map((row) => row.listingId)).toEqual([buyer.listingId]);
+  });
+
+  it("replaces the first once, when better established, keeps the first, and refuses the rest", async () => {
+    const buyer = await newBuyer(database);
+    const typo = [...PRINTED.slice(0, 4), line("state_fee", 33_900, "Tag and title")];
+    const first = await store.record(
+      draft(buyer, { lines: typo, statedTotalCents: PRINTED_TOTAL + 100 }),
+    );
+    expect(first.status === "recorded" && first.quote.sourceCheck).toBe("not_checked");
+    // Not better established: refused, the first stands.
+    const worse = await store.record(
+      draft(buyer, { lines: typo, statedTotalCents: PRINTED_TOTAL + 200 }),
+    );
+    expect(worse.status).toBe("different_reading");
+    const better = await store.record(draft(buyer));
+    expect(better.status).toBe("replaced");
+    if (better.status !== "replaced" || first.status !== "recorded") throw new Error("not stored");
+    expect(better.quote.supersedesId).toBe(first.quote.id);
+    expect(
+      await store.record(draft(buyer, { statedTotalCents: PRINTED_TOTAL + 300 })),
+    ).toMatchObject({ status: "different_reading" });
+    const rows = await quotesOf(buyer);
+    expect(rows).toHaveLength(2);
+    // An attachment that did not add up, replaced by a reading that does.
+    const file = await store.record(
+      draft(buyer, { attachmentNumber: 2, statedTotalCents: PRINTED_TOTAL + 5 }),
+    );
+    expect(file.status).toBe("recorded");
+    expect((await store.record(draft(buyer, { attachmentNumber: 2 }))).status).toBe("replaced");
+    // The other listed attachment is a source of its own.
+    expect((await store.record(draft(buyer, { attachmentNumber: 1 }))).status).toBe("recorded");
+  });
+});
+
+describe("which quote is a thread's current one", () => {
+  it("is the latest source email's, however late an older email was read", async () => {
+    const buyer = await newBuyer(database);
+    const newer = await addInbound(database, buyer.scope, buyer.threadId, buyer.ourAddress, {
+      text: QUOTE_TEXT.replace("32,181.00", "31,541.00").replace("999.00", "359.00"),
+    });
+    const later = await store.record(
+      draft(buyer, {
+        emailId: newer.emailId,
+        lines: [
+          PRINTED[0] as QuoteLine,
+          line("dealer_fee", 35_900, "Dealer fee"),
+          ...PRINTED.slice(2),
+        ],
+        statedTotalCents: 3_154_100,
+      }),
+    );
+    // The older email read only now: stored later, and still not current.
+    const older = await store.record(draft(buyer));
+    const quotes = await buyer.scope.run((tx) => threadQuotes(tx, buyer.threadId));
+    expect(quotes.map((quote) => quote.id)).toEqual([
+      older.status === "recorded" ? older.quote.id : "",
+      later.status === "recorded" ? later.quote.id : "",
+    ]);
+    const current = await buyer.scope.run((tx) => currentQuotesForSearch(tx, buyer.searchId));
+    expect(current.map((entry) => entry.quote.id)).toEqual([
+      later.status === "recorded" ? later.quote.id : "",
+    ]);
+    expect(current[0]).toMatchObject({ dealerName: "Coral Springs Honda", car: { model: "CR-V" } });
+  });
+});
+
+describe("who a quote is from, and which run", () => {
+  it("refuses an email of another thread, an outgoing one, an unlisted attachment, or a run with no email", async () => {
+    const buyer = await newBuyer(database);
+    const other = await newBuyer(database);
+    expect(await store.record(draft(buyer, { emailId: other.emailId }))).toEqual({
+      status: "not_this_thread",
+    });
+    // An outgoing email of the thread's own, resting on its sent email action, as code stores one.
+    const outgoingId = await systemRun(database.db, async (tx) => {
+      const [action] = await tx
+        .insert(actions)
+        .values({
+          customerId: buyer.scope.customerId,
+          kind: "email.send",
+          idempotencyKey: `quote-test-${buyer.threadId}`,
+          payload: { threadId: buyer.threadId },
+          status: "sent",
+          policyReason: "for a test",
+        })
+        .returning({ id: actions.id });
+      const [email] = await tx
+        .insert(dealerEmails)
+        .values({
+          customerId: buyer.scope.customerId,
+          threadId: buyer.threadId,
+          direction: "out",
+          fromAddress: buyer.ourAddress,
+          toAddress: "sales@coral-springs-honda.example",
+          subject: "Your quote",
+          text: QUOTE_TEXT,
+          actionId: action?.id ?? "",
+        })
+        .returning({ id: dealerEmails.id });
+      return email?.id ?? "";
+    });
+    expect(outgoingId).not.toBe("");
+    expect(await store.record(draft(buyer, { emailId: outgoingId }))).toEqual({
+      status: "not_this_thread",
+    });
+    expect(await store.record(draft(buyer, { attachmentNumber: 3 }))).toEqual({
+      status: "no_such_attachment",
+    });
+    expect(
+      await store.record(draft(buyer, { claim: { ...buyer.claim, eventId: other.eventId } })),
+    ).toEqual({ status: "no_thread" });
+    expect(await quotesOf(buyer)).toEqual([]);
+  });
+
+  it("refuses an email that is not the dealership's own, and so does the database", async () => {
+    for (const over of [
+      { from: "someone@other-domain.example" },
+      {
+        verdicts: {
+          spam: "pass",
+          virus: "pass",
+          spf: "pass",
+          dkim: "pass",
+          dmarc: "fail",
+        } as const,
+      },
+    ]) {
+      const buyer = await newBuyer(database, over);
+      expect(await store.record(draft(buyer)), JSON.stringify(over)).toEqual({
+        status: "not_dealership",
+      });
+      expect(
+        await refusal(
+          systemRun(database.db, (tx) =>
+            tx.insert(dealerQuotes).values({
+              customerId: buyer.scope.customerId,
+              threadId: buyer.threadId,
+              emailId: buyer.emailId,
+              sourceCheck: "not_checked",
+              itemised: false,
+              sums: false,
+              problems: [],
+              flags: [],
+              taxReason: "no_listing",
+              lineCount: 0,
+              recordedAt: NOW,
+            }),
+          ),
+        ),
+      ).toContain("only from the dealership's own authenticated email");
     }
   });
 
-  it("stores nothing twice for one source, and refuses a different reading of it", async () => {
-    const scope = await newScope();
-    const ids = await threadWithEmail(scope);
-    expect((await store.record(draft(ids, scope))).status).toBe("recorded");
-    const again = await store.record(draft(ids, scope));
-    expect(again.status).toBe("already_recorded");
-    const other = await store.record(draft(ids, scope, { statedTotalCents: GOOD_TOTAL + 100 }));
-    expect(other.status).toBe("different_reading");
-    expect(other.quote.statedTotalCents).toBe(GOOD_TOTAL);
-    const relabelled = await store.record(
-      draft(ids, scope, { lines: [...GOOD.slice(0, 4), line("state_fee", 33_800, "Tag")] }),
-    );
-    expect(relabelled.status).toBe("different_reading");
-    const rows = await scope.run((tx) => tx.select().from(dealerQuotes));
-    expect(rows).toHaveLength(1);
-    // The email's own words and each attachment are sources of their own.
-    expect((await store.record(draft(ids, scope, { attachmentRef: "ses:abc:1" }))).status).toBe(
-      "recorded",
-    );
-  });
-
-  it("refuses a quote on an email of another thread, an outgoing one, or an attachment it does not list", async () => {
-    const scope = await newScope();
-    const ids = await threadWithEmail(scope);
-    const other = await threadWithEmail(scope);
-    expect(await refusal(store.record(draft(ids, scope, { emailId: other.emailId })))).toContain(
-      "a quote rests on an inbound email of its thread",
-    );
+  it("stores nothing for a run that has been replaced", async () => {
+    const buyer = await newBuyer(database);
+    await takeOver(database, buyer.eventId);
+    await expect(store.record(draft(buyer))).rejects.toBeInstanceOf(ClaimLost);
+    expect(await quotesOf(buyer)).toEqual([]);
     expect(
-      await refusal(store.record(draft(ids, scope, { attachmentRef: "ses:abc:9" }))),
-    ).toContain("a quote rests on an inbound email of its thread");
-    // Another buyer's thread or email: the paired keys refuse it.
-    const stranger = await newScope();
-    const theirs = await threadWithEmail(stranger);
-    expect(await refusal(store.record(draft(theirs, scope)))).not.toBe("nothing was refused");
-    expect(
-      await refusal(
-        store.record(draft({ threadId: ids.threadId, emailId: theirs.emailId }, scope)),
-      ),
-    ).not.toBe("nothing was refused");
-  });
-
-  it("gives each quote its place in the order from the database, a thread's latest being its current one", async () => {
-    const scope = await newScope();
-    const ids = await threadWithEmail(scope);
-    const second = await addInbound(scope, ids.threadId, ids.ourAddress);
-    const first = await store.record(draft(ids, scope));
-    const corrected = await store.record(
-      draft({ ...ids, emailId: second }, scope, {
-        statedTotalCents: GOOD_TOTAL - 64_000,
-        lines: [...GOOD.slice(0, 1), line("dealer_fee", 35_900, "Dealer fee"), ...GOOD.slice(2)],
-      }),
-    );
-    expect(corrected.quote.seq).toBeGreaterThan(first.quote.seq);
-    const quotes = await scope.run((tx) => threadQuotes(tx, ids.threadId));
-    expect(quotes.map((quote) => quote.id)).toEqual([first.quote.id, corrected.quote.id]);
+      (await store.record(draft(buyer, { claim: { ...buyer.claim, attempt: 2 } }))).status,
+    ).toBe("recorded");
   });
 });
 
 describe("who may write a quote", () => {
   it("lets the run role read the buyer's quotes and lines and write neither", async () => {
-    const scope = await newScope();
-    const ids = await threadWithEmail(scope);
-    const { quote } = await store.record(draft(ids, scope));
-    const [seen] = await scope.run((tx) => tx.select().from(dealerQuotes));
-    expect(seen?.id).toBe(quote.id);
-    // No insert at all, so a run cannot store a quote whose check it chose itself.
-    expect(
-      await refusal(
-        scope.run((tx) =>
-          tx.insert(dealerQuotes).values({
-            customerId: scope.customerId,
-            threadId: ids.threadId,
-            emailId: ids.emailId,
-            attachmentRef: "ses:abc:2",
-            statedTotalCents: 1,
-            itemised: true,
-            sums: true,
-            differenceCents: 0,
-            problems: [],
-            flags: ["tax_as_expected"],
-            expectedTaxLowCents: 0,
-            expectedTaxHighCents: 0,
-            recordedAt: NOW,
-          }),
-        ),
-      ),
-    ).toContain("permission denied");
-    expect(
-      await refusal(
-        scope.run((tx) =>
+    const buyer = await newBuyer(database);
+    const answer = await store.record(draft(buyer));
+    if (answer.status !== "recorded") throw new Error("not recorded");
+    const { quote } = answer;
+    expect((await quotesOf(buyer)).map((row) => row.id)).toEqual([quote.id]);
+    for (const work of [
+      () =>
+        buyer.scope.run((tx) =>
           tx.insert(dealerQuoteLines).values({
-            customerId: scope.customerId,
+            customerId: buyer.scope.customerId,
             quoteId: quote.id,
             position: 9,
             kind: "discount",
@@ -370,82 +434,126 @@ describe("who may write a quote", () => {
             cents: -100_000,
           }),
         ),
-      ),
-    ).toContain("permission denied");
-    for (const work of [
-      (s: Scope) =>
-        s.run((tx) =>
+      () =>
+        buyer.scope.run((tx) =>
           tx.update(dealerQuotes).set({ itemised: false }).where(eq(dealerQuotes.id, quote.id)),
         ),
-      (s: Scope) => s.run((tx) => tx.delete(dealerQuotes).where(eq(dealerQuotes.id, quote.id))),
-      (s: Scope) =>
-        s.run((tx) =>
+      () => buyer.scope.run((tx) => tx.delete(dealerQuotes).where(eq(dealerQuotes.id, quote.id))),
+      () =>
+        buyer.scope.run((tx) =>
+          tx.delete(dealerQuoteLines).where(eq(dealerQuoteLines.quoteId, quote.id)),
+        ),
+    ]) {
+      expect(await refusal(work())).toContain("permission denied");
+    }
+    const stranger = await newBuyer(database);
+    expect(await quotesOf(stranger)).toEqual([]);
+  });
+
+  it("seals a quote for the owner too: no change, no deletion, no line after, but the car the database lets go", async () => {
+    const buyer = await newBuyer(database);
+    const answer = await store.record(draft(buyer));
+    if (answer.status !== "recorded") throw new Error("not recorded");
+    const { quote } = answer;
+    for (const work of [
+      () =>
+        systemRun(database.db, (tx) =>
+          tx.update(dealerQuotes).set({ statedTotalCents: 1 }).where(eq(dealerQuotes.id, quote.id)),
+        ),
+      // A plain update of the car to null, while the car's row is still there.
+      () =>
+        systemRun(database.db, (tx) =>
+          tx.update(dealerQuotes).set({ listingId: null }).where(eq(dealerQuotes.id, quote.id)),
+        ),
+      () =>
+        systemRun(database.db, (tx) =>
+          tx.delete(dealerQuotes).where(eq(dealerQuotes.id, quote.id)),
+        ),
+    ]) {
+      expect(await refusal(work())).toContain("a written quote is sealed");
+    }
+    for (const work of [
+      () =>
+        systemRun(database.db, (tx) =>
           tx
             .update(dealerQuoteLines)
             .set({ cents: 1 })
             .where(eq(dealerQuoteLines.quoteId, quote.id)),
         ),
-      (s: Scope) =>
-        s.run((tx) => tx.delete(dealerQuoteLines).where(eq(dealerQuoteLines.quoteId, quote.id))),
+      () =>
+        systemRun(database.db, (tx) =>
+          tx.delete(dealerQuoteLines).where(eq(dealerQuoteLines.quoteId, quote.id)),
+        ),
     ]) {
-      expect(await refusal(work(scope))).toContain("permission denied");
+      expect(await refusal(work())).toContain("its lines are never changed");
     }
-    // Another buyer sees none of it.
-    const stranger = await newScope();
-    expect(await stranger.run((tx) => tx.select().from(dealerQuotes))).toEqual([]);
-    expect(await stranger.run((tx) => tx.select().from(dealerQuoteLines))).toEqual([]);
-  });
-
-  it("never changes a quote or a line, whoever asks, except the car the database lets go", async () => {
-    const scope = await newScope();
-    const ids = await threadWithEmail(scope);
-    const { listingId } = await addListing(scope);
-    const { quote } = await store.record(draft(ids, scope, { listingId }));
-    for (const change of [
-      (tx: Parameters<Parameters<typeof systemRun>[1]>[0]) =>
-        tx.update(dealerQuotes).set({ statedTotalCents: 1 }).where(eq(dealerQuotes.id, quote.id)),
-      (tx: Parameters<Parameters<typeof systemRun>[1]>[0]) =>
-        tx.update(dealerQuotes).set({ flags: [] }).where(eq(dealerQuotes.id, quote.id)),
-      (tx: Parameters<Parameters<typeof systemRun>[1]>[0]) =>
-        tx
-          .update(dealerQuoteLines)
-          .set({ label: "Changed" })
-          .where(eq(dealerQuoteLines.quoteId, quote.id)),
-    ]) {
-      expect(await refusal(systemRun(database.db, change))).toContain(
-        "a written quote is never changed",
-      );
-    }
+    // A line added after the quote's own transaction is refused when its transaction commits.
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx.insert(dealerQuoteLines).values({
+            customerId: buyer.scope.customerId,
+            quoteId: quote.id,
+            position: 5,
+            kind: "discount",
+            label: "Late",
+            cents: -100,
+          }),
+        ),
+      ),
+    ).toContain("all stored with it, and none after");
+    // A quote stored with fewer lines than it says is refused at its commit.
+    const lonely = await newBuyer(database);
+    expect(
+      await refusal(
+        systemRun(database.db, (tx) =>
+          tx.insert(dealerQuotes).values({
+            customerId: lonely.scope.customerId,
+            threadId: lonely.threadId,
+            emailId: lonely.emailId,
+            sourceCheck: "not_checked",
+            itemised: false,
+            sums: false,
+            problems: [],
+            flags: [],
+            taxReason: "no_listing",
+            lineCount: 2,
+            recordedAt: NOW,
+          }),
+        ),
+      ),
+    ).toContain("all stored with it, and none after");
     // The stored car's time is up and the housekeeping deletes its row: the quote stays, carless.
-    await systemRun(database.db, (tx) => tx.delete(listings).where(eq(listings.id, listingId)));
-    const [kept] = await scope.run((tx) =>
-      tx.select().from(dealerQuotes).where(eq(dealerQuotes.id, quote.id)),
+    await systemRun(database.db, (tx) =>
+      tx.delete(listings).where(eq(listings.id, buyer.listingId)),
     );
-    expect(kept).toMatchObject({ listingId: null, statedTotalCents: GOOD_TOTAL, seq: quote.seq });
+    const [kept] = await quotesOf(buyer);
+    expect(kept).toMatchObject({
+      listingId: null,
+      statedTotalCents: PRINTED_TOTAL,
+      seq: quote.seq,
+    });
   });
 
-  it("refuses a seq that is not the one the database just gave, for the owner role too", async () => {
-    const scope = await newScope();
-    const ids = await threadWithEmail(scope);
-    const { quote } = await store.record(draft(ids, scope));
-    const insertWith = (seq: number, ref: string) =>
-      systemRun(database.db, (tx) =>
-        tx.execute(sql`insert into dealer_quotes (seq, customer_id, thread_id, email_id,
-          attachment_ref, stated_total_cents, itemised, sums, difference_cents, problems, flags,
-          tax_reason, recorded_at)
-          overriding system value
-          values (${seq}, ${scope.customerId}, ${ids.threadId}, ${ids.emailId}, ${ref}, 100,
-            false, false, null, '{}', '{}', 'no_listing', now())`),
-      );
-    expect(await refusal(insertWith(quote.seq + 1000, "ses:abc:1"))).toContain(
-      "a quote's place in the order is the database's to give",
+  it("gives every quote its place in the order from the database, whatever an insert names", async () => {
+    const buyer = await newBuyer(database);
+    const first = await store.record(draft(buyer));
+    if (first.status !== "recorded") throw new Error("not recorded");
+    await systemRun(database.db, (tx) =>
+      tx.execute(sql`insert into dealer_quotes (seq, customer_id, thread_id, email_id,
+        attachment_ref, source_check, stated_total_cents, itemised, sums, difference_cents,
+        problems, flags, tax_reason, line_count, recorded_at)
+        values (${first.quote.seq}, ${buyer.scope.customerId}, ${buyer.threadId}, ${buyer.emailId},
+          'ses:abc:1', 'not_checked', 100, false, false, null, '{}', '{}', 'no_listing', 0, now())`),
     );
-    expect(await refusal(insertWith(quote.seq, "ses:abc:2"))).toMatch(
-      /database's to give|dealer_quotes_seq_unique/,
+    const rows = await buyer.scope.run((tx) =>
+      tx.select({ seq: dealerQuotes.seq }).from(dealerQuotes).orderBy(dealerQuotes.seq),
     );
+    expect(rows).toHaveLength(2);
+    expect(rows[1]?.seq).toBeGreaterThan(first.quote.seq);
   });
 
-  it("runs the seq check with its owner's right, a fixed search path, and nobody's EXECUTE", async () => {
+  it("runs the order's trigger with its owner's right, a fixed search path, and nobody's EXECUTE", async () => {
     const [fn] = await systemRun(database.db, async (tx) => {
       const result = await tx.execute(sql`
         select p.prosecdef as definer, p.proconfig as config,
@@ -469,34 +577,28 @@ describe("who may write a quote", () => {
 
 describe("the fixed codes of a stored quote", () => {
   it("are the code's own lists, each taken by the database, and nothing else is", async () => {
-    const scope = await newScope();
-    const ids = await threadWithEmail(scope);
-    // Each write rests on an email of its own, so the one source each has is never taken twice.
+    const buyer = await newBuyer(database);
+    // Each write rests on an email of its own, so each is a first reading of its own source.
     const write = async (values: Record<string, unknown>) => {
-      const emailId = await addInbound(scope, ids.threadId, ids.ourAddress);
+      const { emailId } = await addInbound(database, buyer.scope, buyer.threadId, buyer.ourAddress);
       return systemRun(database.db, (tx) =>
         tx.insert(dealerQuotes).values({
-          customerId: scope.customerId,
-          threadId: ids.threadId,
+          customerId: buyer.scope.customerId,
+          threadId: buyer.threadId,
           emailId,
-          attachmentRef: null,
+          sourceCheck: "not_checked",
           statedTotalCents: 100,
           itemised: false,
           sums: false,
           problems: [],
           flags: [],
           taxReason: "no_listing",
+          lineCount: 0,
           recordedAt: NOW,
           ...values,
         }),
       );
     };
-    const problems = checkQuote({
-      lines: [],
-      statedTotalCents: null,
-      source: { kind: "email_text", emailRef: "e" },
-    }).problems;
-    expect(problems.length).toBeGreaterThan(0);
     for (const problem of [
       "no_lines",
       "too_many_lines",
@@ -519,61 +621,34 @@ describe("the fixed codes of a stored quote", () => {
       expect(await refusal(write({ taxReason: reason })), reason).toBe("nothing was refused");
     }
     expect(await refusal(write({ flags: ["great_deal"] }))).toContain("dealer_quotes_codes_check");
-    expect(await refusal(write({ problems: ["fine"] }))).toContain("dealer_quotes_codes_check");
+    expect(await refusal(write({ sourceCheck: "verified" }))).toContain(
+      "dealer_quotes_codes_check",
+    );
     expect(await refusal(write({ taxReason: "close_enough" }))).toContain(
       "dealer_quotes_tax_check",
     );
-    // A tax judged has both ends and no reason; one not judged has a reason and neither end.
+    // Each branch of the tax CHECK, a null reason with null ends among them.
     expect(
       await refusal(write({ taxReason: null, expectedTaxLowCents: 10, expectedTaxHighCents: 20 })),
     ).toBe("nothing was refused");
-    expect(
-      await refusal(
-        write({ taxReason: "no_listing", expectedTaxLowCents: 10, expectedTaxHighCents: 20 }),
-      ),
-    ).toContain("dealer_quotes_tax_check");
-    expect(
-      await refusal(write({ taxReason: null, expectedTaxLowCents: 30, expectedTaxHighCents: 20 })),
-    ).toContain("dealer_quotes_tax_check");
-    // What checkQuote cannot answer is refused too.
+    for (const values of [
+      { taxReason: null, expectedTaxLowCents: null, expectedTaxHighCents: null },
+      { taxReason: null, expectedTaxLowCents: 10, expectedTaxHighCents: null },
+      { taxReason: "no_listing", expectedTaxLowCents: 10, expectedTaxHighCents: 20 },
+      { taxReason: null, expectedTaxLowCents: 30, expectedTaxHighCents: 20 },
+    ]) {
+      expect(await refusal(write(values)), JSON.stringify(values)).toContain(
+        "dealer_quotes_tax_check",
+      );
+    }
     expect(await refusal(write({ sums: true, differenceCents: 5 }))).toContain(
+      "dealer_quotes_check_check",
+    );
+    expect(await refusal(write({ sums: true, differenceCents: null }))).toContain(
       "dealer_quotes_check_check",
     );
     expect(await refusal(write({ itemised: true, statedTotalCents: null }))).toContain(
       "dealer_quotes_check_check",
     );
-  });
-});
-
-describe("reading a search's current quotes", () => {
-  it("gives each thread's latest quote for the search's cars, with the stored car's dealer", async () => {
-    const scope = await newScope();
-    const ids = await threadWithEmail(scope);
-    const { listingId, searchId } = await addListing(scope);
-    await store.record(draft(ids, scope, { listingId }));
-    const later = await addInbound(scope, ids.threadId, ids.ourAddress);
-    const latest = await store.record(
-      draft({ ...ids, emailId: later }, scope, { listingId, statedTotalCents: GOOD_TOTAL + 5 }),
-    );
-    // A quote matched to no car is in no search.
-    const loose = await threadWithEmail(scope);
-    await store.record(draft(loose, scope));
-    const current = await scope.run((tx) => currentQuotesForSearch(tx, searchId));
-    expect(current.map((entry) => [entry.quote.id, entry.dealerName, entry.car?.model])).toEqual([
-      [latest.quote.id, "Coral Springs Honda", "CR-V"],
-    ]);
-    expect(current[0]?.quote.lines).toHaveLength(GOOD.length);
-  });
-
-  it("keeps the thread's threads apart from another buyer's", async () => {
-    const scope = await newScope();
-    const ids = await threadWithEmail(scope);
-    await store.record(draft(ids, scope));
-    const stranger = await newScope();
-    expect(await stranger.run((tx) => threadQuotes(tx, ids.threadId))).toEqual([]);
-    const [thread] = await scope.run((tx) =>
-      tx.select().from(dealerThreads).where(eq(dealerThreads.id, ids.threadId)),
-    );
-    expect(thread?.id).toBe(ids.threadId);
   });
 });

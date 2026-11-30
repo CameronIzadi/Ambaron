@@ -1,8 +1,8 @@
 // What code holds a dealer's written quote against (docs/dealers.md, "The written quote"): the
 // tax the estimator expects on the quote's own figures, Florida's typical dealer fee, the
-// add-ons, and the stored listing's price and disclosed fee; and the saving measured between
-// two of one thread's quotes. Pure functions of plain values: nothing here reads the database,
-// and nothing is a model's.
+// add-ons, and the stored listing's price and disclosed fee; which of a thread's quotes is its
+// current one; and the saving measured between a thread's first and current quotes. Pure
+// functions of plain values: nothing here reads the database, and nothing is a model's.
 //
 // The estimate is in whole dollars and a quote in cents. The two meet in one place only:
 // dollarsToCents and wholeDollars below, each with its test.
@@ -18,10 +18,23 @@ import type { QuoteCheck, QuoteLine, QuoteLineKind, QuoteProblem } from "./quote
 /** The default widening of the expected tax, either way, for a dealer's own rounding: $5. */
 export const QUOTE_TAX_TOLERANCE_CENTS_DEFAULT = 500;
 
+/**
+ * How far the estimator's own rounding can move each end of the expected tax: it rounds each of
+ * its two tax lines (the sales tax and the county surtax) to the nearest dollar, half up, and is
+ * given a base already rounded outward to whole dollars, which moves a tax by under 8 cents (8%
+ * at most of a dollar). So each line is within half a dollar plus that of the exact tax on the
+ * quote's base: a dollar for each line, two dollars in all, holds every case, and a correct tax
+ * is never outside the range before the tolerance is added.
+ */
+export const ESTIMATE_ROUNDING_CENTS = 200;
+
 /** What code found when it held a quote against the facts. Fixed codes, for fixed wording. */
 export type QuoteFlag =
-  /** The quote's tax lines are inside the expected range, widened by the tolerance. */
+  /** The base is certain and the tax is inside the expected range. */
   | "tax_as_expected"
+  /** The base is uncertain and the tax is inside the widest range any reading gives. */
+  | "tax_within_range"
+  /** The tax is outside the widest range, on a quote with no add-on and no other line. */
   | "tax_higher"
   | "tax_lower"
   /** The dealer's fee lines sum above the high end of Florida's typical range. */
@@ -32,11 +45,14 @@ export type QuoteFlag =
   | "price_above_listing"
   | "price_below_listing"
   /** The listing disclosed a dealer fee (or none), and the quote's is higher. */
-  | "dealer_fee_above_listing";
+  | "dealer_fee_above_listing"
+  /** A discount or trade-in printed with no sign was taken as a credit. Not shown to the buyer. */
+  | "sign_assumed";
 
 /** The order flags are stored and shown in. */
 export const QUOTE_FLAGS: readonly QuoteFlag[] = [
   "tax_as_expected",
+  "tax_within_range",
   "tax_higher",
   "tax_lower",
   "dealer_fee_above_typical",
@@ -44,20 +60,24 @@ export const QUOTE_FLAGS: readonly QuoteFlag[] = [
   "price_above_listing",
   "price_below_listing",
   "dealer_fee_above_listing",
+  "sign_assumed",
 ];
 
 /**
  * Why the tax was not judged. The estimate's own reasons when it gave none, "tax_only" when it
- * gave only the buyer's state's base rate, and three of the quote's own: its lines are not real
- * or it is not itemised, no stored listing of the buyer's is matched to it (so neither the
- * buyer's ZIP code nor the dealer's state is known), or the listing's search has no ZIP code.
+ * gave only the buyer's state's base rate, and the quote's own: its lines are not real or it is
+ * not itemised, it has no tax line at all, no stored car is matched to it, the car's search has
+ * no ZIP code, or it has an add-on or another line and its tax is outside the range (some such
+ * charges carry the county surtax by themselves, which this arithmetic does not model).
  */
 export type TaxReason =
   | UnavailableReason
   | "tax_only"
   | "quote_not_itemised"
+  | "no_tax_line"
   | "no_listing"
-  | "no_buyer_zip";
+  | "no_buyer_zip"
+  | "unclassified_charges";
 
 export const TAX_REASONS: readonly TaxReason[] = [
   "not_florida",
@@ -66,8 +86,10 @@ export const TAX_REASONS: readonly TaxReason[] = [
   "no_single_rate",
   "tax_only",
   "quote_not_itemised",
+  "no_tax_line",
   "no_listing",
   "no_buyer_zip",
+  "unclassified_charges",
 ];
 
 /** Whole dollars as cents. The one way the estimate's figures become a quote's. */
@@ -81,8 +103,7 @@ export function dollarsToCents(dollars: number): number {
 /**
  * Cents as whole dollars, down or up: the one way a quote's figures become an amount the
  * estimator takes. The low end of a range goes down and the high end up, so the range only
- * widens: the estimator's tax on a base a dollar off is at most a few cents off, well inside the
- * tolerance.
+ * widens.
  */
 export function wholeDollars(cents: number, toward: "down" | "up"): number {
   if (!Number.isSafeInteger(cents)) {
@@ -111,19 +132,21 @@ export interface QuoteFactsInput {
   /** The instant whose figures apply: when the quote is recorded. */
   asOf: Date;
   toleranceCents: number;
+  /** A credit printed with no sign was taken as one (the store's word). */
+  signAssumed?: boolean;
 }
 
-/** What the tax was held against. Both ends in cents, before the tolerance widens them. */
+/** What the tax was held against: the range in cents, already widened by the estimator's rounding. */
 export type TaxFact =
   | { judged: false; reason: TaxReason }
   | {
       judged: true;
-      flag: "tax_as_expected" | "tax_higher" | "tax_lower";
+      flag: "tax_as_expected" | "tax_within_range" | "tax_higher" | "tax_lower";
       expectedLowCents: number;
       expectedHighCents: number;
       /** The quote's tax lines, summed. */
       quoteTaxCents: number;
-      /** How far outside the expected range (not the widened one) the quote's tax is; 0 inside. */
+      /** How far outside the range (not widened by the tolerance) the quote's tax is; 0 inside. */
       byCents: number;
     };
 
@@ -151,31 +174,29 @@ const UNREAL: readonly QuoteProblem[] = [
 const sumOf = (lines: readonly QuoteLine[], kinds: readonly QuoteLineKind[]) =>
   lines.filter((line) => kinds.includes(line.kind)).reduce((sum, line) => sum + line.cents, 0);
 
+/** Kinds whose lines may or may not be taxed: the base is uncertain when a quote has one. */
+const UNCERTAIN: readonly QuoteLineKind[] = ["discount", "trade_in", "add_on", "other"];
+/** Kinds of charge this arithmetic cannot place: some carry the county surtax on their own. */
+const UNCLASSIFIED: readonly QuoteLineKind[] = ["add_on", "other"];
+
 /**
  * The taxable base the quote's own lines give, as a range in cents. Always in it: the price and
- * the dealer's fee (Florida taxes a dealer's own fee, and the estimator adds it to the base). Never
- * in it: the tax lines and the state's title and registration fees (not taxed, and the estimator
- * leaves them out). Each line of the other kinds (a discount, a trade-in, an add-on, "other") may
- * or may not be taxed, and the estimator takes none of them: whether a discount is the dealer's
- * (taken off the base) or a maker's rebate (not), whether a trade-in is credited, whether an
- * add-on is a taxed product. So the low end takes every one of them that lowers the base and
- * none that raises it, and the high end the reverse: the range holds every reading, and a tax
- * outside it is outside all of them.
+ * the dealer's fee (Florida taxes a dealer's own fee, and the estimator adds it to the base).
+ * Never in it: the tax lines and the state's title and registration fees. Each line of the other
+ * kinds may or may not be taxed and the estimator takes none of them, so the low end takes every
+ * one of them that lowers the base and none that raises it, and the high end the reverse.
  */
 export function taxableBase(lines: readonly QuoteLine[]): { lowCents: number; highCents: number } {
   const certain = sumOf(lines, ["price", "dealer_fee"]);
-  const uncertain = lines.filter((line) =>
-    (["discount", "trade_in", "add_on", "other"] as QuoteLineKind[]).includes(line.kind),
-  );
+  const uncertain = lines.filter((line) => UNCERTAIN.includes(line.kind));
   const lowers = uncertain.filter((line) => line.cents < 0).reduce((sum, l) => sum + l.cents, 0);
   const raises = uncertain.filter((line) => line.cents > 0).reduce((sum, l) => sum + l.cents, 0);
   return { lowCents: certain + lowers, highCents: certain + raises };
 }
 
 /**
- * The tax and the county surtax the estimator gives on a base of whole dollars, for the buyer's
- * ZIP code and the dealer's state, as a range in dollars; or why there is none. The base is
- * given as the price with no dealer's fee, so the estimator taxes it whole.
+ * The tax and the county surtax the estimator gives on a base of whole dollars above zero, for
+ * the buyer's ZIP code and the dealer's state, as a range in dollars; or why there is none.
  */
 function estimatedTax(
   baseDollars: number,
@@ -207,11 +228,19 @@ function estimatedTax(
   };
 }
 
-/** The tax a quote states, held against what the estimator expects on its own figures. */
+/**
+ * The tax a quote states, held against what the estimator expects on its own figures. In this
+ * order: lines that are not real or a quote not itemised, no tax line at all (never read as a
+ * tax of nothing), no matched car or no ZIP code, then the estimator's own reasons, taken from
+ * the high end of the base so that a low end at or below nothing still leaves a judgement.
+ */
 export function taxFact(input: QuoteFactsInput): TaxFact {
   const { lines, check, listing } = input;
   if (!check.itemised || UNREAL.some((problem) => check.problems.includes(problem))) {
     return { judged: false, reason: "quote_not_itemised" };
+  }
+  if (!lines.some((line) => line.kind === "tax")) {
+    return { judged: false, reason: "no_tax_line" };
   }
   if (listing === null) {
     return { judged: false, reason: "no_listing" };
@@ -220,61 +249,60 @@ export function taxFact(input: QuoteFactsInput): TaxFact {
     return { judged: false, reason: "no_buyer_zip" };
   }
   const base = taxableBase(lines);
-  const low = estimatedTax(
-    Math.max(0, wholeDollars(base.lowCents, "down")),
-    listing.buyerZip,
-    listing.dealerState,
-    input.asOf,
-  );
-  const high = estimatedTax(
-    Math.max(0, wholeDollars(base.highCents, "up")),
-    listing.buyerZip,
-    listing.dealerState,
-    input.asOf,
-  );
-  if (typeof low === "string") {
-    return { judged: false, reason: low };
+  const highBase = wholeDollars(base.highCents, "up");
+  if (highBase <= 0) {
+    return { judged: false, reason: "no_price" };
   }
+  const high = estimatedTax(highBase, listing.buyerZip, listing.dealerState, input.asOf);
   if (typeof high === "string") {
     return { judged: false, reason: high };
   }
-  const expectedLowCents = dollarsToCents(low.low);
-  const expectedHighCents = dollarsToCents(high.high);
+  const lowBase = wholeDollars(base.lowCents, "down");
+  let lowDollars = 0;
+  if (lowBase > 0) {
+    const low = estimatedTax(lowBase, listing.buyerZip, listing.dealerState, input.asOf);
+    if (typeof low === "string") {
+      return { judged: false, reason: low };
+    }
+    lowDollars = low.low;
+  }
+  const expectedLowCents = Math.max(0, dollarsToCents(lowDollars) - ESTIMATE_ROUNDING_CENTS);
+  const expectedHighCents = dollarsToCents(high.high) + ESTIMATE_ROUNDING_CENTS;
   const quoteTaxCents = sumOf(lines, ["tax"]);
   const tolerance = input.toleranceCents;
-  if (quoteTaxCents > expectedHighCents + tolerance) {
+  const certain = !lines.some((line) => UNCERTAIN.includes(line.kind));
+  if (
+    quoteTaxCents >= expectedLowCents - tolerance &&
+    quoteTaxCents <= expectedHighCents + tolerance
+  ) {
+    const byCents =
+      quoteTaxCents > expectedHighCents
+        ? quoteTaxCents - expectedHighCents
+        : quoteTaxCents < expectedLowCents
+          ? expectedLowCents - quoteTaxCents
+          : 0;
     return {
       judged: true,
-      flag: "tax_higher",
+      flag: certain ? "tax_as_expected" : "tax_within_range",
       expectedLowCents,
       expectedHighCents,
       quoteTaxCents,
-      byCents: quoteTaxCents - expectedHighCents,
+      byCents,
     };
   }
-  if (quoteTaxCents < expectedLowCents - tolerance) {
-    return {
-      judged: true,
-      flag: "tax_lower",
-      expectedLowCents,
-      expectedHighCents,
-      quoteTaxCents,
-      byCents: expectedLowCents - quoteTaxCents,
-    };
+  if (lines.some((line) => UNCLASSIFIED.includes(line.kind))) {
+    // A service contract, say, carries the county surtax on its own with no $5,000 cap, which
+    // the base above does not model: outside the range, nothing is said.
+    return { judged: false, reason: "unclassified_charges" };
   }
-  const byCents =
-    quoteTaxCents > expectedHighCents
-      ? quoteTaxCents - expectedHighCents
-      : quoteTaxCents < expectedLowCents
-        ? expectedLowCents - quoteTaxCents
-        : 0;
+  const above = quoteTaxCents > expectedHighCents;
   return {
     judged: true,
-    flag: "tax_as_expected",
+    flag: above ? "tax_higher" : "tax_lower",
     expectedLowCents,
     expectedHighCents,
     quoteTaxCents,
-    byCents,
+    byCents: above ? quoteTaxCents - expectedHighCents : expectedLowCents - quoteTaxCents,
   };
 }
 
@@ -293,6 +321,9 @@ export function quoteFacts(input: QuoteFactsInput): QuoteFacts {
   const flags = new Set<QuoteFlag>();
   if (tax.judged) {
     flags.add(tax.flag);
+  }
+  if (input.signAssumed) {
+    flags.add("sign_assumed");
   }
 
   let typical: DollarRange | null = null;
@@ -344,32 +375,88 @@ export function quoteFacts(input: QuoteFactsInput): QuoteFacts {
   };
 }
 
-/** What savingBetween reads of a stored quote. */
-export interface SavingQuote {
-  threadId: string;
+/** What choosing a thread's current quote, and measuring a saving, read of a stored quote. */
+export interface OrderedQuote {
+  id: string;
+  /** The order the quote was stored in, given by the database. */
+  seq: number;
+  /** The order of its source email in the thread, given by the database. */
+  emailSeq: number;
+  /** The quote it replaces: an earlier reading of the same source. */
+  supersedesId: string | null;
+  attachmentRef: string | null;
   listingId: string | null;
   statedTotalCents: number | null;
   itemised: boolean;
   sums: boolean;
+  sourceCheck: "amounts_in_text" | "not_checked";
+  /** Whether a line of it is a trade-in: the terms a total is measured on. */
+  hasTradeIn: boolean;
+}
+
+/** Whether a quote passes checkQuote as itemised and adding up. */
+export const passes = (quote: OrderedQuote) =>
+  quote.itemised && quote.sums && quote.statedTotalCents !== null;
+
+/**
+ * The one quote of each source email, in the order of the emails: within a source, a reading
+ * that supersedes another stands in its place; between an email's own words and its attachments,
+ * the reading that passes checkQuote wins, then the one whose source code checked, then an
+ * attachment, then the later stored.
+ */
+export function quotesByEmail<Q extends OrderedQuote>(quotes: readonly Q[]): Q[] {
+  const replaced = new Set(quotes.map((quote) => quote.supersedesId).filter(Boolean));
+  const standing = quotes.filter((quote) => !replaced.has(quote.id));
+  const byEmail = new Map<number, Q[]>();
+  for (const quote of standing) {
+    byEmail.set(quote.emailSeq, [...(byEmail.get(quote.emailSeq) ?? []), quote]);
+  }
+  const rank = (quote: Q) => [
+    passes(quote) ? 1 : 0,
+    quote.sourceCheck === "amounts_in_text" ? 1 : 0,
+    quote.attachmentRef !== null ? 1 : 0,
+    quote.seq,
+  ];
+  const better = (a: Q, b: Q) => {
+    const [ra, rb] = [rank(a), rank(b)];
+    for (let at = 0; at < ra.length; at += 1) {
+      if ((ra[at] ?? 0) !== (rb[at] ?? 0)) {
+        return (ra[at] ?? 0) > (rb[at] ?? 0) ? a : b;
+      }
+    }
+    return a;
+  };
+  return [...byEmail.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, readings]) => readings.reduce(better));
+}
+
+/** A thread's current quote: the one of its latest source email that has any. */
+export function currentQuote<Q extends OrderedQuote>(quotes: readonly Q[]): Q | undefined {
+  return quotesByEmail(quotes).at(-1);
 }
 
 /**
- * The difference, in cents, between the first and the last of two quotes of one thread for the
- * same car: the first's stated total less the last's. Only when both are itemised and add up,
- * and both name the same stored listing; null otherwise. It is a measured figure, of the stored
- * quotes alone, and may be zero or below: nothing calls it a saving unless it is above zero.
+ * The saving measured in a thread, in cents: its first quote that passes checkQuote, in source
+ * order, less its current quote, when the current one passes too, is another email's, is for the
+ * same stored car, and is on the same terms (both with a trade-in or both without). Null
+ * otherwise. Code finds both quotes itself; no caller chooses them or their order. It may be zero
+ * or below, and nothing says a saving unless it is above zero.
  */
-export function savingBetween(first: SavingQuote, last: SavingQuote): number | null {
-  const good = (quote: SavingQuote) =>
-    quote.itemised && quote.sums && quote.statedTotalCents !== null;
+export function savingBetween(quotes: readonly OrderedQuote[]): number | null {
+  const ordered = quotesByEmail(quotes);
+  const current = ordered.at(-1);
+  const first = ordered.find(passes);
   if (
-    !good(first) ||
-    !good(last) ||
-    first.threadId !== last.threadId ||
+    !current ||
+    !first ||
+    first === current ||
+    !passes(current) ||
     first.listingId === null ||
-    first.listingId !== last.listingId
+    first.listingId !== current.listingId ||
+    first.hasTradeIn !== current.hasTradeIn
   ) {
     return null;
   }
-  return (first.statedTotalCents as number) - (last.statedTotalCents as number);
+  return (first.statedTotalCents as number) - (current.statedTotalCents as number);
 }

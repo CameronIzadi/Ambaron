@@ -23,7 +23,6 @@ import {
   pgTable,
   text,
   timestamp,
-  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -210,17 +209,22 @@ export const dealerEmails = pgTable(
  * One dealer's written quote, as code read and checked it: the lines the model proposed, read
  * into cents by code, with checkQuote's answer and the facts it was held against, all worked
  * out by code (src/dealers/quote-store.ts, which alone writes it, as the owner role). The run
- * role may read it and never write one. A quote is never changed: a dealer's corrected quote is
- * a new row, the thread's latest by seq is its current one, and every earlier one is kept,
- * because a saving is measured between them. One quote for one source: an email's own words, or
- * one of its attachments.
+ * role may read it and never write one. A quote is sealed: no role changes it or its lines. A
+ * dealer's next quote is a new row; the thread's current quote is chosen by the order of the
+ * source emails (currentQuote in src/dealers/quote-facts.ts), and every earlier one is kept,
+ * because a saving is measured between them. A source (an email's own words, or one of its
+ * attachments) has one reading, and at most one better established reading that supersedes it.
  */
 export const dealerQuotes = pgTable(
   "dealer_quotes",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    /** The order quotes were stored in, given by the database alone. */
-    seq: bigint("seq", { mode: "number" }).notNull().generatedAlwaysAsIdentity(),
+    /**
+     * The order quotes were stored in, given by the database alone: a trigger sets it from the
+     * sequence on every insert, whatever the insert named. The default only lets an insert
+     * leave it out.
+     */
+    seq: bigint("seq", { mode: "number" }).notNull().default(0),
     customerId: uuid("customer_id")
       .notNull()
       .references(() => customers.id),
@@ -228,8 +232,9 @@ export const dealerQuotes = pgTable(
       .notNull()
       .references(() => dealerThreads.id),
     /**
-     * The buyer's stored car the quote is for, matched by code; null when it names no car code
-     * could match, or once the stored car's time is up and its row is deleted.
+     * The buyer's stored car the quote is for, matched by code from a VIN in the email's own
+     * words; null when code could match none, or once the stored car's time is up and its row
+     * is deleted.
      */
     listingId: uuid("listing_id").references(() => listings.id, { onDelete: "set null" }),
     /** The stored inbound email the quote was read from. */
@@ -238,11 +243,21 @@ export const dealerQuotes = pgTable(
       .references(() => dealerEmails.id),
     /** The stored reference of the attachment it was read from; null for the email's own words. */
     attachmentRef: text("attachment_ref"),
+    /**
+     * An earlier reading of the same source this one replaces, when it is the better established
+     * of the two (docs/dealers.md, "The written quote", rule 7). The earlier row is kept.
+     */
+    supersedesId: uuid("supersedes_id"),
+    /**
+     * What code established about the quote's source: "amounts_in_text" when it was read from the
+     * email's own words and code found every amount there; "not_checked" otherwise.
+     */
+    sourceCheck: text("source_check").$type<"amounts_in_text" | "not_checked">().notNull(),
     /** The total the dealer stated, in cents, or null when it stated none. */
     statedTotalCents: integer("stated_total_cents"),
     itemised: boolean("itemised").notNull(),
     sums: boolean("sums").notNull(),
-    differenceCents: integer("difference_cents"),
+    differenceCents: bigint("difference_cents", { mode: "number" }),
     /** checkQuote's fixed codes, in its order. */
     problems: text("problems").array().notNull(),
     /** The facts' fixed codes (QUOTE_FLAGS), in their order. */
@@ -252,12 +267,14 @@ export const dealerQuotes = pgTable(
     expectedTaxHighCents: integer("expected_tax_high_cents"),
     /** Why the tax was not judged (TAX_REASONS); null when it was. */
     taxReason: text("tax_reason"),
+    /** How many lines the quote has: they are all stored in the quote's own transaction. */
+    lineCount: integer("line_count").notNull(),
     recordedAt: ts("recorded_at").notNull(),
   },
   (t) => [
-    unique("dealer_quotes_source").on(t.emailId, t.attachmentRef).nullsNotDistinct(),
     uniqueIndex("dealer_quotes_seq_unique").on(t.seq),
     index("dealer_quotes_thread").on(t.threadId, t.seq),
+    index("dealer_quotes_email").on(t.emailId),
     index("dealer_quotes_listing").on(t.listingId),
   ],
 );
