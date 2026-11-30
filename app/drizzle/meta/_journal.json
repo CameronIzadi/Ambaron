@@ -78,6 +78,20 @@
       "when": 1795995773269,
       "tag": "0010_listing_dealer_fees",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795999675175,
+      "tag": "0011_dealer_threads",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795999675933,
+      "tag": "0012_dealer_channel_rights",
+      "breakpoints": true
     }
   ]
 }

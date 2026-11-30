@@ -31,11 +31,10 @@ const ts = (name: string) => timestamp(name, { withTimezone: true });
  * it may send one alert or nothing. It writes no task and no observation, so the CHECKs on
  * those two tables leave it out.
  *
- * "dealer" is a run started by a dealer's email (the dealer channel, src/dealers/types.ts). It
- * is offered no tool yet, and no event of it is stored yet: the one CHECK on a trust column,
- * events_trust_check on events.trust (drizzle/0001_row_security.sql), does not name it, and
- * runs.trust has no CHECK at all. The Buying Pass's first migration allows it on events.trust
- * and adds the missing CHECK on runs.trust. It writes no task and no observation either.
+ * "dealer" is a dealer's email (the dealer channel, docs/dealers.md). Its event is stored and
+ * starts no model run yet, and it is offered no tool. events_trust_check and runs_trust_check
+ * (drizzle/0012_dealer_channel_rights.sql) name these five, and test/db-rights.test.ts holds
+ * the two to each other. It writes no task and no observation either.
  */
 export type Trust = "customer" | "third_party" | "system" | "alert" | "dealer";
 /**
@@ -45,7 +44,13 @@ export type Trust = "customer" | "third_party" | "system" | "alert" | "dealer";
 export type Source = Exclude<Trust, "alert" | "dealer">;
 export type Plan = "free" | "plus";
 export type Channel = "imessage" | "sms";
-export type ActionKind = "message.send" | "payment.make" | "signin.link" | "contact.share";
+/** "email.send" is an email to a dealer or a shipper in one of the buyer's threads (docs/dealers.md). */
+export type ActionKind =
+  | "message.send"
+  | "payment.make"
+  | "signin.link"
+  | "contact.share"
+  | "email.send";
 export type ActionStatus =
   | "awaiting_approval"
   | "approved"

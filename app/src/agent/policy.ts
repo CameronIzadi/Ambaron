@@ -20,6 +20,18 @@ function grant(reason: string): Grant {
   return { reason } as Grant;
 }
 
+/**
+ * The grants allowDealerEmail made, and no other object: an email to a dealer is stored as
+ * approved only with one of these, checked at run time by the action record
+ * (Outbox.record), so neither another kind's grant nor an object shaped like one will do.
+ */
+const DEALER_EMAIL_GRANTS = new WeakSet<Grant>();
+
+/** Whether this grant was made by allowDealerEmail, for an email to a dealer and nothing else. */
+export function isDealerEmailGrant(given: Grant): boolean {
+  return DEALER_EMAIL_GRANTS.has(given);
+}
+
 export type Decision =
   | { decision: "allow"; reason: string; grant: Grant }
   | { decision: "needs_approval"; reason: string }
@@ -76,6 +88,30 @@ export function allowAlert(trust: Trust): Grant | undefined {
  */
 export function allowSignInLink(): Grant {
   return grant("a sign-in link the buyer asked for on the website, sent to their own number");
+}
+
+/**
+ * The grant for one email to a dealer or a shipper (docs/dealers.md), the only way such an action
+ * is stored as approved. It takes what code has already found to be true and grants only when
+ * all of it is: the dealer channel is on, the thread is the buyer's own and open, and the Buying
+ * Pass allows Ambaron to contact dealers for the buyer now. Nothing a model wrote is among them.
+ * Which emails need the buyer's tap first is the next piece's to decide, before any tool calls
+ * this.
+ */
+export function allowDealerEmail(facts: {
+  channelOn: boolean;
+  ownThread: boolean;
+  threadOpen: boolean;
+  outreachAllowed: boolean;
+}): Grant | undefined {
+  if (!(facts.channelOn && facts.ownThread && facts.threadOpen && facts.outreachAllowed)) {
+    return undefined;
+  }
+  const made = grant(
+    "an email in the buyer's own open thread, while the Buying Pass allows dealer outreach",
+  );
+  DEALER_EMAIL_GRANTS.add(made);
+  return made;
 }
 
 /**

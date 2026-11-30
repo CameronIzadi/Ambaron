@@ -323,17 +323,84 @@ const Env = z.object({
 
   // --- The Buying Pass and the dealer channel. ---
   /**
-   * The email provider of the dealer channel (src/dealers/types.ts): "off", or "stand-in",
-   * which sends nothing and keeps what it was given in memory. Off unless it is set, and valid
-   * in production, where Free and Plus run before the pass is switched on. Production refuses
-   * the stand-in. A real provider's name is added here when one is built.
+   * The email provider of the dealer channel (src/dealers/types.ts): "off"; "ses", Amazon SES
+   * (src/dealers/ses.ts), which needs every SES_ setting below and DEALER_EMAIL_DOMAIN; or
+   * "stand-in", which sends nothing and keeps what it was given in memory. Off unless it is set,
+   * and valid in production, where Free and Plus run before the pass is switched on. Production
+   * refuses the stand-in.
    */
-  DEALER_EMAIL: z.enum(["off", "stand-in"]).default("off"),
+  DEALER_EMAIL: z.enum(["off", "stand-in", "ses"]).default("off"),
+  /**
+   * The subdomain of ours that thread addresses are on and dealer mail is received for, such as
+   * "deals.example.org": lower case, dotted, never ambaron.com or a name under it (that domain
+   * belongs to someone else). Needed with DEALER_EMAIL=ses. The stand-in uses a name of its own
+   * under .invalid when this is unset. At most 235 characters, so that a whole thread address
+   * ("q-", 16 characters and "@", src/dealers/threads.ts) always fits the 254 an address may be.
+   */
+  DEALER_EMAIL_DOMAIN: z
+    .string()
+    .regex(
+      /^(?=.{4,235}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/,
+    )
+    .optional(),
+  /**
+   * The display name on every email to a dealer, beside the thread's address. Plain ASCII
+   * letters, digits, spaces and a little punctuation, so it needs no quoting or encoding in a
+   * header and cannot write one of its own.
+   */
+  DEALER_EMAIL_FROM_NAME: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9 .&'-]{0,59}$/)
+    .default("Ambaron"),
+  /**
+   * Amazon SES (src/dealers/ses.ts). SES_REGION, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY,
+   * SES_INBOUND_BUCKET and SES_INBOUND_TOPIC_ARN are given together, exactly when DEALER_EMAIL is
+   * "ses". The region is where SES sends and receives and where the SNS topics are, such as
+   * "us-east-1".
+   */
+  SES_REGION: z
+    .string()
+    .regex(/^[a-z]{2}(?:-[a-z]+)+-[1-9]$/)
+    .optional(),
+  /** The access key id of the IAM user the server signs its SES and S3 requests as. */
+  SES_ACCESS_KEY_ID: z
+    .string()
+    .regex(/^[A-Z0-9]{16,128}$/)
+    .optional(),
+  /** That user's secret access key. Never printed. */
+  SES_SECRET_ACCESS_KEY: headerSafeKey().optional(),
+  /**
+   * The S3 bucket the receipt rule stores each inbound message in, with no key prefix. No dots:
+   * the bucket is reached at <bucket>.s3.<region>.amazonaws.com, whose certificate covers one
+   * label only.
+   */
+  SES_INBOUND_BUCKET: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/)
+    .optional(),
+  /** The SNS topic the receipt rule publishes to. A delivery from any other topic is refused. */
+  SES_INBOUND_TOPIC_ARN: z
+    .string()
+    .regex(/^arn:aws:sns:[a-z]{2}(?:-[a-z]+)+-[1-9]:[0-9]{12}:[A-Za-z0-9_-]{1,256}$/)
+    .optional(),
+  /**
+   * The SNS topic the configuration set's event destination publishes bounces and complaints
+   * to, when it is not the inbound topic. Unset means the same topic.
+   */
+  SES_EVENTS_TOPIC_ARN: z
+    .string()
+    .regex(/^arn:aws:sns:[a-z]{2}(?:-[a-z]+)+-[1-9]:[0-9]{12}:[A-Za-z0-9_-]{1,256}$/)
+    .optional(),
+  /** The configuration set every send names, whose event destination reports bounces and complaints. */
+  SES_CONFIGURATION_SET: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/)
+    .optional(),
   /**
    * Whether the Buying Pass is sold (docs/pass.md): "off" or "on". Off unless it is set.
-   * Production refuses "on" until dealer outreach is built: Free and Plus run there first. While it is
-   * off nothing about the pass is offered and no checkout for one can be made. On needs payments
-   * connected, and with PAYMENTS=stripe it needs STRIPE_PRICE_PASS.
+   * Production refuses "on" until dealer outreach is built: Free and Plus run there first. While
+   * it is off nothing about the pass is offered and no checkout for one can be made. On needs
+   * payments connected, and with PAYMENTS=stripe it needs STRIPE_PRICE_PASS.
    */
   PASS_SALES: z.enum(["off", "on"]).default("off"),
   /** The id of the Buying Pass's one-time price in Stripe. Given only with PAYMENTS=stripe. */
@@ -629,6 +696,15 @@ function checkLiveSettings(_config: Config): void {
   // None yet.
 }
 
+/** Amazon SES's settings that are given together (the events topic and the configuration set are optional). */
+const SES_TOGETHER = [
+  "SES_REGION",
+  "SES_ACCESS_KEY_ID",
+  "SES_SECRET_ACCESS_KEY",
+  "SES_INBOUND_BUCKET",
+  "SES_INBOUND_TOPIC_ARN",
+] as const;
+
 /** The checks of the Buying Pass's and the dealer channel's settings. */
 function checkPassSettings(config: Config): void {
   if (config.AMBARON_ENV === "production" && config.DEALER_EMAIL === "stand-in") {
@@ -656,6 +732,39 @@ function checkPassSettings(config: Config): void {
     if (config.PAYMENTS === "stripe" && !config.STRIPE_PRICE_PASS) {
       throw new SettingsError("PASS_SALES=on with PAYMENTS=stripe needs STRIPE_PRICE_PASS");
     }
+  }
+  const domain = config.DEALER_EMAIL_DOMAIN;
+  if (domain !== undefined && (domain === "ambaron.com" || domain.endsWith(".ambaron.com"))) {
+    // That domain belongs to someone else: mail to or from it is never ours.
+    throw new SettingsError("DEALER_EMAIL_DOMAIN must not be ambaron.com or a name under it");
+  }
+  const sesMissing = SES_TOGETHER.filter((name) => !config[name]);
+  if (sesMissing.length > 0 && sesMissing.length < SES_TOGETHER.length) {
+    // Half a connection: mail out with no way to hear the replies, or the reverse.
+    throw new SettingsError(
+      `Amazon SES needs all of its settings together. Missing: ${sesMissing.join(", ")}`,
+    );
+  }
+  const sesOptional = (["SES_EVENTS_TOPIC_ARN", "SES_CONFIGURATION_SET"] as const).filter(
+    (name) => config[name],
+  );
+  if (config.DEALER_EMAIL === "ses") {
+    if (sesMissing.length > 0) {
+      throw new SettingsError(`DEALER_EMAIL=ses needs these settings: ${sesMissing.join(", ")}`);
+    }
+    if (!domain) {
+      throw new SettingsError("DEALER_EMAIL=ses needs DEALER_EMAIL_DOMAIN");
+    }
+    // The signing certificate is taken only from the SNS host of this region (src/dealers/sns.ts),
+    // so a topic in another region could never be checked.
+    for (const name of ["SES_INBOUND_TOPIC_ARN", "SES_EVENTS_TOPIC_ARN"] as const) {
+      const arn = config[name];
+      if (arn !== undefined && arn.split(":")[3] !== config.SES_REGION) {
+        throw new SettingsError(`${name} must be a topic in SES_REGION`);
+      }
+    }
+  } else if (sesMissing.length === 0 || sesOptional.length > 0) {
+    throw new SettingsError("the SES_ settings are given, but DEALER_EMAIL is not ses");
   }
 }
 

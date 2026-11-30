@@ -13,6 +13,8 @@ import {
   SETTING_NAMES,
   SettingsError,
 } from "../src/config.js";
+import { threadAddress } from "../src/dealers/threads.js";
+import { emailFault } from "../src/dealers/types.js";
 import { freshDatabase, testDatabaseUrl } from "./helpers.js";
 
 // Made up for these tests. They only look like keys.
@@ -1046,6 +1048,15 @@ describe("the settings of listings, searches and plans", () => {
       "STRIPE_PRICE_PASS",
       "PASS_PRICE_DOLLARS",
       "PASS_DAYS",
+      "DEALER_EMAIL_DOMAIN",
+      "DEALER_EMAIL_FROM_NAME",
+      "SES_REGION",
+      "SES_ACCESS_KEY_ID",
+      "SES_SECRET_ACCESS_KEY",
+      "SES_INBOUND_BUCKET",
+      "SES_INBOUND_TOPIC_ARN",
+      "SES_EVENTS_TOPIC_ARN",
+      "SES_CONFIGURATION_SET",
     ]) {
       expect(SETTING_NAMES, name).toContain(name);
       expect(example, name).toMatch(new RegExp(`^#? ?${name}=`, "m"));
@@ -1306,5 +1317,159 @@ describe("production is said, never assumed", () => {
       loadConfig(env({ ...production, OPENAI_BASE_URL: "https://openai.example/v1" }))
         .OPENAI_BASE_URL,
     ).toBe("https://openai.example/v1");
+  });
+});
+
+describe("the dealer channel's settings for Amazon SES", () => {
+  // Made up: they only look like an access key and a secret.
+  const SES = {
+    SES_REGION: "us-east-1",
+    SES_ACCESS_KEY_ID: "AKIAEXAMPLEEXAMPLE00",
+    SES_SECRET_ACCESS_KEY: "looks/like+a/secret/access/key/0000000000",
+    SES_INBOUND_BUCKET: "deals-inbound-example",
+    SES_INBOUND_TOPIC_ARN: "arn:aws:sns:us-east-1:123456789012:deals-inbound",
+  };
+  const withSes = { DEALER_EMAIL: "ses", DEALER_EMAIL_DOMAIN: "deals.example.org", ...SES };
+  const production = {
+    AMBARON_ENV: "production",
+    DATABASE_URL: "postgres://unused",
+    AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
+    OPENAI_API_KEY: "unused",
+    PUBLIC_BASE_URL: "https://ambaron.example",
+  };
+
+  it("takes SES with all of its settings, in production too, and the display name's default", () => {
+    const config = loadConfig(env(withSes));
+    expect(config.DEALER_EMAIL).toBe("ses");
+    expect(config.DEALER_EMAIL_FROM_NAME).toBe("Ambaron");
+    expect(config.SES_EVENTS_TOPIC_ARN).toBeUndefined();
+    expect(loadConfig(env({ ...production, ...withSes })).DEALER_EMAIL).toBe("ses");
+    expect(
+      loadConfig(
+        env({
+          ...withSes,
+          SES_EVENTS_TOPIC_ARN: "arn:aws:sns:us-east-1:123456789012:deals-events",
+          SES_CONFIGURATION_SET: "deals",
+          DEALER_EMAIL_FROM_NAME: "Ambaron for Pat",
+        }),
+      ).SES_CONFIGURATION_SET,
+    ).toBe("deals");
+  });
+
+  it("refuses half of SES's settings, naming only the ones missing", () => {
+    for (const name of Object.keys(SES)) {
+      const partial: Record<string, string> = { ...withSes };
+      delete partial[name];
+      const said = whatItSays(() => loadConfig(env(partial)));
+      expect(said, name).toContain(
+        `Amazon SES needs all of its settings together. Missing: ${name}`,
+      );
+      expect(said, name).not.toContain(SES.SES_SECRET_ACCESS_KEY);
+    }
+  });
+
+  it("refuses SES with no domain, and SES's settings with another provider", () => {
+    expect(() => loadConfig(env({ DEALER_EMAIL: "ses", ...SES }))).toThrow(
+      new SettingsError("DEALER_EMAIL=ses needs DEALER_EMAIL_DOMAIN"),
+    );
+    expect(() =>
+      loadConfig(env({ DEALER_EMAIL: "ses", DEALER_EMAIL_DOMAIN: "deals.example.org" })),
+    ).toThrow(
+      new SettingsError(
+        "DEALER_EMAIL=ses needs these settings: SES_REGION, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY, SES_INBOUND_BUCKET, SES_INBOUND_TOPIC_ARN",
+      ),
+    );
+    for (const provider of ["off", "stand-in"]) {
+      expect(() => loadConfig(env({ ...withSes, DEALER_EMAIL: provider })), provider).toThrow(
+        new SettingsError("the SES_ settings are given, but DEALER_EMAIL is not ses"),
+      );
+      expect(
+        () => loadConfig(env({ DEALER_EMAIL: provider, SES_CONFIGURATION_SET: "deals" })),
+        provider,
+      ).toThrow(new SettingsError("the SES_ settings are given, but DEALER_EMAIL is not ses"));
+    }
+  });
+
+  it("refuses a topic in another region than SES's", () => {
+    for (const name of ["SES_INBOUND_TOPIC_ARN", "SES_EVENTS_TOPIC_ARN"]) {
+      expect(
+        () =>
+          loadConfig(
+            env({ ...withSes, [name]: "arn:aws:sns:eu-west-1:123456789012:deals-inbound" }),
+          ),
+        name,
+      ).toThrow(new SettingsError(`${name} must be a topic in SES_REGION`));
+    }
+  });
+
+  it("refuses ambaron.com and every name under it as the domain, which belong to someone else", () => {
+    for (const domain of ["ambaron.com", "deals.ambaron.com", "a.b.ambaron.com"]) {
+      expect(() => loadConfig(env({ ...withSes, DEALER_EMAIL_DOMAIN: domain })), domain).toThrow(
+        new SettingsError("DEALER_EMAIL_DOMAIN must not be ambaron.com or a name under it"),
+      );
+    }
+    // A name that only ends in the same letters is not under it, and Ambaron's own domain,
+    // ambaron.ai (Cameron's decision of 2026-11-29), passes with its dealer subdomain.
+    for (const domain of ["notambaron.com", "ambaron.ai", "deals.ambaron.ai", "ambaron.com.ai"]) {
+      expect(
+        loadConfig(env({ ...withSes, DEALER_EMAIL_DOMAIN: domain })).DEALER_EMAIL_DOMAIN,
+        domain,
+      ).toBe(domain);
+    }
+  });
+
+  it("takes a domain only as long as a whole thread address on it still fits 254 characters", () => {
+    // Labels of 63, 63, 63 and 44 characters: 236 in all, one too many; then 235.
+    const label = (length: number) => "a".repeat(length);
+    const tooLong = [label(63), label(63), label(63), label(44)].join(".");
+    expect(tooLong.length).toBe(236);
+    expect(
+      whatItSays(() => loadConfig(env({ ...withSes, DEALER_EMAIL_DOMAIN: tooLong }))),
+    ).toContain("these settings are not valid: DEALER_EMAIL_DOMAIN");
+    const longest = [label(63), label(63), label(63), label(43)].join(".");
+    expect(longest.length).toBe(235);
+    const domain = loadConfig(
+      env({ ...withSes, DEALER_EMAIL_DOMAIN: longest }),
+    ).DEALER_EMAIL_DOMAIN;
+    const address = threadAddress(domain ?? "");
+    expect(address.length).toBe(254);
+    expect(
+      emailFault({
+        from: address,
+        to: "sales@dealer.example",
+        counterparty: "dealer",
+        subject: "s",
+        text: "t",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("refuses a domain, a display name or an SES value that is not in its shape, by name only", () => {
+    const cases: [string, string][] = [
+      ["DEALER_EMAIL_DOMAIN", "Deals.Example.org"],
+      ["DEALER_EMAIL_DOMAIN", "localhost"],
+      ["DEALER_EMAIL_DOMAIN", "deals.example.org."],
+      ["DEALER_EMAIL_DOMAIN", "deals..example.org"],
+      ["DEALER_EMAIL_DOMAIN", "-deals.example.org"],
+      ["DEALER_EMAIL_FROM_NAME", '"Ambaron" <x@y.example>'],
+      ["DEALER_EMAIL_FROM_NAME", `Ambaron${String.fromCharCode(10)}Bcc: a@b.example`],
+      ["DEALER_EMAIL_FROM_NAME", ""],
+      ["SES_REGION", "US-EAST-1"],
+      ["SES_REGION", "us-east"],
+      ["SES_ACCESS_KEY_ID", "akia lower"],
+      ["SES_SECRET_ACCESS_KEY", "has a space"],
+      ["SES_INBOUND_BUCKET", "Upper_Case"],
+      ["SES_INBOUND_BUCKET", "deals.inbound"],
+      ["SES_INBOUND_TOPIC_ARN", "arn:aws:sqs:us-east-1:123456789012:deals"],
+      ["SES_INBOUND_TOPIC_ARN", "arn:aws-cn:sns:cn-north-1:123456789012:deals"],
+      ["SES_CONFIGURATION_SET", "has space"],
+    ];
+    for (const [name, value] of cases) {
+      const said = whatItSays(() => loadConfig(env({ ...withSes, [name]: value })));
+      expect(said, `${name}=${value}`).toContain(`these settings are not valid: ${name}`);
+      if (name === "SES_SECRET_ACCESS_KEY") {
+        expect(said).not.toContain(value);
+      }
+    }
   });
 });

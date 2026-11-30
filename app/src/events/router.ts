@@ -5,6 +5,7 @@ import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockArrival, lockKey } from "../db/queries.js";
+import { dealerThreads } from "../db/schema/pass.js";
 import {
   customerCards,
   customerIdentities,
@@ -15,6 +16,7 @@ import {
   turnedAway,
 } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
+import { comparedAddress } from "../dealers/threads.js";
 import { redactInbound } from "../secrets/redact.js";
 import type { EventQueue } from "../workflows/queue.js";
 import { ExternalEvent, type InboundEvent } from "./types.js";
@@ -112,14 +114,16 @@ const TRUST: Record<InboundEvent["type"], Trust> = {
 
 /**
  * Kinds of event the router does not take in yet, and drops before anything of them is
- * stored: no event, no message, no run. The dealer channel takes "dealer.message" off this list
- * when it wires what handles it (and, in its migration, allows "dealer" in the CHECK on
- * events.trust, which does not name it, and adds the CHECK runs.trust does not have).
- * "pass.changed" was taken off by the Buying Pass's payment (docs/pass.md).
+ * stored: no event, no message, no run. Nothing is on it now: the Buying Pass's payment took
+ * "pass.changed" off it (docs/pass.md), and the dealer channel took "dealer.message" off it
+ * (docs/dealers.md, whose migration allows its trust on events and runs). It is kept for the
+ * next kind of event that is shaped before what handles it is built.
  */
-export const NOT_TAKEN_IN: ReadonlySet<InboundEvent["type"]> = new Set(["dealer.message"]);
+export const NOT_TAKEN_IN: ReadonlySet<InboundEvent["type"]> = new Set<InboundEvent["type"]>();
 /** What the router answers for one of them. */
 export const NOT_TAKEN_IN_REASON = "this kind of event is not taken in yet";
+/** What the router answers for a dealer's email to an address that is no thread's. */
+export const NO_THREAD_REASON = "no thread has this address";
 
 /**
  * The front door for every event. It stores the event once, works out which customer it
@@ -152,8 +156,7 @@ export class Router {
   }
 
   async ingest(input: InboundEvent): Promise<IngestResult> {
-    // Before anything is opened or written: nothing handles a dealer's email yet, and a dealer's
-    // words must not be kept until the channel that reads them is built.
+    // Before anything is opened or written: a kind of event nothing handles yet is not kept.
     if (NOT_TAKEN_IN.has(input.type)) {
       return { status: "dropped", reason: NOT_TAKEN_IN_REASON };
     }
@@ -169,11 +172,30 @@ export class Router {
           return this.turnAway(tx, input, now);
         }
       }
+      // A dealer's email likewise: mail to an address that is no thread's leaves nothing.
+      if (input.type === "dealer.message") {
+        texter = await this.threadOwner(tx, input.to);
+        if (texter === undefined) {
+          // Fixed words: no address, no id, nothing of the mail.
+          console.info("router: a dealer email to an address that is no thread's was not kept");
+          return { status: "dropped", reason: NO_THREAD_REASON };
+        }
+        // The buyer is known here, from the thread, before the event is inserted: the buyer's
+        // arrival lock is taken on it below, as for a text, in this same transaction.
+      }
       // Cleaned before anything is written, so the stored event never holds these.
+      // A dealer's email may hold a forwarded sign-up code: it is removed from its subject and
+      // its words as from a text (AGENTS.md, rule 4).
       const event = this.cleaned(
         input.type === "message.received"
           ? { ...input, body: await this.withoutSignUpCodes(tx, input.body) }
-          : input,
+          : input.type === "dealer.message"
+            ? {
+                ...input,
+                subject: await this.withoutSignUpCodes(tx, input.subject),
+                text: await this.withoutSignUpCodes(tx, input.text),
+              }
+            : input,
       );
       // Rule 7: the buyer's events must take their arrival numbers in the order they become
       // visible, so this is held from before the insert numbers the event until it commits.
@@ -263,6 +285,38 @@ export class Router {
       data: signUp ? { email: signUp.email, email_verified: false } : {},
     });
     return customer.id;
+  }
+
+  /**
+   * Which of these addresses are a thread's, open or closed, compared lower-cased and whole. The
+   * dealer channel's reader asks this before it fetches a mail, so mail for no thread of ours is
+   * never read (src/dealers/ses-inbound.ts). It names no buyer.
+   */
+  async threadAddresses(addresses: readonly string[]): Promise<ReadonlySet<string>> {
+    const compared = [...new Set(addresses.map(comparedAddress))].slice(0, 50);
+    if (compared.length === 0) {
+      return new Set();
+    }
+    const rows = await systemRun(this.deps.db, (tx) =>
+      tx
+        .select({ address: dealerThreads.ourAddress })
+        .from(dealerThreads)
+        .where(inArray(dealerThreads.ourAddress, compared)),
+    );
+    return new Set(rows.map((row) => row.address));
+  }
+
+  /**
+   * The buyer whose thread, open or closed, has this address, found from the address alone,
+   * compared lower-cased and whole (docs/dealers.md). Nothing else in an email names a buyer.
+   */
+  private async threadOwner(tx: Tx, to: string): Promise<string | undefined> {
+    const [thread] = await tx
+      .select({ customerId: dealerThreads.customerId })
+      .from(dealerThreads)
+      .where(eq(dealerThreads.ourAddress, comparedAddress(to)))
+      .limit(1);
+    return thread?.customerId;
   }
 
   /** The customer whose verified phone number this is, if there is one. */
@@ -471,8 +525,7 @@ export class Router {
       return { ...event, summary: redactInbound(storable(event.summary)) };
     }
     if (event.type === "dealer.message") {
-      // Not reached while NOT_TAKEN_IN holds it. Written now so that taking it off the list
-      // cannot store a dealer's card numbers or links by forgetting this step.
+      // The reader made the words fit to store and capped them (src/dealers/ses-inbound.ts).
       return {
         ...event,
         subject: redactInbound(storable(event.subject)),
@@ -488,8 +541,7 @@ export class Router {
         // Settled by whoTexted before the event was stored.
         return undefined;
       case "dealer.message":
-        // Not reached while NOT_TAKEN_IN holds it. The buyer is to be found from the thread
-        // address it was sent to, which the Buying Pass stores; until then, nobody.
+        // Settled by threadOwner before the event was stored, from the address it was sent to.
         return undefined;
       case "pass.changed":
       case "outside.report":
@@ -518,7 +570,8 @@ function claimedCustomer(event: InboundEvent): string | undefined {
       // Known from whoTexted, never from the event.
       return undefined;
     case "dealer.message":
-      // Whoever takes it off NOT_TAKEN_IN must find the buyer first and lock it before the insert.
+      // Known from the thread its address names (threadOwner), never from the event: the
+      // arrival lock is taken on that buyer, as on a texter.
       return undefined;
     case "pass.changed":
     case "outside.report":

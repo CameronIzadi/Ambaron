@@ -15,6 +15,8 @@ import type { BillingBuyer, ProviderChange } from "../billing/types.js";
 import type { FakeMessaging } from "../channels/fake.js";
 import { readLinqEvent, verifyLinqSignature } from "../channels/linq.js";
 import type { Db } from "../db/client.js";
+import { readSesNotice, type SendOutcome, type SesInboundOptions } from "../dealers/ses-inbound.js";
+import { SNS_MAX_BODY_BYTES, type SnsVerifier } from "../dealers/sns.js";
 import type { Router } from "../events/router.js";
 import { InboundEvent, type PassChanged } from "../events/types.js";
 import { type AccountHttpDeps, registerAccount } from "./account.js";
@@ -63,6 +65,18 @@ export interface HttpDeps {
    * that a text it had taken did not reach the buyer. Given the provider's id for that text.
    */
   onDeliveryFailed?: ((providerRef: string) => Promise<unknown>) | undefined;
+  /**
+   * Present when the dealer channel is on (DEALER_EMAIL is ses or the stand-in): the check of
+   * the SNS messages SES sends, the reader of what they carry, and what a bounce or a complaint
+   * about one of our sends is handed to (docs/dealers.md).
+   */
+  dealerEmail?:
+    | {
+        verifier: SnsVerifier;
+        inbound: SesInboundOptions;
+        onOutcome: (outcome: SendOutcome) => Promise<unknown>;
+      }
+    | undefined;
   /** The website: the start page, signing up, signing in and the buyer's settings. */
   account?: AccountHttpDeps | undefined;
   /** The app's clock. Defaults to the system's. */
@@ -144,7 +158,7 @@ export function createHttpApp(deps: HttpDeps): Hono {
 
   // Provider webhooks, one route per provider. Each checks the provider's signature before
   // it calls router.ingestExternal: the router trusts the sender's number it is given.
-  // Texting through Linq is here. Email and other routes are still to come.
+  // Texting through Linq is here; the dealer channel's email is further down.
   if (deps.linq) {
     const linq = deps.linq;
     const now = deps.now ?? (() => new Date());
@@ -303,6 +317,87 @@ export function createHttpApp(deps: HttpDeps): Hono {
           `stripe: plan event ${result.status}${result.status === "dropped" ? `: ${result.reason}` : ""}`,
         );
         return c.json({ status: result.status === "dropped" ? "ignored" : "received" });
+      },
+    );
+  }
+
+  // The dealer channel's mail, as SES posts it through SNS (docs/dealers.md), in the order of the
+  // other routes: refuse a large body, check, read, then hand each email to the router. The one
+  // difference: SNS signs some of the message's fields and not the raw bytes, so the check
+  // (src/dealers/sns.ts) parses the JSON first and reads only the fields it covers.
+  if (deps.dealerEmail) {
+    const dealer = deps.dealerEmail;
+    const refused = { error: "the delivery was refused" };
+
+    app.post(
+      "/webhooks/dealer-email",
+      bodyLimit({ maxSize: SNS_MAX_BODY_BYTES, onError: (c) => c.json(refused, 400) }),
+      async (c) => {
+        const body = new Uint8Array(await c.req.arrayBuffer());
+        if (body.byteLength > SNS_MAX_BODY_BYTES) {
+          // The check above trusts a Content-Length header when there is one.
+          return c.json(refused, 400);
+        }
+        const checked = await dealer.verifier.check(body);
+        if (!checked.ok) {
+          // One fixed answer, and nothing of the body read, logged or stored. The reason is our
+          // own fixed words, so a wrong topic can be told from a quiet channel.
+          console.warn(`dealer-email: delivery refused: ${checked.reason}`);
+          return c.json(refused, 400);
+        }
+        const message = checked.message;
+        if (message.type === "SubscriptionConfirmation") {
+          // Confirmed only now that its signature and topic have passed, and only on SNS's host.
+          const confirmed = await dealer.verifier.confirm(message);
+          if (confirmed === "retry") {
+            // SNS did not answer the GET in time or failed: an error answer makes it send the
+            // confirmation again.
+            console.warn("dealer-email: subscription not confirmed yet: SNS did not answer");
+            return c.json({ error: "the subscription could not be confirmed yet" }, 503);
+          }
+          console.info(
+            `dealer-email: subscription ${confirmed === "confirmed" ? "confirmed" : "not confirmed"}`,
+          );
+          return c.json({ status: confirmed === "confirmed" ? "confirmed" : "not_confirmed" });
+        }
+        if (message.type !== "Notification") {
+          // An UnsubscribeConfirmation: nothing to do but say so.
+          console.warn("dealer-email: SNS reports the subscription was ended");
+          return c.json({ status: "ignored" });
+        }
+        let notice: Awaited<ReturnType<typeof readSesNotice>>;
+        try {
+          notice = await readSesNotice(dealer.inbound, message.topicArn, message.message);
+        } catch {
+          // The stored mail could not be read. An error answer makes SNS try again within its
+          // hour; the error's own words are not logged.
+          console.error("dealer-email: a received mail could not be read from where SES stored it");
+          return c.json({ error: "the mail could not be read" }, 500);
+        }
+        if (notice.kind === "unreadable") {
+          console.error(`dealer-email: could not read a notification: ${notice.reason}`);
+          return c.json({ error: "the notification could not be read" }, 500);
+        }
+        if (notice.kind === "dropped" || notice.kind === "ignored") {
+          // Acknowledged, so that SNS does not send it again. The reason is fixed words.
+          console.info(`dealer-email: ${notice.kind}: ${notice.reason}`);
+          return c.json({ status: "ignored" });
+        }
+        if (notice.kind === "outcome") {
+          // Recorded on the stored email. If this throws, onError answers 500 and SNS retries.
+          await dealer.onOutcome(notice.outcome);
+          console.info(`dealer-email: a ${notice.outcome.kind} about one of our sends`);
+          return c.json({ status: "received" });
+        }
+        // One event for each of our addresses. If one throws, onError answers 500 and SNS
+        // retries; the router's dedupe key drops what was stored the first time.
+        for (const event of notice.events) {
+          const result = await deps.router.ingestExternal(event);
+          console.info(
+            `dealer-email: mail received, ${result.status}${result.status === "dropped" ? `: ${result.reason}` : ""}`,
+          );
+        }
+        return c.json({ status: "received" });
       },
     );
   }

@@ -11,6 +11,7 @@ import {
   runs,
 } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { openThread } from "../src/dealers/threads.js";
 import { freshDatabase, harness, newPhone, replyOnce } from "./helpers.js";
 
 // What only a real Postgres server can show: several connections at the same moment.
@@ -300,6 +301,54 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
       await Promise.allSettled([report]);
     }
     expect((await report)?.status).toBe("accepted");
+  });
+
+  it("holds a dealer's email to its thread's buyer's arrival lock", async () => {
+    // A dealer's email names no buyer: the router finds the buyer from the thread its address
+    // names, and must take that buyer's arrival lock before the insert, as for a text.
+    const h = harness(database, { queueMode: "manual", script: replyOnce("Got it.") });
+    const phone = newPhone();
+    const made = await h.text(phone, "hello");
+    if (made.status !== "accepted") {
+      throw new Error("expected the text to be accepted");
+    }
+    const scope = await h.scopeFor(phone);
+    const thread = await scope.run((tx) =>
+      openThread(tx, {
+        customerId: made.customerId,
+        counterparty: "dealer",
+        theirAddress: "sales@dealer.example",
+        domain: "deals.example.com",
+      }),
+    );
+    const lockHeld = gate();
+    const letGo = gate();
+    const holder = systemRun(h.ambaron.db, async (tx) => {
+      await lockArrival(tx, made.customerId);
+      lockHeld.open();
+      await letGo.opened;
+    });
+    let email: ReturnType<typeof h.ambaron.router.ingest> | undefined;
+    try {
+      await lockHeld.opened;
+      email = h.ambaron.router.ingest({
+        type: "dealer.message",
+        source: "stand-in",
+        externalId: "waits-for-the-lock",
+        to: thread.ourAddress,
+        from: "sales@dealer.example",
+        subject: "Re: the CR-V",
+        text: "Out the door is $27,412.50.",
+        attachments: [],
+        verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "pass" },
+      });
+      await until(async () => (await waitingForLock()) === 1, "the email waits for the lock");
+    } finally {
+      letGo.open();
+      await holder;
+      await Promise.allSettled([email]);
+    }
+    expect((await email)?.status).toBe("accepted");
   });
 
   it("never shows a later event of a buyer before an earlier one", async () => {
