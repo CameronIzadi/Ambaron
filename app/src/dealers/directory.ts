@@ -130,7 +130,26 @@ export function confirmationText(dealershipName: string, link: string): string {
 export interface InviteDoorSettings {
   /** DEALER_EMAIL_DOMAIN, when the dealer channel has one. */
   ourMailDomain?: string | undefined;
+  /**
+   * DEALER_CONFIRM_OTHER_DOMAIN: with "hold", the confirmation of an address on another domain
+   * than the invited address's and the website's is held for Cameron when the yes is recorded,
+   * as housekeeping would hold it. Left out, "send", the setting's default.
+   */
+  otherDomain?: "send" | "hold" | undefined;
+  /**
+   * Whether the dealer channel is on, so housekeeping sends a confirmation recorded. Left out,
+   * false: the answer then never says one will be sent.
+   */
+  channelOn?: boolean | undefined;
 }
+
+/**
+ * What became of the confirmation email when an invite was accepted, from what acceptDealerInvite
+ * itself wrote: "queued", recorded and the dealer channel will send it; "held", the address is on
+ * another domain and DEALER_CONFIRM_OTHER_DOMAIN=hold keeps it for the owner; "channel_off",
+ * recorded and nothing is sent until dealer email is on.
+ */
+export type InviteConfirmation = "queued" | "held" | "channel_off";
 
 const INVALID = { status: "invalid" } as const;
 
@@ -557,7 +576,9 @@ export async function acceptDealerInvite(
   },
   settings: InviteDoorSettings = {},
 ): Promise<
-  { status: "accepted" } | { status: "invalid" } | { status: "refused"; reason: DealerOptInRefusal } // fixed words the page can show; the invite is NOT used up
+  | { status: "accepted"; confirmation: InviteConfirmation }
+  | { status: "invalid" }
+  | { status: "refused"; reason: DealerOptInRefusal } // fixed words the page can show; the invite is NOT used up
 > {
   const hash = hashOf(input.token);
   return systemRun(db, async (tx) => {
@@ -604,26 +625,37 @@ export async function acceptDealerInvite(
     if (await isSuppressed(tx, { dealerId: invite.dealerId, address })) {
       return { status: "refused", reason: OPT_IN_REFUSED.suppressed } as const;
     }
-    await tx.insert(dealerOptins).values({
-      dealerId: invite.dealerId,
-      door: "invite",
-      inviteId: invite.id,
-      designatedAddress: address,
-      agreedByName: name,
-      agreedByRole: role,
-      agreedAt: sql`now()`,
-      evidence: evidenceText(input.evidence),
-      otherDomain: !onVouchedDomain(address, invite.invitedAddress, invite.website),
-      status: "unconfirmed",
-      // Recorded before it is sent, in the same step as the yes: housekeeping sends it once, or,
-      // for an address on another domain with DEALER_CONFIRM_OTHER_DOMAIN=hold, holds it.
-      confirmation: "pending",
-    });
+    const otherDomain = !onVouchedDomain(address, invite.invitedAddress, invite.website);
+    const [stored] = await tx
+      .insert(dealerOptins)
+      .values({
+        dealerId: invite.dealerId,
+        door: "invite",
+        inviteId: invite.id,
+        designatedAddress: address,
+        agreedByName: name,
+        agreedByRole: role,
+        agreedAt: sql`now()`,
+        evidence: evidenceText(input.evidence),
+        otherDomain,
+        status: "unconfirmed",
+        // Recorded before it is sent, in the same step as the yes: housekeeping sends it once.
+        // One on another domain with DEALER_CONFIRM_OTHER_DOMAIN=hold is held here, as
+        // housekeeping would hold it, so the answer below says what was written.
+        confirmation: otherDomain && settings.otherDomain === "hold" ? "held" : "pending",
+      })
+      .returning({ confirmation: dealerOptins.confirmation });
     await tx
       .update(dealerInvites)
       .set({ usedAt: sql`now()` })
       .where(eq(dealerInvites.id, invite.id));
-    return { status: "accepted" } as const;
+    const confirmation: InviteConfirmation =
+      stored?.confirmation === "held"
+        ? "held"
+        : settings.channelOn === true
+          ? "queued"
+          : "channel_off";
+    return { status: "accepted", confirmation } as const;
   });
 }
 

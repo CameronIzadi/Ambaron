@@ -872,7 +872,12 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     dealerInvitePage: {
       readDealerInvite: (token) => readDealerInvite(db, token),
       acceptDealerInvite: (input) =>
-        acceptDealerInvite(db, input, { ourMailDomain: config.DEALER_EMAIL_DOMAIN }),
+        acceptDealerInvite(db, input, {
+          ourMailDomain: config.DEALER_EMAIL_DOMAIN,
+          otherDomain: config.DEALER_CONFIRM_OTHER_DOMAIN,
+          // Housekeeping sends the confirmations only while the dealer channel has an adapter.
+          channelOn: dealerAdapter !== undefined,
+        }),
       confirmDealerAddress: (token) => confirmDealerAddress(db, token),
     },
     commands,

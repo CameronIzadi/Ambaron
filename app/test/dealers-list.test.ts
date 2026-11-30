@@ -283,6 +283,7 @@ describe("an invite link", () => {
     const { dealer, token } = await invited();
     expect(await acceptDealerInvite(database.db, { token, ...YES })).toEqual({
       status: "accepted",
+      confirmation: "channel_off",
     });
     expect(await acceptDealerInvite(database.db, { token, ...YES })).toEqual({ status: "invalid" });
     expect(await readDealerInvite(database.db, token)).toEqual({ status: "invalid" });
@@ -324,6 +325,68 @@ describe("an invite link", () => {
     expect(await acceptDealerInvite(database.db, { token: withdrawn.token, ...YES })).toEqual({
       status: "invalid",
     });
+  });
+
+  it("says what became of the confirmation email, from what it wrote: queued, held for the owner, or waiting for the channel", async () => {
+    const other = { ...YES, designatedAddress: `${unique("quotes")}@bayside.example` };
+    // The channel on, sending to any domain: recorded pending, and the channel sends it.
+    const queued = await invited();
+    expect(
+      await acceptDealerInvite(
+        database.db,
+        { token: queued.token, ...other },
+        { otherDomain: "send", channelOn: true },
+      ),
+    ).toEqual({ status: "accepted", confirmation: "queued" });
+    expect((await optinsOf(queued.dealer.id))[0]?.confirmation).toBe("pending");
+    // Another domain with hold: held here, as housekeeping would hold it, whether or not the
+    // channel is on.
+    for (const channelOn of [true, false]) {
+      const held = await invited();
+      expect(
+        await acceptDealerInvite(
+          database.db,
+          { token: held.token, ...YES, designatedAddress: `${unique("quotes")}@bayside.example` },
+          { otherDomain: "hold", channelOn },
+        ),
+      ).toEqual({ status: "accepted", confirmation: "held" });
+      expect((await optinsOf(held.dealer.id))[0]).toMatchObject({
+        confirmation: "held",
+        otherDomain: true,
+      });
+    }
+    // The website's own domain with hold: not held.
+    const onSite = await invited();
+    expect(
+      await acceptDealerInvite(
+        database.db,
+        {
+          token: onSite.token,
+          ...YES,
+          designatedAddress: `${unique("quotes")}@${siteDomain(onSite.dealer)}`,
+        },
+        { otherDomain: "hold", channelOn: true },
+      ),
+    ).toEqual({ status: "accepted", confirmation: "queued" });
+    // The channel off: recorded, and nothing is sent until it is on.
+    const off = await invited();
+    expect(
+      await acceptDealerInvite(
+        database.db,
+        { token: off.token, ...YES, designatedAddress: `${unique("quotes")}@bayside.example` },
+        { otherDomain: "send", channelOn: false },
+      ),
+    ).toEqual({ status: "accepted", confirmation: "channel_off" });
+    expect((await optinsOf(off.dealer.id))[0]?.confirmation).toBe("pending");
+    // The app's bound function, with the stand-in channel on and the default setting.
+    const bound = await invited();
+    expect(
+      await bound.h.ambaron.dealerInvitePage.acceptDealerInvite({
+        token: bound.token,
+        ...YES,
+        designatedAddress: `${unique("quotes")}@bayside.example`,
+      }),
+    ).toEqual({ status: "accepted", confirmation: "queued" });
   });
 
   it("gives one opt-in when the same invite is submitted twice at once", async () => {
@@ -374,6 +437,7 @@ describe("an invite link", () => {
     expect((await readDealerInvite(database.db, token)).status).toBe("valid");
     expect(await acceptDealerInvite(database.db, { token, ...YES })).toEqual({
       status: "accepted",
+      confirmation: "channel_off",
     });
     await systemRun(database.db, (tx) =>
       tx.execute(
@@ -424,7 +488,7 @@ describe("the confirmation email", () => {
         ...YES,
         designatedAddress: address,
       }),
-    ).toEqual({ status: "accepted" });
+    ).toEqual({ status: "accepted", confirmation: "channel_off" });
     return { ...made, address };
   }
 
