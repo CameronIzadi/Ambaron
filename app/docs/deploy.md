@@ -1,0 +1,264 @@
+# Deploying Ambaron
+
+This is the runbook for putting Ambaron's server on the internet: every account Cameron creates, every setting he pastes and where it comes from, the order to do it in, and a check after each step. It was written on 2026-11-29. **Nothing in it has been done yet.** "What has never been run", near the end, is the list of what the first deploy will be the first to try.
+
+Settings are named here and never shown. No value of a setting belongs in this file, in a commit, or in a message to a session.
+
+## What will be running
+
+- **One server** on Render, in Virginia: the web service `ambaron` that `render.yaml` at the top of the repository describes. It serves the website, takes Linq's and Stripe's webhooks, runs buyers' events and runs the scheduled work on its own timer. Nothing else runs anywhere: no queue service, no second process.
+- **One database** on Neon, in N. Virginia (`aws-us-east-1`), with two branches: `production`, which the server uses, and `test`, which only the tests use.
+- **The domain** `ambaron.ai`, pointing at the server. Dealer email, when the Buying Pass is switched on, uses the subdomain `deals.ambaron.ai`. Every address is a setting, so another domain is a change of settings and DNS, not of code.
+
+Free and Plus go live first. The Buying Pass, dealer email and dealer invites come later and have their own steps at the end, each marked with what it waits on.
+
+## Who does what
+
+- **Cameron** creates the accounts, registers the domain, pastes the settings and presses the buttons. Only he sees the values.
+- **The lead session** runs the live proofs after each step that has one (a real text, a real checkout in Stripe's test mode), because a session may text a phone or reach a live service only as the lead and only with his go-ahead.
+- **Nobody** opens an `.env` file to read it to a session, and no session is given a setting's value.
+
+## The accounts
+
+| Account                    | What it is for                                                                                          | Cost, as its price page read on 2026-11-29                                                                                                     |
+| -------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| A domain registrar         | `ambaron.ai`. It was unregistered on 2026-11-27 and has not been checked since                          | the registrar's price for `.ai`, not looked up                                                                                                 |
+| GitHub (exists)            | the repository `CameronIzadi/Ambaron`, and the checks that run after each merge                         | free: about 2,000 minutes of checks a month on a private repository                                                                            |
+| Render                     | the server                                                                                              | $7 a month for the 512 MB service; $25 for the 2 GB one. The Hobby workspace itself is $0. A card is very likely needed (not stated on a page) |
+| Neon                       | the database                                                                                            | Launch plan, no monthly minimum: about $19 a month for the smallest compute kept always on, plus $0.35 a GB of storage                         |
+| OpenAI (exists)            | the models                                                                                              | by use                                                                                                                                         |
+| Linq (exists)              | texting. The free tier carries 20 contacts, which is the size of the pilot; a paid line is $260 a month | free for the pilot                                                                                                                             |
+| Visor (exists)             | car listings                                                                                            | by use, capped each day by `LISTINGS_DAILY_BUDGET_CENTS`                                                                                       |
+| Stripe (exists, test mode) | Plus, and later the Buying Pass                                                                         | Stripe's fees on each payment                                                                                                                  |
+| Amazon Web Services        | dealer email, later                                                                                     | by use; see `docs/dealers.md`                                                                                                                  |
+
+About $27 to $29 a month for the server and the database at launch.
+
+## The settings
+
+Set on the server's Environment page in Render. The first seven are asked for when the service is first created, because `render.yaml` lists them as `sync: false`. The fixed ones (`AMBARON_ENV`, `QUEUE`, `QUEUE_WORKERS`, `STOP_GRACE_SECONDS`, `CLIENT_ADDRESS_HEADER`, `SIGNUP_REQUIRED`, `NODE_VERSION`) are in `render.yaml` with their values and need no typing.
+
+| Setting                                                                       | What it is                                                                       | Where it comes from                                                                                                        | Set at step |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `PUBLIC_BASE_URL`                                                             | the server's public address, `https://` and the domain, with no slash at the end | the domain of step 1                                                                                                       | 5           |
+| `DATABASE_URL`                                                                | the database's address                                                           | Neon, the `production` branch, the **direct** address (step 2)                                                             | 5           |
+| `AMBARON_VAULT_KEY`                                                           | the key that seals sign-in links, approval links and plan links                  | made on Cameron's own machine in step 3. Made once and kept: with a different key, every link already texted stops working | 5           |
+| `OPENAI_API_KEY`                                                              | the models                                                                       | OpenAI's dashboard: a key made for the server, not the one on the laptop                                                   | 5           |
+| `LINQ_API_KEY`                                                                | texting                                                                          | Linq's dashboard                                                                                                           | 5           |
+| `LINQ_FROM_NUMBER`                                                            | Ambaron's own number, with `+` and the country code                              | Linq's dashboard                                                                                                           | 5           |
+| `LINQ_WEBHOOK_SECRET`                                                         | proves a delivery came from Linq                                                 | Linq returns it when the webhook of step 4 is made                                                                         | 5           |
+| `LISTINGS`, `VISOR_API_KEY`                                                   | car listings. `LISTINGS` is `visor`                                              | Visor's dashboard                                                                                                          | 9           |
+| `PAYMENTS`, `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PLUS`, `STRIPE_WEBHOOK_SECRET` | Plus. `PAYMENTS` is `stripe`. All four together or none                          | Stripe's dashboard; the last comes from the endpoint of step 10                                                            | 10          |
+| `CONTACT_CARD`                                                                | `on` only once Ambaron's contact card has been set up with Linq                  | Linq                                                                                                                       | later       |
+| `TEST_DATABASE_URL`                                                           | not a setting of the server: a secret of the GitHub repository, for the tests    | Neon, the `test` branch, the direct address (step 2)                                                                       | 8           |
+
+Every other setting has a default that suits launch. `app/.env.example` lists them all with what each does.
+
+**The check for settings, by name.** In the server's Shell page on Render, run:
+
+```
+node dist/settings-report.js
+```
+
+It prints the names of the settings that are set and never a value, the names it does not recognise (a misspelt name would otherwise pass unnoticed), and then either that the settings are complete for production or the one sentence that says what is missing or wrong. The same check runs by itself at every deploy: a setting the server would refuse stops the deploy at its migration step, before anything takes traffic, with that sentence in the deploy's log.
+
+## The steps
+
+Do them in this order. A site that is live early matters more than a finished one: Amazon asks for a live website before it lets dealer email out of its sandbox, and Stripe checks the business against one. Steps 1 to 6 put the site and texting on the public address. Everything after can follow in any order.
+
+### 1. The domain
+
+Register `ambaron.ai` at a registrar that lets you edit DNS records (an ALIAS or ANAME record at the top of the domain is the convenient kind; an A record works at any registrar). Nothing points anywhere yet.
+
+Check: the registrar shows the domain as yours.
+
+### 2. The database, on Neon
+
+1. Create a project. Region: **AWS US East (N. Virginia)**, `aws-us-east-1`. Postgres version: **18**, which is Neon's default and the version every test here ran on.
+2. The project comes with a branch named `production`, a database `neondb` and a role `neondb_owner`. The server uses those as they are: it makes its own second role, `ambaron_app`, by itself at the first deploy.
+3. Open the production branch's compute settings (the branch, then its compute, then Edit) and set:
+   - **Scale to zero: off.** The server looks at the database every few seconds, so it would never sleep anyway, and a sleeping database drops the server's connections.
+   - **Size: 0.25 as the smallest and 0.5 as the largest.** The cap is what keeps a runaway loop from running up a bill.
+4. Create a second branch: Branches, New branch, from `production`, named `test`, with "Current data". **Uncheck "Automatically delete branch after"**: it is checked by default with one day, and the tests need this branch to last. Leave its scale to zero on: it costs nothing while nobody is testing.
+5. For each of the two branches, open Connect and copy the connection string with **"Connection pooling" switched off**. It is on by default, and the pooled address has `-pooler` in its host name. The address you want has no `-pooler` in it and ends in `?sslmode=require&channel_binding=require`.
+   - `production`, direct: this is `DATABASE_URL`.
+   - `test`, direct: this is `TEST_DATABASE_URL`.
+
+Why the direct address: the migrations and the tests need one, and at this size the server is better on it too. The smallest compute takes 112 connections and the server opens at most 10, or 20 while a deploy overlaps.
+
+Check: in Neon's SQL Editor, on the production branch, `select version();` answers with PostgreSQL 18. Keep both addresses in the password manager, not in a file in the repository.
+
+### 3. The vault key
+
+On your own machine:
+
+```powershell
+openssl rand -base64 32
+```
+
+The one line it prints is `AMBARON_VAULT_KEY`. Put it in the password manager at once. It is made once: if it is ever lost or changed, every sign-in link and plan link already sent stops working, and nothing else breaks.
+
+Check: the line is 44 characters and ends in `=`.
+
+### 4. The Linq webhook
+
+Linq must be told where to deliver buyers' texts, and it answers with the secret that proves a delivery is its own. The address is the public one of step 1, though nothing answers there yet:
+
+```powershell
+linq webhooks create --url "https://ambaron.ai/webhooks/linq?version=2026-02-03" --events message.received,message.failed
+```
+
+The `?version=2026-02-03` is part of the address: the server reads deliveries in that layout. The signing secret in Linq's answer is `LINQ_WEBHOOK_SECRET`. If the answer does not show one, look in Linq's dashboard under the webhook: what the command prints was not seen when this was written.
+
+Check: `linq webhooks list` shows the subscription with both events.
+
+### 5. The server, on Render
+
+1. Sign in to Render with GitHub and let it see the repository `CameronIzadi/Ambaron`.
+2. New, then Blueprint. Connect the repository, give the Blueprint a name, choose the branch `main`. Render reads `render.yaml` and shows one web service, `ambaron`.
+3. It asks for the seven settings that `render.yaml` marks `sync: false`. Paste each from where the table above says. `PUBLIC_BASE_URL` is `https://ambaron.ai`.
+4. Deploy Blueprint. The first deploy starts at once.
+
+What happens, and what to look for in the deploy's log:
+
+- The build installs, compiles and removes the development tools.
+- The step before the deploy runs the migrations. It ends with `Migrations applied.` If a setting is missing or wrong it ends instead with `The migration failed:` and one sentence that names the setting.
+- The server starts and prints `Ambaron is listening on http://0.0.0.0:` and a port. Render then asks `/health` and sends traffic once it answers.
+
+Check, with the address Render gave the service (it ends in `.onrender.com`):
+
+```powershell
+curl.exe -s https://THE-SERVICE-NAME.onrender.com/health
+```
+
+answers `{"ok":true}`. Then run the settings check from "The settings" above in the service's Shell page.
+
+If the first deploy fails at the migration with a sentence about the role `ambaron_app`, stop and give the sentence to the lead session. That step is where a hosted database first meets code that has only run on a database on one machine.
+
+### 6. The public address
+
+1. On the service: Settings, Custom Domains, Add Custom Domain, `ambaron.ai`. Render adds `www.ambaron.ai` as a redirect to it.
+2. At the registrar, add the records Render shows:
+   - at the top of the domain: an ALIAS or ANAME record to the service's `.onrender.com` name, or, where the registrar has neither, an A record to `216.24.57.1`;
+   - `www`: a CNAME to the service's `.onrender.com` name;
+   - remove any AAAA record on either name.
+3. Back in Render, press Verify. The certificate is issued by itself after that. Render gives no time for it: minutes, usually.
+
+Check:
+
+```powershell
+curl.exe -s https://ambaron.ai/health
+```
+
+answers `{"ok":true}`, and `https://ambaron.ai` in a browser shows the home page with its one email field.
+
+### 7. The first live proofs
+
+These are the lead session's to run, with Cameron's go-ahead for each, because they text a real phone. They are the tests left over from 2026-11-28, now on the hosted server:
+
+1. Sign up on `https://ambaron.ai` with an email, text the code from Cameron's phone, and get the fixed welcome. This is the first delivery signed by Linq's own servers.
+2. Ask for a car and get an answer. This is the first text answered by the worker pool on a hosted server.
+3. Look in the server's log for one line that begins `account: the header named by CLIENT_ADDRESS_HEADER`. **If it is there, the setting names the wrong header for Render**, and every visitor is being held only to the limit on all sign-ups: tell the lead session. That `true-client-ip` is the right header was read from answers by Render's staff, not from Render's documentation, and this is where it is first seen.
+
+Check: the welcome and one answer arrive on the phone, and that log line is absent.
+
+### 8. The checks on GitHub
+
+`.github/workflows/checks.yml` runs the tests after every merge into `agent-build` or `main`: once on the in-process database, once on a PostgreSQL the job starts for itself. Neither needs anything from you. A third job runs them on Neon's `test` branch once the repository knows its address:
+
+```powershell
+gh secret set TEST_DATABASE_URL -R CameronIzadi/Ambaron
+```
+
+It asks for the value: paste the `test` branch's direct address from step 2. The value is encrypted on your machine before it is sent and cannot be read back.
+
+Check: after the next merge, the Actions page of the repository shows "Checks after a merge" with three green jobs. Before the secret is set, the third job is green too and says in one line that it had nothing to run against. A failure sends an email from GitHub and never holds a merge.
+
+The lead session can also run the same tests on the `test` branch from this machine, once, to see the hosted database take the migrations as an owner that is not a superuser:
+
+```powershell
+$env:TEST_DATABASE_URL = Read-Host "The test branch's direct address"
+npx --no -- vitest run --maxWorkers=4
+Remove-Item Env:TEST_DATABASE_URL
+```
+
+from the `app` folder. `Read-Host` keeps the address out of the command's own text.
+
+### 9. Listings
+
+On the service's Environment page add `LISTINGS` with the value `visor`, and `VISOR_API_KEY`. Saving starts a deploy.
+
+Check: the settings check lists both names and says the settings are complete; then the lead session saves a search from the phone and gets cars.
+
+### 10. Payments, in Stripe's test mode first
+
+1. In Stripe's dashboard, in the test environment that holds the Plus price, add a webhook endpoint (under Developers; the dashboard's labels were not checked) at `https://ambaron.ai/webhooks/stripe`, for these events:
+   `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`.
+2. The endpoint's signing secret is `STRIPE_WEBHOOK_SECRET`. It is not the secret that `stripe listen` printed on the laptop: each endpoint has its own.
+3. On the service's Environment page add all four together: `PAYMENTS` with the value `stripe`, `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PLUS`, `STRIPE_WEBHOOK_SECRET`. The key, the price and the endpoint must all be in the same test environment of the Stripe account: a price from another one is refused.
+
+Check: the settings check; then the lead session asks for Plus from the phone, pays with Stripe's published test card, and the plan changes. This is the first delivery signed by Stripe's own servers.
+
+Live mode is the same three settings from Stripe's live side and a second endpoint there, after Stripe has verified the business. It is not done until Cameron says so.
+
+### 11. What waits, and on what
+
+- **A business mailbox on `ambaron.ai`.** Cameron will likely write to dealers from one. Its provider is not chosen. When it is, the provider's own MX, SPF and DKIM records go at the top of the domain. One DMARC record at `_dmarc.ambaron.ai` then covers the mailbox and `deals.ambaron.ai` together unless `deals` is given its own, so the two sets of records have to be written to agree: add the mailbox's records first, and write the DMARC record once, for both.
+- **Dealer email, on `deals.ambaron.ai`.** It waits on the Buying Pass being switched on, on Amazon's approval, and on counsel's review of the pass's terms. The steps are in `docs/dealers.md`, "Setting up Amazon SES": do them from there, where each step says whether it was confirmed on one of Amazon's pages. In short, four kinds of DNS record, all for Amazon SES in one region: the three DKIM records SES issues for `deals.ambaron.ai`; an MX and an SPF record for a mail-from subdomain such as `mail.deals.ambaron.ai`; the DMARC record above; and an MX on `deals.ambaron.ai` itself for mail coming in. No A record. The server's settings for it (`DEALER_EMAIL`, `DEALER_EMAIL_DOMAIN`, `DEALER_EMAIL_FROM_NAME` and the `SES_` ones) are given all together or not at all, and `DEALER_EMAIL` stays `off` until then. Nothing of it has met Amazon.
+- **Dealer invites.** An invite link is made by a command, never by a page: `npm run dealers`, built by the Buying Pass's part of the code. It is run from a checkout of the repository on Cameron's machine, not on the server, against the production database. It needs four settings (`DATABASE_URL`, `PUBLIC_BASE_URL`, `LISTINGS` and `VISOR_API_KEY`), and they are kept in a file outside the repository that an AI session is told never to open: the session that reads his mailbox runs the command with that file named on the command line, writes a draft with the link, and Cameron reads the draft and presses send. No code sends an invitation. The exact command and its verbs are in that part's own report and in `docs/dealers.md` once it is merged: copy them from there.
+- **Stripe's live mode,** on Stripe's verification of the business.
+- **The Buying Pass's sales** (`PASS_SALES`). Production refuses to start with it on until dealer outreach is built.
+- **A second Linq line.** One line carries the pilot's 20 contacts free, and about 2,800 buyers when paid for. Nothing in the code shares buyers across lines.
+
+## Deploying a new version
+
+`render.yaml` sets `autoDeployTrigger` to `off`: a merge into `main` deploys nothing by itself. To deploy, open the service in Render and start a manual deploy of the latest commit. The label of that button was not checked when this was written.
+
+At each deploy Render builds, runs the migrations, starts the new server, waits for `/health`, moves traffic, and a minute later tells the old server to stop. The old server finishes the texts it is answering for up to 50 seconds (`STOP_GRACE_SECONDS`), puts back whatever is still unfinished for the new server to take at once, and exits. Its log ends with `Stopped: all running work finished.` or with one line that counts what was handed over. `maxShutdownDelaySeconds` in `render.yaml` is 60 and must stay at least five more than `STOP_GRACE_SECONDS`.
+
+Changing a setting on the Environment page starts a deploy as well.
+
+When Cameron wants merges to deploy by themselves, change `autoDeployTrigger` to `checksPass`: Render then deploys a commit on `main` only after the checks on GitHub have passed for it.
+
+## When something goes wrong
+
+- **A deploy stops at the migration.** Nothing changed for buyers: the version that was running still is. The log's last line says why, in one sentence. A sentence that names a setting is fixed on the Environment page. A sentence about the role `ambaron_app`, or the words `The migration failed:` followed by a kind of error and a code, goes to the lead session as written.
+- **The new server never becomes healthy.** Render gives it 15 minutes and then cancels the deploy; the old version keeps serving. `/health` says one thing only: whether the server reached its database within two seconds.
+- **The running server turns unhealthy.** After 15 seconds Render stops sending it traffic, and after a minute restarts it. If the database is down, a restart does not help: look at Neon's status first.
+- **Going back a version.** Deploy the earlier commit again from the service's page (Render has a rollback for this; where it is was not checked). The migrations so far only add things, so earlier code runs on a later database. That stops being true the day a migration removes or renames something: its commit message will say so.
+- **Restoring the database.** Neon: the branch, then Backup & Restore, then Restore from history, to a moment in time. It overwrites the branch and keeps the state before as a branch of its own. The history kept is one day unless changed (Settings, Postgres, History window: up to seven days on this plan, billed by size).
+- **Logs.** The service's Logs page keeps seven days and can be searched. A failure is logged as its kind and a code, in fixed words: never the error's own message, which could carry a buyer's words or the database's address.
+
+## Memory
+
+The server as built for the host (compiled, development tools removed) was run on 2026-11-29 on this machine against a PostgreSQL 18.7, with stand-ins for the texting, listings and payment providers and for the model: about **180 MB** five seconds after start, **187 MB** at its highest while 60 buyers sent 180 texts in under half a second, and 178 MB ten seconds after. So the 512 MB service is the size to start on.
+
+That was Windows and Node 26, not Render's Linux, and a real model's answers are larger than the stand-in's. Watch the service's memory graph in the first week. The next size is `1c-2g` at $25 a month: there is nothing between. Change `plan` in `render.yaml` to move.
+
+## The packages' security advisories
+
+`npm audit` on 2026-11-29 reported seven advisories in what the server installs to run (five moderate, two high) and a few more in development tools that never reach the server. All seven come in through one package, `inngest`: two high ones in the copy of `zod` it carries, and five moderate ones under its telemetry packages. Inngest is not used at launch (`QUEUE=inline`): its code is loaded, its web address is not registered, and nothing outside can reach the parts the advisories are about.
+
+So nothing is done about them before hosting. Two ways to be rid of them later, both Cameron's to choose: update `inngest` when it ships with the fixed packages, or take the Inngest adapter out of the code, which the hosting decision of 2026-11-29 said to leave in place.
+
+## What has never been run
+
+Everything in this file past the laptop. In particular:
+
+- **`render.yaml` itself.** Its field names were read on Render's Blueprint page; no service has been created from it. Whether Render's step before a deploy receives the service's settings is not stated on any Render page: the first deploy shows it, and fails loudly if it does not.
+- **The migrations on Neon.** They ran on PostgreSQL 18.7 on one machine as an owner that is not a superuser, which is the shape of Neon's owner. Neon's own handling of that owner's right to make a role has not been seen.
+- **A stop signal from Render.** The stop was tested with a stand-in for the signal: this machine cannot deliver a real one.
+- **The header `true-client-ip`** on a deployed server (step 7).
+- **A delivery signed by Linq's own servers, and one signed by Stripe's.** Both have only come through the providers' command-line tools on the laptop.
+- **A text with a picture.** Linq has refused every one; the cause is open and was put off on 2026-11-29.
+- **The checks on GitHub.** The workflow file can only run once it is on the default branch.
+- **Node 26.13.1 on Render.** It is the version every test here ran on. If Render cannot install it, the build fails at once and says so: set `NODE_VERSION` in `render.yaml` and the line in `app/.node-version` to Render's own default (24.22.1 on 2026-11-29), and run the tests on that version before deploying.
+- **Whether a setting added by hand survives a later sync of the Blueprint.** Steps 9 and 10 add settings on the Environment page that `render.yaml` does not list. After the next deploy, look that they are still there.
+
+## Choices made here that Cameron should confirm
+
+- **Deploys are started by hand** (`autoDeployTrigger: "off"`), so that a merge during the build of phase 1 puts nothing in front of buyers by itself.
+- **The server goes straight to `https://ambaron.ai`,** with no period on the `.onrender.com` address, so that the webhook addresses and the links buyers are texted never change.
+- **Node 26.13.1,** the version tested here, in place of Render's default.
+- **Nothing is done about the seven advisories** before hosting.
+- **The database's size is capped at 0.5,** and its history is left at one day.
