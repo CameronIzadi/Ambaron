@@ -32,7 +32,7 @@ export const FEATURE_RULE_LINES: RuleLines = {
     // words (src/alerts/opt-out.ts), before any model run. Any other wording reaches the model,
     // which has no tool that turns them off: the line has it give the buyer the word, and keeps
     // it from saying a thing is done that is not.
-    "- When the buyer asks, in whatever words, to stop getting texts or alerts from Ambaron altogether, tell them that texting the one word STOP turns off every text Ambaron sends first, and that START turns them back on. Do not say it is done: only that word does it. When they want less of something, such as some cars or one search, change, pause or end the search instead.",
+    "- When the buyer asks, in whatever words, to stop getting texts or alerts from Ambaron altogether, tell them that texting the one word STOP turns off every text Ambaron sends first, and that START turns them back on. Do not say it is done: their message turned nothing off. When they want less of something, such as some cars or one search, change, pause or end the search instead.",
   ],
   alert: [
     '- The one thing your message may say about a car is why it fits: a judgement tied to something its card shows or to something the buyer asked for, in words and with no figure, such as "under your budget, and the colour you wanted". Praise tied to nothing is ruled out: never "great deal", "strong match", "worth a look", "top of your list" or anything like them.',

@@ -27,7 +27,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("bbec8c68b4a6221d660dc2a42bd5c4b6bdd96fa263b93c89dcd7e42a068d4083");
+    expect(hash(RULES)).toBe("1f6ce37d92ceefcbec5fab93d14750e727f849110f1447494c13375ed0175528");
     expect(hash(ALERT_RULES)).toBe(
       "87a9f0a86fc9ba682ed844e328cf258d73ce1c05ef693453ddc6f62ce1f30d31",
     );
@@ -94,9 +94,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "fb608fcb692792d6d591a17a836af6ec0ce72e799d3fb92a78d39372a798d548",
-      third_party: "193555c1cd3bfdc00547954f7892d9c384ce7244bb2c0fa32d89a89d58f3b95d",
-      system: "c52be55cd2a7da875e78ef75b5b2f3528f92ec6dfe40236b491aad7b7272bcf3",
+      customer: "6e3e10bef06af7707e456ea61fcab9311bfffea8538fe2527418fca53ca8221a",
+      third_party: "65b1f97620aa18db2ab25a4136627d895ac181f200296ec60548b44de7f5f43b",
+      system: "b20703a405b773aca2ba0530aea919bbf9ce9261fc2db389524403aa2972fd77",
       alert: "543f9e6c503f9cf8c0a5cc76210ebec3647d0f84bf55689ee2ce4a6254cdd80a",
     });
   });
