@@ -4,7 +4,7 @@
 // handed no amount. The figures below were worked out by hand.
 
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Outbox, type OutboxDeps, PLAN_LACKS_FEATURE } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
@@ -625,6 +625,73 @@ describe("one comparison of the same cars per event", () => {
     expect(sent(h, buyer)).toHaveLength(texts);
   });
 
+  it("sends one text for two calls in one answer of the model, through the runner", async () => {
+    const ask = "compare these two twice";
+    const ids: string[] = [];
+    const h = harness(database, {
+      script: byBuyerText(
+        {
+          [ask]: (_request, outputs) =>
+            outputs.length === 0
+              ? [
+                  call("compare_cars", { listing_ids: ids }),
+                  call("compare_cars", { listing_ids: [...ids].reverse() }),
+                ]
+              : undefined,
+        },
+        (_request, outputs) =>
+          outputs.length === 0
+            ? [call("reply_to_customer", { text: "Hello.", finished: true })]
+            : undefined,
+      ),
+    });
+    const buyer = await buyerWithCars(h, "plus");
+    ids.push(...buyer.ids.slice(0, 2));
+    const before = sent(h, buyer).length;
+    await h.text(buyer.phone, ask);
+    expect(sent(h, buyer).length - before).toBe(1);
+    const outputs = toolOutputs(h.model.requests.at(-1) as never);
+    expect(outputs).toHaveLength(2);
+    expect(outputs[0]).toMatchObject({ ok: true, status: "texted" });
+    expect(outputs[1]).toEqual(ALREADY);
+  });
+
+  it("sends nothing at the run's cap on texts, and records nothing", async () => {
+    const ask = "say three things and then compare";
+    const ids: string[] = [];
+    const reply = (text: string) => call("reply_to_customer", { text, finished: false });
+    const h = harness(database, {
+      script: byBuyerText(
+        {
+          [ask]: (_request, outputs) =>
+            outputs.length === 0
+              ? [
+                  reply("One."),
+                  reply("Two."),
+                  reply("Three."),
+                  call("compare_cars", { listing_ids: ids }),
+                ]
+              : undefined,
+        },
+        (_request, outputs) =>
+          outputs.length === 0
+            ? [call("reply_to_customer", { text: "Hello.", finished: true })]
+            : undefined,
+      ),
+    });
+    const buyer = await buyerWithCars(h, "plus");
+    ids.push(...buyer.ids.slice(0, 2));
+    const before = sent(h, buyer).length;
+    await h.text(buyer.phone, ask);
+    expect(sent(h, buyer).slice(before)).toEqual(["One.", "Two.", "Three."]);
+    const outputs = toolOutputs(h.model.requests.at(-1) as never);
+    expect(outputs.at(-1)).toEqual({
+      ok: false,
+      error: "no more texts can go to the buyer in this run. Stop here.",
+    });
+    expect(await comparisonsOf(buyer)).toEqual([]);
+  });
+
   it("sends the comparison again in a new event", async () => {
     const ask = "compare them";
     const ids: string[] = [];
@@ -684,6 +751,27 @@ describe("a free buyer", () => {
     const again = contextFor(h, buyer, {}, randomUUID());
     expect(await compare(again, someone.ids.slice(0, 2))).toEqual(OFFERED);
     expect(sent(h, someone).filter((body) => body.startsWith("Side"))).toEqual([]);
+  });
+
+  it("makes no query of the listings at all: the run role may not read them, and the offer still goes", async () => {
+    // A database of its own, since the run role's right to read the listings is taken away.
+    const own = await freshDatabase();
+    try {
+      const h = harness(own, { script: replyOnce("Hello.") });
+      const free = await buyerWithCars(h, "free");
+      const plus = await buyerWithCars(h, "plus");
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.execute(sql`REVOKE SELECT ON listings FROM ambaron_app`),
+      );
+      expect(await compare(contextFor(h, free), free.ids.slice(0, 2))).toEqual(OFFERED);
+      // The control: a Plus buyer's comparison reads the listings, and so now fails.
+      expect(await compare(contextFor(h, plus), plus.ids.slice(0, 2))).toEqual({
+        ok: false,
+        error: "the tool failed. Do not try it again in this run.",
+      });
+    } finally {
+      await own.close();
+    }
   });
 
   it("is sent the comparison's offer once in an event, however many calls, and again in a later one", async () => {

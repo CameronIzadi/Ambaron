@@ -3,6 +3,7 @@
 // Every expected text below was written out by hand.
 
 import { describe, expect, it } from "vitest";
+import { cardEstimateLines } from "../src/estimate/wording.js";
 import {
   COMPARISON_CLOSING,
   COMPARISON_OPENING,
@@ -187,16 +188,51 @@ describe("each difference line at its edge", () => {
     ).toEqual([]);
   });
 
-  it("holds the out-the-door ranges apart by the gap, and needs a full estimate for every car", () => {
-    const touching = {
-      ...RAV4,
-      fullEstimate: { low: 28_690 + OUT_THE_DOOR_GAP - 1, high: 31_000 },
+  it("holds the out-the-door ranges apart by $100, so the rounded lines a buyer reads never touch", () => {
+    expect(OUT_THE_DOOR_GAP).toBe(100);
+    // The CR-V's estimate ends at $28,650, which its card rounds to $28,700.
+    const low = {
+      ...CRV,
+      estimateLines: ["Out the door: about $28,100 to $28,700"],
+      fullEstimate: { low: 28_120, high: 28_650 },
     };
-    expect(starting(CRV, touching, "Lowest out")).toEqual([]);
-    const apart = { ...RAV4, fullEstimate: { low: 28_690 + OUT_THE_DOOR_GAP, high: 31_000 } };
-    expect(starting(CRV, apart, "Lowest out")).toEqual([
+    // $99 above it, $28,749, also rounds to $28,700: the two lines touch, and nothing is said.
+    const by99 = {
+      ...RAV4,
+      estimateLines: ["Out the door: about $28,700 to $31,000"],
+      fullEstimate: { low: 28_749, high: 31_000 },
+    };
+    expect(comparisonText([low, by99])).toContain(
+      "Out the door: about $28,100 to $28,700\nAbout $900 under similar cars",
+    );
+    expect(comparisonText([low, by99])).toContain("Out the door: about $28,700 to $31,000");
+    expect(starting(low, by99, "Lowest out")).toEqual([]);
+    // $100 above it, $28,750, rounds to $28,800: the lines are apart, and the line is written.
+    const by100 = {
+      ...RAV4,
+      estimateLines: ["Out the door: about $28,800 to $31,000"],
+      fullEstimate: { low: 28_750, high: 31_000 },
+    };
+    expect(starting(low, by100, "Lowest out")).toEqual([
       "Lowest out the door: the 2022 Honda CR-V EX.",
     ]);
+    // The lines above are the card's own rounding of those totals.
+    for (const car of [low, by99, by100]) {
+      const total = car.fullEstimate;
+      expect(
+        cardEstimateLines({
+          available: true,
+          coverage: "full",
+          low: total.low,
+          high: total.high,
+          lines: [],
+          assumptions: [],
+        }),
+      ).toEqual(car.estimateLines);
+    }
+  });
+
+  it("needs a full estimate for every car, and says nothing of ranges that overlap", () => {
     // A tax-only car, or one with no estimate, says nothing of out the door.
     expect(starting(CRV, { ...RAV4, fullEstimate: null }, "Lowest out")).toEqual([]);
     // Two that overlap say nothing either way.
