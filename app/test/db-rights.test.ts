@@ -149,6 +149,8 @@ const SCOPED_TABLES = [
   "customer_identities",
   "customers",
   "dealer_emails",
+  "dealer_quote_lines",
+  "dealer_quotes",
   "dealer_threads",
   "events",
   "listing_calls",
@@ -643,10 +645,15 @@ describe("what the run role may do in effect, not only what is granted to it by 
     // which reads currval with its owner's right, since the run role has none on the sequence.
     // It is a trigger function, which nothing can call but its trigger, with a fixed search
     // path, owned by the user that migrated, and executable by nobody else (its test is below).
+    // The second gives a written quote its place in the order from the sequence, for every role
+    // (the written quotes' rights migration; its test is in test/dealers-quote-store.test.ts).
     const definers = await rowsOf<{ name: string }>(sql`
       select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'public' and p.prosecdef`);
-    expect(definers).toEqual([{ name: "dealer_emails_seq_given" }]);
+       where n.nspname = 'public' and p.prosecdef order by 1`);
+    expect(definers).toEqual([
+      { name: "dealer_emails_seq_given" },
+      { name: "dealer_quotes_seq_given" },
+    ]);
     const sequences = await rowsOf<{
       name: string;
       usage: boolean;

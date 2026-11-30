@@ -27,6 +27,7 @@ import {
   tasks,
 } from "../db/schema.js";
 import { ClaimLost, type Scope } from "../db/scope.js";
+import type { QuoteRecorder } from "../dealers/quote-store.js";
 import { dealerTools } from "../dealers/tools.js";
 import { estimateTools } from "../estimate/tools.js";
 import { compareTools } from "../listings/compare-tool.js";
@@ -106,6 +107,11 @@ export interface ToolContext {
   recallLookupsAtSave?: number | undefined;
   /** The settings each plan's limits are made from (docs/billing.md, rule 2). */
   planSettings?: PlanSettings | undefined;
+  /**
+   * Stores a dealer's written quote, with the check and the facts code works out
+   * (docs/dealers.md, "The written quote"). The only way a tool stores one. Left out, none can be.
+   */
+  quotes?: QuoteRecorder | undefined;
   /**
    * The thresholds of the red flags (docs/listings.md, "Red flags"). Given with planSettings,
    * car_details hands a buyer whose plan has red flags each car's flags in code's words. Left
@@ -207,7 +213,7 @@ function tool<Args>(def: ToolDef<Args>): ToolDef<Args> {
 // "alert" is left out on purpose: an alert run is offered only the tools that name it
 // (docs/alerts.md, rule 2), so no tool of a buyer's run, a report or a timer reaches it.
 // "dealer" is left out the same way: a run a dealer's email started is offered only the tools
-// that name it, and none does yet.
+// that name it (record_quote, in src/dealers/tools.ts).
 const ANY_RUN: readonly Trust[] = ["customer", "third_party", "system"];
 const BUYER_WORDS_ONLY: readonly Trust[] = ["customer"];
 

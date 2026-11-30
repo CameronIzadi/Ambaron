@@ -8,6 +8,7 @@
 
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { declareForStrictMode } from "../src/agent/arguments.js";
 import { buildContext, TRUST_NOTE } from "../src/agent/context.js";
 import { BASE_ALERT_RULES, BASE_RULES } from "../src/agent/rules/base.js";
 import { FEATURE_RULE_LINES } from "../src/agent/rules/features.js";
@@ -45,6 +46,25 @@ describe("what the model is sent that does not vary", () => {
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
       "3ecbc66aad7df348e972127170128fb2c0b3ac922368b5501e9c6ed3278b2dc5",
+    );
+  });
+
+  it("offers a dealer's run record_quote alone, declared to the model the same way", () => {
+    // A dealer's run has no rules yet and nothing starts one, so it is pinned apart from KINDS:
+    // its one tool, with the payment stand-in on and off, as the model is sent it: after
+    // declareForStrictMode, which makes every argument required and the optional ones nullable.
+    const declared = (payOnBehalf: boolean) =>
+      toolsFor("dealer", { payOnBehalf }).map((tool) => ({
+        ...tool,
+        parameters: declareForStrictMode(tool.parameters),
+      }));
+    const offered = [
+      ["dealer", declared(false)],
+      ["dealer+pay", declared(true)],
+    ];
+    expect(toolsFor("dealer").map((tool) => tool.name)).toEqual(["record_quote"]);
+    expect(hash(JSON.stringify(offered))).toBe(
+      "c2e85154c7b569cb59280763f2a2926ba99a6621c5fd7902a88e034e474f7639",
     );
   });
 });

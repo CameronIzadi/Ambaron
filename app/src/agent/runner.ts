@@ -24,6 +24,7 @@ import {
 } from "../db/schema.js";
 import { ClaimLost, customerScope, type Scope, systemRun } from "../db/scope.js";
 import { storeInboundEmail } from "../dealers/inbound.js";
+import type { QuoteRecorder } from "../dealers/quote-store.js";
 import { MAX_ATTEMPTS, STALE_CLAIM_MINUTES } from "../events/router.js";
 import {
   ApprovalGranted,
@@ -104,6 +105,11 @@ export interface RunnerDeps {
   recalls?: RecallDesk;
   /** The settings each plan's limits are made from, for the search tools. */
   planSettings?: PlanSettings;
+  /**
+   * Stores a dealer's written quote for record_quote, with code's own check (docs/dealers.md,
+   * "The written quote"). Left out, no quote can be recorded.
+   */
+  quotes?: QuoteRecorder;
   /** SIMILAR_CALLS_AT_SAVE, for the search tools. Left out, a save asks for no statistics. */
   similarCallsAtSave?: number;
   /** RECALL_LOOKUPS_AT_SAVE, for the search tools. Left out, a save looks up no recalls. */
@@ -773,6 +779,7 @@ export class Runner {
       listings: this.deps.listings,
       recalls: this.deps.recalls,
       planSettings: this.deps.planSettings,
+      quotes: this.deps.quotes,
       similarCallsAtSave: this.deps.similarCallsAtSave,
       recallLookupsAtSave: this.deps.recallLookupsAtSave,
       flagSettings: this.deps.flags,
