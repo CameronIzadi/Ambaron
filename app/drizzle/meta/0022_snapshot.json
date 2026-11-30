@@ -1,6 +1,6 @@
 {
-  "id": "2c4d3e10-833c-4cfd-8865-150c12deb38f",
-  "prevId": "90fbba7e-5029-45fb-9ac8-98b404ba24d5",
+  "id": "2dfe5614-e9f8-483d-b718-d97295b4ddac",
+  "prevId": "be025084-90ec-4ddd-b124-e83055c9e983",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2904,6 +2904,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "run_at": {
+          "name": "run_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "action_id": {
           "name": "action_id",
           "type": "uuid",
@@ -3289,18 +3295,31 @@
           "primaryKey": false,
           "notNull": true
         },
-        "sentence": {
-          "name": "sentence",
+        "topic": {
+          "name": "topic",
           "type": "text",
           "primaryKey": false,
           "notNull": false
         },
-        "replied": {
-          "name": "replied",
-          "type": "boolean",
+        "quote_id": {
+          "name": "quote_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": false
+          "default": "'waiting'"
+        },
+        "tries": {
+          "name": "tries",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         },
         "created_at": {
           "name": "created_at",
@@ -3312,12 +3331,6 @@
         "action_id": {
           "name": "action_id",
           "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "texted_at": {
-          "name": "texted_at",
-          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         }
@@ -3344,8 +3357,8 @@
           "method": "btree",
           "concurrently": false
         },
-        "dealer_news_waiting": {
-          "name": "dealer_news_waiting",
+        "dealer_news_state": {
+          "name": "dealer_news_state",
           "columns": [
             {
               "expression": "customer_id",
@@ -3354,7 +3367,7 @@
               "nulls": "last"
             },
             {
-              "expression": "texted_at",
+              "expression": "state",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -3378,7 +3391,7 @@
             "id"
           ],
           "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "cascade"
         },
         "dealer_news_thread_id_dealer_threads_id_fk": {
           "name": "dealer_news_thread_id_dealer_threads_id_fk",
@@ -3400,6 +3413,19 @@
             "email_id"
           ],
           "tableTo": "dealer_emails",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "dealer_news_quote_id_dealer_quotes_id_fk": {
+          "name": "dealer_news_quote_id_dealer_quotes_id_fk",
+          "tableFrom": "dealer_news",
+          "columnsFrom": [
+            "quote_id"
+          ],
+          "tableTo": "dealer_quotes",
           "columnsTo": [
             "id"
           ],
