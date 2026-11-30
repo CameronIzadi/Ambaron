@@ -9,6 +9,7 @@ import { OpenAIModel } from "./agent/models/openai.js";
 import { RETRY_COOLDOWN_SECONDS, RETRY_TOO_SOON, Runner } from "./agent/runner.js";
 import { optOutGate } from "./alerts/opt-out.js";
 import { Alerts } from "./alerts/runner.js";
+import { type ChatHealthRecorded, recordChatHealth } from "./alerts/store.js";
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
@@ -20,7 +21,7 @@ import { Billing, type ReconcilePass } from "./billing/service.js";
 import { StripePayments } from "./billing/stripe.js";
 import type { ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
-import { LinqMessaging } from "./channels/linq.js";
+import { type LinqHealthReading, LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
 import {
   type Config,
@@ -256,6 +257,12 @@ export interface Ambaron {
   }>;
   /** The timer pass of housekeeping, by itself. For tests. */
   timerSweep: TimerSweep;
+  /**
+   * What the texting provider's webhook route does with the chat's health a verified delivery
+   * carried: recordChatHealth, on this app's database and clock. The test harness records a
+   * reading through it, as the route would.
+   */
+  recordChatHealth: (reading: LinqHealthReading) => Promise<ChatHealthRecorded>;
   /** The check of buyers' searches, by itself. For tests. */
   searchCheck: SearchCheck;
   /**
@@ -476,7 +483,24 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       });
     },
     shippingFromMiles: config.SHIPPING_FROM_MILES,
+    // The chat's health a send's answer carried, recorded against the thread the text was for
+    // (docs/alerts.md, "Pacing").
+    onChatHealth: ({ customerId, conversationId, health }) =>
+      recordChatHealth(db, {
+        where: { customerId, conversationId },
+        status: health.status,
+        updatedAt: health.updatedAt,
+        now: clock.now(),
+      }),
   });
+  // The same for a verified webhook, which names the chat by the provider's id alone.
+  const chatHealthFromWebhook = (reading: LinqHealthReading) =>
+    recordChatHealth(db, {
+      where: { chatId: reading.chatId },
+      status: reading.status,
+      updatedAt: reading.updatedAt,
+      now: clock.now(),
+    });
   const approvals = new Approvals({
     db,
     clock,
@@ -844,6 +868,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       clientAddressHeader: config.CLIENT_ADDRESS_HEADER,
     },
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
+    onChatHealth: chatHealthFromWebhook,
     // A bounce or a complaint is recorded on the stored email and acted on: the dealer list's
     // no (docs/dealers.md). One that matches no stored email yet is held and applied later.
     dealerEmail:
@@ -899,6 +924,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     siteReader,
     housekeeping,
     timerSweep,
+    recordChatHealth: chatHealthFromWebhook,
     searchCheck,
     start,
     stop,

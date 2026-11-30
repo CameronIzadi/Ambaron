@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { WELCOME_TEXT } from "../src/account/welcome.js";
@@ -23,6 +23,7 @@ import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
 import {
   actions,
+  conversations,
   customerIdentities,
   events,
   listings,
@@ -2118,6 +2119,79 @@ describe("the whole app on Linq", () => {
     expect(() => createAmbaron(loadConfig(withoutLinq), { database })).toThrow(
       "production needs a real texting provider, and none is connected",
     );
+  });
+});
+
+describe("a chat's health that Linq's webhook carries", () => {
+  it("is recorded for the buyer's conversation after the text is stored, and from a delivery that is otherwise ignored", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { fn } = fakeFetch(() => acceptedResponse());
+    const app = linqApp(fn);
+    const chatId = randomUUID();
+    const chat = (status: string, updatedAt: string) => ({
+      id: chatId,
+      is_group: false,
+      owner_handle: { handle: OUR_NUMBER, is_me: true },
+      health_status: healthOf(status, updatedAt),
+    });
+    const first = received(app.clock, { chat: chat("HEALTHY", "2026-11-30T10:00:00.000Z") });
+    expect(await (await deliver(app, first)).json()).toEqual({ status: "accepted" });
+    const phone = sender(first);
+    const health = async () => {
+      const [row] = await systemRun(app.ambaron.db, (tx) =>
+        tx
+          .select({ status: conversations.providerHealth, at: conversations.providerHealthAt })
+          .from(conversations)
+          .where(eq(conversations.providerChatId, chatId)),
+      );
+      return row;
+    };
+    expect(await health()).toEqual({
+      status: "healthy",
+      at: new Date("2026-11-30T10:00:00.000Z"),
+    });
+    // A message.delivered about our reply carries a newer word, and is acknowledged as before.
+    const delivered = chatEvent("message.delivered", chat("AT_RISK", "2026-11-30T10:05:00.000Z"));
+    expect(await (await deliver(app, delivered)).json()).toEqual({ status: "ignored" });
+    expect(await health()).toEqual({
+      status: "at_risk",
+      at: new Date("2026-11-30T10:05:00.000Z"),
+    });
+    // A late delivery of an older word changes nothing.
+    await deliver(app, chatEvent("message.read", chat("HEALTHY", "2026-11-30T10:01:00.000Z")));
+    expect((await health())?.status).toBe("at_risk");
+    // Only the fixed words and the status reach the log.
+    const logged = info.mock.calls.map((call) => String(call[0]));
+    expect(logged).toContain("linq: chat health at_risk: recorded");
+    expect(logged).toContain("linq: chat health healthy: older");
+    expect(JSON.stringify(logged)).not.toContain(chatId);
+    expect(JSON.stringify(logged)).not.toContain(phone);
+  });
+
+  it("is not recorded from a delivery that fails its signature check", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { fn } = fakeFetch(() => acceptedResponse());
+    const app = linqApp(fn);
+    const chatId = randomUUID();
+    const chat = {
+      id: chatId,
+      is_group: false,
+      owner_handle: { handle: OUR_NUMBER, is_me: true },
+      health_status: healthOf("HEALTHY", "2026-11-30T10:00:00.000Z"),
+    };
+    await deliver(app, received(app.clock, { chat }));
+    const forged = chatEvent("message.sent", {
+      ...chat,
+      health_status: healthOf("CRITICAL", "2026-11-30T11:00:00.000Z"),
+    });
+    expect((await deliver(app, forged, { secret: OTHER_SECRET })).status).toBe(401);
+    const [row] = await systemRun(app.ambaron.db, (tx) =>
+      tx
+        .select({ status: conversations.providerHealth })
+        .from(conversations)
+        .where(eq(conversations.providerChatId, chatId)),
+    );
+    expect(row?.status).toBe("healthy");
   });
 });
 

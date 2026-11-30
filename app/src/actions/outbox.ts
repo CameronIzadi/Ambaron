@@ -9,6 +9,7 @@ import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import { sendablePhoto } from "../channels/pictures.js";
 import {
   type Adapters,
+  type ChatHealth,
   DefiniteFailure,
   type OutboundPart,
   RecipientOptedOut,
@@ -146,6 +147,19 @@ export interface OutboxDeps {
    * across distance"). Left out, no card counts shipping.
    */
   shippingFromMiles?: number | undefined;
+  /**
+   * Told, after a text to the buyer is recorded as sent, the chat's health that the texting
+   * provider's answer carried (SendResult.chatHealth), with the thread the text was for. The app
+   * wires it to recordChatHealth (src/alerts/store.ts), owner-role code. A failure is logged in
+   * fixed words and changes nothing about the send. Left out, nothing is recorded.
+   */
+  onChatHealth?:
+    | ((input: {
+        customerId: string;
+        conversationId: string;
+        health: ChatHealth;
+      }) => Promise<unknown>)
+    | undefined;
 }
 
 /**
@@ -225,6 +239,8 @@ interface Sent {
   /** Kept as the sent action's `error`: today only that its pictures were left out. */
   note?: string | undefined;
   finalize?: (tx: Tx) => Promise<ActionRow | undefined>;
+  /** The chat's health the provider's answer carried, with the buyer's thread the text was for. */
+  chatHealth?: { conversationId: string; health: ChatHealth } | undefined;
 }
 
 /**
@@ -630,6 +646,15 @@ export class Outbox {
     if (sent.note) {
       // The action's own id and the fixed note: nothing the provider or the buyer wrote.
       console.warn(`outbox: text ${claimed.id} ${sent.note}`);
+    }
+    if (sent.chatHealth && this.deps.onChatHealth) {
+      // After the mark: the reading is about the chat, and a send that went out stays sent
+      // whatever becomes of it. The next reading, by webhook or send, brings it up to date.
+      await this.deps
+        .onChatHealth({ customerId: claimed.customerId, ...sent.chatHealth })
+        .catch(() => {
+          console.warn(`outbox: text ${claimed.id}: the chat's health it carried was not recorded`);
+        });
     }
     if (claimed.kind === "email.send") {
       const at = sent.providerRef.indexOf(":");
@@ -1160,11 +1185,14 @@ export class Outbox {
       });
       return { message: { to: target.to, channel: target.channel, body }, secrets };
     });
-    const { providerRef } = await atProvider(outgoing.secrets, () =>
+    const { providerRef, chatHealth } = await atProvider(outgoing.secrets, () =>
       this.deps.adapters.messaging.send(outgoing.message, action.idempotencyKey),
     );
     return {
       providerRef,
+      ...(chatHealth
+        ? { chatHealth: { conversationId: payload.conversationId, health: chatHealth } }
+        : {}),
       finalize: async (tx) => {
         await tx.insert(messages).values({
           customerId: scope.customerId,
@@ -1248,11 +1276,14 @@ export class Outbox {
         stored: cars ? inCarOrder(cars.cards, payload.body, wordsFirst) : payload.body,
       };
     });
-    const { providerRef, picturesLeftOut } = await atProvider(outgoing.secrets, () =>
+    const { providerRef, picturesLeftOut, chatHealth } = await atProvider(outgoing.secrets, () =>
       this.deps.adapters.messaging.send(outgoing.message, action.idempotencyKey),
     );
     return {
       providerRef,
+      ...(chatHealth
+        ? { chatHealth: { conversationId: payload.conversationId, health: chatHealth } }
+        : {}),
       // The cars are still marked shown below: the buyer read their cards, if not their photos.
       note: picturesLeftOut ? picturesLeftOutNote(picturesLeftOut) : undefined,
       finalize: async (tx) => {
