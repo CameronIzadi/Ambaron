@@ -24,12 +24,13 @@ const FALLBACK_TIMEZONE = "America/New_York";
 
 /**
  * The offer start_buying_pass texts, with the checkout link: the reach first (passReachText),
- * then what the buyer gets, then the price and how long it lasts, then the link. With the default
- * settings and a reach of 6 dealers, 3 of them reachable: "I found 6 Florida dealers with a car
- * that matches your search. I can email 3 of them, because they publish a sales email. I can't
- * email the other 3. With a Buying Pass I email dealers I can reach for you, ask for their
- * out-the-door prices in writing, and negotiate. Dealers don't get your name or number until you
- * accept a quote. It's $199 once and lasts 90 days or until you buy a car. Start here: {{link}}"
+ * then what the buyer gets, then the price and how long it lasts, then the link. There is no form
+ * of the offer without the reach. With the default settings and a reach of 6 dealers, 3 of them
+ * reachable: "I found 6 Florida dealers with a car that matches your search. I can email 3 of
+ * them, because they publish a sales email. I can't email the other 3 of the 6. With a Buying Pass
+ * I email dealers I can reach for you, ask for their out-the-door prices in writing, and
+ * negotiate. Dealers don't get your name or number until you accept a quote. It's $199 once and
+ * lasts 90 days or until you buy a car. Start here: {{link}}"
  *
  * Each claim is one the pass's design makes true: only dealers Ambaron can email are written to
  * (email only: until 2026-11-30 the first sentence read "I email Florida dealers for you", which
@@ -39,104 +40,157 @@ const FALLBACK_TIMEZONE = "America/New_York";
  * for", not "get": what a dealer sends is the dealer's. (Until 2026-11-29 the second sentence read
  * "Dealers never get your number or email.", which that decision made false.)
  */
-export function passOfferText(settings: PassSettings, reach?: ReachCounts): string {
-  const lead = reach ? `${passReachText(reach)} ` : "";
-  return `${lead}With a Buying Pass I email dealers I can reach for you, ask for their out-the-door prices in writing, and negotiate. Dealers don't get your name or number until you accept a quote. It's $${settings.PASS_PRICE_DOLLARS.toLocaleString("en-US")} once and lasts ${days(settings.PASS_DAYS)} or until you buy a car. Start here: ${LINK}`;
+export function passOfferText(settings: PassSettings, reach: ReachCounts): string {
+  return `${passReachText(reach)} With a Buying Pass I email dealers I can reach for you, ask for their out-the-door prices in writing, and negotiate. Dealers don't get your name or number until you accept a quote. It's $${settings.PASS_PRICE_DOLLARS.toLocaleString("en-US")} once and lasts ${days(settings.PASS_DAYS)} or until you buy a car. Start here: ${LINK}`;
 }
 
 /**
  * The reach, in words a buyer understands (docs/pass.md, "The reach shown before paying"): how
- * many Florida dealers have a car matching the search, how many of them Ambaron can email and
- * why (a store that has agreed to take price requests from Ambaron's buyers, or one that publishes
- * a sales email), and plainly how many it cannot. Every number is code's. When a dealer could not
- * be settled in time, the number reachable is a floor and says "at least". Examples, each the
- * whole of what it writes:
+ * many Florida dealers have a car matching the search, how many of them Ambaron checked, how many
+ * of those it can email and why (a store that has agreed to take price requests from Ambaron's
+ * buyers, or one that publishes a sales email), and plainly how many it cannot. Every number is
+ * code's, and each says what it is a number of:
+ *
+ * - The first is "at least" when the provider's answer was cut at its page limit.
+ * - "Checked" counts only the dealers settled before the deadline. Those not settled ("couldn't
+ *   check ... just now") and those never started ("farther away") are said apart.
+ * - "The other" always names what it is the other of.
+ *
+ * Examples, each the whole of what it writes:
  *
  * - "I found 6 Florida dealers with a car that matches your search. I can email 3 of them: 1 has
  *   agreed to take price requests from Ambaron's buyers, and 2 publish a sales email. I can't
- *   email the other 3."
- * - "I found 25 Florida dealers with a car that matches your search. I checked the 20 nearest. I
- *   can email at least 4 of them, because they publish a sales email. I can't email 14 of the
- *   others, and couldn't check 2 just now."
+ *   email the other 3 of the 6."
+ * - "I found 25 Florida dealers with a car that matches your search. I checked 18 of them. I can
+ *   email 4 of those 18, because they publish a sales email. I can't email the other 14 of the
+ *   18. I couldn't check 2 of the 20 nearest just now. I didn't check the 5 farther away."
+ * - "I found at least 40 Florida dealers with a car that matches your search. I checked the 20
+ *   nearest. I can email 5 of those 20, because they publish a sales email. I can't email the
+ *   other 15 of the 20."
  * - "I found 1 Florida dealer with a car that matches your search. I can email it, because it has
  *   agreed to take price requests from Ambaron's buyers."
  * - "I found 2 Florida dealers with a car that matches your search. I can't email either of them."
+ * - "I found 3 Florida dealers with a car that matches your search. I couldn't check any of them
+ *   just now."
  * - "I found no Florida dealer with a car that matches your search."
  */
 export function passReachText(reach: ReachCounts): string {
-  if (reach.dealersWithCar === 0 || reach.dealersLooked === 0) {
-    return "I found no Florida dealer with a car that matches your search.";
+  const found = reach.dealersWithCar;
+  const looked = reach.dealersLooked;
+  const unknown = reach.notKnown;
+  const checked = looked - unknown;
+  const farther = found - looked;
+  const floor = reach.dealersWithCarFloor;
+  if (found === 0 || looked === 0) {
+    return floor
+      ? "I found no Florida dealer with a car that matches your search among the nearest cars I looked at."
+      : "I found no Florida dealer with a car that matches your search.";
   }
+  const atLeast = floor ? "at least " : "";
   const sentences = [
-    reach.dealersWithCar === 1
+    found === 1 && !floor
       ? "I found 1 Florida dealer with a car that matches your search."
-      : `I found ${reach.dealersWithCar} Florida dealers with a car that matches your search.`,
+      : `I found ${atLeast}${found} Florida dealers with a car that matches your search.`,
   ];
-  if (reach.dealersLooked < reach.dealersWithCar) {
+  if (checked === 0) {
     sentences.push(
-      reach.dealersLooked === 1
-        ? "I checked the nearest one."
-        : `I checked the ${reach.dealersLooked} nearest.`,
+      found === 1 && !floor
+        ? "I couldn't check it just now."
+        : "I couldn't check any of them just now.",
     );
-  }
-  const one = reach.dealersLooked === 1;
-  const atLeast = reach.notKnown > 0 ? "at least " : "";
-  if (reach.reachable === 0) {
-    const them = one ? "it" : reach.dealersLooked === 2 ? "either of them" : "any of them";
-    sentences.push(
-      reach.notKnown > 0
-        ? `I couldn't confirm that I can email ${them}.`
-        : `I can't email ${them}.`,
-    );
+    if (farther > 0) {
+      sentences.push(farAway(farther, floor));
+    }
     return sentences.join(" ");
   }
+  const all = checked === found && !floor;
+  if (!all) {
+    sentences.push(
+      unknown > 0
+        ? `I checked ${checked} of them.`
+        : checked === 1
+          ? "I checked the nearest one."
+          : `I checked the ${checked} nearest.`,
+    );
+  }
+  // The dealers checked, as each sentence below names them.
+  const ofThose = all ? "of them" : `of those ${checked}`;
+  const reachable = reach.reachable;
+  const cannot = reach.notReachable + reach.saidNo;
   const agreed = (count: number) =>
     count === 1
       ? "has agreed to take price requests from Ambaron's buyers"
       : "have agreed to take price requests from Ambaron's buyers";
   const publishes = (count: number) =>
     count === 1 ? "publishes a sales email" : "publish a sales email";
-  if (one) {
+  if (reachable === 0) {
     sentences.push(
-      `I can email it, because it ${reach.byAgreed === 1 ? agreed(1) : publishes(1)}.`,
+      checked === 1
+        ? all
+          ? "I can't email it."
+          : "I can't email that one."
+        : checked === 2
+          ? `I can't email either ${ofThose}.`
+          : `I can't email any ${ofThose}.`,
     );
-    return sentences.join(" ");
-  }
-  if (reach.byAgreed > 0 && reach.byPublished > 0) {
+  } else if (checked === 1) {
+    const why = reach.byAgreed === 1 ? agreed(1) : publishes(1);
     sentences.push(
-      `I can email ${atLeast}${reach.reachable} of them: ${reach.byAgreed} ${agreed(reach.byAgreed)}, and ${reach.byPublished} ${publishes(reach.byPublished)}.`,
+      all ? `I can email it, because it ${why}.` : `I can email that one, because it ${why}.`,
+    );
+  } else if (reach.byAgreed > 0 && reach.byPublished > 0) {
+    sentences.push(
+      `I can email ${reachable} ${ofThose}: ${reach.byAgreed} ${agreed(reach.byAgreed)}, and ${reach.byPublished} ${publishes(reach.byPublished)}.`,
     );
   } else {
-    const they = reach.reachable === 1 ? "it" : "they";
-    const why = reach.byAgreed > 0 ? agreed(reach.reachable) : publishes(reach.reachable);
-    sentences.push(`I can email ${atLeast}${reach.reachable} of them, because ${they} ${why}.`);
+    const they = reachable === 1 ? "it" : "they";
+    const why = reach.byAgreed > 0 ? agreed(reachable) : publishes(reachable);
+    sentences.push(`I can email ${reachable} ${ofThose}, because ${they} ${why}.`);
   }
-  const cannot = reach.notReachable + reach.saidNo;
-  const unknown = reach.notKnown;
-  const other = (count: number) => (count === 1 ? "the other one" : `the other ${count}`);
-  if (cannot > 0 && unknown === 0) {
-    sentences.push(`I can't email ${other(cannot)}.`);
-  } else if (cannot > 0) {
+  if (reachable > 0 && cannot > 0) {
     sentences.push(
-      `I can't email ${cannot} of the others, and couldn't check ${unknown} just now.`,
+      cannot === 1
+        ? `I can't email the other one of the ${checked}.`
+        : `I can't email the other ${cannot} of the ${checked}.`,
     );
-  } else if (unknown > 0) {
-    sentences.push(`I couldn't check ${other(unknown)} just now.`);
+  }
+  if (unknown > 0) {
+    sentences.push(
+      farther > 0 || floor
+        ? `I couldn't check ${unknown} of the ${looked} nearest just now.`
+        : `I couldn't check ${unknown} of the ${found} just now.`,
+    );
+    if (farther > 0) {
+      sentences.push(farAway(farther, floor));
+    }
   }
   return sentences.join(" ");
+}
+
+/** The dealers a reach never started on, beyond PASS_REACH_DEALERS: said apart from the rest. */
+function farAway(farther: number, floor: boolean): string {
+  return floor
+    ? "I didn't check the others, which are farther away."
+    : farther === 1
+      ? "I didn't check the 1 farther away."
+      : `I didn't check the ${farther} farther away.`;
 }
 
 /**
  * Sent instead of the offer when Ambaron can email fewer dealers than PASS_REACH_MIN: the reach,
  * that it is too few to compare, and that nothing was charged (no checkout is made). With 4
  * dealers, 1 reachable: "I found 4 Florida dealers with a car that matches your search. I can
- * email 1 of them, because it publishes a sales email. I can't email the other 3. That's too few
- * to compare prices, so I haven't offered you the Buying Pass, and nothing was charged."
- * It says nothing of the list growing or of a later text: nothing in code makes either true.
+ * email 1 of them, because it publishes a sales email. I can't email the other 3 of the 4. That's
+ * too few to compare prices, so I haven't offered you the Buying Pass, and nothing was charged."
+ * When no dealer was found or none could be checked, "So I haven't offered...": nothing was
+ * found to be too few. It says nothing of the list growing or of a later text: nothing in code
+ * makes either true.
  */
 export function passTooFewText(reach: ReachCounts): string {
   const lead = passReachText(reach);
-  return reach.dealersWithCar === 0 || reach.dealersLooked === 0
+  return reach.dealersWithCar === 0 ||
+    reach.dealersLooked === 0 ||
+    reach.dealersLooked === reach.notKnown
     ? `${lead} So I haven't offered you the Buying Pass, and nothing was charged.`
     : `${lead} That's too few to compare prices, so I haven't offered you the Buying Pass, and nothing was charged.`;
 }

@@ -672,16 +672,26 @@ describe("log-reply, confirm, withdraw, list and counts", () => {
       }).then(({ customerId, search }) =>
         recordPassAsk(database.db, {
           customerId,
-          search: { id: search?.id ?? "", postalCode: zip },
+          searchId: search?.id ?? "",
+          zip,
           outcome,
           key: `k-${customerId}`,
+          arrival: 1,
           at,
           ...(outcome === "too_few_dealers"
             ? {
                 reach: {
                   at,
+                  members: ["a", "b", "c"].map((providerRef) => ({
+                    providerRef,
+                    dealerId: null,
+                    listingId: null,
+                    settled: true,
+                  })),
+                  found: { dealersFound: 3, floor: false },
                   counts: {
                     dealersWithCar: 3,
+                    dealersWithCarFloor: false,
                     dealersLooked: 3,
                     reachable: 1,
                     byAgreed: 0,
