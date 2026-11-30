@@ -10,6 +10,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   bigint,
+  boolean,
   doublePrecision,
   index,
   integer,
@@ -189,6 +190,12 @@ export const events = pgTable(
   (t) => [
     uniqueIndex("events_dedupe_key").on(t.dedupeKey),
     index("events_customer_arrival").on(t.customerId, t.arrival),
+    // The unfinished events only, which stay few however long the table grows: what the
+    // worker pool's poll reads every few seconds, and what a job reads to find a buyer's
+    // oldest waiting event.
+    index("events_unfinished")
+      .on(t.customerId, t.arrival)
+      .where(sql`${t.status} in ('received', 'failed', 'processing')`),
   ],
 );
 
@@ -637,6 +644,14 @@ export const listings = pgTable(
     /** The provider's median price for similar cars, in whole dollars, and how many it was taken over. */
     similarMedian: integer("similar_median"),
     similarCount: integer("similar_count"),
+    /**
+     * How many safety recall campaigns the US safety agency lists for the car's model year,
+     * make and model. Null when it was not looked up or the name was not matched.
+     */
+    recallCount: integer("recall_count"),
+    /** Whether any of them carries a park-it or park-outside warning. Null with a null count. */
+    recallPark: boolean("recall_park"),
+    recallsCheckedAt: ts("recalls_checked_at"),
     expiresAt: ts("expires_at").notNull(),
   },
   (t) => [

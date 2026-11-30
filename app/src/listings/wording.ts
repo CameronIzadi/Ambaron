@@ -54,6 +54,12 @@ export interface CardOptions {
    * the card's words stay a plain function of what it is handed. Left out, the card has none.
    */
   estimateLines?: readonly string[] | undefined;
+  /**
+   * The line of red flags for this car (flagsLine in src/listings/flags.ts), worked out by the
+   * caller for a buyer whose plan has them. It goes last among the car's facts, after where and
+   * when, and before the page address and the line about photos. Left out, the card has none.
+   */
+  flagsLine?: string | null | undefined;
 }
 
 /** The comparison is shown only over at least this many similar cars (rule 7). */
@@ -123,6 +129,25 @@ export function listedWords(listedAt: Date, now: Date, timezone: string): string
 export function comparisonLine(
   row: Pick<CardFacts, "price" | "similarMedian" | "similarCount">,
 ): string | null {
+  const said = comparisonOf(row);
+  if (said === null || row.price === null || row.similarMedian === null) {
+    return null;
+  }
+  if (said === "in_line") {
+    return "In line with similar cars";
+  }
+  const rounded = Math.round(Math.abs(row.price - row.similarMedian) / 100) * 100;
+  return `About ${dollars(rounded)} ${said} similar cars`;
+}
+
+/**
+ * What the card's comparison line says of the price, or null when it shows none: the one
+ * decision both the line and the red flag of a price far under similar cars rest on, so a card
+ * cannot say "In line with similar cars" and flag the price as far under at once.
+ */
+export function comparisonOf(
+  row: Pick<CardFacts, "price" | "similarMedian" | "similarCount">,
+): "under" | "over" | "in_line" | null {
   if (
     row.price === null ||
     row.similarMedian === null ||
@@ -133,10 +158,9 @@ export function comparisonLine(
   }
   const difference = row.price - row.similarMedian;
   if (Math.abs(difference) < IN_LINE_DOLLARS) {
-    return "In line with similar cars";
+    return "in_line";
   }
-  const rounded = Math.round(Math.abs(difference) / 100) * 100;
-  return `About ${dollars(rounded)} ${difference < 0 ? "under" : "over"} similar cars`;
+  return difference < 0 ? "under" : "over";
 }
 
 function distanceWords(miles: number): string {
@@ -198,6 +222,9 @@ export function cardText(row: CardFacts, options: CardOptions): string {
   if (whereAndWhen.length > 0) {
     const joined = whereAndWhen.join(DOT);
     lines.push(joined.charAt(0).toUpperCase() + joined.slice(1));
+  }
+  if (options.flagsLine) {
+    lines.push(options.flagsLine);
   }
   if (options.withAddress && row.pageUrl !== null) {
     lines.push(row.pageUrl);

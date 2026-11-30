@@ -33,7 +33,10 @@ export interface FakeCar {
   estimated_dealer_fees: number | null;
   fee_disclosure: FeeDisclosure | null;
   miles: number;
-  /** Worked out from `listed_at` on the stand-in's clock when it answers. */
+  /**
+   * Worked out from `listed_at` on the stand-in's clock when it answers, unless a car added by a
+   * test or the eval is given its own. No made-up car has one.
+   */
   days_on_market?: number;
   listed_at: string;
   inventory_status: string;
@@ -320,12 +323,16 @@ export class FakeListings implements ListingProvider {
     const now = this.clock.now().getTime();
     const rows = order.map(({ transmission: _t, features: _f, ...row }) => ({
       ...structuredClone(row),
-      days_on_market: Math.max(
-        0,
-        Math.floor(
-          (now - new Date(`${row.listed_at.slice(0, 19).replace(" ", "T")}Z`).getTime()) / DAY_MS,
+      // A car given its own days on the market keeps them, as a dealer's car that was listed
+      // long before the provider first saw it would; the rest count from `listed_at`.
+      days_on_market:
+        row.days_on_market ??
+        Math.max(
+          0,
+          Math.floor(
+            (now - new Date(`${row.listed_at.slice(0, 19).replace(" ", "T")}Z`).getTime()) / DAY_MS,
+          ),
         ),
-      ),
     }));
     return {
       data: {

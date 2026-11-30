@@ -28,6 +28,9 @@ export const MOST_VINS = 100;
 /** The furthest into the matches a page may start. Far past the check's own bound. */
 const MOST_OFFSET = 1_000;
 const WHOLE_MAX = 2_000_000;
+/** The fixed words of a statistics answer whose count or median is out of range. */
+export const STATS_OUT_OF_RANGE =
+  "the listings provider's price statistics were out of range, so no comparison was made";
 const DAYS_MAX = 100_000;
 const DISTANCE_MAX = 20_000;
 const ADDRESS_MAX = 500;
@@ -406,15 +409,22 @@ export class ListingDesk {
     const { provider } = this.provider();
     const answer = await this.call("price_stats", caller, () => provider.priceStats(query));
     const data: unknown = answer.data;
-    const count = isRecord(data) ? whole(data.count, Number.MAX_SAFE_INTEGER) : null;
-    const median =
+    // A count or a median given as a number outside what the stored columns and good sense
+    // allow (whole cars from 0 to 2,000,000, a price held as prices are) is a failed call, in
+    // fixed words: a count of 2,147,483,648 overflowed similar_count, a Postgres integer, and
+    // aborted the save that stored it (the review of 2026-11-29). Its callers already treat a
+    // failed statistics call as a comparison left out.
+    if (
       isRecord(data) &&
-      typeof data.median === "number" &&
-      Number.isFinite(data.median) &&
-      data.median >= 0 &&
-      data.median <= WHOLE_MAX
-        ? Math.round(data.median)
-        : null;
+      ((typeof data.count === "number" && whole(data.count, WHOLE_MAX) === null) ||
+        (typeof data.median === "number" &&
+          !(Number.isFinite(data.median) && data.median >= 0 && data.median <= WHOLE_MAX)))
+    ) {
+      throw new ListingSearchError(STATS_OUT_OF_RANGE);
+    }
+    const count = isRecord(data) ? whole(data.count, WHOLE_MAX) : null;
+    const median =
+      isRecord(data) && typeof data.median === "number" ? Math.round(data.median) : null;
     return { count: count ?? 0, median };
   }
 

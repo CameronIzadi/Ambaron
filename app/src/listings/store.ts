@@ -1,17 +1,64 @@
 // What is read and written in the database for the cars of a buyer's search (docs/listings.md,
 // "Stored rows"). Every function takes the transaction it runs in, and says which role it
 // needs. Inside the buyer's scope row security shows one customer's rows only, and the run
-// role may insert rows and change only status, shown_at, shown_seq and shown_price. What the
-// scheduled check writes besides (a car's refreshed facts, when it was last seen, when it ends
-// and the figure against similar cars) needs the owner role, which the check runs as.
+// role may insert rows, a first result's figure against similar cars among them, and change
+// only status, shown_at, shown_seq and shown_price. What the scheduled check writes besides (a
+// car's refreshed facts, when it was last seen, when it ends and the figure against similar
+// cars on a row already stored) needs the owner role, which the check runs as.
 
-import { and, desc, eq, gt, inArray, isNotNull, lt, max, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, max, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Tx } from "../db/client.js";
 import { type ListingOrigin, type ListingStatus, listings } from "../db/schema.js";
+import type { RecallResult } from "../recalls/types.js";
 import type { CleanListing } from "./types.js";
 
 export type ListingRow = typeof listings.$inferSelect;
+
+/** The desk's answer for one group of similar cars: how many, and their median price. */
+export interface SimilarFigure {
+  count: number;
+  median: number | null;
+}
+
+/**
+ * The recalls desk's answer for one model year, make and model, as a row stores it (the three
+ * recall columns). A name the safety agency did not match is stored with a null count, so that
+ * it is not asked again at every check and no flag is shown; a lookup that could not be made is
+ * not stored at all.
+ */
+export interface StoredRecalls {
+  recallCount: number | null;
+  recallPark: boolean | null;
+  recallsCheckedAt: Date;
+}
+
+/**
+ * What a row stores of a recall lookup, or undefined when there was no answer to store. The
+ * count is of campaigns listed for the model year, make and model (docs/recalls.md, rule 3),
+ * never of recalls open on one car.
+ */
+export function recallsToStore(result: RecallResult): StoredRecalls | undefined {
+  if (result.outcome === "listed") {
+    return {
+      recallCount: result.facts.campaigns,
+      recallPark: result.facts.parkWarning,
+      recallsCheckedAt: result.facts.checkedAt,
+    };
+  }
+  if (result.outcome === "not_matched") {
+    return { recallCount: null, recallPark: null, recallsCheckedAt: result.facts.checkedAt };
+  }
+  return undefined;
+}
+
+/**
+ * The group a recall lookup is for: the model year, make and model exactly as stored. The
+ * lookup asks with them as they are (docs/recalls.md, rule 5), so two spellings are two groups.
+ */
+export function recallGroupOf(car: { year: number; make: string; model: string }): string {
+  return JSON.stringify([car.year, car.make, car.model]);
+}
 
 const DAY_MS = 86_400_000;
 /** A car that was considered and not shown is deleted this long after it was last seen (rule 4). */
@@ -74,6 +121,15 @@ function facts(listing: CleanListing) {
  * `shownLife` names VINs to store with a shown car's life: a changed search's first results
  * that the buyer was shown under the search it replaces, which become shown when the change
  * takes effect (carryShown). The run role cannot change `expires_at` later, so it is set here.
+ *
+ * `similarFor` gives a car the figure against similar cars that the desk answered for its
+ * group (rule 7), stored at insert: the tool that saves a search asks for it for the first
+ * cards, and the run role may insert the figure but never update it. A car it gives nothing
+ * for, and every car when it is left out, is stored with none.
+ *
+ * `recallsFor` gives a car the recalls desk's answer for its model year, make and model, stored
+ * at insert in the same way: the run role may insert the three recall columns and never update
+ * them, so a save's first results carry the answer from the start or never from the run.
  */
 export async function storeListings(
   tx: Tx,
@@ -82,7 +138,11 @@ export async function storeListings(
   found: readonly CleanListing[],
   now: Date,
   origin: ListingOrigin = "saved",
-  options: { shownLife?: ReadonlySet<string> } = {},
+  options: {
+    shownLife?: ReadonlySet<string>;
+    similarFor?: (listing: CleanListing) => SimilarFigure | undefined;
+    recallsFor?: (listing: CleanListing) => StoredRecalls | undefined;
+  } = {},
 ): Promise<ListingRow[]> {
   if (found.length === 0) {
     return [];
@@ -90,17 +150,23 @@ export async function storeListings(
   const inserted = await tx
     .insert(listings)
     .values(
-      found.map((listing) => ({
-        customerId,
-        searchId,
-        vin: listing.vin,
-        ...facts(listing),
-        status: "considered" as const,
-        origin,
-        firstSeenAt: now,
-        lastSeenAt: now,
-        expiresAt: listingExpiry(now, options.shownLife?.has(listing.vin) === true),
-      })),
+      found.map((listing) => {
+        const similar = options.similarFor?.(listing);
+        const recalls = options.recallsFor?.(listing);
+        return {
+          customerId,
+          searchId,
+          vin: listing.vin,
+          ...facts(listing),
+          status: "considered" as const,
+          origin,
+          firstSeenAt: now,
+          lastSeenAt: now,
+          expiresAt: listingExpiry(now, options.shownLife?.has(listing.vin) === true),
+          ...(similar ? { similarMedian: similar.median, similarCount: similar.count } : {}),
+          ...(recalls ?? {}),
+        };
+      }),
     )
     .onConflictDoNothing({ target: [listings.searchId, listings.vin] })
     .returning();
@@ -111,7 +177,8 @@ export async function storeListings(
 /**
  * Brings the stored rows of one search up to date with what a provider just returned for
  * them: the facts, when they were last seen and when they end. A car the provider answered
- * for is no longer missing, so its missing_since is cleared. Rows are matched by VIN; a car
+ * for is no longer missing, so its missing_since is cleared. A car whose model year, make or
+ * model changed loses its stored recall answer, which was for the group it had. Rows are matched by VIN; a car
  * this search does not hold is skipped. The status is left to the caller. Owner role only:
  * the run role may not change these columns.
  */
@@ -124,7 +191,13 @@ export async function refreshListings(
   const refreshed: ListingRow[] = [];
   for (const listing of found) {
     const [stored] = await tx
-      .select({ id: listings.id, shownAt: listings.shownAt })
+      .select({
+        id: listings.id,
+        shownAt: listings.shownAt,
+        year: listings.year,
+        make: listings.make,
+        model: listings.model,
+      })
       .from(listings)
       .where(and(eq(listings.searchId, searchId), eq(listings.vin, listing.vin)))
       .limit(1)
@@ -132,6 +205,10 @@ export async function refreshListings(
     if (!stored) {
       continue;
     }
+    // A recall answer is for one model year, make and model. When the provider now says the car
+    // is of another, the answer kept would be another model year's recalls, so it is cleared in
+    // the same write and the car is looked up again as its new group (the review of 2026-11-29).
+    const regrouped = recallGroupOf(stored) !== recallGroupOf(listing);
     const [row] = await tx
       .update(listings)
       .set({
@@ -139,6 +216,7 @@ export async function refreshListings(
         lastSeenAt: now,
         missingSince: null,
         expiresAt: listingExpiry(now, stored.shownAt !== null),
+        ...(regrouped ? { recallCount: null, recallPark: null, recallsCheckedAt: null } : {}),
       })
       .where(eq(listings.id, stored.id))
       .returning();
@@ -164,6 +242,34 @@ export async function recordSimilar(
     .update(listings)
     .set({ similarMedian: stats.median, similarCount: stats.count })
     .where(inArray(listings.id, [...ids]));
+}
+
+/**
+ * Records the recalls desk's answer for one model year, make and model on every row of one
+ * search of that group that has none yet (docs/listings.md, "Red flags"). An answer once stored
+ * is never replaced: only rows with no `recalls_checked_at` are written. Owner role only: the run
+ * role may not update the three columns. Returns how many rows took it.
+ */
+export async function recordRecalls(
+  tx: Tx,
+  searchId: string,
+  group: { year: number; make: string; model: string },
+  answer: StoredRecalls,
+): Promise<number> {
+  const written = await tx
+    .update(listings)
+    .set(answer)
+    .where(
+      and(
+        eq(listings.searchId, searchId),
+        eq(listings.year, group.year),
+        eq(listings.make, group.make),
+        eq(listings.model, group.model),
+        isNull(listings.recallsCheckedAt),
+      ),
+    )
+    .returning({ id: listings.id });
+  return written.length;
 }
 
 /**

@@ -346,6 +346,28 @@ describe("a check", () => {
     expect(logged).toEqual([]);
   });
 
+  it("offers new cars without a comparison when the statistics' count is past what the column holds, and keeps the check", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    await makeDue(h, id);
+    h.clock.advanceMinutes(1);
+    const car = fakeListings(h).add({ make: "Honda", model: "CR-V", inventory_type: "used" });
+    const fake = fakeListings(h);
+    // 2^31, one past the Postgres integer similar_count is.
+    fake.priceStats = async (query) => {
+      fake.queries.push({ kind: "priceStats", query });
+      return {
+        data: { count: 2_147_483_648, median: 25_000 },
+        usageClass: "facet_counts",
+        costMicros: 3_000,
+      };
+    };
+    expect(await checkFor(h).run()).toMatchObject({ checked: 1, found: 1, failed: 0 });
+    const [row] = await carsOf(h, id);
+    expect(row).toMatchObject({ vin: car.vin, status: "considered", similarCount: null });
+    expect((await alertsHandled(h)).at(-1)?.items).toEqual([{ listingId: row?.id, kind: "new" }]);
+  });
+
   it("never skips a car it found: the ninth of nine is offered once the eight before it are settled, and none twice", async () => {
     const { h, scope } = await setup();
     const id = await runningSearch(h, scope);
