@@ -97,20 +97,23 @@ export function carDetailsForModel(
 
 /**
  * The recall campaigns the US safety agency lists for a car's model year, make and model, as
- * a model is given them when the buyer asks: the count, and whether a do-not-drive or
- * park-outside warning is among them. Null when the stored count is null or 0: a model handed
+ * a model is given them when the buyer asks: the count, and `park_warning_among_them: true` only
+ * when the stored mark says a do-not-drive or park-outside warning is among them. A mark that is
+ * false or missing is inconclusive (docs/recalls.md: the agency's marks are missing on older
+ * campaigns), so it is left out, never given as false, which a model would read as "no
+ * warning" (the review of 2026-11-30). Null when the stored count is null or 0: a model handed
  * "0" says the car has no recalls, and the provider's own way of saying "none" has never been
  * seen from the live service (the lead's decision of 2026-11-30). Never a count of recalls open
  * on this car (docs/recalls.md, rule 3).
  */
 export function recallsListedForModel(
   row: Pick<ListingRow, "recallCount" | "recallPark">,
-): { count: number; park_warning_among_them: boolean } | null {
+): { count: number; park_warning_among_them?: true } | null {
   const count = row.recallCount;
   if (count === null || !Number.isSafeInteger(count) || count < 1) {
     return null;
   }
-  return { count, park_warning_among_them: row.recallPark === true };
+  return row.recallPark === true ? { count, park_warning_among_them: true } : { count };
 }
 
 /**

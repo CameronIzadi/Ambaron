@@ -136,9 +136,10 @@ describe("car_details", () => {
     const searchId = await runningSearch(h, scope);
     const cases = [
       [3, true, { count: 3, park_warning_among_them: true }, true],
-      // Listed with no warning: no flag on the card under park_warning, the count still given.
-      [2, false, { count: 2, park_warning_among_them: false }, false],
-      [1, null, { count: 1, park_warning_among_them: false }, false],
+      // Listed with no warning known: no flag on the card under park_warning, the count still
+      // given, and the warning's key left out, since a false or missing mark is inconclusive.
+      [2, false, { count: 2 }, false],
+      [1, null, { count: 1 }, false],
       // A zero is given as null, never as a number a model would read as "no recalls".
       [0, false, null, false],
       [null, null, null, false],
@@ -176,6 +177,8 @@ describe("car_details", () => {
       )) as { car: Record<string, unknown>; note: string };
       const label = `${recallCount} ${recallPark}`;
       expect(answer.car.recalls_listed_for_model_year, label).toEqual(given);
+      // A warning is never given as false: nothing the model reads says there is none.
+      expect(JSON.stringify(answer.car), label).not.toContain('"park_warning_among_them":false');
       expect(
         (answer.car.flags as { code: string }[]).some((flag) => flag.code === "recalls_listed"),
         label,
