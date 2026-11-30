@@ -510,7 +510,7 @@ const Env = z.object({
    * is still whole (docs/pass.md, rule 12). After the last, one fixed line is logged and the
    * refund needs Cameron in Stripe.
    */
-  PASS_REFUND_ATTEMPTS: wholeNumber(1, 3, 3),
+  PASS_REFUND_ATTEMPTS: wholeNumber(1, 10, 3),
   /**
    * How many days after the first failure of ours to reach a dealer, with no dealer email gone
    * out since, a live pass is cancelled and refunded in full (docs/pass.md, "When a failure of

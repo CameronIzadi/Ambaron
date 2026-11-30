@@ -1179,7 +1179,7 @@ describe("the settings of the Buying Pass", () => {
       ["PASS_ENDING_NOTICE_DAYS", "0"],
       ["PASS_ENDING_NOTICE_DAYS", "61"],
       ["PASS_REFUND_ATTEMPTS", "0"],
-      ["PASS_REFUND_ATTEMPTS", "4"],
+      ["PASS_REFUND_ATTEMPTS", "11"],
       ["PASS_OUTREACH_FAILURE_DAYS", "0"],
       ["PASS_OUTREACH_FAILURE_DAYS", "31"],
       ["QUOTE_TAX_TOLERANCE_CENTS", "-1"],
