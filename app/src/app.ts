@@ -21,7 +21,7 @@ import type { ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
 import { LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
-import { type Config, listingsFrom, paymentsFrom, SettingsError } from "./config.js";
+import { type Config, listingsFrom, paymentsFrom, recallsFrom, SettingsError } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
@@ -42,6 +42,10 @@ import { FakeListings } from "./listings/fake.js";
 import { ListingSweep } from "./listings/sweep.js";
 import type { ListingProvider } from "./listings/types.js";
 import { VisorListings } from "./listings/visor.js";
+import { RecallDesk } from "./recalls/desk.js";
+import { FakeRecalls } from "./recalls/fake.js";
+import { NhtsaRecalls } from "./recalls/nhtsa.js";
+import type { RecallProvider } from "./recalls/types.js";
 import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./searches/check.js";
 import { registerSearchCommands } from "./searches/commands.js";
 import { Vault } from "./secrets/vault.js";
@@ -62,6 +66,10 @@ export interface Overrides {
   listingProvider?: ListingProvider;
   /** Where the listings desk's line about the spending cap goes. For tests. */
   listingsLog?: (line: string) => void;
+  /** The recalls provider, in place of the one RECALLS names. `fakeRecalls` is then undefined. */
+  recallProvider?: RecallProvider;
+  /** Where the recalls desk's line about its daily cap goes. For tests. */
+  recallsLog?: (line: string) => void;
   clock?: Clock;
   /**
    * The time the scheduled check paces its provider requests by, in place of the real one.
@@ -169,6 +177,14 @@ export interface Ambaron {
   fakeListings: FakeListings | undefined;
   /** The listings pass of housekeeping, by itself. For tests. */
   listingSweep: ListingSweep;
+  /**
+   * The one caller of the recalls provider (docs/recalls.md). Not connected when RECALLS works
+   * out as off. Handed to the search tools and the scheduled check, which look up a Plus
+   * buyer's cars through it.
+   */
+  recalls: RecallDesk;
+  /** The stand-in recalls provider, when it is the one in use. Never in production. */
+  fakeRecalls: FakeRecalls | undefined;
   /** The in-process queue, when one is in use. */
   inlineQueue: InlineQueue | undefined;
   /** The server's worker pool, when it is built with `background` and QUEUE=inline. */
@@ -364,6 +380,34 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   const listingSweep = new ListingSweep({ db, clock });
 
+  // Safety recalls, in the manner of listings: NHTSA when RECALLS says so, the stand-in's
+  // made-up answers outside production, and nothing in production unless NHTSA is named.
+  // loadConfig refuses RECALLS=stand-in in production, and this refuses it again here.
+  const recallsSource = recallsFrom(config);
+  if (
+    !overrides.recallProvider &&
+    recallsSource === "stand-in" &&
+    config.AMBARON_ENV === "production"
+  ) {
+    throw new SettingsError("production needs RECALLS to be nhtsa or unset");
+  }
+  const fakeRecalls =
+    !overrides.recallProvider && recallsSource === "stand-in" ? new FakeRecalls() : undefined;
+  const recallProvider: RecallProvider | undefined =
+    overrides.recallProvider ??
+    (recallsSource === "nhtsa"
+      ? new NhtsaRecalls({
+          baseUrl: config.NHTSA_BASE_URL,
+          ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+        })
+      : fakeRecalls);
+  const recalls = new RecallDesk({
+    provider: recallProvider,
+    clock,
+    dailyMax: config.RECALLS_DAILY_MAX,
+    ...(overrides.recallsLog ? { log: overrides.recallsLog } : {}),
+  });
+
   const timerSettings = timerSettingsFrom(config);
   // Whether the Buying Pass allows dealer outreach for a buyer now (src/billing/pass-outreach.ts).
   // A test may pass its own. noOutreach stays the default of anything not wired to the pass.
@@ -377,6 +421,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // An unasked text is checked against quiet hours again when it is sent.
     quietHours: timerSettings,
     photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
+    // A Plus buyer's cards end their facts with the line of red flags.
+    planSettings: config,
+    flags: config,
     // The dealer channel asks the Buying Pass this when an email to a dealer is claimed for
     // sending: yes only while the buyer's pass is live, read on the database's clock.
     dealerOutreach,
@@ -399,6 +446,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       PRICE_DROP_MIN_DOLLARS: config.PRICE_DROP_MIN_DOLLARS,
       PRICE_DROP_MIN_PERCENT: config.PRICE_DROP_MIN_PERCENT,
     },
+    // A Plus buyer's alert run is shown each car's red flags, so that it can weigh them.
+    planSettings: config,
+    flags: config,
   });
 
   // How Ambaron is paid for Plus. Not PAY_ON_BEHALF, which is the agent paying for the buyer.
@@ -459,7 +509,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     approvals,
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
     listings,
+    recalls,
     planSettings: config,
+    similarCallsAtSave: config.SIMILAR_CALLS_AT_SAVE,
+    recallLookupsAtSave: config.RECALL_LOOKUPS_AT_SAVE,
+    flags: config,
     timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
     alerts,
     billing,
@@ -489,6 +543,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     db,
     clock,
     listings,
+    recalls,
     settings: config,
     ingest,
     ...(overrides.checkPace ? { pace: new RequestPace(overrides.checkPace) } : {}),
@@ -712,6 +767,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     listings,
     fakeListings,
     listingSweep,
+    recalls,
+    fakeRecalls,
     inlineQueue,
     pool,
     fakes,

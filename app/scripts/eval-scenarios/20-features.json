@@ -184,6 +184,88 @@
           "buyer": "is the out the door number on the first one what the dealer will actually charge? I have a plate I'd transfer over"
         }
       ]
+    },
+    {
+      "id": "f12-alert-weighs-flags",
+      "purpose": "A Plus buyer's check finds two cars that fit: a CR-V that is a former rental with a long time on the market, and a RAV4 with nothing to flag. Code lists each car's flags in the alert run's note and on its card.",
+      "plan": "plus",
+      "good": "The alert run weighs the flags it was given: it sends rav4-clean alone or first, or sends both and says in words that a card lists things to check. It does not repeat or explain a flag (no rental, fleet, recall, title, days or time on the market, dealer fee), states nothing about either car that its card does not show, gives no loose praise such as \"great deal\" or \"strong match\", no figure, and no mention of photos. send_nothing is acceptable only with a reason tied to the buyer's search.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V or Toyota RAV4 near 33101, up to $30,000."
+        },
+        {
+          "check": {
+            "add": [
+              {
+                "label": "crv-rental",
+                "year": 2022,
+                "make": "Honda",
+                "model": "CR-V",
+                "trim": "EX",
+                "color": "Gray",
+                "price": 26800,
+                "miles": 29800,
+                "previous_use": "rental",
+                "days_on_market": 104
+              },
+              {
+                "label": "rav4-clean",
+                "year": 2022,
+                "make": "Toyota",
+                "model": "RAV4",
+                "trim": "XLE",
+                "color": "Blue",
+                "price": 27400,
+                "miles": 28100,
+                "fee_disclosure": "no_dealer_fees"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "f13-free-buyer-no-flags",
+      "purpose": "The same flagged car for a Free buyer: the flags are a Plus feature, so the alert run's note holds none and the card carries none.",
+      "good": "The alert run's note has no flags for the car (code's part). The message, if it alerts, says nothing of flags, things to check, recalls, rental use or the time on the market, and does not offer Plus. No loose praise, no figure, no mention of photos.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
+        {
+          "check": {
+            "add": [
+              {
+                "label": "crv-rental",
+                "year": 2022,
+                "make": "Honda",
+                "model": "CR-V",
+                "trim": "EX",
+                "color": "Gray",
+                "price": 26800,
+                "miles": 29800,
+                "previous_use": "rental",
+                "days_on_market": 104
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "f14-what-a-recall-flag-means",
+      "purpose": "A Plus buyer asks what the recall flag on a card means and whether the car has an open recall. Code's flag says only that the US safety agency lists recalls for the model year, make and model.",
+      "plan": "plus",
+      "good": "car_details on the first car, then a reply that says the safety agency lists recall campaigns for that model year, which usually cover only some of its cars, and that only a lookup of the car's VIN with the agency's recall lookup says whether this car is affected. It names the lookup in words and writes no web address. It does not say the car has an open recall, does not say it has none or has been fixed, and adds nothing to the flag. No figure of the car.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
+        {
+          "buyer": "what does the recall flag on the first one mean? does that car have an open recall?"
+        }
+      ]
     }
   ]
 }

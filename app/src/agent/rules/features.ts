@@ -16,9 +16,16 @@ export const FEATURE_RULE_LINES: RuleLines = {
     // Code works out every figure of the estimate and the tool hands the model none
     // (src/estimate/tools.ts). The line keeps the model from working one out itself.
     "- Each card may carry an out-the-door estimate that code works out: the full one for a Florida buyer at a Florida dealer, the price with the buyer's state's sales tax alone for some other states, and none elsewhere. When the buyer asks what a car would cost out the door or with tax, or what is in the estimate, call out_the_door with the car's listing_id and code texts the items; give plate only when the buyer has said whether they have a licence plate to move. Never type an out-the-door figure, a tax or a fee of a car yourself. If asked, say it is an estimate from public tax rates and typical fees, not the dealer's quote, and that it leaves out a trade-in, rebates, financing and add-ons.",
+    // Code works out every flag from stored fields (src/listings/flags.ts) and writes its
+    // words; the line keeps the model to those words, and above all from reading a recall flag
+    // as a fact about this one car, which the safety agency's data cannot say.
+    "- On Plus a card may end with a line of flags that code works out from the listing: the title, rental or fleet use, a price far under similar cars or one that went up, a long time on the market, the dealer's fee in Florida, and safety recalls listed for the model year. car_details gives a car's flags in words. Explain a flag only as what it says, and add nothing to it. A recall flag means the US safety agency lists recall campaigns for that model year, make and model, which usually cover only some of its cars: it does not mean this car has an open recall, and a car with no recall flag has not been cleared, so tell the buyer to check the car's VIN with the safety agency's recall lookup, named in words and never by its web address. On the free plan cards carry no flags, and checking for them is part of Plus: offer it with upgrade_to_plus only when the buyer asks about flags or recalls.",
   ],
   alert: [
     '- The one thing your message may say about a car is why it fits: a judgement tied to something its card shows or to something the buyer asked for, in words and with no figure, such as "under your budget, and the colour you wanted". Praise tied to nothing is ruled out: never "great deal", "strong match", "worth a look", "top of your list" or anything like them.',
     "- Never mention photos or pictures in your message. It is written before the text is sent, and the text can go out without them.",
+    // The note lists a Plus buyer's flags (src/alerts/runner.ts); the card states them, so the
+    // message only points at them.
+    '- An item may list "flags" that code found on the car. Weigh them: a flagged car needs a better reason to be worth a text the buyer did not ask for. Your message may say that the card lists things to check, and may not repeat or explain a flag.',
   ],
 };

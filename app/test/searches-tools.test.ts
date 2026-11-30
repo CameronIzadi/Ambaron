@@ -4,23 +4,26 @@
 // what the model is shown of searches and cars.
 
 import { randomUUID } from "node:crypto";
-import { eq, inArray } from "drizzle-orm";
+import { eq, gte, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { OpenAIModel } from "../src/agent/models/openai.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { executeTool, keyMaker, type ToolContext, toolsFor } from "../src/agent/tools.js";
+import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import {
   actions,
   customers,
   events,
+  listingCalls,
   listings,
   messages,
   runs,
   searches,
 } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { STATS_OUT_OF_RANGE } from "../src/listings/desk.js";
 import { fieldsOf, NO_POSTAL_CODE, NOTHING_NAMED, type SearchRow } from "../src/searches/fields.js";
 import { FIRST_RESULTS, REPLY_FIRST } from "../src/searches/tools.js";
 import { recentlyShownCars } from "../src/searches/view.js";
@@ -42,6 +45,7 @@ import {
 import {
   CRV,
   carsOf,
+  checkFor,
   fakeListings,
   greetedBuyer,
   lastOutput,
@@ -586,6 +590,342 @@ describe("change_search", () => {
       );
     },
   );
+});
+
+describe("the figure against similar cars on a search's first cards", () => {
+  /** The comparison line of a card, wherever it is. */
+  const COMPARISON = /About \$[\d,]+ (under|over) similar cars|In line with similar cars/;
+
+  /**
+   * Ten used 2018 CR-Vs listed a minute from now, at $20,000 to $21,800 in steps of $200: the
+   * newest matches of a CR-V search, and one group of similar cars with a median of $20,900.
+   * The stand-in holds no other 2018 car.
+   */
+  function addSimilarCrvs(h: Harness): string[] {
+    h.clock.advanceMinutes(1);
+    const fake = fakeListings(h);
+    return Array.from({ length: 10 }, (_, at) => {
+      const price = 20_000 + at * 200;
+      return fake.add({
+        make: "Honda",
+        model: "CR-V",
+        trim: "EX",
+        body_type: "SUV",
+        year: 2018,
+        inventory_type: "used",
+        price,
+        price_with_fees: price,
+      }).vin;
+    });
+  }
+
+  const statsAsked = (h: Harness) =>
+    fakeListings(h).queries.filter((entry) => entry.kind === "priceStats");
+
+  /** What the buyer's runs recorded of what they did and what went wrong, all in one text. */
+  async function outcomes(h: Harness, scope: Parameters<typeof searchesOf>[1]) {
+    const rows = await systemRun(h.ambaron.db, (tx) =>
+      tx.select({ outcome: runs.outcome }).from(runs).where(eq(runs.customerId, scope.customerId)),
+    );
+    return rows.map((row) => row.outcome ?? "").join("\n");
+  }
+
+  it("puts the comparison on a new search's first cards, for one call a group, and stores it on every car of the group", async () => {
+    const h = withSearch();
+    const { phone, scope } = await greetedBuyer(h);
+    const added = addSimilarCrvs(h);
+    const asked = statsAsked(h).length;
+    await says(h, phone, "find me a cr-v");
+    const sent = h.messaging.bodies(phone).at(-1) ?? "";
+    // The three newest are the first three added, each against the median of the ten.
+    expect(sent).toMatch(/\n\n1\. 2018 Honda CR-V EX\n[\s\S]*About \$900 under similar cars/);
+    expect(sent).toContain("About $700 under similar cars");
+    expect(sent).toContain("About $500 under similar cars");
+    // Three cards of one group cost one call, for that group inside the search's radius.
+    const calls = statsAsked(h).slice(asked);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.query).toMatchObject({
+      makes: ["Honda"],
+      models: ["CR-V"],
+      years: [2018],
+      inventory: ["used", "certified"],
+      postalCode: "33101",
+      radiusMiles: 50,
+      priceMax: null,
+    });
+    // Every stored car of that group has the figure, the seven not shown among them, and no
+    // car of another group has one.
+    const [search] = await searchesOf(h, scope);
+    const rows = await carsOf(h, search?.id ?? "");
+    const group = rows.filter((row) => added.includes(row.vin));
+    expect(group).toHaveLength(10);
+    expect(group.filter((row) => row.status === "considered")).toHaveLength(7);
+    for (const row of group) {
+      expect(row, row.vin).toMatchObject({ similarMedian: 20_900, similarCount: 10 });
+    }
+    const others = rows.filter((row) => !added.includes(row.vin));
+    expect(others.length).toBeGreaterThan(0);
+    expect(others.every((row) => row.similarMedian === null && row.similarCount === null)).toBe(
+      true,
+    );
+    // The call is written in the ledger against the buyer, before the search had an id.
+    const ledger = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(listingCalls).where(eq(listingCalls.customerId, scope.customerId)),
+    );
+    expect(ledger.map((call) => call.kind).sort()).toEqual(["price_stats", "search"]);
+    expect(ledger.find((call) => call.kind === "price_stats")).toMatchObject({
+      searchId: null,
+      usageClass: "facet_counts",
+      costMicros: 3_000,
+    });
+    // A car of the group the read-back did not show carries the figure into show_matches too.
+    await executeTool(
+      await toolContext(h, scope),
+      "show_matches",
+      JSON.stringify({ search_id: search?.id, count: 1 }),
+    );
+    expect(h.messaging.bodies(phone).at(-1)).toMatch(
+      /4\. 2018 Honda CR-V EX\n[\s\S]*About \$300 under similar cars/,
+    );
+  });
+
+  it("puts it on a change's cards, for the cars the buyer has not been shown", async () => {
+    const h = withSearch({
+      "any price": onceWith("change_search", () => ({
+        search_id: SEARCH_ID.value,
+        price_max: 50_000,
+      })),
+    });
+    const { phone, scope } = await greetedBuyer(h);
+    await says(h, phone, "find me a cr-v");
+    // Each stand-in CR-V is the only one of its year, so the first cards had no comparison.
+    expect(h.messaging.bodies(phone).at(-1)).not.toMatch(COMPARISON);
+    const [first] = await searchesOf(h, scope);
+    SEARCH_ID.value = first?.id ?? "";
+    const shownBefore = (await carsOf(h, first?.id ?? "")).filter((row) => row.status === "shown");
+    const added = addSimilarCrvs(h);
+    const asked = statsAsked(h).length;
+    await says(h, phone, "any price");
+    const sent = h.messaging.bodies(phone).at(-1) ?? "";
+    expect(sent).toMatch(/^Changed\. /);
+    expect(sent).toMatch(/\n\n4\. 2018 Honda CR-V EX\n[\s\S]*About \$900 under similar cars/);
+    expect(statsAsked(h).slice(asked)).toHaveLength(1);
+    const changed = (await searchesOf(h, scope)).find((row) => row.replaces === first?.id);
+    const rows = await carsOf(h, changed?.id ?? "");
+    expect(rows.filter((row) => added.includes(row.vin) && row.similarCount === 10)).toHaveLength(
+      10,
+    );
+    // The cars carried over were of no group asked about at the change.
+    for (const old of shownBefore) {
+      expect(rows.find((row) => row.vin === old.vin)).toMatchObject({
+        status: "shown",
+        similarCount: null,
+      });
+    }
+  });
+
+  it.each([
+    ["3", 3],
+    ["2", 2],
+    ["0", 0],
+  ] as const)(
+    "makes at most SIMILAR_CALLS_AT_SAVE=%s calls a save, one a group",
+    async (setting, calls) => {
+      const h = withSearch({}, { SIMILAR_CALLS_AT_SAVE: setting });
+      const { phone, scope } = await greetedBuyer(h);
+      const asked = statsAsked(h).length;
+      await says(h, phone, "find me a cr-v");
+      // The three cards are three years of CR-V, so three groups.
+      const made = statsAsked(h).slice(asked);
+      expect(made).toHaveLength(calls);
+      expect(new Set(made.map((entry) => entry.query.years[0])).size).toBe(calls);
+      const [search] = await searchesOf(h, scope);
+      expect(search?.status).toBe("active");
+      const cards = (await carsOf(h, search?.id ?? "")).filter((row) => row.status === "shown");
+      expect(cards).toHaveLength(3);
+      expect(cards.filter((row) => row.similarCount !== null)).toHaveLength(calls);
+    },
+  );
+
+  it("saves the search and sends its cards without the comparison when the statistics call fails", async () => {
+    const h = withSearch();
+    const { phone, scope } = await greetedBuyer(h);
+    addSimilarCrvs(h);
+    const fake = fakeListings(h);
+    const stats = vi.spyOn(fake, "priceStats").mockRejectedValue(new Error("statistics down"));
+    let tried: number;
+    try {
+      await says(h, phone, "find me a cr-v");
+    } finally {
+      tried = stats.mock.calls.length;
+      stats.mockRestore();
+    }
+    // One group, so one call, which failed.
+    expect(tried).toBe(1);
+    const [search] = await searchesOf(h, scope);
+    expect(search?.status).toBe("active");
+    const sent = h.messaging.bodies(phone).at(-1) ?? "";
+    expect(sent).toMatch(/^Watching for: Honda CR-V\./);
+    expect(sent).toContain("\n\n3. 2018 Honda CR-V EX");
+    expect(sent).not.toMatch(COMPARISON);
+    expect((await carsOf(h, search?.id ?? "")).every((row) => row.similarCount === null)).toBe(
+      true,
+    );
+    expect(lastOutput(h)).toMatchObject({ ok: true, status: "saved" });
+    // The run's record says so in the desk's fixed words, and holds none of the provider's.
+    const outcome = await outcomes(h, scope);
+    expect(outcome).toContain(
+      "error in save_search: the figure against similar cars: the listings search failed",
+    );
+    expect(outcome).not.toContain("statistics down");
+  });
+
+  it("saves the search without the comparison when the statistics' count is past what the column holds", async () => {
+    const h = withSearch();
+    const { phone, scope } = await greetedBuyer(h);
+    addSimilarCrvs(h);
+    const fake = fakeListings(h);
+    // 2^31, one past a Postgres integer: stored, it aborted the whole save.
+    const stats = vi.spyOn(fake, "priceStats").mockResolvedValue({
+      data: { count: 2_147_483_648, median: 20_900 },
+      usageClass: "facet_counts",
+      costMicros: 3_000,
+    });
+    try {
+      await says(h, phone, "find me a cr-v");
+    } finally {
+      stats.mockRestore();
+    }
+    const [search] = await searchesOf(h, scope);
+    expect(search?.status).toBe("active");
+    expect(h.messaging.bodies(phone).at(-1)).not.toMatch(COMPARISON);
+    expect((await carsOf(h, search?.id ?? "")).every((row) => row.similarCount === null)).toBe(
+      true,
+    );
+    expect(await outcomes(h, scope)).toContain(
+      `error in save_search: the figure against similar cars: ${STATS_OUT_OF_RANGE}`,
+    );
+  });
+
+  it("saves the search without the comparison when the day's listings budget runs out at it", async () => {
+    // The day's spending is everyone's in this file's database, so the cap is set for this
+    // harness alone, just above what the earlier tests spent on the harness clock's day, and
+    // the spending is brought to one listing search short of it: the save's search goes
+    // through, and its statistics call is refused by the desk before the provider is asked.
+    // (A database of its own for this test took longer than a test may on a real server.)
+    const day = new ManualClock().now();
+    day.setUTCHours(0, 0, 0, 0);
+    const [spentRow] = await systemRun(database.db, (tx) =>
+      tx
+        .select({ total: sql<string | number>`coalesce(sum(${listingCalls.costMicros}), 0)` })
+        .from(listingCalls)
+        .where(gte(listingCalls.createdAt, day)),
+    );
+    const spent = Number(spentRow?.total ?? 0);
+    const capCents = Math.floor(spent / 10_000) + 2;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const h = withSearch({}, { LISTINGS_DAILY_BUDGET_CENTS: String(capCents) });
+      const { phone, scope } = await greetedBuyer(h);
+      addSimilarCrvs(h);
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.insert(listingCalls).values({
+          kind: "search",
+          costMicros: capCents * 10_000 - 1_000 - spent,
+          createdAt: h.clock.now(),
+        }),
+      );
+      const asked = statsAsked(h).length;
+      await says(h, phone, "find me a cr-v");
+      expect(statsAsked(h).slice(asked)).toHaveLength(0);
+      const [search] = await searchesOf(h, scope);
+      expect(search?.status).toBe("active");
+      const sent = h.messaging.bodies(phone).at(-1) ?? "";
+      expect(sent).toContain("\n\n1. 2018 Honda CR-V EX");
+      expect(sent).not.toMatch(COMPARISON);
+      const ledger = await systemRun(h.ambaron.db, (tx) =>
+        tx.select().from(listingCalls).where(eq(listingCalls.customerId, scope.customerId)),
+      );
+      expect(ledger.map((call) => call.kind)).toEqual(["search"]);
+      expect(await outcomes(h, scope)).toContain(
+        "error in save_search: the figure against similar cars: the day's spending on car listings has reached its cap",
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("makes no statistics call when the event is tried again and finds its text", async () => {
+    const h = withSearch();
+    const { scope } = await greetedBuyer(h);
+    // On Plus, so that the second try gets past the plan's limit, which is asked before the
+    // key is looked up, and reaches the text the first try recorded.
+    await setPlan(h, scope, "plus");
+    addSimilarCrvs(h);
+    // Two tries of one event take the same keys (keyMaker), as the runner gives them.
+    const eventId = randomUUID();
+    const tryOnce = async () =>
+      executeTool(
+        {
+          ...(await toolContext(h, scope)),
+          similarCallsAtSave: 3,
+          nextKey: keyMaker(eventId),
+        },
+        "save_search",
+        JSON.stringify({ ...ALL_NULL, ...CRV }),
+      );
+    const before = fakeListings(h).queries.length;
+    expect(await tryOnce()).toMatchObject({ ok: true, status: "saved" });
+    expect(
+      fakeListings(h)
+        .queries.slice(before)
+        .map((entry) => entry.kind),
+    ).toEqual(["search", "priceStats"]);
+    const after = fakeListings(h).queries.length;
+    expect(await tryOnce()).toMatchObject({ ok: true, status: "saved" });
+    expect(fakeListings(h).queries.length).toBe(after);
+    expect(await searchesOf(h, scope)).toHaveLength(1);
+  });
+
+  it("is kept by the scheduled check, which asks no statistics for a search's first results", async () => {
+    const h = withSearch();
+    const { phone, scope } = await greetedBuyer(h);
+    const added = addSimilarCrvs(h);
+    await says(h, phone, "find me a cr-v");
+    const [search] = await searchesOf(h, scope);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(searches)
+        .set({ nextCheckAt: h.clock.now() })
+        .where(eq(searches.id, search?.id ?? "")),
+    );
+    const asked = statsAsked(h).length;
+    const pass = await checkFor(h).run();
+    expect(pass).toMatchObject({ checked: 1, failed: 0, held: 0 });
+    // Nothing new was listed, and a first result is neither news nor backlog, so the check
+    // asks for no figure, and the one stored at the save stays as it was.
+    expect(statsAsked(h).slice(asked)).toEqual([]);
+    const rows = (await carsOf(h, search?.id ?? "")).filter((row) => added.includes(row.vin));
+    expect(rows).toHaveLength(10);
+    for (const row of rows) {
+      expect(row, row.vin).toMatchObject({ similarMedian: 20_900, similarCount: 10 });
+    }
+  });
+
+  it("asks nothing when SIMILAR_CALLS_AT_SAVE is left out of the tools' context", async () => {
+    const h = withSearch();
+    const { scope } = await greetedBuyer(h);
+    addSimilarCrvs(h);
+    const before = fakeListings(h).queries.length;
+    const ctx = await toolContext(h, scope);
+    expect(ctx.similarCallsAtSave).toBeUndefined();
+    await executeTool(ctx, "save_search", JSON.stringify({ ...ALL_NULL, ...CRV }));
+    expect(
+      fakeListings(h)
+        .queries.slice(before)
+        .map((entry) => entry.kind),
+    ).toEqual(["search"]);
+  });
 });
 
 describe("a changed search keeps the cars already shown", () => {
