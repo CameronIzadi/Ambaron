@@ -11,7 +11,8 @@ import type { Db } from "../db/client.js";
 import { listingCalls } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 
-export type ListingCallKind = "search" | "price_stats";
+/** "dealer_lookup" is a search of the provider's dealers or one dealer by its id. */
+export type ListingCallKind = "search" | "price_stats" | "dealer_lookup";
 
 /** One provider call, as the desk records it. */
 export interface ListingCallEntry {

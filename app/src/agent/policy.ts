@@ -135,14 +135,29 @@ export function allowSignInLink(): Grant {
  * Pass allows Ambaron to contact dealers for the buyer now. Nothing a model wrote is among them.
  * Which emails need the buyer's tap first is the next piece's to decide, before any tool calls
  * this.
+ *
+ * The dealer list's two facts (docs/dealers.md, "A dealer's no"): neither the thread's dealer nor
+ * its address asked not to be contacted (isSuppressed in src/dealers/reach.ts), and the thread is
+ * under DEALER_EMAILS_PER_THREAD_PER_DAY in the last 24 hours.
  */
 export function allowDealerEmail(facts: {
   channelOn: boolean;
   ownThread: boolean;
   threadOpen: boolean;
   outreachAllowed: boolean;
+  notSuppressed: boolean;
+  underDailyCap: boolean;
 }): Grant | undefined {
-  if (!(facts.channelOn && facts.ownThread && facts.threadOpen && facts.outreachAllowed)) {
+  if (
+    !(
+      facts.channelOn &&
+      facts.ownThread &&
+      facts.threadOpen &&
+      facts.outreachAllowed &&
+      facts.notSuppressed &&
+      facts.underDailyCap
+    )
+  ) {
     return undefined;
   }
   const made = grant(

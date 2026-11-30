@@ -72,8 +72,7 @@ ALTER TABLE actions ADD CONSTRAINT actions_kind_check
 ALTER TABLE actions ADD CONSTRAINT actions_refund_names_pass
   CHECK (kind <> 'refund.make' OR refund_pass_id IS NOT NULL);
 --> statement-breakpoint
-CREATE UNIQUE INDEX passes_customer_and_id ON passes (customer_id, id);
---> statement-breakpoint
+-- On passes_customer_and_id, which the dealer list's rights made.
 ALTER TABLE actions ADD CONSTRAINT actions_refund_pass_same_customer
   FOREIGN KEY (customer_id, refund_pass_id) REFERENCES passes (customer_id, id);
 --> statement-breakpoint

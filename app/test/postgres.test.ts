@@ -358,8 +358,7 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
     if (made.status !== "accepted") {
       throw new Error("expected the text to be accepted");
     }
-    const scope = await h.scopeFor(phone);
-    const thread = await scope.run((tx) =>
+    const thread = await systemRun(h.ambaron.db, (tx) =>
       openThread(tx, {
         customerId: made.customerId,
         counterparty: "dealer",

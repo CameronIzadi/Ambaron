@@ -65,6 +65,9 @@ export interface ListingProvider {
   priceStats(
     query: ListingQuery,
   ): Promise<ProviderAnswer<{ count: number; median: number | null }>>;
+  // Optional: "Dealer lookups" below.
+  findDealers?(query: DealerQuery): Promise<ProviderAnswer<{ dealers: unknown[] }>>;
+  dealer?(ref: string): Promise<ProviderAnswer<{ dealer: unknown }>>;
 }
 export interface ProviderAnswer<T> {
   data: T;
@@ -82,6 +85,15 @@ How the Visor adapter maps this:
 - Costs come from the `X-Usage-Class` and `X-Usage-Cost-Micros` response headers.
 - One request, 10 seconds, no retry inside the adapter. A `429` or `503` is a `ListingSearchError` the caller may try again at the next check. A `400` whose code is `invalid_query_parameter` or `unknown_query_parameter` is reported as "the search was not understood" with the parameter's name and nothing else.
 - `meta.warnings` (a make, model or trim that matched nothing) is returned as `warnings`, cleaned.
+
+## Dealer lookups
+
+Added for Ambaron's own list of dealers (`docs/dealers.md`, "The dealer list"), so that Cameron can find a store by its name and town, or its website, and invite it without knowing the provider's id. Two optional calls on `ListingProvider`, so a provider without them still serves listings: `findDealers(query)` with `{ q, state, limit }`, and `dealer(ref)`. Both are called only through the desk (`ListingDesk.findDealers` and `ListingDesk.dealer`), each as one call of its own kind, `dealer_lookup` in `listing_calls`, with its cost counted against `LISTINGS_DAILY_BUDGET_CENTS` like every other call (rule 8). A provider with no lookup is refused in fixed words (`the listings provider has no dealer lookup`).
+
+- Visor: `findDealers` is `GET /v1/dealers` with `q` (by the API reference, matched on the dealer's name, its website's domain or its group's name; best match first), `state` when given, and `limit`; `dealer` is `GET /v1/dealers/{dealer_id}`, whose unknown id is a 404 and is answered as no dealer. Usage class `dealer_lookup`, about $0.001 a call by Visor's price page (1,000 micros, used only when the header cannot be read; a 404 is counted at it too, since whether one is charged is not documented). Read on 29 November 2026 from `https://api.visor.vin/docs/api-reference/dealers/search-dealers.md` and `get-a-dealer.md`. **Never run against Visor.**
+- The desk asks for at most 50 and shows at most 20. A name is matched by the provider; a town is kept to by the desk, on the dealer's `city`, since the provider takes no town. A website is asked as its host and kept to the dealers whose website has the same host, with or without `www.`.
+- **Fields read**: `dealer_id` (`cleanRef`), `name` (`cleanLabel`, 80 characters), `website`, `city`, `state` (two capital letters or nothing), `postal_code` (five digits), and `address.line1` (100 characters). Nothing else: not the phone, the hours, the makes, the group or the coordinates. A dealer with no id or no name is dropped. The website is held to rule 5; an `http` address is taken as the same address over `https`, the only way a reader of the dealer's own site asks for it.
+- **What may be stored**: the provider's id, the name and the website, on the dealer's row of the list, and nothing more. The street address, town, state and ZIP code are printed on Cameron's own screen by `npm run dealers -- find`, so he can tell one store from another, and are never stored (the licence allows storing the provider's data only as the product needs it).
 
 ## Fields taken
 
@@ -205,6 +217,8 @@ A provider answer with extra fields stores none of them. A malformed row is drop
 
 The red flags. The function (`test/listings-flags.test.ts`): every flag at its threshold, just under and just over; every title word, in any case and with spaces, and a word not documented as none; null fields; a recall count of null or 0, with or without a park warning, as no flag, and no line ever saying there are none; the four recall wordings; the order; the cap of three with its "and N more"; the fee flags for a Florida dealer, `FL` and `Florida` in any case, and none for a dealer elsewhere or with no state; the typical range's high end from the table in force; `price_up` only for a car shown before; the comparison only where the card would show it. The card (`test/flags-card.test.ts`): the line's place, after where and when and before the page address and the line about photos; one, three and five flags; a Free buyer's card with none and no word of Plus; a buyer who becomes Plus gets the line on the next card and loses it on leaving, with no stored row changed; a price-drop card with the line and a gone card with none; an outbox given no plan settings or no thresholds writes none; a Plus buyer's read-back, `show_matches`, alert new car and price-drop card carry it, and a Free buyer's read-back and `show_matches` do not. What a model is given (`test/flags-model.test.ts`): `car_details` gives a Plus run the flags and a Free run no key, and never a recall column; the alert note the same, with none on a gone car; and no kind of run is offered a new tool. The stand-in's flags are pinned in `test/listings-fake.test.ts`, the demo's in `test/demo.test.ts`, and the settings in `test/config.test.ts`.
 
+Dealer lookups (`test/listings-dealers.test.ts`): the stand-in's dealers found by name, kept to a town, and found by website host with or without `www.`; one dealer by its id, and none for an id the provider does not know; each call recorded as a `dealer_lookup` with its cost, and refused at the cap; a provider with no lookup refused in fixed words; every field cleaned and nothing else carried, a website judged on its characters as given and a state kept only when the whole field is two capitals; the Visor adapter's request and its 404, tested with its own `fetch`, with a refusal in its own words; and the cost a call was charged recorded before its answer is judged, for an unreadable body, a 404 and a refusal.
+
 ## Choices made here that Cameron should confirm
 
 - Considered cars are kept 7 days and shown cars 45.
@@ -218,9 +232,11 @@ The red flags. The function (`test/listings-flags.test.ts`): every flag at its t
 - A Free buyer's card says nothing of flags, not even that Plus checks for them (the lead's decision: a line about Plus on every free card would read as an advertisement on each car).
 - "Dealer fee not listed" is a flag on every card of a Florida dealer whose fee the provider gives neither as a price with fees nor as a figure. How often Visor gives either is not known (neither field has met the live service), so on live listings it may be on most Florida cards. The stand-in has it on 22 of 42.
 - A price of 0 is no price, so it is never flagged as far under similar cars.
+- A dealer's `http` website is kept as the same address over `https`, and a dealer lookup that Visor answers with a 404 is counted at the cost its header gives, or the documented cost when it gives none.
 
 ## Known limits
 
+- The daily cap is checked before a call and the call's cost recorded after it, so calls in flight at once (a buyer's save, a scheduled check, a dealer lookup) can together go past `LISTINGS_DAILY_BUDGET_CENTS` by what they cost. Raised by the review of the dealer list on 2026-11-29 and not changed.
 - The flags are only as good as the provider's fields, several of which have not met the live service: `title_status` and `previous_use` (their words are taken from Visor's documentation), `days_on_market`, `estimated_dealer_fees` and `fee_disclosure`. A word the provider writes in some other way than documented is no flag.
 - The recall flag is about the model year, make and model: no public data says whether one car has an open recall (`docs/recalls.md`). Its count can include campaigns that do not apply to this car, a make or model spelt otherwise than the safety agency spells it has no answer and so no flag, and an answer stored once is never refreshed.
 - A buyer who leaves Plus at the moment a save or a check is asking the provider may still have a recall lookup or two made for them: the save reads the plan before its listing search and the check at its claim. No answer is stored for them, since both read the plan again in the transaction that writes the rows and store recall answers only while it has red flags.

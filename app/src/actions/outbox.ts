@@ -31,8 +31,11 @@ import {
   type Trust,
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
-import { dealerEmailFor } from "../dealers/outgoing.js";
+import { settleEmailReceipt, startEmailReceipt } from "../dealers/directory.js";
+import { lockDealerKeys } from "../dealers/locks.js";
+import { DEALER_EMAILS_PER_DAY_DEFAULT, dealerEmailFor, emailsInDay } from "../dealers/outgoing.js";
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
+import { dealerById, isSuppressed, reachOfDealer } from "../dealers/reach.js";
 import { threadById } from "../dealers/threads.js";
 import { storedCarCardLines } from "../estimate/listing.js";
 import { type FlagSettings, flagsLine, redFlags } from "../listings/flags.js";
@@ -125,6 +128,17 @@ export interface OutboxDeps {
    * set, and nothing turns it on: it waits on counsel's answer about what a STOP revokes.
    */
   moneyNoticesAfterStop?: boolean | undefined;
+  /**
+   * DEALER_EMAILS_PER_THREAD_PER_DAY, asked again when an email to a dealer is claimed.
+   * DEALER_EMAILS_PER_DAY_DEFAULT when left out.
+   */
+  dealerEmailsPerDay?: number | undefined;
+  /**
+   * Called with an email's stored provider reference once it is recorded as sent, so a bounce or
+   * a complaint that came before its row is applied at once (applyPendingReports in
+   * src/dealers/directory.ts). Housekeeping applies it otherwise. Its failure changes nothing.
+   */
+  onDealerEmailSent?: ((storedRef: string) => Promise<unknown>) | undefined;
 }
 
 /**
@@ -145,6 +159,10 @@ export const DEALER_EMAIL_HELD = {
   outreach: "the Buying Pass did not allow dealer outreach when it was to be sent",
   off: "the dealer channel is off, so the email was not sent",
   closed: "the email's thread was closed, or is not the buyer's, when it was to be sent",
+  suppressed: "the dealer or its address asked not to be contacted, so the email was not sent",
+  dailyCap: "the thread had had as many emails as it may in a day, so the email was not sent",
+  unbound:
+    "the email's thread is no longer bound to the buyer's live Buying Pass and its dealer's address, so the email was not sent",
 } as const;
 
 /**
@@ -155,6 +173,39 @@ export const MONEY_NOTICE_HELD = "kept for a buyer who turned unasked texts off"
 
 /** Why a pass's timer text was not sent when its turn came: its pass or its moment had gone. */
 export const PASS_TIMER_HELD = "the Buying Pass's text was no longer due when it was to be sent";
+
+/**
+ * Whether a thread is still what it was opened to (openDealerThread): a thread of the buyer's
+ * pass whose row is live now (whether it still allows outreach is the seam's, asked just before),
+ * with its dealer on the list, whose address reachOf gives now is the thread's. In the buyer's
+ * scope, reading only what the run role may read.
+ */
+async function threadStillBound(
+  tx: Tx,
+  customerId: string,
+  thread: { passId: string | null; dealerId: string | null; theirAddress: string },
+): Promise<boolean> {
+  if (!thread.passId || !thread.dealerId) {
+    return false;
+  }
+  const [pass] = await tx
+    .select({ id: passes.id })
+    .from(passes)
+    .where(
+      and(
+        eq(passes.id, thread.passId),
+        eq(passes.customerId, customerId),
+        eq(passes.status, "live"),
+      ),
+    )
+    .limit(1);
+  const dealer = pass ? await dealerById(tx, thread.dealerId) : undefined;
+  if (!dealer) {
+    return false;
+  }
+  const reach = await reachOfDealer(tx, dealer);
+  return "address" in reach && reach.address === thread.theirAddress;
+}
 
 /** The one line sent after the contact card has been shared. Fixed, written by code. */
 export const CONTACT_CARD_LINE =
@@ -342,6 +393,11 @@ function noticeText(outcome: "failed" | "unknown", who: string): string {
 export class Outbox {
   constructor(private readonly deps: OutboxDeps) {}
 
+  /** The outbox's own clock, which the dealer channel counts a thread's day by. */
+  now(): Date {
+    return this.deps.clock.now();
+  }
+
   /** Writes the action down. Recording the same key twice returns the first record. */
   async record(tx: Tx, input: NewAction): Promise<{ action: ActionRow; created: boolean }> {
     if (input.status === "approved" && typeof input.grant?.reason !== "string") {
@@ -499,6 +555,14 @@ export class Outbox {
     } catch (error) {
       const message = safeErrorText(error);
       const status = error instanceof DefiniteFailure ? "failed" : "unknown";
+      if (claimed.kind === "email.send") {
+        // Its receipt says what became of it; one left sending is taken as unknown later.
+        await settleEmailReceipt(this.deps.db, { actionId: claimed.id, state: status }).catch(
+          () => {
+            console.warn(`outbox: email ${claimed.id}: its receipt is left as sending`);
+          },
+        );
+      }
       // One step: mark the outcome and write the notice. A crash cannot separate them.
       const notice = await scope.run(async (tx) => {
         await lockCustomer(tx, claimed.customerId);
@@ -533,6 +597,23 @@ export class Outbox {
     if (sent.note) {
       // The action's own id and the fixed note: nothing the provider or the buyer wrote.
       console.warn(`outbox: text ${claimed.id} ${sent.note}`);
+    }
+    if (claimed.kind === "email.send") {
+      const at = sent.providerRef.indexOf(":");
+      await settleEmailReceipt(this.deps.db, {
+        actionId: claimed.id,
+        state: "sent",
+        providerRef: sent.providerRef.slice(at + 1),
+      }).catch(() => {
+        console.warn(`outbox: email ${claimed.id}: its receipt is left as sending`);
+      });
+    }
+    if (claimed.kind === "email.send" && this.deps.onDealerEmailSent) {
+      // A report about this email that came before its row was stored is applied now. If this
+      // fails, housekeeping applies it at its next pass.
+      await this.deps.onDealerEmailSent(sent.providerRef).catch(() => {
+        console.warn(`outbox: email ${claimed.id}: reports held for it are left to housekeeping`);
+      });
     }
     // If this send does not happen now, housekeeping sends the recorded text later.
     const told = followUp ? await this.dispatch(scope, followUp.id) : undefined;
@@ -865,18 +946,34 @@ export class Outbox {
     if (row?.kind !== "email.send") {
       return undefined;
     }
-    await lockCustomer(tx, customerId);
     // The thread is read here too, in the claim's own transaction: the claim is the cutoff
-    // (docs/dealers.md, rule 3), and a thread closed before it holds the email.
+    // (docs/dealers.md, rule 3), and a thread closed before it holds the email. The locks are
+    // taken in the one order (src/dealers/locks.ts): the buyer's, then the thread's dealer's and
+    // its address's, so no suppression can commit between this check and this claim's commit.
     const payload = DealerEmailPayload.safeParse(row.payload);
+    await lockCustomer(tx, customerId);
     const thread = payload.success ? await threadById(tx, payload.data.threadId) : undefined;
+    await lockDealerKeys(tx, { dealerIds: [thread?.dealerId], addresses: [thread?.theirAddress] });
     const reason = !this.deps.adapters.dealerEmail
       ? DEALER_EMAIL_HELD.off
       : thread?.status !== "open"
         ? DEALER_EMAIL_HELD.closed
-        : !(await (this.deps.dealerOutreach ?? noOutreach).mayContact(tx, customerId))
-          ? DEALER_EMAIL_HELD.outreach
-          : undefined;
+        : // A dealer's no and the day's cap are asked again here, in the claim: an email
+          // approved before the dealer said no is not sent after it (docs/dealers.md).
+          (await isSuppressed(tx, { dealerId: thread.dealerId, address: thread.theirAddress }))
+          ? DEALER_EMAIL_HELD.suppressed
+          : !(await (this.deps.dealerOutreach ?? noOutreach).mayContact(tx, customerId))
+            ? DEALER_EMAIL_HELD.outreach
+            : !(await threadStillBound(tx, customerId, thread))
+              ? DEALER_EMAIL_HELD.unbound
+              : (await emailsInDay(tx, {
+                    threadId: thread.id,
+                    now: this.deps.clock.now(),
+                    approved: false,
+                    except: actionId,
+                  })) >= (this.deps.dealerEmailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT)
+                ? DEALER_EMAIL_HELD.dailyCap
+                : undefined;
     if (!reason) {
       return undefined;
     }
@@ -1030,6 +1127,18 @@ export class Outbox {
     const payload = await beforeSending(async () => DealerEmailPayload.parse(action.payload));
     const { email, thread } = await beforeSending(() =>
       scope.run((tx) => dealerEmailFor(tx, payload)),
+    );
+    // What code itself records of the send, as the owner, before the request goes out: a report
+    // about it is matched against this receipt and nothing a run wrote (docs/dealers.md).
+    await beforeSending(() =>
+      startEmailReceipt(this.deps.db, {
+        provider: adapter.name,
+        recipient: email.to,
+        customerId: scope.customerId,
+        threadId: thread.id,
+        actionId: action.id,
+        dealerId: thread.dealerId,
+      }),
     );
     const sent = await atProvider([], () => adapter.send(email, action.idempotencyKey));
     // The provider's name with its reference, as a text's is kept, since two providers can hand

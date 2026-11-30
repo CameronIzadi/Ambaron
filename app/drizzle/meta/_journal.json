@@ -124,15 +124,29 @@
     {
       "idx": 17,
       "version": "7",
-      "when": 1796068319148,
-      "tag": "0017_pass_end",
+      "when": 1796066515097,
+      "tag": "0017_dealer_list",
       "breakpoints": true
     },
     {
       "idx": 18,
       "version": "7",
-      "when": 1796068321009,
-      "tag": "0018_pass_end_rights",
+      "when": 1796066515850,
+      "tag": "0018_dealer_list_rights",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796070556457,
+      "tag": "0019_pass_end",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796070557251,
+      "tag": "0020_pass_end_rights",
       "breakpoints": true
     }
   ]
