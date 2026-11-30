@@ -338,8 +338,7 @@ describe("event router", () => {
     ];
     // A dealer's email names its buyer by its thread's address, found before it is stored: it is
     // stored under the same lock, and after the events stored before it.
-    const scope = await h.scopeFor(textPhone);
-    const thread = await scope.run((tx) =>
+    const thread = await systemRun(h.ambaron.db, (tx) =>
       openThread(tx, {
         customerId: text.customerId,
         counterparty: "dealer",

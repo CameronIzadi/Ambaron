@@ -149,14 +149,19 @@ const SCOPED_TABLES = [
   "customer_identities",
   "customers",
   "dealer_emails",
+  "dealer_future_questions",
+  "dealer_optins",
   "dealer_quote_lines",
   "dealer_quotes",
+  "dealer_send_receipts",
+  "dealer_suppression_sources",
   "dealer_threads",
   "events",
   "listing_calls",
   "listings",
   "messages",
   "observations",
+  "pass_dealers",
   "passes",
   "run_steps",
   "runs",
@@ -166,6 +171,12 @@ const SCOPED_TABLES = [
   "timers",
   "web_sessions",
 ];
+
+/**
+ * The shared tables: no customer id, the same for every buyer, each with one policy that lets the
+ * run role read every row and nothing else (docs/dealers.md, "The dealer list").
+ */
+const SHARED_TABLES = ["dealer_suppressions", "dealers"];
 
 describe("the run role after the migrations", () => {
   it("is ambaron_app, and the user that migrated is a member of it", async () => {
@@ -184,7 +195,7 @@ describe("the run role after the migrations", () => {
     // One policy for each table with row security that holds a customer id, and each names
     // the run role alone.
     const policies = rights.filter((line) => line.startsWith("policy "));
-    expect(policies.length).toBe(SCOPED_TABLES.length);
+    expect(policies.length).toBe(SCOPED_TABLES.length + SHARED_TABLES.length);
     for (const line of policies) {
       expect(line).toMatch(/\{ambaron_app\}$/);
     }
@@ -208,8 +219,20 @@ describe("the run role after the migrations", () => {
       select tablename as table, policyname as name, cmd, roles::text as roles,
              qual, with_check as check
         from pg_policies where schemaname = 'public' order by tablename, policyname`);
-    expect(policies.map((policy) => policy.table)).toEqual(SCOPED_TABLES);
-    for (const policy of policies) {
+    const shared = policies.filter((policy) => SHARED_TABLES.includes(policy.table));
+    expect(shared).toEqual(
+      SHARED_TABLES.map((table) => ({
+        table,
+        name: "shared_read",
+        cmd: "SELECT",
+        roles: "{ambaron_app}",
+        qual: "true",
+        check: null,
+      })),
+    );
+    const scoped = policies.filter((policy) => !SHARED_TABLES.includes(policy.table));
+    expect(scoped.map((policy) => policy.table)).toEqual(SCOPED_TABLES);
+    for (const policy of scoped) {
       const column = policy.table === "customers" ? "id" : "customer_id";
       expect(policy).toEqual({
         table: policy.table,
@@ -1644,7 +1667,7 @@ describe("the trust of every kind of run", () => {
 describe("the dealer channel's tables", () => {
   /** A thread of the buyer's, opened as code opens one, in the buyer's scope. */
   async function addThread(scope: Scope) {
-    return scope.run((tx) =>
+    return systemRun(database.db, (tx) =>
       openThread(tx, {
         customerId: scope.customerId,
         counterparty: "dealer",
@@ -1713,13 +1736,17 @@ describe("the dealer channel's tables", () => {
     return email?.id ?? "";
   }
 
-  it("gives the run role exactly a read and an add on each, and a policy", async () => {
+  it("gives the run role a read of threads, a read and an add of emails, and a policy on each", async () => {
     const rights = await rightsOf("ambaron_app");
-    for (const table of ["dealer_threads", "dealer_emails"]) {
+    // A thread is opened only by owner-role code after its checks (the dealer list's migration).
+    for (const [table, expected] of [
+      ["dealer_threads", ["table dealer_threads SELECT"]],
+      ["dealer_emails", ["table dealer_emails INSERT", "table dealer_emails SELECT"]],
+    ] as const) {
       const on = rights.filter(
         (line) => line.startsWith(`table ${table} `) || line.startsWith(`column ${table}.`),
       );
-      expect(on.sort(), table).toEqual([`table ${table} INSERT`, `table ${table} SELECT`]);
+      expect(on.sort(), table).toEqual([...expected]);
       expect(rights, table).toContain(`policy ${table}.customer_scope ALL {ambaron_app}`);
     }
   });
@@ -1887,7 +1914,7 @@ describe("the dealer channel's tables", () => {
     ).toContain("permission denied");
   });
 
-  it("lets a run open a thread and never change its status, close it or open one closed", async () => {
+  it("lets a run read a thread and never open one, change its status or close it", async () => {
     const scope = await newScope();
     const thread = await addThread(scope);
     expect(thread.status).toBe("open");
@@ -1920,7 +1947,19 @@ describe("the dealer channel's tables", () => {
           }),
         ),
       ),
-    ).toContain("a run opens a thread open");
+    ).toContain("permission denied");
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx.insert(dealerThreads).values({
+            customerId: scope.customerId,
+            counterparty: "dealer",
+            ourAddress: `${unique("q-open")}@deals.example.org`,
+            theirAddress: "sales@dealer.example",
+          }),
+        ),
+      ),
+    ).toContain("permission denied");
     // The owner closes one.
     const [closed] = await systemRun(database.db, (tx) =>
       tx

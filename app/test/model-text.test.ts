@@ -63,6 +63,7 @@ describe("what the model is sent that does not vary", () => {
       ["dealer+pay", declared(true)],
     ];
     expect(toolsFor("dealer").map((tool) => tool.name)).toEqual(["record_quote"]);
+    // Unlike the other pins, which hash the registry's form, this hashes the tool as declared to the model (after the strict-mode step).
     expect(hash(JSON.stringify(offered))).toBe(
       "c2e85154c7b569cb59280763f2a2926ba99a6621c5fd7902a88e034e474f7639",
     );

@@ -9,7 +9,11 @@
  * FAIL, GRAY or PROCESSING_FAILED), and "Contents of event data that Amazon SES publishes to
  * Amazon SNS" (`eventType` Bounce or Complaint, or `notificationType` without event publishing;
  * `mail.messageId`, "the unique ID that Amazon SES assigned to the message ... returned ... when
- * you sent the message"; `bounce.bounceType` Permanent, Transient or Undetermined). The tests
+ * you sent the message"; `bounce.bounceType` Permanent, Transient or Undetermined; and, read
+ * again on 2026-11-29 for a dealer's no, `bounce.bouncedRecipients` and
+ * `complaint.complainedRecipients`, lists of objects with `emailAddress`, the latter naming
+ * "everyone who was sent the email whose address is on the domain that issued the complaint
+ * notification", since most ISPs redact the complainer). The tests
  * build their own notifications from those pages.
  *
  * Of a receipt only these are read: its recipients (the envelope addresses SES delivered for,
@@ -30,7 +34,7 @@ import {
 } from "./clean-mail.js";
 import { htmlAsText, type MailSummary, summarizeRawMessage, withMailSlot } from "./mime.js";
 import { attachmentRef, type RawMailStore, RECEIVED_ID } from "./ses.js";
-import { isMessageId } from "./types.js";
+import { isMessageId, isSendableAddress } from "./types.js";
 
 /** SES's id for a send, as SendEmail returned it. */
 const SENT_ID = /^[A-Za-z0-9-]{10,100}$/;
@@ -48,6 +52,30 @@ export interface SendOutcome {
   kind: "bounce" | "complaint";
   /** For a bounce: true only when SES called it Permanent. */
   permanent: boolean;
+  /**
+   * The addresses SES names as bounced or complained (`bouncedRecipients` and
+   * `complainedRecipients`, each `emailAddress`), lower case, at most ten; left out when it names
+   * none. A report that matches no stored email is matched by these (src/dealers/directory.ts).
+   */
+  recipients?: string[];
+}
+
+/** The addresses a bounce or a complaint names, lower case and in the form code writes. */
+function reportRecipients(list: unknown): string[] {
+  if (!Array.isArray(list)) {
+    return [];
+  }
+  const found = new Set<string>();
+  for (const entry of list.slice(0, RECIPIENTS_MAX)) {
+    const address = isRecord(entry) ? entry.emailAddress : undefined;
+    if (typeof address === "string" && address.length <= 254) {
+      const lower = address.trim().toLowerCase();
+      if (isSendableAddress(lower)) {
+        found.add(lower);
+      }
+    }
+  }
+  return [...found];
 }
 
 export type SesNotice =
@@ -198,12 +226,17 @@ export async function readSesNotice(
       return { kind: "unreadable", reason: "a bounce or complaint names no send in SES's form" };
     }
     const bounce = isRecord(body.bounce) ? body.bounce : undefined;
+    const complaint = isRecord(body.complaint) ? body.complaint : undefined;
+    const recipients = reportRecipients(
+      kind === "Bounce" ? bounce?.bouncedRecipients : complaint?.complainedRecipients,
+    );
     return {
       kind: "outcome",
       outcome: {
         providerRef,
         kind: kind === "Bounce" ? "bounce" : "complaint",
         permanent: kind === "Bounce" && bounce?.bounceType === "Permanent",
+        ...(recipients.length > 0 ? { recipients } : {}),
       },
     };
   }
