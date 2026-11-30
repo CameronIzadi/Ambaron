@@ -109,6 +109,8 @@ const paid = () => ({
   providerPaymentId: "pi_Paid1",
   amountPaidCents: 19_900,
   promotionCode: null,
+  refundedCents: 0,
+  disputed: false,
 });
 
 /** A buyer offered the pass through the tool, with the checkout the stand-in made. */

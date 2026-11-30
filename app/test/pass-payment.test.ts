@@ -131,6 +131,8 @@ const paid = (
   providerPaymentId: over.payment === undefined ? "pi_Paid1" : over.payment,
   amountPaidCents: over.amount ?? 19_900,
   promotionCode: over.code === undefined ? null : over.code,
+  refundedCents: 0,
+  disputed: false,
 });
 
 /**
@@ -631,7 +633,17 @@ describe("a pass through the Stripe adapter, with a fetch of the test's own", ()
           sessionAnswer({
             status: "complete",
             payment_status: "paid",
-            payment_intent: "pi_Flow1",
+            // Expanded with its charge, as the adapter asks.
+            payment_intent: {
+              id: "pi_Flow1",
+              latest_charge: {
+                id: "ch_Flow1",
+                amount: 14_900,
+                amount_refunded: 0,
+                refunded: false,
+                disputed: false,
+              },
+            },
             amount_total: 14_900,
             total_details: {
               breakdown: { discounts: [{ discount: { promotion_code: "promo_Flow1" } }] },

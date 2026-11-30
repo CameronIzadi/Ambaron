@@ -334,7 +334,11 @@ export class StripePayments implements PaymentsAdapter {
     sessionId: string;
   }): Promise<PassPresent> {
     checkIds(input);
-    const query = new URLSearchParams({ "expand[]": "total_details.breakdown" });
+    // The payment's charge too, two levels down, so its refunds and a dispute come back with it.
+    const query = new URLSearchParams([
+      ["expand[]", "total_details.breakdown"],
+      ["expand[]", "payment_intent.latest_charge"],
+    ]);
     const answer = await this.request(
       "GET",
       `/v1/checkout/sessions/${input.sessionId}?${query.toString()}`,
@@ -668,6 +672,29 @@ function checkIds(input: { providerCustomerId: string; sessionId: string }): voi
   }
 }
 
+/**
+ * The fields of a pass's payment's charge that say whether it was refunded or disputed, read
+ * from "The Charge object" on docs.stripe.com, 2026-11-29: `amount_refunded`, the amount
+ * refunded, which can be less than `amount` after a partial refund; `refunded`, true only when
+ * the charge is refunded in full; and `disputed`. The PaymentIntent names it as `latest_charge`
+ * ("The PaymentIntent object", the same day), expanded from the session two levels down.
+ */
+const PassCharge = z.object({
+  id: z.string().regex(STRIPE_ID),
+  amount: z.number().int().nonnegative(),
+  amount_refunded: z.number().int().nonnegative(),
+  refunded: z.boolean(),
+  disputed: z.boolean(),
+});
+
+/** A session's payment, expanded with its latest charge, or only its id when not expanded. */
+const PassPayment = z
+  .union([
+    z.string().regex(STRIPE_ID),
+    z.object({ id: z.string().regex(STRIPE_ID), latest_charge: PassCharge.nullable() }).loose(),
+  ])
+  .nullish();
+
 /** The fields of a Checkout Session that say what became of a pass's checkout, and no others. */
 const PassSession = z.object({
   id: z.string().regex(STRIPE_ID),
@@ -675,7 +702,7 @@ const PassSession = z.object({
   status: z.enum(["open", "complete", "expired"]).nullable(),
   payment_status: z.string().max(40),
   customer: CustomerField,
-  payment_intent: IdOrObject,
+  payment_intent: PassPayment,
   amount_total: z.number().int().nonnegative().nullable(),
   total_details: z
     .object({
@@ -741,11 +768,27 @@ function readPassSession(
   const codes = (session.total_details?.breakdown?.discounts ?? []).flatMap((entry) =>
     entry.discount.promotion_code ? [entry.discount.promotion_code] : [],
   );
+  const payment = session.payment_intent;
+  const paymentId = typeof payment === "string" ? payment : (payment?.id ?? null);
+  // A payment that took money has a charge, and what it says of refunds and disputes must be
+  // read: a paid answer that could not say so would read as a payment still whole.
+  const charge = typeof payment === "object" && payment !== null ? payment.latest_charge : null;
+  if (session.amount_total > 0 && !charge) {
+    throw new PaymentsError("Stripe's checkout answer could not be read");
+  }
   return {
     kind: "paid",
-    providerPaymentId: session.payment_intent,
+    providerPaymentId: paymentId,
     amountPaidCents: session.amount_total,
     promotionCode: codes[0] ?? null,
+    // Refunded in full is the charge's own word, so a refund of the whole charge counts as
+    // full even if Stripe's total and the charge's amount were ever to differ.
+    refundedCents: charge
+      ? charge.refunded
+        ? Math.max(charge.amount_refunded, session.amount_total)
+        : Math.min(charge.amount_refunded, Math.max(session.amount_total - 1, 0))
+      : 0,
+    disputed: charge?.disputed ?? false,
   };
 }
 

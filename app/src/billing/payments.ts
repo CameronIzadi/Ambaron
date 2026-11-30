@@ -105,6 +105,13 @@ export type PassPresent =
       amountPaidCents: number;
       /** The promotion code the buyer used, as the provider names it, or null for none. */
       promotionCode: string | null;
+      /**
+       * What the provider says has been refunded of the payment now, in cents, by anyone: a
+       * refund of ours or one made by hand in the provider's dashboard. 0 when nothing was charged.
+       */
+      refundedCents: number;
+      /** Whether the provider says the payment has been disputed with the buyer's bank. */
+      disputed: boolean;
     };
 
 /** A provider customer's plan as the provider gives it now. */
