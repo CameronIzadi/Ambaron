@@ -58,7 +58,7 @@ async function addAction(
   scope: Scope,
   kind: ActionKind,
   payload: Record<string, unknown> = {},
-  // An email to a dealer is written approved and moves forward from there (0011's trigger).
+  // An email to a dealer is written approved and moves forward from there (0012's trigger).
   status: ActionStatus = kind === "email.send" ? "approved" : "sent",
 ): Promise<string> {
   const [row] = await scope.run((tx) =>
@@ -887,6 +887,9 @@ describe("the run role's rights on what listings, searches and plans need", () =
       { expiresAt: new Date(Date.now() + 365 * 86_400_000) },
       { lastSeenAt: new Date() },
       { similarMedian: 1 },
+      // The dealer's fee and how it is shown are facts of the car: only the check refreshes them.
+      { estimatedDealerFees: 0 },
+      { feeDisclosure: "no_dealer_fees" },
     ]) {
       expect(
         await refusal(scope.run((tx) => tx.update(listings).set(change).where(mine))),
@@ -945,6 +948,8 @@ describe("the run role's rights on what listings, searches and plans need", () =
       miles: 31_000,
       price: 27_100,
       priceWithFees: 28_000,
+      estimatedDealerFees: null,
+      feeDisclosure: "itemized",
       daysOnMarket: 12,
       listedAt: new Date(),
       inventoryType: "used",
@@ -1458,6 +1463,20 @@ describe("the run role's rights on what listings, searches and plans need", () =
     expect(await refusal(car({ pageUrl: "https://dealer.example/a b" }))).toContain(
       "listings_page_url_check",
     );
+    // How the dealer shows its fees is one of Visor's five words, written exactly, or nothing,
+    // whoever writes it.
+    for (const word of ["hidden", "Itemized", "itemized ", "no dealer fees", ""]) {
+      expect(await refusal(car({ feeDisclosure: word })), JSON.stringify(word)).toContain(
+        "listings_fee_disclosure_check",
+      );
+      expect(await refusal(owned({ feeDisclosure: word })), JSON.stringify(word)).toContain(
+        "listings_fee_disclosure_check",
+      );
+    }
+    for (const word of ["itemized", "included", "added", "no_dealer_fees", "not_disclosed"]) {
+      await car({ feeDisclosure: word, estimatedDealerFees: 999 });
+    }
+    await car({ feeDisclosure: null, estimatedDealerFees: null });
     // One row for a car in one search.
     const vin = unique("VIN");
     await car({ vin });
@@ -1740,7 +1759,7 @@ describe("the dealer channel's tables", () => {
     const [me] = await rowsOf<{ name: string }>(sql`select current_user::text as name`);
     expect(fn).toEqual({
       definer: true,
-      config: ["search_path=pg_catalog, public"],
+      config: ["search_path=pg_catalog, pg_temp"],
       owner: me?.name,
       returns: "trigger",
       run_executes: false,

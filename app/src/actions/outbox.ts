@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import {
   allowContactCard,
   allowMessageToCustomer,
@@ -24,12 +24,14 @@ import {
   conversations,
   customers,
   messages,
+  searches,
   type Trust,
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
 import { dealerEmailFor } from "../dealers/outgoing.js";
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
 import { threadById } from "../dealers/threads.js";
+import { storedCarCardLines } from "../estimate/listing.js";
 import {
   type ListingRow,
   loadListings,
@@ -223,6 +225,25 @@ export function inCarOrder(
 ): string {
   const cardWords = cards.map((card) => card.text);
   return (wordsFirst ? [words, ...cardWords] : [...cardWords, words]).join("\n\n");
+}
+
+/**
+ * The ZIP code of each row's own search, by search id, read in the buyer's scope: the estimate
+ * on a card is for the place the buyer searched from (docs/estimate.md, "The card and the tool").
+ */
+async function searchZips(
+  tx: Tx,
+  rows: readonly Pick<ListingRow, "searchId">[],
+): Promise<Map<string, string>> {
+  const ids = [...new Set(rows.map((row) => row.searchId))];
+  if (ids.length === 0) {
+    return new Map();
+  }
+  const found = await tx
+    .select({ id: searches.id, postalCode: searches.postalCode })
+    .from(searches)
+    .where(inArray(searches.id, ids));
+  return new Map(found.map((search) => [search.id, search.postalCode]));
 }
 
 /**
@@ -1079,6 +1100,7 @@ export class Outbox {
     }
     const [customer] = await tx.select({ timezone: customers.timezone }).from(customers).limit(1);
     const timezone = customer?.timezone ?? "America/New_York";
+    const zips = await searchZips(tx, rows);
     let number = named.numbered ? await nextListNumber(tx, now) : undefined;
     const cards: ResolvedCars["cards"] = [];
     const shown: ResolvedCars["shown"] = [];
@@ -1111,6 +1133,9 @@ export class Outbox {
             // Both figures of the drop are the stored row's, read at this moment.
             dropFrom: item.drop ? row.shownPrice : undefined,
             photosMinForReal: this.deps.photosMinForReal,
+            // Worked out now, from the row as stored and the ZIP code of the row's own search,
+            // and never stored: a card sent next year uses next year's rates.
+            estimateLines: storedCarCardLines(row, zips.get(row.searchId), now),
           },
         ),
       });

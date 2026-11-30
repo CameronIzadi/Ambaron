@@ -134,6 +134,7 @@ export type ToolLabel =
   | "searching"
   | "shopping"
   | "plan"
+  | "estimating"
   | "tracking"
   | "remembering"
   | "talk only";

@@ -33,7 +33,7 @@ const ts = (name: string) => timestamp(name, { withTimezone: true });
  *
  * "dealer" is a dealer's email (the dealer channel, docs/dealers.md). Its event is stored and
  * starts no model run yet, and it is offered no tool. events_trust_check and runs_trust_check
- * (drizzle/0011_dealer_channel_rights.sql) name these five, and test/db-rights.test.ts holds
+ * (drizzle/0012_dealer_channel_rights.sql) name these five, and test/db-rights.test.ts holds
  * the two to each other. It writes no task and no observation either.
  */
 export type Trust = "customer" | "third_party" | "system" | "alert" | "dealer";
@@ -600,6 +600,8 @@ export const listings = pgTable(
     /** Whole dollars. */
     price: integer("price"),
     priceWithFees: integer("price_with_fees"),
+    estimatedDealerFees: integer("estimated_dealer_fees"),
+    feeDisclosure: text("fee_disclosure"),
     daysOnMarket: integer("days_on_market"),
     listedAt: ts("listed_at"),
     inventoryType: text("inventory_type"),

@@ -45,6 +45,8 @@ function facts(listing: CleanListing) {
     miles: listing.miles,
     price: listing.price,
     priceWithFees: listing.priceWithFees,
+    estimatedDealerFees: listing.estimatedDealerFees,
+    feeDisclosure: listing.feeDisclosure,
     daysOnMarket: listing.daysOnMarket,
     listedAt: listing.listedAt,
     inventoryType: listing.inventoryType,

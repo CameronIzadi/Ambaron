@@ -258,9 +258,81 @@ describe("what an estimate must hold, besides its sums", () => {
         "the reason it is unavailable is not a known one",
       );
     }
-    for (const reason of ["not_florida", "no_price", "unknown_zip"] as const) {
+    for (const reason of ["not_florida", "no_price", "unknown_zip", "no_single_rate"] as const) {
       expect(estimateFault({ available: false, reason })).toBeUndefined();
     }
+  });
+
+  it("finds an estimate whose coverage is neither full nor tax only", () => {
+    expect(good.coverage).toBe("full");
+    for (const coverage of [undefined, "", "partial", "toString"]) {
+      expect(estimateFault({ ...good, coverage } as never), String(coverage)).toBe(
+        "the coverage is not a known one",
+      );
+    }
+  });
+});
+
+describe("what a tax-only estimate must hold", () => {
+  const price = { kind: "price", low: 30_000, high: 30_000, source: { from: "listing" } } as const;
+  const tax = {
+    kind: "sales_tax",
+    low: 1_875,
+    high: 1_875,
+    source: { from: "table", source: { citation: "a test", readOn: "2026-11-29" } },
+  } as const;
+  type Made = Extract<OutTheDoorEstimate, { available: true }>;
+  const taxOnly = (lines: Made["lines"], assumptions: Made["assumptions"] = []) =>
+    ({
+      available: true,
+      coverage: "tax_only",
+      low: lines.reduce((sum, line) => sum + line.low, 0),
+      high: lines.reduce((sum, line) => sum + line.high, 0),
+      lines,
+      assumptions,
+    }) as OutTheDoorEstimate;
+
+  it("passes as the price and one sales tax line, with no state fees line", () => {
+    expect(estimateFault(taxOnly([price, tax]))).toBeUndefined();
+  });
+
+  it("finds any other line, a missing tax line, a second one or an assumption", () => {
+    const fees = { ...tax, kind: "state_fees" } as const;
+    const surtax = { ...tax, kind: "county_surtax", low: 50, high: 50 } as const;
+    const shipping = { kind: "shipping", low: 400, high: 800, source: { from: "input" } } as const;
+    for (const lines of [
+      [price],
+      [price, fees],
+      [price, tax, tax],
+      [price, tax, fees],
+      [price, tax, surtax],
+      [price, tax, shipping],
+      [price, surtax, tax],
+    ]) {
+      expect(estimateFault(taxOnly(lines as never)), lines.map((l) => l.kind).join()).toBe(
+        "a tax-only estimate is not the price and one sales tax line",
+      );
+    }
+    expect(estimateFault(taxOnly([price, tax], ["plate_unknown"] as never))).toBe(
+      "a tax-only estimate assumes something",
+    );
+  });
+
+  it("holds a tax-only estimate to the checks every estimate has", () => {
+    const made = taxOnly([price, tax]);
+    if (!made.available) {
+      throw new Error("expected an estimate");
+    }
+    expect(estimateFault({ ...made, high: made.high + 1 })).toBe(
+      "the totals are not the sums of the lines",
+    );
+    expect(estimateFault(taxOnly([tax, price]))).toBe("the first line is not the price");
+    expect(estimateFault(taxOnly([{ ...price, low: 0, high: 0 }, tax]))).toBe(
+      "the price is not above zero",
+    );
+    expect(
+      estimateFault({ ...made, lines: [price, { ...tax, low: 1.5 }] } as OutTheDoorEstimate),
+    ).toBe("a line is not two whole amounts, low first");
   });
 });
 

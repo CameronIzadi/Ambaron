@@ -33,6 +33,7 @@ const LABEL_ORDER: readonly Exclude<RunLabel, "talk only">[] = [
   "searching",
   "shopping",
   "plan",
+  "estimating",
   "tracking",
   "remembering",
 ];

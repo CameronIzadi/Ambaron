@@ -50,8 +50,9 @@ export interface FeeTable {
   salesTaxRate: Sourced<number>;
   /**
    * The county surtax, by the buyer's ZIP code. A ZIP can cross counties, so each ZIP answers
-   * with a low and a high rate (equal when it lies in one county). A ZIP that is not a key is
-   * not known, and the estimate is then unavailable.
+   * with a low and a high rate (equal when it lies in one county). What an estimator does with
+   * a ZIP that is not a key is its own: the real one (estimator.ts) gives a Florida ZIP code
+   * that is not a key the full range of the year's county rates, with zip_county_unknown.
    */
   surtaxByZip: Sourced<Readonly<Record<string, RateRange>>>;
   /** The part of the price the surtax applies to, in whole dollars: the first $5,000 in Florida. */
@@ -108,12 +109,21 @@ export interface OutTheDoorInput {
 
 /** Why no estimate could be made. Fixed reasons, for fixed wording. */
 export type UnavailableReason =
-  /** The dealer is not in a state whose table is built. */
+  /**
+   * The dealer is not in a state whose table is built. Only the stand-in returns it: the real
+   * estimator gives a pair that is not Florida and Florida a tax-only estimate, or no_single_rate.
+   */
   | "not_florida"
   /** The listing has no price. */
   | "no_price"
   /** The buyer's ZIP code is not in the table. */
-  | "unknown_zip";
+  | "unknown_zip"
+  /**
+   * Buyer and dealer are not both in Florida, and the buyer's state has no single sales tax rate
+   * that is a fair statement of the tax on a car (local taxes apply, a cap or two rates, or
+   * another tax in its place), so no line is given.
+   */
+  | "no_single_rate";
 
 export type EstimateLineKind =
   | "price"
@@ -146,12 +156,25 @@ export type Assumption =
   /** Whether the buyer has a plate is not known, so the state fees span both cases. */
   | "plate_unknown"
   /** The buyer's ZIP code crosses counties, so the surtax is a range. */
-  | "zip_crosses_counties";
+  | "zip_crosses_counties"
+  /**
+   * The buyer's ZIP code is in Florida and the county table does not hold it (a ZIP code of
+   * post-office boxes, say), so the surtax spans nothing to the state's highest county rate.
+   */
+  | "zip_county_unknown";
+
+/**
+ * How much of what the buyer would pay an estimate covers. A full one is the out-the-door
+ * estimate, for a buyer and a dealer both in Florida. A tax-only one is the price with the
+ * buyer's own state's base sales tax and nothing else, for any other pair, labelled as tax only.
+ */
+export type Coverage = "full" | "tax_only";
 
 export type OutTheDoorEstimate =
   | { available: false; reason: UnavailableReason }
   | {
       available: true;
+      coverage: Coverage;
       /** The total at the low end, in whole dollars: the sum of every line's low. */
       low: number;
       /** The total at the high end: the sum of every line's high. */
@@ -166,14 +189,22 @@ export interface Estimator {
   estimate(input: OutTheDoorInput): OutTheDoorEstimate;
 }
 
-const REASONS: readonly UnavailableReason[] = ["not_florida", "no_price", "unknown_zip"];
+const REASONS: readonly UnavailableReason[] = [
+  "not_florida",
+  "no_price",
+  "unknown_zip",
+  "no_single_rate",
+];
 
 /**
  * The shape every estimate an Estimator returns must have, real or stand-in. An unavailable one
- * names one of the three known reasons. An available one has totals of whole dollars that are
- * not negative, low at most high; exactly one price line, first, whose amounts are above zero;
- * every line in whole dollars that are not negative, low at most high; at least one sales_tax
- * line and one state_fees line; and totals that are the sums of the lines' lows and highs.
+ * names one of the four known reasons. An available one says which coverage it is and has
+ * totals of whole dollars that are not negative, low at most high; exactly one price line,
+ * first, whose amounts are above zero; every line in whole dollars that are not negative, low at
+ * most high; and totals that are the sums of the lines' lows and highs. A full one has at least
+ * one sales_tax line and one state_fees line. A tax-only one is exactly two lines, the price and
+ * then one sales_tax line, and assumes nothing: no dealer's fee, surtax, state fees or extra
+ * line is in it, so none of the assumptions can be.
  *
  * It checks the shape only, not the arithmetic: it cannot tell whether a tax, a surtax or a fee
  * is the right amount for the price, the ZIP code and the table. That is for the real
@@ -185,6 +216,9 @@ export function estimateFault(estimate: OutTheDoorEstimate): string | undefined 
     return REASONS.includes(estimate.reason)
       ? undefined
       : "the reason it is unavailable is not a known one";
+  }
+  if (estimate.coverage !== "full" && estimate.coverage !== "tax_only") {
+    return "the coverage is not a known one";
   }
   const whole = (amount: number) => Number.isSafeInteger(amount) && amount >= 0;
   if (!whole(estimate.low) || !whole(estimate.high) || estimate.low > estimate.high) {
@@ -204,9 +238,18 @@ export function estimateFault(estimate: OutTheDoorEstimate): string | undefined 
   if (estimate.lines[0].low <= 0) {
     return "the price is not above zero";
   }
-  const kinds = new Set(estimate.lines.map((line) => line.kind));
-  if (!kinds.has("sales_tax") || !kinds.has("state_fees")) {
-    return "there is no sales tax line or no state fees line";
+  if (estimate.coverage === "full") {
+    const kinds = new Set(estimate.lines.map((line) => line.kind));
+    if (!kinds.has("sales_tax") || !kinds.has("state_fees")) {
+      return "there is no sales tax line or no state fees line";
+    }
+  } else {
+    if (estimate.lines.length !== 2 || estimate.lines[1]?.kind !== "sales_tax") {
+      return "a tax-only estimate is not the price and one sales tax line";
+    }
+    if (estimate.assumptions.length > 0) {
+      return "a tax-only estimate assumes something";
+    }
   }
   const lows = estimate.lines.reduce((sum, line) => sum + line.low, 0);
   const highs = estimate.lines.reduce((sum, line) => sum + line.high, 0);
