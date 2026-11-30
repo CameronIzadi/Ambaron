@@ -40,13 +40,13 @@ Set on the server's Environment page in Render. The first seven are asked for wh
 
 | Setting                                                                       | What it is                                                                       | Where it comes from                                                                                                        | Set at step |
 | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| `PUBLIC_BASE_URL`                                                             | the server's public address, `https://` and the domain, with no slash at the end | the domain of step 1                                                                                                       | 5           |
-| `DATABASE_URL`                                                                | the database's address                                                           | Neon, the `production` branch, the **direct** address (step 2)                                                             | 5           |
-| `AMBARON_VAULT_KEY`                                                           | the key that seals sign-in links, approval links and plan links                  | made on Cameron's own machine in step 3. Made once and kept: with a different key, every link already texted stops working | 5           |
-| `OPENAI_API_KEY`                                                              | the models                                                                       | OpenAI's dashboard: a key made for the server, not the one on the laptop                                                   | 5           |
-| `LINQ_API_KEY`                                                                | texting                                                                          | Linq's dashboard                                                                                                           | 5           |
-| `LINQ_FROM_NUMBER`                                                            | Ambaron's own number, with `+` and the country code                              | Linq's dashboard                                                                                                           | 5           |
-| `LINQ_WEBHOOK_SECRET`                                                         | proves a delivery came from Linq                                                 | Linq returns it when the webhook of step 4 is made                                                                         | 5           |
+| `PUBLIC_BASE_URL`                                                             | the server's public address, `https://` and the domain, with no slash at the end | the domain of step 1                                                                                                       | 4           |
+| `DATABASE_URL`                                                                | the database's address                                                           | Neon, the `production` branch, the **direct** address (step 2)                                                             | 4           |
+| `AMBARON_VAULT_KEY`                                                           | the key that seals sign-in links, approval links and plan links                  | made on Cameron's own machine in step 3. Made once and kept: with a different key, every link already texted stops working | 4           |
+| `OPENAI_API_KEY`                                                              | the models                                                                       | OpenAI's dashboard: a key made for the server, not the one on the laptop                                                   | 4           |
+| `LINQ_API_KEY`                                                                | texting                                                                          | Linq's dashboard                                                                                                           | 4           |
+| `LINQ_FROM_NUMBER`                                                            | Ambaron's own number, with `+` and the country code                              | Linq's dashboard                                                                                                           | 4           |
+| `LINQ_WEBHOOK_SECRET`                                                         | proves a delivery came from Linq                                                 | a stand-in made in step 3 at first; then the secret Linq returns when the webhook of step 6 is made                        | 4, then 6   |
 | `LISTINGS`, `VISOR_API_KEY`                                                   | car listings. `LISTINGS` is `visor`                                              | Visor's dashboard                                                                                                          | 9           |
 | `PAYMENTS`, `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PLUS`, `STRIPE_WEBHOOK_SECRET` | Plus. `PAYMENTS` is `stripe`. All four together or none                          | Stripe's dashboard; the last comes from the endpoint of step 10                                                            | 10          |
 | `CONTACT_CARD`                                                                | `on` only once Ambaron's contact card has been set up with Linq                  | Linq                                                                                                                       | later       |
@@ -60,11 +60,15 @@ Every other setting has a default that suits launch. `app/.env.example` lists th
 node dist/settings-report.js
 ```
 
-It prints the names of the settings that are set and never a value, the names it does not recognise (a misspelt name would otherwise pass unnoticed), and then either that the settings are complete for production or the one sentence that says what is missing or wrong. The same check runs by itself at every deploy: a setting the server would refuse stops the deploy at its migration step, before anything takes traffic, with that sentence in the deploy's log.
+It prints the names of the settings that are set and never a secret's value, any name that looks like a misspelt setting (the server ignores a name it does not know, and says nothing), and then either that the settings check passed or the one sentence that says what is missing or wrong. The same check runs by itself at every deploy: a setting the server would refuse stops the deploy at its migration step, before anything takes traffic, with that sentence in the deploy's log.
+
+What it cannot tell: whether a key is the right one. A wrong OpenAI key, a Linq key for another line or a database address for the wrong branch all pass it, and show only when the thing is used.
 
 ## The steps
 
-Do them in this order. A site that is live early matters more than a finished one: Amazon asks for a live website before it lets dealer email out of its sandbox, and Stripe checks the business against one. Steps 1 to 6 put the site and texting on the public address. Everything after can follow in any order.
+Do them in this order. A site that is live early matters more than a finished one: Amazon asks for a live website before it lets dealer email out of its sandbox, and Stripe checks the business against one. Steps 1 to 7 put the site and texting on the public address. Everything after can follow in any order.
+
+**Run every command that shows or takes a secret in a terminal of your own, never through an AI session.** A session sees whatever its terminal prints. That is steps 3, 6 and 8.
 
 ### 1. The domain
 
@@ -84,39 +88,32 @@ Check: the registrar shows the domain as yours.
    - `production`, direct: this is `DATABASE_URL`.
    - `test`, direct: this is `TEST_DATABASE_URL`.
 
+The two addresses differ in their host name. Label them in the password manager so that they cannot be mixed up: the tests create and drop databases wherever `TEST_DATABASE_URL` points, and it must never be the production one.
+
 Why the direct address: the migrations and the tests need one, and at this size the server is better on it too. The smallest compute takes 112 connections and the server opens at most 10, or 20 while a deploy overlaps.
 
-Check: in Neon's SQL Editor, on the production branch, `select version();` answers with PostgreSQL 18. Keep both addresses in the password manager, not in a file in the repository.
+Check: in Neon's SQL Editor, on the production branch, `select version();` answers with PostgreSQL 18. That shows the branch exists and its version, no more: whether Neon lets its owner role do what the migrations need is first seen at step 4.
 
-### 3. The vault key
+### 3. Two keys made on your own machine
 
-On your own machine:
+In your own terminal, twice:
 
 ```powershell
 openssl rand -base64 32
 ```
 
-The one line it prints is `AMBARON_VAULT_KEY`. Put it in the password manager at once. It is made once: if it is ever lost or changed, every sign-in link and plan link already sent stops working, and nothing else breaks.
+- The first line it prints is `AMBARON_VAULT_KEY`. Put it in the password manager at once. It is made once: if it is ever lost or changed, every sign-in link and plan link already sent stops working, and nothing else breaks.
+- The second is a stand-in for `LINQ_WEBHOOK_SECRET`, used only until step 6. The server will not start without some value there, and Linq can only be given the server's address once it answers. A random value means nobody can forge a delivery in the meantime.
 
-Check: the line is 44 characters and ends in `=`.
+Check: each line is 44 characters and ends in `=`.
 
-### 4. The Linq webhook
+### 4. The server, on Render
 
-Linq must be told where to deliver buyers' texts, and it answers with the secret that proves a delivery is its own. The address is the public one of step 1, though nothing answers there yet:
-
-```powershell
-linq webhooks create --url "https://ambaron.ai/webhooks/linq?version=2026-02-03" --events message.received,message.failed
-```
-
-The `?version=2026-02-03` is part of the address: the server reads deliveries in that layout. The signing secret in Linq's answer is `LINQ_WEBHOOK_SECRET`. If the answer does not show one, look in Linq's dashboard under the webhook: what the command prints was not seen when this was written.
-
-Check: `linq webhooks list` shows the subscription with both events.
-
-### 5. The server, on Render
+First, on GitHub: the branch `main` of `CameronIzadi/Ambaron` shows a file `render.yaml` at the top. It is there once the piece of work that wrote this runbook has been merged. Without it Render has nothing to read.
 
 1. Sign in to Render with GitHub and let it see the repository `CameronIzadi/Ambaron`.
 2. New, then Blueprint. Connect the repository, give the Blueprint a name, choose the branch `main`. Render reads `render.yaml` and shows one web service, `ambaron`.
-3. It asks for the seven settings that `render.yaml` marks `sync: false`. Paste each from where the table above says. `PUBLIC_BASE_URL` is `https://ambaron.ai`.
+3. It asks for the seven settings that `render.yaml` marks `sync: false`. Paste each from where the table above says. `PUBLIC_BASE_URL` is `https://ambaron.ai`. `LINQ_WEBHOOK_SECRET` is the stand-in of step 3.
 4. Deploy Blueprint. The first deploy starts at once.
 
 What happens, and what to look for in the deploy's log:
@@ -128,14 +125,14 @@ What happens, and what to look for in the deploy's log:
 Check, with the address Render gave the service (it ends in `.onrender.com`):
 
 ```powershell
-curl.exe -s https://THE-SERVICE-NAME.onrender.com/health
+curl.exe -sS https://THE-SERVICE-NAME.onrender.com/health
 ```
 
 answers `{"ok":true}`. Then run the settings check from "The settings" above in the service's Shell page.
 
-If the first deploy fails at the migration with a sentence about the role `ambaron_app`, stop and give the sentence to the lead session. That step is where a hosted database first meets code that has only run on a database on one machine.
+If the first deploy fails at the migration with a sentence about the role `ambaron_app`, or with `The migration failed:` and only a kind of error and a code, stop and give the line to the lead session. That step is where a hosted database first meets code that has only run on a database on one machine.
 
-### 6. The public address
+### 5. The public address
 
 1. On the service: Settings, Custom Domains, Add Custom Domain, `ambaron.ai`. Render adds `www.ambaron.ai` as a redirect to it.
 2. At the registrar, add the records Render shows:
@@ -147,65 +144,83 @@ If the first deploy fails at the migration with a sentence about the role `ambar
 Check:
 
 ```powershell
-curl.exe -s https://ambaron.ai/health
+curl.exe -sS https://ambaron.ai/health
 ```
 
 answers `{"ok":true}`, and `https://ambaron.ai` in a browser shows the home page with its one email field.
+
+### 6. The Linq webhook
+
+Now that the address answers, tell Linq where to deliver buyers' texts. In your own terminal:
+
+```powershell
+linq webhooks create --url "https://ambaron.ai/webhooks/linq?version=2026-02-03" --events "message.received,message.failed"
+```
+
+The `?version=2026-02-03` is part of the address: the server reads deliveries in that layout and refuses any other. The signing secret in Linq's answer is the real `LINQ_WEBHOOK_SECRET`. What the command prints was not seen when this was written: if the answer shows no secret, it is in Linq's dashboard under the webhook.
+
+On the service's Environment page in Render, replace `LINQ_WEBHOOK_SECRET` with it and save. Saving starts a deploy.
+
+Check: `linq webhooks list` shows the subscription with both events, and the deploy ends healthy. Whether Linq's deliveries are then accepted is what step 7 shows: until a real text has been answered, this step is not proved.
 
 ### 7. The first live proofs
 
 These are the lead session's to run, with Cameron's go-ahead for each, because they text a real phone. They are the tests left over from 2026-11-28, now on the hosted server:
 
-1. Sign up on `https://ambaron.ai` with an email, text the code from Cameron's phone, and get the fixed welcome. This is the first delivery signed by Linq's own servers.
+1. Sign up on `https://ambaron.ai` with an email, text the code from Cameron's phone, and get the fixed welcome. This is the first delivery signed by Linq's own servers, and the proof that step 6's secret and layout are right.
 2. Ask for a car and get an answer. This is the first text answered by the worker pool on a hosted server.
-3. Look in the server's log for one line that begins `account: the header named by CLIENT_ADDRESS_HEADER`. **If it is there, the setting names the wrong header for Render**, and every visitor is being held only to the limit on all sign-ups: tell the lead session. That `true-client-ip` is the right header was read from answers by Render's staff, not from Render's documentation, and this is where it is first seen.
+3. Look in the server's log for one line that begins `account: the header named by CLIENT_ADDRESS_HEADER`. **If it is there, the setting names the wrong header for Render**, and every visitor is being held only to the limit on all sign-ups: tell the lead session.
+4. Sign up once more from a different network (a phone off Wi-Fi). The lead then looks in the database at the two sign-ups' address marks, which are hashes and not addresses: two different marks mean the server tells visitors apart. The line of point 3 being absent shows only that the header held some public address, not that it was the visitor's. That `true-client-ip` is the right header was read from answers by Render's staff, not from Render's documentation, and this is where it is first seen.
 
-Check: the welcome and one answer arrive on the phone, and that log line is absent.
+Check: the welcome and one answer arrive on the phone, the log line is absent, and the two marks differ.
 
 ### 8. The checks on GitHub
 
-`.github/workflows/checks.yml` runs the tests after every merge into `agent-build` or `main`: once on the in-process database, once on a PostgreSQL the job starts for itself. Neither needs anything from you. A third job runs them on Neon's `test` branch once the repository knows its address:
+`.github/workflows/checks.yml` runs the tests on GitHub after every merge into `agent-build` or `main` that changes the app: once on the in-process database, once on a PostgreSQL the job starts for itself. Neither needs anything from you. A third job runs them on Neon's `test` branch once the repository knows its address. In your own terminal:
 
 ```powershell
 gh secret set TEST_DATABASE_URL -R CameronIzadi/Ambaron
 ```
 
-It asks for the value: paste the `test` branch's direct address from step 2. The value is encrypted on your machine before it is sent and cannot be read back.
+It asks for the value: paste the **`test`** branch's direct address from step 2, never production's. The value is encrypted on your machine before it is sent and cannot be read back.
 
-Check: after the next merge, the Actions page of the repository shows "Checks after a merge" with three green jobs. Before the secret is set, the third job is green too and says in one line that it had nothing to run against. A failure sends an email from GitHub and never holds a merge.
+Check: after the next merge that changes the app, the Actions page of the repository shows "Checks after a merge" with three green jobs. Open the third, "Tests on the hosted test branch": its step "Run the tests on the hosted test branch" must have run. Before the secret is set that job is green too, and its one step says the hosted database was NOT tested: green there means nothing by itself. A failure sends an email from GitHub and never holds a merge.
 
-The lead session can also run the same tests on the `test` branch from this machine, once, to see the hosted database take the migrations as an owner that is not a superuser:
+The lead session can also have the same tests run on the `test` branch from this machine, once, to see the hosted database take the migrations as an owner that is not a superuser. Cameron runs it in his own terminal, from the `app` folder, so that the address is never in a session's sight:
 
 ```powershell
-$env:TEST_DATABASE_URL = Read-Host "The test branch's direct address"
+$env:TEST_DATABASE_URL = [System.Net.NetworkCredential]::new("", (Read-Host -AsSecureString "The test branch's direct address")).Password
 npx --no -- vitest run --maxWorkers=4
 Remove-Item Env:TEST_DATABASE_URL
 ```
 
-from the `app` folder. `Read-Host` keeps the address out of the command's own text.
+`Read-Host -AsSecureString` shows dots in place of what is pasted. The last lines the tests print (how many passed) are what to give the lead.
 
 ### 9. Listings
 
 On the service's Environment page add `LISTINGS` with the value `visor`, and `VISOR_API_KEY`. Saving starts a deploy.
 
-Check: the settings check lists both names and says the settings are complete; then the lead session saves a search from the phone and gets cars.
+Check: the settings check lists both names and passes; then the lead session saves a search from the phone and gets cars.
 
 ### 10. Payments, in Stripe's test mode first
+
+**Do this before any real buyer is on the server, or leave it until live mode.** While test keys are in place, anyone who asks for Plus is bound to a customer in Stripe's test mode, and a test payment gives them Plus for real. Putting the live keys in later does not undo that: the server would go on asking Stripe about a test customer with a live key, and be refused. No command clears such a binding today. So the proof below is run by the lead with one buyer of its own, and before live keys go in the lead removes that buyer's billing row and sets their plan back by hand in the database. That is a gap, listed at the end of this file for Cameron.
 
 1. In Stripe's dashboard, in the test environment that holds the Plus price, add a webhook endpoint (under Developers; the dashboard's labels were not checked) at `https://ambaron.ai/webhooks/stripe`, for these events:
    `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`.
 2. The endpoint's signing secret is `STRIPE_WEBHOOK_SECRET`. It is not the secret that `stripe listen` printed on the laptop: each endpoint has its own.
-3. On the service's Environment page add all four together: `PAYMENTS` with the value `stripe`, `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PLUS`, `STRIPE_WEBHOOK_SECRET`. The key, the price and the endpoint must all be in the same test environment of the Stripe account: a price from another one is refused.
+3. Look at the Plus price itself in Stripe: it is $20 a month, the amount the server tells buyers (`PLUS_PRICE_DOLLARS`). The server does not compare the two.
+4. On the service's Environment page add all four together: `PAYMENTS` with the value `stripe`, `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PLUS`, `STRIPE_WEBHOOK_SECRET`. The key, the price and the endpoint must all be in the same test environment of the Stripe account: a price from another one is refused.
 
-Check: the settings check; then the lead session asks for Plus from the phone, pays with Stripe's published test card, and the plan changes. This is the first delivery signed by Stripe's own servers.
+Check: the settings check; then the lead session asks for Plus from the phone, pays with Stripe's published test card, and the plan changes; then texts `cancel plus`, cancels on Stripe's page, and the plan goes back when the period ends in Stripe's test clock or is ended there by hand. These are the first deliveries signed by Stripe's own servers, and the first time the page that cancels has been tried.
 
-Live mode is the same three settings from Stripe's live side and a second endpoint there, after Stripe has verified the business. It is not done until Cameron says so.
+Live mode is the same three settings from Stripe's live side and a second endpoint there, after Stripe has verified the business and after the test buyer's binding has been cleared. It is not done until Cameron says so.
 
 ### 11. What waits, and on what
 
 - **A business mailbox on `ambaron.ai`.** Cameron will likely write to dealers from one. Its provider is not chosen. When it is, the provider's own MX, SPF and DKIM records go at the top of the domain. One DMARC record at `_dmarc.ambaron.ai` then covers the mailbox and `deals.ambaron.ai` together unless `deals` is given its own, so the two sets of records have to be written to agree: add the mailbox's records first, and write the DMARC record once, for both.
-- **Dealer email, on `deals.ambaron.ai`.** It waits on the Buying Pass being switched on, on Amazon's approval, and on counsel's review of the pass's terms. The steps are in `docs/dealers.md`, "Setting up Amazon SES": do them from there, where each step says whether it was confirmed on one of Amazon's pages. In short, four kinds of DNS record, all for Amazon SES in one region: the three DKIM records SES issues for `deals.ambaron.ai`; an MX and an SPF record for a mail-from subdomain such as `mail.deals.ambaron.ai`; the DMARC record above; and an MX on `deals.ambaron.ai` itself for mail coming in. No A record. The server's settings for it (`DEALER_EMAIL`, `DEALER_EMAIL_DOMAIN`, `DEALER_EMAIL_FROM_NAME` and the `SES_` ones) are given all together or not at all, and `DEALER_EMAIL` stays `off` until then. Nothing of it has met Amazon.
-- **Dealer invites.** An invite link is made by a command, never by a page: `npm run dealers`, built by the Buying Pass's part of the code. It is run from a checkout of the repository on Cameron's machine, not on the server, against the production database. It needs four settings (`DATABASE_URL`, `PUBLIC_BASE_URL`, `LISTINGS` and `VISOR_API_KEY`), and they are kept in a file outside the repository that an AI session is told never to open: the session that reads his mailbox runs the command with that file named on the command line, writes a draft with the link, and Cameron reads the draft and presses send. No code sends an invitation. The exact command and its verbs are in that part's own report and in `docs/dealers.md` once it is merged: copy them from there.
+- **Dealer email, on `deals.ambaron.ai`.** It waits on the Buying Pass being switched on, on Amazon's approval, and on counsel's review of the pass's terms. The steps are in `docs/dealers.md`, "Setting up Amazon SES": do them from there, where each step says whether it was confirmed on one of Amazon's pages. In short, four kinds of DNS record, all for Amazon SES in one region: the three DKIM records SES issues for `deals.ambaron.ai`; an MX and an SPF record for a mail-from subdomain such as `mail.deals.ambaron.ai`; the DMARC record above; and an MX on `deals.ambaron.ai` itself for mail coming in. No A record. The server's settings for it (`DEALER_EMAIL`, `DEALER_EMAIL_DOMAIN`, `DEALER_EMAIL_FROM_NAME` and the `SES_` ones) are given all together or not at all, and `DEALER_EMAIL` stays `off` until then. One point of order those steps do not make: the server answers Amazon's request to confirm its subscription only once those settings are in place and deployed, so they go in before the subscription is made. Nothing of it has met Amazon.
+- **Dealer invites.** An invite link will be made by a command, never by a page: `npm run dealers`, which the Buying Pass's part of the code is building and which is not in the repository yet. It is to be run from a checkout of the repository on Cameron's machine, not on the server, against the production database. It needs four settings (`DATABASE_URL`, `PUBLIC_BASE_URL`, `LISTINGS` and `VISOR_API_KEY`), and they are kept in a file outside the repository that an AI session is told never to open: the session that reads his mailbox runs the command with that file named on the command line, writes a draft with the link, and Cameron reads the draft and presses send. No code sends an invitation. The exact command and its verbs come with that part's own report and `docs/dealers.md`: copy them from there when it is merged.
 - **Stripe's live mode,** on Stripe's verification of the business.
 - **The Buying Pass's sales** (`PASS_SALES`). Production refuses to start with it on until dealer outreach is built.
 - **A second Linq line.** One line carries the pilot's 20 contacts free, and about 2,800 buyers when paid for. Nothing in the code shares buyers across lines.
@@ -214,7 +229,7 @@ Live mode is the same three settings from Stripe's live side and a second endpoi
 
 `render.yaml` sets `autoDeployTrigger` to `off`: a merge into `main` deploys nothing by itself. To deploy, open the service in Render and start a manual deploy of the latest commit. The label of that button was not checked when this was written.
 
-At each deploy Render builds, runs the migrations, starts the new server, waits for `/health`, moves traffic, and a minute later tells the old server to stop. The old server finishes the texts it is answering for up to 50 seconds (`STOP_GRACE_SECONDS`), puts back whatever is still unfinished for the new server to take at once, and exits. Its log ends with `Stopped: all running work finished.` or with one line that counts what was handed over. `maxShutdownDelaySeconds` in `render.yaml` is 60 and must stay at least five more than `STOP_GRACE_SECONDS`.
+At each deploy Render builds, runs the migrations, starts the new server, waits for `/health`, moves traffic, and a minute later tells the old server to stop. The old server finishes the texts it is answering for up to 50 seconds (`STOP_GRACE_SECONDS`), then puts back what is still unfinished for the new server to take within seconds, and exits. One kind of work is not handed over: a buyer's event whose text was being sent at that very moment keeps its hold, and the new server takes it ten minutes later, once the text's outcome has been settled as unknown. Its log ends with `Stopped: all running work finished.` or with one line that counts what was handed over, what was kept and whether a housekeeping pass was cut off. If the old server's log ends with neither, Render ended it before it was done, and its work waits the ten minutes. `maxShutdownDelaySeconds` in `render.yaml` is 60 and must stay at least five more than `STOP_GRACE_SECONDS`.
 
 Changing a setting on the Environment page starts a deploy as well.
 
@@ -222,10 +237,10 @@ When Cameron wants merges to deploy by themselves, change `autoDeployTrigger` to
 
 ## When something goes wrong
 
-- **A deploy stops at the migration.** Nothing changed for buyers: the version that was running still is. The log's last line says why, in one sentence. A sentence that names a setting is fixed on the Environment page. A sentence about the role `ambaron_app`, or the words `The migration failed:` followed by a kind of error and a code, goes to the lead session as written.
+- **A deploy stops at the migration.** The version that was running still is, and buyers notice nothing. The database is usually unchanged; it can have been migrated all the same, when the failure came after the migrations and before the step ended. The log's last line says why, in one sentence. A sentence that names a setting is fixed on the Environment page. A sentence about the role `ambaron_app`, or the words `The migration failed:` followed by a kind of error and a code, goes to the lead session as written.
 - **The new server never becomes healthy.** Render gives it 15 minutes and then cancels the deploy; the old version keeps serving. `/health` says one thing only: whether the server reached its database within two seconds.
 - **The running server turns unhealthy.** After 15 seconds Render stops sending it traffic, and after a minute restarts it. If the database is down, a restart does not help: look at Neon's status first.
-- **Going back a version.** Deploy the earlier commit again from the service's page (Render has a rollback for this; where it is was not checked). The migrations so far only add things, so earlier code runs on a later database. That stops being true the day a migration removes or renames something: its commit message will say so.
+- **Going back a version.** Deploy the earlier commit again from the service's page (Render has a rollback for this; where it is was not checked). Code is undone by that and the database is not: a migration is never run backwards. So go back only to a version that already had every migration the database has had, and ask the lead session when in doubt. One migration so far removed something (an old table, long before hosting).
 - **Restoring the database.** Neon: the branch, then Backup & Restore, then Restore from history, to a moment in time. It overwrites the branch and keeps the state before as a branch of its own. The history kept is one day unless changed (Settings, Postgres, History window: up to seven days on this plan, billed by size).
 - **Logs.** The service's Logs page keeps seven days and can be searched. A failure is logged as its kind and a code, in fixed words: never the error's own message, which could carry a buyer's words or the database's address.
 
@@ -251,13 +266,16 @@ Everything in this file past the laptop. In particular:
 - **The header `true-client-ip`** on a deployed server (step 7).
 - **A delivery signed by Linq's own servers, and one signed by Stripe's.** Both have only come through the providers' command-line tools on the laptop.
 - **A text with a picture.** Linq has refused every one; the cause is open and was put off on 2026-11-29.
-- **The checks on GitHub.** The workflow file can only run once it is on the default branch.
+- **The checks on GitHub.** The workflow has never run. Whether its two action versions and Node 26.13.1 resolve there, and whether its PostgreSQL is ready when the first step reaches it, are first seen at the first merge that carries it.
+- **Linq's command for the webhook.** What `linq webhooks create` prints, and whether Linq needs the address to answer when the webhook is made, were not seen. The steps are ordered so that the address answers first.
+- **Render's plan against these steps.** That the 512 MB service gets the step before a deploy and the Shell page was read on Render's pages, not seen.
 - **Node 26.13.1 on Render.** It is the version every test here ran on. If Render cannot install it, the build fails at once and says so: set `NODE_VERSION` in `render.yaml` and the line in `app/.node-version` to Render's own default (24.22.1 on 2026-11-29), and run the tests on that version before deploying.
 - **Whether a setting added by hand survives a later sync of the Blueprint.** Steps 9 and 10 add settings on the Environment page that `render.yaml` does not list. After the next deploy, look that they are still there.
 
 ## Choices made here that Cameron should confirm
 
 - **Deploys are started by hand** (`autoDeployTrigger: "off"`), so that a merge during the build of phase 1 puts nothing in front of buyers by itself.
+- **Stripe's test mode on the one hosted server binds whoever tries it to a test customer,** and nothing clears that binding but a change by hand in the database (step 10). Either the proof is run with one buyer of the lead's before real buyers arrive, as written, or a small command to clear a buyer's billing is built first.
 - **The server goes straight to `https://ambaron.ai`,** with no period on the `.onrender.com` address, so that the webhook addresses and the links buyers are texted never change.
 - **Node 26.13.1,** the version tested here, in place of Render's default.
 - **Nothing is done about the seven advisories** before hosting.

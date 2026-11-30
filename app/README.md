@@ -314,9 +314,9 @@ The server and `npm run db:migrate` read `.env` from this folder at start; a set
 
 Nothing is hosted yet. `docs/deploy.md` is the runbook: the accounts, every setting by name and where it comes from, the steps in order with a check after each, and what has never been run. `render.yaml` at the top of the repository is the server as Render is to run it (the 512 MB service in Virginia, the migrations as the step before each deploy, `/health` as the check, sixty seconds to stop), and `test/deploy-files.test.ts` holds that file to the code. The database is Neon's, with a `test` branch for the tests.
 
-`npm run settings`, or `node dist/settings-report.js` on the host, prints the names of the settings that are set and never a value, any name it does not recognise, and whether the loader accepts them.
+`npm run settings`, or `node dist/settings-report.js` on the host, prints the names of the settings that are set and never a secret's value, any name that looks like a misspelt setting, and whether the loader accepts them. The migration and that report also refuse what only the server would refuse at its start (production with no texting provider), and the loader now refuses a vault key that is not 32 bytes and a port above 65535, so a deploy with such settings stops before anything takes traffic.
 
-`.github/workflows/checks.yml` runs `npm run check` and the real-PostgreSQL tests on GitHub after every merge into `agent-build` or `main`, never on a pull request. It has not run: it can only run once it is on the default branch.
+`.github/workflows/checks.yml` runs `npm run check` and the real-PostgreSQL tests on GitHub after every merge into `agent-build` or `main`, never on a pull request. It has not run: it runs at the first push to either branch that carries it, and only when the push changes the app.
 
 The built server (compiled, development tools removed) used about 180 MB idle and 187 MB under 180 texts from 60 buyers on 2026-11-29, on this machine against PostgreSQL 18.7 with stand-ins for the providers.
 
