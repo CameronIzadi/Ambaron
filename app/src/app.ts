@@ -1,4 +1,5 @@
 import type { Handler, Hono } from "hono";
+import { helpGate } from "./account/help.js";
 import { Account } from "./account/service.js";
 import { welcomeGate } from "./account/welcome.js";
 import { Outbox } from "./actions/outbox.js";
@@ -484,6 +485,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     outbox,
     baseUrl: config.PUBLIC_BASE_URL,
     cap: config,
+    plans: config,
   });
   // What a search.found event does: code checks the event and the limits, and the alerts
   // model may send one alert or nothing.
@@ -536,6 +538,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   const gates: readonly MessageGate[] = overrides.gates ?? [
     optOutGate({ ...gateDeps, db }),
     ...(overrides.welcome === false ? [] : [welcomeGate(gateDeps)]),
+    helpGate(gateDeps),
     allowanceGate({ ...gateDeps, plans: billing, commands }),
   ];
   const runner = new Runner({
@@ -790,6 +793,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     return stopped;
   };
 
+  const dealerInvitePage: Ambaron["dealerInvitePage"] = {
+    readDealerInvite: (token) => readDealerInvite(db, token),
+    acceptDealerInvite: (input) =>
+      acceptDealerInvite(db, input, { ourMailDomain: config.DEALER_EMAIL_DOMAIN }),
+    confirmDealerAddress: (token) => confirmDealerAddress(db, token),
+  };
+
   const http = createHttpApp({
     router,
     approvals,
@@ -831,6 +841,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       settings: config,
       account: { baseUrl: config.PUBLIC_BASE_URL, lineNumber: linq?.fromNumber },
     },
+    dealerPages: dealerInvitePage,
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
     // A bounce or a complaint is recorded on the stored email and acted on: the dealer list's
     // no (docs/dealers.md). One that matches no stored email yet is held and applied later.
@@ -861,12 +872,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     billing,
     passes,
     dealerOutreach,
-    dealerInvitePage: {
-      readDealerInvite: (token) => readDealerInvite(db, token),
-      acceptDealerInvite: (input) =>
-        acceptDealerInvite(db, input, { ourMailDomain: config.DEALER_EMAIL_DOMAIN }),
-      confirmDealerAddress: (token) => confirmDealerAddress(db, token),
-    },
+    dealerInvitePage,
     commands,
     fakePayments,
     listings,

@@ -124,7 +124,7 @@ describe("the site's files", () => {
     expect(files.length).toBeGreaterThan(20);
     for (const file of [
       "site/css/fonts.css",
-      "site/css/plain.css",
+      "site/css/signin.css",
       "site/js/site.js",
       "site/img/p-01.jpg",
       "site/parts/shared/nav.html",

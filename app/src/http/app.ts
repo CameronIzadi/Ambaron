@@ -20,6 +20,7 @@ import { SNS_MAX_BODY_BYTES, type SnsVerifier } from "../dealers/sns.js";
 import type { Router } from "../events/router.js";
 import { InboundEvent, type PassChanged } from "../events/types.js";
 import { type AccountHttpDeps, registerAccount } from "./account.js";
+import { type DealerPagesDeps, registerDealerPages } from "./dealer-pages.js";
 import { registerDevViewer } from "./dev-viewer.js";
 import type { HealthCheck } from "./health.js";
 import { registerSite } from "./site.js";
@@ -84,6 +85,8 @@ export interface HttpDeps {
   account?: AccountHttpDeps | undefined;
   /** The waitlist's state form and invitation links (docs/waitlist.md). */
   waitlist?: WaitlistHttpDeps | undefined;
+  /** The pages behind a dealer's invite and confirmation links (docs/dealers.md), bound to the app. */
+  dealerPages?: DealerPagesDeps | undefined;
   /** The app's clock. Defaults to the system's. */
   now?: (() => Date) | undefined;
   /** Present only when Inngest is in use: its handler for /api/inngest. */
@@ -476,8 +479,11 @@ export function createHttpApp(deps: HttpDeps): Hono {
 
   if (deps.account) {
     // The public pages and the site's files, then the private pages, which share the stylesheets.
-    registerSite(app, { baseUrl: deps.account.baseUrl });
+    registerSite(app, { baseUrl: deps.account.baseUrl, now: deps.now });
     registerAccount(app, deps.account);
+    if (deps.dealerPages) {
+      registerDealerPages(app, { ...deps.dealerPages, baseUrl: deps.account.baseUrl });
+    }
   }
   if (deps.waitlist) {
     registerWaitlist(app, deps.waitlist);

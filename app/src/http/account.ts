@@ -6,14 +6,14 @@
 import { BlockList, isIP } from "node:net";
 import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { accountPage } from "../account/account-page.js";
 import {
-  accountPage,
   deadLinkPage,
   linkPage,
-  plainStylesheet,
   refusedPage,
   signInAskedPage,
   signInForm,
+  signInStylesheet,
   signUpDonePage,
   signUpForm,
   signUpLimitPage,
@@ -47,8 +47,21 @@ export interface AccountHttpDeps {
 export const PAGE_CSP = PRIVATE_CSP;
 export { fromThisSite };
 
-/** Every path of these pages. Each is a private page (src/site/policy.ts). */
-const PATHS = ["/signup", "/signin", `${SIGNIN_LINK_PATH}/*`, "/account", "/account/*", "/signout"];
+/**
+ * Every path of these pages, each a private page (src/site/policy.ts), with the page a refused form
+ * on it goes back to.
+ */
+const PATHS: readonly (readonly [path: string, back: string])[] = [
+  ["/signup", "/signup"],
+  ["/signin", "/signin"],
+  [`${SIGNIN_LINK_PATH}/*`, "/signin"],
+  ["/account", "/account"],
+  ["/account/*", "/account"],
+  ["/signout", "/account"],
+];
+
+/** Where POST /account/improve sends the buyer back: the switch's own block on the account page. */
+export const IMPROVE_DONE = "/account#privacy";
 
 /** While the named header gives no usable address, that is logged at most this often. */
 export const UNREAD_ADDRESS_LOG_EVERY_MS = 60 * 60_000;
@@ -214,9 +227,12 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   };
 
   // The pages' stylesheet is found now, so a missing file stops the start.
-  plainStylesheet();
-  for (const path of PATHS) {
-    registerPagePath(app, path, "private", { baseUrl: deps.baseUrl, refused: refusedPage });
+  signInStylesheet();
+  for (const [path, back] of PATHS) {
+    registerPagePath(app, path, "private", {
+      baseUrl: deps.baseUrl,
+      refused: () => refusedPage(back),
+    });
   }
 
   app.get("/signup", (c) => c.html(signUpForm()));
@@ -292,11 +308,12 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       !deps.account.formTokenMatches(session, await formField(c, "form")) ||
       (use !== "on" && use !== "off")
     ) {
-      return c.html(refusedPage(), 403);
+      return c.html(refusedPage("/account"), 403);
     }
     // The customer is the one the session names. Nothing in the form says whose switch.
     await deps.account.setImprovement(session.customerId, use === "on");
-    return c.redirect("/account", 303);
+    // Back at the switch, so a phone does not land at the top of the page.
+    return c.redirect(IMPROVE_DONE, 303);
   });
 
   app.post("/signout", async (c) => {
@@ -305,7 +322,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       return c.redirect("/", 303);
     }
     if (!deps.account.formTokenMatches(session, await formField(c, "form"))) {
-      return c.html(refusedPage(), 403);
+      return c.html(refusedPage("/account"), 403);
     }
     await deps.account.signOut(getCookie(c, cookieName));
     deleteCookie(c, cookieName, { path: "/", secure });

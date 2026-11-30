@@ -4,7 +4,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import decodeQR from "qr/decode.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { accountPage, signUpDonePage } from "../src/account/pages.js";
+import { accountPage } from "../src/account/account-page.js";
+import { signUpDonePage } from "../src/account/pages.js";
 import { maskPhone, normaliseUsPhone } from "../src/account/phone.js";
 import { qrSvg, signUpQrContent } from "../src/account/qr.js";
 import {
@@ -151,12 +152,13 @@ async function storedText(h: Harness): Promise<string> {
 }
 
 /**
- * Reads the QR code drawn on a page the way a camera would: paints the one <svg>'s path
+ * Reads the QR code drawn on a page the way a camera would: paints the code's <svg> path
  * onto a bitmap, eight pixels to a module, and hands that to the decoder of the `qr`
- * package. Fails when the page has no code, or more than one.
+ * package. Fails when the page has no code, or more than one. The page's other drawings (the
+ * nav's menu, the drawn phone) are not codes.
  */
 function readQr(html: string): string {
-  const svgs = html.match(/<svg[\s\S]*?<\/svg>/g) ?? [];
+  const svgs = html.match(/<svg class="qr"[\s\S]*?<\/svg>/g) ?? [];
   expect(svgs).toHaveLength(1);
   const svg = String(svgs[0]);
   const side = Number(/viewBox="0 0 (\d+) \1"/.exec(svg)?.[1]);
@@ -286,22 +288,28 @@ describe("the pages' headers (rules 11 and 12)", () => {
     expect(said).not.toContain("5551000001");
   });
 
-  // The one file the pages load is the site's own stylesheet, served by the app: no script, no
-  // inline style and nothing from another site.
+  // The files the pages load are the site's own stylesheets and the drawn phone's one photo,
+  // served by the app: no script, no inline style and nothing from another site.
   it("has no script, no inline style and no outside file on any page", async () => {
     const h = harness(database);
     for (const path of ["/signup", "/signin"]) {
       const html = await (await h.ambaron.http.request(path)).text();
-      expect(html, path).not.toMatch(/<script|<style|\sstyle=|<img|src=|@import|url\(|https?:/i);
+      expect(html, path).not.toMatch(/<script|<style|\sstyle=|@import|url\(|https?:|\/\//i);
       const links = [...html.matchAll(/<link [^>]*>/g)].map((m) => m[0]);
-      expect(links, path).toHaveLength(1);
-      const sheet = /^<link rel="stylesheet" href="(\/assets\/plain\.[0-9a-f]{10}\.css)">$/.exec(
-        String(links[0]),
-      )?.[1];
+      for (const link of links) {
+        expect(link, path).toMatch(
+          /^<link rel="stylesheet" href="\/assets\/[a-z]+\.[0-9a-f]{10}\.css">$/,
+        );
+      }
+      const sheet = links
+        .map((link) => /href="(\/assets\/signin\.[0-9a-f]{10}\.css)"/.exec(link)?.[1])
+        .find((found) => found !== undefined);
       expect(sheet, path).toBeDefined();
-      // The pages look as they did: the stylesheet is the one that was inline.
       const css = await (await h.ambaron.http.request(String(sheet))).text();
-      expect(css).toContain("#faf9f5");
+      expect(css).toContain(".kt-signin__panel");
+      for (const src of html.matchAll(/\ssrc="([^"]*)"/g)) {
+        expect(src[1], path).toMatch(/^\/assets\/p-01\.[0-9a-f]{10}\.jpg$/);
+      }
     }
   });
 
@@ -321,11 +329,28 @@ describe("the pages' headers (rules 11 and 12)", () => {
       email: nasty,
       improvementOn: true,
       formToken: nasty,
+      plan: {
+        plan: "free",
+        plusPriceDollars: 20,
+        searchesMax: 1,
+        searchesRunning: 1,
+        checksPerDay: 1,
+        textsUsed: 3,
+        textsAllowed: 30,
+      },
+      searches: [
+        {
+          title: nasty,
+          details: nasty,
+          state: "watching",
+          cars: [{ name: nasty, priceAndMiles: nasty, town: nasty }],
+        },
+      ],
     });
     expect(account).not.toContain("<script>");
     expect(account).not.toContain(`value="${nasty}"`);
     expect(account).toContain(
-      "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;</span> (not verified)",
+      '&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;</span><span class="tagc">Not verified</span>',
     );
   });
 });
@@ -356,7 +381,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     expect(html).toContain("Texting is not connected on this server");
     expect(html).not.toContain("sms:");
     // With no number to text there is nothing for a QR code to hold, so none is drawn.
-    expect(html).not.toMatch(/<svg|SMSTO/i);
+    expect(html).not.toMatch(/<svg class="qr"|SMSTO/i);
 
     const rows = await systemRun(h.ambaron.db, (tx) =>
       tx.select().from(signups).where(eq(signups.email, "Maya.Lin@example.com")),
@@ -415,8 +440,8 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     expect(iphone).toContain(
       `href="sms:+15550100000&amp;body=Hi%20Ambaron!%20My%20sign-up%20code%20is%20${code}"`,
     );
-    expect(iphone).toContain("+15550100000</span>");
-    expect(iphone).toContain(`Hi Ambaron! My sign-up code is ${code}</span>`);
+    expect(iphone).toContain("<dt>To</dt><dd>+15550100000</dd>");
+    expect(iphone).toContain(`<dt>Message</dt><dd>Hi Ambaron! My sign-up code is ${code}</dd>`);
 
     const android = await (
       await app.request(
@@ -456,7 +481,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
 
     // Dark on white whatever the page's colours, with the blank border a scanner needs,
     // and a text alternative that does not give the code away.
-    const svg = String(/<svg[\s\S]*?<\/svg>/.exec(html)?.[0]);
+    const svg = String(/<svg class="qr"[\s\S]*?<\/svg>/.exec(html)?.[0]);
     expect(svg).toContain('fill="#fff"');
     expect(svg).toContain('fill="#000"');
     expect(svg).toContain('role="img"');
@@ -488,14 +513,22 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
       const html = await (
         await app.request("/signup", form({ email: "maya@example.com" }, { "user-agent": agent }))
       ).text();
-      // Whatever the order, all three ways to send the text are there.
-      expect(html.match(/<svg/g)).toHaveLength(1);
-      expect(html).toContain("+15550100000</span>");
-      return [html.indexOf("<svg"), html.indexOf('class="button"'), html.indexOf("To: <span")];
+      // Whatever the order, all three ways to send the text are there, and the consent line once.
+      expect(html.match(/<svg class="qr"/g)).toHaveLength(1);
+      expect(html).toContain("<dd>+15550100000</dd>");
+      expect(html.match(/class="kt-signin__consent"/g)).toHaveLength(1);
+      return [
+        html.indexOf('<svg class="qr"'),
+        html.indexOf("kt-signin__sms"),
+        html.indexOf("<dt>To</dt>"),
+        html.indexOf("kt-signin__consent"),
+      ];
     };
     const laptop = await order("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15");
     expect(laptop[0]).toBeLessThan(Number(laptop[1]));
     expect(laptop[1]).toBeLessThan(Number(laptop[2]));
+    // The consent line is under the ways to send the text.
+    expect(laptop[2]).toBeLessThan(Number(laptop[3]));
     for (const agent of [
       "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) Mobile/15E148 Safari/604.1",
       "Mozilla/5.0 (Linux; Android 16; Pixel 10) Chrome/140.0 Mobile Safari/537.36",
@@ -503,6 +536,37 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
       const phone = await order(agent);
       expect(phone[1], agent).toBeLessThan(Number(phone[2]));
       expect(phone[2], agent).toBeLessThan(Number(phone[0]));
+      // On a phone it follows the two ways a phone uses, before the code meant for a computer.
+      expect(phone[2], agent).toBeLessThan(Number(phone[3]));
+      expect(phone[3], agent).toBeLessThan(Number(phone[0]));
+    }
+  });
+
+  it("carries the texting consent line on One step left, for every visitor, and on no other page", async () => {
+    const h = harness(database);
+    const line =
+      "By texting Ambaron you agree to get texts about your car search. Message frequency varies. Message and data rates may apply. Reply STOP to stop, HELP for help. " +
+      '<a class="kt-link" href="/terms">Terms</a> and <a class="kt-link" href="/privacy">Privacy</a>.';
+    // With no texting line, and with one, on a laptop and on a phone.
+    const standIn = await (
+      await h.ambaron.http.request("/signup", form({ email: "c@example.com" }))
+    ).text();
+    expect(standIn).toContain(line);
+    const app = new Hono();
+    registerAccount(app, {
+      account: h.ambaron.account,
+      baseUrl: "https://ambaron.test",
+      lineNumber: "+15550100000",
+    });
+    for (const agent of ["Mozilla/5.0 (Macintosh)", "Mozilla/5.0 (iPhone) Mobile"]) {
+      const html = await (
+        await app.request("/signup", form({ email: "c@example.com" }, { "user-agent": agent }))
+      ).text();
+      expect(html, agent).toContain(line);
+    }
+    for (const path of ["/", "/pricing", "/signup", "/signin"]) {
+      const html = await (await h.ambaron.http.request(path)).text();
+      expect(html, path).not.toContain("By texting Ambaron");
     }
   });
 
@@ -928,7 +992,7 @@ describe("the email address from a sign-up, which is not an identity (rules 13 a
     await h.text(phone, `Hi Ambaron! My sign-up code is ${code}`);
     const page = await accountHtml(h, await signIn(h, phone));
     expect(page).toContain(
-      'Email: <span class="value">O&#39;Brien.Cars@example.com</span> (not verified)',
+      '<p class="kt-account__name">Email</p>\n<span class="kt-account__right"><span class="kt-account__value kt-account__email">O&#39;Brien.Cars@example.com</span><span class="tagc">Not verified</span></span>',
     );
     expect(page).not.toContain("O'Brien");
     // The only forms are the switch and signing out.
@@ -938,8 +1002,10 @@ describe("the email address from a sign-up, which is not an identity (rules 13 a
     // A customer who never signed up on the website has no email on file.
     const { h: other, phone: otherPhone } = await withCustomer();
     const plain = await accountHtml(other, await signIn(other, otherPhone));
-    expect(plain).toContain('Email: <span class="value">(no email on file)</span>');
-    expect(plain).not.toContain("not verified");
+    expect(plain).toContain(
+      '<p class="kt-account__name">Email</p>\n<span class="kt-account__value">(no email on file)</span>',
+    );
+    expect(plain).not.toContain("Not verified");
   });
 });
 
@@ -1235,7 +1301,11 @@ describe("the link (rule 4)", () => {
       expect(opened.status).toBe(200);
       expect(opened.headers.get("set-cookie")).toBe(null);
       const html = await opened.text();
-      expect(html).toContain('<form method="post"><button type="submit">Sign in</button></form>');
+      // One form, which posts to the link's own address, with one button and nothing else.
+      expect(html).toContain(
+        '<form method="post"><button class="btn btn--lg btn--block" type="submit">Sign in</button></form>',
+      );
+      expect(html.match(/<form\b/g)).toHaveLength(1);
     }
     expect(await systemRun(h.ambaron.db, (tx) => tx.$count(webSessions))).toBe(sessionsBefore);
     const [unused] = await systemRun(h.ambaron.db, (tx) =>
@@ -1449,7 +1519,8 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
     const otherCookie = await signIn(h, other);
     const page = await accountHtml(h, cookie);
     const token = formTokenIn(page);
-    expect(page).toContain("On: your conversations may be used to improve Ambaron.");
+    // The switch is drawn on, and pressing it turns it off.
+    expect(page).toContain('<span class="sr">Turn off</span>');
     expect(formTokenIn(await accountHtml(h, otherCookie))).not.toBe(token);
 
     const post = (fields: Record<string, string>, headers: Record<string, string>) =>
@@ -1478,13 +1549,11 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
       },
     );
     expect(done.status).toBe(303);
-    expect(done.headers.get("location")).toBe("/account");
+    expect(done.headers.get("location")).toBe("/account#privacy");
     expect(await switchIsOn(h, customerId)).toBe(false);
     expect(await switchIsOn(h, otherId)).toBe(true);
-    expect(await accountHtml(h, cookie)).toContain(
-      "Off: your conversations are not used to improve Ambaron.",
-    );
-    expect(await accountHtml(h, otherCookie)).toContain("On: your conversations may be used");
+    expect(await accountHtml(h, cookie)).toContain('<span class="sr">Turn on</span>');
+    expect(await accountHtml(h, otherCookie)).toContain('<span class="sr">Turn off</span>');
 
     expect((await post({ use: "on", form: token }, { cookie })).status).toBe(303);
     expect(await switchIsOn(h, customerId)).toBe(true);

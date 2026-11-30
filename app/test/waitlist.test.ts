@@ -203,21 +203,23 @@ describe("the form when every place is taken", () => {
     const email = "Maya.Lee@Example.COM";
     const { status, page } = await fullAnswer(h, email);
     expect(status).toBe(200);
-    expect(page).toContain("<h1>You're on the list</h1>");
+    expect(page).toContain(`<h1 class="kt-signin__boxh1">You're on the list</h1>`);
     expect(page).toContain(
       "Every place is taken right now. Your email address is saved, and you'll get an email when there is room.",
     );
     expect(page).toContain('<label for="state">Which state do you live in?</label>');
     expect(page).toContain('<option value=""></option>');
     expect(page).toContain('<option value="DC">District of Columbia</option>');
-    expect(page).toContain('<button type="submit">Save</button>');
+    expect(page).toContain('<button class="btn btn--lg btn--block" type="submit">Save</button>');
+    expect(page).toContain('<select id="state" name="state" required>');
     expect(page).toContain(
       "Ambaron watches listings everywhere in the United States. Your state helps us know where to open next.",
     );
     expect(page).not.toContain("<script");
     // A private page: its styles come from the site's own files, which its policy allows.
     expect(page).not.toContain("<style");
-    expect(page).toMatch(/<link rel="stylesheet" href="\/assets\/waitlist\.[0-9a-f]+\.css">/);
+    expect(page).not.toMatch(/\sstyle=/);
+    expect(page).toMatch(/<link rel="stylesheet" href="\/assets\/signin\.[0-9a-f]+\.css">/);
     const headers = (await h.ambaron.http.request("/signup", form({ email }))).headers;
     expect(headers.get("content-security-policy")).toBe(PRIVATE_CSP);
     expect(headers.get("cache-control")).toBe("no-store");
@@ -293,7 +295,7 @@ describe("the form when every place is taken", () => {
         form({ email: `p${i}@example.com` }),
       );
       expect(response.status).toBe(200);
-      expect(await response.text()).toContain("<h1>One step left</h1>");
+      expect(await response.text()).toContain('<h1 class="kt-signin__h1">One step left.</h1>');
     }
     expect(await listRows(h)).toEqual([]);
     expect(await systemRun(h.ambaron.db, (tx) => tx.$count(signups))).toBe(5);
@@ -328,8 +330,10 @@ describe("the state form", () => {
     const token = await onTheList(h);
     const saved = await post(h, { token, state: "TX" });
     expect(saved.status).toBe(200);
-    expect(saved.page).toContain("<h1>Thanks, that's saved</h1>");
-    expect(saved.page).toContain("<p>You'll get an email when there is room.</p>");
+    expect(saved.page).toContain(`<h1 class="kt-signin__boxh1">Thanks, that's saved</h1>`);
+    expect(saved.page).toContain(
+      `<p class="kt-signin__lead">You'll get an email when there is room.</p>`,
+    );
     expect(saved.response.headers.get("cache-control")).toBe("no-store");
     expect((await listRows(h))[0]?.state).toBe("TX");
     h.clock.advanceMinutes(59);
@@ -362,7 +366,7 @@ describe("the state form", () => {
     expect(stale.status).toBe(400);
     pages.add(stale.page);
     expect(pages.size).toBe(1);
-    expect([...pages][0]).toContain("<h1>Nothing was saved</h1>");
+    expect([...pages][0]).toContain('<h1 class="kt-signin__boxh1">Nothing was saved</h1>');
     expect((await listRows(h)).map((row) => row.state)).toEqual([null, null]);
     expect(other).not.toBe(token);
   });
@@ -546,17 +550,19 @@ describe("moving from the list", () => {
       expect(opened.headers.get("cache-control")).toBe("no-store");
       expect(opened.headers.get("referrer-policy")).toBe("no-referrer");
       const page = await opened.text();
-      expect(page).toContain("<h1>There's room for you</h1>");
+      expect(page).toContain(`<h1 class="kt-signin__boxh1">There's room for you</h1>`);
       expect(page).toContain(
         "Tap the button to start. You'll send Ambaron one text, and that is all it takes.",
       );
-      expect(page).toContain('<button type="submit">Continue</button>');
+      expect(page).toContain(
+        '<form method="post"><button class="btn btn--lg btn--block" type="submit">Continue</button></form>',
+      );
       expect(page).not.toContain("joiner");
     }
     const tapped = await h.ambaron.http.request(path, { method: "POST" });
     expect(tapped.status).toBe(200);
     const page = await tapped.text();
-    expect(page).toContain("<h1>One step left</h1>");
+    expect(page).toContain('<h1 class="kt-signin__h1">One step left.</h1>');
     expect(await listRows(h)).toEqual([]);
     const [made] = await systemRun(h.ambaron.db, (tx) => tx.select().from(signups));
     expect(made).toMatchObject({ email: "joiner@example.com", addressHash: null, usedAt: null });
@@ -593,9 +599,9 @@ describe("moving from the list", () => {
     }
     expect(pages.size).toBe(1);
     const page = [...pages][0] ?? "";
-    expect(page).toContain("<h1>This link does not work</h1>");
+    expect(page).toContain('<h1 class="kt-signin__boxh1">This link does not work.</h1>');
     expect(page).toContain(
-      'An invitation works once and for a few days. You can put your email address in again on the <a href="/">home page</a>.',
+      'An invitation works once and for a few days. You can put your email address in again on the <a class="kt-link" href="/">home page</a>.',
     );
     expect((await listRows(h)).map((row) => row.email)).toEqual(["b@example.com"]);
     const [again] = await inviteNext(database.db, settings, { count: 1, now: h.clock.now() });
