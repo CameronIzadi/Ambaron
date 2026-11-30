@@ -763,7 +763,7 @@ export class SearchCheck {
         return [];
       }
       const [buyer] = await tx
-        .select({ unaskedOffAt: customers.unaskedOffAt })
+        .select({ unaskedOffAt: customers.unaskedOffAt, plan: customers.plan })
         .from(customers)
         .where(eq(customers.id, search.customerId))
         .limit(1);
@@ -791,8 +791,12 @@ export class SearchCheck {
       await storeListings(tx, search.customerId, search.id, asked.fresh, now, "check");
       // After the fresh cars are stored, so that they take the answer too. Only rows with no
       // answer are written: one stored is never replaced.
-      for (const { group, answer } of asked.recalls.values()) {
-        await recordRecalls(tx, search.id, group, answer);
+      // And only for a buyer whose plan, read here in the write, still has red flags: one who
+      // left Plus while the provider was asked keeps no answer looked up for them.
+      if (buyer && this.allowed(buyer.plan).redFlags) {
+        for (const { group, answer } of asked.recalls.values()) {
+          await recordRecalls(tx, search.id, group, answer);
+        }
       }
       const backlog = await this.backlogOffered(tx, search, asked, now);
       const items: SearchFound["items"] = [];

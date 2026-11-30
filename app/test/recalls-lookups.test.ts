@@ -7,7 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { executeTool, keyMaker, type ToolContext } from "../src/agent/tools.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
@@ -165,6 +165,28 @@ describe("a save or a change of a Plus buyer's search", () => {
     const [search] = await searchesOf(h, scope);
     expect(search?.status).toBe("active");
     expect((await recallColumns(h, search?.id ?? "")).filter((row) => row.checked)).toEqual([]);
+  });
+
+  it("stores no answer for a buyer who left Plus while the statistics were asked", async () => {
+    const h = withSearch();
+    const { phone, scope } = await plusBuyer(h);
+    const fake = fakeListings(h);
+    const stats = fake.priceStats.bind(fake);
+    const spy = vi.spyOn(fake, "priceStats").mockImplementation(async (query) => {
+      await setPlan(h, scope, "free");
+      return stats(query);
+    });
+    try {
+      await says(h, phone, "find me a cr-v");
+    } finally {
+      spy.mockRestore();
+    }
+    // The plan was read as Plus before the provider was asked, so the lookups were made; the
+    // transaction read it as Free and stored none of them.
+    const [search] = await searchesOf(h, scope);
+    expect(search?.status).toBe("active");
+    expect((await recallColumns(h, search?.id ?? "")).filter((row) => row.checked)).toEqual([]);
+    expect(h.messaging.bodies(phone).at(-1)).not.toContain("Flags:");
   });
 
   it("makes no lookup when the event is tried again and finds its text", async () => {
@@ -475,6 +497,29 @@ describe("a Plus buyer's scheduled check", () => {
     expect(recallsOf(h).calls).toBe(before);
     expect(await recallColumns(h, searchId)).toEqual([
       expect.objectContaining({ year: 2019, recallCount: 3, recallPark: true, checked: true }),
+    ]);
+  });
+
+  it("stores no answer for a buyer who left Plus while the check asked the provider", async () => {
+    const { h, scope, searchId } = await due("plus");
+    newCrv(h, 2021);
+    const fake = fakeListings(h);
+    const search = fake.search.bind(fake);
+    const spy = vi.spyOn(fake, "search").mockImplementation(async (query) => {
+      await setPlan(h, scope, "free");
+      return search(query);
+    });
+    const before = recallsOf(h).calls;
+    try {
+      const pass = await checkFor(h).run();
+      expect(pass).toMatchObject({ checked: 1, found: 1 });
+    } finally {
+      spy.mockRestore();
+    }
+    // The claim read Plus, so the lookup was made; the write read Free and stored nothing.
+    expect(recallsOf(h).calls - before).toBe(1);
+    expect(await recallColumns(h, searchId)).toEqual([
+      expect.objectContaining({ year: 2021, recallCount: null, checked: false }),
     ]);
   });
 

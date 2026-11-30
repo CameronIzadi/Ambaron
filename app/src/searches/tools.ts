@@ -561,7 +561,9 @@ async function saveSearch(
       const cars = await storeListings(tx, ctx.scope.customerId, searchId, first, now, "saved", {
         shownLife: new Set(seen.keys()),
         similarFor: (car) => similar.get(groupOf(car)),
-        recallsFor: (car) => recalls.get(recallGroupOf(car)),
+        // Only for a buyer still on a plan with red flags as read here, under the lock: one who
+        // left Plus while the provider was asked keeps no answer that was looked up for them.
+        recallsFor: (car) => (allowed.redFlags ? recalls.get(recallGroupOf(car)) : undefined),
       });
       const shown = cars.filter((car) => !seen.has(car.vin)).slice(0, READ_BACK_CARS);
       const carriedCars = cars.filter((car) => seen.has(car.vin));
