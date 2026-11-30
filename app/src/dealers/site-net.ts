@@ -1,9 +1,9 @@
 // Holding a dealer site's address to the public web (docs/dealers.md, "Reading a dealer's own
 // site"). A dealer's website comes from a listings provider, which is outside content, so before
 // every request and after every redirect the address is held to the checks of
-// docs/listings.md rule 5, its name is looked up, and every address the name leads to must be a
-// public one. The request is then made to an address that was checked, so a name that answers
-// differently a moment later cannot send the server to an inner address.
+// docs/listings.md rule 5, its name is looked up, and every address the name leads to must be an
+// eligible global unicast one. The request is then made to an address that was checked, so a name
+// that answers differently a moment later cannot send the server to an inner address.
 
 import { lookup as dnsLookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
@@ -30,65 +30,91 @@ export type SiteFetch = (
 ) => Promise<Response>;
 
 /**
- * Every range that is not the public internet, IPv4 and IPv6: "this network", private,
- * carrier-grade, loopback, link-local, protocol and documentation ranges, 6to4 relays,
- * benchmarking, multicast and reserved (RFC 6890 and the IANA special-purpose registries), and
- * the IPv6 forms that carry an IPv4 address (mapped, NAT64, 6to4, Teredo) or are not routed.
+ * The IPv4 blocks of IANA's IPv4 Special-Purpose Address Registry (last updated 2025-10-09, read
+ * 2026-11-29), every one refused, the globally reachable ones too: an address a dealer's site
+ * lives at is never one of them. Multicast is not in that registry (RFC 5771 assigns it) and is
+ * refused with them. Blocks inside a block already listed (192.0.0.0/29 and the others under
+ * 192.0.0.0/24, 0.0.0.0/32, 255.255.255.255/32 under 240.0.0.0/4) are named for the record.
  */
-const NOT_PUBLIC = (() => {
-  const list = new BlockList();
-  const v4: [string, number][] = [
-    ["0.0.0.0", 8],
-    ["10.0.0.0", 8],
-    ["100.64.0.0", 10],
-    ["127.0.0.0", 8],
-    ["169.254.0.0", 16],
-    ["172.16.0.0", 12],
-    ["192.0.0.0", 24],
-    ["192.0.2.0", 24],
-    ["192.88.99.0", 24],
-    ["192.168.0.0", 16],
-    ["198.18.0.0", 15],
-    ["198.51.100.0", 24],
-    ["203.0.113.0", 24],
-    ["224.0.0.0", 4],
-    ["240.0.0.0", 4],
-  ];
-  for (const [network, prefix] of v4) {
-    list.addSubnet(network, prefix, "ipv4");
-  }
-  const v6: [string, number][] = [
-    ["::", 128],
-    ["::1", 128],
-    // Not ::ffff:0:0/96, the IPv4-mapped range: Node's BlockList checks a mapped address against
-    // the IPv4 rules above, and an IPv4 address against this rule, so listing it would refuse
-    // every IPv4 address. A mapped private address is refused by the IPv4 rules.
-    ["64:ff9b::", 96],
-    ["64:ff9b:1::", 48],
-    ["100::", 64],
-    ["2001::", 23],
-    ["2001:db8::", 32],
-    ["2002::", 16],
-    ["3fff::", 20],
-    ["5f00::", 16],
-    ["fc00::", 7],
-    ["fe80::", 10],
-    ["fec0::", 10],
-    ["ff00::", 8],
-  ];
-  for (const [network, prefix] of v6) {
-    list.addSubnet(network, prefix, "ipv6");
-  }
-  return list;
-})();
+export const IPV4_REFUSED: readonly (readonly [string, number, string])[] = [
+  ["0.0.0.0", 8, "RFC 791: this network"],
+  ["10.0.0.0", 8, "RFC 1918: private use"],
+  ["100.64.0.0", 10, "RFC 6598: shared address space"],
+  ["127.0.0.0", 8, "RFC 1122: loopback"],
+  ["169.254.0.0", 16, "RFC 3927: link local"],
+  ["172.16.0.0", 12, "RFC 1918: private use"],
+  ["192.0.0.0", 24, "RFC 6890: IETF protocol assignments"],
+  ["192.0.2.0", 24, "RFC 5737: documentation (TEST-NET-1)"],
+  ["192.31.196.0", 24, "RFC 7535: AS112-v4"],
+  ["192.52.193.0", 24, "RFC 7450: AMT"],
+  ["192.88.99.0", 24, "RFC 7526: deprecated 6to4 relay anycast"],
+  ["192.168.0.0", 16, "RFC 1918: private use"],
+  ["192.175.48.0", 24, "RFC 7534: direct delegation AS112 service"],
+  ["198.18.0.0", 15, "RFC 2544: benchmarking"],
+  ["198.51.100.0", 24, "RFC 5737: documentation (TEST-NET-2)"],
+  ["203.0.113.0", 24, "RFC 5737: documentation (TEST-NET-3)"],
+  ["224.0.0.0", 4, "RFC 5771: multicast (not in the special-purpose registry)"],
+  ["240.0.0.0", 4, "RFC 1112: reserved"],
+  ["255.255.255.255", 32, "RFC 8190 and RFC 919: limited broadcast"],
+];
 
-/** Whether an IP address is on the public internet. Anything that does not read as one is not. */
+/**
+ * IPv6: only global unicast, 2000::/3 (RFC 4291), is allowed, and inside it the blocks of IANA's
+ * IPv6 Special-Purpose Address Registry (last updated 2025-10-09, read 2026-11-29) are refused.
+ * Everything outside 2000::/3 is refused with no exception: loopback, unspecified, the IPv4-mapped
+ * and IPv4-translated forms (never unwrapped), NAT64, discard, unique local, link local, multicast
+ * and SRv6 SIDs (5f00::/16, RFC 9602, which is outside 2000::/3).
+ */
+export const IPV6_ALLOWED: readonly [string, number] = ["2000::", 3];
+export const IPV6_REFUSED: readonly (readonly [string, number, string])[] = [
+  [
+    "2001::",
+    23,
+    "RFC 2928: IETF protocol assignments (Teredo, benchmarking, AMT, ORCHID and more)",
+  ],
+  ["2001:db8::", 32, "RFC 3849: documentation"],
+  ["2002::", 16, "RFC 3056: 6to4"],
+  ["2620:4f:8000::", 48, "RFC 7534: direct delegation AS112 service"],
+  ["3fff::", 20, "RFC 9637: documentation"],
+];
+
+// One list for each family: Node's BlockList checks an IPv4-mapped IPv6 address against IPv4
+// rules, and IPv4 addresses against an IPv6 rule for the mapped range, so families are never mixed.
+const V4_REFUSED = new BlockList();
+for (const [network, prefix] of IPV4_REFUSED) {
+  V4_REFUSED.addSubnet(network, prefix, "ipv4");
+}
+const V6_ALLOWED = new BlockList();
+V6_ALLOWED.addSubnet(IPV6_ALLOWED[0], IPV6_ALLOWED[1], "ipv6");
+const V6_REFUSED = new BlockList();
+for (const [network, prefix] of IPV6_REFUSED) {
+  V6_REFUSED.addSubnet(network, prefix, "ipv6");
+}
+
+/**
+ * Whether an IP address is eligible global unicast: one a public site can live at. Anything that
+ * does not read as an address, or carries a zone, is not.
+ */
 export function isPublicAddress(address: string): boolean {
-  const family = isIP(address);
-  if (family === 0) {
+  if (address.includes("%")) {
     return false;
   }
-  return !NOT_PUBLIC.check(address, family === 4 ? "ipv4" : "ipv6");
+  const family = isIP(address);
+  try {
+    if (family === 4) {
+      return !V4_REFUSED.check(address, "ipv4");
+    }
+    if (family === 6) {
+      // A dotted IPv4 tail (a mapped, compatible or translated form) is never unwrapped.
+      if (address.includes(".")) {
+        return false;
+      }
+      return V6_ALLOWED.check(address, "ipv6") && !V6_REFUSED.check(address, "ipv6");
+    }
+  } catch {
+    // An address BlockList cannot read is not one to connect to.
+  }
+  return false;
 }
 
 /**
