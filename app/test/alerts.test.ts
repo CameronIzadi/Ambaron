@@ -45,7 +45,7 @@ import {
   searches,
   timers,
 } from "../src/db/schema.js";
-import { type Scope, systemRun } from "../src/db/scope.js";
+import { ClaimLost, customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import { cardText, dollars, dropLine } from "../src/listings/wording.js";
 import { alertTextKey, timerTextKey } from "../src/timers/unasked.js";
 import {
@@ -1670,6 +1670,45 @@ describe("the opt-out words", () => {
     expect(alertRequests(h)).toHaveLength(1);
     expect((await carsOf(h, id)).some((car) => car.status === "shown")).toBe(true);
     expect(h.messaging.overridesAsked).toHaveLength(1);
+  });
+
+  it("write nothing from a gate whose run lost its event: a stale STOP after a later START leaves alerts on and records no confirmation", async () => {
+    const { h, phone, scope } = await setup();
+    await h.text(phone, "stop");
+    await h.text(phone, "start");
+    // An event this run no longer holds: finished, as one dropped or taken over would be.
+    const later = await h.text(phone, "hello there");
+    if (later.status !== "accepted") {
+      throw new Error("the text was not taken");
+    }
+    const [row] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(events).where(eq(events.id, later.eventId)),
+    );
+    expect(row?.status).not.toBe("processing");
+    const stale = customerScope(h.ambaron.db, scope.customerId, {
+      eventId: later.eventId,
+      attempt: row?.attempts ?? 1,
+      now: () => h.clock.now(),
+    });
+    const input = { ...(await gateInput(h, scope, "stop", later.eventId)), scope: stale };
+    const sent = h.messaging.sent.length;
+    await expect(gateOf(h).check(input)).rejects.toBeInstanceOf(ClaimLost);
+    const [buyer] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(customers).where(eq(customers.id, scope.customerId)),
+    );
+    expect(buyer?.unaskedOffAt).toBeNull();
+    expect(
+      await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .select()
+          .from(actions)
+          .where(eq(actions.idempotencyKey, optOutTextKey(later.eventId))),
+      ),
+    ).toEqual([]);
+    // Housekeeping finds nothing of it to send.
+    h.clock.advanceMinutes(5);
+    await h.ambaron.outbox.sweepApproved(0);
+    expect(h.messaging.sent).toHaveLength(sent);
   });
 
   it("send nothing more in a run once a text of it was refused because the buyer opted out: not a second reply, not the plain text, not the fixed line", async () => {

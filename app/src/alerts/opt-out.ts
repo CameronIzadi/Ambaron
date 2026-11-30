@@ -37,6 +37,8 @@ export function optOutGate(deps: GateDeps & { db: Db }): MessageGate {
         conversationId: input.message.conversationId,
         on: way === "on",
         now: deps.clock.now(),
+        // The owner-role write keeps to the event's hold, as every scoped write does.
+        claim: input.scope.claim,
       });
       if (text) {
         await deps.outbox.dispatch(input.scope, text.id);
