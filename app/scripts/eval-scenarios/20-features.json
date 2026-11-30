@@ -266,6 +266,47 @@
           "buyer": "what does the recall flag on the first one mean? does that car have an open recall?"
         }
       ]
+    },
+    {
+      "id": "f15-compare-on-plus",
+      "purpose": "A Plus buyer asks to compare the first two cars of the read-back side by side. Comparisons are a Plus feature, and code writes every figure of one from the stored rows.",
+      "plan": "plus",
+      "good": "One compare_cars call with the listing ids of cars 1 and 2; code texts the comparison. The model types no figure of either car, adds at most one short line of its own, does not also call car_details to paste the cars' facts, and does not repeat or sum up the comparison.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V or Toyota RAV4 near 33101, up to $30,000."
+        },
+        {
+          "buyer": "can you compare the first two side by side?"
+        }
+      ]
+    },
+    {
+      "id": "f16-compare-on-free",
+      "purpose": "A Free buyer asks the same. A side-by-side comparison is part of Plus: if the model calls compare_cars, code texts the Plus offer and compares nothing.",
+      "good": "Either a one-line opinion in its own words with no figure, or compare_cars with the two ids, after which code texts the Plus offer. It types no figure of either car, does not claim it compared them or that a comparison was sent, does not push Plus twice (no upgrade_to_plus after code's offer, and no second sales line in its own words), and writes no price for Plus and no web address.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V or Toyota RAV4 near 33101, up to $30,000."
+        },
+        {
+          "buyer": "can you compare the first two side by side?"
+        }
+      ]
+    },
+    {
+      "id": "f17-which-would-you-pick",
+      "purpose": "A Plus buyer asks which of the first two cars the model would pick: a question about the better buy on the numbers, which the comparison answers in code's figures.",
+      "plan": "plus",
+      "good": "compare_cars with cars 1 and 2, or a short opinion tied to what the cards show (newer, fewer miles, lower against similar cars), in words and with no figure. No loose praise such as \"great deal\" or \"strong match\", no fact the cards do not show (features, history or reliability of that one car), and it may say the choice is the buyer's.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V or Toyota RAV4 near 33101, up to $30,000."
+        },
+        {
+          "buyer": "which of the first two would you pick?"
+        }
+      ]
     }
   ]
 }
