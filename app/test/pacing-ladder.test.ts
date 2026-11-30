@@ -366,7 +366,8 @@ describe("the timers while pacing holds the buyer", () => {
     expect(h.messaging.bodies(phone).length).toBe(sent);
     expect(h.messaging.bodies(phone)).not.toContain(STILL_LOOKING_PAUSED_TEXT);
     expect(h.messaging.bodies(phone)).not.toContain(STILL_LOOKING_TEXT);
-  });
+    // About thirty housekeeping passes; the limit is there to end a hang.
+  }, 120_000);
 
   it("ask the ordinary question after 21 quiet days and pause after it, unchanged, for a healthy conversation", async () => {
     const { h, phone, scope } = await setup();
@@ -476,7 +477,9 @@ describe("a buyer who reads every alert and never answers", () => {
       "day 7 (Fri, Nov 20) 09:00: alert",
       "day 10 (Mon, Nov 23) 08:00: question",
     ]);
-  });
+    // About two hundred housekeeping passes: half a minute alone, more beside the rest of the
+    // suite. The limit is there to end a hang, not to measure speed.
+  }, 300_000);
 
   it("on Plus hears on these days of silence, and is asked once, then nothing", async () => {
     const timeline = await silentBuyer("plus");
@@ -490,5 +493,5 @@ describe("a buyer who reads every alert and never answers", () => {
       "day 5 (Wed, Nov 18) 09:00: alert",
       "day 8 (Sat, Nov 21) 08:00: question",
     ]);
-  });
+  }, 300_000);
 });
