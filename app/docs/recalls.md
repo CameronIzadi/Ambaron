@@ -125,7 +125,7 @@ Only for a buyer whose plan has red flags (`entitlementsFor(...).redFlags`, Plus
 
 What is stored (`recallsToStore`): `listed` stores the campaign count, the park warning and `checkedAt`; `not_matched` stores a null count, a null park warning and `checkedAt`, so that it is not asked again at every check and no flag is shown; `not_asked` stores nothing. A lookup is by the stored `year`, `make` and `model` exactly as they are, and two spellings are two groups.
 
-**An answer is never refreshed.** Once a row has `recalls_checked_at`, nothing asks about it again: the check asks only about rows with none, and the check's refresh of a car's facts leaves the three columns alone. So a recall NHTSA lists after the row was stored is not seen until the car is stored again (a new search, or a new row after the old one ran out).
+**An answer is never refreshed.** Once a row has `recalls_checked_at`, nothing asks about it again: the check asks only about rows with none, and the check's refresh of a car's facts leaves the three columns alone but for the one exception below. So a recall NHTSA lists after the row was stored is not seen until the car is stored again (a new search, or a new row after the old one ran out). The one exception: when the check's refresh finds that the provider now gives a row another model year, make or model, it clears the row's three recall columns in the same owner-role write and the row is looked up again as its new group (`refreshListings` in `src/listings/store.ts`), since an answer for another model year would be wrong.
 
 ## Tests this contract needs
 
@@ -148,6 +148,6 @@ The stand-in (`test/recalls-fake.test.ts`): its fixed answers and its helpers. W
 - An unknown spelling is a miss. The listing provider's make and model do not always match NHTSA's: "C-Class" against NHTSA's "C300", "Silverado" against "SILVERADO 1500". NHTSA's own lists of names (`products/vehicle/models`) were found unusable: truncated, with duplicates, missing models that do have recalls (no CR-V for 2019), and listing names that `recallsByVehicle` then refuses ("CIVIC HATCH"). No other spelling is tried.
 - The park flags are incomplete for older campaigns, so a false `parkWarning` says nothing.
 - The cache and the cap are per process and lost on restart.
-- An answer stored on a listing is never refreshed: a recall listed after the row was stored is not seen until the car is stored again.
+- An answer stored on a listing is never refreshed: a recall listed after the row was stored is not seen until the car is stored again. It is cleared and asked again only when the provider changes the row's model year, make or model.
 - A save stops its lookups at the first that could not be made, so its other groups go without an answer. A first result is looked up only when it is of a read-back card's group: a check never offers a first result as news, so one that `show_matches` shows later carries no recall flag unless its price drops and a check looks it up then, or another row of its group in the same search was looked up.
 - Units affected, dates of manufacture and the owner-notification date are not in `recallsByVehicle`, and are not used.
