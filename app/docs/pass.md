@@ -131,3 +131,102 @@ The run role cannot write `passes` and cannot read the provider's ids, the promo
 - A checkout stays open for Stripe's own 24 hours, and an offered pass is asked about again 25 hours after it was offered.
 - Florida is decided by the first three digits of the ZIP code of the buyer's most recent search that has been read back and has not ended or been replaced.
 - The pass's checkout takes cards only (wallets that pay by card among them): no bank debit or other method that settles later, and no Link.
+
+## The financing comparison
+
+What the buyer can compare before the dealer's finance desk: the loan offers the buyer already has, as they tell Ambaron of them, and a dealer's own written terms, each worked out on the same amount in one fixed text. The code is in `src/dealers/`: `financing-terms.ts` (the strict readers of a rate and a term, and finding figures in words), `financing-math.ts` (the arithmetic), `financing-store.ts` (the one write, and the reads), `financing-wording.ts` (the text) and `financing-tools.ts` (the three tools). The table is `financing_offers` in `src/db/schema/pass.ts`.
+
+Cameron's decisions, which this follows: the comparison is part of the Buying Pass; **there is no credit application, no pulling of credit and no lender contacted**, and Ambaron compares the offers the buyer supplies and says so when the dealer's own written terms show a lower rate; whether and how a buyer finances is told to a dealer only after the buyer approves it by a tap, and nothing here tells a dealer anything; the buyer pays the dealer or the lender directly; Ambaron never asks for and never stores a credit score, an income, a date of birth, a Social Security number or anything else a credit application asks. The plan's partner links (loan pre-approval, insurance, shipping, inspection) wait until after launch: none is built, and the code has no place for one. **It is arithmetic on figures the buyer or the dealer gave, never advice**: nothing says which loan to take, that a loan is good, or what rate the buyer could get.
+
+### Rules
+
+1. **An offer is stored by code alone, as the owner role, and never changed.** `FinancingStore` (`src/dealers/financing-store.ts`, on the architecture test's list of `systemRun` users) is the one write. It takes the buyer's lock and renews the run's claim inside its transaction (`renewClaim`), so a run that was replaced stores nothing. The run role may read `financing_offers` and may not insert, change or delete a row. No role, the owner included, changes or deletes an offer (`financing_offers_sealed`), with one exception: a current offer becomes `withdrawn`, with nothing else about it changed, when a corrected one replaces it in the same step.
+2. **The model proposes the figures as text; code reads every one.** A rate with `parseRate`: digits (one or two, no leading zero but `0` itself), an optional point and one to three decimals, an optional percent sign, nothing else, read into thousandths of a percent with no floating point (6.49% is 6490), at most 30%. A term with `parseCount` (one to three digits) and a unit the tool is told as a typed argument, `months` or `years`, never read from the word; the term must come to 12 to 96 months. An amount financed and a monthly payment with `parseQuoteAmount`, above zero. One figure that cannot be read refuses the call in fixed words.
+3. **A buyer's offer stands only on the buyer's own words.** `save_financing_offer` is saved only when code finds every figure it was given (the rate, the term's count as written, and the amount and the payment where given) as whole tokens in one of the buyer's own `BUYER_MESSAGES_LOOKED_AT` (6) latest messages of the run's thread, each token read by the same strict reader that read the tool's text (`figuresIn`: the text cut at spaces and at the marks between words and figures, a sentence's closing marks taken off; money by `amountsIn`). Otherwise it is refused in fixed words, so a model cannot invent an offer the buyer did not state, nor correct a figure. Its `source_check` is `in_buyer_words` and it names the message. The lender is the buyer's own name for it, cleaned (`cleanLabel`) to at most 60 characters.
+4. **A dealer's terms stand on the dealership's own email in the run's thread.** `record_dealer_financing`, offered to a run of trust `dealer` alone, which nothing starts yet: the email must be an inbound email of the run's own thread from the dealership (`isDealershipSender`, as a written quote's). Terms read from the email's own words must all be found there, as a buyer's are, and are `amounts_in_text`; terms read from an attachment the email lists are `not_checked`, since code cannot read an attachment yet. The lender is the dealer's name from the stored car of the thread's latest quote that has one, never the email's words; a thread with no such quote is refused in fixed words.
+5. **A correction replaces; the cap counts what is current.** An offer from the same lender (compared by `payeeKey`) for the same number of months from the buyer, or from the same thread for the same number of months from a dealer, withdraws the current one it corrects; the same figures again store nothing. Another length from one lender is another offer. At most `FINANCING_OFFERS_MAX` offers are current for a buyer, both sources together; past it the tool refuses in fixed words, and a correction is still taken.
+6. **The stated payment is held against the rate.** When an offer states both an amount and a monthly payment, code works out the payment for that amount, rate and term and stores the difference (stated less computed): within `FINANCING_PAYMENT_TOLERANCE_CENTS` either way it is `matches_rate`; above, `payment_above_rate`; below, `payment_below_rate`. Code says only the arithmetic; a payment above the rate usually means something is added to the loan or the rate is not the one quoted, and no text says which.
+7. **The comparison is the pass's.** `save_financing_offer` and `compare_financing` refuse in fixed words (`NO_LIVE_PASS`) unless the buyer's Buying Pass allows dealer outreach now, by the one reading that decides it (`passOutreach`: the buyer's plan and `readBuyerPass` through `entitlementsFor`). A buyer with no pass, with a pass past its end or with an ended pass is answered by the model in its own words, and is sold nothing by this.
+8. **Every figure the buyer reads is code's.** `compare_financing` takes no figure but an optional down payment as text. It reads the stored offers in the buyer's scope under the buyer's lock and records one text, keyed from the event (`comparisonKey`), so a second call or a second try of the event sends nothing new. The model is told what code did in fixed words and codes and is handed no figure.
+9. **One amount for every offer.** The common amount is the stated total of the buyer's latest current written quote that passes `checkQuote` (each thread's current quote by `currentQuote`, and of those that pass, the one whose source email was stored last; `latestPassingQuote`), less a down payment when the buyer gave one to the tool, as a typed amount found in their own latest messages and less than that total. When there is no such quote, it is the amount stated on the buyer's own latest offer that states one, and a down payment is not taken from it. When neither exists, there is no comparison and the tool says so. An offer with no stated amount, or a different one, is worked out on the common amount.
+10. **Nothing reaches a lender or a dealer.** None of the three tools is marked `acts`; none goes through `propose`; nothing sends an email. No tool's arguments have a place for a credit score, an income or anything a credit application asks, and a lender's name that holds such words is refused with `CREDIT_DETAILS_NOT_KEPT`: "Ambaron does not need or keep a credit score or income; the lender's own written rate is what is compared."
+
+### The arithmetic (`src/dealers/financing-math.ts`)
+
+The monthly payment is the standard amortisation formula, the amount times the monthly rate over one less the monthly rate's growth factor to the minus the term, with the monthly rate the yearly rate over twelve. The power needs floating point, so the payment is worked out in floating point (through `log1p` and `expm1`, so a small rate keeps its precision) and rounded to the nearest cent, half up, once; from there on everything is integer cents: the total of payments is the payment times the term, and the interest is that less the amount. The payment is never less than the amount over the term rounded up to the cent, which decides only a rate of zero (whose payment is that quotient) and a loan so small and so cheap that rounding to the nearest cent would leave the payments short of the amount; so the total of payments is never less than the amount. A lender's own schedule can differ from this by a few cents, usually in the last payment.
+
+### The text a buyer reads (`src/dealers/financing-wording.ts`)
+
+Laid out for a phone as the quotes' texts are: each fixed sentence wrapped to lines of at most 30 characters, a lender's name whole on its own line. Rates have two decimals, or three when they have them ("6.49%", "6.125%"). Amounts are whole dollars unless they have cents. In order:
+
+- "On $28,500 financed:" and where the amount came from: "(your latest written quote's total)", "(your latest written quote's total, less your $3,000 down)" or "(the amount you gave me)".
+- Each offer, grouped by term, shortest first, and within a term by total interest on the common amount, lowest first (a tie keeps the stored order): the lender; "6.49% for 60 months"; "$557.50 a month"; "$4,950 in interest"; for a dealer's terms, "From their email." or "As I read their attachment."; and, when its stated payment is off its rate, "Their payment is $31.20 a month more than this rate gives." or "Their payment is $25 a month less than this rate gives."
+- For each term two offers or more share, unless the two lowest are equal: "Lowest interest:" (or "Lowest interest at 60 months:" when offers of more than one length are shown), the lender, and "$470.40 less interest than the next." When the dealer's written rate is the lowest of its term, this names the dealer.
+- When two or more offers are shown and no two share a term: "These run for different lengths, so the totals aren't like for like." One offer alone is shown with nothing ranked.
+- Last, on every comparison: "These are the figures you gave me. I haven't checked them with any lender." ("the dealer", "the dealers", "you and the dealer" or "you and the dealers" in place of "you", by whose offers are shown).
+
+For example, with the buyer's offer from Navy Federal and Coral Springs Honda's written terms on a quote of $28,500:
+
+```
+On $28,500 financed:
+(your latest written quote's
+total)
+
+Coral Springs Honda
+5.90% for 60 months
+$549.66 a month
+$4,479.60 in interest
+From their email.
+
+Navy Federal
+6.49% for 60 months
+$557.50 a month
+$4,950 in interest
+
+Lowest interest:
+Coral Springs Honda
+$470.40 less interest than the
+next.
+
+These are the figures you and
+the dealer gave me. I haven't
+checked them with any lender.
+```
+
+Nothing says "best", "recommend", "should", "save", "qualify", "approve", "deal", "good", "better" or "choose", and a test scans every text the module can write for them.
+
+The tools' answers to the model and their refusals are words to the model, in `src/dealers/financing-tools.ts`. The rule lines for the buyer's run, the last five of `src/agent/rules/pass.ts`, say: with a live pass Ambaron compares the offers the buyer already has and does not arrange a loan, apply for credit, check credit or contact a lender, and says so plainly; save an offer the buyer states with each figure as written, and never restate, correct or work out its figures; call `compare_financing` when the buyer asks how offers compare, and repeat none of its figures; never ask for or repeat a credit score, an income, a date of birth or a Social Security number, and say Ambaron does not need them; never say which loan to take, that a loan or a rate is good, or what rate the buyer could get, and never name, suggest or contact a lender.
+
+### Stored
+
+`financing_offers` (the generated financing_offers migration; every hand-written line is in financing_offer_rights): the customer, `source` (`buyer` or `dealer`), `lender` (1 to 60 characters), `apr_thousandths` (0 to 30,000), `term_months` (12 to 96), `amount_cents` and `monthly_cents` (above zero and at most a quote's largest amount, or null), `payment_check` and `payment_difference_cents` (both set only when the offer states an amount and a payment, or both null), `thread_id`, `email_id` and `attachment_ref` for a dealer's terms, `message_id` for a buyer's offer, `source_check` (`in_buyer_words` for a buyer's; `amounts_in_text` with no attachment or `not_checked` with one for a dealer's), `status` (`current`, `withdrawn`) and `recorded_at`. CHECKs hold the values, the payment's pair and the shape of each source; every link is paired with the customer id (the same migration adds `messages_customer_and_id` for the message's); partial unique indexes hold one current offer to a lender and term from the buyer and to a thread and term from a dealer; a trigger holds every offer to its source for every role (a message the buyer sent; an inbound email of its own thread from the dealership, and an attachment it lists) and stores it current; another seals it; row security, with a read for the run role and no write. There is no column for anything about the buyer but the offer.
+
+### Settings
+
+`FINANCING_OFFERS_MAX` (6, from 2 to 20): the most current offers a buyer may have. `FINANCING_PAYMENT_TOLERANCE_CENTS` (200, from 0 to 10,000): how far a stated payment may be from its rate either way and still match it.
+
+### Tests this section needs
+
+`test/financing-terms.test.ts`: the rate reader on generated inputs, every accepted form and a long list of refused ones (signs, commas, a fourth decimal, a leading zero, an exponent, another script's digits, invisible marks); counts and terms in months and years; figures found only as whole tokens. `test/financing-math.test.ts`: nine payments against figures worked by hand in decimal arithmetic outside the code, among them a zero rate, a 96-month term, a small amount, a third decimal and the top rate; the least covering payment; a generated property that the payments never fall short of the amount and a higher rate never costs less; the stated payment within, above and below the tolerance. `test/financing-store.test.ts`: a buyer's offer saved from their words with its message; figures not in their words, Ambaron's own words, and an older message refused; a term in years and out of range; a stated payment above its rate; the same offer once, a correction withdrawing the one it corrects, another length kept; the seventh offer refused and a correction taken at the cap; a replaced run storing nothing; a dealer's terms from its email under the car's dealer name, from an attachment unchecked, not in the email, another buyer's or another thread's email, a run with no email, a stranger, a thread with no quote; a dealer's correction; the run role reads and writes nothing; the seal for the owner and the one withdrawal; every CHECK and trigger; the common amount from a passing quote and none from one that does not. `test/financing-wording.test.ts`: every layout, the ranking within a term only, ties, the dealer's lower rate named, a stated payment above and below, whose figures for every mix, rates' decimals, no line over 30 characters where names allow, and none of the words of advice. `test/financing-tools.test.ts`: both buyer's tools through the app as wired, as the real model sends them; an offer not in the buyer's words, unreadable figures and a credit detail refused; no pass, a pass past its end and an ended pass; the common amount from a quote, less a down payment in the buyer's words, from the buyer's offer, and neither; one text an event; the dealer's tool as the real model sends it; who is offered each tool; no tool with a place for a credit detail. `test/model-text.test.ts`, `test/units.test.ts`, `test/tool-args.test.ts`, `test/dealer-trust.test.ts`, `test/db-rights.test.ts`, `test/architecture.test.ts`, `test/config.test.ts`. Eval: `scripts/eval-scenarios/41-financing.json`.
+
+### Known limits
+
+- **What a loan costs beyond its rate is not modelled:** a lender's fees, a balloon payment, a deferred first payment, and add-ons rolled into a loan. A stated payment above the rate is the only sign of them the text gives.
+- **An offer with no stated amount, or a different one, is worked out on the common amount.** The line about a stated payment is about the offer's own amount, which may not be the common one.
+- **A dealer's terms in a PDF or a photo are as the model read them** ("As I read their attachment."), until code can read the file.
+- **A term written glued to its word ("60mo", "5yrs") is not found** in the buyer's words, and the offer is refused until it is given in words code can read; the model is told to ask.
+- **A corrected length leaves the earlier offer current**, since an offer is the same one only for the same lender and length; the buyer's offers stay at most `FINANCING_OFFERS_MAX`.
+- **The common amount is the latest passing quote across the buyer's threads**, whichever car it is for; the text does not name its dealer.
+- **The comparison is not sent unasked**, and nothing tells a dealer how the buyer will pay.
+- **An offer is never deleted**, by any role: deleting a buyer's data, when it is built, needs its own step for this table.
+- **Nothing starts a dealer's run yet**, so only tests reach `record_dealer_financing`.
+
+### Choices made here that Cameron should confirm
+
+- The $2 tolerance either way on a stated payment (`FINANCING_PAYMENT_TOLERANCE_CENTS`).
+- Six current offers at most (`FINANCING_OFFERS_MAX`).
+- Ranking by total interest within a term only, offers grouped by term, and nothing ranked across lengths.
+- The last line's words, "These are the figures you and the dealer gave me. I haven't checked them with any lender.", in five forms by whose offers are shown.
+- That the comparison is the Buying Pass's and not Plus's.
+- The amount compared on: the latest written quote that adds up, less a down payment the buyer wrote, or else the buyer's own stated amount.
+- A rate kept in thousandths of a percent, so a third decimal (6.125%) is kept.
