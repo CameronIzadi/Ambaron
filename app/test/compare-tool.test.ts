@@ -8,6 +8,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Outbox, type OutboxDeps, PLAN_LACKS_FEATURE } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
+import { allowMessageToCustomer } from "../src/agent/policy.js";
 import {
   executeTool,
   keyMaker,
@@ -524,6 +525,59 @@ describe("a comparison with a far-away car (long distance)", () => {
     expect(text).toContain("\nOut the door: about $28,800 to $29,400\n");
     expect(text).toContain("\nLowest out the door: the 2022 Toyota RAV4 XLE.\n");
     expect(text).not.toMatch(/hipping|all in/i);
+  });
+
+  describe("the same as the card, at a setting other than the default", () => {
+    /** Sends a card of one stored car to the buyer through the outbox, as any text with cars. */
+    async function cardOf(h: Harness, buyer: Buyer, listing: string): Promise<string> {
+      const { action } = await buyer.scope.run((tx) =>
+        h.ambaron.outbox.record(tx, {
+          customerId: buyer.scope.customerId,
+          kind: "message.send",
+          idempotencyKey: `card-${randomUUID()}`,
+          payload: {
+            conversationId: buyer.conversationId,
+            body: "Here it is.",
+            cars: { items: [{ listing }] },
+          },
+          status: "approved",
+          grant: allowMessageToCustomer(),
+        }),
+      );
+      expect((await h.ambaron.outbox.dispatch(buyer.scope, action.id)).status).toBe("sent");
+      return sent(h, buyer).at(-1) ?? "";
+    }
+    const estimateLine = (text: string) =>
+      text.split("\n").filter((line) => /^(Out the door|All in, with shipping): /.test(line));
+
+    it("counts shipping from SHIPPING_FROM_MILES=200 on the card and in the comparison alike", async () => {
+      const h = harness(database, {
+        script: replyOnce("Hello."),
+        settings: { SHIPPING_FROM_MILES: "200" },
+      });
+      // 180 miles, under the setting: the RAV4 is $26,000 + the typical $1,000 to $1,300 +
+      // $1,620 to $1,638 + $50 + $80 to $391, so $28,750 to $29,379, out the door, on both.
+      const near = await buyerWithCars(h, "plus", [MAZDA, { ...FAR, distance_miles: 180 }]);
+      const nearCard = await cardOf(h, near, near.ids[1] ?? "");
+      await compare(withShipping(h, near), near.ids);
+      const nearComparison = sent(h, near).at(-1) ?? "";
+      expect(estimateLine(nearCard)).toEqual(["Out the door: about $28,800 to $29,400"]);
+      expect(estimateLine(nearComparison)).toEqual([
+        "Out the door: about $33,000 to $33,600",
+        "Out the door: about $28,800 to $29,400",
+      ]);
+      // 220 miles, past the setting, in the first band: plus $350 to $625, so $29,100 to
+      // $30,004, the same all-in line on both.
+      const far = await buyerWithCars(h, "plus", [MAZDA, { ...FAR, distance_miles: 220 }]);
+      const farCard = await cardOf(h, far, far.ids[1] ?? "");
+      await compare(withShipping(h, far), far.ids);
+      const farComparison = sent(h, far).at(-1) ?? "";
+      expect(estimateLine(farCard)).toEqual(["All in, with shipping: about $29,100 to $30,000"]);
+      expect(estimateLine(farComparison)).toEqual([
+        "Out the door: about $33,000 to $33,600",
+        "All in, with shipping: about $29,100 to $30,000",
+      ]);
+    });
   });
 
   describe("a car whose distance is not stored", () => {
