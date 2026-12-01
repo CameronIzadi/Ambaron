@@ -1659,10 +1659,17 @@ export async function recordDealerNo(
     { dealerId: thread.dealerId, addresses: [sender, thread.theirAddress] },
     "opt_out",
   );
+  // A no outranks "no reply", which code sets on a thread whose dealer had not answered: a stop
+  // that comes after it is still the thread's answer (docs/dealers.md, "Following up and no reply").
   await tx
     .update(dealerThreads)
     .set({ reply: "opt_out" })
-    .where(and(eq(dealerThreads.id, thread.id), isNull(dealerThreads.reply)));
+    .where(
+      and(
+        eq(dealerThreads.id, thread.id),
+        or(isNull(dealerThreads.reply), eq(dealerThreads.reply, "no_reply")),
+      ),
+    );
 }
 
 /**

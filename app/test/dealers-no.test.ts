@@ -179,6 +179,20 @@ describe("a reply whose first line is a no", () => {
     expect(source?.dealer_suppression_sources.customerId).toBe(s.first.scope.customerId);
   });
 
+  it('overtakes the "no reply" code marked on a thread whose dealer had not answered', async () => {
+    const s = await setUp();
+    await systemRun(database.db, (tx) =>
+      tx.execute(sql`update dealer_threads set reply = 'no_reply' where id = ${s.a.id}`),
+    );
+    const response = await replyFromDealer(s.h, s.fake, s.a, "stop", `Pat <${s.theirs}>`);
+    expect(response.status).toBe(200);
+    expect(await threadNow(s.h, s.a.id)).toMatchObject({
+      status: "closed",
+      closeReason: "opt_out",
+      reply: "opt_out",
+    });
+  });
+
   it("from a colleague on the dealership's domain suppresses the colleague's address, the thread's, and the dealer", async () => {
     const s = await setUp();
     const colleague = `pat@${s.domain}`;
