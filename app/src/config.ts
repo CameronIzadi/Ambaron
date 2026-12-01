@@ -493,19 +493,21 @@ const Env = z.object({
    */
   CHECK_LATE_HOURS: z.coerce.number().int().min(1).max(48).default(6),
   /**
-   * How many buyers can be signed up at once: customers who can text Ambaron, plus the places
-   * held by invitations from the waitlist (docs/signup-cap.md). An ordinary sign-up holds none.
-   * Past it, the email field puts the address on the waitlist, and a first text with a live code
-   * that finds no free place is turned away and listed. A whole number from 0 to 1,000,000.
-   * Production refuses to start without it; elsewhere, unset means no cap. Written as digits
-   * only, so that a blank value is refused and never read as a cap of 0.
+   * A limit on how many buyers can be signed up at once, off unless set (docs/signup-cap.md).
+   * Unset, anywhere, production included, there is no limit on sign-ups: the owner's decision of
+   * 2026-12-01. Set it only on the day the texting provider's plan forces a limit on how many
+   * people can text the line. Set, it counts the customers who can text Ambaron plus the places
+   * held by invitations from the cap's list (an ordinary sign-up holds none); past it, the email
+   * field saves the address on that list, and a first text with a live code that finds no free
+   * place is turned away and listed. A whole number from 0 to 1,000,000, written as digits only,
+   * so that a blank value is refused and never read as a cap of 0.
    */
   SIGNUP_CAP: z
     .string()
     .regex(/^(0|[1-9][0-9]{0,6})$/)
     .transform(Number)
     .optional(),
-  /** Days an invitation from the waitlist holds a place, 1 to 30. */
+  /** Days an invitation from the cap's list holds a place, 1 to 30. Read only with a cap set. */
   WAITLIST_INVITE_DAYS: z.coerce.number().int().min(1).max(30).default(3),
   /**
    * How many minutes the server's scheduled work (housekeeping, run every minute, and the
@@ -1211,11 +1213,9 @@ function checkLiveSettings(config: Config): void {
   if (config.SIGNUP_CAP !== undefined && config.SIGNUP_CAP > SIGNUP_CAP_MAX) {
     throw new SettingsError("SIGNUP_CAP must be a whole number from 0 to 1,000,000, or unset");
   }
-  if (config.AMBARON_ENV === "production" && config.SIGNUP_CAP === undefined) {
-    // The texting line's own limit on contacts is real, so a setting missing from the host must
-    // not open the pilot to everyone. No limit is a large number set on purpose.
-    throw new SettingsError(SIGNUP_CAP_MISSING);
-  }
+  // No refusal of production without SIGNUP_CAP: unset means no limit on sign-ups, which is
+  // what the owner wants (docs/signup-cap.md). The cap is a switch for the day the texting
+  // provider's plan forces one.
   // Half a Google client is a button that can only fail. PUBLIC_BASE_URL, which the redirect
   // address is built from, is already held to https in production above.
   if ((config.GOOGLE_CLIENT_ID === undefined) !== (config.GOOGLE_CLIENT_SECRET === undefined)) {
@@ -1256,10 +1256,6 @@ export function isOriginOnly(value: string): boolean {
 export function googleSignInOn(config: Config): boolean {
   return config.GOOGLE_CLIENT_ID !== undefined && config.GOOGLE_CLIENT_SECRET !== undefined;
 }
-
-/** The loader's refusal of production without a sign-up cap. */
-export const SIGNUP_CAP_MISSING =
-  "production needs SIGNUP_CAP: the number of buyers who can be signed up at once. To run without a limit, set a large number on purpose";
 
 /** The largest SIGNUP_CAP the loader takes. */
 export const SIGNUP_CAP_MAX = 1_000_000;

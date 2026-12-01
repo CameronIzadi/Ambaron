@@ -1,19 +1,29 @@
-# The sign-up cap and the waitlist
+# The sign-up cap, off unless set, and its list
 
-This is the contract for how many buyers can be signed up at once, and for the list an email address goes on when there is no room. It goes with `docs/account.md`, whose sign-up it limits. Where the code and this file disagree, one of them is wrong: fix it and say which.
+This is the contract for a limit on how many buyers can be signed up at once, and for the list an email address is saved on when the limit is reached. It goes with `docs/account.md`, whose sign-up it limits. Where the code and this file disagree, one of them is wrong: fix it and say which.
 
-Decided by the owner on 2026-11-29 and 2026-11-30: the launch is a pilot of at most 20 buyers, because the texting provider's free tier carries 20 contacts; the number is a setting; past it the same one email field puts the address on a waitlist; the waitlist asks for the state; nothing is sent to a waitlisted address by this piece; and the count that the cap reads must be the buyers who can actually text Ambaron, not the addresses collected. Everything else is the lead's design, and is listed at the end as choices the owner has not reviewed.
+**There is no limit on sign-ups.** The owner, 2026-12-01: "Why would we limit the users we can bring". The cap was built from one line of the launch plan of 2026-11-29 ("up to 20 test buyers on Linq's free tier") as a hard limit that production refused to start without. That was a test stage, not a wish to hold anyone out. So `SIGNUP_CAP` is a switch that is off unless set, anywhere, production included, and it is set only on the day the texting provider's plan forces a limit on how many people can text the line. With it unset, nothing of this contract's list can be reached: the email field always gives a code (inside the form's own limits on sign-ups), a first text with a live code always makes a customer, and no visitor ever sees a page that says every place is taken. The 20 of the free tier has not been found on any page of the texting provider's own; what the plan in use allows is read from the owner's account before launch.
 
-Changed on 2026-11-30 after a review: an ordinary sign-up no longer holds a place (only an invitation from the list does), one address may be on the list more than once, every path takes the cap's lock before any row, and production refuses to start without `SIGNUP_CAP`.
+**This list is not "the waitlist".** The owner said on 2026-12-01 what the waitlist is: the Buying Pass's list by state, for people whose state the pass is not offered in yet (its contract is `docs/waitlist.md`). The cap's list is something else. The code's names (the table `waitlist`, `src/account/waitlist.ts`, `src/account/waitlist-pages.ts`, `src/http/waitlist.ts`, `WAITLIST_INVITE_DAYS`) are older than that decision, and name the cap's list, not the Buying Pass's waitlist.
+
+Decided by the owner on 2026-11-29 and 2026-11-30, and holding whenever a cap is set: the number is a setting; past it the same one email field saves the address; the page asks for the state; nothing is sent to a saved address by this piece; and the count that the cap reads must be the buyers who can actually text Ambaron, not the addresses collected. Everything else is the lead's design, and is listed at the end as choices the owner has not reviewed.
+
+Changed on 2026-11-30 after a review: an ordinary sign-up no longer holds a place (only an invitation from the list does), one address may be on the list more than once, and every path takes the cap's lock before any row. Changed on 2026-12-01 by the owner's decision above: production starts without `SIGNUP_CAP`, and `render.yaml` sets none.
 
 ## Settings
 
-| Setting                | What it is                                                                                                                                                                                                                                     |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SIGNUP_CAP`           | A whole number from 0 to 1,000,000, written as digits. Production refuses to start without it; to run without a limit, set a large number on purpose. Elsewhere, unset means no cap (tests, the demo, development). `render.yaml` sets `"20"`. |
-| `WAITLIST_INVITE_DAYS` | 1 to 30, default 3. How long an invitation from the list holds a place.                                                                                                                                                                        |
+| Setting                | What it is                                                                                                                                                                                                                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SIGNUP_CAP`           | Off unless set. Unset means no limit on sign-ups, in every environment, production included; `render.yaml` does not set it. Set it only on the day the texting provider's plan forces a limit on how many people can text the line: a whole number from 0 to 1,000,000, written as digits. |
+| `WAITLIST_INVITE_DAYS` | 1 to 30, default 3. How long an invitation from the list holds a place. Read only with a cap set.                                                                                                                                                                                          |
 
-A blank `SIGNUP_CAP` is refused by the loader, never read as a cap of 0. The missing cap in production is refused in the loader's own words: "production needs SIGNUP_CAP: the number of buyers who can be signed up at once. To run without a limit, set a large number on purpose". `SIGNUP_HOLD_MINUTES` is gone: an ordinary sign-up holds nothing, so there is no hold to time.
+A blank `SIGNUP_CAP` is refused by the loader, never read as a cap of 0. `SIGNUP_HOLD_MINUTES` is gone: an ordinary sign-up holds nothing, so there is no hold to time.
+
+## With the cap unset
+
+This is how the server runs. The lock below is still taken by the form and by a first text with a word of a code's shape, so the order of locks is the same with and without a cap; nothing else of this contract happens. `Account.signUp` stores a sign-up and answers "One step left" (or the form's own refusals: a badly formed address, the limits by network address and in all); `Router.whoTexted` makes a customer of every live code it claims; nothing writes a row of `waitlist`. The state form's path and an invitation's path stay registered and answer as a link that does not work, since no row exists for any token: a `POST` to the state form's path (`WAITLIST_STATE_PATH`) the page that nothing was saved (400), a `GET` of it the site's page for an address that does not exist (404), and `GET` or `POST /join/<token>` the page for an invitation that does not work (404). `test/waitlist.test.ts` ("with no cap set") shows each.
+
+Everything below holds only when `SIGNUP_CAP` is set.
 
 ## The count
 
@@ -22,11 +32,11 @@ A blank `SIGNUP_CAP` is refused by the loader, never read as a cap of 0. The mis
 - **Customers who can text** are the customers with a row of kind `phone` in `customer_identities`, verified or not, each counted once. That is the one kind a text comes from, and the kind the router matches a text's number against. An email is never an identity (`docs/account.md`, rule 15), so it is never counted. Sign-ups and waitlist rows are not customers.
 - **Places held** come only from the waitlist, which the owner issues deliberately and only within the room there is: an invitation not yet taken and not run out, and a sign-up made by taking an invitation (`signups.holds_place`) until it is used or its day is over. **An ordinary sign-up from the form holds no place.**
 
-So the form cannot be used to fill the pilot: a thousand posts with no phone take no place, and a visitor who types an address and never texts blocks nobody. The places go to the first to text, and nobody can take a place an invitation holds.
+So the form cannot be used to fill the cap: a thousand posts with no phone take no place, and a visitor who types an address and never texts blocks nobody. The places go to the first to text, and nobody can take a place an invitation holds.
 
 ### What a visitor can now meet
 
-A visitor who signs up while there is room gets a code and "One step left", which promises no place. If others text first and take the last free places, their own first text finds the pilot full: they are put on the list at the time of their sign-up and get the fixed text below. That is the honest order, first to text, and it removes the cheap way to block the pilot.
+A visitor who signs up while there is room gets a code and "One step left", which promises no place. If others text first and take the last free places, their own first text finds every place taken: their address is saved on the list at the time of their sign-up and they get the fixed text below. That is the honest order, first to text, and it removes the cheap way to block the places.
 
 ## The lock, and its one order
 
@@ -52,13 +62,15 @@ One table, `waitlist`, with no customer id. Row security is on, it has no policy
 - `state_token_hash` and `state_token_expires_at`: the state form's token, as a hash.
 - `invited_at`, `invite_token_hash` and `invite_expires_at`: an invitation from the list, as a hash, on the address's earliest row only.
 
-A row is kept until its address takes an invitation or the owner removes it. Housekeeping (`Account.sweep`) clears state tokens and invitations that have run out and keeps the rows. **Known limit for the privacy policy:** an address on the list is kept with no end date, and there is no way off the list yet.
+A row is kept until its address takes an invitation or the owner removes it. Housekeeping (`Account.sweep`) clears state tokens and invitations that have run out and keeps the rows.
+
+**Two known limits, for the privacy policy:** a row has no end date, and there is no way off the list, for the person or for the owner. Both matter only once a cap is set (with it unset no row is ever written), and both must be closed before one is.
 
 ## The three moments
 
 ### 1. At the form (`POST /signup`)
 
-The sign-up takes the cap's lock, then the sign-ups key, sweeps, and checks the limits by network address and in all, counting every waitlist row the form made as a sign-up. With a cap set it then counts: room is the cap less the places taken. With room, an ordinary sign-up is stored (it holds nothing) and the answer is "One step left", unchanged. With none, the address goes on the list as a new row and the answer is the waitlist page, with status 200. A badly formed address is asked for again, as before. A repeated address gets a row and a token of its own, and the page is the same bytes but for the token. With no cap set nothing changes but the lock.
+The sign-up takes the cap's lock, then the sign-ups key, sweeps, and checks the limits by network address and in all, counting every waitlist row the form made as a sign-up. With a cap set it then counts: room is the cap less the places taken. With room, an ordinary sign-up is stored (it holds nothing) and the answer is "One step left", unchanged. With none, the address goes on the list as a new row and the answer is the waitlist page, with status 200. A badly formed address is asked for again, as before. A repeated address gets a row and a token of its own, and the page is the same bytes but for the token. With no cap set nothing of this happens: the lock is taken and the sign-up is stored.
 
 ### 2. At the buyer's first text (the hard cap)
 
@@ -121,7 +133,7 @@ A used, stale or unknown invitation (`deadInvitePage`):
 
 - Nothing is sent to an address on the list: no confirmation, no invitation email. The owner sends each invitation from his own mailbox.
 - The command that runs `inviteNext` and prints the links: a later part.
-- A way off the list, for the person or for the owner, and an end date for a row.
+- A way off the list, for the person or for the owner, and an end date for a row (the two known limits above: to be closed before a cap is set).
 - Moving a person from the list on their own when room opens: only the owner's invitation does it.
 
 ## Choices the owner has not reviewed

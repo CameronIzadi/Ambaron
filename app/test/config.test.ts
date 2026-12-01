@@ -171,7 +171,6 @@ describe("paying on the buyer's behalf", () => {
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
-    SIGNUP_CAP: "20",
     PUBLIC_BASE_URL: "https://ambaron.example",
   };
 
@@ -842,7 +841,6 @@ const PRODUCTION = {
   AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
   OPENAI_API_KEY: "unused",
   CLIENT_ADDRESS_HEADER: "true-client-ip",
-  SIGNUP_CAP: "20",
   PUBLIC_BASE_URL: "https://ambaron.example",
 };
 
@@ -1662,7 +1660,6 @@ describe("the public address and the website's settings", () => {
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
-    SIGNUP_CAP: "20",
   };
 
   it("refuses production on a plain http address, in fixed words", () => {
@@ -1808,7 +1805,6 @@ describe("production is said, never assumed", () => {
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
-    SIGNUP_CAP: "20",
     PUBLIC_BASE_URL: "https://ambaron.example",
   };
 
@@ -1863,7 +1859,6 @@ describe("the dealer channel's settings for Amazon SES", () => {
   const production = {
     AMBARON_ENV: "production",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
-    SIGNUP_CAP: "20",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
@@ -2026,7 +2021,6 @@ describe("the settings of the owner's alerts (docs/owner.md)", () => {
   const production = {
     AMBARON_ENV: "production",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
-    SIGNUP_CAP: "20",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
