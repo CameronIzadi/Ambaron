@@ -1,0 +1,198 @@
+// The Buying Pass's waitlist from the website (docs/pass-waitlist.md is the contract). A signed-in
+// buyer, or a visitor who is not a buyer, asks to hear when the pass opens in their state. The
+// other way onto the waitlist is the texted ask, recorded in pass_asks (src/billing/pass-asks.ts).
+//
+// This is the one file that reaches pass_waitlist, always as the owner role: the run role has no
+// right on it at all, which is why the file is on the short list in test/architecture.test.ts.
+// Nothing here sends anything. A visitor's address is unproved and never an identity: it is
+// never compared with a buyer's, never put on a card and never said to be known.
+
+import { and, asc, count, desc, eq, gt, isNotNull, lt, or, sql } from "drizzle-orm";
+import { SIGNUPS_IN_ALL, SIGNUPS_PER_ADDRESS } from "../account/service.js";
+import { cleanSignUpEmail } from "../account/signups.js";
+import { isListedState } from "../account/waitlist.js";
+import type { Config } from "../config.js";
+import type { Db } from "../db/client.js";
+import { lockKey } from "../db/queries.js";
+import { passWaitlist } from "../db/schema/pass.js";
+import { systemRun } from "../db/scope.js";
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** A row's notice, once sent, is kept this long before housekeeping deletes the row. */
+export const NOTIFIED_KEEP_DAYS = 30;
+
+/**
+ * The waitlist's own lock, so the limits' count and the insert are one reading. Taken before any
+ * row, and nothing else is waited on while it is held but this table's rows and the buyer's
+ * customers row that a buyer's row points at.
+ */
+const PASS_WAITLIST_LOCK = "ambaron pass waitlist";
+
+/** Who joins or leaves: a signed-in buyer, by the session's customer, or a visitor, by address. */
+export type WaitlistPerson = { customerId: string } | { email: unknown };
+
+/**
+ * What a join came to. `joined`: the person is on the list for the state, whether this added the
+ * row or it was there already, which the caller cannot tell apart. `open`: the pass is on sale in
+ * that state now, so nothing was stored. `limit`: past the limits on sign-ups, nothing stored.
+ * `invalid`: no listed state, or no address that cleanSignUpEmail keeps, nothing stored.
+ */
+export type JoinAnswer = "joined" | "open" | "limit" | "invalid";
+
+/** The settings a join reads. */
+export type PassWaitlistSettings = Pick<Config, "PASS_SALES">;
+
+/**
+ * Whether the Buying Pass is on sale in a state now: only Florida, and only while PASS_SALES is
+ * on, as who may buy is decided (isFloridaZip and PASS_SALES, docs/pass.md). While the pass is
+ * sold nowhere, Florida is a state to wait for like any other.
+ */
+export function passOpenIn(state: string, settings: PassWaitlistSettings): boolean {
+  return settings.PASS_SALES === "on" && state === "FL";
+}
+
+/**
+ * Puts a person on the list for one state, as the owner role. A repeat changes nothing, and nobody
+ * can change another person's row: the insert does nothing on either unique index. The limits
+ * count this table's own rows made in the last day, by the network address's keyed hash and in
+ * all, with the sign-up form's two numbers.
+ */
+export async function joinPassWaitlist(
+  db: Db,
+  input: {
+    who: WaitlistPerson;
+    state: unknown;
+    addressHash: string | undefined;
+    now: Date;
+    settings: PassWaitlistSettings;
+  },
+): Promise<JoinAnswer> {
+  const { state, addressHash, now } = input;
+  if (!isListedState(state)) {
+    return "invalid";
+  }
+  let person: { customerId: string } | { email: string; emailKey: string };
+  if ("customerId" in input.who) {
+    person = { customerId: input.who.customerId };
+  } else {
+    const email = cleanSignUpEmail(input.who.email);
+    if (email === undefined) {
+      return "invalid";
+    }
+    person = { email, emailKey: email.toLowerCase() };
+  }
+  if (passOpenIn(state, input.settings)) {
+    return "open";
+  }
+  return systemRun(db, async (tx): Promise<JoinAnswer> => {
+    await lockKey(tx, PASS_WAITLIST_LOCK);
+    const since = new Date(now.getTime() - DAY_MS);
+    const [all] = await tx
+      .select({ total: count() })
+      .from(passWaitlist)
+      .where(gt(passWaitlist.createdAt, since));
+    if ((all?.total ?? 0) >= SIGNUPS_IN_ALL) {
+      return "limit";
+    }
+    if (addressHash !== undefined) {
+      const [own] = await tx
+        .select({ total: count() })
+        .from(passWaitlist)
+        .where(and(eq(passWaitlist.addressHash, addressHash), gt(passWaitlist.createdAt, since)));
+      if ((own?.total ?? 0) >= SIGNUPS_PER_ADDRESS) {
+        return "limit";
+      }
+    }
+    // No target: a repeat meets one of the two partial unique indexes, and either is a repeat.
+    await tx
+      .insert(passWaitlist)
+      .values({ ...person, state, addressHash, createdAt: now })
+      .onConflictDoNothing();
+    return "joined";
+  });
+}
+
+/**
+ * Takes a person off the list for every state, as the owner role: every row of the buyer, or
+ * every row of the address, found by its lower-case form. Answers nothing, so no caller can say
+ * whether a row was there. An address cleanSignUpEmail does not keep finds nothing.
+ */
+export async function leavePassWaitlist(db: Db, who: WaitlistPerson): Promise<void> {
+  if ("customerId" in who) {
+    await systemRun(db, (tx) =>
+      tx.delete(passWaitlist).where(eq(passWaitlist.customerId, who.customerId)),
+    );
+    return;
+  }
+  const email = cleanSignUpEmail(who.email);
+  if (email === undefined) {
+    return;
+  }
+  await systemRun(db, (tx) =>
+    tx.delete(passWaitlist).where(eq(passWaitlist.emailKey, email.toLowerCase())),
+  );
+}
+
+/** The states a signed-in buyer is listed for, in their two letters, in order: for their own page. */
+export async function passWaitlistOf(db: Db, customerId: string): Promise<string[]> {
+  const rows = await systemRun(db, (tx) =>
+    tx
+      .select({ state: passWaitlist.state })
+      .from(passWaitlist)
+      .where(eq(passWaitlist.customerId, customerId))
+      .orderBy(asc(passWaitlist.state)),
+  );
+  return rows.map((row) => row.state);
+}
+
+/** What `npm run dealers -- counts` shows of the website's waitlist: counts only. */
+export interface PassWaitlistCounts {
+  /** Rows by state, most first, split into signed-in buyers' and visitors'. */
+  byState: { state: string; buyers: number; visitors: number }[];
+}
+
+export async function passWaitlistCounts(db: Db): Promise<PassWaitlistCounts> {
+  const rows = await systemRun(db, (tx) =>
+    tx
+      .select({
+        state: passWaitlist.state,
+        buyers: sql<number>`count(${passWaitlist.customerId})::int`,
+        visitors: sql<number>`count(${passWaitlist.emailKey})::int`,
+      })
+      .from(passWaitlist)
+      .groupBy(passWaitlist.state)
+      .orderBy(desc(sql`count(*)`), asc(passWaitlist.state)),
+  );
+  return {
+    byState: rows.map((row) => ({
+      state: row.state,
+      buyers: Number(row.buyers),
+      visitors: Number(row.visitors),
+    })),
+  };
+}
+
+/**
+ * Housekeeping's sweep, as the owner role: deletes a row older than PASS_WAITLIST_KEEP_DAYS, and a
+ * row whose notice went out more than NOTIFIED_KEEP_DAYS ago. Returns how many it deleted.
+ */
+export async function sweepPassWaitlist(
+  db: Db,
+  input: { now: Date; keepDays: number },
+): Promise<number> {
+  const made = new Date(input.now.getTime() - input.keepDays * DAY_MS);
+  const told = new Date(input.now.getTime() - NOTIFIED_KEEP_DAYS * DAY_MS);
+  const gone = await systemRun(db, (tx) =>
+    tx
+      .delete(passWaitlist)
+      .where(
+        or(
+          lt(passWaitlist.createdAt, made),
+          and(isNotNull(passWaitlist.notifiedAt), lt(passWaitlist.notifiedAt, told)),
+        ),
+      )
+      .returning({ id: passWaitlist.id }),
+  );
+  return gone.length;
+}

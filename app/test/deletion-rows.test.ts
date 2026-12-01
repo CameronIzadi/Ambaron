@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { recordPassAsk } from "../src/billing/pass-asks.js";
+import { joinPassWaitlist } from "../src/billing/pass-waitlist.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import {
   actions,
@@ -49,8 +50,8 @@ interface Made {
  * both ways, events finished, waiting and dropped, runs with steps, observations, tasks, actions
  * sent, approved and failed, an approval, timers raised and not, two searches of which one replaced
  * the other, cars shown and considered, listings calls, a billing account with a subscription at
- * the stand-in, sign-in links and a session, a pass_asks row, a turned_away row for the number and
- * signups for the email.
+ * the stand-in, sign-in links and a session, a pass_asks row, two rows on the Buying Pass's waitlist
+ * from the website, a turned_away row for the number and signups for the email.
  */
 async function everyKindOfRow(h: Harness, phone: string, email: string): Promise<Made> {
   const signUp = await h.ambaron.account.signUp(email, undefined);
@@ -183,6 +184,18 @@ async function everyKindOfRow(h: Harness, phone: string, email: string): Promise
       at: now,
     }),
   );
+  // Two states on the Buying Pass's waitlist from the website, joined signed in.
+  for (const state of ["GA", "NJ"]) {
+    expect(
+      await joinPassWaitlist(h.ambaron.db, {
+        who: { customerId },
+        state,
+        addressHash: undefined,
+        now,
+        settings: h.ambaron.config,
+      }),
+    ).toBe("joined");
+  }
   return { phone, email, customerId, cus };
 }
 
@@ -248,6 +261,7 @@ describe("a buyer with every kind of row", () => {
       "messages",
       "observations",
       "pass_asks",
+      "pass_waitlist",
       "run_steps",
       "runs",
       "searches",

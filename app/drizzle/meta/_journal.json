@@ -239,6 +239,20 @@
       "when": 1796160144292,
       "tag": "0033_waitlist_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796164723393,
+      "tag": "0034_pass_waitlist",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796164747717,
+      "tag": "0035_pass_waitlist_rights",
+      "breakpoints": true
     }
   ]
 }

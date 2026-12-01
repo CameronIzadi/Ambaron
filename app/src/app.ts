@@ -20,6 +20,7 @@ import { PassReach } from "./billing/pass-reach.js";
 import { PassRefunder } from "./billing/pass-refunds.js";
 import { Passes } from "./billing/pass-service.js";
 import { passTimerHandlers } from "./billing/pass-timers.js";
+import { sweepPassWaitlist } from "./billing/pass-waitlist.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
 import type { PassPrompt } from "./billing/stripe.js";
@@ -859,6 +860,12 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     };
     // Old sign-ups, links and ended sessions are removed. Nothing waits on this.
     await account.sweep().finally(beat);
+    // And the Buying Pass's waitlist rows from the website that have been kept long enough
+    // (docs/pass-waitlist.md).
+    await sweepPassWaitlist(db, {
+      now: clock.now(),
+      keepDays: config.PASS_WAITLIST_KEEP_DAYS,
+    }).finally(beat);
     // So is what was kept about numbers that were turned away a month ago.
     await router?.sweepTurnedAway().finally(beat);
     // And the stored cars whose time is up (docs/listings.md, rule 4).
@@ -1147,6 +1154,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       settings: config,
       account: { baseUrl: config.PUBLIC_BASE_URL, lineNumber: linq?.fromNumber },
     },
+    // The Buying Pass's waitlist from the website (docs/pass-waitlist.md).
+    passWaitlist: { db, now: () => clock.now(), settings: config, vault },
     dealerPages: dealerInvitePage,
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
     onChatHealth: chatHealthFromWebhook,

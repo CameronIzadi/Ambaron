@@ -28,6 +28,7 @@ import { type AccountHttpDeps, registerAccount } from "./account.js";
 import { type DealerPagesDeps, registerDealerPages } from "./dealer-pages.js";
 import { registerDevViewer } from "./dev-viewer.js";
 import type { HealthCheck } from "./health.js";
+import { type PassWaitlistHttpDeps, registerPassWaitlist } from "./pass-waitlist.js";
 import { registerSite, type SiteHttpDeps } from "./site.js";
 import { registerWaitlist, type WaitlistHttpDeps } from "./waitlist.js";
 
@@ -106,6 +107,11 @@ export interface HttpDeps {
   account?: AccountHttpDeps | undefined;
   /** The waitlist's state form and invitation links (docs/signup-cap.md). */
   waitlist?: WaitlistHttpDeps | undefined;
+  /**
+   * The Buying Pass's waitlist from the website (docs/pass-waitlist.md). Served only with the
+   * account pages, whose session it reads.
+   */
+  passWaitlist?: PassWaitlistHttpDeps | undefined;
   /** The pages behind a dealer's invite and confirmation links (docs/dealers.md), bound to the app. */
   dealerPages?: DealerPagesDeps | undefined;
   /** The app's clock. Defaults to the system's. */
@@ -580,6 +586,10 @@ export function createHttpApp(deps: HttpDeps): Hono {
       settings: deps.siteSettings,
     });
     registerAccount(app, deps.account);
+    if (deps.passWaitlist) {
+      // Behind the same session as the account pages, read the same way.
+      registerPassWaitlist(app, { ...deps.passWaitlist, site: deps.account });
+    }
     if (deps.dealerPages) {
       registerDealerPages(app, { ...deps.dealerPages, baseUrl: deps.account.baseUrl });
     }
