@@ -1210,3 +1210,43 @@ export const passPlanDealers = pgTable(
     index("pass_plan_dealers_thread").on(t.threadId),
   ],
 );
+
+/**
+ * The Buying Pass's waitlist from the website (docs/pass-waitlist.md): a signed-in buyer, or a
+ * visitor's email address, waiting for the pass to open in one state. One row for each person and
+ * state. A buyer's row names the buyer and holds no address; a visitor's holds the address as
+ * cleanSignUpEmail keeps it, unproved and never an identity. Written only by owner-role code
+ * (src/billing/pass-waitlist.ts); no run may read or write it (drizzle/0042_pass_waitlist_rights.sql).
+ * A buyer's rows go with their customers row (ON DELETE CASCADE).
+ */
+export const passWaitlist = pgTable(
+  "pass_waitlist",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** A signed-in buyer's row; null for a visitor's. */
+    customerId: uuid("customer_id").references(() => customers.id, { onDelete: "cascade" }),
+    /** A visitor's address as cleanSignUpEmail keeps it. Null for a buyer's row. Not proved. */
+    email: text("email"),
+    /** The whole address in lower case, which a repeat and a leave find the rows by. */
+    emailKey: text("email_key"),
+    /** Two capital letters, one of US_STATES (src/account/waitlist.ts). */
+    state: text("state").notNull(),
+    /** As signups.address_hash, for the limits. Null when the network address was not read. */
+    addressHash: text("address_hash"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    /** When the address was proved. Nothing writes it yet: the column waits for a confirming click. */
+    confirmedAt: ts("confirmed_at"),
+    /** When the notice for the state was sent. Nothing writes it yet: the sending piece will. */
+    notifiedAt: ts("notified_at"),
+  },
+  (t) => [
+    uniqueIndex("pass_waitlist_customer_state")
+      .on(t.customerId, t.state)
+      .where(sql`${t.customerId} is not null`),
+    uniqueIndex("pass_waitlist_email_state")
+      .on(t.emailKey, t.state)
+      .where(sql`${t.emailKey} is not null`),
+    index("pass_waitlist_state").on(t.state),
+    index("pass_waitlist_address_created").on(t.addressHash, t.createdAt),
+  ],
+);

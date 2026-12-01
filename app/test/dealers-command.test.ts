@@ -14,6 +14,7 @@ import {
   USAGE,
 } from "../scripts/dealers-lib.js";
 import { recordPassAsk } from "../src/billing/pass-asks.js";
+import { joinPassWaitlist } from "../src/billing/pass-waitlist.js";
 import { SettingsError } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
 import type { Database } from "../src/db/client.js";
@@ -653,6 +654,7 @@ describe("log-reply, confirm, withdraw, list and counts", () => {
         "bySiteMaker",
         "emailsByClass",
         "notReachable",
+        "passWaitlist",
         "unverifiedStops",
         "writtenTo",
       ].sort(),
@@ -745,7 +747,58 @@ describe("log-reply, confirm, withdraw, list and counts", () => {
       "Waiting outside Florida, by state:",
       "  GA: 2",
       "  OH: 1",
+      "Waiting for the Buying Pass, joined on the website, by state:",
+      "  none",
     ]);
+  });
+
+  it("counts the Buying Pass's waitlist from the website by state, buyers and visitors apart, with no address", async () => {
+    const now = new Date("2026-12-01T15:00:00Z");
+    const settings = { PASS_SALES: "off" as const };
+    const [buyer] = await systemRun(database.db, (tx) =>
+      tx.insert(customers).values({}).returning({ id: customers.id }),
+    );
+    for (const [who, state] of [
+      [{ customerId: buyer?.id ?? "" }, "CA"],
+      [{ customerId: buyer?.id ?? "" }, "NJ"],
+      [{ email: "rosa.counts@example.org" }, "CA"],
+      [{ email: "lee.counts@example.org" }, "CA"],
+      [{ email: "lee.counts@example.org" }, "FL"],
+    ] as const) {
+      expect(
+        await joinPassWaitlist(database.db, {
+          who,
+          state,
+          addressHash: undefined,
+          now,
+          settings,
+        }),
+      ).toBe("joined");
+    }
+    const json = command();
+    expect(await json.run("counts", "--json")).toBe(0);
+    const answer = JSON.parse(json.lines[0] ?? "");
+    expect(answer.passWaitlist).toEqual({
+      byState: [
+        { state: "CA", buyers: 1, visitors: 2 },
+        { state: "FL", buyers: 0, visitors: 1 },
+        { state: "NJ", buyers: 1, visitors: 0 },
+      ],
+    });
+    expect(json.lines[0]).not.toMatch(/example\.org|[0-9a-f]{8}-[0-9a-f]{4}/);
+    const plain = command();
+    expect(await plain.run("counts")).toBe(0);
+    const from = plain.lines.indexOf(
+      "Waiting for the Buying Pass, joined on the website, by state:",
+    );
+    expect(plain.lines.slice(from)).toEqual([
+      "Waiting for the Buying Pass, joined on the website, by state:",
+      "  CA: 1 signed in, 2 by email",
+      "  FL: 0 signed in, 1 by email",
+      "  NJ: 1 signed in, 0 by email",
+    ]);
+    // The texted asks' lines are as they were, before these.
+    expect(plain.lines).toContain("Waiting outside Florida, by state:");
   });
 
   it("shows how to use it for anything else", async () => {
