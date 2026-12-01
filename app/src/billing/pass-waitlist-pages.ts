@@ -26,6 +26,21 @@ const PROBLEM_LINES: Record<WaitlistProblem, string> = {
   both: "Please choose your state and type your email address, such as name@example.com.",
 };
 
+/**
+ * What is open to everyone now, as the pages say it: Free and Plus, or Free alone while Plus cannot
+ * be paid for (`paymentsOn` in src/site/settings.ts, which the pricing page reads for the same
+ * reason).
+ */
+function openInEveryState(payments: boolean): string {
+  return payments
+    ? "Free and Plus are open in every state now."
+    : "Free is open in every state now.";
+}
+
+function openToYou(payments: boolean): string {
+  return payments ? "Free and Plus are open to you now." : "Free is open to you now.";
+}
+
 /** A state's name from its two letters, or undefined when the page does not list it. */
 export function stateName(code: string): string | undefined {
   return US_STATES.find(([listed]) => listed === code)?.[1];
@@ -53,9 +68,11 @@ function tokenField(viewer: WaitlistViewer): string {
 /**
  * The form. `chosen` is the state a refused form chose, written back when it is a listed one; an
  * address typed is never written back. `listed` is a signed-in buyer's states, shown above the form.
+ * `payments` is whether Plus can be paid for.
  */
 export function passWaitlistForm(input: {
   viewer: WaitlistViewer;
+  payments: boolean;
   listed?: readonly string[];
   problem?: WaitlistProblem;
   chosen?: unknown;
@@ -90,10 +107,12 @@ export function passWaitlistForm(input: {
 </div>
 `
       : "";
+  // The account's address is used for other things too, so the buyer's line says only where the
+  // email goes.
   const used =
     viewer.kind === "visitor"
       ? "Your email address is used only to email you about the Buying Pass in your state."
-      : "The email address on your account is used only to email you about the Buying Pass in your state.";
+      : "Ambaron will send that email to the address on your account.";
   return document(
     viewer,
     "The Buying Pass waitlist | Ambaron",
@@ -109,17 +128,21 @@ ${options}
 </div>
 ${email}<button class="btn btn--lg btn--block" type="submit">Join the waitlist</button>
 </form>
-<p class="kt-signin__small">Free and Plus are open in every state now. ${used} <a class="kt-link" href="${PASS_WAITLIST_LEAVE_PATH}">Leave the waitlist</a></p>`,
+<p class="kt-signin__small">${openInEveryState(input.payments)} ${used} <a class="kt-link" href="${PASS_WAITLIST_LEAVE_PATH}">Leave the waitlist</a></p>`,
   );
 }
 
 /** The answer to a join, new or repeat: the same bytes for both. */
-export function passWaitlistJoinedPage(viewer: WaitlistViewer, state: string): string {
+export function passWaitlistJoinedPage(
+  viewer: WaitlistViewer,
+  state: string,
+  payments: boolean,
+): string {
   return document(
     viewer,
     "You're on the waitlist | Ambaron",
     "You're on the waitlist",
-    `<p class="kt-signin__lead">Ambaron will email you when the Buying Pass opens in ${escapeHtml(stateName(state) ?? state)}. Free and Plus are open to you now.</p>`,
+    `<p class="kt-signin__lead">Ambaron will email you when the Buying Pass opens in ${escapeHtml(stateName(state) ?? state)}. ${openToYou(payments)}</p>`,
   );
 }
 
