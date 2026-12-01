@@ -68,31 +68,64 @@ function keepsItsOwnHeaders(path: string): boolean {
 }
 
 /**
+ * The value of the Strict-Transport-Security header, or undefined when none is to be sent: only
+ * when the site's own address (PUBLIC_BASE_URL) is https. RFC 6797 section 7.2 says the header
+ * must not be sent over plain http; the host (Render) ends TLS in front of the server and turns a
+ * plain http request into a redirect to https itself, so the base address is the one honest word
+ * on whether the site is served securely. Render adds no such header of its own and passes ours
+ * through (read 2026-12-01; docs/site.md).
+ *
+ * No includeSubDomains: the mail provider's click-tracking subdomain is plain http by default, and
+ * the session cookie's __Host- prefix already keeps another subdomain from setting it. No preload:
+ * hstspreload.org says not to send it by default, and taking a domain off the list takes months.
+ */
+export function strictTransportHeader(baseUrl: string, maxAgeSeconds: number): string | undefined {
+  return /^https:\/\//i.test(baseUrl) ? `max-age=${maxAgeSeconds}` : undefined;
+}
+
+/** What every answer of the app carries whatever its class. */
+export interface EveryAnswer {
+  /**
+   * Strict-Transport-Security's value (strictTransportHeader), set on every answer the app gives,
+   * the health check, the webhooks and the approval page included: a machine ignores it, and no
+   * answer of an https site should be without it. Undefined, none is sent.
+   */
+  strictTransport?: string | undefined;
+}
+
+/**
  * The one place that gives every other answer of the app the private class's headers, whatever
  * made it: a page, a 404 for a path nobody registered (a trailing slash among them), a method a
  * route does not take, a HEAD, or an error, Hono's own HTTPException included, whose answer is a
  * raw response that carries none of the headers a route had set. Registered first, so it runs
  * around everything, error and not-found answers included. A header the route already set is kept:
  * a public page keeps the public class's headers and is not made no-store, a file keeps its long
- * caching, and the development pages keep their own policy.
+ * caching, and the development pages keep their own policy. Strict-Transport-Security, when given,
+ * goes on every answer, those that keep their own headers too.
  */
-export function registerEveryAnswersHeaders(app: Hono): void {
+export function registerEveryAnswersHeaders(app: Hono, every: EveryAnswer = {}): void {
   app.use("*", async (c, next) => {
     await next();
+    let headers = c.res.headers;
+    const put = (name: string, value: string) => {
+      try {
+        headers.set(name, value);
+      } catch {
+        // A raw response can hold headers that may not be changed: it is copied, then written.
+        c.res = new Response(c.res.body, c.res);
+        headers = c.res.headers;
+        headers.set(name, value);
+      }
+    };
+    if (every.strictTransport !== undefined) {
+      put("Strict-Transport-Security", every.strictTransport);
+    }
     if (keepsItsOwnHeaders(c.req.path)) {
       return;
     }
-    let headers = c.res.headers;
-    try {
-      // A raw response can hold headers that may not be changed: it is copied first.
-      headers.set("X-Content-Type-Options", headers.get("X-Content-Type-Options") ?? "nosniff");
-    } catch {
-      c.res = new Response(c.res.body, c.res);
-      headers = c.res.headers;
-    }
     const set = (name: string, value: string) => {
       if (!headers.has(name)) {
-        headers.set(name, value);
+        put(name, value);
       }
     };
     set("X-Content-Type-Options", "nosniff");

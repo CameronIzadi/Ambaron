@@ -470,6 +470,19 @@ const Env = z.object({
    * on. A whole number, 10 to 1440.
    */
   DELETION_STUCK_MINUTES: wholeNumber(10, 1440, 60),
+  /**
+   * The max-age, in seconds, of the Strict-Transport-Security header every answer carries when
+   * PUBLIC_BASE_URL is an https address (src/site/policy.ts, docs/site.md): how long a browser
+   * that has seen it goes only to the secure address. A whole number from 0 to 63072000 (two
+   * years), default 31536000 (a year). 0 tells a browser to forget it. Written as digits only, so
+   * that a blank value is refused and never read as 0, which would turn the header's effect off.
+   */
+  HSTS_MAX_AGE_SECONDS: z
+    .string()
+    .regex(/^(0|[1-9][0-9]{0,7})$/)
+    .transform(Number)
+    .pipe(z.number().max(63_072_000))
+    .prefault("31536000"),
 
   // --- The Buying Pass and the dealer channel. ---
   /**
