@@ -437,6 +437,13 @@ const Env = z.object({
    * with QUEUE=inline: with Inngest the server runs no schedule of its own.
    */
   HOUSEKEEPING_SILENT_MINUTES: wholeNumber(5, 1440, 15),
+  /**
+   * How many minutes a buyer's deletion may take, from the moment its door closed, before the owner
+   * is told once that it has not finished (docs/deletion.md, the fault deletion_stuck). The job is
+   * carried on at every housekeeping pass after that too: never deleted around and never given up
+   * on. A whole number, 10 to 1440.
+   */
+  DELETION_STUCK_MINUTES: wholeNumber(10, 1440, 60),
 
   // --- The Buying Pass and the dealer channel. ---
   /**
