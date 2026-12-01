@@ -163,9 +163,12 @@ describe("a check's search.found event", () => {
       throw new Error("the event was not accepted");
     }
     expect((await storedEvent(h, result.eventId))?.status).toBe("failed");
+    // Each try is made at its time: the claim takes a failed event only once it is due.
+    h.clock.advanceMinutes(30 / 60);
     await expect(h.ambaron.runner.processEvent(result.eventId)).rejects.toThrow(
       "the alert runner is down",
     );
+    h.clock.advanceMinutes(4);
     await expect(h.ambaron.runner.processEvent(result.eventId)).rejects.toThrow(
       "the alert runner is down",
     );

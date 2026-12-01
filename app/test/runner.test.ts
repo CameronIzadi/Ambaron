@@ -154,7 +154,10 @@ describe("one run per event", () => {
     // The first try failed in the fixed words, and nothing of the stray text was sent.
     expect(await h.eventStatus(report.eventId)).toBe("failed");
     expect(h.messaging.bodies()).toEqual(["hello"]);
+    // Each try is made at its time: the claim takes a failed event only once it is due.
+    h.clock.advanceMinutes(30 / 60);
     await expect(h.ambaron.runner.processEvent(report.eventId)).rejects.toThrow(STRAY_CALL_UNTOLD);
+    h.clock.advanceMinutes(4);
     await expect(h.ambaron.runner.processEvent(report.eventId)).rejects.toThrow(STRAY_CALL_UNTOLD);
     expect(await h.eventStatus(report.eventId)).toBe("dropped");
     expect(h.messaging.bodies()).toEqual([
@@ -491,10 +494,13 @@ describe("one run per event", () => {
     expect(await h.eventStatus(result.eventId)).toBe("failed");
     expect(h.messaging.sent).toHaveLength(0);
 
+    // Each try is made at its time: the claim takes a failed event only once it is due.
+    h.clock.advanceMinutes(30 / 60);
     await expect(h.ambaron.runner.processEvent(result.eventId)).rejects.toThrow(
       "the model is down",
     );
     expect(await h.eventStatus(result.eventId)).toBe("failed");
+    h.clock.advanceMinutes(4);
     await expect(h.ambaron.runner.processEvent(result.eventId)).rejects.toThrow(
       "the model is down",
     );
@@ -533,9 +539,12 @@ describe("one run per event", () => {
       throw new Error("expected the report to be accepted");
     }
     expect(await h.eventStatus(report.eventId)).toBe("failed");
+    // Each try is made at its time: the claim takes a failed event only once it is due.
+    h.clock.advanceMinutes(30 / 60);
     await expect(h.ambaron.runner.processEvent(report.eventId)).rejects.toThrow(
       "the model is down",
     );
+    h.clock.advanceMinutes(4);
     await expect(h.ambaron.runner.processEvent(report.eventId)).rejects.toThrow(
       "the model is down",
     );
@@ -609,10 +618,14 @@ describe("one run per event", () => {
     if (result.status !== "accepted") {
       throw new Error("expected the text to be accepted");
     }
+    // Each try is made at its time: the claim takes a failed event only once it is due.
+    h.clock.advanceMinutes(30 / 60);
     await expect(h.ambaron.runner.processEvent(result.eventId)).rejects.toThrow(
       "the model is down",
     );
     // On the third try the event is given up on, and the process dies before the text goes out.
+    h.clock.advanceMinutes(4);
+
     const dispatch = h.ambaron.outbox.dispatch.bind(h.ambaron.outbox);
     h.ambaron.outbox.dispatch = async () => {
       throw new Error("the process died");

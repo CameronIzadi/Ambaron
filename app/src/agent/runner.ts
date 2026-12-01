@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { welcomeKey } from "../account/welcome.js";
 import type { Outbox } from "../actions/outbox.js";
 import type { AlertFacts, AlertRunner } from "../alerts/types.js";
@@ -485,7 +485,8 @@ export class Runner {
 
   /**
    * Runs one event by id, if it can be claimed. It does not look at the buyer's other events:
-   * queue jobs go through processWaiting, which keeps the order.
+   * queue jobs go through processWaiting, which keeps the order. A failed event can be claimed
+   * only once its next try is due (failedEventDue, checked again in the claim's own update).
    */
   async processEvent(eventId: string): Promise<RunSummary> {
     if (this.claimsStopped) {
@@ -493,6 +494,7 @@ export class Runner {
     }
     const now = this.deps.clock.now();
     const deadClaim = new Date(now.getTime() - STALE_CLAIM_MINUTES * 60_000);
+    const untimedDue = new Date(now.getTime() - RETRY_COOLDOWN_SECONDS * 1000);
     // Claim the event in one update, so only one worker starts on it. A claim that has not
     // been renewed for too long is taken to belong to a run that died, and can be taken
     // over. The run that lost it finds out at its next write and stops (see scope.ts).
@@ -515,7 +517,21 @@ export class Runner {
             eq(events.id, eventId),
             isNotNull(events.customerId),
             or(
-              inArray(events.status, ["received", "failed"]),
+              eq(events.status, "received"),
+              // A failed event only once its next try is due, by this runner's clock, as
+              // failedEventDue reads it: two workers that both read the buyer's oldest event
+              // while it was received must not spend a try early when the first one's failure
+              // has just stored a time (rule 7).
+              and(
+                eq(events.status, "failed"),
+                or(
+                  lte(events.retryAt, now),
+                  and(
+                    isNull(events.retryAt),
+                    or(isNull(events.claimedAt), lte(events.claimedAt, untimedDue)),
+                  ),
+                ),
+              ),
               and(eq(events.status, "processing"), lt(events.claimedAt, deadClaim)),
             ),
           ),

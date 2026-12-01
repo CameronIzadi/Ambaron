@@ -202,6 +202,47 @@ describe("a failed event's tries", () => {
     ]);
   });
 
+  it("claims a failed event only when it is due, so a second worker cannot spend a try early", async () => {
+    const { state, script } = failingModel(() => new Error("the model is down"));
+    const h = harness(database, { queueMode: "manual", script });
+    const phone = newPhone();
+    const first = accepted(await h.text(phone, "hello"));
+    h.ambaron.inlineQueue?.pending.splice(0);
+    // Worker A claims and fails the first try, and its failure is committed with a time.
+    await expect(h.ambaron.runner.processEvent(first.eventId)).rejects.toThrow("the model is down");
+    expect(h.model.requests).toHaveLength(1);
+    // Worker B read the buyer's oldest event while it was received, and claims it now, at the
+    // same instant: it takes nothing and asks no model.
+    state.down = false;
+    expect((await h.ambaron.runner.processEvent(first.eventId)).status).toBe("skipped");
+    expect(h.model.requests).toHaveLength(1);
+    expect(await stored(h, first.eventId)).toMatchObject({ status: "failed", attempts: 1 });
+    seconds(h, 29);
+    expect((await h.ambaron.runner.processEvent(first.eventId)).status).toBe("skipped");
+    expect(h.model.requests).toHaveLength(1);
+    // At its time it is claimed and run.
+    seconds(h, 1);
+    expect((await h.ambaron.runner.processEvent(first.eventId)).status).toBe("done");
+    expect(await stored(h, first.eventId)).toMatchObject({ status: "done", attempts: 2 });
+    expect(h.messaging.bodies(phone)).toEqual(["ok"]);
+  });
+
+  it("claims a failed row with no stored time only after the old cooldown from its claim", async () => {
+    const h = harness(database, { queueMode: "manual", script: replyOnce("ok") });
+    const first = accepted(await h.text(newPhone(), "hello"));
+    h.ambaron.inlineQueue?.pending.splice(0);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(events)
+        .set({ status: "failed", attempts: 1, claimedAt: h.clock.now(), retryAt: null })
+        .where(eq(events.id, first.eventId)),
+    );
+    seconds(h, RETRY_COOLDOWN_SECONDS - 1);
+    expect((await h.ambaron.runner.processEvent(first.eventId)).status).toBe("skipped");
+    seconds(h, 1);
+    expect((await h.ambaron.runner.processEvent(first.eventId)).status).toBe("done");
+  });
+
   it("stores a spread time inside its band", async () => {
     for (const [random, wait] of [
       [0, 24_000],
