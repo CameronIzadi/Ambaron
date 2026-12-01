@@ -30,18 +30,25 @@ export function siteForText(baseUrl: string): string {
 
 /**
  * The answer when no text of ours has gone out in the buyer's thread yet: the same words without the
- * two last lines, because they hold web addresses and the texting provider refuses an address in
- * the first message of a chat (rule 8 holds a text with cars to the same question). STOP is named
- * for what it turns off in code: the texts Ambaron sends first (src/alerts/opt-out.ts). Wording for
- * the owner and counsel.
+ * last parts (the support address, when set, and the two web addresses), because the texting
+ * provider refuses an address in the first message of a chat (rule 8 holds a text with cars to the
+ * same question). STOP is named for what it turns off in code: the texts Ambaron sends first
+ * (src/alerts/opt-out.ts). Wording for the owner and counsel.
  */
 export const HELP_TEXT_FIRST =
   "Ambaron here, the AI advocate for car buyers. Text me the car you want and I'll watch the listings and text you matches. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts.";
 
-/** The fixed answer, with the site's address put in by code. Wording for the owner and counsel. */
-export function helpText(baseUrl: string): string {
+/**
+ * The fixed answer, with the site's address put in by code, and with SUPPORT_EMAIL as one short
+ * part before the terms when it is set: carriers' rules ask that the answer to HELP give a way to
+ * reach support. Unset, the answer is what it was before the setting existed. The first form
+ * (HELP_TEXT_FIRST) never carries it: an email address may be read as a link, and the texting
+ * provider refuses one in a chat's first message. Wording for the owner and counsel.
+ */
+export function helpText(baseUrl: string, supportEmail?: string): string {
   const site = siteForText(baseUrl);
-  return `${HELP_TEXT_FIRST} Terms: ${site}/terms Privacy: ${site}/privacy`;
+  const support = supportEmail === undefined ? "" : ` Help: ${supportEmail}`;
+  return `${HELP_TEXT_FIRST}${support} Terms: ${site}/terms Privacy: ${site}/privacy`;
 }
 
 /** Whether a stored message is a request for help and nothing more. */
@@ -60,7 +67,8 @@ export function helpKey(eventId: string): string {
  * texts is answered too and the answer is not counted against the month.
  */
 export function helpGate(deps: GateDeps): MessageGate {
-  const text = helpText(deps.config.PUBLIC_BASE_URL);
+  // Built once from the settings, the site's address and the support address alike.
+  const text = helpText(deps.config.PUBLIC_BASE_URL, deps.config.SUPPORT_EMAIL);
   return {
     name: "help",
     async check(input): Promise<GateAnswer> {

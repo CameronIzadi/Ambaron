@@ -580,6 +580,14 @@ const Env = z.object({
     .transform(Number)
     .pipe(z.number().max(63_072_000))
     .prefault("31536000"),
+  /**
+   * The one email address the answer to HELP gives for support (src/account/help.ts,
+   * docs/account.md): carriers' rules ask that the answer carry a way to reach support. Optional:
+   * unset, the answer is as it was. One plain address and nothing else, never on ambaron.com or a
+   * name under it (that domain belongs to someone else). The settings report prints its name only,
+   * as for every setting.
+   */
+  SUPPORT_EMAIL: plainAddress().optional(),
 
   // --- The Buying Pass and the dealer channel. ---
   /**
@@ -1225,6 +1233,14 @@ function checkLiveSettings(config: Config): void {
   // Seven digits pass the pattern, so the top of the range is said here, by name.
   if (config.SIGNUP_CAP !== undefined && config.SIGNUP_CAP > SIGNUP_CAP_MAX) {
     throw new SettingsError("SIGNUP_CAP must be a whole number from 0 to 1,000,000, or unset");
+  }
+  const support = config.SUPPORT_EMAIL;
+  if (support !== undefined) {
+    const domain = support.slice(support.lastIndexOf("@") + 1).toLowerCase();
+    if (domain === "ambaron.com" || domain.endsWith(".ambaron.com")) {
+      // That domain belongs to someone else: a buyer who writes to it reaches a stranger.
+      throw new SettingsError("SUPPORT_EMAIL must not be on ambaron.com or a name under it");
+    }
   }
   // No refusal of production without SIGNUP_CAP: unset means no limit on sign-ups, which is
   // what the owner wants (docs/signup-cap.md). The cap is a switch for the day the texting

@@ -101,6 +101,15 @@ describe("the settings report", () => {
     expect(report.lines.join("\n")).not.toMatch(/zqx|k9Wj|pLm/);
   });
 
+  it("names SUPPORT_EMAIL when it is set, and shows no part of the address", () => {
+    const withSupport = { ...PRODUCTION, SUPPORT_EMAIL: "zqx77help@zqx78mail.example" };
+    const report = settingsReport(env(withSupport));
+    expect(report.exitCode).toBe(0);
+    expect(listedAsSet(report.lines)).toContain("SUPPORT_EMAIL");
+    expectNoValue(report.lines, withSupport);
+    expect(report.lines.join("\n")).not.toMatch(/zqx77|zqx78|@/);
+  });
+
   it("shows no value of a set the loader accepts either", () => {
     const report = settingsReport(env(PRODUCTION));
     expect(report.exitCode).toBe(0);
