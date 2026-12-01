@@ -161,6 +161,7 @@ const SCOPED_TABLES = [
   "dealer_suppression_sources",
   "dealer_threads",
   "events",
+  "google_links",
   "listing_calls",
   "listings",
   "messages",

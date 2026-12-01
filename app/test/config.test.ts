@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
   failureText,
+  GOOGLE_HALF_GIVEN,
+  googleSignInOn,
   listingsFrom,
   loadConfig,
   loadEnvFile,
@@ -1566,6 +1568,51 @@ describe("the public address and the website's settings", () => {
     }
     // Outside production the connection's own address is used, as tests and local work do.
     expect(loadConfig(env({ AMBARON_ENV: "development" })).CLIENT_ADDRESS_HEADER).toBeUndefined();
+  });
+
+  it("takes Google sign-in's two settings both or neither, in fixed words that print no value", () => {
+    const id = "123456789012-madeuptestclient.apps.googleusercontent.com";
+    const secret = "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printed";
+    const off = loadConfig(env({}));
+    expect([off.GOOGLE_CLIENT_ID, off.GOOGLE_CLIENT_SECRET]).toEqual([undefined, undefined]);
+    expect(googleSignInOn(off)).toBe(false);
+    const on = loadConfig(env({ GOOGLE_CLIENT_ID: id, GOOGLE_CLIENT_SECRET: secret }));
+    expect(googleSignInOn(on)).toBe(true);
+    const halves: Record<string, string>[] = [
+      { GOOGLE_CLIENT_ID: id },
+      { GOOGLE_CLIENT_SECRET: secret },
+    ];
+    for (const half of halves) {
+      expect(() => loadConfig(env(half))).toThrow(new SettingsError(GOOGLE_HALF_GIVEN));
+    }
+    // A client ID is Google's shape; a secret is printable ASCII. Neither value is ever printed.
+    for (const bad of [
+      { GOOGLE_CLIENT_ID: "not-a-client-id", GOOGLE_CLIENT_SECRET: secret },
+      { GOOGLE_CLIENT_ID: id, GOOGLE_CLIENT_SECRET: "has a space" },
+    ]) {
+      let said = "";
+      try {
+        loadConfig(env(bad));
+      } catch (error) {
+        expect(error).toBeInstanceOf(SettingsError);
+        said = String((error as Error).message);
+      }
+      expect(said).toMatch(/^these settings are not valid: GOOGLE_CLIENT_(ID|SECRET)$/);
+      expect(said).not.toContain(secret);
+    }
+    // Production takes them, on its https address.
+    expect(
+      googleSignInOn(
+        loadConfig(
+          env({
+            ...production,
+            PUBLIC_BASE_URL: "https://ambaron.example",
+            GOOGLE_CLIENT_ID: id,
+            GOOGLE_CLIENT_SECRET: secret,
+          }),
+        ),
+      ),
+    ).toBe(true);
   });
 });
 

@@ -461,6 +461,18 @@ const Env = z.object({
    * with QUEUE=inline: with Inngest the server runs no schedule of its own.
    */
   HOUSEKEEPING_SILENT_MINUTES: wholeNumber(5, 1440, 15),
+  /**
+   * "Continue with Google" on the sign-in and sign-up pages (docs/account.md, "Signing in with
+   * Google"): the client ID and the client secret of an OAuth client of type "Web application"
+   * made in the owner's Google Cloud project (docs/deploy.md). Both or neither: with neither, no
+   * button is drawn and the routes answer 404. A client ID ends in .apps.googleusercontent.com
+   * (from memory of the console, not from a page read).
+   */
+  GOOGLE_CLIENT_ID: z
+    .string()
+    .regex(/^[A-Za-z0-9._-]{1,200}\.apps\.googleusercontent\.com$/)
+    .optional(),
+  GOOGLE_CLIENT_SECRET: headerSafeKey().optional(),
 
   // --- The Buying Pass and the dealer channel. ---
   /**
@@ -1054,6 +1066,20 @@ function checkLiveSettings(config: Config): void {
     // not open the pilot to everyone. No limit is a large number set on purpose.
     throw new SettingsError(SIGNUP_CAP_MISSING);
   }
+  // Half a Google client is a button that can only fail. PUBLIC_BASE_URL, which the redirect
+  // address is built from, is already held to https in production above.
+  if ((config.GOOGLE_CLIENT_ID === undefined) !== (config.GOOGLE_CLIENT_SECRET === undefined)) {
+    throw new SettingsError(GOOGLE_HALF_GIVEN);
+  }
+}
+
+/** The loader's refusal of one of the two Google settings without the other. */
+export const GOOGLE_HALF_GIVEN =
+  "Google sign-in needs both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither";
+
+/** Whether "Continue with Google" is on: both of its settings are given. */
+export function googleSignInOn(config: Config): boolean {
+  return config.GOOGLE_CLIENT_ID !== undefined && config.GOOGLE_CLIENT_SECRET !== undefined;
 }
 
 /** The loader's refusal of production without a sign-up cap. */

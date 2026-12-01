@@ -161,6 +161,7 @@ describe("boundaries in the code", () => {
       .filter((file) => /\bvault\.open(Bytes)?\(|insertSecrets\(/.test(file.text))
       .map((file) => file.name);
     expect(openers.sort()).toEqual([
+      "src/account/google.ts", // the Google sign-in cookie, opened where the return is matched to it
       "src/actions/outbox.ts", // at send time
       "src/secrets/vault.ts", // where it is defined
     ]);
@@ -244,10 +245,13 @@ describe("boundaries in the code", () => {
     // dealer's yes and of its no, which may name a buyer's stored email with its buyer),
     // dealer_send_receipts (what code recorded of each email it sent, which reports are matched
     // against) and dealer_future_questions (the email that asked a dealer about future requests).
+    // google_links (a Google account a buyer asked to sign in with) is behind the website as
+    // signin_links is, and only the account's own code reaches it (docs/account.md).
     const noGrant = [
       ...closed,
       "signin_links",
       "web_sessions",
+      "google_links",
       "listing_calls",
       "billing_accounts",
       "dealer_optins",

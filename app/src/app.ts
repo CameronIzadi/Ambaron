@@ -1,4 +1,6 @@
 import type { Handler, Hono } from "hono";
+import { GoogleFlow, googleDoor } from "./account/google.js";
+import type { GoogleDoor } from "./account/google-types.js";
 import { helpGate } from "./account/help.js";
 import { Account } from "./account/service.js";
 import { welcomeGate } from "./account/welcome.js";
@@ -26,6 +28,7 @@ import { type LinqHealthReading, LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
 import {
   type Config,
+  googleSignInOn,
   listingsFrom,
   NO_TEXTING_PROVIDER,
   paymentsFrom,
@@ -150,6 +153,11 @@ export interface Overrides {
    * ignored with Stripe, whose key is STRIPE_PUBLISHABLE_KEY.
    */
   standInPublishableKey?: string;
+  /**
+   * What "Continue with Google" sends its requests to Google with (src/account/google.ts). Tests
+   * pass their own, a stand-in Google, so nothing reaches the network; unset in production.
+   */
+  googleFetch?: typeof fetch;
 }
 
 /** How often the background work runs. Left out, the pool's POLL_EVERY_MS and HOUSEKEEPING_EVERY_MS. */
@@ -190,6 +198,12 @@ export interface Ambaron {
   approvals: Approvals;
   /** Sign-ups, sign-in links and sessions for the website. Never reachable from a run. */
   account: Account;
+  /**
+   * "Continue with Google": the flow and the account's side of it, as the routes reach them
+   * (src/account/google-types.ts). Off, with no button and routes that answer 404, unless both
+   * GOOGLE_ settings are given.
+   */
+  google: GoogleDoor;
   vault: Vault;
   /** What a search.found event does (docs/alerts.md). */
   alerts: AlertRunner;
@@ -563,7 +577,23 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     baseUrl: config.PUBLIC_BASE_URL,
     cap: config,
     plans: config,
+    googleEnabled: googleSignInOn(config),
   });
+  // "Continue with Google", only with both of its settings (docs/account.md, "Signing in with
+  // Google"). The flow makes no request until a visitor comes back from Google.
+  const google = googleDoor(
+    config.GOOGLE_CLIENT_ID !== undefined && config.GOOGLE_CLIENT_SECRET !== undefined
+      ? new GoogleFlow({
+          clientId: config.GOOGLE_CLIENT_ID,
+          clientSecret: config.GOOGLE_CLIENT_SECRET,
+          baseUrl: config.PUBLIC_BASE_URL,
+          vault,
+          clock,
+          fetch: overrides.googleFetch,
+        })
+      : undefined,
+    account,
+  );
   // What a search.found event does: code checks the event and the limits, and the alerts
   // model may send one alert or nothing.
   const alerts: AlertRunner = new Alerts({
@@ -1027,6 +1057,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       // The number the buyer texts is shown only when a real line is connected.
       lineNumber: linq?.fromNumber,
       clientAddressHeader: config.CLIENT_ADDRESS_HEADER,
+      google,
     },
     waitlist: {
       db,
@@ -1078,6 +1109,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     outbox,
     approvals,
     account,
+    google,
     vault,
     alerts,
     billing,

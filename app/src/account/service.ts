@@ -1,6 +1,7 @@
-// The buyer's account on the website: sign-ups, sign-in links and sessions.
+// The buyer's account on the website: sign-ups, sign-in links, sessions and Google links.
 //
-// This is the one file that reaches the three tables behind the website. None of them
+// This is the one file that reaches the tables behind the website (with signups.ts and
+// waitlist.ts beside it). None of them
 // has a grant for the run role, so every query here runs as the owner, through
 // systemRun, and a link or a session is found by its hash before any customer is known.
 // That is why this file is on the short list in test/architecture.test.ts. Nothing here is
@@ -24,12 +25,21 @@ import {
   lockKey,
   setImprovementUse,
 } from "../db/queries.js";
-import { actions, customerIdentities, signinLinks, signups, webSessions } from "../db/schema.js";
+import {
+  actions,
+  customerCards,
+  customerIdentities,
+  googleLinks,
+  signinLinks,
+  signups,
+  webSessions,
+} from "../db/schema.js";
 import { type Claim, customerScope, renewClaim, systemRun } from "../db/scope.js";
 import type { Vault } from "../secrets/vault.js";
 import { secretPlaceholder } from "../secrets/vault.js";
 import { type AccountFacts, readAccountView } from "./account-view.js";
-import { cleanSignUpEmail, storeSignUp, sweepSignUps } from "./signups.js";
+import type { GoogleLinkView, GoogleProof, GoogleSignInAnswer } from "./google-types.js";
+import { cleanSignUpEmail, isGoogleSub, storeSignUp, sweepSignUps } from "./signups.js";
 import {
   type CapSettings,
   listFromForm,
@@ -99,6 +109,11 @@ export interface AccountDeps {
   cap?: CapSettings | undefined;
   /** The settings the plans are made from, for the account page's plan and its limits. */
   plans: PlanSettings;
+  /**
+   * Whether "Continue with Google" is on: both GOOGLE_ settings are given. Off, the account
+   * page's Google row is "off" (googleLinkOf).
+   */
+  googleEnabled?: boolean | undefined;
 }
 
 export interface Session {
@@ -137,6 +152,35 @@ export class Account {
     if (!email) {
       return { ok: false, reason: "email" };
     }
+    return this.signUpAs(email, undefined, address);
+  }
+
+  /**
+   * A sign-up made with "Continue with Google" on the sign-up page: signUp's own path, with the
+   * same cap, waitlist, limits and answer, for the address Google proved, and Google's id for the
+   * account and whether Google is authoritative kept on the row beside it (docs/account.md,
+   * "Signing in with Google"). Like a typed one it signs nobody in, and its code is claimed by the
+   * buyer's first text, which leaves a pending Google link. The address is never matched against
+   * anyone's: a typed sign-up or a customer with the same address is neither found nor touched.
+   * When the cap puts the address on the waitlist, nothing of Google's is kept there.
+   */
+  async signUpWithGoogle(proof: GoogleProof, address: string | undefined): Promise<SignUpResult> {
+    const email = cleanSignUpEmail(proof.email);
+    if (!email || !isGoogleSub(proof.sub)) {
+      return { ok: false, reason: "email" };
+    }
+    return this.signUpAs(
+      email,
+      { sub: proof.sub, authoritative: proof.authoritative === true },
+      address,
+    );
+  }
+
+  private async signUpAs(
+    email: string,
+    google: { sub: string; authoritative: boolean } | undefined,
+    address: string | undefined,
+  ): Promise<SignUpResult> {
     const now = this.deps.clock.now();
     const addressHash =
       address === undefined
@@ -183,7 +227,7 @@ export class Account {
           };
         }
       }
-      return { ok: true, code: await storeSignUp(tx, { email, addressHash, now }) };
+      return { ok: true, code: await storeSignUp(tx, { email, addressHash, now, google }) };
     });
   }
 
@@ -476,16 +520,202 @@ export class Account {
       if (!used) {
         return undefined;
       }
-      const secret = newToken();
-      await tx.insert(webSessions).values({
-        customerId: used.customerId,
-        secretHash: sha256Hex(secret),
-        expiresAt: new Date(now.getTime() + SESSION_LIFE_MS),
-        lastUsedAt: now,
-        createdAt: now,
-      });
-      return secret;
+      return startSession(tx, used.customerId, now);
     });
+  }
+
+  /**
+   * "Continue with Google" on the sign-in or sign-up page, for a Google account Google has just
+   * proved (docs/account.md, "Signing in with Google"). Looked up by Google's id for the account
+   * alone, never by the address: allowed on an account, a new session for it, the same session a
+   * texted link starts; asked for and not yet allowed, `pending`, which signs nobody in; on no
+   * account, `unknown`. Changes nothing but the new session.
+   */
+  async googleSignIn(proof: GoogleProof): Promise<GoogleSignInAnswer> {
+    if (!isGoogleSub(proof.sub)) {
+      return { kind: "unknown" };
+    }
+    const now = this.deps.clock.now();
+    return systemRun(this.deps.db, async (tx): Promise<GoogleSignInAnswer> => {
+      const [link] = await tx
+        .select({ customerId: googleLinks.customerId, allowedAt: googleLinks.allowedAt })
+        .from(googleLinks)
+        .where(eq(googleLinks.sub, proof.sub))
+        .limit(1);
+      if (!link) {
+        return { kind: "unknown" };
+      }
+      if (link.allowedAt === null) {
+        return { kind: "pending" };
+      }
+      return { kind: "session", secret: await startSession(tx, link.customerId, now) };
+    });
+  }
+
+  /**
+   * Records, for the session's customer, that a Google account asked to sign in: a pending link,
+   * which the buyer allows or removes on their account page. The customer id comes from the
+   * session and from nowhere else.
+   *
+   * A Google account allowed on another customer is refused ("taken") and nothing is written. One
+   * pending on another customer moves to this one: the session is the stronger claim. This
+   * customer's own link for another Google account, pending or allowed, is replaced by the pending
+   * one, so what the buyer allows is always what the page shows; its card is treated as `remove`
+   * treats it. This customer's own link for the same account stays as it is when it is allowed,
+   * and is asked again when it is pending.
+   *
+   * Locks: the one lock of all Google links first, then the buyer's own lock, and never another
+   * customer's lock, so two customers' asks take turns and nothing waits in a circle. `allow` and
+   * `remove` take the same two in the same order. The router's first text takes neither: it only
+   * inserts a new customer's row and does nothing on a conflict, so the one thing that can cross
+   * an ask is that insert taking the same Google account first; the ask's own insert then finds
+   * the account taken and the ask throws, having changed nothing, and pressing again moves it.
+   */
+  async googleAsk(customerId: string, proof: GoogleProof): Promise<"asked" | "taken"> {
+    const email = cleanSignUpEmail(proof.email);
+    if (!email || !isGoogleSub(proof.sub)) {
+      throw new Error("a Google account's proof was not in the shape the flow makes");
+    }
+    const authoritative = proof.authoritative === true;
+    const now = this.deps.clock.now();
+    return systemRun(this.deps.db, async (tx): Promise<"asked" | "taken"> => {
+      await lockKey(tx, GOOGLE_LINKS_LOCK);
+      await lockCustomer(tx, customerId);
+      const [holder] = await tx
+        .select({ customerId: googleLinks.customerId, allowedAt: googleLinks.allowedAt })
+        .from(googleLinks)
+        .where(eq(googleLinks.sub, proof.sub))
+        .limit(1);
+      if (holder && holder.customerId !== customerId && holder.allowedAt !== null) {
+        return "taken";
+      }
+      const [own] = await tx
+        .select()
+        .from(googleLinks)
+        .where(eq(googleLinks.customerId, customerId))
+        .limit(1);
+      if (own && own.sub === proof.sub) {
+        if (own.allowedAt === null) {
+          await tx
+            .update(googleLinks)
+            .set({ email, emailAuthoritative: authoritative, askedAt: now })
+            .where(eq(googleLinks.customerId, customerId));
+        }
+        return "asked";
+      }
+      if (holder && holder.customerId !== customerId) {
+        // Pending on another customer, as read under the lock every writer but the first text
+        // takes, and a first text never touches an existing row.
+        await tx
+          .delete(googleLinks)
+          .where(and(eq(googleLinks.sub, proof.sub), isNull(googleLinks.allowedAt)));
+      }
+      if (own) {
+        await tx.delete(googleLinks).where(eq(googleLinks.customerId, customerId));
+        if (own.allowedAt !== null) {
+          await unverifyCardFor(tx, customerId, own.email, now);
+        }
+      }
+      const [written] = await tx
+        .insert(googleLinks)
+        .values({
+          customerId,
+          sub: proof.sub,
+          email,
+          emailAuthoritative: authoritative,
+          askedAt: now,
+          allowedAt: null,
+        })
+        .onConflictDoNothing()
+        .returning({ customerId: googleLinks.customerId });
+      if (!written) {
+        throw new Error("the Google account was taken by another sign-up while it was asked for");
+      }
+      return "asked";
+    });
+  }
+
+  /**
+   * Allows the customer's pending Google link, from their account page, in a session a texted
+   * link started. From then on, and only then, "Continue with Google" signs that Google account
+   * in. In the same step, the card: when Google is authoritative for the link's address and it is
+   * the card's address (compared without regard to case), the card's address becomes verified; a
+   * card with no address takes the link's, verified exactly when Google is authoritative. Any
+   * other card is left as it is. False when there is no pending link.
+   */
+  async googleAllow(customerId: string): Promise<boolean> {
+    const now = this.deps.clock.now();
+    return systemRun(this.deps.db, async (tx) => {
+      await lockKey(tx, GOOGLE_LINKS_LOCK);
+      await lockCustomer(tx, customerId);
+      const [allowed] = await tx
+        .update(googleLinks)
+        .set({ allowedAt: now })
+        .where(and(eq(googleLinks.customerId, customerId), isNull(googleLinks.allowedAt)))
+        .returning({ email: googleLinks.email, authoritative: googleLinks.emailAuthoritative });
+      if (!allowed) {
+        return false;
+      }
+      const card = await readCard(tx, customerId);
+      const cardEmail = card.email;
+      if (typeof cardEmail !== "string" || cardEmail.length === 0) {
+        await writeCard(
+          tx,
+          customerId,
+          { ...card, email: allowed.email, email_verified: allowed.authoritative },
+          now,
+        );
+      } else if (allowed.authoritative && sameAddress(cardEmail, allowed.email)) {
+        await writeCard(tx, customerId, { ...card, email_verified: true }, now);
+      }
+      return true;
+    });
+  }
+
+  /**
+   * Removes the customer's Google link, pending or allowed. When the card's address is the
+   * link's (without regard to case), it is no longer marked verified: what verified it is gone.
+   * False when there is no link.
+   */
+  async googleRemove(customerId: string): Promise<boolean> {
+    const now = this.deps.clock.now();
+    return systemRun(this.deps.db, async (tx) => {
+      await lockKey(tx, GOOGLE_LINKS_LOCK);
+      await lockCustomer(tx, customerId);
+      const [removed] = await tx
+        .delete(googleLinks)
+        .where(eq(googleLinks.customerId, customerId))
+        .returning({ email: googleLinks.email });
+      if (!removed) {
+        return false;
+      }
+      await unverifyCardFor(tx, customerId, removed.email, now);
+      return true;
+    });
+  }
+
+  /**
+   * The account page's Google row for the session's customer: off when Google sign-in is not
+   * enabled; otherwise none, or the link's address and whether it is pending or allowed. Read as
+   * the owner: the run role has no right on the table.
+   */
+  async googleLinkOf(customerId: string): Promise<GoogleLinkView> {
+    if (this.deps.googleEnabled !== true) {
+      return { state: "off" };
+    }
+    const [link] = await systemRun(this.deps.db, (tx) =>
+      tx
+        .select({ email: googleLinks.email, allowedAt: googleLinks.allowedAt })
+        .from(googleLinks)
+        .where(eq(googleLinks.customerId, customerId))
+        .limit(1),
+    );
+    if (!link) {
+      return { state: "none" };
+    }
+    return link.allowedAt === null
+      ? { state: "pending", email: link.email }
+      : { state: "allowed", email: link.email };
   }
 
   /** The session a cookie's value names, if it is still good. */
@@ -562,7 +792,7 @@ export class Account {
     );
   }
 
-  /** Removes what is over: old sign-ups, old links and sessions that have ended. */
+  /** Removes what is over: old sign-ups, old links and sessions that have ended. A Google link is never swept. */
   async sweep(): Promise<void> {
     const now = this.deps.clock.now();
     await systemRun(this.deps.db, async (tx) => {
@@ -587,5 +817,72 @@ export class Account {
           ),
         );
     });
+  }
+}
+
+/**
+ * The one lock every change of a Google link but the first text's takes, before the buyer's own
+ * (Account.googleAsk says why). Connecting Google is rare, so one lock for all costs nothing.
+ */
+const GOOGLE_LINKS_LOCK = "ambaron google links";
+
+/**
+ * Starts a session for a customer and returns its secret, which goes into the cookie and is
+ * stored only as a hash. The one place a session is made: by a texted link's tap and by a Google
+ * account allowed on the account.
+ */
+async function startSession(tx: Tx, customerId: string, now: Date): Promise<string> {
+  const secret = newToken();
+  await tx.insert(webSessions).values({
+    customerId,
+    secretHash: sha256Hex(secret),
+    expiresAt: new Date(now.getTime() + SESSION_LIFE_MS),
+    lastUsedAt: now,
+    createdAt: now,
+  });
+  return secret;
+}
+
+/** Two addresses are one when they are the same without regard to case. */
+function sameAddress(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/** The buyer's card as stored, or an empty one. Owner role, under the buyer's lock. */
+async function readCard(tx: Tx, customerId: string): Promise<Record<string, unknown>> {
+  const [row] = await tx
+    .select({ data: customerCards.data })
+    .from(customerCards)
+    .where(eq(customerCards.customerId, customerId))
+    .limit(1);
+  return row?.data ?? {};
+}
+
+/** Writes the buyer's whole card. Owner role, under the buyer's lock, after readCard. */
+async function writeCard(
+  tx: Tx,
+  customerId: string,
+  data: Record<string, unknown>,
+  now: Date,
+): Promise<void> {
+  await tx
+    .insert(customerCards)
+    .values({ customerId, data, updatedAt: now })
+    .onConflictDoUpdate({ target: customerCards.customerId, set: { data, updatedAt: now } });
+}
+
+/**
+ * The card's address is no longer marked verified when it is this Google link's: the link that
+ * verified it is gone. Any other card is left as it is.
+ */
+async function unverifyCardFor(
+  tx: Tx,
+  customerId: string,
+  linkEmail: string,
+  now: Date,
+): Promise<void> {
+  const card = await readCard(tx, customerId);
+  if (typeof card.email === "string" && sameAddress(card.email, linkEmail)) {
+    await writeCard(tx, customerId, { ...card, email_verified: false }, now);
   }
 }

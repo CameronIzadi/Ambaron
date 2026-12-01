@@ -460,6 +460,15 @@ export const signups = pgTable(
      * the first to text gets a free place.
      */
     holdsPlace: boolean("holds_place").notNull().default(false),
+    /**
+     * For a sign-up made with "Continue with Google" (docs/account.md, "Signing in with Google"):
+     * Google's own id for the account that proved the address, and whether Google is
+     * authoritative for it. Both null for a typed sign-up. The buyer's first text that claims the
+     * code turns them into a pending Google link, which signs nobody in until the buyer allows it
+     * from a session.
+     */
+    googleSub: text("google_sub"),
+    googleAuthoritative: boolean("google_authoritative"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -534,6 +543,33 @@ export const signinLinks = pgTable(
     uniqueIndex("signin_links_token_hash").on(t.tokenHash),
     index("signin_links_customer_created").on(t.customerId, t.createdAt),
   ],
+);
+
+/**
+ * A Google account a buyer asked to sign in with (docs/account.md, "Signing in with Google"). One
+ * Google account for a customer, and one customer for a Google account. Pending while
+ * `allowed_at` is null: it signs nobody in until the buyer allows it on their account page, in a
+ * session a texted link started. Keyed by Google's `sub`, never by the address, which is kept
+ * only to show the buyer which account it is. Nothing else of the Google account is kept: no
+ * name, no picture, no token. Never read or written by a run.
+ */
+export const googleLinks = pgTable(
+  "google_links",
+  {
+    customerId: uuid("customer_id")
+      .primaryKey()
+      .references(() => customers.id),
+    /** Google's id for the account: unique among Google accounts and never reused. */
+    sub: text("sub").notNull(),
+    /** The address Google called verified, cleaned as a typed one is. Never matched to find anyone. */
+    email: text("email").notNull(),
+    /** Google is authoritative for the address: a Gmail address, or a Workspace account (`hd`). */
+    emailAuthoritative: boolean("email_authoritative").notNull(),
+    askedAt: ts("asked_at").notNull(),
+    /** When the buyer allowed it from a session. Null while it is pending. */
+    allowedAt: ts("allowed_at"),
+  },
+  (t) => [uniqueIndex("google_links_sub").on(t.sub)],
 );
 
 /** One signed-in browser. Only a hash of the cookie's value is kept. Never read or written by a run. */
