@@ -5,7 +5,8 @@
 // so the outbox holds it at the claim for STOP and quiet hours (docs/alerts.md, rule 11, which
 // also says what that path cannot do); it is recorded only outside quiet hours and the ten minutes
 // before them, as an alert is; and at most PASS_NEWS_PER_DAY go on a calendar day of the buyer's,
-// apart from the alerts' cap, counted again for the day the text is sent.
+// apart from the alerts' cap, counted again for the day the text is sent. Pacing by the texting
+// provider's word on the buyer's chat holds it as newsWaitsOnPacing says.
 //
 // A row knows where its text stands (waiting, queued, sent, unknown). A text held, expired or
 // refused puts its rows back to waiting, offered again under a new action key; a text whose
@@ -36,6 +37,7 @@ import {
 import { actions, customers, listings, messages } from "../db/schema.js";
 import { type Claim, customerScope, renewClaim, systemRun } from "../db/scope.js";
 import { carName } from "../listings/wording.js";
+import { DEFAULT_PACING, type PacingSettings, pacingNow, storedPacing } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE, mustWait, type TimerSettings } from "../timers/settings.js";
 import { passNewsToday } from "../timers/unasked.js";
 import { NEWS_PER_TEXT, type NewsFacts, newsTexts } from "./news-wording.js";
@@ -48,6 +50,7 @@ import type { DealerReplyKind } from "./reply-wording.js";
 export const NEWS_HELD = {
   off: "the buyer turned unasked texts off",
   quiet: "it is the buyer's quiet hours, or nearly",
+  paced: "pacing by the texting provider's word on the buyer's chat holds it",
   cap: "the buyer has had as many texts of news as they may today",
 } as const;
 
@@ -204,6 +207,36 @@ const offerable = sql`(${dealerNews.refusedAt} is null or exists (select 1 from 
   where m.customer_id = ${dealerNews.customerId} and m.direction = 'in'
     and m.created_at > ${dealerNews.refusedAt}))`;
 
+/**
+ * Whether pacing (docs/alerts.md, rule 13) holds a text of news from a dealer's run now, from the
+ * buyer's stored rows, read under their lock.
+ *
+ * THE CHOICE HERE IS WAITING FOR CAMERON: whether a paying buyer's news from dealers is paced like
+ * an alert has been put to him. Until he answers, this is the lead's recommendation: such news
+ * does not wait on the ladder's rungs (the wait before a follow-up, the "still looking?" question,
+ * the silence after it), because the buyer paid for it and asked for it; it is held only while the
+ * stored status of the buyer's chat is critical or opted_out, the two statuses that hold every
+ * unasked text. The ladder still counts it among the buyer's unasked texts (pacingNow counts every
+ * sent text tagged unasked), so alerts slow down for a buyer who answers none of it. Held news goes
+ * back to waiting, as for STOP and quiet hours, and goes once a later reading lifts the status,
+ * which the answer to the buyer's next text brings. The outbox's claim holds the same two statuses
+ * for every unasked text (holdUnasked, UNASKED_HELD.paced).
+ *
+ * To pace such news like an alert instead, the one line marked below becomes:
+ *   return pacing.state !== "open" || status === "critical";
+ * (a critical status already makes the ladder silent, so the second half changes nothing then).
+ */
+export async function newsWaitsOnPacing(
+  tx: Tx,
+  input: { customerId: string; timezone: string; now: Date },
+  settings: PacingSettings,
+): Promise<boolean> {
+  const pacing = await pacingNow(tx, input, settings);
+  const { status } = await storedPacing(tx, input.customerId);
+  // The owner's choice, one line: see above.
+  return pacing.state === "opted_out" || status === "critical";
+}
+
 /** Records and sends the buyer's news from dealers' runs, as the owner. */
 export class DealerNewsDesk {
   constructor(
@@ -214,13 +247,15 @@ export class DealerNewsDesk {
       timerSettings: TimerSettings;
       /** PASS_NEWS_PER_DAY. */
       newsPerDay: number;
+      /** PACING_FIRST_DAYS and the rest, for newsWaitsOnPacing. Left out, their defaults. */
+      pacing?: PacingSettings | undefined;
     },
   ) {}
 
   /**
    * Whether a text of news may be recorded for the buyer now, or why not, by the same tests an
    * alert is recorded under: unasked texts on, not quiet hours nor the ten minutes before them,
-   * and the day's news under its cap. Under the buyer's lock.
+   * pacing as newsWaitsOnPacing says, and the day's news under its cap. Under the buyer's lock.
    */
   private async mayTextNow(tx: Tx, customerId: string, now: Date) {
     const [buyer] = await tx
@@ -234,6 +269,11 @@ export class DealerNewsDesk {
     const timezone = buyer.timezone ?? DEFAULT_TIMEZONE;
     if (mustWait(now, timezone, this.deps.timerSettings)) {
       return NEWS_HELD.quiet;
+    }
+    if (
+      await newsWaitsOnPacing(tx, { customerId, timezone, now }, this.deps.pacing ?? DEFAULT_PACING)
+    ) {
+      return NEWS_HELD.paced;
     }
     if ((await passNewsToday(tx, { customerId, timezone, now })) >= this.deps.newsPerDay) {
       return NEWS_HELD.cap;

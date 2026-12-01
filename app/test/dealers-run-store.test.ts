@@ -2,16 +2,25 @@
 // src/dealers/news.ts): whether a dealer's email starts a run, decided and reserved under the
 // event's claim; an email's class, set once; a dealer's no, in one step; a no in plain words when
 // no run starts; and the buyer's news, by kind and topic in code's words, never lost by being
-// recorded, never sent to a buyer who said STOP. Every buyer, dealer and car is invented; nothing
+// recorded, never sent to a buyer who said STOP, and held by pacing only on the provider's two
+// statuses that hold everything. Every buyer, dealer and car is invented; nothing
 // reaches a network or a model.
 
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { UNASKED_HELD } from "../src/actions/outbox.js";
+import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { passOutreach } from "../src/billing/pass-outreach.js";
 import type { Database } from "../src/db/client.js";
 import { dealerEmails, dealerNews, dealers, dealerThreads } from "../src/db/schema/pass.js";
-import { actions, customers, events, messages } from "../src/db/schema.js";
+import {
+  actions,
+  conversations,
+  customers,
+  events,
+  messages,
+  type ProviderHealth,
+} from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import {
   DEALER_RUN_NOT_STARTED,
@@ -28,7 +37,8 @@ import {
 import { NEWS_SENTENCES } from "../src/dealers/news-wording.js";
 import { QuoteStore } from "../src/dealers/quote-store.js";
 import { isSuppressed } from "../src/dealers/reach.js";
-import { timerSettingsFrom } from "../src/timers/settings.js";
+import { pacingNow } from "../src/timers/pacing.js";
+import { DEFAULT_TIMEZONE, timerSettingsFrom } from "../src/timers/settings.js";
 import {
   anotherEmail,
   type DealerBuyer,
@@ -37,7 +47,7 @@ import {
   givePass,
 } from "./dealer-run-fixtures.js";
 import { freshDatabase, harness, refusal, replyOnce } from "./helpers.js";
-import { DEALER, NOW, PRINTED, PRINTED_TOTAL } from "./quote-fixtures.js";
+import { DEALER, NOW, PRINTED, PRINTED_TOTAL, unique } from "./quote-fixtures.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -853,5 +863,178 @@ describe("news for the buyer", () => {
     // A buyer with no news and no live pass: nothing.
     const none = await dealerBuyer(set.h, database, { pass: "ended" });
     expect(await none.scope.run((tx) => passThreadsForNote(tx, none.customerId))).toEqual([]);
+  });
+});
+
+describe("news for the buyer, and pacing by the texting provider's word", () => {
+  // newsWaitsOnPacing (src/dealers/news.ts): the lead's recommendation, waiting for Cameron's
+  // answer. News does not wait on the ladder's rungs; it is held only while the stored status is
+  // critical or opted out, when it is recorded and again at the outbox's claim.
+
+  async function conversationOf(buyer: DealerBuyer) {
+    return systemRun(database.db, async (tx) => {
+      const [row] = await tx
+        .select({ id: messages.conversationId })
+        .from(messages)
+        .where(eq(messages.customerId, buyer.customerId))
+        .limit(1);
+      return row?.id ?? "";
+    });
+  }
+
+  /** Classes the email car_gone, then records the run's news of it. */
+  async function carGoneNews(set: ReturnType<typeof setUp>, buyer: DealerBuyer) {
+    await set.desk.recordClass({
+      customerId: buyer.customerId,
+      claim: buyer.claim,
+      kind: "car_gone",
+    });
+    return set.news.record({
+      customerId: buyer.customerId,
+      claim: buyer.claim,
+      conversationId: await conversationOf(buyer),
+      kind: "car_gone",
+    });
+  }
+
+  /** The provider's word on the buyer's chat as stored, and a stretch of pacing from `pacedSince`. */
+  async function setHealth(
+    buyer: DealerBuyer,
+    status: ProviderHealth,
+    at: Date,
+    pacedSince: Date | null = null,
+  ) {
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(conversations)
+        .set({ providerHealth: status, providerHealthAt: at, pacedSince })
+        .where(eq(conversations.customerId, buyer.customerId)),
+    );
+  }
+
+  /** An unasked text of the buyer's (an alert), recorded as sent at a moment. */
+  async function unaskedText(buyer: DealerBuyer, sentAt: Date) {
+    const conversationId = await conversationOf(buyer);
+    await systemRun(database.db, (tx) =>
+      tx.insert(actions).values({
+        customerId: buyer.customerId,
+        kind: "message.send",
+        idempotencyKey: unique("unasked"),
+        payload: { conversationId, body: "An alert.", notice: true, unasked: true },
+        status: "sent",
+        sentAt,
+        createdAt: sentAt,
+        policyReason: allowMessageToCustomer().reason,
+      }),
+    );
+  }
+
+  const pacingOf = (set: ReturnType<typeof setUp>, buyer: DealerBuyer) =>
+    buyer.scope.run((tx) =>
+      pacingNow(tx, {
+        customerId: buyer.customerId,
+        timezone: DEFAULT_TIMEZONE,
+        now: set.h.clock.now(),
+      }),
+    );
+
+  it("records and sends news while the ladder says wait, question or silent, healthy or at risk", async () => {
+    for (const status of ["healthy", "at_risk"] as const) {
+      for (const [rung, texts] of [
+        ["wait", 1],
+        ["question", 2],
+        ["silent", 3],
+      ] as const) {
+        const set = setUp();
+        const buyer = await dealerBuyer(set.h, database);
+        // A stretch that began after the buyer's last text, and `texts` alerts since it began.
+        set.h.clock.advanceMinutes(10);
+        const began = set.h.clock.now();
+        set.h.clock.advanceMinutes(10);
+        for (let n = 0; n < texts; n += 1) {
+          await unaskedText(buyer, new Date(began.getTime() + (n + 1) * 60_000));
+        }
+        await setHealth(buyer, status, set.h.clock.now(), began);
+        expect((await pacingOf(set, buyer)).state, `${status} ${rung}`).toBe(rung);
+        const answer = await carGoneNews(set, buyer);
+        if (answer.status !== "texted") {
+          throw new Error(`${status} ${rung}: not texted, ${answer.status}`);
+        }
+        expect(
+          (await set.h.ambaron.outbox.dispatch(buyer.scope, answer.action.id)).status,
+          `${status} ${rung}`,
+        ).toBe("sent");
+        await set.news.settle(buyer.customerId);
+        expect((await newsOf(buyer)).map((row) => row.state)).toEqual(["sent"]);
+        // Counted by the ladder among the buyer's unasked texts, as every text tagged unasked is.
+        expect((await pacingOf(set, buyer)).state, `${status} ${rung} after`).toBe(
+          texts + 1 >= 3 ? "silent" : "question",
+        );
+      }
+    }
+  });
+
+  it("holds news when it is recorded while the stored status is critical or opted out, and keeps it", async () => {
+    for (const status of ["critical", "opted_out"] as const) {
+      const set = setUp();
+      const buyer = await dealerBuyer(set.h, database);
+      set.h.clock.advanceMinutes(10);
+      await setHealth(buyer, status, set.h.clock.now());
+      expect(await carGoneNews(set, buyer)).toEqual({ status: "held", reason: NEWS_HELD.paced });
+      expect((await newsOf(buyer)).map((row) => [row.state, row.actionId])).toEqual([
+        ["waiting", null],
+      ]);
+      // Housekeeping does not offer it while the status stands. (The database is shared, so
+      // other tests' buyers may be sent theirs: this buyer's rows say what happened.)
+      await set.news.sendWaiting();
+      expect((await newsOf(buyer)).map((row) => [row.state, row.tries])).toEqual([["waiting", 0]]);
+    }
+  });
+
+  it("puts news back to waiting when the status turns critical or opted out before its claim", async () => {
+    for (const status of ["critical", "opted_out"] as const) {
+      const set = setUp();
+      const buyer = await dealerBuyer(set.h, database);
+      set.h.clock.advanceMinutes(10);
+      const answer = await carGoneNews(set, buyer);
+      if (answer.status !== "texted") throw new Error(`not texted: ${answer.status}`);
+      await setHealth(buyer, status, set.h.clock.now());
+      expect(await set.h.ambaron.outbox.dispatch(buyer.scope, answer.action.id)).toEqual({
+        status: "failed",
+        error: UNASKED_HELD.paced,
+      });
+      await set.news.settle(buyer.customerId);
+      // Back to waiting at once, as for STOP and quiet hours: held before the provider, not refused.
+      expect((await newsOf(buyer)).map((row) => [row.state, row.actionId, row.refusedAt])).toEqual([
+        ["waiting", null, null],
+      ]);
+      await set.news.sendWaiting();
+      expect((await newsOf(buyer)).map((row) => [row.state, row.tries])).toEqual([["waiting", 1]]);
+      expect(set.h.messaging.bodies(buyer.phone)).not.toContain(
+        NEWS_SENTENCES.carGone("Coral Springs Honda", CAR),
+      );
+    }
+  });
+
+  it("gives held news after the buyer's next text, once the answer's reading lifts the status", async () => {
+    for (const status of ["critical", "opted_out"] as const) {
+      const set = setUp();
+      const buyer = await dealerBuyer(set.h, database);
+      set.h.clock.advanceMinutes(10);
+      await setHealth(buyer, status, set.h.clock.now());
+      expect((await carGoneNews(set, buyer)).status).toBe("held");
+      await set.news.sendWaiting();
+      expect((await newsOf(buyer)).map((row) => row.state)).toEqual(["waiting"]);
+      // The buyer texts; the provider's answer to our reply carries a healthy reading.
+      await finishEvent(database, buyer.eventId);
+      set.h.clock.advanceMinutes(5);
+      set.h.messaging.setChatHealth(buyer.phone, "healthy", set.h.clock.now());
+      await set.h.text(buyer.phone, "any news?");
+      await set.news.sendWaiting();
+      expect(set.h.messaging.bodies(buyer.phone)).toContain(
+        NEWS_SENTENCES.carGone("Coral Springs Honda", CAR),
+      );
+      expect((await newsOf(buyer)).map((row) => [row.state, row.tries])).toEqual([["sent", 1]]);
+    }
   });
 });

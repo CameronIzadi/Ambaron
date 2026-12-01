@@ -603,6 +603,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     outbox,
     timerSettings,
     newsPerDay: config.PASS_NEWS_PER_DAY,
+    pacing: pacingSettings,
   });
   const runner = new Runner({
     db,
