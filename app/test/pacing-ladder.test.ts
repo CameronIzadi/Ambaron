@@ -359,7 +359,7 @@ describe("the timers while pacing holds the buyer", () => {
     await setHealth(h, scope, { status: "at_risk", pacedSince: ny("2026-11-14", "09:00") });
     await unaskedText(h, scope, ny("2026-11-15", "09:00"));
     await unaskedText(h, scope, ny("2026-11-16", "09:00"));
-    // n = 2: the question is due at the start of Thursday, the first moment awake 8:00.
+    // n = 2: the question is due at the start of Thursday, the first moment awake 9:00.
     h.clock.advanceMinutes(1);
     await housekeep(h);
     const planned = await systemRun(h.ambaron.db, (tx) =>
@@ -367,11 +367,11 @@ describe("the timers while pacing holds the buyer", () => {
     );
     expect(planned).toHaveLength(1);
     expect(planned[0]).toMatchObject({
-      dueAt: ny("2026-11-19", "08:00"),
+      dueAt: ny("2026-11-19", "09:00"),
       subjectAt: ny("2026-11-14", "09:00"),
       data: { step: "ask", paced: true },
     });
-    advanceTo(h, ny("2026-11-19", "08:00"));
+    advanceTo(h, ny("2026-11-19", "09:00"));
     await housekeep(h);
     expect(h.messaging.bodies(phone).filter((body) => body === STILL_LOOKING_PACED_TEXT)).toEqual([
       STILL_LOOKING_PACED_TEXT,
@@ -614,7 +614,7 @@ describe("a buyer who reads every alert and never answers", () => {
       "day 3 (Mon, Nov 16) 09:00: alert",
       "day 4 (Tue, Nov 17) 09:00: alert",
       "day 7 (Fri, Nov 20) 09:00: alert",
-      "day 10 (Mon, Nov 23) 08:00: question",
+      "day 10 (Mon, Nov 23) 09:00: question",
     ]);
     // About two hundred housekeeping passes: half a minute alone, more beside the rest of the
     // suite. The limit is there to end a hang, not to measure speed.
@@ -630,7 +630,7 @@ describe("a buyer who reads every alert and never answers", () => {
       "day 1 (Sat, Nov 14) 18:00: alert",
       "day 2 (Sun, Nov 15) 09:00: alert",
       "day 5 (Wed, Nov 18) 09:00: alert",
-      "day 8 (Sat, Nov 21) 08:00: question",
+      "day 8 (Sat, Nov 21) 09:00: question",
     ]);
   }, 300_000);
 });

@@ -106,7 +106,7 @@ Left out on purpose, and each tested to turn nothing off: a stop of some cars or
 
 ## Settings
 
-`MODEL_ALERTS`, `MODEL_ALERTS_EFFORT`, `UNASKED_TEXTS_PER_DAY` (default 3), `QUIET_HOURS_START` (21), `QUIET_HOURS_END` (8), `PRICE_DROP_MIN_DOLLARS` (250), `PRICE_DROP_MIN_PERCENT` (1), `CHECK_LATE_HOURS` (6, shared with the check), and pacing's `PACING_FIRST_DAYS` (1), `PACING_SECOND_DAYS` (3) and `PACING_QUESTION_DAYS` (3), whole calendar days from 1 to 60 (rule 13).
+`MODEL_ALERTS`, `MODEL_ALERTS_EFFORT`, `UNASKED_TEXTS_PER_DAY` (default 3), `QUIET_HOURS_START` (20), `QUIET_HOURS_END` (9), `PRICE_DROP_MIN_DOLLARS` (250), `PRICE_DROP_MIN_PERCENT` (1), `CHECK_LATE_HOURS` (6, shared with the check), and pacing's `PACING_FIRST_DAYS` (1), `PACING_SECOND_DAYS` (3) and `PACING_QUESTION_DAYS` (3), whole calendar days from 1 to 60 (rule 13).
 
 ## Tests
 
@@ -175,5 +175,5 @@ A buyer who reads every alert and never answers, with news at every check, the s
 | day 3, 9:00: alert (now at risk)   | day 1, 18:00: alert (now at risk)  |
 | day 4, 9:00: alert                 | day 2, 9:00: alert                 |
 | day 7, 9:00: alert                 | day 5, 9:00: alert                 |
-| day 10, 8:00: the question         | day 8, 8:00: the question          |
+| day 10, 9:00: the question         | day 8, 9:00: the question          |
 | then nothing until the buyer texts | then nothing until the buyer texts |

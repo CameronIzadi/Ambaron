@@ -108,8 +108,8 @@ async function shownCar(h: Harness, scope: Scope, searchId: string, price = 25_0
 }
 
 /**
- * A check with no quiet hours, so that checks 20 hours apart can run: with quiet hours of 21
- * to 8 one of any two such times falls inside them.
+ * A check with no quiet hours, so that checks 20 hours apart can run: with the default quiet
+ * hours (20 to 9) such times can fall inside them.
  */
 function checkAllDay(h: Harness) {
   return new SearchCheck({

@@ -734,12 +734,12 @@ describe("the limits on an alert", () => {
     const id = await runningSearch(h, scope);
     newCar(h);
     answer.now = sendCars();
-    // 8:45 PM in New York: the check runs, and the queue holds its event past 9 PM.
-    advanceTo(h, "2026-11-14T01:45:00.000Z");
+    // 7:45 PM in New York: the check runs, and the queue holds its event past 8 PM.
+    advanceTo(h, "2026-11-14T00:45:00.000Z");
     let held: unknown;
     const ingest = h.ambaron.router.ingest.bind(h.ambaron.router);
     vi.spyOn(h.ambaron.router, "ingest").mockImplementationOnce(async (event) => {
-      advanceTo(h, "2026-11-14T02:05:00.000Z");
+      advanceTo(h, "2026-11-14T01:05:00.000Z");
       held = await ingest(event);
       return held as never;
     });
@@ -1061,12 +1061,12 @@ describe("an alert checked again when it is sent", () => {
     const id = await runningSearch(h, scope);
     newCar(h);
     answer.now = sendCars();
-    // 8:00 PM in New York: the alert is recorded and not sent.
-    advanceTo(h, "2026-11-14T01:00:00.000Z");
+    // 7:00 PM in New York: the alert is recorded and not sent.
+    advanceTo(h, "2026-11-14T00:00:00.000Z");
     const alert = await recordedNotSent(h, id);
     const texts = h.messaging.bodies(phone).length;
-    // 9:05 PM: the sweep finds it approved.
-    advanceTo(h, "2026-11-14T02:05:00.000Z");
+    // 8:05 PM: the sweep finds it approved.
+    advanceTo(h, "2026-11-14T01:05:00.000Z");
     await h.ambaron.outbox.sweepApproved();
     expect(h.messaging.bodies(phone)).toHaveLength(texts);
     expect(await actionRow(h, alert.id)).toMatchObject({

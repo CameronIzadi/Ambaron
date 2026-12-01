@@ -160,24 +160,24 @@ describe("the idle question", () => {
 
   it("is planned again for the next day when its timer was held back by quiet hours", async () => {
     const { h, phone } = await setup("manual");
-    // 20:45 in New York on 4 December: awake, so the question is planned and raised.
-    advanceTo(h, "2026-12-05T01:45:00.000Z");
+    // 19:45 in New York on 4 December: awake, so the question is planned and raised.
+    advanceTo(h, "2026-12-05T00:45:00.000Z");
     await h.ambaron.housekeeping();
     const [first] = await allTimers(h);
-    expect(first?.dueAt.toISOString()).toBe("2026-12-05T01:45:00.000Z");
+    expect(first?.dueAt.toISOString()).toBe("2026-12-05T00:45:00.000Z");
     expect(first?.raisedAt).not.toBeNull();
-    // Its run comes late, at 22:00, inside the buyer's quiet hours.
-    advanceTo(h, "2026-12-05T03:00:00.000Z");
+    // Its run comes late, at 21:00, inside the buyer's quiet hours.
+    advanceTo(h, "2026-12-05T02:00:00.000Z");
     await h.ambaron.inlineQueue?.drain();
     expect((await allTimers(h))[0]?.outcome).toBe("skipped: quiet hours");
     expect(questions(h, phone)).toEqual([]);
     await h.ambaron.housekeeping();
     const planned = await allTimers(h);
     expect(planned).toHaveLength(2);
-    expect(planned[1]?.dueAt.toISOString()).toBe("2026-12-06T01:45:00.000Z");
+    expect(planned[1]?.dueAt.toISOString()).toBe("2026-12-06T00:45:00.000Z");
     // Not raised until it is due, and then sent.
     await h.ambaron.inlineQueue?.drain();
-    advanceTo(h, "2026-12-06T01:45:00.000Z");
+    advanceTo(h, "2026-12-06T00:45:00.000Z");
     await h.ambaron.housekeeping();
     await h.ambaron.inlineQueue?.drain();
     expect(questions(h, phone)).toEqual([STILL_LOOKING_TEXT]);
