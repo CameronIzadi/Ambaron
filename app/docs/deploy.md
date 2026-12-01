@@ -132,6 +132,18 @@ answers `{"ok":true}`. Then run the settings check from "The settings" above in 
 
 If the first deploy fails at the migration with a sentence about the role `ambaron_app`, or with `The migration failed:` and only a kind of error and a code, stop and give the line to the lead session. That step is where a hosted database first meets code that has only run on a database on one machine.
 
+#### The host's emails to you
+
+The server sends you nothing itself. When something is wrong with it, the email comes from Render, and only if Render's notices are on. Nothing else watches the server.
+
+1. In Render, open the workspace's settings, then Integrations, then Notifications. (The way there is from Render's page on notifications, read on 2026-12-01; the screens themselves were not seen.)
+2. Choose the level **Only failure notifications**, sent by email. Among what that level emails, as Render's page lists it: a build or deploy that fails, a running service that becomes unhealthy, and a service Render suspends because it "repeatedly fails to start and become healthy over a 24-hour period". The email that a service is healthy again is only in "All notifications", which also emails every deploy that works: the failure level is the one to have.
+3. Render's page does not say which address the emails go to: every member of the workspace, or an address of its own. Look on that page which address it shows, and write it on the line below.
+
+Render's notices go to: _not yet looked at_.
+
+Check: the Notifications page shows "Only failure notifications" and an email address you read.
+
 ### 5. The public address
 
 1. On the service: Settings, Custom Domains, Add Custom Domain, `ambaron.ai`. Render adds `www.ambaron.ai` as a redirect to it.
@@ -239,7 +251,16 @@ When Cameron wants merges to deploy by themselves, `autoDeployTrigger` can be `c
 
 - **A deploy stops at the migration.** The version that was running still is, and buyers notice nothing. The database is usually unchanged; it can have been migrated all the same, when the failure came after the migrations and before the step ended. The log's last line says why, in one sentence. A sentence that names a setting is fixed on the Environment page. A sentence about the role `ambaron_app`, or the words `The migration failed:` followed by a kind of error and a code, goes to the lead session as written.
 - **The new server never becomes healthy.** Render gives it 15 minutes and then cancels the deploy; the old version keeps serving. `/health` answers yes or no on two things: whether the server reached its database within two seconds, and whether its scheduled work has finished a pass in the last `HOUSEKEEPING_SILENT_MINUTES` (15 unless set). A new server has those minutes before its first pass must have finished, so at a deploy only the database can make it unhealthy.
-- **The running server turns unhealthy.** After 15 seconds Render stops sending it traffic, and after a minute restarts it. `/health` says no when the database did not answer, or when the scheduled work has stopped while the server still answers. If the database is down, a restart does not help: look at Neon's status first.
+- **The running server turns unhealthy.** After 15 seconds Render stops sending it traffic, and after a minute restarts it, with an email to you if its notices are on (step 4, "The host's emails to you"). `/health` says no for one of two reasons, and its answer never says which: the log does.
+  - **The database did not answer.** The log shows a line that begins `health: the database`. If the database is down, a restart does not help: look at Neon's status first.
+  - **The scheduled work has stopped while the server still answers.** The scheduled work is what checks searches, sends what was written down and not sent, and finds buyers' texts that no run has picked up. The log shows, once a minute while it lasts:
+
+    `health: the scheduled work has not finished a pass within its limit, so this server answers unhealthy`
+
+    It means no pass of that work has ended for `HOUSEKEEPING_SILENT_MINUTES` (15 unless set). The restart is the cure Render applies by itself. If a pass ends before the restart, the log shows `health: the scheduled work finishes its passes again` and the server is healthy once more.
+  - **After a restart the new server counts as healthy for `HOUSEKEEPING_SILENT_MINUTES`** before its first pass must have ended. So a server whose scheduled work hangs at every start is restarted about once in that many minutes plus one, each time with Render's email, and never faster than that. Several such emails in a row are a fault for the lead session: give it the log's lines from just before each restart.
+  - **A slow provider can look the same.** A pass waits on the listings, texting and payment providers, each with its own time limit. A provider that answers every call just inside its limit can make one pass run past `HOUSEKEEPING_SILENT_MINUTES`, and the server is then restarted in the middle of a pass. The providers' own lines in the log, just before, show it.
+  - **While it is unhealthy Render sends it no traffic,** so until the restarted server answers, a webhook from Linq or Stripe is refused. Whether the provider sends it again later is the provider's own rule, which this runbook has not checked.
 - **Going back a version.** Deploy the earlier commit again from the service's page (Render has a rollback for this; where it is was not checked). Code is undone by that and the database is not: a migration is never run backwards. So go back only to a version that already had every migration the database has had, and ask the lead session when in doubt. One migration so far removed something (an old table, long before hosting).
 - **Restoring the database.** Neon: the branch, then Backup & Restore, then Restore from history, to a moment in time. It overwrites the branch and keeps the state before as a branch of its own. The history kept is one day unless changed (Settings, Postgres, History window: up to seven days on this plan, billed by size).
 - **Logs.** The service's Logs page keeps seven days and can be searched. A failure is logged as its kind and a code, in fixed words: never the error's own message, which could carry a buyer's words or the database's address.
@@ -263,6 +284,7 @@ Everything in this file past the laptop. In particular:
 - **`render.yaml` itself.** Its field names were read on Render's Blueprint page; no service has been created from it. Whether Render's step before a deploy receives the service's settings is not stated on any Render page: the first deploy shows it, and fails loudly if it does not.
 - **The migrations on Neon.** They ran on PostgreSQL 18.7 on one machine as an owner that is not a superuser, which is the shape of Neon's owner. Neon's own handling of that owner's right to make a role has not been seen.
 - **A stop signal from Render.** The stop was tested with a stand-in for the signal: this machine cannot deliver a real one.
+- **Render's restart of an unhealthy server, and its email.** That `/health` answers no once the scheduled work has stopped was tested on this machine with a clock moved by hand. Whether Render then restarts the server after a minute as its page says, whether that restart sends the stop signal first, and which address the notice reaches have not been seen.
 - **The header `true-client-ip`** on a deployed server (step 7).
 - **A delivery signed by Linq's own servers, and one signed by Stripe's.** Both have only come through the providers' command-line tools on the laptop.
 - **A text with a picture.** Linq has refused every one; the cause is open and was put off on 2026-11-29.
