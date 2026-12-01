@@ -242,9 +242,13 @@ describe("the answer to HELP", () => {
   });
 
   it("is byte for byte the answer it was when SUPPORT_EMAIL is unset", () => {
-    expect(helpText("https://ambaron.test", undefined)).toBe(HELP);
-    expect(HELP).not.toContain("@");
-    expect(HELP).not.toContain("Help:");
+    // Written out here, as it was before the setting existed, and never worked out by helpText.
+    const before =
+      "Ambaron here, the AI advocate for car buyers. Text me the car you want and I'll watch the listings and text you matches. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts. Terms: ambaron.test/terms Privacy: ambaron.test/privacy";
+    expect(helpText("https://ambaron.test", undefined)).toBe(before);
+    expect(helpText("https://ambaron.test")).toBe(before);
+    expect(before).not.toContain("@");
+    expect(before).not.toContain("Help:");
   });
 
   it("keeps the first form free of any address, the support address included, when it is set", async () => {
