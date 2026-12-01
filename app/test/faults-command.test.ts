@@ -146,6 +146,58 @@ describe("npm run faults", () => {
     }
     const { run } = command();
     expect(await run("--settings", "elsewhere.env")).toBe(0);
+    expect(FAULTS_USAGE).toBe("npm run faults [-- --all] [--settings <file>]");
+  });
+
+  it("shows the newest 200 and says how many older ones are not shown, and --all prints every one", async () => {
+    // 202 faults, each a day of its own, the newest last.
+    const days: string[] = [];
+    for (let i = 0; i < 202; i += 1) {
+      days.push(new Date(Date.UTC(2031, 0, 1) + i * 86_400_000).toISOString().slice(0, 10));
+    }
+    await systemRun(database.db, (tx) =>
+      tx.insert(ownerFaults).values(
+        days.map((about, i) => ({
+          fault: "listings_budget_reached",
+          about,
+          storedAt: new Date(Date.UTC(2031, 0, 1) + i * 60_000),
+        })),
+      ),
+    );
+    const shown = command();
+    expect(await shown.run()).toBe(0);
+    const heads = (lines: string[]) => lines.filter((line) => /^\d{4}-/.test(line));
+    expect(heads(shown.lines)).toHaveLength(200);
+    expect(shown.lines.at(-1)).toBe(
+      "2 older faults are not shown. npm run faults -- --all prints every one.",
+    );
+    // The two oldest are the ones not shown.
+    expect(shown.lines.join("\n")).not.toContain(`Day: ${days[0]}`);
+    expect(shown.lines.join("\n")).not.toContain(`Day: ${days[1]}`);
+    expect(shown.lines.join("\n")).toContain(`Day: ${days[2]}`);
+
+    const every = command();
+    expect(await every.run("--all")).toBe(0);
+    expect(heads(every.lines)).toHaveLength(202);
+    expect(every.lines.at(-1)).toBe(`  Day: ${days[0]}`);
+    expect(every.lines.join("\n")).not.toContain("not shown");
+
+    // One more than shown says it in the singular; exactly 200 says nothing.
+    await systemRun(database.db, (tx) =>
+      tx.delete(ownerFaults).where(eq(ownerFaults.about, days[0] ?? "")),
+    );
+    const one = command();
+    await one.run();
+    expect(one.lines.at(-1)).toBe(
+      "1 older fault is not shown. npm run faults -- --all prints every one.",
+    );
+    await systemRun(database.db, (tx) =>
+      tx.delete(ownerFaults).where(eq(ownerFaults.about, days[1] ?? "")),
+    );
+    const exact = command();
+    await exact.run();
+    expect(heads(exact.lines)).toHaveLength(200);
+    expect(exact.lines.join("\n")).not.toContain("not shown");
   });
 });
 

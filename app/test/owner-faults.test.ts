@@ -213,7 +213,7 @@ describe("the stored list the command reads", () => {
         .set({ storedAt: sql`now() - interval '1 minute'` })
         .where(eq(ownerFaults.about, first)),
     );
-    const list = await ownerFaultList(database.db);
+    const { rows: list } = await ownerFaultList(database.db);
     const order = list.map((row) => row.about).filter((about) => [first, second].includes(about));
     expect(order).toEqual([second, first]);
     expect(Object.keys(list[0] ?? {}).sort()).toEqual(

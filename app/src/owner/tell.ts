@@ -7,7 +7,7 @@
 // fault that has no transaction of its own to join, and ownerFaultList reads the stored list for
 // the command, and the run role has no right on the table at all.
 
-import { desc, sql } from "drizzle-orm";
+import { count, desc, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { type OwnerFaultState, ownerFaults } from "../db/schema/live.js";
 import { systemRun } from "../db/scope.js";
@@ -75,10 +75,19 @@ export interface StoredFault {
   refusal: string | null;
 }
 
-/** The stored list, newest first, for `npm run faults`. At most `limit` rows. */
-export function ownerFaultList(db: Db, limit = 200): Promise<StoredFault[]> {
-  return systemRun(db, (tx) =>
-    tx
+/** How many faults the command shows unless it is asked for all of them. */
+export const OWNER_FAULTS_SHOWN = 200;
+
+/**
+ * The stored list, newest first, for `npm run faults`: the newest `limit` rows, or every row with
+ * "all", and how many are stored, read in one transaction.
+ */
+export function ownerFaultList(
+  db: Db,
+  limit: number | "all" = OWNER_FAULTS_SHOWN,
+): Promise<{ rows: StoredFault[]; total: number }> {
+  return systemRun(db, async (tx) => {
+    const query = tx
       .select({
         storedAt: ownerFaults.storedAt,
         fault: ownerFaults.fault,
@@ -87,7 +96,9 @@ export function ownerFaultList(db: Db, limit = 200): Promise<StoredFault[]> {
         refusal: ownerFaults.refusal,
       })
       .from(ownerFaults)
-      .orderBy(desc(ownerFaults.storedAt), desc(ownerFaults.id))
-      .limit(limit),
-  );
+      .orderBy(desc(ownerFaults.storedAt), desc(ownerFaults.id));
+    const rows = limit === "all" ? await query : await query.limit(limit);
+    const [counted] = await tx.select({ total: count() }).from(ownerFaults);
+    return { rows, total: counted?.total ?? rows.length };
+  });
 }

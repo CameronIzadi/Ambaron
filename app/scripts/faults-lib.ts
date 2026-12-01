@@ -1,6 +1,7 @@
 // What `npm run faults` does (docs/owner.md, "The command"): it prints the owner's stored faults,
 // newest first, each with when it was stored, its name, its fixed sentence, what to do, its one id
-// or day, its state, and our word for a refusal when there is one. Nothing else: no address, no
+// or day, its state, and our word for a refusal when there is one; the newest 200 unless --all, and
+// then one last line that says how many older ones are not shown. Nothing else: no address, no
 // setting's value, no error's own words. It reads and writes nothing else, and never migrates.
 // scripts/faults.ts runs it inside runEntryPoint.
 
@@ -9,7 +10,7 @@ import { z } from "zod";
 import { SettingsError } from "../src/config.js";
 import type { Db } from "../src/db/client.js";
 import { isOwnerFault, OWNER_FAULTS } from "../src/owner/faults.js";
-import { ownerFaultList, type StoredFault } from "../src/owner/tell.js";
+import { OWNER_FAULTS_SHOWN, ownerFaultList, type StoredFault } from "../src/owner/tell.js";
 
 // --- Its own settings --------------------------------------------------------------------------
 
@@ -48,7 +49,7 @@ export function faultsEnvironmentLine(settings: FaultsSettings): string {
 
 // --- The command --------------------------------------------------------------------------------
 
-export const FAULTS_USAGE = "npm run faults [-- --settings <file>]";
+export const FAULTS_USAGE = "npm run faults [-- --all] [--settings <file>]";
 
 export const NO_FAULTS = "No fault is stored.";
 
@@ -81,23 +82,32 @@ export function faultLines(row: StoredFault): string[] {
   ];
 }
 
+/** The last line when older faults are stored than were printed: a fault is never hidden unsaid. */
+export function notShownLine(hidden: number): string {
+  return hidden === 1
+    ? "1 older fault is not shown. npm run faults -- --all prints every one."
+    : `${hidden} older faults are not shown. npm run faults -- --all prints every one.`;
+}
+
 export async function runFaults(argv: readonly string[], deps: FaultsDeps): Promise<number> {
+  let all: boolean;
   try {
     const parsed = parseArgs({
       args: [...argv],
-      options: { settings: { type: "string" } },
+      options: { settings: { type: "string" }, all: { type: "boolean" } },
       allowPositionals: true,
     });
     if (parsed.positionals.length > 0) {
       deps.err(FAULTS_USAGE);
       return 2;
     }
+    all = parsed.values.all === true;
   } catch {
     deps.err(FAULTS_USAGE);
     return 2;
   }
   deps.out(deps.environment);
-  const rows = await ownerFaultList(deps.db);
+  const { rows, total } = await ownerFaultList(deps.db, all ? "all" : OWNER_FAULTS_SHOWN);
   if (rows.length === 0) {
     deps.out(NO_FAULTS);
     return 0;
@@ -106,6 +116,9 @@ export async function runFaults(argv: readonly string[], deps: FaultsDeps): Prom
     for (const line of faultLines(row)) {
       deps.out(line);
     }
+  }
+  if (total > rows.length) {
+    deps.out(notShownLine(total - rows.length));
   }
   return 0;
 }
