@@ -44,6 +44,8 @@ const COMING_PATHS: string[] = [];
 const PRIVATE_GETS = ["/signup", "/signin", `/sign-in-link/${"x".repeat(43)}`, "/account"];
 PRIVATE_GETS.push(`/dealer-invite/${"x".repeat(43)}`, `/dealer-confirm/${"x".repeat(43)}`);
 PRIVATE_GETS.push(`/join/${"x".repeat(43)}`);
+// The Buying Pass's waitlist from the website (docs/pass-waitlist.md).
+PRIVATE_GETS.push("/waitlist", "/waitlist/leave");
 // The plan's two GETs. Without a session the card page is an ordinary private answer (a redirect
 // to sign in): only the card page itself, behind a session, carries the card class's header.
 PRIVATE_GETS.push("/account/plus/done", "/account/card");
@@ -67,6 +69,8 @@ const PRIVATE_POSTS = [
   "/account/plan/resume",
   "/account/plus",
   "/account/card/done",
+  "/waitlist",
+  "/waitlist/leave",
 ];
 
 function form(fields: Record<string, string>): RequestInit {
@@ -417,6 +421,8 @@ describe("a form refused as from another site", () => {
     "/waitlist/state": "/",
     [`/join/${"x".repeat(43)}`]: "/",
     "/calculator": "/calculator",
+    "/waitlist": "/waitlist",
+    "/waitlist/leave": "/waitlist/leave",
   };
 
   it("offers the way back to its own page, and to no address the request names", async () => {
@@ -574,6 +580,19 @@ describe("the pricing page", () => {
     expect(html).toContain("Florida");
     expect(html).not.toContain("proxy number");
     expect(html).not.toMatch(/refund|trusted by|ambaron\.com/i);
+  });
+
+  it("links the Buying Pass's card and the answer on where to use Ambaron to the waitlist, and nothing else of the page changed", async () => {
+    const { html } = await page("/pricing");
+    expect(html).toContain(
+      '<p class="kt-pricing__soon">Not on sale yet. It opens first in Florida. <a class="kt-link" href="/waitlist">Join the waitlist for your state</a></p>',
+    );
+    expect(html).toContain(
+      'The Buying Pass is planned for buyers in Florida, with Florida dealers. Anyone can <a class="kt-link" href="/waitlist">join the waitlist</a> to get an email when the pass opens in their state.</p>',
+    );
+    expect(html.match(/href="\/waitlist"/g)).toHaveLength(2);
+    // The home page carries no link to it.
+    expect((await page("/")).html).not.toContain("/waitlist");
   });
 
   it("marks Pricing as the current page, and sends every button to the page's email field", async () => {

@@ -1153,6 +1153,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       settings: config,
       account: { baseUrl: config.PUBLIC_BASE_URL, lineNumber: linq?.fromNumber },
     },
+    // The Buying Pass's waitlist from the website (docs/pass-waitlist.md).
+    passWaitlist: { db, now: () => clock.now(), settings: config, vault },
     dealerPages: dealerInvitePage,
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
     onChatHealth: chatHealthFromWebhook,

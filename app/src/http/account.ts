@@ -205,7 +205,7 @@ function oneWayOfWriting(raw: string): { address: string; family: "ipv4" | "ipv6
  * tests and local work use. Undefined when no address can be read, and then only the limit
  * on all sign-ups applies (Account.signUp in src/account/service.ts).
  */
-function clientAddress(
+export function clientAddress(
   c: Context,
   header: string | undefined,
   unread: () => void,
@@ -264,27 +264,51 @@ export function answerSignUpDone(
   return c.html(signUpDonePage({ text, line, onPhone }));
 }
 
-/** Adds the website's routes to the app. */
-export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
-  const secure = /^https:\/\//i.test(deps.baseUrl);
-  const buildCardPage = deps.cardPage ?? cardPage;
-  // The __Host- prefix makes the browser refuse the cookie unless it is Secure, has
-  // Path=/ and names no domain, so no other site under the same name can set it.
-  const cookieName = secure ? "__Host-ambaron_session" : "ambaron_session";
+/**
+ * The session cookie's name for a site served at `baseUrl`. The __Host- prefix makes the browser
+ * refuse the cookie unless it is Secure, has Path=/ and names no domain, so no other site under
+ * the same name can set it.
+ */
+export function sessionCookieName(baseUrl: string): string {
+  return /^https:\/\//i.test(baseUrl) ? "__Host-ambaron_session" : "ambaron_session";
+}
 
-  const sessionOf = (c: Context): Promise<Session | undefined> =>
-    deps.account.session(getCookie(c, cookieName));
+/**
+ * How every page behind a session reads it: the one cookie, looked up by the account service.
+ * The Buying Pass's waitlist pages (src/http/pass-waitlist.ts) are handed this, so the cookie is
+ * read one way only.
+ */
+export function sessionReader(
+  account: Pick<Account, "session">,
+  baseUrl: string,
+): (c: Context) => Promise<Session | undefined> {
+  const cookieName = sessionCookieName(baseUrl);
+  return (c) => account.session(getCookie(c, cookieName));
+}
 
-  // The person running the server has to learn that the header is the wrong one, but not
-  // from a line on every sign-up.
+/**
+ * What clientAddress is told when the named header gives no usable address. The person running
+ * the server has to learn that the header is the wrong one, but not from a line on every sign-up,
+ * so each reader logs it at most once in UNREAD_ADDRESS_LOG_EVERY_MS.
+ */
+export function unreadAddressLogger(): () => void {
   let unreadLoggedAt: number | undefined;
-  const unread = () => {
+  return () => {
     const at = Date.now();
     if (unreadLoggedAt === undefined || at - unreadLoggedAt >= UNREAD_ADDRESS_LOG_EVERY_MS) {
       unreadLoggedAt = at;
       console.warn(UNREAD_ADDRESS_LINE);
     }
   };
+}
+
+/** Adds the website's routes to the app. */
+export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
+  const secure = /^https:\/\//i.test(deps.baseUrl);
+  const buildCardPage = deps.cardPage ?? cardPage;
+  const cookieName = sessionCookieName(deps.baseUrl);
+  const sessionOf = sessionReader(deps.account, deps.baseUrl);
+  const unread = unreadAddressLogger();
 
   // The pages' stylesheet is found now, so a missing file stops the start.
   signInStylesheet();
