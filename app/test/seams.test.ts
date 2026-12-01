@@ -475,8 +475,7 @@ describe("the gates before a buyer's text starts a model run", () => {
     const input = { message: { body: "is the CR-V still there?" } } as GateInput;
     expect(optOutGate(deps).name).toBe("opt-out");
     expect(
-      allowanceGate({ ...deps, plans: h.ambaron.billing, commands: new WholeMessageCommands() })
-        .name,
+      allowanceGate({ ...deps, plans: h.ambaron.plans, commands: new WholeMessageCommands() }).name,
     ).toBe("allowance");
     expect(await optOutGate(deps).check(input)).toBe("go_on");
     // With the app's own gates, an ordinary text is answered by the model as before, and

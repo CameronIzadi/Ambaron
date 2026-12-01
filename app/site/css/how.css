@@ -1,0 +1,872 @@
+/* How it works: a ruled step list (one description open at a time, auto-advancing with a progress
+   line on the open item's rule) beside a large panel on its own warm ground with a dotted grid.
+   Each panel holds a layered composition: a main object and a front card that carries the moment.
+   Without JS every step shows its text with its own panel beside or under it. */
+.kt-how .kt-how__stage {
+  align-items: start;
+}
+
+/* Step list */
+.kt-how .kt-how__list {
+  border-bottom: 1px solid var(--line);
+}
+.kt-how .kt-how__item {
+  position: relative;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+}
+.kt-how .kt-how__tab {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 28px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.kt-how button.kt-how__tab {
+  cursor: pointer;
+}
+.kt-how .kt-how__ttl {
+  display: block;
+  font: 500 clamp(20px, 1.7vw, 24px) / 1.25 var(--sans);
+  letter-spacing: -0.022em;
+  color: var(--ink);
+  transition: color 0.25s ease;
+}
+.kt-how .kt-how__desc {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 0.5s var(--ease),
+    visibility 0s;
+}
+.kt-how .kt-how__desc > span {
+  display: block;
+  min-height: 0;
+  overflow: hidden;
+  font-size: 15.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  text-wrap: pretty;
+  transition: opacity 0.35s ease;
+}
+.kt-how .kt-how__desc > span > span {
+  display: block;
+  max-width: 34ch;
+  padding-top: 12px;
+}
+.kt-how .kt-how__prog {
+  display: none;
+}
+
+/* With JS: closed items are a single grey title */
+.kt-how.js .kt-how__tab[aria-selected="false"] .kt-how__ttl {
+  color: var(--ink-3);
+}
+.kt-how.js .kt-how__tab[aria-selected="false"]:hover .kt-how__ttl {
+  color: var(--ink-2);
+}
+.kt-how.js .kt-how__tab[aria-selected="false"] .kt-how__desc {
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows 0.5s var(--ease),
+    visibility 0s 0.5s;
+}
+.kt-how.js .kt-how__tab[aria-selected="false"] .kt-how__desc > span {
+  opacity: 0;
+}
+.kt-how.js .kt-how__prog {
+  display: block;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 2px;
+  background: var(--ink);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  pointer-events: none;
+}
+.kt-how.js .kt-how__tab[aria-selected="true"] .kt-how__prog {
+  transform: scaleX(1);
+}
+@keyframes kt-how-prog {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.kt-how.is-auto .kt-how__tab[aria-selected="true"] .kt-how__prog {
+  animation: kt-how-prog 7s linear both;
+}
+.kt-how.is-auto.is-held .kt-how__tab[aria-selected="true"] .kt-how__prog {
+  animation-play-state: paused;
+}
+
+/* Panel: warm ground with a Dawn glow in one corner and a faint dotted grid */
+.kt-how .kt-how__panels {
+  display: grid;
+  min-width: 0;
+}
+.kt-how .kt-how__panel {
+  grid-area: 1 / 1;
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  padding: 16px;
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at 11px 11px, rgba(20, 20, 18, 0.09) 0 1px, transparent 1.5px) 0 0 / 22px
+    22px,
+    radial-gradient(
+      90% 80% at 100% 0%,
+      color-mix(in srgb, var(--dawn-sun-3) 55%, transparent),
+      transparent 70%
+    ),
+    var(--bg-2);
+  box-shadow: inset 0 0 0 1px rgba(20, 20, 18, 0.04);
+}
+.kt-how .kt-how__panel:focus-visible {
+  border-radius: 20px;
+  outline-offset: 4px;
+}
+.kt-how .kt-how__comp {
+  position: relative;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+.kt-how .kt-how__comp > * {
+  min-width: 0;
+}
+.kt-how .kt-how__comp .win {
+  container-type: inline-size;
+  box-shadow:
+    0 0 0 1px rgba(20, 20, 18, 0.06),
+    0 2px 4px rgba(20, 20, 18, 0.03),
+    0 28px 56px -28px rgba(20, 20, 18, 0.26);
+}
+/* Front objects: one card style for every step */
+.kt-how .kt-how__card {
+  position: relative;
+  z-index: 2;
+  background: var(--card);
+  border-radius: 18px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 2px 6px rgba(20, 20, 18, 0.05),
+    0 32px 64px -24px rgba(20, 20, 18, 0.34);
+}
+/* Layers rise in when a step opens: main first, the front card 120ms later (translate only) */
+@keyframes kt-how-rise {
+  from {
+    translate: 0 18px;
+  }
+}
+.kt-how.js .kt-how__panel.is-anim .kt-how__l1 {
+  animation: kt-how-rise 0.6s var(--ease) both;
+}
+.kt-how.js .kt-how__panel.is-anim .kt-how__l2 {
+  animation: kt-how-rise 0.6s var(--ease) 0.12s both;
+}
+
+/* Shared window parts */
+.kt-how .kt-how__bar {
+  padding: 14px 18px;
+}
+.kt-how .kt-how__bartitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font: 500 15px / 1.3 var(--sans);
+  letter-spacing: -0.012em;
+  color: var(--ink);
+}
+.kt-how .kt-how__barmeta {
+  flex: none;
+  font: 500 12.5px / 1.2 var(--mono);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+@container (max-width: 380px) {
+  .kt-how .kt-how__bar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+}
+.kt-how .kt-how__av {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: #ffffff;
+  font: 600 13px / 1 var(--sans);
+  letter-spacing: 0;
+}
+.kt-how .kt-how__av--grey {
+  background: var(--bg-3);
+  color: var(--ink-2);
+}
+
+/* 1. Watch: listing radar + match notification */
+.kt-how .kt-how__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.kt-how .kt-how__chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.kt-how .kt-how__car {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 8px 14px;
+  align-items: center;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.kt-how .kt-how__car:last-child {
+  border-bottom: 0;
+}
+.kt-how .kt-how__thumb {
+  width: 72px;
+  height: 54px;
+  border-radius: 8px;
+  border: 0;
+}
+.kt-how .kt-how__thumb > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.kt-how .kt-how__carinfo {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.kt-how .kt-how__carname {
+  font: 500 15px / 1.3 var(--sans);
+  letter-spacing: -0.012em;
+  color: var(--ink);
+}
+.kt-how .kt-how__carmeta {
+  font: 400 12.5px / 1.35 var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.kt-how .kt-how__carprice {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.kt-how .kt-how__priceval {
+  font: 500 15.5px / 1.2 var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+/* Fair-price mark: a track, a tick at market price, a dot for this car */
+.kt-how .kt-how__fair {
+  position: relative;
+  display: block;
+  width: 136px;
+  height: 12px;
+  margin-top: 4px;
+}
+.kt-how .kt-how__fair::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 5px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--line-2);
+}
+.kt-how .kt-how__fair::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - 0.75px);
+  top: 0;
+  width: 1.5px;
+  height: 12px;
+  border-radius: 1px;
+  background: var(--ink-3);
+}
+.kt-how .kt-how__fair > i {
+  position: absolute;
+  left: var(--at);
+  right: 50%;
+  top: 5px;
+  height: 2px;
+  background: var(--accent);
+}
+.kt-how .kt-how__fair > b {
+  position: absolute;
+  z-index: 1;
+  left: calc(var(--at) - 4.5px);
+  top: 1.5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--card);
+}
+.kt-how .kt-how__fair--mkt > b {
+  background: var(--ink-2);
+}
+/* Where this car's price sits on the track (the design set --at in a style attribute) */
+.kt-how .kt-how__fair--a1 {
+  --at: 12.5%;
+}
+.kt-how .kt-how__fair--a2 {
+  --at: 33.3%;
+}
+.kt-how .kt-how__fair--a3 {
+  --at: 50%;
+}
+.kt-how .kt-how__radar .win__foot {
+  padding: 12px 18px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+@container (min-width: 440px) {
+  .kt-how .kt-how__car {
+    grid-template-columns: 80px minmax(0, 1fr) auto;
+    gap: 16px;
+  }
+  .kt-how .kt-how__thumb {
+    width: 80px;
+    height: 60px;
+  }
+  .kt-how .kt-how__carprice {
+    grid-column: auto;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+  }
+}
+.kt-how .kt-how__note {
+  padding: 14px 16px 16px;
+  display: grid;
+  gap: 8px;
+}
+.kt-how .kt-how__notehead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.2;
+}
+.kt-how .kt-how__notehead b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.kt-how .kt-how__when {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.kt-how .kt-how__nw {
+  white-space: nowrap;
+}
+.kt-how .kt-how__notetext {
+  font-size: 14.5px;
+  line-height: 1.42;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+/* 2. Quote: three written quote sheets */
+.kt-how .kt-how__qnote {
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  max-width: 52ch;
+  text-wrap: pretty;
+}
+.kt-how .kt-how__sheetsc {
+  position: relative;
+  padding-bottom: 8px;
+}
+.kt-how .kt-how__sheets {
+  display: flex;
+  gap: 12px;
+  padding: 4px 2px 20px;
+}
+.kt-how .kt-how__sheet {
+  flex: none;
+  width: 220px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 18px 16px;
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px rgba(20, 20, 18, 0.07),
+    0 1px 2px rgba(20, 20, 18, 0.04),
+    0 24px 44px -24px rgba(20, 20, 18, 0.3);
+}
+.kt-how .kt-how__shead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font: 500 12px / 1.3 var(--mono);
+  color: var(--ink-3);
+}
+.kt-how .kt-how__scar {
+  margin-top: 8px;
+  font: 500 15px / 1.3 var(--sans);
+  letter-spacing: -0.012em;
+  color: var(--ink);
+  min-height: 2.6em;
+}
+.kt-how .kt-how__slines {
+  margin: 14px 0 0;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line-2);
+  display: grid;
+}
+.kt-how .kt-how__slines > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 6px;
+  margin-inline: -6px;
+  border-radius: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.kt-how .kt-how__slines > div:last-child {
+  border-bottom: 0;
+}
+.kt-how .kt-how__slines dt {
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--ink-2);
+}
+.kt-how .kt-how__slines dd {
+  margin: 0;
+  font: 400 13.5px / 1.3 var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.kt-how .kt-how__slines .is-addon {
+  background: color-mix(in srgb, var(--minus-on-night) 20%, transparent);
+  border-bottom-color: transparent;
+}
+.kt-how .kt-how__stotal {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line-2);
+  display: grid;
+  gap: 2px;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: the design's own order, as the mock renders it */
+.kt-how .kt-how__stotal span {
+  font: 500 12px / 1.3 var(--mono);
+  color: var(--ink-3);
+}
+.kt-how .kt-how__stotal b {
+  font: 500 26px / 1.15 var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.kt-how .kt-how__sheet--best {
+  box-shadow:
+    0 0 0 1.5px var(--accent),
+    0 1px 2px rgba(20, 20, 18, 0.04),
+    0 28px 52px -24px rgba(20, 20, 18, 0.34);
+}
+.kt-how .kt-how__sheet--best .kt-how__stotal b {
+  color: var(--accent);
+}
+.kt-how .kt-how__best {
+  justify-self: start;
+  margin-top: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 500 12px / 1.3 var(--sans);
+}
+
+/* 3. Negotiate: thread with Dealer B + result card */
+.kt-how .kt-how__thread {
+  display: flex;
+  flex-direction: column;
+}
+.kt-how .kt-how__msgs {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px 18px;
+  align-content: start;
+}
+.kt-how .kt-how__m {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.kt-how .kt-how__m--d {
+  flex-direction: row-reverse;
+}
+.kt-how .kt-how__mt {
+  flex: none;
+  padding-bottom: 8px;
+  font: 400 11.5px / 1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.kt-how .kt-how__bub {
+  max-width: 74%;
+  padding: 8px 13px;
+  border-radius: 18px;
+  font-size: 14.5px;
+  line-height: 1.38;
+  text-wrap: pretty;
+  background: #e9e9eb;
+  color: var(--ink);
+}
+.kt-how .kt-how__m--k .kt-how__bub {
+  background: var(--ink);
+  color: #ffffff;
+}
+.kt-how .kt-how__m--d .kt-how__bub {
+  border-bottom-left-radius: 6px;
+}
+.kt-how .kt-how__m--k .kt-how__bub {
+  border-bottom-right-radius: 6px;
+}
+.kt-how .kt-how__result {
+  padding: 16px 18px 18px;
+  display: grid;
+  gap: 10px;
+}
+.kt-how .kt-how__rhead {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font: 500 12px / 1.3 var(--mono);
+  color: var(--ink-3);
+}
+.kt-how .kt-how__rlines {
+  margin: 0;
+  display: grid;
+}
+.kt-how .kt-how__rlines > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.kt-how .kt-how__rlines dt {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.kt-how .kt-how__rlines dd {
+  margin: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font: 400 14px / 1.3 var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kt-how .kt-how__rlines s {
+  color: var(--ink-3);
+  text-decoration-thickness: 1px;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: the design's own order, as the mock renders it */
+.kt-how .kt-how__rlines dd b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.kt-how .kt-how__rlines .is-total dt {
+  color: var(--ink);
+  font-weight: 500;
+}
+.kt-how .kt-how__rlines .is-total dd b {
+  color: var(--accent);
+  font-size: 17px;
+}
+.kt-how .kt-how__rarrow {
+  width: 12px;
+  height: 8px;
+  color: var(--ink-3);
+  align-self: center;
+}
+.kt-how .kt-how__rtext {
+  font-size: 14px;
+  line-height: 1.42;
+  color: var(--accent-deep);
+  text-wrap: pretty;
+}
+.kt-how .kt-how__lockpill {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font: 500 13.5px / 1.2 var(--sans);
+  white-space: nowrap;
+}
+
+/* Below 960: stacked, small or no overlap; front cards sit under their main object */
+@media (max-width: 959px) {
+  .kt-how .kt-how__comp .kt-how__card {
+    justify-self: end;
+    width: min(calc(100% - 20px), 340px);
+    margin-top: -22px;
+  }
+  .kt-how .kt-how__sheetsc {
+    margin-inline: -16px;
+    padding-inline: 16px;
+  }
+  /* Size the row to its sheets so the scroller's end padding counts: swiped to the end, the last
+     sheet's outline used to sit flush against the panel's clipped edge */
+  .kt-how .kt-how__sheets {
+    width: max-content;
+  }
+  .kt-how:not(.js) .kt-how__item > .kt-how__panel {
+    margin-bottom: 28px;
+  }
+  /* The note overlaps the radar by 22px: keep that overlap on the foot's padding, not its last line */
+  .kt-how .kt-how__radar .win__foot {
+    padding-bottom: 34px;
+  }
+  /* Result card: on a narrow card the figures took the row and crushed the label into one word per
+     line (and over the struck price below 375px). Figures drop under the label, right-aligned, only
+     when a row cannot hold both. */
+  .kt-how .kt-how__rlines > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    column-gap: 12px;
+    row-gap: 2px;
+  }
+  .kt-how .kt-how__rlines dd {
+    margin-left: auto;
+  }
+  .kt-how .kt-how__rhead {
+    text-wrap: balance;
+  }
+}
+/* Radar rows on a phone-width window: a smaller thumbnail leaves the name and meta room to wrap cleanly */
+@container (max-width: 300px) {
+  .kt-how .kt-how__car {
+    grid-template-columns: 56px minmax(0, 1fr);
+    gap: 8px 12px;
+    padding-inline: 14px;
+  }
+  .kt-how .kt-how__thumb {
+    width: 56px;
+    height: 42px;
+  }
+}
+
+/* From 960: list beside a fixed stage (540px from 1280, 660px below); each composition fills it
+   and runs off an edge. Front cards are anchored to the edge of what they overlap, so they cover
+   only empty space or a foot, never a figure. */
+@media (min-width: 960px) {
+  .kt-how .kt-how__list {
+    grid-column: 1 / span 4;
+  }
+  .kt-how .kt-how__panels {
+    grid-column: 6 / span 7;
+  }
+  .kt-how .kt-how__panel {
+    height: 540px;
+    padding: 28px;
+  }
+  .kt-how .kt-how__comp {
+    display: block;
+    height: 100%;
+  }
+  .kt-how .kt-how__comp .kt-how__card {
+    position: absolute;
+  }
+  /* No JS: each step is a row, text in columns 1-4, its panel in 6-12 */
+  .kt-how:not(.js) .kt-how__list {
+    grid-column: 1 / -1;
+  }
+  .kt-how:not(.js) .kt-how__item {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    column-gap: 24px;
+    align-items: start;
+  }
+  .kt-how:not(.js) .kt-how__tab {
+    grid-column: 1 / span 4;
+  }
+  .kt-how:not(.js) .kt-how__item > .kt-how__panel {
+    grid-column: 6 / span 7;
+    margin-block: 28px;
+  }
+
+  /* Watch: radar on the left; the note starts at the top of the radar's foot (the 72px middle row)
+     and hangs below it, over the radar's lower right corner and off the right edge */
+  .kt-how .kt-how__comp--watch {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 72px auto;
+    align-content: start;
+    height: auto;
+  }
+  .kt-how .kt-how__radar {
+    grid-area: 1 / 1 / 3 / 2;
+    align-self: start;
+    width: 93%;
+  }
+  .kt-how .kt-how__car {
+    padding-block: 14px;
+  }
+  .kt-how .kt-how__radar .win__foot {
+    min-height: 72px;
+    padding-right: calc(40% + 16px);
+  }
+  .kt-how .kt-how__comp .kt-how__note {
+    position: relative;
+    grid-area: 2 / 1 / 4 / 2;
+    align-self: start;
+    justify-self: end;
+    width: 56%;
+    margin-right: -11%;
+    padding: 12px calc(11% + 16px) 14px 16px;
+  }
+
+  /* Quote: the sheets fan across the full ground and off both side edges */
+  .kt-how .kt-how__comp--quote {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  .kt-how .kt-how__sheetsc {
+    overflow: visible;
+    margin-inline: -40px;
+    padding: 0;
+  }
+  .kt-how .kt-how__sheets {
+    gap: 0;
+    padding: 0;
+  }
+  .kt-how .kt-how__sheet {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    min-height: 388px;
+  }
+  .kt-how .kt-how__sheet + .kt-how__sheet {
+    margin-left: -12px;
+  }
+  .kt-how .kt-how__sheet--a {
+    padding-left: 30px;
+    transform: translateY(14px) rotate(-1.6deg);
+  }
+  .kt-how .kt-how__sheet--b {
+    z-index: 1;
+  }
+  .kt-how .kt-how__sheet--c {
+    z-index: 2;
+    padding-right: 30px;
+    transform: translateY(6px) rotate(1.4deg);
+  }
+
+  /* Negotiate: the thread's long empty tail runs off the bottom edge. The result card follows the
+     last message in flow, then is pulled up beside the dealer's short last reply (--beside), so it
+     never covers a bubble or its time */
+  .kt-how .kt-how__comp--neg {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    height: auto;
+    --tail: 600px;
+    --beside: 60px;
+  }
+  /* no size containment here: Chrome then sizes the grid row from the padding alone */
+  .kt-how .kt-how__comp .kt-how__thread {
+    container-type: normal;
+    align-self: start;
+    width: 80%;
+    padding-bottom: var(--tail);
+  }
+  .kt-how .kt-how__bub {
+    max-width: 82%;
+    padding-block: 7px;
+  }
+  .kt-how .kt-how__msgs {
+    gap: 6px;
+    padding-top: 10px;
+  }
+  .kt-how .kt-how__comp .kt-how__result {
+    padding: 14px 18px 16px;
+    gap: 8px;
+  }
+  .kt-how .kt-how__rlines > div {
+    padding-block: 5px;
+  }
+  .kt-how .kt-how__comp .kt-how__result {
+    position: relative;
+    align-self: start;
+    justify-self: end;
+    width: 58%;
+    margin-top: calc(8px - var(--tail) - var(--beside));
+  }
+
+  /* 960 to 1279: a taller stage; the result card sits under the thread */
+  @media (max-width: 1279px) {
+    .kt-how .kt-how__panel {
+      height: 660px;
+    }
+    .kt-how .kt-how__panel .kt-how__sheet {
+      min-height: 480px;
+    }
+    .kt-how .kt-how__comp--neg {
+      --beside: 0px;
+    }
+    .kt-how .kt-how__comp .kt-how__result {
+      width: max(60%, 340px);
+    }
+  }
+  /* 960 to 1099: the radar's rows wrap, so the stage grows again */
+  @media (max-width: 1099px) {
+    .kt-how .kt-how__panel {
+      height: 700px;
+    }
+    .kt-how .kt-how__panel .kt-how__sheet {
+      min-height: 520px;
+    }
+  }
+}

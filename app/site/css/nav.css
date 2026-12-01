@@ -1,0 +1,207 @@
+/* Nav: Granola floating pill. Transparent over the hero scene, morphing smoothly into a frosted white pill on scroll. */
+/* The bar stays at the top only once the site's script has marked it (is-live): only the script
+   gives it its frosted ground as the page scrolls (is-stuck). A page with no script, every private
+   page and a public one with script off, keeps the bar where it is, and it scrolls away with the
+   page instead of lying, transparent, over the text. */
+.kt-nav {
+  position: relative;
+  z-index: 40;
+  padding-top: 0;
+  transition: padding-top 0.3s var(--ease);
+}
+.kt-nav.is-live {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+}
+.kt-nav__in {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 20px;
+  height: 70px;
+  margin-inline: auto;
+  max-width: 1240px;
+  border-radius: 999px;
+  padding-inline: 14px;
+  background: rgba(250, 249, 246, 0);
+  box-shadow:
+    0 0 0 1px rgba(20, 20, 18, 0),
+    0 8px 24px -12px rgba(20, 20, 18, 0);
+  transition:
+    max-width 0.3s var(--ease),
+    height 0.3s var(--ease),
+    background-color 0.3s var(--ease),
+    box-shadow 0.3s var(--ease),
+    padding 0.3s var(--ease);
+}
+.kt-nav.is-stuck {
+  padding-top: 10px;
+}
+.kt-nav.is-stuck .kt-nav__in {
+  max-width: 880px;
+  height: 58px;
+  padding-inline: 22px 8px;
+  background: rgba(250, 249, 246, 0.9);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  box-shadow:
+    0 0 0 1px rgba(20, 20, 18, 0.12),
+    0 10px 30px -14px rgba(20, 20, 18, 0.22);
+}
+.kt-nav__brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  justify-self: start;
+  font: 500 24px / 1 var(--serif);
+  letter-spacing: -0.02em;
+  text-decoration: none;
+  color: var(--ink);
+  transition: color 0.2s ease;
+}
+.kt-nav__links {
+  display: none;
+  gap: 26px;
+  font-size: 14.5px;
+}
+.kt-nav__links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: none;
+  color: var(--ink-2);
+  transition: color 0.2s ease;
+}
+.kt-nav__links a:hover,
+.kt-nav__links a[aria-current="page"],
+.kt-nav__login[aria-current="page"] {
+  color: var(--ink);
+}
+.kt-nav__cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  justify-self: end;
+}
+.kt-nav__login {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 14.5px;
+  text-decoration: none;
+  color: var(--ink-2);
+  transition: color 0.2s ease;
+}
+.kt-nav__login:hover {
+  color: var(--ink);
+}
+.kt-nav__login {
+  white-space: nowrap;
+}
+/* Phones and tablets: the four links and Log in move into a menu under the bar */
+.kt-nav > .wrap {
+  position: relative;
+}
+/* The menu is a <details>: the browser opens it, so it works on every page, with script or without.
+   The sheet inside it is placed against the bar's .wrap, as the design's was. */
+.kt-nav__more {
+  display: none;
+}
+.kt-nav__menu {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+  transition: background-color 0.2s ease;
+}
+.kt-nav__menu::-webkit-details-marker {
+  display: none;
+}
+.kt-nav__menu::marker {
+  content: "";
+}
+.kt-nav__menu:hover,
+.kt-nav__more[open] > .kt-nav__menu {
+  background: rgba(20, 20, 18, 0.07);
+}
+.kt-nav__menu:focus-visible {
+  outline: 2px solid #141412;
+  outline-offset: 2px;
+}
+.kt-nav__sheet {
+  position: absolute;
+  top: calc(100% + 8px);
+  z-index: 41;
+  left: max(16px, env(safe-area-inset-left, 0px));
+  right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid;
+  padding: 8px;
+  border-radius: 22px;
+  max-height: calc(100svh - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: rgba(250, 249, 246, 0.97);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  box-shadow:
+    0 0 0 1px rgba(20, 20, 18, 0.1),
+    0 24px 48px -20px rgba(20, 20, 18, 0.32);
+}
+.kt-nav__sheet a {
+  display: flex;
+  align-items: center;
+  min-height: 50px;
+  padding: 0 16px;
+  border-radius: 14px;
+  font-size: 17px;
+  text-decoration: none;
+  color: var(--ink);
+}
+.kt-nav__sheet a:hover,
+.kt-nav__sheet a:focus-visible {
+  background: rgba(20, 20, 18, 0.05);
+}
+.kt-nav__sheet a.kt-nav__sheet-login {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 14px 14px;
+  color: var(--ink-2);
+}
+@media (max-width: 959px) {
+  .kt-nav__more {
+    display: block;
+  }
+  .kt-nav__login {
+    display: none;
+  }
+}
+@media (max-width: 359px) {
+  .kt-nav__in {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+  .kt-nav.is-stuck .kt-nav__in {
+    padding-inline: 16px 6px;
+  }
+  .kt-nav__menu {
+    margin-left: 0;
+  }
+}
+@media (min-width: 960px) {
+  .kt-nav__in {
+    grid-template-columns: 1fr auto 1fr;
+  }
+  .kt-nav__links {
+    display: flex;
+  }
+}

@@ -1,0 +1,187 @@
+// The pages the account page's plan routes answer with (src/http/account.ts; docs/account.md, "The
+// account page"). Every word is fixed here, and every value that is not (the checkout's address,
+// the card set-up's id and secret, the publishable key) goes through escapeHtml.
+//
+// The panels are private pages drawn as the sign-in pages' panels are, with the signed-in nav, each
+// with one button back to the account page. The card page is the one page of the "card" class
+// (src/site/policy.ts): it loads Stripe.js from Stripe and site/js/card.js, and shows nothing of
+// the buyer's, only what Stripe's fields need and what its form carries back.
+//
+// A panel says only what the route knows: whether a request to change anything was sent, and what
+// the provider answered. It never says the plan is as it was, since billing asks the provider
+// again after every request and the account page shows what it last reported.
+
+import { escapeHtml } from "../site/html.js";
+import { sitePage } from "../site/layout.js";
+import { STRIPE_JS } from "../site/policy.js";
+import { panelPage } from "./pages.js";
+
+/** The one way back from every panel here. */
+const BACK = '<a class="btn btn--lg btn--block" href="/account">Back to your account</a>';
+
+/**
+ * One panel, centred on a Dawn card: the sign-in pages' panelPage (src/account/pages.ts) for a
+ * buyer who is signed in. Every page here is answered behind a session, so the nav shows Account,
+ * as the account page and the card page do, and never "Log in" or "Get started". `heading` is
+ * fixed words; `inner` is written as given, and its caller escapes every value in it.
+ */
+function signedInPanel(title: string, heading: string, inner: string): string {
+  return panelPage(title, heading, inner, { signedIn: true });
+}
+
+/** A panel whose page title follows its heading. */
+function panel(heading: string, sentence: string): string {
+  return signedInPanel(
+    `${heading} | Ambaron`,
+    heading,
+    `<p class="kt-signin__lead">${sentence}</p>
+${BACK}`,
+  );
+}
+
+/**
+ * Stripe's checkout page for Plus, offered as a plain link and never as a redirect: Chrome applies
+ * the page's form-action to a redirect that follows a form's POST, and the address is Stripe's.
+ */
+export function checkoutPage(url: string, priceDollars: number): string {
+  return signedInPanel(
+    "Ambaron Plus | Ambaron",
+    "Ambaron Plus",
+    `<p class="kt-signin__lead">$${priceDollars.toLocaleString("en-US")} a month. You pay on Stripe's page, and you can cancel on your account page.</p>
+<a class="btn btn--lg btn--block" href="${escapeHtml(url)}">Continue to payment</a>
+<a class="btn btn--line btn--lg btn--block" href="/account">Back to your account</a>`,
+  );
+}
+
+/** The provider answered a cancel or a resume and refused it ("refused"). */
+export function refusedChangePage(): string {
+  return panel(
+    "Plus was not changed",
+    "Stripe, the payment provider, did not accept the change. Your account page shows your plan as Stripe last reported it.",
+  );
+}
+
+/**
+ * A cancel or a resume for which no request to change anything was sent ("not_reached"): Stripe
+ * could not be asked, its answer was passed by a later ask, or another change was being sent. It
+ * says only what is known, that nothing was sent.
+ */
+export function notReachedPage(): string {
+  return panel(
+    "Plus was not changed",
+    "No change was sent to Stripe, the payment provider. Check your account page, and try again in a few minutes if it is not as you want it.",
+  );
+}
+
+/**
+ * A cancel or a resume whose request may have gone to the provider and whose outcome is not known:
+ * "not_confirmed", and any throw in those two routes, since by then a request may have been sent.
+ */
+export function notConfirmedPage(): string {
+  return panel(
+    "Not confirmed yet",
+    "Ambaron could not confirm the change with Stripe, the payment provider. Your account page shows your plan as Stripe last reported it, and it is updated when Stripe answers.",
+  );
+}
+
+/** Get Plus made no page the buyer can be sent to. It says nothing of what the provider holds. */
+export function checkoutFailedPage(): string {
+  return panel(
+    "The payment page did not open",
+    "Ambaron could not open the payment page just now. Please try again in a few minutes.",
+  );
+}
+
+/** The card page could not be shown. It says nothing of what the provider holds. */
+export function cardSetupFailedPage(): string {
+  return panel(
+    "The card form did not open",
+    "Ambaron could not open the card form just now. Please try again in a few minutes.",
+  );
+}
+
+/**
+ * The provider says the subscription's card is this set-up's: from the card page's form, or from
+ * the card page loaded again after Stripe took the card ("saved"). That a charge went through, or
+ * that an overdue payment was paid, is not known here, and is not said.
+ */
+export function cardChangedPage(): string {
+  return panel("Card saved", "Stripe saved the new card, and Plus is charged to it from now on.");
+}
+
+/** The set-up was not finished, or was refused: this request saved nothing for Plus. */
+export function cardNotChangedPage(): string {
+  return panel(
+    "The card was not changed",
+    "This card was not saved for Plus. To change the card, open the card page again.",
+  );
+}
+
+/**
+ * Whether the card was applied is not known: the provider could not be read, did not answer, or is
+ * still confirming the set-up; another change of the buyer's held the claim; and any throw in the
+ * route. Also the card page's answer when it was loaded again while the last set-up is still being
+ * confirmed or could not be applied now ("pending"). Stripe's own delivery about the set-up
+ * applies it (the webhook), once it reaches the app.
+ */
+export function cardNotConfirmedPage(): string {
+  return panel(
+    "Not confirmed yet",
+    "Ambaron could not confirm the new card with Stripe just now. If Stripe accepted it, Ambaron applies it when Stripe's confirmation arrives, and you do not need to enter it again.",
+  );
+}
+
+/** What the card page is built from: the session's form token and the provider's set-up. */
+export interface CardPageInput {
+  formToken: string;
+  setupId: string;
+  clientSecret: string;
+  publishableKey: string;
+}
+
+/**
+ * The sentence the script takes away once Stripe's fields say they are ready, or replaces with
+ * card.js's own sentence when they could not load.
+ */
+export const CARD_NEEDS_SCRIPT =
+  "The card fields need script, and this is the one page of your account that uses it. If they do not appear, allow script for this page and load it again.";
+
+/**
+ * The card page. Stripe's fields are set into #card-fields by card.js, which confirms the set-up
+ * with Stripe and then posts this page's own form; the server reads the set-up from Stripe and
+ * decides. The page holds nothing of the buyer's: no number, no email, no search, no plan.
+ */
+export function cardPage(input: CardPageInput): string {
+  return sitePage({
+    title: "Change your card | Ambaron",
+    kind: "card",
+    current: "account",
+    signedIn: true,
+    styles: ["css/account.css"],
+    scripts: [STRIPE_JS, "js/card.js"],
+    body: `<section class="kt-account" aria-labelledby="card-title">
+<div class="wrap">
+<div class="kt-account__col">
+<header class="kt-account__head">
+<h1 class="h2" id="card-title">Change your card</h1>
+<p class="kt-account__who">The card fields below are Stripe's. Your card number goes to Stripe and never to Ambaron.</p>
+</header>
+<div class="kt-account__card">
+<div class="kt-account__fieldbox">
+<div class="kt-account__fields" id="card-fields" data-key="${escapeHtml(input.publishableKey)}" data-secret="${escapeHtml(input.clientSecret)}">
+<p class="kt-account__desc" id="card-needs-script">${CARD_NEEDS_SCRIPT}</p>
+</div>
+<p class="kt-account__error" id="card-error" role="alert"></p>
+</div>
+<form class="kt-account__row" id="card-form" method="post" action="/account/card/done">
+<input type="hidden" name="form" value="${escapeHtml(input.formToken)}">
+<input type="hidden" name="setup" value="${escapeHtml(input.setupId)}">
+<span><a class="kt-link" href="/account">Back to your account</a></span>
+<span><button class="btn btn--sm" id="card-save" type="submit" disabled>Save card</button></span>
+</form>
+</div>
+</div>
+</div>
+</section>`,
+  });
+}

@@ -771,6 +771,7 @@ describe("a pass through the Stripe adapter, with a fetch of the test's own", ()
         STRIPE_SECRET_KEY: "sk_test_abcdefghijklmnop",
         STRIPE_WEBHOOK_SECRET: secret,
         STRIPE_PRICE_PLUS: "price_Plus1",
+        STRIPE_PUBLISHABLE_KEY: "pk_test_abcdefghijklmnop",
         STRIPE_PRICE_PASS: "price_Pass1",
         PASS_SALES: "on",
       } as NodeJS.ProcessEnv),

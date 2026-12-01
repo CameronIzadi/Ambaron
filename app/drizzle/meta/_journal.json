@@ -225,6 +225,20 @@
       "when": 1796156934059,
       "tag": "0031_deletions_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796160138699,
+      "tag": "0032_website_and_plan",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796160144292,
+      "tag": "0033_waitlist_rights",
+      "breakpoints": true
     }
   ]
 }

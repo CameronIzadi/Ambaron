@@ -60,6 +60,12 @@ import {
 } from "./tools.js";
 import { Trace } from "./trace.js";
 
+/**
+ * The kinds of action that are a text to the buyer from a run: an ordinary text, and the text
+ * that carries a sign-in link, which manage_plan has code send (docs/billing.md, rule 11).
+ */
+const RUN_TEXT_KINDS = ["message.send", "signin.link"] as const;
+
 export interface RunnerDeps {
   db: Db;
   model: ModelClient;
@@ -488,7 +494,8 @@ export class Runner {
         .where(
           and(
             eq(runs.eventId, eventId),
-            eq(actions.kind, "message.send"),
+            // manage_plan's text is a sign-in link's (docs/billing.md, rule 11): a text all the same.
+            inArray(actions.kind, RUN_TEXT_KINDS),
             eq(actions.status, "sent"),
           ),
         )
@@ -1175,7 +1182,7 @@ export class Runner {
         .select({ id: actions.id })
         .from(actions)
         .innerJoin(runs, eq(actions.runId, runs.id))
-        .where(and(eq(runs.eventId, ctx.eventId), eq(actions.kind, "message.send")))
+        .where(and(eq(runs.eventId, ctx.eventId), inArray(actions.kind, RUN_TEXT_KINDS)))
         .limit(1);
       if (texts.length > 0) {
         return undefined;

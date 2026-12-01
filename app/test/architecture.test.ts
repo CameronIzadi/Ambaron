@@ -121,6 +121,7 @@ describe("boundaries in the code", () => {
     const users = files.filter((file) => file.text.includes("systemRun")).map((file) => file.name);
     expect(users.sort()).toEqual([
       "src/account/service.ts", // the website: a sign-in link or a session is found by its hash before any customer is known, and its tables have no grant for the run role
+      "src/account/waitlist.ts", // the sign-up cap and the waitlist: the count looks across customers and sign-ups, and waitlist has no grant for the run role
       "src/actions/outbox.ts", // the sweeps, which look across customers for stuck work
       "src/agent/runner.ts", // claiming an event, before its customer's scope is opened
       "src/alerts/store.ts", // turning the buyer's unasked texts off and on: the run role cannot write unasked_off_at
@@ -238,6 +239,8 @@ describe("boundaries in the code", () => {
     // table out of the rule that it has a customer id and a policy. Whatever is on it is
     // held to "no grant" as well, because that list is made from this one, so a table
     // cannot be closed here and still be handed to the run role.
+    // waitlist is the same kind again: an address waiting for a place under the sign-up cap,
+    // nobody's, touched only by owner-role code (docs/waitlist.md).
     // dealer_invites (an invite link Cameron makes for one dealer, by its token's hash) and
     // dealer_pending_reports (a provider's report that matched no stored email yet) belong to
     // no customer, and only owner-role code in src/dealers/directory.ts reaches them.
@@ -246,6 +249,7 @@ describe("boundaries in the code", () => {
     const closed = [
       "signups",
       "turned_away",
+      "waitlist",
       "dealer_invites",
       "dealer_pending_reports",
       "owner_faults",

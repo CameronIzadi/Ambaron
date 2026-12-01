@@ -1,85 +1,221 @@
-// The pages of the website, as strings. Every word on them is fixed here, and every value
-// that is not (the buyer's email address, the code, their number) goes through escapeHtml.
-// There is no script and no outside file: the headers forbid both, and the pages need neither.
+// The private pages of signing up and signing in, as strings, built to the design's sign-in page
+// (prototypes/build-17/source/pages/signin/10-signin.html). Every word on them is fixed here, and
+// every value that is not (the code, the prepared text, the line's number) goes through escapeHtml.
+// There is no script: the header forbids it (PRIVATE_CSP in src/site/policy.ts), and the pages
+// need none. Their stylesheet is the site's own file, site/css/signin.css, after the site's shared
+// ones (src/site/layout.ts).
+//
+// Two layouts, as the design has them. A: the page's column on the left and, above 960px, a drawn
+// iPhone on a Dawn card on the right; a phone gets the column alone. B: one message in one panel,
+// for the texted link and every page that only says one thing.
 
+import { assetPath } from "../site/assets.js";
+import { escapeHtml } from "../site/html.js";
+import type { CurrentPage } from "../site/layout.js";
+import { sitePage } from "../site/layout.js";
 import { qrSvg } from "./qr.js";
 
-export function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+export { escapeHtml };
+
+const STYLES = ["css/signin.css"] as const;
+
+/** The address of the pages' stylesheet. Throws when the file is missing, so the start can check it. */
+export function signInStylesheet(): string {
+  return assetPath(STYLES[0]);
 }
 
-// The colours of the product brief: off-white, ink and clay. Light only.
-const STYLE = `body{margin:0;background:#faf9f5;color:#141413;font:17px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:26rem;margin:0 auto;padding:2.5rem 1.25rem}
-h1{font-size:1.5rem;line-height:1.2;margin:0 0 1rem}
-p{color:#4c4b45;margin:0 0 1rem}
-a{color:#c15f3c}
-label{display:block;font-weight:600;margin:0 0 .4rem}
-input[type=text],input[type=tel],input[type=email]{box-sizing:border-box;width:100%;padding:.8rem;border:1px solid #cfccc0;border-radius:10px;background:#fff;color:#141413;font:inherit;margin:0 0 1rem}
-button,.button{display:block;box-sizing:border-box;width:100%;padding:.9rem 1rem;border:0;border-radius:10px;background:#c15f3c;color:#fff;font:inherit;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}
-button.plain{background:transparent;color:#c15f3c;border:1px solid #c15f3c}
-.box{background:#fff;border:1px solid #e3e0d6;border-radius:10px;padding:1rem;margin:0 0 1rem}
-.box p:last-child{margin:0}
-.value{color:#141413;font-weight:600;overflow-wrap:anywhere}
-.small{font-size:.85rem;color:#6b6a64}
-.brand{font-weight:700;letter-spacing:.02em;color:#141413;margin:0 0 2rem}
-.error{color:#9a3412}
-.scan{text-align:center}
-.qr{display:block;margin:0 auto 1rem;max-width:100%;height:auto;border:1px solid #e3e0d6;border-radius:10px}
-form{margin:0 0 1rem}`;
+// ---------- The drawn iPhone ----------
+// Markup and CSS only, lifted from the design. It is a picture: hidden from screen readers but for
+// its one text alternative, and it never moves, so nothing on a page can read as proof that a text
+// was sent (the design's NOTES, items 14 and 16).
 
-function page(title: string, body: string): string {
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>${escapeHtml(title)}</title>
-<style>${STYLE}</style>
-</head>
-<body><main>
-<p class="brand">Ambaron</p>
-${body}
-</main></body>
-</html>`;
+const STATUS_BAR = `<div class="ip__status">
+<span>9:41</span>
+<span>
+<svg width="16" height="11" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#000000"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="#000000"/><rect x="10" y="3" width="3" height="9" rx="1" fill="#000000"/><rect x="15" y="0" width="3" height="12" rx="1" fill="#000000"/></svg>
+<svg width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round"><path d="M1.5 4.2a9.5 9.5 0 0 1 13 0" fill="none"/><path d="M4 7a6 6 0 0 1 8 0" fill="none"/><circle cx="8" cy="10" r="1.1" fill="#000000" stroke="none"/></svg>
+<svg width="24" height="12" viewBox="0 0 27 13"><rect x=".5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="#000000" stroke-opacity=".4"/><rect x="2" y="2" width="19" height="9" rx="2.2" fill="#000000"/><rect x="24" y="4.2" width="2" height="4.6" rx="1" fill="#000000" fill-opacity=".45"/></svg>
+</span>
+</div>
+<div class="ip__head">
+<span class="ip__btn"><svg width="10" height="17" viewBox="0 0 13 22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2L2.5 11 11 20" fill="none"/></svg></span>
+<div class="ip__who">
+<span class="ip__avatar">A</span>
+<span class="ip__name">Ambaron <svg width="6" height="10" viewBox="0 0 6 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1.2 1.2L4.8 5 1.2 8.8" fill="none"/></svg></span>
+</div>
+<span class="ip__btn"><svg width="21" height="14" viewBox="0 0 27 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="1" y="2" width="17" height="14" rx="4" fill="none"/><path d="M18 7.5l7-4v11l-7-4z" fill="none"/></svg></span>
+</div>`;
+
+const PLUS = `<span class="ip__plus"><svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11" fill="none"/></svg></span>`;
+
+const EMPTY_BAR = `<div class="ip__bar">
+${PLUS}
+<span class="ip__field">iMessage <svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 7v2M4.2 5v6M7.4 2v12M10.6 4.5v7M13.8 6v4M17 7v2" fill="none"/></svg></span>
+</div>`;
+
+/** The match the example thread shows, as a photo card. */
+function exampleCard(): string {
+  return `<p class="im im--time"><b>Thursday</b> 9:04 AM</p>
+<div class="im im--ag im--card">
+<img class="im__photo" src="${assetPath("img/p-01.jpg")}" alt="" width="800" height="450" decoding="async" loading="lazy">
+<strong>2022 Honda CR-V EX</strong>
+<span>$25,480 &#183; 31,204 mi</span>
+<em>About $900 under similar cars</em>
+</div>
+<p class="im im--ag im--tail">Listed today, and under your budget.</p>`;
 }
 
-/** The one field a sign-up asks for. On the start page and on the sign-up page alike. */
-function emailForm(button: string): string {
-  return `<form method="post" action="/signup">
-<label for="email">Your email address</label>
-<input type="email" id="email" name="email" maxlength="254" autocomplete="email" required>
-<button type="submit">${escapeHtml(button)}</button>
-</form>`;
+function phone(label: string, thread: string, bar: string): string {
+  return `<div class="ip" role="img" aria-label="${escapeHtml(label)}">
+<div class="ip__screen" aria-hidden="true">
+${STATUS_BAR}
+<div class="ip__thread">
+${thread}
+</div>
+${bar}
+<span class="ip__home"></span>
+</div>
+</div>`;
 }
 
-export function startPage(): string {
-  return page(
-    "Ambaron",
-    `<h1>Ambaron is the AI advocate for car buyers.</h1>
-${emailForm("Get started")}
-<p>Already texting Ambaron? <a href="/signin">Sign in</a></p>`,
+/** On the sign-in pages: a thread that ends with the sign-in text, in the words the server sends. */
+function signInPhone(): string {
+  return phone(
+    "Example of the sign-in text in Messages. It reads: Your Ambaron sign-in link, then a link card titled Sign in to Ambaron, then: It works once and expires in 10 minutes. If you did not ask for it, ignore this text.",
+    `${exampleCard()}
+<p class="im im--time"><b>Today</b> 9:41 AM</p>
+<p class="im im--ag">Your Ambaron sign-in link:</p>
+<div class="im im--ag im--link im--next">
+<span class="im__band"><span class="im__mark">A</span></span>
+<span class="im__title">Sign in to Ambaron</span>
+</div>
+<p class="im im--ag im--tail im--next">It works once and expires in 10 minutes. If you did not ask for it, ignore this text.</p>`,
+    EMPTY_BAR,
   );
 }
+
+/** On the page that starts an account: the buyer's first message and what follows it. */
+function joinPhone(): string {
+  return phone(
+    "Example of a text thread with Ambaron in Messages. You: 2022 or newer compact SUV under $28,000, not white, near 33130. Ambaron: Watching for: 2022 or newer compact SUVs. Under $28,000. Any colour but white. Within 50 miles of 33130. Then a photo card of a 2022 Honda CR-V EX, and: Listed today, and under your budget.",
+    `<p class="im im--time"><b>Tuesday</b> 9:14 PM</p>
+<p class="im im--me im--tail">2022 or newer compact SUV under $28,000, not white, near 33130</p>
+<p class="im im--ag im--tail">Watching for: 2022 or newer compact SUVs. Under $28,000. Any colour but white. Within 50 miles of 33130.</p>
+${exampleCard()}`,
+    EMPTY_BAR,
+  );
+}
+
+/**
+ * On "One step left": a new thread with the buyer's own first text typed and not yet sent. It
+ * shows their real text, code and all, so the picture never shows a code that is not theirs.
+ */
+function startPhone(text: string): string {
+  return phone(
+    "Example of a new Messages thread to Ambaron, with the first text and its sign-up code typed in and ready to send",
+    '<p class="im im--time ip__new"><b>iMessage</b><br>Today 9:41 AM</p>',
+    `<div class="ip__bar ip__bar--typed">
+${PLUS}
+<span class="ip__field ip__field--typed"><span>${escapeHtml(text)}</span><span class="ip__send"><svg width="12" height="14" viewBox="0 0 12 14" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12.5V1.8M1.5 6L6 1.5 10.5 6" fill="none"/></svg></span></span>
+</div>`,
+  );
+}
+
+// ---------- The two layouts ----------
+
+/** Layout A: the page's own column, and the drawn phone on a Dawn card beside it on a wide screen. */
+function columnPage(options: {
+  title: string;
+  current?: CurrentPage;
+  column: string;
+  phone: string;
+  start?: boolean;
+  /** Whether the drawn phone shows the example card, which the footer then calls an example. */
+  examples?: boolean;
+}): string {
+  return sitePage({
+    title: options.title,
+    kind: "private",
+    current: options.current,
+    examples: options.examples === true,
+    styles: STYLES,
+    body: `<section class="kt-signin">
+<div class="wrap kt-signin__a">
+<div class="kt-signin__main">
+<div class="kt-signin__state${options.start ? " kt-signin__state--start" : ""}">
+${options.column}
+</div>
+</div>
+<div class="kt-signin__side kt-dawn">
+<span class="kt-dawn__wash" aria-hidden="true"></span>
+<span class="kt-dawn__sun" aria-hidden="true"></span>
+${options.phone}
+</div>
+</div>
+</section>`,
+  });
+}
+
+/**
+ * Layout B: one panel, centred, on a Dawn card. `inner` is what follows the heading: a lead, a
+ * button or a form. The waitlist's pages are built with it too (src/account/waitlist-pages.ts),
+ * and so are the account page's plan panels (src/account/plan-pages.ts). `signedIn` is for a page
+ * answered behind a session: its nav shows Account, as the account page's does, and never "Log
+ * in" or "Get started".
+ */
+export function panelPage(
+  title: string,
+  heading: string,
+  inner: string,
+  options: { signedIn?: boolean } = {},
+): string {
+  return sitePage({
+    title,
+    kind: "private",
+    ...(options.signedIn ? { current: "account" as const, signedIn: true } : {}),
+    styles: STYLES,
+    body: `<section class="kt-signin">
+<div class="kt-signin__b">
+<div class="kt-dawn kt-signin__bcard">
+<span class="kt-dawn__wash" aria-hidden="true"></span>
+<span class="kt-dawn__sun" aria-hidden="true"></span>
+<div class="kt-signin__panel kt-signin__box">
+<span class="ip__avatar" aria-hidden="true">A</span>
+<h1 class="kt-signin__boxh1">${heading}</h1>
+${inner}
+</div>
+</div>
+</div>
+</section>`,
+  });
+}
+
+// ---------- Signing up ----------
 
 export function signUpForm(problem?: "email"): string {
   const error =
     problem === "email"
-      ? '<p class="error">Please type your email address, such as name@example.com.</p>'
+      ? '<p class="kt-signin__error" id="email-problem">Please type your email address, such as name@example.com.</p>\n'
       : "";
-  return page(
-    "Sign up",
-    `<h1>Sign up</h1>
-<p>Start with your email address.</p>
-${error}${emailForm("Continue")}
-<p class="small">That is all we ask here. You do not type your phone number: Ambaron learns it from your first text.</p>`,
-  );
+  const described =
+    problem === "email" ? ' aria-invalid="true" aria-describedby="email-problem"' : "";
+  // "Continue with Google" and its "or" go at the top of this form, above the field, when Google
+  // sign-in is built (a later piece; it changes docs/account.md, rules 13 to 16).
+  return columnPage({
+    title: "Sign up | Ambaron",
+    phone: joinPhone(),
+    examples: true,
+    column: `<h1 class="kt-signin__h1">Get started.</h1>
+<p class="kt-signin__lead">Start with your email address. Then send Ambaron your first text.</p>
+<form class="kt-signin__panel kt-signin__form" method="post" action="/signup">
+${error}<div class="kt-field">
+<label for="email">Email address</label>
+<input type="email" id="email" name="email" maxlength="254" autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" required placeholder="name@example.com"${described}>
+</div>
+<button class="btn btn--lg btn--block" type="submit">Continue</button>
+</form>
+<p class="kt-signin__small">You do not type your phone number. Ambaron learns it from your first text. Already texting Ambaron? <a class="kt-link" href="/signin">Sign in</a></p>`,
+  });
 }
 
 export interface SignUpDone {
@@ -95,148 +231,165 @@ export interface SignUpDone {
 }
 
 /**
- * The three ways to send the first text. All three are on the page for every visitor,
- * because the guess at the buyer's device can be wrong. Only the order changes: a laptop gets the
- * QR code first, and a phone gets the button first.
+ * What texting Ambaron agrees to. On "One step left" for every visitor, under the ways to send the
+ * first text, and on no other page (docs/account.md, "The texting consent line"). Wording for the
+ * owner to approve and for counsel.
+ */
+export const CONSENT_LINE = `<p class="kt-signin__consent">By texting Ambaron you agree to get texts about your car search, your account and your plan. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts, HELP for help. <a class="kt-link" href="/terms">Terms</a> and <a class="kt-link" href="/privacy">Privacy</a>.</p>`;
+
+const CODE_LINE =
+  '<p class="kt-signin__small">The code works once and for one day. Sending it does not sign this browser in.</p>';
+
+function writtenOut(number: string | undefined, text: string, intro: string): string {
+  return `<div class="kt-signin__manual">
+<p>${intro}</p>
+<dl class="kt-signin__dl">
+${number === undefined ? "" : `<div><dt>To</dt><dd>${escapeHtml(number)}</dd></div>\n`}<div><dt>Message</dt><dd>${escapeHtml(text)}</dd></div>
+</dl>
+</div>`;
+}
+
+/**
+ * The three ways to send the first text. All three are on the page for every visitor, because
+ * the guess at the buyer's device can be wrong. Only the order changes: a laptop gets the QR code
+ * first, and a phone gets the button first. The consent line sits under the ways the device uses,
+ * so a phone reads it before the code meant for a computer.
  */
 function withLine(line: NonNullable<SignUpDone["line"]>, text: string, onPhone: boolean): string {
   const code = qrSvg(line.scan);
-  const button = `<a class="button" href="${escapeHtml(line.href)}">Text Ambaron</a>`;
-  const written = `<p>If that does not open your messages, send this yourself:</p>
-<div class="box">
-<p>To: <span class="value">${escapeHtml(line.number)}</span></p>
-<p>Message: <span class="value">${escapeHtml(text)}</span></p>
-</div>`;
+  const written = writtenOut(
+    line.number,
+    text,
+    "If that does not open your messages, send this yourself:",
+  );
+  const href = escapeHtml(line.href);
   return onPhone
-    ? `<p>${button}</p>
+    ? `<div class="kt-signin__ways kt-signin__ways--phone">
+<a class="btn btn--lg kt-signin__sms" href="${href}">Text Ambaron</a>
 ${written}
-<div class="scan">
-<p>On a computer? Scan this with your phone's camera instead.</p>
+${CONSENT_LINE}
+<div class="kt-signin__scan">
+<p class="kt-signin__phonenote">On a computer? Scan this with your phone's camera instead.</p>
+<div class="kt-signin__panel kt-signin__qrbox">
 ${code}
-</div>`
-    : `<div class="scan">
-${code}
-<p>Scan this with your phone's camera. It opens your messages with the text to Ambaron ready to send.</p>
 </div>
+</div>
+${CODE_LINE}
+</div>`
+    : `<div class="kt-signin__ways kt-signin__ways--wide">
+<div class="kt-signin__scan">
+<div class="kt-signin__panel kt-signin__qrbox">
+${code}
+<p>Scan this with your phone's camera. On most phones it opens your messages with the text to Ambaron ready to send.</p>
+</div>
+</div>
+<div class="kt-signin__already">
 <p>Already on your phone?</p>
-<p>${button}</p>
-${written}`;
+<a class="btn btn--line btn--lg kt-signin__sms" href="${href}">Text Ambaron</a>
+</div>
+${written}
+${CONSENT_LINE}
+${CODE_LINE}
+</div>`;
 }
 
 export function signUpDonePage(done: SignUpDone): string {
-  const start = done.line
+  const ways = done.line
     ? withLine(done.line, done.text, done.onPhone === true)
-    : `<div class="box">
-<p>Texting is not connected on this server, so there is no number to text. This is the message a first text would carry:</p>
-<p><span class="value">${escapeHtml(done.text)}</span></p>
+    : `<div class="kt-signin__ways">
+${writtenOut(undefined, done.text, "Texting is not connected on this server, so there is no number to text. This is the message a first text would carry:")}
+${CONSENT_LINE}
+${CODE_LINE}
 </div>`;
-  return page(
-    "Text Ambaron to start",
-    `<h1>One step left</h1>
-<p>Send Ambaron your first text. The code in it joins the number you text from to the sign-up you made here.</p>
-${start}
-<p class="small">The code works once and for one day. Sending it does not sign this browser in.</p>`,
-  );
+  return columnPage({
+    title: "Text Ambaron to start | Ambaron",
+    phone: startPhone(done.text),
+    start: true,
+    column: `<h1 class="kt-signin__h1">One step left.</h1>
+<p class="kt-signin__lead">Send Ambaron your first text. The code in it is how Ambaron matches the number you text from to the sign-up you just made.</p>
+${ways}`,
+  });
 }
 
 export function signUpLimitPage(): string {
-  return page(
+  return panelPage(
+    "Try again later | Ambaron",
     "Try again later",
-    `<h1>Try again later</h1>
-<p>Too many people have signed up from here for now. Please try again tomorrow.</p>`,
+    '<p class="kt-signin__lead">Too many sign-ups have been made for now. Please try again later.</p>',
   );
 }
+
+// ---------- Signing in ----------
 
 export function signInForm(): string {
-  return page(
-    "Sign in",
-    `<h1>Sign in</h1>
-<p>Type the phone number you text Ambaron from. Ambaron will text you a link that signs you in.</p>
-<form method="post" action="/signin">
-<label for="phone">Your phone number</label>
-<input type="tel" id="phone" name="phone" maxlength="40" autocomplete="tel" required>
-<button type="submit">Text me a link</button>
+  // "Continue with Google" and its "or" go at the top of this form, above the field, when Google
+  // sign-in is built.
+  return columnPage({
+    title: "Sign in | Ambaron",
+    current: "signin",
+    phone: signInPhone(),
+    examples: true,
+    column: `<h1 class="kt-signin__h1">Welcome back.</h1>
+<p class="kt-signin__lead">Type the US phone number you text Ambaron from, and Ambaron will try to text it a link that signs you in.</p>
+<form class="kt-signin__panel kt-signin__form" method="post" action="/signin">
+<div class="kt-field">
+<label for="phone">Phone number</label>
+<input type="tel" id="phone" name="phone" maxlength="40" autocomplete="tel" inputmode="tel" required placeholder="(305) 555-0142">
+</div>
+<button class="btn btn--lg btn--block" type="submit">Text me a link</button>
 </form>
-<p class="small">There is no password. New here? <a href="/signup">Sign up</a></p>`,
-  );
+<p class="kt-signin__small">No password to remember. New to Ambaron? <a class="kt-link" href="/signup">Get started</a></p>`,
+  });
 }
 
-/** The one answer to every request for a link, whatever was typed. */
+/**
+ * The one answer to every request for a link, whatever was typed: the same bytes every time. Its
+ * drawn phone is the sign-in form's, unchanged and still.
+ */
 export function signInAskedPage(): string {
-  return page(
-    "Check your texts",
-    `<h1>Check your texts</h1>
-<p>If that number has texted Ambaron, a sign-in link is on its way to it. The link works once and for 10 minutes.</p>
-<p class="small">Nothing arrived? Check the number, and remember that only a few links can be sent in an hour. <a href="/signin">Try again</a></p>`,
-  );
+  return columnPage({
+    title: "Check your texts | Ambaron",
+    current: "signin",
+    phone: signInPhone(),
+    examples: true,
+    column: `<h1 class="kt-signin__h1">Check your texts.</h1>
+<p class="kt-signin__lead">If that is the number of an Ambaron account, Ambaron will try to text it a sign-in link. The link works once and lasts 10 minutes.</p>
+<p class="kt-signin__small">Nothing arrived? Check the number and try again. Only a few links can be sent in an hour or a day. <a class="kt-link" href="/signin">Try again</a></p>`,
+  });
 }
 
 /** The page a texted link opens. Opening it does nothing: only the button signs the buyer in. */
 export function linkPage(): string {
-  return page(
+  return panelPage(
     "Sign in to Ambaron",
-    `<h1>Sign in to Ambaron</h1>
-<p>Tap the button to sign in on this device.</p>
-<form method="post"><button type="submit">Sign in</button></form>
-<p class="small">The link works once. Anyone who has it can sign in as you, so do not forward it.</p>`,
+    "Sign in to Ambaron",
+    `<p class="kt-signin__lead">Tap the button to sign in on this device.</p>
+<form method="post"><button class="btn btn--lg btn--block" type="submit">Sign in</button></form>
+<p class="kt-signin__small">The link works once. Anyone who has it can sign in as you, so do not forward it.</p>`,
   );
 }
 
 /** One page for a link that was used, has expired or never existed. It does not say which. */
 export function deadLinkPage(): string {
-  return page(
-    "This link does not work",
-    `<h1>This link does not work</h1>
-<p>A sign-in link works once and for 10 minutes. <a href="/signin">Ask for a new one</a></p>`,
+  return panelPage(
+    "This link does not work | Ambaron",
+    "This link does not work.",
+    `<p class="kt-signin__lead">A sign-in link works once and lasts 10 minutes.</p>
+<a class="btn btn--lg btn--block" href="/signin">Ask for a new one</a>`,
   );
 }
 
-/** For a form that came without its token, or from another site. Nothing was changed. */
-export function refusedPage(): string {
-  return page(
+/**
+ * For a form that came without its token, or from another site. Nothing was changed. `back` is the
+ * page the button returns to: the caller's own fixed path, never an address read from the request.
+ * Sent back to the account page, the visitor is a signed-in buyer, and the nav says so.
+ */
+export function refusedPage(back = "/"): string {
+  return panelPage(
+    "Nothing was changed | Ambaron",
     "Nothing was changed",
-    `<h1>Nothing was changed</h1>
-<p>That request could not be checked, so nothing was changed. <a href="/account">Go back and try again</a></p>`,
-  );
-}
-
-export interface AccountView {
-  maskedPhone: string | undefined;
-  /** The address from the buyer's sign-up. Never verified, and shown as such. */
-  email: string | undefined;
-  improvementOn: boolean;
-  formToken: string;
-}
-
-export function accountPage(view: AccountView): string {
-  const token = escapeHtml(view.formToken);
-  const state = view.improvementOn
-    ? "On: your conversations may be used to improve Ambaron."
-    : "Off: your conversations are not used to improve Ambaron.";
-  return page(
-    "Your settings",
-    `<h1>Your settings</h1>
-<div class="box">
-<p>Signed in as <span class="value">${escapeHtml(view.maskedPhone ?? "(no number on file)")}</span></p>
-${
-  view.email === undefined
-    ? '<p>Email: <span class="value">(no email on file)</span></p>'
-    : `<p>Email: <span class="value">${escapeHtml(view.email)}</span> (not verified)</p>`
-}
-</div>
-<div class="box">
-<p><span class="value">Using your conversations to improve Ambaron</span></p>
-<p>${state}</p>
-<p>Your messages are kept either way, because they are your conversation and what Ambaron remembers. Turning this off stops the record of how Ambaron worked on them from being written, and keeps your conversations out of anything read to improve Ambaron.</p>
-<form method="post" action="/account/improve">
-<input type="hidden" name="form" value="${token}">
-<input type="hidden" name="use" value="${view.improvementOn ? "off" : "on"}">
-<button type="submit">${view.improvementOn ? "Turn off" : "Turn on"}</button>
-</form>
-</div>
-<form method="post" action="/signout">
-<input type="hidden" name="form" value="${token}">
-<button type="submit" class="plain">Sign out</button>
-</form>`,
+    `<p class="kt-signin__lead">That request could not be checked, so nothing was changed.</p>
+<a class="btn btn--lg btn--block" href="${escapeHtml(back)}">Go back and try again</a>`,
+    { signedIn: back === "/account" },
   );
 }

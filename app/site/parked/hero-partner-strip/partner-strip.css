@@ -1,0 +1,45 @@
+/* Parked: not served or read by the app. See ../README.md. */
+/* Below the hero frame: the partner strip */
+.kt-hero__below {
+  padding-top: clamp(32px, 4vw, 48px);
+}
+
+/* Partner logo strip */
+.kt-hero__logos {
+  display: grid;
+  gap: 10px;
+}
+.kt-hero__cells {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+@media (min-width: 640px) {
+  .kt-hero__cells {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 960px) {
+  .kt-hero__cells {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+.kt-hero__cells span {
+  display: grid;
+  place-items: center;
+  height: 68px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  font: 400 11px / 1 var(--mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+/* sentence-case labels */
+.kt-hero__cells span {
+  font: 400 12px / 1 var(--mono);
+  letter-spacing: 0;
+  text-transform: none;
+}

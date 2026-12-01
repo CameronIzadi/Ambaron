@@ -1,0 +1,128 @@
+/* The privacy policy and the terms. A long text page in the pricing page's language: the head as the
+   pricing head (a serif claim and one line), set to the left over a single reading column of about 65
+   characters; sentence-case section headings in the serif; hairline rules between sections, as the
+   pricing table's rows. Nothing moves and nothing here needs the script. */
+.kt-legal {
+  --sans:
+    "Inter", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial,
+    sans-serif;
+  font-family: var(--sans);
+}
+
+/* One column, about 65 characters of the body's 17px type */
+.kt-legal__in {
+  font-size: 17px;
+  max-width: 34em;
+  margin-inline: auto;
+}
+
+/* Head */
+.kt-legal__head {
+  padding-top: clamp(56px, 7.2vw, 104px);
+}
+.kt-legal__head .kt-legal__in {
+  display: grid;
+  gap: 20px;
+}
+.kt-legal__head .h1 {
+  font-size: clamp(40px, 4.4vw, 60px);
+}
+
+/* The draft notice: one quiet line on the sand tint, under the head */
+.kt-legal__notice {
+  justify-self: start;
+  margin-top: 4px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--tint-sand);
+  color: var(--tone-sand);
+  font-size: 14.5px;
+  line-height: 1.45;
+}
+
+.kt-legal__body {
+  padding-block: clamp(40px, 5vw, 64px) clamp(72px, 7.5vw, 116px);
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+/* On this page: the sections as links, two columns where there is room */
+.kt-legal__toc {
+  padding: 24px 0 32px;
+  border-top: 1px solid var(--line);
+}
+.kt-legal__toc-h {
+  margin-bottom: 12px;
+  font: 500 14.5px / 1.4 var(--sans);
+  color: var(--ink-3);
+}
+.kt-legal__toc ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 32px;
+}
+@media (min-width: 640px) {
+  .kt-legal__toc ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.kt-legal__toc a {
+  display: inline-block;
+  padding-block: 10px;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+/* Sections */
+.kt-legal__sec {
+  display: grid;
+  gap: 16px;
+  padding-block: 36px;
+  border-top: 1px solid var(--line);
+}
+.kt-legal__h {
+  font: 400 clamp(26px, 2.4vw, 32px) / 1.15 var(--serif);
+  letter-spacing: -0.012em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.kt-legal__sec p,
+.kt-legal__list li {
+  text-wrap: pretty;
+}
+.kt-legal__sec strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+/* A list in the text: a short rule for each item, not a number */
+.kt-legal__list {
+  display: grid;
+  gap: 10px;
+}
+.kt-legal__list li {
+  position: relative;
+  padding-left: 22px;
+}
+.kt-legal__list li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.8em;
+  width: 9px;
+  height: 1px;
+  background: var(--ink-3);
+}
+
+/* A place the owner or counsel still has to fill: dashed, so it is never read as a real address */
+.kt-legal__todo {
+  padding: 12px 16px;
+  border: 1px dashed var(--line-2);
+  border-radius: 10px;
+  color: var(--ink-3);
+}
+
+/* The links in the text sit on words a finger must hit */
+.kt-legal__sec .kt-link {
+  padding-block: 2px;
+}
