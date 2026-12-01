@@ -1,12 +1,16 @@
 // The website's private pages: signing up, signing in and the buyer's settings. docs/account.md
 // is the contract. The pages are strings from src/account/pages.ts, and everything that touches
 // the database is in src/account/service.ts. The public pages (home, pricing) and the site's
-// files are in src/http/site.ts, and the headers of both classes in src/site/policy.ts.
+// files are in src/http/site.ts, and the headers of every class in src/site/policy.ts.
+//
+// The plan's routes (cancel, resume, Get Plus, the card) reach the payment provider only through
+// PlanManagement (src/billing/plan-management.ts), always for the session's customer, and answer
+// with the account page's plan block (a redirect to PLAN_DONE) or a panel of src/account/plan-pages.ts.
 
 import { BlockList, isIP } from "node:net";
 import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { accountPage } from "../account/account-page.js";
+import { accountPage, BILLING_OFF } from "../account/account-page.js";
 import {
   deadLinkPage,
   linkPage,
@@ -19,6 +23,18 @@ import {
   signUpLimitPage,
 } from "../account/pages.js";
 import { normaliseUsPhone } from "../account/phone.js";
+import {
+  cardChangedPage,
+  cardNotChangedPage,
+  cardNotConfirmedPage,
+  cardPage,
+  cardSetupFailedPage,
+  checkoutFailedPage,
+  checkoutPage,
+  notConfirmedPage,
+  notReachedPage,
+  refusedChangePage,
+} from "../account/plan-pages.js";
 import { signUpQrContent } from "../account/qr.js";
 import {
   type Account,
@@ -28,10 +44,16 @@ import {
 } from "../account/service.js";
 import { signUpText } from "../account/signups.js";
 import { waitlistDocument, waitlistFullPage } from "../account/waitlist-pages.js";
+import type { PlanChangeOutcome, PlanManagement } from "../billing/plan-management.js";
 import { fromThisSite, PRIVATE_CSP, registerPagePath } from "../site/policy.js";
 
 export interface AccountHttpDeps {
   account: Account;
+  /**
+   * The buyer's Plus, through billing (src/billing/plan-management.ts): what is stored of it for
+   * the page, and every change, each of which asks the payment provider.
+   */
+  plans: PlanManagement;
   /** Where the pages are served. The cookie is Secure exactly when this is https. */
   baseUrl: string;
   /** The number of the line the buyer texts. Absent when texting is a stand-in. */
@@ -49,7 +71,7 @@ export { fromThisSite };
 
 /**
  * Every path of these pages, each a private page (src/site/policy.ts), with the page a refused form
- * on it goes back to.
+ * on it goes back to. The card page is registered after them as the card class (CARD_PATH).
  */
 const PATHS: readonly (readonly [path: string, back: string])[] = [
   ["/signup", "/signup"],
@@ -62,6 +84,31 @@ const PATHS: readonly (readonly [path: string, back: string])[] = [
 
 /** Where POST /account/improve sends the buyer back: the switch's own block on the account page. */
 export const IMPROVE_DONE = "/account#privacy";
+
+/**
+ * Where every plan route sends the buyer back: the plan's own block on the account page, which
+ * shows the plan as stored, so the page is the answer whatever was done.
+ */
+export const PLAN_DONE = "/account#plan";
+
+/** The card page: the one path of the card class (src/site/policy.ts). */
+export const CARD_PATH = "/account/card";
+
+/**
+ * The one shape a card set-up's id may have when the card page's form carries it back: Stripe's
+ * prefix and its letters, digits and underscores. Anything else is refused before billing is asked.
+ */
+export const SETUP_ID_SHAPE = /^seti_[A-Za-z0-9_]{1,200}$/;
+
+/**
+ * The one line logged when a plan route's call to billing throws. It names the route as written
+ * here and the error's class, never the error's words: a provider's or the database's words can
+ * hold the buyer's details, and an id of the provider's is never logged.
+ */
+export function planRouteFailedLine(route: string, error: unknown): string {
+  const kind = error instanceof Error ? error.constructor.name : typeof error;
+  return `account: ${route} failed (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`;
+}
 
 /** While the named header gives no usable address, that is logged at most this often. */
 export const UNREAD_ADDRESS_LOG_EVERY_MS = 60 * 60_000;
@@ -234,6 +281,11 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       refused: () => refusedPage(back),
     });
   }
+  // After /account/*, so that on the card page itself its header replaces the private one.
+  registerPagePath(app, CARD_PATH, "card", {
+    baseUrl: deps.baseUrl,
+    refused: () => refusedPage("/account"),
+  });
 
   app.get("/signup", (c) => c.html(signUpForm()));
 
@@ -295,8 +347,168 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     if (!session || !view) {
       return c.redirect("/signin", 303);
     }
-    return c.html(accountPage({ ...view, formToken: session.formToken }));
+    // What billing stored of the buyer's Plus. It reaches no provider; if it cannot be read the
+    // page still shows the plan as stored, with nothing to press that needs the provider.
+    let billing = BILLING_OFF;
+    try {
+      billing = await deps.plans.planBilling(session.customerId);
+    } catch (error) {
+      console.error(planRouteFailedLine("GET /account", error));
+    }
+    return c.html(accountPage({ ...view, billing, formToken: session.formToken }));
   });
+
+  /**
+   * A POST of the plan's: a session, then the session's form token, then the work, whose throw is
+   * answered with the not-reached panel in fixed words. The customer is the session's: nothing in
+   * a form says whose plan.
+   */
+  const planPost = (
+    route: string,
+    work: (c: Context, customerId: string) => Promise<Response>,
+  ): ((c: Context) => Promise<Response>) => {
+    return async (c) => {
+      const session = await sessionOf(c);
+      if (!session) {
+        return c.redirect("/signin", 303);
+      }
+      if (!deps.account.formTokenMatches(session, await formField(c, "form"))) {
+        return c.html(refusedPage("/account"), 403);
+      }
+      try {
+        return await work(c, session.customerId);
+      } catch (error) {
+        console.error(planRouteFailedLine(route, error));
+        return c.html(notReachedPage(), 502);
+      }
+    };
+  };
+
+  /** A cancel's or a resume's outcome as the buyer sees it. */
+  const changed = (c: Context, outcome: PlanChangeOutcome): Response | Promise<Response> => {
+    switch (outcome) {
+      case "done":
+      case "nothing_to_change":
+      case "off":
+        return c.redirect(PLAN_DONE, 303);
+      case "refused":
+        return c.html(refusedChangePage(), 409);
+      case "not_reached":
+        return c.html(notReachedPage(), 502);
+      case "not_confirmed":
+        return c.html(notConfirmedPage(), 502);
+    }
+  };
+
+  app.post(
+    "/account/plan/cancel",
+    planPost("POST /account/plan/cancel", async (c, customerId) =>
+      changed(c, await deps.plans.cancelAtPeriodEnd(customerId)),
+    ),
+  );
+
+  app.post(
+    "/account/plan/resume",
+    planPost("POST /account/plan/resume", async (c, customerId) =>
+      changed(c, await deps.plans.resume(customerId)),
+    ),
+  );
+
+  app.post(
+    "/account/plus",
+    planPost("POST /account/plus", async (c, customerId) => {
+      const view = await deps.account.settings(customerId);
+      if (!view || view.plan.plan === "plus") {
+        return c.redirect(PLAN_DONE, 303);
+      }
+      const checkout = await deps.plans.plusCheckout(customerId);
+      switch (checkout.kind) {
+        case "page":
+          // A link on a page of ours, never a redirect, and never logged: the address is Stripe's
+          // page for this one checkout.
+          return c.html(checkoutPage(checkout.url, view.plan.plusPriceDollars));
+        case "already_plus":
+        case "off":
+          return c.redirect(PLAN_DONE, 303);
+        case "failed":
+          return c.html(checkoutFailedPage(), 502);
+      }
+    }),
+  );
+
+  // Where Stripe sends the buyer back from its checkout page. The plan is asked of the provider
+  // now, so the account page shows Plus at once when it was paid for; the provider's own delivery
+  // does the same, so an ask that fails here loses nothing.
+  app.get("/account/plus/done", async (c) => {
+    const session = await sessionOf(c);
+    if (!session) {
+      return c.redirect("/signin", 303);
+    }
+    try {
+      await deps.plans.refresh(session.customerId);
+    } catch (error) {
+      console.error(planRouteFailedLine("GET /account/plus/done", error));
+    }
+    return c.redirect(PLAN_DONE, 303);
+  });
+
+  app.get(CARD_PATH, async (c) => {
+    // Only the card page itself goes out with the card class's header: every other answer of this
+    // path (a redirect, a panel) is an ordinary private page.
+    const plain = () => c.header("Content-Security-Policy", PRIVATE_CSP);
+    const session = await sessionOf(c);
+    if (!session) {
+      plain();
+      return c.redirect("/signin", 303);
+    }
+    let setup: Awaited<ReturnType<PlanManagement["cardSetup"]>>;
+    try {
+      setup = await deps.plans.cardSetup(session.customerId);
+    } catch (error) {
+      console.error(planRouteFailedLine(`GET ${CARD_PATH}`, error));
+      plain();
+      return c.html(notReachedPage(), 502);
+    }
+    switch (setup.kind) {
+      case "ready":
+        return c.html(
+          cardPage({
+            formToken: session.formToken,
+            setupId: setup.setupId,
+            clientSecret: setup.clientSecret,
+            publishableKey: setup.publishableKey,
+          }),
+        );
+      case "no_subscription":
+      case "off":
+        plain();
+        return c.redirect(PLAN_DONE, 303);
+      case "failed":
+        plain();
+        return c.html(cardSetupFailedPage(), 502);
+    }
+  });
+
+  app.post(
+    "/account/card/done",
+    planPost("POST /account/card/done", async (c, customerId) => {
+      const setup = await formField(c, "setup");
+      if (setup === undefined || !SETUP_ID_SHAPE.test(setup)) {
+        return c.html(refusedPage("/account"), 400);
+      }
+      switch (await deps.plans.applyCard(customerId, setup)) {
+        case "changed":
+          return c.html(cardChangedPage());
+        case "not_finished":
+        case "refused":
+          return c.html(cardNotChangedPage(), 409);
+        case "not_confirmed":
+          return c.html(cardNotConfirmedPage(), 502);
+        case "off":
+          return c.redirect(PLAN_DONE, 303);
+      }
+    }),
+  );
 
   app.post("/account/improve", async (c) => {
     const session = await sessionOf(c);

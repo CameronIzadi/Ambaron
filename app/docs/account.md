@@ -14,7 +14,7 @@ Everything else here is the lead's design and is listed again at the end as choi
 
 ## The pages
 
-The same server that takes the webhooks serves them. There is no separate site. The pages here are the site's private pages: they load no script, only the site's own stylesheets, fonts and one photo, served by the app (`src/site/`, rule 11). The QR code after sign-up is drawn by the server as an inline `<svg>` element, so nothing is loaded for it. The home page and the pricing page are the site's public pages, served from `src/http/site.ts`.
+The same server that takes the webhooks serves them. There is no separate site. The pages here are the site's private pages: they load no script, only the site's own stylesheets, fonts and one photo, served by the app (`src/site/`, rule 11). The one exception is the card page, `GET /account/card`, which loads Stripe's script from Stripe and one script file of ours, so the buyer can type a new card into Stripe's own fields (rule 11). The QR code after sign-up is drawn by the server as an inline `<svg>` element, so nothing is loaded for it. The home page and the pricing page are the site's public pages, served from `src/http/site.ts`.
 
 | Path                        | What it is                                                                                                                                                                                                                                                                                                                                                                         |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -26,13 +26,19 @@ The same server that takes the webhooks serves them. There is no separate site. 
 | `POST /sign-in-link/:token` | The tap. It uses the link up and starts a session.                                                                                                                                                                                                                                                                                                                                 |
 | `GET /account`              | The buyer's account page: their plan and the month's use of it, the searches Ambaron is watching with the cars it has shown, the switch, and their phone and email. Needs a session. "The account page" below says what it shows and where each figure comes from.                                                                                                                 |
 | `POST /account/improve`     | Turns the use of the buyer's conversations to improve Ambaron off or on. Needs a session.                                                                                                                                                                                                                                                                                          |
+| `POST /account/plan/cancel` | "Cancel Plus": Plus ends at the end of the paid period (`PlanManagement.cancelAtPeriodEnd`). Needs a session and the form token. "Managing Plus" below.                                                                                                                                                                                                                            |
+| `POST /account/plan/resume` | "Keep Plus": undoes that before the period ends (`PlanManagement.resume`). Needs a session and the form token.                                                                                                                                                                                                                                                                     |
+| `POST /account/plus`        | "Get Plus" for a buyer on Free: asks for the same Stripe Checkout the texted link makes and answers with a page that holds one plain link to it. A buyer whose stored plan is Plus is sent back to the plan block. Needs a session and the form token.                                                                                                                             |
+| `GET /account/plus/done`    | Where Stripe sends the buyer back from its checkout: asks the provider for the plan now (`refresh`), then sends the buyer to `/account#plan`. Needs a session.                                                                                                                                                                                                                     |
+| `GET /account/card`         | The card page: a card set-up made at Stripe for the buyer's bound customer, cards only, and Stripe's own fields. The one page behind a session that loads a script (rule 11). Needs a session.                                                                                                                                                                                     |
+| `POST /account/card/done`   | The card page's form, posted by its script once Stripe has confirmed the set-up: the server reads the set-up from Stripe, checks it is this buyer's and succeeded, and makes its card the one Plus is charged to (`applyCard`). Needs a session and the form token.                                                                                                                |
 | `POST /signout`             | Ends the session.                                                                                                                                                                                                                                                                                                                                                                  |
 
 ## Rules
 
 1. **A sign-in link goes only to a number that is already a customer's.** The buyer's first text to Ambaron is what made them a customer and is their agreement to be texted. Ambaron never texts a number that has not texted it, so the form cannot be used to make Ambaron text a stranger.
 2. **The form never says whether a number is a customer's.** Whatever is typed, the answer is one fixed page: if that is the number of an Ambaron account, Ambaron will try to text it a link. The answer takes the same path through the code either way, and nothing about the number is logged.
-3. **The link is made and sent the way an approval link is.** A random token of at least 32 bytes. Only its hash is stored. The text that carries it is fixed wording written by code, recorded once as an outgoing action before it is sent (rule 3 of `AGENTS.md`), and the link is sealed and put into the text by code at send time, so it never reaches the model, the message history, the run trace or a stored error (rule 6 of `AGENTS.md`). No model run is started by asking for a link, and no tool can make one.
+3. **The link is made and sent the way an approval link is.** A random token of at least 32 bytes. Only its hash is stored. The text that carries it is fixed wording written by code, recorded once as an outgoing action before it is sent (rule 3 of `AGENTS.md`), and the link is sealed and put into the text by code at send time, so it never reaches the model, the message history, the run trace or a stored error (rule 6 of `AGENTS.md`). No model run is started by asking for a link on the website. Code alone makes a link, here, in `src/account/service.ts`. One way in from the chat exists, narrowly (since 2026-12-01): a buyer who asks to cancel Plus, to change their card or about their bill, by one of the whole messages of `docs/billing.md`, rule 11, or through the `manage_plan` tool, may have code text them a sign-in link to this page (`Account.accountLink`, reached only through billing's `PlanLinks`). The command or the tool can only ask code to make the link and text it, to the buyer's own verified number (the one the run's own text came from, read by the outbox when it sends), inside the form's limits (rule 5), counted from the same stored links. The customer id is the run's or the gate's own scope's, never a model's; no tool takes a number, an address or a customer id; the link is made, sealed and written into the text by this service and put in by the outbox at send time, so no model run ever holds it, and nothing else in the chat makes one. The text is recorded under a key made from the event, so a second try of the event makes no second link, and it is a `signin.link` action like the form's, with the same ten minutes and the same deadline for its text. The form's check that the last text reached the buyer is not made for it: the buyer has just texted from that number.
 4. **The link works once and for ten minutes.** Opening it (`GET`) uses nothing up: messaging apps and scanners fetch a link to draw its preview. Only the button's `POST` signs the buyer in. A used, expired or unknown link gets one fixed page that does not say which it was.
 5. **Limits.** At most three links for one customer in an hour and ten in a day, counted in the database. Asking again inside the limit sends nothing and shows the same page. A link is not sent while the buyer's line is paused by an opt-out, or when the texting provider reported their last text as not delivered: those sends would fail, and the page still says the same thing.
 6. **A session is a random id in a cookie.** Only its hash is stored. The cookie is `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` whenever the public address is `https`. A session ends after thirty days, or fourteen days without use, or when the buyer signs out. Signing in does not end the buyer's other sessions. Signing out ends this one.
@@ -40,7 +46,13 @@ The same server that takes the webhooks serves them. There is no separate site. 
 8. **The account page shows only the buyer's own things:** their number with all but the last four digits hidden, the email address from their sign-up marked as not verified (there is no way to change it there yet), their plan and the month's use of it, their searches and the cars shown for them ("The account page" below), the switch with a plain sentence on what it does, and a sign-out button. The sentence says that the buyer's messages are still kept either way, because they are their conversation and Ambaron's memory, and that turning the switch off stops the record of how Ambaron worked on them from being written and keeps their conversations out of anything read to improve Ambaron.
 9. **The switch is changed by one function, as the owner.** The run role has no right to change that column, so nothing a model does can change it. The page calls the function with the customer id taken from the session and from nowhere else.
 10. **None of the tables behind this can be read or written by a run.** Sign-in tokens and sessions are not customer data a model needs. The run role gets no grant on them, and a test fails if it is ever given one.
-11. **Every page sends:** `Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` (`PRIVATE_CSP` in `src/site/policy.ts`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. No page has a script, an inline `<style>` or a `style` attribute. Every value written into a page is escaped.
+11. **Every page but the card page sends:** `Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` (`PRIVATE_CSP` in `src/site/policy.ts`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. No page but the card page has a script, and none has an inline `<style>` or a `style` attribute. Every value written into a page is escaped.
+
+    **The one page with its own header is the card page**, `GET /account/card`, the third class of page ("card", `CARD_CSP` in `src/site/policy.ts`). It is private in every other way (`no-store`, `noindex`, the same three other headers), and sends:
+
+    `Content-Security-Policy: default-src 'none'; script-src 'self' https://js.stripe.com https://*.js.stripe.com; frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com; connect-src https://api.stripe.com; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`
+
+    That is the private class plus exactly what Stripe's security guide lists for Stripe.js (docs.stripe.com/security/guide, read 2026-12-01), host by host: `js.stripe.com` is where Stripe.js is loaded from, and Stripe requires that it is loaded from there and never copied into the site (docs.stripe.com/js/including), so the page names `https://js.stripe.com/endive/stripe.js`, the versioned address Stripe's pages gave that day (`STRIPE_JS`); `*.js.stripe.com` lets Stripe.js start its frames on other origins of its own, which the guide lists for speed; the same two hosts are in `frame-src` because the card fields are Stripe's frames; `hooks.stripe.com` is the frame a bank's 3-D Secure step is shown in; `api.stripe.com` is what Stripe.js calls from the page. `'self'` in `script-src` is our one file, `site/js/card.js`. Left out of Stripe's list: `maps.googleapis.com`, which is for its Address Element (not used), and Link's hosts, since the set-up takes cards only. The page holds two scripts at its end, both files and deferred (Stripe's, then ours), no inline script, style or event handler. Only the page itself carries this header: a redirect or a panel the same path answers with (no session, no subscription, a failure), and a POST to it, go out with `PRIVATE_CSP`. Every other page behind a session still has no script at all, and `test/site-pages.test.ts` holds both.
 12. **Errors here follow the house rule:** fixed words, no token, no phone number, no provider's words.
 
 ## Signing up, and the buyer's first text
@@ -86,14 +98,29 @@ The text the sign-up button prepares, with the code put in by code:
 
 ## The account page
 
-`GET /account` is the design's account page (`prototypes/build-17/source/pages/account/10-account.html`), a private page built with the site's layout, with its own styles in `site/css/account.css`. One function, `readAccountView` in `src/account/account-view.ts`, reads everything it shows in one transaction inside the buyer's own scope (`Account.settings` opens it with the customer id from the session and from nowhere else), and the page, `accountPage` in `src/account/account-page.ts`, is a plain function of what it returns. The run role may read all of it, so nothing here is read as the owner. Nothing is cached: every request reads again.
+`GET /account` is the design's account page (`prototypes/build-17/source/pages/account/10-account.html`), a private page built with the site's layout, with its own styles in `site/css/account.css`. One function, `readAccountView` in `src/account/account-view.ts`, reads everything it shows but the plan's billing in one transaction inside the buyer's own scope (`Account.settings` opens it with the customer id from the session and from nowhere else), and the page, `accountPage` in `src/account/account-page.ts`, is a plain function of what it returns and of the plan's billing. The run role may read all of that view, so none of it is read as the owner. The plan's billing (`PlanBilling`) is what billing stored of the provider's last answer, in `billing_accounts`, which the run role cannot read: billing reads it as the owner (`PlanManagement.planBilling`), for the session's customer and no other. Nothing is cached: every request reads again.
 
-- **Plan.** The plan's name (Ambaron Free or Ambaron Plus) from `customers.plan`, and one line built from the plan's own limits and `PLUS_PRICE_DOLLARS`. On Free, one link, "See Plus", to `/pricing`. On Plus, no button, and one line on how the plan is changed today: by texting "manage plan". A comment in the page function marks where the button to manage Plus goes, and another where the Buying Pass's block goes.
+- **Plan.** The plan's name (Ambaron Free or Ambaron Plus) from `customers.plan`, and one line built from the plan's own limits and `PLUS_PRICE_DOLLARS`. Then what the buyer can do about Plus, from the stored plan and what billing stored of the provider's last answer (`PlanBilling`, read through `PlanManagement.planBilling`, which reaches no provider): "Managing Plus" below. The block has `id="plan"`, where every plan route sends the buyer back to. A comment in the page function marks where the Buying Pass's block goes.
 - **The month's use.** Texts this month against the plan's allowance: `textsRunSince` (`src/billing/meter.ts`) from `monthStartOnClock` on the buyer's timezone, the same two functions the allowance gate counts with, so the page and the gate cannot disagree. Running searches against the plan's limit: `placesTaken` (`src/searches/store.ts`), as the search tools count them, so a paused search takes no place and a search whose read-back is on its way does. Listing checks a day: the length of the plan's check times. Every limit is from `entitlementsFor`. The bar under the texts is drawn in steps of five per cent (a class, since the page has no style attribute), empty only at none and full only at the allowance.
 - **Cars you asked Ambaron to find.** The buyer's active searches newest first, then the paused ones newest first, at most twenty in all (`SEARCHES_SHOWN`): a paused search takes no place, so a buyer can keep any number, and newer paused ones never push a running one off the page. When more are kept than listed, one fixed line says so under the list ("This page shows {n} of your {total} searches, the running ones first."). A search whose read-back is still on its way is counted in "Running searches" and listed only once its read-back has gone. Each search is in the words of its read-back: `readBackText` over the search's stored fields, which are what the read-back was written from (a change is a new row), first line without "Watching for:" and second line as it is. The search's state is beside it, "Watching" or "Paused". The buyer's free-text wishes are never shown, as no text shows them. Under each, the cars shown for it that Ambaron still keeps (`listings` rows with status `shown` and an end still ahead), at most three, the latest text's first and the cars of one text in the order the buyer read them, each in its card's own words (`cardText`): the name, then price and miles, then the dealer's town and state. No photo: a car's photo is at an address on another host, and the page loads nothing from another site. No link to the dealer's page. The page shows searches and never changes them, and says that the buyer changes or stops one by texting Ambaron.
 - **Privacy.** The switch is the form it always was (`POST /account/improve`, the session's form token and `use`), with its submit button drawn as the design's switch. A screen reader hears what pressing it does: "Turn off" or "Turn on". After a change the route sends the buyer back to `/account#privacy`, the id of the block that holds the switch, so a phone does not land at the top of the page; nothing else is in the address.
 - **Account.** The phone number, masked, and the email from sign-up beside a "Not verified" tag, or "(no email on file)". Sign out is the form it was.
-- **Not on the page yet:** managing Plus, the Buying Pass, deleting the buyer's data, and Google sign-in (the design's "Verified by Google" and "Sign-in" row).
+- **Not on the page yet:** the Buying Pass, deleting the buyer's data, and Google sign-in (the design's "Verified by Google" and "Sign-in" row).
+
+### Managing Plus
+
+The page never decides a plan and the plan column is never written from a form: every button is a plain form that posts with the session's form token to a route that asks the payment provider through `PlanManagement` (`src/billing/plan-management.ts`, implemented by `Billing`), always for the session's customer, and the page the buyer comes back to (`/account#plan`) shows what is stored. A date is written as "December 28", month and day on the buyer's own clock (the timezone the month's count is read on), with the year too only when it is not this year there ("January 15, 2027"). With no date stored the sentence that would hold one is written without it. The price is always `PLUS_PRICE_DOLLARS`. In the order the page decides:
+
+- **A failed payment** (stored status `past_due`, with payments connected and a provider customer on record), whatever plan is stored: one line under the plan's line and "Change card", and nothing else.
+- **Free, payments connected:** a form beside the name, `POST /account/plus`, whose button reads "Get Plus", drawn as the design's pill. **Payments off:** the "See Plus" link to `/pricing`, as before.
+- **Plus with payments off, or with no provider customer on record:** the name and the line, and nothing to press.
+- **Plus, set to end** (the provider said the subscription ends at the period's end): a line under the plan's line, a form beside the name, `POST /account/plan/resume`, whose button reads "Keep Plus", drawn as the pill, and "Change card" under the panel.
+- **Plus, renewing:** "Renews on {date}." under the plan's line (left out with no date stored). Under the panel, "Change card" and "Cancel Plus", a `<details>` after the design's "Delete my data" block: closed, its summary reads "Cancel Plus"; open, it reads "Keep Plus" (it closes the question), and the sentence and the real button, "Cancel Plus" in the design's solid red (`POST /account/plan/cancel`), show under the row. It needs no script; where a browser cannot read `:has()`, the sentence and the button are always shown.
+- **"Change card"** is a link to the card page (`/account/card`), shown only while billing says the card page can be offered (`cardForm`: payments connected and a publishable key set).
+
+What each route answers (`src/http/account.ts`): no session, 303 to `/signin`; a POST without the session's form token or with a wrong one, the refusal with 403; from another site, the refusal with 403 (rule 7). A cancel or a resume that was done, had nothing to change, or found payments off: 303 to `/account#plan`. Refused by the provider: "Nothing was changed", 409. Not reached: its panel, 502. Not confirmed: its panel, 502. Get Plus: Stripe's checkout as one plain link on a page of ours (200), never in a redirect (Chrome applies the page's `form-action` to a redirect that follows a form's POST) and never logged; already Plus or payments off, 303 to the plan block; failed, its panel, 502. The card page: ready, the page; no subscription or payments off, 303 to the plan block; failed, its panel, 502. The card page's form: a `setup` field that is not `seti_` and 1 to 200 letters, digits or underscores is refused with 400 before billing is asked; changed, its panel (200); not finished or refused, "Nothing was changed", 409; not confirmed, its panel, 502; payments off, 303. A call to billing that throws is answered with the not-reached panel, 502, in fixed words, and logged as one fixed line naming the route and the error's class (`planRouteFailedLine`), never the error's words. If the stored billing cannot be read for `GET /account`, the page shows the plan as stored with nothing to press that needs the provider. Nothing a buyer typed and no id of Stripe's is ever in an address or a log line. Every panel is a private page built as the sign-in panels are, with one button, "Back to your account".
+
+**The card page** (`cardPage` in `src/account/plan-pages.ts`; its script `site/js/card.js`). The server makes a card set-up at Stripe for the buyer's bound customer, cards only, on every load of the page. The page shows the site's nav and footer, the heading, one sentence, a box with Stripe's publishable key and the set-up's client secret as `data-` attributes and the sentence about script inside it, an empty paragraph with `role="alert"` for a problem, and a form with the hidden form token and the hidden set-up id, both written by the server, a "Save card" button and a "Back to your account" link. It holds nothing else of the buyer's: no number, no email, no search, no plan. The script mounts Stripe's Payment Element in the box and removes the sentence; on "Save card" it asks Stripe to confirm the set-up (`confirmSetup` with `redirect: "if_required"`), and when Stripe answers with a set-up that `succeeded` or is `processing` it posts the form. A `card_error` or `validation_error` gets "That card was not accepted" in fixed words, anything else "The card fields could not be used", always as text and never Stripe's own message. It decides nothing: the server reads the set-up from Stripe, checks it is this buyer's and succeeded, and makes its card the subscription's `default_payment_method`; Stripe's own `setup_intent.succeeded` delivery does the same through the webhook, so a browser that closes between the two steps loses nothing (`docs/billing.md`). Without Stripe.js (blocked, or script off) the page keeps its sentence, and "Save card" posts a set-up that has not succeeded, which changes nothing.
 
 The fixed words, besides the design's labels:
 
@@ -103,7 +130,61 @@ The fixed words, besides the design's labels:
 
 > Alerts are not counted, and reaching the limit does not stop them.
 
-> To change or cancel Plus, text "manage plan".
+> Get Plus
+
+> Renews on {date}.
+
+> Change card
+
+> Cancel Plus (closed) / Keep Plus (open)
+
+> Plus stays on until {date}. After that your account is on Free. Searches past Free's limit are saved, not deleted.
+
+> Plus stays on until the end of the month you have paid for. After that your account is on Free. Searches past Free's limit are saved, not deleted.
+
+> Plus ends on {date}. After that your account is on Free.
+
+> Plus ends when the month you have paid for is over. After that your account is on Free.
+
+> Keep Plus
+
+> The last payment for Plus did not go through. You can change the card it is charged to.
+
+The panels (heading, then sentence; each with "Back to your account"):
+
+> Ambaron Plus. {price} a month. You pay on Stripe's page, and you can cancel on your account page whenever you like. (With the link "Continue to payment".)
+
+> Nothing was changed. Stripe, the payment provider, did not accept the change. Your plan is as it was.
+
+> Nothing was changed. Stripe, the payment provider, could not be reached just now, so your plan is as it was. Please try again in a few minutes.
+
+> Not confirmed yet. Stripe, the payment provider, has not confirmed the change. Your account page shows your plan as Stripe has it, and it updates by itself once Stripe answers.
+
+> Nothing was changed. The payment page could not be made just now. Please try again in a few minutes.
+
+> Nothing was changed. The card form could not be made just now. Please try again in a few minutes.
+
+> Card changed. Plus is now charged to the new card.
+
+> Nothing was changed. The card was not confirmed, so Plus is still charged to the card it was.
+
+> Not confirmed yet. Ambaron could not confirm the new card with Stripe just now. If Stripe accepted the card, it is applied by itself within a few minutes, and you do not need to enter it again.
+
+The card page:
+
+> Change your card
+
+> The card fields below are Stripe's. Your card number goes to Stripe and never to Ambaron.
+
+> The card fields need script, and this is the one page of your account that uses it. If they do not appear, allow script for this page and load it again.
+
+> Save card
+
+> That card was not accepted. Check the details, or use another card.
+
+> The card fields could not be used just now. Nothing was changed.
+
+The other fixed words of the page:
 
 > No cars shown yet. Ambaron texts you when one is worth a look.
 
@@ -115,9 +196,17 @@ The fixed words, besides the design's labels:
 
 ## The text
 
-One fixed wording, with the link put in by code:
+Two fixed wordings, each with the link put in by code. The form's:
 
 > Your Ambaron sign-in link: {{link}} It works once and expires in 10 minutes. If you did not ask for it, ignore this text.
+
+And the one the chat's way in (rule 3) sends, `MANAGE_PLAN_TEXT`, written beside the first in `src/account/service.ts` with the same placeholder and the same minutes (`LINK_LIFE_MINUTES`):
+
+> You can change your card or cancel Plus on your account page. Sign in here: {{link}} The link works once and expires in 10 minutes.
+
+When the limits of rule 5 are reached, the chat's way in texts billing's fixed line in its place (`MANAGE_PLAN_LIMIT_TEXT`, `docs/billing.md`, "Fixed wording"):
+
+> I've sent you a few sign-in links already. Use the newest one, or ask again later.
 
 ## The look
 
@@ -125,8 +214,8 @@ The pages of signing up and signing in are the design's sign-in page (`prototype
 
 - **Two layouts.** The forms, "Check your texts" and "One step left" have the page's column on the left and, from 960px wide, a drawn iPhone on a Dawn card on the right; a narrower window has the column alone. The texted link, a dead link, the refusal, the sign-up limit and the waitlist's pages are one panel, centred on a Dawn card.
 - **The drawn iPhone** is markup and CSS, with no script and no motion. On the sign-in pages it shows an example thread that ends with the sign-in text in the server's own words; on the sign-up form, an example first message and a car; on "One step left", a new thread with the buyer's own prepared text typed in, escaped like every value, so the drawing never shows a code that is not theirs. Its one photo is `site/img/p-01.jpg`, loaded lazily, so a phone, which does not show the drawing, does not fetch it. It is hidden from screen readers but for one text alternative.
-- **The footer** says that the listings, quotes and deal sheets on the page are illustrative examples only on the sign-up form, the sign-in form and "Check your texts", whose drawn phone shows the example car, and only from 960px wide, where the phone is drawn; the example thread's lines are the home page's hero thread, word for word (`docs/site.md`, "The two classes of page").
-- **The refusal** ("Nothing was changed") has one button back to the page the refused form was on: `/signup`, `/signin` (a sign-in form or a texted link), or `/account` (the switch and sign-out).
+- **The footer** says that the listings, quotes and deal sheets on the page are illustrative examples only on the sign-up form, the sign-in form and "Check your texts", whose drawn phone shows the example car, and only from 960px wide, where the phone is drawn; the example thread's lines are the home page's hero thread, word for word (`docs/site.md`, "The three classes of page").
+- **The refusal** ("Nothing was changed") has one button back to the page the refused form was on: `/signup`, `/signin` (a sign-in form or a texted link), or `/account` (the switch, sign-out and the plan's forms).
 - **"Check your texts" is the same bytes whatever was typed** (rule 2), and its drawn phone is the sign-in form's, unchanged, so nothing on it can read as proof that a link went out.
 - **"Continue with Google"** and its "or" are not on the pages: Google sign-in is a later piece, and it changes rules 13 to 16. A comment in each form's function says where they go.
 - **Back.** Without script nothing clears a field. The pages are `no-store`, and the email field keeps `autocomplete="email"` and the number field `autocomplete="tel"`, so a visitor who goes Back from "One step left" or "Check your texts" sees the form again with what they typed still in its field, put back by the browser (seen in Chromium). Nothing typed is ever in the address bar.
@@ -189,11 +278,14 @@ Written by the implementer of the pages (rules 1 to 14, 16 and 18), 2026-11-15. 
 - An account before the buyer's first text. Signing up only prepares the buyer's email address: the buyer becomes a customer when the buyer sends the first text, and until then nothing of theirs can be signed in to.
 - The picture on the contact card. The card is set up for the line once, outside this code, when the picture exists.
 - A real share of the contact card. The call to Linq is written from its documentation and has never run.
-- Changing a search, the buyer's preferences, managing Plus (cancel, resume, the card), the Buying Pass, or deleting their data, on the account page. It shows searches and never changes them; Plus is managed by texting "manage plan".
+- Changing a search, the buyer's preferences, the Buying Pass, or deleting their data, on the account page. It shows searches and never changes them. Google sign-in is not built either. (Managing Plus, the cancel, the resume, Get Plus and the card, is on the page since 2026-12-01: "Managing Plus" above.)
+- Showing the card Plus is charged to ("Visa ending 4242") or the next charge's amount. The page says when Plus renews or ends and offers "Change card"; it does not read the card from Stripe.
+- **Known limit: the card page makes a new card set-up at Stripe on every load**, a reload and a HEAD among them. An unused set-up stays at Stripe, unconfirmed, and charges nothing.
+- **Never run against Stripe:** the card page with Stripe.js and its fields, `confirmSetup` (called without a `return_url`, which Stripe's page asks for only for a payment method that redirects; the set-up takes cards only, whose bank step is a frame), the page under its header in a real browser (Stripe's guide lists no `style-src` for Stripe.js; whether its fields draw under `style-src 'self'` has not been seen), and Stripe's checkout sending the buyer back to `/account/plus/done`. The script has run only against a stand-in in `node:vm`.
 - A sign-in for the owner of Ambaron to read conversations in production.
 - Verifying the email address, sending anything to it, and changing it on the account page.
 - A privacy policy and terms. The site's footer links to `/terms` and `/privacy`, which a later piece builds.
-- Asking for the link in the chat.
+- Asking for a sign-in link in the chat for any reason but managing Plus. The one way in from the chat is rule 3's: the words of `docs/billing.md`, rule 11, and the `manage_plan` tool.
 - **Known limit: a search over the plan's limit still reads "Watching".** After a move from Plus to Free, a buyer can have more active searches than Free allows; the scheduled check skips every one past the plan's limit, counted oldest first (`src/searches/check.ts`, in the claim), but that rule is written inside the claim and is no function the page can call, so the page does not copy it and still tags those searches "Watching". The tag the page would give them, once the rule is a function both can use, is "Not checked on Free".
 
 ## What cannot be tried on a developer's machine
@@ -209,7 +301,7 @@ The link is built from `PUBLIC_BASE_URL`. While that is `http://localhost:3000`,
 - A confirm button on the page the link opens, so that a link preview cannot sign anyone in.
 - Signing in does not end the buyer's other sessions.
 - The wording of the text and of the sentence beside the switch.
-- The buyer cannot ask for the link in the chat.
+- The buyer can have a sign-in link texted from the chat only to manage Plus (rule 3, since 2026-12-01, the lead's design for managing Plus on the account page): a whole message of `docs/billing.md`, rule 11, or the `manage_plan` tool asks code to text one to the buyer's own number, inside the form's limits, which the two share. Until then the buyer could not ask for the link in the chat at all.
 - Signing up asks for an email address and no phone number, and the address reaches the buyer's card, unverified, through a code in their first text. (The one email field is the user's choice, from the marketing page; the rest is the lead's design.)
 - The browser that signed up is not signed in when the buyer's text arrives.
 - A sign-up lasts a day.
@@ -219,3 +311,7 @@ The link is built from `PUBLIC_BASE_URL`. While that is `http://localhost:3000`,
 - Code writes the welcome, in fixed words, and answers the sign-up text alone. (The user's decision, 2026-11-28, which replaced the model's welcome; the wording of the welcome was given by the lead.)
 - The wording of the prepared text and of the line after the card.
 - The texting consent line on "One step left" and the fixed answer to HELP: their place was decided by the lead, and their words are for the owner to approve and for counsel.
+- Managing Plus on the account page (2026-12-01; the owner asked for plan management on the account page, and the design is the lead's): "Cancel Plus" confirmed through a `<details>` that opens to one sentence and the real button, as the design's "Delete my data" does, with no script; "Keep Plus" and "Get Plus" drawn as the pill beside the plan's name, where the design draws "Manage plan", and "Change card" and "Cancel Plus" under the panel; a failed payment shown in place of every other control.
+- The checkout for Plus offered as a page of ours with one plain link, "Continue to payment", and a way back, not as a redirect to Stripe.
+- The card page: the one page behind a session that loads a script, with Stripe's own fields on a page of ours (not Stripe's hosted page), its header, and its words ("Change your card", the sentence that the fields are Stripe's, the sentence about script, "Save card" and the two problems).
+- Every sentence of "Managing Plus" above and of its panels.

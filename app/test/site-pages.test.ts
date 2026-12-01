@@ -3,12 +3,23 @@
 // home and pricing pages must and must not carry, and what the one script may not do.
 
 import { readdirSync, readFileSync } from "node:fs";
+import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { PlanManagement } from "../src/billing/plan-management.js";
 import type { Database } from "../src/db/client.js";
+import { registerAccount } from "../src/http/account.js";
+import { registerSite } from "../src/http/site.js";
 import { SITE_FOLDER, siteAssets, siteFolderTouched } from "../src/site/assets.js";
-import { PRIVATE_CSP, PUBLIC_CSP } from "../src/site/policy.js";
-import { freshDatabase, type Harness, harness } from "./helpers.js";
+import {
+  CARD_CSP,
+  PRIVATE_CSP,
+  PUBLIC_CSP,
+  registerEveryAnswersHeaders,
+  STRIPE_JS,
+} from "../src/site/policy.js";
+import { freshDatabase, type Harness, harness, setCard } from "./helpers.js";
+import { CRV, once, says, searchScript } from "./search-helpers.js";
 
 let database: Database;
 let h: Harness;
@@ -33,6 +44,9 @@ const COMING_PATHS: string[] = [];
 const PRIVATE_GETS = ["/signup", "/signin", `/sign-in-link/${"x".repeat(43)}`, "/account"];
 PRIVATE_GETS.push(`/dealer-invite/${"x".repeat(43)}`, `/dealer-confirm/${"x".repeat(43)}`);
 PRIVATE_GETS.push(`/join/${"x".repeat(43)}`);
+// The plan's two GETs. Without a session the card page is an ordinary private answer (a redirect
+// to sign in): only the card page itself, behind a session, carries the card class's header.
+PRIVATE_GETS.push("/account/plus/done", "/account/card");
 
 /**
  * Every path that answers a form, each with the class its answer leaves with: all private, the
@@ -49,6 +63,10 @@ const PRIVATE_POSTS = [
   `/dealer-invite/${"x".repeat(43)}`,
   `/dealer-confirm/${"x".repeat(43)}`,
   "/calculator",
+  "/account/plan/cancel",
+  "/account/plan/resume",
+  "/account/plus",
+  "/account/card/done",
 ];
 
 function form(fields: Record<string, string>): RequestInit {
@@ -74,7 +92,13 @@ function ids(html: string): Set<string> {
 }
 
 describe("the headers of each class of page", () => {
-  it("are the two fixed policies", () => {
+  it("are the three fixed policies", () => {
+    // The card page's: the private class's, plus exactly Stripe's list for Stripe.js with cards
+    // only, and our own script.
+    expect(CARD_CSP).toBe(
+      "default-src 'none'; script-src 'self' https://js.stripe.com https://*.js.stripe.com; frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com; connect-src https://api.stripe.com; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    );
+    expect(STRIPE_JS).toBe("https://js.stripe.com/endive/stripe.js");
     expect(PUBLIC_CSP).toBe(
       "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'",
     );
@@ -98,6 +122,7 @@ describe("the headers of each class of page", () => {
     for (const path of PRIVATE_GETS) {
       const response = await h.ambaron.http.request(path);
       expect(response.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
+      expect(response.headers.get("content-security-policy"), path).not.toContain("script-src");
       expect(response.headers.get("x-content-type-options"), path).toBe("nosniff");
       expect(response.headers.get("referrer-policy"), path).toBe("no-referrer");
       expect(response.headers.get("cache-control"), path).toBe("no-store");
@@ -353,6 +378,7 @@ describe("a private page as served", () => {
       const response = await h.ambaron.http.request(path, form({}));
       expect(response.status, path).toBeLessThan(500);
       expect(response.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
+      expect(response.headers.get("content-security-policy"), path).not.toContain("script-src");
       expect(response.headers.get("x-content-type-options"), path).toBe("nosniff");
       expect(response.headers.get("referrer-policy"), path).toBe("no-referrer");
       expect(response.headers.get("cache-control"), path).toBe("no-store");
@@ -372,6 +398,10 @@ describe("a form refused as from another site", () => {
     [`/sign-in-link/${"x".repeat(43)}`]: "/signin",
     "/account/improve": "/account",
     "/signout": "/account",
+    "/account/plan/cancel": "/account",
+    "/account/plan/resume": "/account",
+    "/account/plus": "/account",
+    "/account/card/done": "/account",
     "/waitlist/state": "/",
     [`/join/${"x".repeat(43)}`]: "/",
     "/calculator": "/calculator",
@@ -686,5 +716,130 @@ describe("the one script", () => {
     expect(script).not.toMatch(/email/i);
     expect(script).not.toContain(".value");
     expect(script).not.toMatch(/setAttribute\(\s*["']style|innerHTML|outerHTML|insertAdjacentHTML/);
+  });
+});
+
+// The third class (src/site/policy.ts): the card page, the one page behind a session that loads a
+// script. Built here from the app's own account service with a hand-made PlanManagement, since a
+// card set-up needs the payment provider.
+describe("the card page", () => {
+  const SETUP = "seti_1SitePages_7";
+  const SECRET = `${SETUP}_secret_k`;
+  const KEY = "pk_test_site";
+  const plans: PlanManagement = {
+    planBilling: async () => ({
+      connected: true,
+      hasProviderCustomer: true,
+      status: "active",
+      endsAtPeriodEnd: false,
+      periodEndsAt: new Date("2026-12-28T15:00:00Z"),
+      cardForm: true,
+    }),
+    cancelAtPeriodEnd: async () => "refused",
+    resume: async () => "not_confirmed",
+    refresh: async () => true,
+    plusCheckout: async () => ({ kind: "failed" }),
+    cardSetup: async () => ({
+      kind: "ready",
+      setupId: SETUP,
+      clientSecret: SECRET,
+      publishableKey: KEY,
+    }),
+    applyCard: async () => "not_finished",
+  };
+
+  /** A buyer with a search and an email, signed in: their cookie and what the page must not show. */
+  async function signedIn() {
+    const buyers = harness(database, {
+      script: searchScript({ "find me a cr-v": once("save_search", CRV) }),
+    });
+    const phone = "+12025559911";
+    await says(buyers, phone, "hi");
+    await says(buyers, phone, "find me a cr-v");
+    await setCard(await buyers.scopeFor(phone), { email: "card-page@example.com" });
+    await buyers.ambaron.http.request("/signin", form({ phone }));
+    await buyers.ambaron.account.settled();
+    const link = buyers.messaging
+      .bodies(phone)
+      .flatMap((body) => [...body.matchAll(/\/sign-in-link\/([A-Za-z0-9_-]+)/g)])
+      .map((m) => String(m[1]))
+      .at(-1);
+    const tapped = await buyers.ambaron.http.request(`/sign-in-link/${link}`, { method: "POST" });
+    const cookie = String(tapped.headers.get("set-cookie")?.split(";")[0]);
+    const app = new Hono();
+    registerEveryAnswersHeaders(app);
+    registerSite(app, { baseUrl: "https://ambaron.test" });
+    registerAccount(app, {
+      account: buyers.ambaron.account,
+      baseUrl: "https://ambaron.test",
+      plans,
+    });
+    return { app, cookie, phone };
+  }
+
+  it("is the only page behind a session with a script: two, deferred, Stripe's then ours", async () => {
+    const { app, cookie, phone } = await signedIn();
+    const account = await app.request("/account", { headers: { cookie } });
+    const accountHtml = await account.text();
+    expect(accountHtml).toContain("Honda CR-V");
+    expect(accountHtml).not.toMatch(/<script/i);
+    expect(account.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
+    const token = String(/name="form" value="([0-9a-f]{64})"/.exec(accountHtml)?.[1]);
+
+    // Every answer of the plan's forms, signed in, is a private page with no script.
+    for (const [path, fields] of [
+      ["/account/plan/cancel", {}],
+      ["/account/plan/resume", {}],
+      ["/account/plus", {}],
+      ["/account/card/done", { setup: SETUP }],
+    ] as const) {
+      const response = await app.request(path, {
+        ...form({ form: token, ...fields }),
+        headers: { "content-type": "application/x-www-form-urlencoded", cookie },
+      });
+      expect(response.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
+      expect(await response.text(), path).not.toMatch(/<script/i);
+    }
+
+    const card = await app.request("/account/card", { headers: { cookie } });
+    expect(card.status).toBe(200);
+    expect(card.headers.get("content-security-policy")).toBe(CARD_CSP);
+    expect(card.headers.get("cache-control")).toBe("no-store");
+    expect(card.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(card.headers.get("referrer-policy")).toBe("no-referrer");
+    const html = await card.text();
+    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
+    expect(scripts.map((m) => m[0].replace(/>[\s\S]*$/, ">"))).toEqual([
+      `<script src="${STRIPE_JS}" defer>`,
+      expect.stringMatching(/^<script src="\/assets\/card\.[0-9a-f]{10}\.js" defer>$/),
+    ]);
+    // Neither is inline.
+    expect(scripts.map((m) => m[1])).toEqual(["", ""]);
+    expect(html).not.toMatch(/<style|\sstyle=|\son[a-z]+=|javascript:/i);
+    // Our script is a file the app serves as a script.
+    const ours = String(/src="(\/assets\/card\.[0-9a-f]{10}\.js)"/.exec(html)?.[1]);
+    const served = await app.request(ours);
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+
+    // Nothing of the buyer's: no phone digits, no email, no search, no plan line.
+    expect(html).not.toContain(phone.slice(-4));
+    expect(html).not.toMatch(
+      /card-page@example\.com|Honda|CR-V|33101|saved search|Ambaron Free|Ambaron Plus/,
+    );
+    // The only values written into it are the session's form token and the set-up's id, secret
+    // and the publishable key.
+    // (The site's nav carries the design's data-look; the page's own part is its <main>.)
+    const main = html.slice(html.indexOf("<main>"), html.indexOf("</main>"));
+    const values = [...main.matchAll(/\s(?:value|data-[a-z]+)="([^"]*)"/g)].map((m) => m[1]);
+    expect(values.sort()).toEqual([KEY, SECRET, SETUP, token].sort());
+
+    // A POST to its path is not the card page: it keeps the private class's header.
+    const posted = await app.request("/account/card", {
+      ...form({ form: token }),
+      headers: { "content-type": "application/x-www-form-urlencoded", cookie },
+    });
+    expect(posted.status).toBe(404);
+    expect(posted.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
   });
 });

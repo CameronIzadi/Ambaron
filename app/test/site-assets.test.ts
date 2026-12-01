@@ -61,6 +61,22 @@ describe("the site's files", () => {
     expect(assetNamed("../../package.json")).toBeUndefined();
   });
 
+  it("serve the card page's script as a script, and the layout gives scripts to a card page alone", async () => {
+    const address = assetPath("js/card.js");
+    expect(address).toMatch(/^\/assets\/card\.[0-9a-f]{10}\.js$/);
+    const response = await app().request(address);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+    for (const kind of ["public", "private"] as const) {
+      expect(() => sitePage({ title: "x", kind, body: "", scripts: ["js/card.js"] })).toThrow(
+        /only a card page/,
+      );
+    }
+    expect(() =>
+      sitePage({ title: "x", kind: "card", body: "", scripts: ["js/nothing.js"] }),
+    ).toThrow(SiteFileError);
+  });
+
   it("throws for a file a page names that does not exist", () => {
     expect(() => assetPath("css/nothing.css")).toThrow(SiteFileError);
     expect(() => assetPath("../package.json")).toThrow(SiteFileError);
@@ -145,6 +161,7 @@ describe("the site's files", () => {
       "site/css/fonts.css",
       "site/css/signin.css",
       "site/js/site.js",
+      "site/js/card.js",
       "site/img/p-01.jpg",
       "site/parts/shared/nav.html",
       "site/fonts/inter-OFL.txt",

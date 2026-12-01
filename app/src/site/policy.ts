@@ -1,4 +1,4 @@
-// The two classes of page the website has, and the headers and checks each path of either class
+// The three classes of page the website has, and the headers and checks each path of each class
 // gets. A path is registered with its class before its routes are added, so that the headers are
 // set before any handler runs and an error answer the app makes for that path carries them too.
 //
@@ -7,6 +7,8 @@
 // nothing else: no inline script or style, and the script cannot send anything anywhere.
 // Private pages (everything that answers a form or sits behind a token or a session) load no
 // script at all, and are never kept by a browser or anything in between.
+// The card page (GET /account/card) is private in every way but one: it loads Stripe.js from
+// Stripe and one script file of ours, so the buyer can type a card into Stripe's own fields.
 
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -17,7 +19,29 @@ export const PUBLIC_CSP =
 export const PRIVATE_CSP =
   "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
-export type PageKind = "public" | "private";
+/**
+ * The card page's header (`/account/card`, the one page of the third class): the private class
+ * plus exactly what Stripe's security guide lists for Stripe.js (docs.stripe.com/security/guide,
+ * read 2026-12-01), and our own script file. Left out of Stripe's list: the Google Maps hosts,
+ * which are for its Address Element, and Link's hosts, since the set-up takes cards only.
+ * `hooks.stripe.com` is the frame a bank's 3-D Secure step is shown in. `connect-src` names only
+ * Stripe's API, which Stripe.js calls from its own frames; our script makes no request.
+ */
+export const CARD_CSP =
+  "default-src 'none'; script-src 'self' https://js.stripe.com https://*.js.stripe.com; frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com; connect-src https://api.stripe.com; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+/**
+ * Stripe.js, loaded from Stripe itself and never copied into the site, as Stripe requires
+ * (docs.stripe.com/js/including). The versioned address Stripe's pages gave on 2026-12-01
+ * (docs.stripe.com/sdks/stripejs-versioning); its version fixes the API version its own requests use.
+ */
+export const STRIPE_JS = "https://js.stripe.com/endive/stripe.js";
+
+/**
+ * "public" and "private" as above. "card" is the one page behind a session that loads a script:
+ * the card page, which shows Stripe's own card fields. It is private in every other way.
+ */
+export type PageKind = "public" | "private" | "card";
 
 /** A form here is a few short fields. Anything larger is turned away before it is read. */
 export const MAX_FORM_BYTES = 8 * 1024;
@@ -120,10 +144,17 @@ export function registerPagePath(
   policy: PagePolicy,
 ): void {
   app.use(path, async (c, next) => {
-    c.header("Content-Security-Policy", kind === "public" ? PUBLIC_CSP : PRIVATE_CSP);
+    // A card path is registered after the private pattern it falls under, so its header replaces
+    // the private one, and only for the page itself: anything else asked of the path (a POST, a
+    // method no route takes) keeps the private class's header.
+    const page = c.req.method === "GET" || c.req.method === "HEAD";
+    c.header(
+      "Content-Security-Policy",
+      kind === "public" ? PUBLIC_CSP : kind === "card" && page ? CARD_CSP : PRIVATE_CSP,
+    );
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
-    if (kind === "private") {
+    if (kind !== "public") {
       // A form, an answer to one, or a page behind a link or a session. None of it should be
       // kept by a browser or anything in between.
       c.header("Cache-Control", "no-store");

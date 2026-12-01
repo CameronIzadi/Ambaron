@@ -5,17 +5,85 @@
 // A private page (src/site/policy.ts): no script, no inline style, nothing from another site.
 // Every word is fixed here, and every value that is not (the number, the email, the searches and
 // the cars, which came from a listings provider) goes through escapeHtml. The page is a plain
-// function of its view (src/account/account-view.ts), and it only shows: the forms on it are
-// the switch and signing out, which post exactly as they did before the design.
+// function of its view (src/account/account-view.ts) and of what billing stored of the buyer's
+// Plus (PlanBilling). It changes nothing itself: its forms are the switch, signing out, and the
+// plan's buttons (Get Plus, Cancel Plus, Keep Plus), each a plain POST with the session's form
+// token to a route that asks the payment provider (src/http/account.ts). "Change card" is a link to
+// the card page. The <details> that opens "Cancel Plus" needs no script.
 
+import type { PlanBilling } from "../billing/plan-management.js";
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
 import { PAGE_PATHS } from "../site/parts.js";
+import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import type { AccountFacts, PlanFacts, SearchFacts, ShownCar } from "./account-view.js";
 
 export interface AccountView extends AccountFacts {
   /** What every form on the page carries back: the session's form token. */
   formToken: string;
+  /** What the payment provider said of the buyer's Plus when last asked, as stored. */
+  billing: PlanBilling;
+}
+
+/** The answer of planBilling when payments are off: the page offers nothing that needs them. */
+export const BILLING_OFF: PlanBilling = {
+  connected: false,
+  hasProviderCustomer: false,
+  status: "none",
+  endsAtPeriodEnd: false,
+  periodEndsAt: undefined,
+  cardForm: false,
+};
+
+/** Said under the plan's line while the subscription's last payment has failed. */
+export const PAST_DUE_LINE =
+  "The last payment for Plus did not go through. You can change the card it is charged to.";
+
+/** The plan's dates and the controls' sentences, each with its date or in its words without one. */
+export function renewsLine(date: string): string {
+  return `Renews on ${date}.`;
+}
+
+export function endsLine(date: string | undefined): string {
+  return date === undefined
+    ? "Plus ends when the month you have paid for is over. After that your account is on Free."
+    : `Plus ends on ${date}. After that your account is on Free.`;
+}
+
+export function cancelSentence(date: string | undefined): string {
+  return `Plus stays on until ${date ?? "the end of the month you have paid for"}. After that your account is on Free. Searches past Free's limit are saved, not deleted.`;
+}
+
+/**
+ * A date as the buyer reads it: "December 28", on the buyer's own clock, with the year only when it
+ * is not this year there ("January 3, 2028"). A timezone the formatter does not know is read as the
+ * default one, as the month's count would be.
+ */
+export function planDate(at: Date, now: Date, timezone: string): string {
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
+  } catch {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone: DEFAULT_TIMEZONE,
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
+  }
+  const parts = (instant: Date) => {
+    const all = format.formatToParts(instant);
+    const part = (type: Intl.DateTimeFormatPartTypes) =>
+      all.find((one) => one.type === type)?.value ?? "";
+    return { year: part("year"), monthDay: `${part("month")} ${part("day")}` };
+  };
+  const when = parts(at);
+  return when.year === parts(now).year ? when.monthDay : `${when.monthDay}, ${when.year}`;
 }
 
 /** The sentence beside the switch (docs/account.md, rule 8). */
@@ -66,27 +134,109 @@ function figure(used: number, of: number): string {
   return `<b>${used.toLocaleString("en-US")}</b> of ${of.toLocaleString("en-US")}`;
 }
 
-function planGroup(plan: PlanFacts): string {
+/** A form of one button drawn as the pill beside the plan's name: Get Plus or Keep Plus. */
+function pillForm(action: string, words: string, token: string): string {
+  return `<form class="kt-account__pillform" method="post" action="${action}">
+<input type="hidden" name="form" value="${token}">
+<button class="kt-account__pill" type="submit">${words}</button>
+</form>`;
+}
+
+/** The plan's controls: the pill beside its name, its status lines, and the row under the panel. */
+interface PlanControls {
+  pill: string;
+  lines: string[];
+  below: string;
+}
+
+/**
+ * What the plan block offers, from the stored plan and what the provider said when last asked. The
+ * page never decides a plan: every button posts to a route that asks the provider, and the page the
+ * buyer comes back to shows what is stored.
+ */
+function planControls(view: AccountView, token: string): PlanControls {
+  const { plan, billing } = view;
+  const live = billing.connected && billing.hasProviderCustomer;
+  const date =
+    billing.periodEndsAt === undefined
+      ? undefined
+      : planDate(billing.periodEndsAt, view.now, view.timezone);
+  const changeCard =
+    live && billing.cardForm
+      ? '<a class="btn btn--line btn--sm" href="/account/card">Change card</a>'
+      : "";
+  const row = (inside: string) =>
+    inside === ""
+      ? ""
+      : `<div class="kt-account__manage">
+<div class="kt-account__acts">
+${inside}
+</div>
+</div>`;
+
+  // A failed payment comes first whatever plan is stored: the one thing to do is change the card.
+  if (live && billing.status === "past_due") {
+    return { pill: "", lines: [PAST_DUE_LINE], below: row(changeCard) };
+  }
+  if (plan.plan !== "plus") {
+    return {
+      pill: billing.connected
+        ? pillForm("/account/plus", "Get Plus", token)
+        : `<a class="kt-account__pill" href="${PAGE_PATHS.pricing}">See Plus</a>`,
+      lines: [],
+      below: "",
+    };
+  }
+  if (!live) {
+    // Plus with payments off, or with no customer of the provider on record: nothing to press.
+    return { pill: "", lines: [], below: "" };
+  }
+  if (billing.endsAtPeriodEnd) {
+    return {
+      pill: pillForm("/account/plan/resume", "Keep Plus", token),
+      lines: [endsLine(date)],
+      below: row(changeCard),
+    };
+  }
+  // Renewing. "Cancel Plus" is the design's delete block: a <details> whose summary turns into
+  // "Keep Plus" when open, with the sentence and the real button shown under the row, so it works
+  // with no script. Where a browser cannot read :has() the sentence and the button stay shown.
+  return {
+    pill: "",
+    lines: date === undefined ? [] : [renewsLine(date)],
+    below: `<div class="kt-account__manage kt-account__end">
+<div class="kt-account__acts">
+${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel">
+<summary class="btn btn--sm kt-account__danger"><span class="kt-account__when-closed">Cancel Plus</span><span class="kt-account__when-open">Keep Plus</span></summary>
+</details>
+</div>
+<form class="kt-account__confirm" method="post" action="/account/plan/cancel">
+<input type="hidden" name="form" value="${token}">
+<p class="kt-account__desc">${escapeHtml(cancelSentence(date))}</p>
+<span><button class="btn btn--sm kt-account__yes" type="submit">Cancel Plus</button></span>
+</form>
+</div>`,
+  };
+}
+
+function planGroup(view: AccountView, token: string): string {
+  const plan = view.plan;
   const plus = plan.plan === "plus";
-  // Managing Plus on this page (cancel, resume, the card) is the next piece: its button goes
-  // beside the name, where the design draws "Manage plan". Until then nothing here suggests the
-  // plan can be changed on the page, and the line under the panel says how it is done today.
-  const action = plus
-    ? ""
-    : `<a class="kt-account__pill" href="${PAGE_PATHS.pricing}">See Plus</a>`;
+  const controls = planControls(view, token);
   const used = plan.textsUsed;
   const allowed = plan.textsAllowed;
+  // The id is where every plan route sends the buyer back to (PLAN_DONE in src/http/account.ts).
   // The Buying Pass's block goes after the panel once passForAccount is merged: nothing yet.
-  return `<section class="kt-account__group" aria-labelledby="account-plan">
+  return `<section class="kt-account__group" id="plan" aria-labelledby="account-plan">
 <h2 class="kt-account__label" id="account-plan">Plan</h2>
 <div class="kt-account__card">
 <div class="kt-account__plan">
 <div class="kt-account__planhead">
 <h3 class="kt-account__planname">${plus ? "Ambaron Plus" : "Ambaron Free"}</h3>
-${action}
+${controls.pill}
 </div>
 <p class="kt-account__plansub">${escapeHtml(planLine(plan))}</p>
-<div class="kt-account__panel">
+${controls.lines.map((line) => `<p class="kt-account__plansub">${escapeHtml(line)}</p>\n`).join("")}<div class="kt-account__panel">
 <div class="kt-account__usage">
 <div class="kt-account__usehead">
 <span>Texts this month</span>
@@ -104,7 +254,7 @@ ${action}
 <span class="kt-account__fig kt-account__fig--plain">${checksADay(plan.checksPerDay)}</span>
 </div>
 </div>
-${plus ? '<p class="kt-account__note">To change or cancel Plus, text &quot;manage plan&quot;.</p>' : ""}
+${controls.below}
 </div>
 </div>
 </section>`;
@@ -224,7 +374,7 @@ export function accountPage(view: AccountView): string {
 <h1 class="h2" id="account-title">Your account</h1>
 <p class="kt-account__who">Signed in as <span class="kt-account__mono">${escapeHtml(view.maskedPhone ?? "(no number on file)")}</span></p>
 </header>
-${planGroup(view.plan)}
+${planGroup(view, token)}
 ${searchesGroup(view.searches, view.searchesKept)}
 ${privacyGroup(view.improvementOn, token)}
 ${accountGroup(view, token)}

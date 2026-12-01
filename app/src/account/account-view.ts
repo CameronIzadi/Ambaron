@@ -80,6 +80,10 @@ export interface AccountFacts {
   searches: SearchFacts[];
   /** How many active and paused searches the buyer has, shown or not. */
   searchesKept: number;
+  /** The buyer's clock, which the month's count is read on and the plan's dates are written on. */
+  timezone: string;
+  /** When the page was read: a date is written with its year only when that is not this year. */
+  now: Date;
 }
 
 /** At most this many searches are listed on the page: running ones first, then paused ones. */
@@ -234,5 +238,7 @@ export async function readAccountView(
     },
     searches,
     searchesKept: Math.max(Number(kept?.total ?? 0), searches.length),
+    timezone,
+    now: input.now,
   };
 }

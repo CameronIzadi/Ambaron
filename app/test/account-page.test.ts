@@ -8,10 +8,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type AccountView,
   accountPage,
+  BILLING_OFF,
   barStep,
   moreSearchesSentence,
+  planDate,
 } from "../src/account/account-page.js";
 import { monthStartOnClock, textsRunSince } from "../src/billing/meter.js";
+import type { PlanBilling } from "../src/billing/plan-management.js";
 import type { Database } from "../src/db/client.js";
 import { customers, listings, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
@@ -145,13 +148,17 @@ describe("the account page of a buyer on Free", () => {
     expect(cars).toHaveLength(3);
 
     const html = await accountHtml(h, await signIn(h, phone));
-    // The plan, its one line and the one link: to the pricing page, and nothing that changes it.
+    // The plan, its one line and its one button: payments are connected (the stand-in), so the
+    // pill is a form that asks for a checkout, and nothing else changes the plan.
     expect(html).toContain('<h3 class="kt-account__planname">Ambaron Free</h3>');
-    expect(html).toContain('<a class="kt-account__pill" href="/pricing">See Plus</a>');
+    expect(html).toMatch(
+      /<form class="kt-account__pillform" method="post" action="\/account\/plus">\n<input type="hidden" name="form" value="[0-9a-f]{64}">\n<button class="kt-account__pill" type="submit">Get Plus<\/button>\n<\/form>/,
+    );
+    expect(html).not.toContain("See Plus");
     expect(html).toContain(
       '<p class="kt-account__plansub">One saved search, checked once a day</p>',
     );
-    expect(html).not.toMatch(/manage plan|Manage plan|cancel/i);
+    expect(html).not.toMatch(/manage plan|cancel plus|keep plus|change card/i);
     // Two texts started a model run: "hi" and the search.
     expect(html).toContain(figureRow("Texts this month", 2, 30));
     expect(html).toContain(
@@ -185,8 +192,9 @@ describe("the account page of a buyer on Free", () => {
     expect(html).toContain(
       '<p class="kt-account__foot">To change or stop a search, text Ambaron.</p>',
     );
-    // The page shows the search and never changes it: the switch and signing out are its forms.
-    expect(html.match(/<form /g)).toHaveLength(2);
+    // The page shows the search and never changes it: Get Plus, the switch and signing out are its
+    // forms.
+    expect(html.match(/<form /g)).toHaveLength(3);
     // No Buying Pass, no plan management and no deletion yet.
     expect(html).not.toMatch(/Buying Pass|Delete my data/);
   });
@@ -238,11 +246,10 @@ describe("the account page of a buyer on Plus", () => {
     expect(html).toContain(
       '<p class="kt-account__plansub">$20 a month. Up to five saved searches, checked twice a day</p>',
     );
-    // No button to change the plan yet: one line on how it is done today.
+    // Plus written straight into the plan column, with no customer of the payment provider on
+    // record: nothing to press, and the old line about texting "manage plan" is gone.
     expect(html).not.toContain("kt-account__pill");
-    expect(html).toContain(
-      '<p class="kt-account__note">To change or cancel Plus, text &quot;manage plan&quot;.</p>',
-    );
+    expect(html).not.toMatch(/manage plan|Cancel Plus|Keep Plus|Change card|Renews on/);
     // Four texts were answered by a model. A paused search takes no place under the limit.
     expect(await textsThisMonth(h, scope)).toBe(4);
     expect(html).toContain(figureRow("Texts this month", 4, 150));
@@ -556,6 +563,9 @@ describe("the page as a function of its view", () => {
     },
     searches: [],
     searchesKept: 0,
+    timezone: "America/New_York",
+    now: new Date("2026-12-01T15:00:00Z"),
+    billing: BILLING_OFF,
     ...over,
   });
 
@@ -629,5 +639,180 @@ describe("the page as a function of its view", () => {
     expect(html).toContain(
       '<li class="kt-account__car">\n<p class="kt-account__carname">2022 Honda CR-V</p>\n\n\n</li>',
     );
+  });
+
+  // The plan block in each state (docs/account.md, "The account page"), with its exact words.
+  describe("the plan block", () => {
+    const TOKEN = "f".repeat(64);
+    const PLUS = {
+      plan: "plus" as const,
+      plusPriceDollars: 20,
+      searchesMax: 5,
+      searchesRunning: 1,
+      checksPerDay: 2,
+      textsUsed: 3,
+      textsAllowed: 150,
+    };
+    /** Stored billing of a buyer with Plus at the provider, renewing on 28 December in Miami. */
+    const paying = (over: Partial<PlanBilling> = {}): PlanBilling => ({
+      connected: true,
+      hasProviderCustomer: true,
+      status: "active",
+      endsAtPeriodEnd: false,
+      periodEndsAt: new Date("2026-12-28T15:00:00Z"),
+      cardForm: true,
+      ...over,
+    });
+    /** The plan's group, from its section to the next. */
+    const planOf = (html: string) => {
+      const start = html.indexOf('<section class="kt-account__group" id="plan"');
+      expect(start).toBeGreaterThan(-1);
+      return html.slice(start, html.indexOf("</section>", start));
+    };
+    const CHANGE_CARD = '<a class="btn btn--line btn--sm" href="/account/card">Change card</a>';
+
+    it("offers See Plus on Free while payments are off, and Get Plus once they are on", () => {
+      const off = planOf(accountPage(view()));
+      expect(off).toContain('<a class="kt-account__pill" href="/pricing">See Plus</a>');
+      expect(off).not.toMatch(/<form|Get Plus|Change card|Cancel Plus/);
+      const on = planOf(accountPage(view({ billing: { ...BILLING_OFF, connected: true } })));
+      expect(on).toContain(
+        `<form class="kt-account__pillform" method="post" action="/account/plus">\n<input type="hidden" name="form" value="${TOKEN}">\n<button class="kt-account__pill" type="submit">Get Plus</button>\n</form>`,
+      );
+      expect(on).not.toMatch(/See Plus|Change card|Cancel Plus|Renews/);
+    });
+
+    it("says when renewing Plus renews, with Change card and Cancel Plus as a details", () => {
+      const html = accountPage(view({ plan: PLUS, billing: paying() }));
+      const plan = planOf(html);
+      expect(plan).toContain(
+        '<p class="kt-account__plansub">$20 a month. Up to five saved searches, checked twice a day</p>\n<p class="kt-account__plansub">Renews on December 28.</p>',
+      );
+      expect(plan).toContain(
+        `<div class="kt-account__manage kt-account__end">
+<div class="kt-account__acts">
+${CHANGE_CARD}
+<details class="kt-account__cancel">
+<summary class="btn btn--sm kt-account__danger"><span class="kt-account__when-closed">Cancel Plus</span><span class="kt-account__when-open">Keep Plus</span></summary>
+</details>
+</div>
+<form class="kt-account__confirm" method="post" action="/account/plan/cancel">
+<input type="hidden" name="form" value="${TOKEN}">
+<p class="kt-account__desc">Plus stays on until December 28. After that your account is on Free. Searches past Free&#39;s limit are saved, not deleted.</p>
+<span><button class="btn btn--sm kt-account__yes" type="submit">Cancel Plus</button></span>
+</form>
+</div>`,
+      );
+      // No pill on renewing Plus, and nothing of the old way.
+      expect(plan).not.toContain("kt-account__pill");
+      expect(html).not.toMatch(/manage plan/i);
+      expect(html).not.toMatch(/<script/);
+    });
+
+    it("leaves out the date it does not have, and Change card when the card form is off", () => {
+      const plan = planOf(
+        accountPage(
+          view({ plan: PLUS, billing: paying({ periodEndsAt: undefined, cardForm: false }) }),
+        ),
+      );
+      expect(plan).not.toContain("Renews on");
+      expect(plan).toContain(
+        '<p class="kt-account__desc">Plus stays on until the end of the month you have paid for. After that your account is on Free. Searches past Free&#39;s limit are saved, not deleted.</p>',
+      );
+      expect(plan).not.toContain("Change card");
+      expect(plan).toContain(
+        '<div class="kt-account__acts">\n<details class="kt-account__cancel">',
+      );
+    });
+
+    it("says when Plus that is set to end ends, with Keep Plus as the pill and Change card", () => {
+      const plan = planOf(
+        accountPage(view({ plan: PLUS, billing: paying({ endsAtPeriodEnd: true }) })),
+      );
+      expect(plan).toContain(
+        '<p class="kt-account__plansub">Plus ends on December 28. After that your account is on Free.</p>',
+      );
+      expect(plan).toContain(
+        `<form class="kt-account__pillform" method="post" action="/account/plan/resume">\n<input type="hidden" name="form" value="${TOKEN}">\n<button class="kt-account__pill" type="submit">Keep Plus</button>\n</form>`,
+      );
+      expect(plan).toContain(
+        `<div class="kt-account__manage">\n<div class="kt-account__acts">\n${CHANGE_CARD}\n</div>\n</div>`,
+      );
+      expect(plan).not.toMatch(/Cancel Plus|Renews on|<details/);
+      const undated = planOf(
+        accountPage(
+          view({
+            plan: PLUS,
+            billing: paying({ endsAtPeriodEnd: true, periodEndsAt: undefined }),
+          }),
+        ),
+      );
+      expect(undated).toContain(
+        '<p class="kt-account__plansub">Plus ends when the month you have paid for is over. After that your account is on Free.</p>',
+      );
+    });
+
+    it("says a failed payment, whatever the stored plan, with Change card and nothing else", () => {
+      for (const plan of [PLUS, { ...PLUS, plan: "free" as const }]) {
+        const block = planOf(accountPage(view({ plan, billing: paying({ status: "past_due" }) })));
+        expect(block).toContain(
+          '<p class="kt-account__plansub">The last payment for Plus did not go through. You can change the card it is charged to.</p>',
+        );
+        expect(block).toContain(CHANGE_CARD);
+        expect(block).not.toMatch(/Cancel Plus|Keep Plus|Get Plus|See Plus|Renews on|Plus ends/);
+      }
+    });
+
+    it("offers nothing to press on Plus with payments off or no customer at the provider", () => {
+      for (const billing of [BILLING_OFF, paying({ hasProviderCustomer: false })]) {
+        const plan = planOf(accountPage(view({ plan: PLUS, billing })));
+        expect(plan).toContain('<h3 class="kt-account__planname">Ambaron Plus</h3>');
+        expect(plan).not.toMatch(/<form|<details|kt-account__pill|Change card|Renews on/);
+      }
+    });
+
+    it("takes the price from the settings and types no figure of its own", () => {
+      const plan = planOf(
+        accountPage(view({ plan: { ...PLUS, plusPriceDollars: 25 }, billing: paying() })),
+      );
+      expect(plan).toContain("$25 a month.");
+      expect(plan).not.toContain("$20");
+    });
+
+    it("writes a date as month and day on the buyer's clock, with the year only when it is not this year", () => {
+      const now = new Date("2026-12-01T15:00:00Z");
+      expect(planDate(new Date("2026-12-28T15:00:00Z"), now, "America/New_York")).toBe(
+        "December 28",
+      );
+      expect(planDate(new Date("2027-01-03T15:00:00Z"), now, "America/New_York")).toBe(
+        "January 3, 2027",
+      );
+      // 03:00 on 29 December in UTC is the evening of the 28th in Los Angeles.
+      const late = new Date("2026-12-29T03:00:00Z");
+      expect(planDate(late, now, "America/Los_Angeles")).toBe("December 28");
+      expect(planDate(late, now, "UTC")).toBe("December 29");
+      // The year is the buyer's: at 03:00 UTC on 1 January it is still 2026 in Los Angeles.
+      const newYear = new Date("2027-01-01T03:00:00Z");
+      const january = new Date("2027-01-15T15:00:00Z");
+      expect(planDate(january, newYear, "America/Los_Angeles")).toBe("January 15, 2027");
+      expect(planDate(january, newYear, "UTC")).toBe("January 15");
+      // A timezone the formatter does not know is read as the default one.
+      expect(planDate(late, now, "Nowhere/Atlantis")).toBe("December 28");
+      // And the page writes it on the buyer's clock.
+      const pacific = planOf(
+        accountPage(
+          view({
+            plan: PLUS,
+            timezone: "America/Los_Angeles",
+            billing: paying({ periodEndsAt: late }),
+          }),
+        ),
+      );
+      expect(pacific).toContain("Renews on December 28.");
+      const nextYear = planOf(
+        accountPage(view({ plan: PLUS, billing: paying({ periodEndsAt: january }) })),
+      );
+      expect(nextYear).toContain("Renews on January 15, 2027.");
+    });
   });
 });

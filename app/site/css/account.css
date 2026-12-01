@@ -129,6 +129,15 @@
   white-space: nowrap;
   transition: background-color 0.2s ease-in-out;
 }
+/* Get Plus and Keep Plus are a form's button drawn as the pill */
+button.kt-account__pill {
+  border: 0;
+  font-family: var(--sans);
+  cursor: pointer;
+}
+.kt-account__pillform {
+  display: inline-flex;
+}
 /* the pill is drawn small, as Lovable's Manage is; its hit area is 44px tall */
 .kt-account__pill::after {
   content: "";
@@ -402,6 +411,101 @@
   }
 }
 
+/* The plan's controls under the panel: Change card, and Cancel Plus as the design's delete block. A
+   <details> holds the first button, so it works with no script: open, its words turn to "Keep Plus"
+   and the sentence and the solid red button show under the row. Where :has() cannot be read, the
+   sentence and the button are always shown. */
+.kt-account__manage {
+  display: grid;
+  gap: 16px;
+  margin-top: 20px;
+}
+.kt-account__acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.kt-account__acts summary {
+  list-style: none;
+}
+.kt-account__acts summary::-webkit-details-marker {
+  display: none;
+}
+.kt-account__danger {
+  color: #b3261e;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px rgba(179, 38, 30, 0.42);
+}
+.kt-account__danger:hover {
+  background: rgba(179, 38, 30, 0.06);
+  color: #b3261e;
+}
+.kt-account__yes {
+  background: #b3261e;
+  color: #ffffff;
+}
+.kt-account__yes:hover {
+  background: #9a2019;
+  color: #ffffff;
+}
+.kt-account__when-open {
+  display: none;
+}
+.kt-account__cancel[open] .kt-account__when-open {
+  display: inline;
+}
+.kt-account__cancel[open] .kt-account__when-closed {
+  display: none;
+}
+.kt-account__cancel[open] summary,
+.kt-account__cancel[open] summary:hover {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+/* tinted on hover only where a pointer hovers, so a tapped button does not stay tinted */
+@media (hover: hover) {
+  .kt-account__cancel[open] summary:hover {
+    background: var(--bg-2);
+  }
+}
+.kt-account__confirm {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+.kt-account__confirm .kt-account__desc {
+  margin-top: 0;
+}
+@supports selector(:has(*)) {
+  .kt-account__confirm {
+    display: none;
+  }
+  .kt-account__end:has(details[open]) .kt-account__confirm {
+    display: grid;
+  }
+}
+
+/* The card page: Stripe's fields in the card's top box, the problem under them, the form's row */
+.kt-account__fieldbox {
+  padding: 24px;
+}
+.kt-account__fields {
+  min-height: 48px;
+}
+.kt-account__fields > .kt-account__desc {
+  margin-top: 0;
+}
+.kt-account__error {
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: #b3261e;
+}
+.kt-account__error:not(:empty) {
+  margin-top: 12px;
+}
+
 /* Phones: a row whose right side is longer than a short value stacks; the switch stays on the
    right, and the cars are one under another */
 @media (max-width: 639px) {
@@ -421,6 +525,9 @@
     padding: 12px 16px;
   }
   .kt-account__search {
+    padding: 20px 16px;
+  }
+  .kt-account__fieldbox {
     padding: 20px 16px;
   }
   .kt-account__none,

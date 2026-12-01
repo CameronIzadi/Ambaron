@@ -1,10 +1,10 @@
 # The website's public pages
 
-This is the contract for the website's public pages: the pages that hold nothing of anyone's, which a visitor reaches without signing in. Change the contract and the code together. The two classes of page (public and private), their headers and the site's files are in `src/site/policy.ts` and `src/site/assets.ts`; the private pages (signing up, signing in, the account) are in `docs/account.md`, and the pages behind a dealer's links in `docs/dealers.md`.
+This is the contract for the website's public pages: the pages that hold nothing of anyone's, which a visitor reaches without signing in. Change the contract and the code together. The three classes of page (public, private and the one card page), their headers and the site's files are in `src/site/policy.ts` and `src/site/assets.ts`; the private pages (signing up, signing in, the account) are in `docs/account.md`, and the pages behind a dealer's links in `docs/dealers.md`.
 
-## The two classes of page
+## The three classes of page
 
-Every page of the website, public or private, is one of two classes (`src/site/policy.ts`). A path gets its class from `registerPagePath(app, path, kind, policy)`, called before the path's own routes, so the headers are set before any handler runs and an error's answer on that path carries them too.
+Every page of the website is one of three classes (`src/site/policy.ts`): public, private, and the card page, which is one page. A path gets its class from `registerPagePath(app, path, kind, policy)`, called before the path's own routes, so the headers are set before any handler runs and an error's answer on that path carries them too.
 
 **Public** (holds nothing of anyone's): `/`, `/pricing`, `/calculator` (its GET), `/terms`, `/privacy`. Headers:
 
@@ -13,14 +13,16 @@ Every page of the website, public or private, is one of two classes (`src/site/p
 
 A public page loads the site's one script as a file (`<script src="/assets/site.<hash>.js" defer>`) and nothing else that runs: no inline script, no `<style>`, no `style` attribute, no inline event handler, no `javascript:` address, no `noindex`. It names no other host: every `href`, `src` and `action` is a path on this site, an anchor, `sms:` or `mailto:`. It links only to pages that answer and to anchors that exist (a form's anchor names a place on its answer: the calculator's `#result`). It works with script off: the phone menu is a `<details>`, and every form posts.
 
-**Private** (answers a form, or sits behind a token or a session): every page and every form of signing up and signing in, the account page and its switch, sign-out, the waitlist's state form and invitation, the two dealer paths, and the calculator's answer to a POST. Headers:
+**Private** (answers a form, or sits behind a token or a session): every page and every form of signing up and signing in, the account page and its switch, the plan's routes and every panel they answer with (`docs/account.md`, "Managing Plus"), sign-out, the waitlist's state form and invitation, the two dealer paths, and the calculator's answer to a POST. Headers:
 
 - `Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` (`PRIVATE_CSP`)
 - `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
 
 A private page has no script at all, no `<style>` and no `style` attribute, and carries `<meta name="robots" content="noindex">`. Every value written into it goes through `escapeHtml` (`src/site/html.ts`).
 
-**On every path of either class**, a POST whose `Sec-Fetch-Site` (or, without it, `Origin`) says it came from another site is answered 403 with a fixed page that says nothing was changed (`fromThisSite`), and a form over `MAX_FORM_BYTES` (8 KB) is answered 413 with "That form is too large." before it is read. The site's own refusal, `refusedPage(back)` in `src/account/pages.ts`, has one button back to the page the refused form was on, a fixed path the route names (`/signup`, `/signin`, `/account`, `/calculator`, or the home page by default) and never an address read from the request. The dealer paths have their own refusal (`docs/dealers.md`).
+**Card** (one page: `GET /account/card`, where a signed-in buyer on Plus types a new card into Stripe's own fields): private in every way but its script. Headers: `CARD_CSP`, which is the private policy plus `script-src 'self' https://js.stripe.com https://*.js.stripe.com`, `frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com` and `connect-src https://api.stripe.com`, exactly Stripe's list for Stripe.js with cards only; and `nosniff`, `no-referrer`, `no-store`, as a private page. `docs/account.md`, rule 11, says why each host is there. The path is registered as `card` after `/account/*` is registered private, and only the page itself (a GET or HEAD) gets the card header: a redirect or a panel the route answers with sets `PRIVATE_CSP` again, and a POST to the path keeps it. The page is built with `sitePage({ kind: "card", scripts: [STRIPE_JS, "js/card.js"] })`, the one kind of page the layout lets name scripts: two deferred `<script src>` at the end of the body, Stripe.js from `https://js.stripe.com/endive/stripe.js` (never copied into the site, as Stripe requires) and then the site's `card.js` at its hashed address. No inline script, style or event handler, and `noindex`.
+
+**On every path of any class**, a POST whose `Sec-Fetch-Site` (or, without it, `Origin`) says it came from another site is answered 403 with a fixed page that says nothing was changed (`fromThisSite`), and a form over `MAX_FORM_BYTES` (8 KB) is answered 413 with "That form is too large." before it is read. The site's own refusal, `refusedPage(back)` in `src/account/pages.ts`, has one button back to the page the refused form was on, a fixed path the route names (`/signup`, `/signin`, `/account`, `/calculator`, or the home page by default) and never an address read from the request. The dealer paths have their own refusal (`docs/dealers.md`).
 
 Every page is built with `sitePage(...)` (`src/site/layout.ts`): the head, the nav, the page's body in `<main>`, the closing with the email field when the page has one, and the footer. The head loads, in order, `fonts.css`, `base.css`, `nav.css`, `foot.css`, `close.css` with a closing, then the page's own sheets, then the script on a public page only.
 
@@ -52,6 +54,10 @@ One file, loaded deferred on public pages only. It is the design's motion, each 
 
 It may not send anything anywhere or run code it was not shipped with: no `fetch`, `XMLHttpRequest`, `sendBeacon`, `WebSocket`, `EventSource`, `import()`, `eval` or `new Function`, and the public header allows no connection (`connect-src 'none'`). It never reads a form's field (no `email`, no `.value`) and never writes a `style` attribute, `innerHTML`, `outerHTML` or `insertAdjacentHTML`; a style it changes is set through `element.style`.
 
+## The card page's script (`site/js/card.js`)
+
+A second script, for the one page of the card class and no other: `site.js` stays the public pages' one script, under its rule above. `card.js` sets Stripe's Payment Element into the card page, asks Stripe to confirm the card set-up, and posts the page's own form once Stripe says the set-up succeeded; the server reads the set-up from Stripe and decides. It has no dependency and makes no request of its own (no `fetch`, `XMLHttpRequest`, `sendBeacon`, `eval`, `document.write` or `http` address; Stripe.js makes Stripe's), reads no field's value and sets none (the set-up's id in the form is the server's), writes no markup (`textContent` only), and its two sentences are fixed words, never Stripe's message. Without Stripe.js it leaves the page as it is. `test/account-plan.test.ts` reads it for those limits and runs it in `node:vm` against a stand-in Stripe for its four paths; it has never met Stripe.
+
 ## The fonts
 
 Served by the app from `site/fonts/`, latin subsets in `woff2`, declared in `site/css/fonts.css` with `font-display: swap`. Nothing is loaded from a font host.
@@ -64,7 +70,7 @@ All three are under the SIL Open Font License 1.1. Each licence's text is beside
 
 ## Tests of the classes, the files and the pages
 
-`test/site-pages.test.ts`: the two policies as fixed strings; the public headers on every public page and the private headers on every private GET and on every path that answers a form (`PUBLIC_PATHS`, `PRIVATE_GETS`, `PRIVATE_POSTS`), and on an error's answer for a path of either class; a public page's one script, no inline script or style, no other host, links that answer and anchors that exist, the menu and forms with script off; a private page with no script or inline style; the refusal's way back for each form; the footer's line about examples on each class of page, and the drawn phone's lines; the words the home and pricing pages must and must not carry; nothing parked served; the one script's limits. `test/site-assets.test.ts`: addresses, caching, the 404, a missing file throwing, the fonts and the rewritten `url()`, no other host in a stylesheet, the folder found from the module, every file in the repository, and the parts' tokens.
+`test/site-pages.test.ts`: the three policies as fixed strings; the card page as the only page behind a session with a script (two, deferred, neither inline, Stripe's then ours), its header, and none of the buyer's things in it; the public headers on every public page and the private headers on every private GET and on every path that answers a form (`PUBLIC_PATHS`, `PRIVATE_GETS`, `PRIVATE_POSTS`), and on an error's answer for a path of either class; a public page's one script, no inline script or style, no other host, links that answer and anchors that exist, the menu and forms with script off; a private page with no script or inline style; the refusal's way back for each form; the footer's line about examples on each class of page, and the drawn phone's lines; the words the home and pricing pages must and must not carry; nothing parked served; the one script's limits. `test/site-assets.test.ts`: addresses, caching, the 404, a missing file throwing, the fonts and the rewritten `url()`, no other host in a stylesheet, the folder found from the module, every file in the repository, and the parts' tokens.
 
 ## The calculator (`/calculator`)
 
