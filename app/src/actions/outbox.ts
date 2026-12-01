@@ -66,6 +66,7 @@ import {
   ContactCardPayload,
   DealerEmailPayload,
   MessagePayload,
+  OutreachStartPayload,
   PaymentPayload,
   RefundPayload,
   SignInPayload,
@@ -143,6 +144,15 @@ export interface OutboxDeps {
    * (src/billing/pass-refunds.ts). Left out, every refund fails before anything is asked.
    */
   refunds?: PassRefunds | undefined;
+  /**
+   * What releases a plan of first emails to dealers when its outreach.start action is sent, after
+   * the buyer's tap (docs/pass.md, "Asking dealers"): the plan waiting to released, as the owner,
+   * only while its pass is live, and the same answer again for a plan already released by this
+   * action. Sending such an action sends nothing else. Left out, every one fails in fixed words
+   * (OUTREACH_NOT_RELEASED) and nothing is released, so none is ever taken for sent without a
+   * release.
+   */
+  releasePlan?: ((actionId: string) => Promise<PlanRelease>) | undefined;
   /**
    * PASS_NOTICES_AFTER_STOP: true lets the money notices go to a buyer who said STOP. Off unless
    * set, and nothing turns it on: it waits on counsel's answer about what a STOP revokes.
@@ -288,6 +298,15 @@ async function threadStillBound(
 /** The one line sent after the contact card has been shared. Fixed, written by code. */
 export const CONTACT_CARD_LINE =
   "I sent you my contact card too. Save it and you can text me here anytime.";
+
+/**
+ * What releasing a plan answered: released (now, or already by this action), or refused with the
+ * fixed words the action fails with, having changed nothing.
+ */
+export type PlanRelease = { status: "released" } | { status: "refused"; reason: string };
+
+/** Why an outreach.start action failed when nothing could release its plan. */
+export const OUTREACH_NOT_RELEASED = "the plan could not be released";
 
 /**
  * What a send hands back: the provider's reference, and what to save in the same step as
@@ -1322,7 +1341,30 @@ export class Outbox {
         return this.sendDealerEmail(scope, action);
       case "refund.make":
         return this.sendRefund(action);
+      case "outreach.start":
+        return this.sendOutreachStart(action);
     }
+  }
+
+  /**
+   * Releases the plan of first emails the buyer approved by their tap, and sends nothing: each
+   * first email is recorded later, inside dealers' hours, with its own grant. A release that was
+   * refused (the pass no longer live, say) fails the action in its fixed words and changed
+   * nothing. One that threw may have committed, so it is unknown, and housekeeping finishes it the
+   * same way, since a release is idempotent. Neither texts the buyer (recordNotice).
+   */
+  private async sendOutreachStart(action: ActionRow): Promise<Sent> {
+    const release = this.deps.releasePlan;
+    if (!release) {
+      throw new DefiniteFailure(OUTREACH_NOT_RELEASED);
+    }
+    await beforeSending(async () => OutreachStartPayload.parse(action.payload));
+    const released = await atProvider([], () => release(action.id));
+    if (released.status !== "released") {
+      throw new DefiniteFailure(released.reason);
+    }
+    // No provider is reached: the reference names what happened, for a person reading the record.
+    return { providerRef: `plan-released:${action.id}` };
   }
 
   /**
@@ -1718,6 +1760,11 @@ export class Outbox {
     // A refund that failed or could not be confirmed raises no text: the buyer was told one is
     // on its way when it was decided, and the provider's own word settles it (docs/pass.md).
     if (action.kind === "refund.make") {
+      return undefined;
+    }
+    // A plan of first emails that could not be released raises no text: the note tells the
+    // buyer's next run that no approved plan is in force, and the buyer asks again.
+    if (action.kind === "outreach.start") {
       return undefined;
     }
     // A payment is the one action left that raises a notice. Its payee was cleaned when

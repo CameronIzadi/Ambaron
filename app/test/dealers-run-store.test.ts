@@ -75,6 +75,7 @@ function setUp(over: { runsPerDay?: number; newsPerDay?: number; outboxNewsPerDa
     outbox: h.ambaron.outbox,
     timerSettings: timerSettingsFrom(h.ambaron.config),
     newsPerDay: over.newsPerDay ?? 6,
+    secondWaveMinQuotes: 2,
   });
   return { h, desk, news };
 }
@@ -248,9 +249,15 @@ describe("an email's class and the thread's", () => {
       "asked_for_phone_or_call",
       "asked_to_text",
       "needs_free_text",
+      "asked_about_ambaron",
       "no_reply",
     ]);
     expect(threadReplyOf(null, ["asked_to_text", "partial_price", "other"])).toBe("partial_price");
+    // A dealer who only asked who Ambaron is outranks no answer and nothing that carries a price
+    // or a request.
+    expect(threadReplyOf("no_reply", ["asked_about_ambaron"])).toBe("asked_about_ambaron");
+    expect(threadReplyOf("asked_about_ambaron", ["needs_free_text"])).toBe("needs_free_text");
+    expect(threadReplyOf("partial_price", ["asked_about_ambaron"])).toBe("partial_price");
     expect(threadReplyOf("car_gone", ["partial_price"])).toBe("car_gone");
     expect(threadReplyOf("no_reply", ["needs_free_text"])).toBe("needs_free_text");
     expect(threadReplyOf(null, ["other"])).toBeNull();

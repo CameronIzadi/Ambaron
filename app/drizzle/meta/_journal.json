@@ -211,6 +211,20 @@
       "when": 1796152829138,
       "tag": "0029_pass_end_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796157642199,
+      "tag": "0030_pass_outreach",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796157646562,
+      "tag": "0031_pass_outreach_rights",
+      "breakpoints": true
     }
   ]
 }

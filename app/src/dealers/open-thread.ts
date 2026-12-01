@@ -13,7 +13,7 @@ import { type BuyerPass, entitlementsFor, type PlanSettings } from "../billing/e
 import { isFloridaZip, passZipOf } from "../billing/pass-florida.js";
 import type { Config } from "../config.js";
 import type { Db, Tx } from "../db/client.js";
-import { dealers, dealerThreads, passes } from "../db/schema/pass.js";
+import { dealers, dealerThreads, type PassPlanReason, passes } from "../db/schema/pass.js";
 import { actions, customers, listings } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import { isFloridaDealerState } from "./florida.js";
@@ -36,6 +36,35 @@ export const OPEN_THREAD_REFUSED = {
 } as const;
 
 export type OpenThreadRefusal = (typeof OPEN_THREAD_REFUSED)[keyof typeof OPEN_THREAD_REFUSED];
+
+/** The code a plan's row keeps for each refusal (pass_plan_dealers.reason). */
+const PLAN_REASON_OF: Record<
+  Exclude<keyof typeof OPEN_THREAD_REFUSED, "secondWaveClosed">,
+  PassPlanReason
+> = {
+  noPass: "no_pass",
+  listing: "not_buyers_car",
+  dealerState: "dealer_not_in_florida",
+  buyerState: "buyer_not_in_florida",
+  notOnList: "not_on_list",
+  suppressed: "suppressed",
+  notReachable: "not_reachable",
+  dealersMax: "dealers_max",
+  waveFull: "wave_full",
+};
+
+/**
+ * The reason a plan's row is not asked for, from openDealerThread's refusal; undefined for the
+ * closed second wave, which leaves the row planned to be tried again later.
+ */
+export function planReasonOf(refusal: OpenThreadRefusal): PassPlanReason | undefined {
+  for (const [key, words] of Object.entries(OPEN_THREAD_REFUSED)) {
+    if (words === refusal && key !== "secondWaveClosed") {
+      return PLAN_REASON_OF[key as keyof typeof PLAN_REASON_OF];
+    }
+  }
+  return undefined;
+}
 
 /** The settings of the waves, all in the Buying Pass section (checkPassSettings). */
 export type WaveSettings = Pick<

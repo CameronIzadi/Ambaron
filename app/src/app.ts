@@ -672,6 +672,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     outbox,
     timerSettings,
     newsPerDay: config.PASS_NEWS_PER_DAY,
+    secondWaveMinQuotes: config.PASS_SECOND_WAVE_MIN_QUOTES,
     pacing: pacingSettings,
   });
   const runner = new Runner({

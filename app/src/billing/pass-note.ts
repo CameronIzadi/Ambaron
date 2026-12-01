@@ -64,6 +64,7 @@ export const THREAD_STANDS: Record<DealerReply | "none", string> = {
   opt_out: "asked not to be emailed; nothing more is sent to it",
   quote_in_attachment: "sent its price only in a file, which code cannot open yet",
   needs_free_text: "asked or said something no fixed reply answers; nothing was sent back",
+  asked_about_ambaron: "asked who Ambaron is and was told; no price yet",
 };
 
 /** Added to where a thread stands: it is closed, or of a pass that has ended. */
@@ -104,6 +105,8 @@ export function notYetTextedPhrase(kind: DealerNewsKind, topic: DealerNewsTopic 
       return "the dealer sent its price in a file code cannot open yet";
     case "needs_buyer":
       return `the dealer asked something only the buyer can answer, about ${NEEDS_BUYER_ABOUT[topic ?? "other"]}`;
+    case "second_wave":
+      return "the second group of dealers is now being emailed";
   }
 }
 

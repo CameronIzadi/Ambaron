@@ -207,6 +207,8 @@ const SCOPED_TABLES = [
   "pass_asks",
   "pass_dealers",
   "pass_notices",
+  "pass_plan_dealers",
+  "pass_plans",
   "passes",
   "run_steps",
   "runs",

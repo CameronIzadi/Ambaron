@@ -62,7 +62,8 @@ export type RunClass = (typeof RUN_CLASSES)[number];
  * classes and of what it had. A no ends the thread; a sold car ends what can be asked of it; a
  * full written quote is the goal; a partial price is part of it, and a price only in an attachment
  * may be one; then what says the dealer will not quote in writing, most definite first; then an
- * email none of the fixed replies answers. "no_reply" (piece 9's) is the least: any answer
+ * email none of the fixed replies answers; then a dealer who only asked who Ambaron is, which
+ * carries no price and no request of its own. "no_reply" (piece 9's) is the least: any answer
  * outranks it. "other" is an email's only, never a thread's.
  */
 export const THREAD_REPLY_ORDER: readonly DealerReply[] = [
@@ -76,6 +77,7 @@ export const THREAD_REPLY_ORDER: readonly DealerReply[] = [
   "asked_for_phone_or_call",
   "asked_to_text",
   "needs_free_text",
+  "asked_about_ambaron",
   "no_reply",
 ];
 
