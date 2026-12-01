@@ -15,7 +15,7 @@ So the waitlist holds people waiting for the pass in one state. Free and Plus ar
 
 ## What is stored
 
-`pass_waitlist`, one row for each person and state:
+`pass_waitlist`: one row for a signed-in buyer and a state, and for a visitor one row for every submission, so an address may have several rows for one state:
 
 | Column               | What it is                                                                                                                                                                                          |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -29,7 +29,7 @@ So the waitlist holds people waiting for the pass in one state. Free and Plus ar
 | `notified_at`        | When the notice for the state was sent. Nothing writes it yet                                                                                                                                       |
 
 - A CHECK (`pass_waitlist_values_check`, `drizzle/0042_pass_waitlist_rights.sql`): exactly one of `customer_id` and `email` is set, `email` and `email_key` are set together, `email_key` is `lower(email)`, and `state` is two capital letters.
-- Two partial unique indexes: one row for a buyer and a state, one for an address (by `email_key`) and a state. An index on `state`, and one on `(address_hash, created_at)` for the limits.
+- One partial unique index: one row for a buyer and a state. An address's rows are not unique: every submission that lands on the list is a row of its own, as on the sign-up cap's list (`docs/signup-cap.md`), so the limits, which count rows, use one place of the day's limit for a repeat as for a new address and say nothing about whether an address was known. A plain partial index on `email_key` for leaving, one on `state` for the counts, and one on `(address_hash, created_at)` for the limits. Changed on 2026-12-01 after the review: until then a visitor's repeat stored nothing and used none of the limit, so nine rows from one network address, then the target, then one more told whether the target was already listed.
 - **No run may read or write it.** Row security is on with no policy, and the run role has no grant of any kind, as `signups` and the cap's `waitlist` have none. Only `src/billing/pass-waitlist.ts` reaches it, as the owner role.
 - **An address on it is unproved, and is never an identity.** Nothing compares it with a buyer's card or a customer's identity, nothing puts it on a card, and no page or text says that an address is known. A buyer's row holds no address at all.
 - **A buyer's rows go with the buyer:** the cascade from `customers` removes them when a buyer's deletion removes the `customers` row (`docs/deletion.md`). A visitor's row that happens to hold the same address as a deleted buyer's card is not the buyer's by anything code can prove, and stays until it is left or swept.
@@ -41,9 +41,9 @@ So the waitlist holds people waiting for the pass in one state. Free and Plus ar
 1. A state that is not one the page lists, or an address `cleanSignUpEmail` does not keep: `invalid`, nothing stored.
 2. A state where the pass is on sale now: `open`, nothing stored. Whether it is on sale is one pure function, `passOpenIn(state, settings)`: Florida, and only while `PASS_SALES` is on, the same two things that decide who may buy (`isFloridaZip` and `PASS_SALES`, `docs/pass.md`). While the pass is sold nowhere, a Floridian can join for Florida too.
 3. Past the limits: `limit`, nothing stored.
-4. Otherwise the row is inserted with ON CONFLICT DO NOTHING, and the answer is `joined` whether a row was added or was there already. So a repeat changes nothing, a second person who types the same address can change nothing of the first one's row, and the caller cannot tell a new row from a repeat.
+4. Otherwise, for a visitor, a new row is inserted, with no ON CONFLICT: a repeat is a row of its own, and the answer is `joined`. Nothing is ever updated, so a second person who types the same address can change nothing of the first one's row, and the caller cannot tell a new address from a repeat, by the answer or by the limits. For a signed-in buyer the row is inserted with ON CONFLICT DO NOTHING on the buyer's and the state's unique index, and the answer is `joined` whether a row was added or was there already: a buyer's repeat stores nothing and says nothing about anyone else.
 
-A second state is a second row.
+Another state is another row.
 
 ## The limits
 
@@ -73,7 +73,7 @@ An address typed on these pages is handed to the store and nowhere else: never l
 
 ## The command
 
-`npm run dealers -- counts` shows, after the texted asks' lines and without changing them, "Waiting for the Buying Pass, joined on the website, by state:" and one line a state (" CA: 1 signed in, 2 by email"), or " none"; its `--json` form adds `passWaitlist: { byState: [{ state, buyers, visitors }] }`, most first. Counts only: no address, no buyer's id.
+`npm run dealers -- counts` shows, after the texted asks' lines and without changing them, "Waiting for the Buying Pass, joined on the website, by state:" and one line a state (" CA: 1 signed in, 2 by email"), or " none"; its `--json` form adds `passWaitlist: { byState: [{ state, buyers, visitors }] }`, most first. A visitor's address is counted once for a state however many rows it has there (distinct `email_key`), and a buyer once (distinct `customer_id`). Counts only: no address, no buyer's id.
 
 ## Every fixed sentence
 
@@ -107,11 +107,11 @@ From the research of 1 December: the companies whose state or city waitlists wer
 The piece that tells a state's list when the pass opens there reads both ways onto the list:
 
 - `pass_asks` rows with outcome `not_in_state` for the state. Such a row is a buyer's: the address is their card's `email`, which is never verified (`docs/account.md`), and a buyer with none on their card cannot be emailed.
-- `pass_waitlist` rows for the state: a visitor's `email`, or a buyer's card address for a buyer's row. One address in both tables, or on a buyer's card and a visitor's row, should get one notice.
-- One notice a row, sent once: `notified_at` is written when it is sent, under a claim taken before the request as every send of ours is, and never sent again after an unknown outcome. Housekeeping then deletes the row 30 days later.
+- `pass_waitlist` rows for the state: a visitor's `email`, or a buyer's card address for a buyer's row. An address with several rows for the state gets one notice, however many rows it has. One address in both tables, or on a buyer's card and a visitor's row, should get one notice too.
+- One notice for an address and a state, sent once: `notified_at` is written on every row of that address and state when it is sent, under a claim taken before the request as every send of ours is, and never sent again after an unknown outcome. Housekeeping then deletes the rows 30 days later.
 - Through a mail sender of its own, which does not exist yet: not the dealer channel's adapter (`docs/dealers.md`) and not the owner's (`docs/owner.md`). It carries a working way to leave (a link to `/waitlist/leave` at the least, or a one-click unsubscribe as the mail providers ask of bulk senders) and a postal address, as the law on commercial email asks.
 - The texted ask's fixed words do not promise an email today: a buyer told "not in your state yet" by text is not told they will be emailed, so the sending piece must decide whether those buyers are written to at all, and the words of the texted answer change with it if so.
 
 ## Tests
 
-`test/pass-waitlist.test.ts`: the table closed to a buyer's own run for every verb; the CHECK; the cascade; a visitor's join as stored; a repeat with one row and the same answer, in any case; a second visitor changing nothing; a second state; a buyer's join; every listed state; nothing stored for an unlisted state or an address that is not one; `open` for Florida alone with `PASS_SALES` on; the two limits; leaving by address and by buyer, with the same answer when nothing was there; the sweep and its setting; the counts. `test/pass-waitlist-pages.test.ts`: the four pages for a visitor and a signed-in buyer, their headers and no script, the form token, the typed address ignored for a buyer, nothing written back but the state, the open page, the limit's page with the header, the same bytes for a repeat and for a leave that found nothing, no typed address in a log line, an answer or a redirect, and a form from another site. `test/deletion-rows.test.ts`: a buyer's rows go with `deleteBuyer`. `test/dealers-command.test.ts`: the counts in both forms. `test/site-pages.test.ts`: the pricing page's two links, and the two paths among the private pages. `test/architecture.test.ts`, `test/deletion-coverage.test.ts`: the table's rights in the migrations and its cascade.
+`test/pass-waitlist.test.ts`: the table closed to a buyer's own run for every verb; the CHECK; the cascade; a visitor's join as stored; a visitor's repeat as a row of its own with the same answer, in any case; the review's probe (nine rows from one network address, the target, one more) answered the same whether or not the target was listed; a second visitor changing nothing; a second state; a buyer's join; every listed state; nothing stored for an unlisted state or an address that is not one; `open` for Florida alone with `PASS_SALES` on; the two limits; leaving by address and by buyer, with the same answer when nothing was there; the sweep and its setting; the counts, an address once for a state. `test/pass-waitlist-pages.test.ts`: the four pages for a visitor and a signed-in buyer, their headers and no script, the form token, the typed address ignored for a buyer, nothing written back but the state, the open page, the limit's page with the header, the same bytes for a repeat (kept as a row of its own) and for a leave that found nothing, no typed address in a log line, an answer or a redirect, and a form from another site. `test/deletion-rows.test.ts`: a buyer's rows go with `deleteBuyer`. `test/dealers-command.test.ts`: the counts in both forms. `test/site-pages.test.ts`: the pricing page's two links, and the two paths among the private pages. `test/architecture.test.ts`, `test/deletion-coverage.test.ts`: the table's rights in the migrations and its cascade.

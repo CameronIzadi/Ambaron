@@ -124,7 +124,7 @@ describe("the form, for a visitor", () => {
 });
 
 describe("joining as a visitor", () => {
-  it("lists the address for the state and answers the same bytes for a repeat, with one row", async () => {
+  it("lists the address for the state and answers the same bytes for a repeat, kept as a row of its own", async () => {
     const email = address("Rosa");
     const first = await page("/waitlist", form({ state: "CA", email }));
     expect(first.status).toBe(200);
@@ -137,10 +137,10 @@ describe("joining as a visitor", () => {
     const again = await page("/waitlist", form({ state: "CA", email: email.toUpperCase() }));
     expect(again.status).toBe(200);
     expect(again.html).toBe(first.html);
-    expect(await rowsOfEmail(email)).toHaveLength(1);
-    // A second state is a second row.
+    expect(await rowsOfEmail(email)).toHaveLength(2);
+    // Another state is another row.
     expect((await page("/waitlist", form({ state: "NJ", email }))).status).toBe(200);
-    expect((await rowsOfEmail(email)).map((row) => row.state).sort()).toEqual(["CA", "NJ"]);
+    expect((await rowsOfEmail(email)).map((row) => row.state).sort()).toEqual(["CA", "CA", "NJ"]);
   });
 
   it("stores nothing for a bad address or no state, and writes back only the state chosen", async () => {

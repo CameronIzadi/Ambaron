@@ -53,10 +53,15 @@ export function passOpenIn(state: string, settings: PassWaitlistSettings): boole
 }
 
 /**
- * Puts a person on the list for one state, as the owner role. A repeat changes nothing, and nobody
- * can change another person's row: the insert does nothing on either unique index. The limits
- * count this table's own rows made in the last day, by the network address's keyed hash and in
- * all, with the sign-up form's two numbers.
+ * Puts a person on the list for one state, as the owner role. The limits count this table's own
+ * rows made in the last day, by the network address's keyed hash and in all, with the sign-up
+ * form's two numbers.
+ *
+ * A visitor's every submission is a row of its own, as on the sign-up cap's list
+ * (docs/signup-cap.md): if a repeat stored nothing it would use none of the limit, and the limit
+ * would then tell a prober whether an address was already listed. Nobody can change another
+ * person's row, since nothing is ever updated. A buyer's row stays one for a buyer and a state:
+ * the insert does nothing on that unique index, and a buyer's repeat says nothing of anyone else.
  */
 export async function joinPassWaitlist(
   db: Db,
@@ -104,11 +109,15 @@ export async function joinPassWaitlist(
         return "limit";
       }
     }
-    // No target: a repeat meets one of the two partial unique indexes, and either is a repeat.
-    await tx
+    const insert = tx
       .insert(passWaitlist)
-      .values({ ...person, state, addressHash, createdAt: now })
-      .onConflictDoNothing();
+      .values({ ...person, state, addressHash, createdAt: now });
+    if ("customerId" in person) {
+      // The one unique index besides the key is a buyer's and a state's.
+      await insert.onConflictDoNothing();
+    } else {
+      await insert;
+    }
     return "joined";
   });
 }
@@ -148,21 +157,22 @@ export async function passWaitlistOf(db: Db, customerId: string): Promise<string
 
 /** What `npm run dealers -- counts` shows of the website's waitlist: counts only. */
 export interface PassWaitlistCounts {
-  /** Rows by state, most first, split into signed-in buyers' and visitors'. */
+  /**
+   * People by state, most first, split into signed-in buyers and visitors' addresses. An address
+   * with several rows for a state is counted once there.
+   */
   byState: { state: string; buyers: number; visitors: number }[];
 }
 
 export async function passWaitlistCounts(db: Db): Promise<PassWaitlistCounts> {
+  const buyers = sql<number>`count(distinct ${passWaitlist.customerId})::int`;
+  const visitors = sql<number>`count(distinct ${passWaitlist.emailKey})::int`;
   const rows = await systemRun(db, (tx) =>
     tx
-      .select({
-        state: passWaitlist.state,
-        buyers: sql<number>`count(${passWaitlist.customerId})::int`,
-        visitors: sql<number>`count(${passWaitlist.emailKey})::int`,
-      })
+      .select({ state: passWaitlist.state, buyers, visitors })
       .from(passWaitlist)
       .groupBy(passWaitlist.state)
-      .orderBy(desc(sql`count(*)`), asc(passWaitlist.state)),
+      .orderBy(desc(sql`${buyers} + ${visitors}`), asc(passWaitlist.state)),
   );
   return {
     byState: rows.map((row) => ({
