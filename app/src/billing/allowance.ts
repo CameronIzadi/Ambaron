@@ -16,10 +16,11 @@ import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer, threadHasOurText } from "../db/queries.js";
 import { actions, customers, type Plan } from "../db/schema.js";
+import type { Scope } from "../db/scope.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import { entitlementsFor } from "./entitlements.js";
 import { monthStartOnClock, textsRunSince } from "./meter.js";
-import type { PlanLinks } from "./types.js";
+import type { AccountLinkAnswer, PlanLinks } from "./types.js";
 import {
   allowanceNoticeFree,
   MANAGE_PLAN_LIMIT_TEXT,
@@ -170,8 +171,9 @@ export const MANAGE_PLAN_WORDS = [
 
 /**
  * Registers the plan's commands. "plus" and "upgrade": past the grace, either as a whole
- * message does what upgrade_to_plus does. A Plus buyer, or a buyer for whom no link can be
- * made, gets the past-the-grace line instead. "manage plan" and the rest of
+ * message does what upgrade_to_plus does. A Plus buyer, a buyer whose stored subscription's
+ * payment is overdue, or a buyer for whom no link can be made, gets the past-the-grace line
+ * instead. "manage plan" and the rest of
  * MANAGE_PLAN_WORDS: at any point in the month, and whatever the stored plan, they text a
  * buyer with a provider customer on record a sign-in link to their account page, where Plus is
  * managed, once the provider has been asked for the plan. While payments are off, for a buyer
@@ -208,8 +210,7 @@ export function registerPlanCommands(
       return "not_for_this_buyer";
     }
     await refreshOrGoOn(deps.plans, input.scope.customerId);
-    const link = await deps.plans.accountLink({
-      customerId: input.scope.customerId,
+    const link = await accountLinkHeld(deps.plans, input.scope, {
       conversationId: input.message.conversationId,
       key,
     });
@@ -239,6 +240,12 @@ export function registerPlanCommands(
     }
     if (!earlier.linkable) {
       // A link is never the first text of a thread: the texting provider refuses it.
+      return "not_for_this_buyer";
+    }
+    if (await deps.plans.overdue(input.scope.customerId)) {
+      // Stored Free while the provider still tries to collect a subscription for Plus: no
+      // second one is sold beside it (docs/billing.md, rule 11). The buyer gets the
+      // past-the-grace line, and "manage plan" reaches the page that changes the card.
       return "not_for_this_buyer";
     }
     // If the provider fails, this throws and the event is tried again, as any failed run is.
@@ -271,6 +278,30 @@ export async function refreshOrGoOn(plans: PlanLinks, customerId: string): Promi
       `billing: the plan could not be asked for before the account page's link (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
     );
   }
+}
+
+/**
+ * Asks for the account page's sign-in link for the scope's own buyer, once the provider has been
+ * asked. Asking the provider can take as long as the adapter's time limit, and the event may have
+ * been taken over by another worker meanwhile: so the hold is renewed through the buyer's scope
+ * first (a scoped transaction does that, and throws ClaimLost when the hold is gone, as before
+ * Billing.apply's owner write), and again inside the account service's own transaction, which is
+ * handed the claim, so a worker that lost its event makes no link and uses up no limit. The
+ * manage_plan tool asks through here too.
+ */
+export async function accountLinkHeld(
+  plans: PlanLinks,
+  scope: Scope,
+  input: { conversationId: string; key: string; runId?: string | undefined },
+): Promise<AccountLinkAnswer> {
+  await scope.run(async () => undefined);
+  return plans.accountLink({
+    customerId: scope.customerId,
+    conversationId: input.conversationId,
+    key: input.key,
+    runId: input.runId,
+    claim: scope.claim,
+  });
 }
 
 /** Writes down one fixed text for the buyer, approved by policy. Call under the buyer's lock. */
@@ -425,7 +456,8 @@ async function lookFor(
 
 /**
  * A sealed checkout link for the buyer, or undefined when none can be made: payments are off,
- * the thread has no text of ours yet (a link is never a thread's first text), or the provider
+ * the buyer's stored subscription's payment is overdue (no second one is sold beside it), the
+ * thread has no text of ours yet (a link is never a thread's first text), or the provider
  * failed. A failure is logged in fixed words and the buyer's text is still dealt with.
  */
 async function sealedLinkOrNothing(
@@ -433,6 +465,9 @@ async function sealedLinkOrNothing(
   input: GateInput,
 ): Promise<string | undefined> {
   if (!deps.plans.connected) {
+    return undefined;
+  }
+  if (await deps.plans.overdue(input.scope.customerId)) {
     return undefined;
   }
   const linkable = await input.scope.run((tx) =>

@@ -145,6 +145,18 @@ describe("the headers of each class of page", () => {
     expectPrivate(raw, "an HTTPException");
     expect(signUp).toHaveBeenCalledTimes(2);
     signUp.mockRestore();
+    // On the card page's path too: a session read that throws is answered with the private
+    // class's header, never the card class's, which only the card page itself carries.
+    const session = vi
+      .spyOn(h.ambaron.account, "session")
+      .mockRejectedValueOnce(new Error("the session store is gone"));
+    const card = await h.ambaron.http.request("/account/card", {
+      headers: { cookie: `ambaron_session=${"s".repeat(43)}` },
+    });
+    expect(card.status).toBe(500);
+    expectPrivate(card, "a thrown session read on the card page's path");
+    expect(session).toHaveBeenCalledTimes(1);
+    session.mockRestore();
     logged.mockRestore();
   });
 
@@ -424,6 +436,17 @@ describe("a form refused as from another site", () => {
       const links = [...html.matchAll(/href="([^"]*)">Go back and try again</g)].map((m) => m[1]);
       expect(links, path).toEqual([back]);
       expect(html, path).not.toContain("elsewhere");
+      // Sent back to the account page, the page is a signed-in buyer's, and its nav says so;
+      // every other refusal keeps the signed-out nav.
+      if (back === "/account") {
+        expect(html, path).toContain(
+          '<a class="kt-nav__login" href="/account" aria-current="page">Account</a>',
+        );
+        expect(html, path).not.toMatch(/>Log in<|>Get started</);
+      } else {
+        expect(html, path).toContain(">Log in</a>");
+        expect(html, path).not.toContain(">Account</a>");
+      }
     }
   });
 });
@@ -734,6 +757,7 @@ describe("the card page", () => {
       endsAtPeriodEnd: false,
       periodEndsAt: new Date("2026-12-28T15:00:00Z"),
       cardForm: true,
+      checking: false,
     }),
     cancelAtPeriodEnd: async () => "refused",
     resume: async () => "not_confirmed",

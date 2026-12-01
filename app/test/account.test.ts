@@ -27,12 +27,13 @@ import {
   customerCards,
   customerIdentities,
   customers,
+  events,
   messages,
   signinLinks,
   signups,
   webSessions,
 } from "../src/db/schema.js";
-import { systemRun } from "../src/db/scope.js";
+import { ClaimLost, systemRun } from "../src/db/scope.js";
 import { registerAccount, UNREAD_ADDRESS_LINE } from "../src/http/account.js";
 import { Vault } from "../src/secrets/vault.js";
 import { PRIVATE_CSP } from "../src/site/policy.js";
@@ -1316,25 +1317,32 @@ describe("a link to the account page asked for in the chat (rule 3)", () => {
 
   const keyFor = () => idempotencyKey("manage-command", randomUUID());
 
-  it("shares the form's limits both ways, and texts the fixed words with the link to the buyer's own number", async () => {
+  /** How many links of one way are stored for the buyer. */
+  const linksVia = (h: Harness, customerId: string, via: "form" | "chat") =>
+    systemRun(h.ambaron.db, (tx) =>
+      tx.$count(signinLinks, and(eq(signinLinks.customerId, customerId), eq(signinLinks.via, via))),
+    );
+
+  it("leaves the chat's links working when the form has used up its own, and texts the fixed words with the link to the buyer's own number", async () => {
     const { h, phone, customerId } = await withCustomer();
     const conversationId = await threadOf(h, phone);
     const scope = await h.scopeFor(phone);
-    await askForLink(h, phone);
-    await askForLink(h, phone);
-    // The third of the hour, asked in the chat.
-    const third = await h.ambaron.account.accountLink({
-      customerId,
-      conversationId,
-      key: keyFor(),
-    });
-    if (third.kind !== "recorded") {
-      throw new Error("the third link of the hour was refused");
+    // Anyone can type the buyer's number into the form: three in an hour, then the form's fourth
+    // is refused.
+    for (let i = 0; i < LINKS_PER_HOUR + 1; i += 1) {
+      await askForLink(h, phone);
     }
-    expect(third.action).toMatchObject({ kind: "signin.link", status: "approved", runId: null });
+    expect(linkTokens(h, phone)).toHaveLength(LINKS_PER_HOUR);
+    expect(await linksVia(h, customerId, "form")).toBe(LINKS_PER_HOUR);
+    // The buyer's own text still gets one.
+    const chat = await h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() });
+    if (chat.kind !== "recorded") {
+      throw new Error("the chat's link was refused by the form's limit");
+    }
+    expect(chat.action).toMatchObject({ kind: "signin.link", status: "approved", runId: null });
     // Recorded, not sent: the caller sends it.
-    expect(linkTokens(h, phone)).toHaveLength(2);
-    await h.ambaron.outbox.dispatch(scope, third.action.id);
+    expect(linkTokens(h, phone)).toHaveLength(LINKS_PER_HOUR);
+    await h.ambaron.outbox.dispatch(scope, chat.action.id);
     const token = linkTokens(h, phone).at(-1);
     expect(h.messaging.bodies(phone).at(-1)).toBe(
       `You can change your card or cancel Plus on your account page. Sign in here: https://ambaron.test/sign-in-link/${token} The link works once and expires in 10 minutes.`,
@@ -1342,38 +1350,121 @@ describe("a link to the account page asked for in the chat (rule 3)", () => {
     expect(MANAGE_PLAN_TEXT).toBe(
       "You can change your card or cancel Plus on your account page. Sign in here: {{secret:signin_link}} The link works once and expires in 10 minutes.",
     );
-    expect(third.action.payload.body).toBe(MANAGE_PLAN_TEXT);
-    expect(JSON.stringify(third.action)).not.toContain(String(token));
+    expect(chat.action.payload.body).toBe(MANAGE_PLAN_TEXT);
+    expect(JSON.stringify(chat.action)).not.toContain(String(token));
     const [link] = await systemRun(h.ambaron.db, (tx) =>
       tx
         .select()
         .from(signinLinks)
         .where(eq(signinLinks.tokenHash, sha256Hex(String(token)))),
     );
+    expect(link?.via).toBe("chat");
     expect(link && link.expiresAt.getTime() - link.createdAt.getTime()).toBe(
       LINK_LIFE_MINUTES * 60_000,
     );
-
-    // A fourth, from the chat or from the form, is refused: the limit is one for both.
+    // The chat's own limit: two more, then its fourth in the hour is refused.
+    for (let i = 1; i < LINKS_PER_HOUR; i += 1) {
+      const more = await h.ambaron.account.accountLink({
+        customerId,
+        conversationId,
+        key: keyFor(),
+      });
+      expect(more.kind).toBe("recorded");
+    }
     expect(
       await h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() }),
     ).toEqual({ kind: "limit" });
+    expect(await linksVia(h, customerId, "chat")).toBe(LINKS_PER_HOUR);
+    // And the form's stays refused.
     await askForLink(h, phone);
-    expect(linkTokens(h, phone)).toHaveLength(LINKS_PER_HOUR);
+    expect(await linksVia(h, customerId, "form")).toBe(LINKS_PER_HOUR);
+  });
 
-    // An hour on, a link from the chat counts against the form's next ones too.
-    h.clock.advanceMinutes(61);
-    for (let i = 0; i < LINKS_PER_HOUR - 1; i += 1) {
+  it("leaves the form's links working when the chat has used up its own", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    const conversationId = await threadOf(h, phone);
+    for (let i = 0; i < LINKS_PER_HOUR; i += 1) {
+      const asked = await h.ambaron.account.accountLink({
+        customerId,
+        conversationId,
+        key: keyFor(),
+      });
+      expect(asked.kind).toBe("recorded");
+    }
+    expect(
+      await h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() }),
+    ).toEqual({ kind: "limit" });
+    // The form's three are its own.
+    for (let i = 0; i < LINKS_PER_HOUR + 1; i += 1) {
       await askForLink(h, phone);
     }
-    const last = await h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() });
-    expect(last.kind).toBe("recorded");
+    expect(linkTokens(h, phone)).toHaveLength(LINKS_PER_HOUR);
+    expect(await linksVia(h, customerId, "form")).toBe(LINKS_PER_HOUR);
+    expect(await linksVia(h, customerId, "chat")).toBe(LINKS_PER_HOUR);
+    // The day's limit is each way's own too: a day of the chat's asks leaves it at ten.
+    let chatMade = LINKS_PER_HOUR;
+    for (let hour = 0; hour < 4; hour += 1) {
+      h.clock.advanceMinutes(61);
+      for (let i = 0; i < LINKS_PER_HOUR; i += 1) {
+        const asked = await h.ambaron.account.accountLink({
+          customerId,
+          conversationId,
+          key: keyFor(),
+        });
+        if (asked.kind === "recorded") chatMade += 1;
+      }
+    }
+    expect(chatMade).toBe(LINKS_PER_DAY);
+    expect(await linksVia(h, customerId, "chat")).toBe(LINKS_PER_DAY);
+    // While the form, at its hour's start again, makes its next one.
     await askForLink(h, phone);
+    expect(await linksVia(h, customerId, "form")).toBe(LINKS_PER_HOUR + 1);
+  });
+
+  it("lets the form and the chat pressed together pass neither way's limit: they take turns under the buyer's lock", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    const conversationId = await threadOf(h, phone);
+    // Each way one short of the hour's limit.
+    for (let i = 0; i < LINKS_PER_HOUR - 1; i += 1) {
+      await askForLink(h, phone);
+      await h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() });
+    }
+    // Two of each way at once.
+    h.ambaron.account.requestLink(phone);
+    h.ambaron.account.requestLink(phone);
+    const asked = await Promise.all([
+      h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() }),
+      h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() }),
+    ]);
+    await h.ambaron.account.settled();
+    expect(asked.map((one) => one.kind).sort()).toEqual(["limit", "recorded"]);
+    expect(await linksVia(h, customerId, "form")).toBe(LINKS_PER_HOUR);
+    expect(await linksVia(h, customerId, "chat")).toBe(LINKS_PER_HOUR);
+  });
+
+  it("makes no link, and uses up no limit, for a worker whose hold on its event was taken over", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    const conversationId = await threadOf(h, phone);
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ id: events.id, attempts: events.attempts })
+        .from(events)
+        .where(eq(events.customerId, customerId))
+        .limit(1),
+    );
+    if (!event) {
+      throw new Error("the buyer has no event");
+    }
+    // The event is no longer this worker's: its attempt was taken on by another.
+    const claim = { eventId: event.id, attempt: event.attempts + 1, now: () => h.clock.now() };
+    await expect(
+      h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor(), claim }),
+    ).rejects.toBeInstanceOf(ClaimLost);
     expect(
       await systemRun(h.ambaron.db, (tx) =>
         tx.$count(signinLinks, eq(signinLinks.customerId, customerId)),
       ),
-    ).toBe(2 * LINKS_PER_HOUR);
+    ).toBe(0);
   });
 
   it("answers what was recorded under the caller's key and makes no second link, and refuses a key another buyer's action holds", async () => {

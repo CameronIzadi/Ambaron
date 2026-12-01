@@ -2,10 +2,14 @@
 // account page"). Every word is fixed here, and every value that is not (the checkout's address,
 // the card set-up's id and secret, the publishable key) goes through escapeHtml.
 //
-// The panels are private pages built as the sign-in pages' panels are (panelPage), each with one
-// button back to the account page. The card page is the one page of the "card" class
+// The panels are private pages drawn as the sign-in pages' panels are, with the signed-in nav, each
+// with one button back to the account page. The card page is the one page of the "card" class
 // (src/site/policy.ts): it loads Stripe.js from Stripe and site/js/card.js, and shows nothing of
 // the buyer's, only what Stripe's fields need and what its form carries back.
+//
+// A panel says only what the route knows: whether a request to change anything was sent, and what
+// the provider answered. It never says the plan is as it was, since billing asks the provider
+// again after every request and the account page shows what it last reported.
 
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
@@ -15,9 +19,20 @@ import { panelPage } from "./pages.js";
 /** The one way back from every panel here. */
 const BACK = '<a class="btn btn--lg btn--block" href="/account">Back to your account</a>';
 
-function panel(title: string, heading: string, sentence: string): string {
-  return panelPage(
-    `${title} | Ambaron`,
+/**
+ * One panel, centred on a Dawn card: the sign-in pages' panelPage (src/account/pages.ts) for a
+ * buyer who is signed in. Every page here is answered behind a session, so the nav shows Account,
+ * as the account page and the card page do, and never "Log in" or "Get started". `heading` is
+ * fixed words; `inner` is written as given, and its caller escapes every value in it.
+ */
+function signedInPanel(title: string, heading: string, inner: string): string {
+  return panelPage(title, heading, inner, { signedIn: true });
+}
+
+/** A panel whose page title follows its heading. */
+function panel(heading: string, sentence: string): string {
+  return signedInPanel(
+    `${heading} | Ambaron`,
     heading,
     `<p class="kt-signin__lead">${sentence}</p>
 ${BACK}`,
@@ -29,72 +44,83 @@ ${BACK}`,
  * the page's form-action to a redirect that follows a form's POST, and the address is Stripe's.
  */
 export function checkoutPage(url: string, priceDollars: number): string {
-  return panelPage(
+  return signedInPanel(
     "Ambaron Plus | Ambaron",
     "Ambaron Plus",
-    `<p class="kt-signin__lead">$${priceDollars.toLocaleString("en-US")} a month. You pay on Stripe's page, and you can cancel on your account page whenever you like.</p>
+    `<p class="kt-signin__lead">$${priceDollars.toLocaleString("en-US")} a month. You pay on Stripe's page, and you can cancel on your account page.</p>
 <a class="btn btn--lg btn--block" href="${escapeHtml(url)}">Continue to payment</a>
 <a class="btn btn--line btn--lg btn--block" href="/account">Back to your account</a>`,
   );
 }
 
+/** The provider answered a cancel or a resume and refused it ("refused"). */
 export function refusedChangePage(): string {
   return panel(
-    "Nothing was changed",
-    "Nothing was changed",
-    "Stripe, the payment provider, did not accept the change. Your plan is as it was.",
+    "Plus was not changed",
+    "Stripe, the payment provider, did not accept the change. Your account page shows your plan as Stripe last reported it.",
   );
 }
 
+/** A cancel or a resume for which no request to change anything was sent ("not_reached"). */
 export function notReachedPage(): string {
   return panel(
-    "Nothing was changed",
-    "Nothing was changed",
-    "Stripe, the payment provider, could not be reached just now, so your plan is as it was. Please try again in a few minutes.",
+    "Plus was not changed",
+    "Stripe, the payment provider, could not be asked just now, so no change was sent. Please try again in a few minutes.",
   );
 }
 
+/**
+ * A cancel or a resume whose request may have gone to the provider and whose outcome is not known:
+ * "not_confirmed", and any throw in those two routes, since by then a request may have been sent.
+ */
 export function notConfirmedPage(): string {
   return panel(
     "Not confirmed yet",
-    "Not confirmed yet",
-    "Stripe, the payment provider, has not confirmed the change. Your account page shows your plan as Stripe has it, and it updates by itself once Stripe answers.",
+    "Ambaron could not confirm the change with Stripe, the payment provider. Your account page shows your plan as Stripe last reported it, and it is updated when Stripe answers.",
   );
 }
 
+/** Get Plus made no page the buyer can be sent to. It says nothing of what the provider holds. */
 export function checkoutFailedPage(): string {
   return panel(
-    "Nothing was changed",
-    "Nothing was changed",
-    "The payment page could not be made just now. Please try again in a few minutes.",
+    "The payment page did not open",
+    "Ambaron could not open the payment page just now. Please try again in a few minutes.",
   );
 }
 
+/** The card page could not be shown. It says nothing of what the provider holds. */
 export function cardSetupFailedPage(): string {
   return panel(
-    "Nothing was changed",
-    "Nothing was changed",
-    "The card form could not be made just now. Please try again in a few minutes.",
+    "The card form did not open",
+    "Ambaron could not open the card form just now. Please try again in a few minutes.",
   );
 }
 
+/**
+ * The provider says the subscription's card is this set-up's. That a charge went through, or that
+ * an overdue payment was paid, is not known here, and is not said.
+ */
 export function cardChangedPage(): string {
-  return panel("Card changed", "Card changed", "Plus is now charged to the new card.");
+  return panel("Card saved", "Stripe saved the new card, and Plus is charged to it from now on.");
 }
 
+/** The set-up was not finished, or was refused: this request saved nothing for Plus. */
 export function cardNotChangedPage(): string {
   return panel(
-    "Nothing was changed",
-    "Nothing was changed",
-    "The card was not confirmed, so Plus is still charged to the card it was.",
+    "The card was not changed",
+    "This card was not saved for Plus. To change the card, open the card page again.",
   );
 }
 
+/**
+ * Whether the card was applied is not known: the provider could not be read, did not answer, or is
+ * still confirming the set-up; and any throw in the route. Stripe's own delivery about the set-up
+ * applies it (the webhook), once it reaches the app.
+ */
 export function cardNotConfirmedPage(): string {
   return panel(
     "Not confirmed yet",
-    "Not confirmed yet",
-    "Ambaron could not confirm the new card with Stripe just now. If Stripe accepted the card, it is applied by itself within a few minutes, and you do not need to enter it again.",
+    "Ambaron could not confirm the new card with Stripe just now. If Stripe accepted it, Ambaron applies it when Stripe's confirmation arrives, and you do not need to enter it again.",
   );
 }
 
@@ -106,7 +132,10 @@ export interface CardPageInput {
   publishableKey: string;
 }
 
-/** The sentence the script takes away once Stripe's fields are in the box. */
+/**
+ * The sentence the script takes away once Stripe's fields say they are ready, or replaces with
+ * card.js's own sentence when they could not load.
+ */
 export const CARD_NEEDS_SCRIPT =
   "The card fields need script, and this is the one page of your account that uses it. If they do not appear, allow script for this page and load it again.";
 
@@ -141,7 +170,7 @@ export function cardPage(input: CardPageInput): string {
 <input type="hidden" name="form" value="${escapeHtml(input.formToken)}">
 <input type="hidden" name="setup" value="${escapeHtml(input.setupId)}">
 <span><a class="kt-link" href="/account">Back to your account</a></span>
-<span><button class="btn btn--sm" id="card-save" type="submit">Save card</button></span>
+<span><button class="btn btn--sm" id="card-save" type="submit" disabled>Save card</button></span>
 </form>
 </div>
 </div>

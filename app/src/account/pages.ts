@@ -158,12 +158,21 @@ ${options.phone}
 
 /**
  * Layout B: one panel, centred, on a Dawn card. `inner` is what follows the heading: a lead, a
- * button or a form. The waitlist's pages are built with it too (src/account/waitlist-pages.ts).
+ * button or a form. The waitlist's pages are built with it too (src/account/waitlist-pages.ts),
+ * and so are the account page's plan panels (src/account/plan-pages.ts). `signedIn` is for a page
+ * answered behind a session: its nav shows Account, as the account page's does, and never "Log
+ * in" or "Get started".
  */
-export function panelPage(title: string, heading: string, inner: string): string {
+export function panelPage(
+  title: string,
+  heading: string,
+  inner: string,
+  options: { signedIn?: boolean } = {},
+): string {
   return sitePage({
     title,
     kind: "private",
+    ...(options.signedIn ? { current: "account" as const, signedIn: true } : {}),
     styles: STYLES,
     body: `<section class="kt-signin">
 <div class="kt-signin__b">
@@ -373,6 +382,7 @@ export function deadLinkPage(): string {
 /**
  * For a form that came without its token, or from another site. Nothing was changed. `back` is the
  * page the button returns to: the caller's own fixed path, never an address read from the request.
+ * Sent back to the account page, the visitor is a signed-in buyer, and the nav says so.
  */
 export function refusedPage(back = "/"): string {
   return panelPage(
@@ -380,5 +390,6 @@ export function refusedPage(back = "/"): string {
     "Nothing was changed",
     `<p class="kt-signin__lead">That request could not be checked, so nothing was changed.</p>
 <a class="btn btn--lg btn--block" href="${escapeHtml(back)}">Go back and try again</a>`,
+    { signedIn: back === "/account" },
   );
 }

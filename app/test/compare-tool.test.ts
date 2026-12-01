@@ -1093,6 +1093,27 @@ describe("a free buyer", () => {
     expect(fake(quiet).checkouts).toEqual([]);
   });
 
+  it("is offered no Plus beside a subscription whose payment is overdue: no checkout and no text", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await buyerWithCars(h, "free");
+    const cus = await h.ambaron.billing.providerCustomerFor(buyer.scope.customerId);
+    fake(h).present.set(cus, {
+      plan: "free",
+      providerSubscriptionId: "sub_due1",
+      status: "unpaid",
+    });
+    expect(await h.ambaron.billing.refresh(buyer.scope.customerId)).toBe(true);
+    const texts = sent(h, buyer).length;
+    expect(await compare(contextFor(h, buyer), buyer.ids.slice(0, 2))).toEqual({
+      ok: false,
+      error:
+        "Side-by-side comparisons are part of Plus, and the buyer is on the free plan, so nothing was compared. No offer was texted: the buyer has a Plus subscription whose payment is overdue, so no new one is sold. Use manage_plan: on their account page they can change the card or cancel it.",
+    });
+    expect(fake(h).checkouts).toEqual([]);
+    expect(sent(h, buyer)).toHaveLength(texts);
+    expect(await offersOf(h, buyer)).toEqual([]);
+  });
+
   it("gets the comparison in the next event once they are on Plus", async () => {
     const h = harness(database, { script: replyOnce("Hello.") });
     const buyer = await buyerWithCars(h, "free");

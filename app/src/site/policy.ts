@@ -39,7 +39,9 @@ export const STRIPE_JS = "https://js.stripe.com/endive/stripe.js";
 
 /**
  * "public" and "private" as above. "card" is the one page behind a session that loads a script:
- * the card page, which shows Stripe's own card fields. It is private in every other way.
+ * the card page, which shows Stripe's own card fields. It is private in every other way, and its
+ * path is given the private class's headers: only the route's own successful answer, the page,
+ * sets CARD_CSP.
  */
 export type PageKind = "public" | "private" | "card";
 
@@ -144,14 +146,11 @@ export function registerPagePath(
   policy: PagePolicy,
 ): void {
   app.use(path, async (c, next) => {
-    // A card path is registered after the private pattern it falls under, so its header replaces
-    // the private one, and only for the page itself: anything else asked of the path (a POST, a
-    // method no route takes) keeps the private class's header.
-    const page = c.req.method === "GET" || c.req.method === "HEAD";
-    c.header(
-      "Content-Security-Policy",
-      kind === "public" ? PUBLIC_CSP : kind === "card" && page ? CARD_CSP : PRIVATE_CSP,
-    );
+    // A card path starts with the private class's header like any private path. CARD_CSP is set by
+    // the card page's own route on the one answer that carries the page (src/http/account.ts), so
+    // nothing else asked of the path (a redirect, a panel, an error, a thrown session read, a POST,
+    // a HEAD, an encoded spelling of the path) ever goes out with it.
+    c.header("Content-Security-Policy", kind === "public" ? PUBLIC_CSP : PRIVATE_CSP);
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
     if (kind !== "public") {

@@ -6,7 +6,8 @@
 // It has no dependency and makes no request of its own (Stripe.js makes Stripe's). It reads no
 // field of ours and sets none: the set-up's id in the form is the server's. It writes only fixed
 // words, as text, and never Stripe's own message. Without Stripe.js (blocked, or script off) it
-// leaves the page's sentence about script as it is. test/account-plan.test.ts holds it to this.
+// leaves the page's sentence about script as it is, and "Save card" stays disabled, as the page
+// sends it. test/account-plan.test.ts holds it to this.
 
 (() => {
   const box = document.getElementById("card-fields");
@@ -15,10 +16,22 @@
   const problem = document.getElementById("card-error");
   if (!box || !form || !button || !problem || typeof window.Stripe !== "function") return;
 
-  const NOT_ACCEPTED = "That card was not accepted. Check the details, or use another card.";
-  const NOT_USED = "The card fields could not be used just now. Nothing was changed.";
+  const CHECK_CARD = "Check the card details, or use another card.";
+  const NOT_CONFIRMED =
+    "The card could not be confirmed just now. Load this page again to try once more.";
+  const NOT_LOADED = "The card fields did not load. Load this page again.";
   const say = (words) => {
     problem.textContent = words;
+  };
+  // The sentence about script stands where the fields go until Stripe says they are ready. When
+  // they cannot load, its place takes the sentence that says so.
+  const notLoaded = () => {
+    const sentence = document.getElementById("card-needs-script");
+    if (sentence) {
+      sentence.textContent = NOT_LOADED;
+    } else {
+      say(NOT_LOADED);
+    }
   };
 
   let stripe;
@@ -26,13 +39,19 @@
   try {
     stripe = window.Stripe(box.getAttribute("data-key"));
     elements = stripe.elements({ clientSecret: box.getAttribute("data-secret") });
-    elements.create("payment").mount(box);
+    const fields = elements.create("payment");
+    // Stripe's own word that its fields are drawn, not mount's return, which comes before they are.
+    // Only then can "Save card" do anything: until then it stays disabled, as the page sends it.
+    fields.on("ready", () => {
+      document.getElementById("card-needs-script")?.remove();
+      button.disabled = false;
+    });
+    fields.on("loaderror", notLoaded);
+    fields.mount(box);
   } catch {
-    say(NOT_USED);
+    notLoaded();
     return;
   }
-  // The fields are in: the sentence about script has said what it had to.
-  document.getElementById("card-needs-script")?.remove();
 
   let busy = false;
   const again = (words) => {
@@ -50,7 +69,7 @@
     try {
       asked = stripe.confirmSetup({ elements, redirect: "if_required" });
     } catch {
-      again(NOT_USED);
+      again(NOT_CONFIRMED);
       return;
     }
     Promise.resolve(asked).then(
@@ -62,9 +81,9 @@
           return;
         }
         const type = result?.error?.type;
-        again(type === "card_error" || type === "validation_error" ? NOT_ACCEPTED : NOT_USED);
+        again(type === "card_error" || type === "validation_error" ? CHECK_CARD : NOT_CONFIRMED);
       },
-      () => again(NOT_USED),
+      () => again(NOT_CONFIRMED),
     );
   });
 })();

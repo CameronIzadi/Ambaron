@@ -26,8 +26,16 @@ import { FakeMessaging } from "../src/channels/fake.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { actions, customers, messages, runSteps, runs, signinLinks } from "../src/db/schema.js";
-import { systemRun } from "../src/db/scope.js";
+import {
+  actions,
+  customers,
+  events,
+  messages,
+  runSteps,
+  runs,
+  signinLinks,
+} from "../src/db/schema.js";
+import { ClaimLost, customerScope, systemRun } from "../src/db/scope.js";
 import { secretPlaceholder } from "../src/secrets/vault.js";
 import {
   byBuyerText,
@@ -133,6 +141,36 @@ describe("upgrade_to_plus", () => {
       error: "the buyer is already on Plus. To change the card or cancel, use manage_plan.",
     });
     expect(h.messaging.bodies(plus)).toEqual(["hi"]);
+    expect(fake(h).checkouts).toEqual([]);
+  });
+
+  it("sells no Plus beside a subscription whose payment is overdue, makes no checkout, and points the model to manage_plan, which still texts the page", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const { customerId } = await h.scopeFor(phone);
+    const cus = await h.ambaron.billing.providerCustomerFor(customerId);
+    fake(h).present.set(cus, {
+      plan: "free",
+      providerSubscriptionId: "sub_due1",
+      status: "past_due",
+    });
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    const sealed = vi.spyOn(h.ambaron.plans, "sealedCheckout");
+
+    await h.text(phone, "I want Plus");
+    expect(planOutputs(h)).toContainEqual({
+      ok: false,
+      error:
+        "the buyer has a Plus subscription whose payment is overdue, so no new one is sold. Use manage_plan: on their account page they can change the card or cancel it.",
+    });
+    expect(sealed).not.toHaveBeenCalled();
+    expect(fake(h).checkouts).toEqual([]);
+    expect(h.messaging.bodies(phone)).toEqual(["hi"]);
+
+    // The page that changes the card or cancels is still reached.
+    await h.text(phone, "please cancel Plus for me");
+    expect(h.messaging.bodies(phone).at(-1)).toContain("https://ambaron.test/sign-in-link/");
     expect(fake(h).checkouts).toEqual([]);
   });
 
@@ -399,6 +437,96 @@ describe("manage_plan", () => {
     expect(linkTokens(h, phone)).toHaveLength(1);
   });
 
+  it("makes one link when the model calls it twice in one run: one key for the event", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const { customerId } = await h.scopeFor(phone);
+    await h.ambaron.billing.providerCustomerFor(customerId);
+    const refresh = vi.spyOn(h.ambaron.plans, "refresh");
+    const context = await contextFor(h, phone, { eventId: randomUUID() });
+    expect(await executeTool(context, "manage_plan", "{}")).toEqual(LINK_SENT);
+    // The same run, so the same context and its key maker: the second call finds the first text.
+    expect(await executeTool(context, "manage_plan", "{}")).toEqual(LINK_SENT);
+    expect(await linksMadeFor(h, customerId)).toBe(1);
+    expect(linkTokens(h, phone)).toHaveLength(1);
+    // The provider was asked once: the second call had its text already.
+    expect(refresh).toHaveBeenCalledTimes(1);
+    // A third, in the same run, still makes none, and uses up no slot of the chat's limits.
+    expect(await executeTool(context, "manage_plan", "{}")).toEqual(LINK_SENT);
+    expect(await linksMadeFor(h, customerId)).toBe(1);
+  });
+
+  it("makes no link for a run whose event was taken over while the provider was being asked", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const { customerId } = await h.scopeFor(phone);
+    await h.ambaron.billing.providerCustomerFor(customerId);
+    const base = await contextFor(h, phone);
+    // The run holds its event: processing, at its attempt.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(events)
+        .set({ status: "processing", attempts: 1 })
+        .where(eq(events.id, base.eventId)),
+    );
+    const claim = { eventId: base.eventId, attempt: 1, now: () => h.clock.now() };
+    const context: ToolContext = { ...base, scope: customerScope(h.ambaron.db, customerId, claim) };
+    // While the provider is asked, another worker takes the event on.
+    vi.spyOn(h.ambaron.plans, "refresh").mockImplementation(async () => {
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.update(events).set({ attempts: 2 }).where(eq(events.id, base.eventId)),
+      );
+      return true;
+    });
+    const accountLink = vi.spyOn(h.ambaron.plans, "accountLink");
+    await expect(executeTool(context, "manage_plan", "{}")).rejects.toBeInstanceOf(ClaimLost);
+    expect(accountLink).not.toHaveBeenCalled();
+    expect(await linksMadeFor(h, customerId)).toBe(0);
+    expect(linkTokens(h, phone)).toEqual([]);
+  });
+
+  it("names the limit's line and the no-plan line in notes of their own when their send did not succeed, never as the link", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    // The no-plan line, its send refused by the provider.
+    h.messaging.mode = "refuse";
+    const noPlan = await executeTool(
+      await contextFor(h, phone, { eventId: randomUUID() }),
+      "manage_plan",
+      "{}",
+    );
+    h.messaging.mode = "ok";
+    expect(noPlan).toEqual({
+      ok: false,
+      status: "not_sent",
+      note: "The text saying there is no paid plan on the buyer's account did not go out.",
+    });
+    // The limit's line, its send refused.
+    const { customerId } = await h.scopeFor(phone);
+    await h.ambaron.billing.providerCustomerFor(customerId);
+    for (let ask = 0; ask < LINKS_PER_HOUR; ask += 1) {
+      await executeTool(await contextFor(h, phone, { eventId: randomUUID() }), "manage_plan", "{}");
+    }
+    h.messaging.mode = "refuse";
+    const limit = await executeTool(
+      await contextFor(h, phone, { eventId: randomUUID() }),
+      "manage_plan",
+      "{}",
+    );
+    h.messaging.mode = "ok";
+    expect(limit).toEqual({
+      ok: false,
+      status: "not_sent",
+      note: "The text saying another sign-in link cannot be sent just yet did not go out.",
+    });
+    for (const said of [noPlan, limit]) {
+      expect(JSON.stringify(said)).not.toMatch(/the link/);
+    }
+  });
+
   it("texts the limit's words once, makes no link and tells the model not to repeat them, at the fourth ask in an hour", async () => {
     const h = harness(database, { script: planScript });
     const phone = newPhone();
@@ -414,7 +542,7 @@ describe("manage_plan", () => {
     const told = {
       ok: true,
       status: "sent",
-      note: "Code has texted the buyer that they have been sent as many sign-in links as allowed for now, and to use the newest one or ask again later. Do not repeat it, and do not call manage_plan again in this run.",
+      note: "Code has texted the buyer that it cannot send another sign-in link just yet, and to use the newest one if it still works or ask again later. Do not repeat it, and do not call manage_plan again in this run.",
     };
     expect(
       await executeTool(await contextFor(h, phone, { eventId: fourth }), "manage_plan", "{}"),
@@ -564,9 +692,27 @@ describe("payments at start", () => {
           if (String(url).endsWith("/v1/customers")) {
             return new Response(JSON.stringify({ id: "cus_Made1", object: "customer" }));
           }
+          if (String(url).endsWith("/v1/checkout/sessions/cs_test_x")) {
+            // The earlier checkout, asked about: still open, so it is the one answered again.
+            return new Response(
+              JSON.stringify({
+                id: "cs_test_x",
+                object: "checkout.session",
+                mode: "subscription",
+                status: "open",
+                customer: "cus_Made1",
+                url: "https://checkout.stripe.com/c/pay/cs_test_x",
+              }),
+            );
+          }
           sent.push(`customer=${new URLSearchParams(String(init?.body)).get("customer")}`);
           return new Response(
-            JSON.stringify({ id: "cs_test_x", url: "https://checkout.stripe.com/c/pay/cs_test_x" }),
+            JSON.stringify({
+              id: "cs_test_x",
+              url: "https://checkout.stripe.com/c/pay/cs_test_x",
+              // A day from the real clock, which this app runs on.
+              expires_at: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
+            }),
           );
         }) as typeof fetch,
       },
@@ -580,13 +726,13 @@ describe("payments at start", () => {
     const { customerId } = await h.scopeFor(phone);
     await stripe.billing.sealedCheckout(customerId, "key");
     await stripe.billing.sealedCheckout(customerId, "again");
-    // The buyer's Stripe customer is made once and stored, and every checkout is for it.
+    // The buyer's Stripe customer is made once and stored, the checkout is for it, and while that
+    // checkout is open the second ask reads it and makes no new one.
     expect(sent).toEqual([
       "https://api.stripe.com/v1/customers",
       "https://api.stripe.com/v1/checkout/sessions",
       "customer=cus_Made1",
-      "https://api.stripe.com/v1/checkout/sessions",
-      "customer=cus_Made1",
+      "https://api.stripe.com/v1/checkout/sessions/cs_test_x",
     ]);
     const unsigned = await stripe.http.request("/webhooks/stripe", { method: "POST", body: "{}" });
     expect(unsigned.status).toBe(400);

@@ -568,6 +568,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     },
     sealedCheckout: (customerId, key) => billing.sealedCheckout(customerId, key),
     hasProviderCustomer: (customerId) => billing.hasProviderCustomer(customerId),
+    overdue: (customerId) => billing.overdue(customerId),
     refresh: (customerId) => billing.refresh(customerId),
     accountLink: (input) => account.accountLink(input),
   };

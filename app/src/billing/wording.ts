@@ -118,12 +118,13 @@ export const PAST_GRACE_PLUS = `${PAST_GRACE_NO_LINK} To change or cancel Plus, 
 export { MANAGE_PLAN_TEXT } from "../account/service.js";
 
 /**
- * What manage_plan and the words of rule 11 send when the buyer has been sent as many sign-in
- * links as the website's limits allow for now (LINKS_PER_HOUR and LINKS_PER_DAY in
- * src/account/service.ts, which the form and the chat share).
+ * What manage_plan and the words of rule 11 send when the chat's sign-in limits are reached for
+ * now (LINKS_PER_HOUR and LINKS_PER_DAY in src/account/service.ts, counted for the chat's own
+ * links apart from the form's). It says no link was sent and claims nothing of the earlier ones:
+ * the limits count links made, and one of them may have expired or never arrived.
  */
 export const MANAGE_PLAN_LIMIT_TEXT =
-  "I've sent you a few sign-in links already. Use the newest one, or ask again later.";
+  "I can't send another sign-in link just yet. Use the newest one if it still works, or ask again later.";
 
 /**
  * What manage_plan sends a buyer with no customer of the payment provider on record: no payment

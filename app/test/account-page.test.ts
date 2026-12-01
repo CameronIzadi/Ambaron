@@ -661,6 +661,7 @@ describe("the page as a function of its view", () => {
       endsAtPeriodEnd: false,
       periodEndsAt: new Date("2026-12-28T15:00:00Z"),
       cardForm: true,
+      checking: false,
       ...over,
     });
     /** The plan's group, from its section to the next. */
@@ -693,7 +694,7 @@ describe("the page as a function of its view", () => {
 <div class="kt-account__acts">
 ${CHANGE_CARD}
 <details class="kt-account__cancel">
-<summary class="btn btn--sm kt-account__danger"><span class="kt-account__when-closed">Cancel Plus</span><span class="kt-account__when-open">Keep Plus</span></summary>
+<summary class="btn btn--sm kt-account__danger"><span class="kt-account__when-closed">Cancel Plus</span><span class="kt-account__when-open">Not now</span></summary>
 </details>
 </div>
 <form class="kt-account__confirm" method="post" action="/account/plan/cancel">
@@ -717,7 +718,7 @@ ${CHANGE_CARD}
       );
       expect(plan).not.toContain("Renews on");
       expect(plan).toContain(
-        '<p class="kt-account__desc">Plus stays on until the end of the month you have paid for. After that your account is on Free. Searches past Free&#39;s limit are saved, not deleted.</p>',
+        '<p class="kt-account__desc">Plus stays on until the end of the billing period. After that your account is on Free. Searches past Free&#39;s limit are saved, not deleted.</p>',
       );
       expect(plan).not.toContain("Change card");
       expect(plan).toContain(
@@ -725,42 +726,112 @@ ${CHANGE_CARD}
       );
     });
 
-    it("says when Plus that is set to end ends, with Keep Plus as the pill and Change card", () => {
+    it("says when Plus that is set to end ends, with Keep Plus beside Change card in the row under the panel", () => {
       const plan = planOf(
         accountPage(view({ plan: PLUS, billing: paying({ endsAtPeriodEnd: true }) })),
       );
       expect(plan).toContain(
         '<p class="kt-account__plansub">Plus ends on December 28. After that your account is on Free.</p>',
       );
+      // Keep Plus is a button of the row, in Change card's style: the pill is Get Plus's alone.
       expect(plan).toContain(
-        `<form class="kt-account__pillform" method="post" action="/account/plan/resume">\n<input type="hidden" name="form" value="${TOKEN}">\n<button class="kt-account__pill" type="submit">Keep Plus</button>\n</form>`,
+        `<div class="kt-account__manage">\n<div class="kt-account__acts">\n<form class="kt-account__actform" method="post" action="/account/plan/resume">\n<input type="hidden" name="form" value="${TOKEN}">\n<button class="btn btn--line btn--sm" type="submit">Keep Plus</button>\n</form>\n${CHANGE_CARD}\n</div>\n</div>`,
       );
-      expect(plan).toContain(
-        `<div class="kt-account__manage">\n<div class="kt-account__acts">\n${CHANGE_CARD}\n</div>\n</div>`,
-      );
-      expect(plan).not.toMatch(/Cancel Plus|Renews on|<details/);
+      expect(plan).not.toMatch(/kt-account__pill|Cancel Plus|Not now|Renews on|<details/);
       const undated = planOf(
         accountPage(
           view({
             plan: PLUS,
-            billing: paying({ endsAtPeriodEnd: true, periodEndsAt: undefined }),
+            billing: paying({ endsAtPeriodEnd: true, periodEndsAt: undefined, cardForm: false }),
           }),
         ),
       );
       expect(undated).toContain(
-        '<p class="kt-account__plansub">Plus ends when the month you have paid for is over. After that your account is on Free.</p>',
+        '<p class="kt-account__plansub">Plus ends at the end of the billing period. After that your account is on Free.</p>',
+      );
+      expect(undated).toContain(
+        `<div class="kt-account__acts">\n<form class="kt-account__actform" method="post" action="/account/plan/resume">\n<input type="hidden" name="form" value="${TOKEN}">\n<button class="btn btn--line btn--sm" type="submit">Keep Plus</button>\n</form>\n</div>`,
       );
     });
 
-    it("says a failed payment, whatever the stored plan, with Change card and nothing else", () => {
-      for (const plan of [PLUS, { ...PLUS, plan: "free" as const }]) {
-        const block = planOf(accountPage(view({ plan, billing: paying({ status: "past_due" }) })));
-        expect(block).toContain(
-          '<p class="kt-account__plansub">The last payment for Plus did not go through. You can change the card it is charged to.</p>',
-        );
-        expect(block).toContain(CHANGE_CARD);
-        expect(block).not.toMatch(/Cancel Plus|Keep Plus|Get Plus|See Plus|Renews on|Plus ends/);
+    it("reads a stored date that has passed as no date", () => {
+      const passed = new Date("2026-11-30T15:00:00Z");
+      const renewing = planOf(
+        accountPage(view({ plan: PLUS, billing: paying({ periodEndsAt: passed }) })),
+      );
+      expect(renewing).not.toMatch(/Renews on|November/);
+      expect(renewing).toContain(
+        "Plus stays on until the end of the billing period. After that your account is on Free.",
+      );
+      const ending = planOf(
+        accountPage(
+          view({ plan: PLUS, billing: paying({ endsAtPeriodEnd: true, periodEndsAt: passed }) }),
+        ),
+      );
+      expect(ending).toContain("Plus ends at the end of the billing period.");
+      expect(ending).not.toContain("November");
+      // The very instant of the page's clock has passed too.
+      const now = planOf(
+        accountPage(
+          view({ plan: PLUS, billing: paying({ periodEndsAt: new Date("2026-12-01T15:00:00Z") }) }),
+        ),
+      );
+      expect(now).not.toContain("Renews on");
+    });
+
+    it("says an overdue payment in ink, whatever the stored plan, with Change card and Cancel Plus at once", () => {
+      for (const status of ["past_due", "unpaid"]) {
+        for (const plan of [PLUS, { ...PLUS, plan: "free" as const }]) {
+          const block = planOf(accountPage(view({ plan, billing: paying({ status }) })));
+          expect(block).toContain(
+            '<p class="kt-account__plansub kt-account__plansub--ink">Stripe reports that a payment for Plus is overdue.</p>',
+          );
+          expect(block).toContain(
+            `<div class="kt-account__manage kt-account__end">
+<div class="kt-account__acts">
+${CHANGE_CARD}
+<details class="kt-account__cancel">
+<summary class="btn btn--sm kt-account__danger"><span class="kt-account__when-closed">Cancel Plus</span><span class="kt-account__when-open">Not now</span></summary>
+</details>
+</div>
+<form class="kt-account__confirm" method="post" action="/account/plan/cancel">
+<input type="hidden" name="form" value="${TOKEN}">
+<p class="kt-account__desc">Plus is cancelled at once, and Stripe stops trying the payment.</p>
+<span><button class="btn btn--sm kt-account__yes" type="submit">Cancel Plus</button></span>
+</form>
+</div>`,
+          );
+          expect(block).not.toMatch(
+            /Keep Plus|Get Plus|See Plus|kt-account__pill|Renews on|Plus ends/,
+          );
+        }
       }
+      // Change card only while the card page can be offered; the cancel stays.
+      const noForm = planOf(
+        accountPage(view({ plan: PLUS, billing: paying({ status: "past_due", cardForm: false }) })),
+      );
+      expect(noForm).not.toContain("Change card");
+      expect(noForm).toContain(
+        '<div class="kt-account__acts">\n<details class="kt-account__cancel">',
+      );
+    });
+
+    it("says under the plan's lines that the page may be behind while an ask of the provider is owed", () => {
+      const CHECKING =
+        '<p class="kt-account__plansub">Ambaron is checking your plan with Stripe, so this page may be a few minutes behind.</p>';
+      const renewing = planOf(
+        accountPage(view({ plan: PLUS, billing: paying({ checking: true }) })),
+      );
+      expect(renewing).toContain(
+        `<p class="kt-account__plansub">Renews on December 28.</p>\n${CHECKING}`,
+      );
+      const free = planOf(
+        accountPage(view({ billing: { ...BILLING_OFF, connected: true, checking: true } })),
+      );
+      expect(free).toContain(CHECKING);
+      expect(planOf(accountPage(view({ plan: PLUS, billing: paying() })))).not.toContain(
+        "checking your plan",
+      );
     });
 
     it("offers nothing to press on Plus with payments off or no customer at the provider", () => {

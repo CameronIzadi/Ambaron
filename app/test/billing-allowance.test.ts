@@ -1,7 +1,7 @@
 // The monthly allowance of texts and the meter behind it (docs/billing.md, rules 3 and 4).
 
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LINKS_PER_HOUR } from "../src/account/service.js";
 import type { MessageGate } from "../src/agent/gates.js";
@@ -37,7 +37,7 @@ import {
   searches,
   signinLinks,
 } from "../src/db/schema.js";
-import { systemRun } from "../src/db/scope.js";
+import { ClaimLost, customerScope, systemRun } from "../src/db/scope.js";
 import {
   NO_SEARCH_TO_END,
   NO_SEARCH_TO_PAUSE,
@@ -341,7 +341,9 @@ describe("the allowance, its grace and past it", () => {
     expect(h.messaging.bodies(phone).slice(sent + 1)).toEqual([
       withLink(h, upgradeText(h.ambaron.config)),
     ]);
-    expect(fake(h).checkouts).toHaveLength(checkouts + 2);
+    // One payable checkout for a buyer at a time (docs/billing.md): the one the allowance's notice
+    // made is still open, so both texts carry it and no new one is made.
+    expect(fake(h).checkouts).toHaveLength(checkouts);
     expect(h.model.requests).toHaveLength(asked);
   });
 
@@ -434,7 +436,10 @@ describe("the allowance, its grace and past it", () => {
     h.clock.advanceMinutes(90);
     await texts(h, newYork, ["text 3"]);
     await texts(h, auckland, ["text 3"]);
-    expect(h.messaging.bodies(newYork).at(-1)).toBe(withLink(h, PAST_GRACE_FREE));
+    // Each buyer's own checkout: one payable checkout for each, so not merely the latest made.
+    const { customerId: newYorkId } = await h.scopeFor(newYork);
+    const ownUrl = fake(h).checkouts.find((made) => made.customerRef === newYorkId)?.url ?? "";
+    expect(h.messaging.bodies(newYork).at(-1)).toBe(PAST_GRACE_FREE.replace(LINK, ownUrl));
     expect(h.messaging.bodies(auckland).at(-1)).toBe("ok");
     expect(h.messaging.bodies(auckland).filter((body) => body === "ok")).toHaveLength(3);
   });
@@ -468,14 +473,15 @@ describe("the allowance, its grace and past it", () => {
       "ok",
       "ok",
       "ok",
-      withLink(h, PAST_GRACE_FREE, 1),
+      withLink(h, PAST_GRACE_FREE, 0),
     ]);
     await texts(h, phone, ["plus"]);
     expect(h.messaging.bodies(phone).slice(7)).toEqual([
       withLink(h, upgradeText(h.ambaron.config)),
     ]);
-    // One checkout for each text with a link, however often the gate was asked.
-    expect(fake(h).checkouts).toHaveLength(3);
+    // One checkout, however often the gate was asked: each text with a link carries the buyer's one
+    // payable checkout while it is open.
+    expect(fake(h).checkouts).toHaveLength(1);
   });
 
   it("leaves the notice for the next text when no link can be made, and sends the line without one past the grace", async () => {
@@ -497,6 +503,39 @@ describe("the allowance, its grace and past it", () => {
     expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
   });
 
+  it("sells no Plus beside a subscription whose payment is overdue: the notice waits, plus is any other text, and no checkout is made", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const phone = newPhone();
+    await texts(h, phone, ["text 1", "text 2"]);
+    const { customerId } = await h.scopeFor(phone);
+    const cus = await h.ambaron.billing.providerCustomerFor(customerId);
+    fake(h).present.set(cus, {
+      plan: "free",
+      providerSubscriptionId: "sub_due1",
+      status: "past_due",
+    });
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    const sealed = vi.spyOn(h.ambaron.plans, "sealedCheckout");
+
+    // The text that reaches the allowance: answered, with no notice and no link.
+    await texts(h, phone, ["text 3", "text 4", "text 5"]);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok", "ok", "ok"]);
+    // Past the grace: the line without a link.
+    await texts(h, phone, ["text 6"]);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
+    // "plus" is handed back, and inside the 24 hours nothing more is sent for it.
+    const sent = h.messaging.bodies(phone).length;
+    await texts(h, phone, ["plus", "upgrade"]);
+    expect(h.messaging.bodies(phone)).toHaveLength(sent);
+    expect(sealed).not.toHaveBeenCalled();
+    expect(fake(h).checkouts).toEqual([]);
+
+    // "manage plan" still texts the page that changes the card or cancels.
+    await texts(h, phone, ["manage plan"]);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(withSignInLink(h, phone));
+    expect(fake(h).checkouts).toEqual([]);
+  });
+
   it("sends no link and offers nothing that cannot be given when payments are off", async () => {
     const off: PlanLinks = {
       connected: false,
@@ -504,6 +543,7 @@ describe("the allowance, its grace and past it", () => {
         throw new Error("payments are off");
       },
       hasProviderCustomer: async () => false,
+      overdue: async () => false,
       refresh: async () => false,
       accountLink: async () => {
         throw new Error("payments are off, so no link is asked for");
@@ -764,6 +804,75 @@ describe("the way to the page that cancels Plus", () => {
     h.clock.advanceMinutes(61);
     await texts(h, phone, ["manage plan"]);
     expect(h.messaging.bodies(phone).at(-1)).toBe(withSignInLink(h, phone));
+  });
+
+  it("makes no link for a worker whose event was taken over while the provider was being asked", async () => {
+    const h = harness(database, { script: replyOnce("ok") });
+    const phone = newPhone();
+    await texts(h, phone, ["hello"]);
+    await plusOnRecord(h, phone);
+    const { customerId } = await h.scopeFor(phone);
+    // The buyer's latest text, held by this worker: processing, at its attempt.
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ id: events.id })
+        .from(events)
+        .where(and(eq(events.customerId, customerId), eq(events.type, "message.received")))
+        .orderBy(desc(events.arrival))
+        .limit(1),
+    );
+    if (!event) {
+      throw new Error("the buyer has no text on record");
+    }
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(events).set({ status: "processing", attempts: 1 }).where(eq(events.id, event.id)),
+    );
+    const scope = customerScope(h.ambaron.db, customerId, {
+      eventId: event.id,
+      attempt: 1,
+      now: () => h.clock.now(),
+    });
+    const message = await scope.run(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(messages)
+        .where(eq(messages.direction, "in"))
+        .orderBy(desc(messages.createdAt))
+        .limit(1);
+      return row;
+    });
+    if (!message) {
+      throw new Error("the buyer's text is not stored");
+    }
+    // While the provider is asked, another worker takes the event on.
+    vi.spyOn(h.ambaron.plans, "refresh").mockImplementation(async () => {
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.update(events).set({ attempts: 2 }).where(eq(events.id, event.id)),
+      );
+      return true;
+    });
+    const accountLink = vi.spyOn(h.ambaron.plans, "accountLink");
+    const command = h.ambaron.commands.find("manage plan");
+    if (!command) {
+      throw new Error("manage plan is not registered");
+    }
+    await expect(
+      command({
+        scope,
+        eventId: event.id,
+        message: {
+          id: message.id,
+          conversationId: message.conversationId,
+          channel: "imessage",
+          body: "manage plan",
+          createdAt: message.createdAt,
+        },
+        plan: "plus",
+      }),
+    ).rejects.toBeInstanceOf(ClaimLost);
+    expect(accountLink).not.toHaveBeenCalled();
+    expect(await linksMadeFor(h, phone)).toBe(0);
+    expect(linkTokens(h, phone)).toEqual([]);
   });
 
   it("opens the account page when tapped, once, and the link is in no stored message, step or model context", async () => {

@@ -99,9 +99,9 @@
   overflow-wrap: anywhere;
 }
 
-/* Plan */
+/* Plan. Its sides are the rows' 20px, so its contents line up with every other card's */
 .kt-account__plan {
-  padding: 24px;
+  padding: 24px 20px;
 }
 .kt-account__planhead {
   display: flex;
@@ -129,7 +129,7 @@
   white-space: nowrap;
   transition: background-color 0.2s ease-in-out;
 }
-/* Get Plus and Keep Plus are a form's button drawn as the pill */
+/* Get Plus is a form's button drawn as the pill: the one pill beside the plan's name */
 button.kt-account__pill {
   border: 0;
   font-family: var(--sans);
@@ -152,6 +152,10 @@ button.kt-account__pill {
   font-size: 15.5px;
   line-height: 1.45;
   color: var(--ink-2);
+}
+/* An overdue payment's line, in the page's ordinary ink so it stands apart from the plan's grey */
+.kt-account__plansub--ink {
+  color: var(--ink);
 }
 
 .kt-account__panel {
@@ -411,10 +415,14 @@ button.kt-account__pill {
   }
 }
 
-/* The plan's controls under the panel: Change card, and Cancel Plus as the design's delete block. A
-   <details> holds the first button, so it works with no script: open, its words turn to "Keep Plus"
-   and the sentence and the solid red button show under the row. Where :has() cannot be read, the
-   sentence and the button are always shown. */
+/* The plan's controls under the panel: Keep Plus and Change card in one button style, and Cancel
+   Plus as the design's delete block. A <details> holds the first button, so it works with no
+   script: open, its words turn to "Not now" (it only closes the box) and the sentence and the
+   solid red button show under the row. Where :has() cannot be read, the sentence and the button
+   are always shown. */
+.kt-account__actform {
+  display: inline-flex;
+}
 .kt-account__manage {
   display: grid;
   gap: 16px;
@@ -487,15 +495,22 @@ button.kt-account__pill {
   }
 }
 
-/* The card page: Stripe's fields in the card's top box, the problem under them, the form's row */
+/* The card page: Stripe's fields in the card's top box, the problem under them, the form's row.
+   The box's sides are the row's 20px, so the fields and "Back to your account" line up */
 .kt-account__fieldbox {
-  padding: 24px;
+  padding: 24px 20px;
 }
 .kt-account__fields {
   min-height: 48px;
 }
 .kt-account__fields > .kt-account__desc {
   margin-top: 0;
+}
+/* "Save card" waits, faded, until Stripe's fields are ready (card.js enables it) */
+.kt-account__card button:disabled {
+  opacity: 0.5;
+  cursor: default;
+  pointer-events: none;
 }
 .kt-account__error {
   font-size: 14.5px;

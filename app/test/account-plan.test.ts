@@ -11,6 +11,7 @@ import { runInNewContext } from "node:vm";
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { CARD_NEEDS_SCRIPT } from "../src/account/plan-pages.js";
+import type { Account } from "../src/account/service.js";
 import type {
   CardApplied,
   CardSetup,
@@ -64,6 +65,7 @@ class FakePlans implements PlanManagement {
     endsAtPeriodEnd: false,
     periodEndsAt: new Date("2026-12-28T15:00:00Z"),
     cardForm: true,
+    checking: false,
   };
   change: PlanChangeOutcome = "done";
   checkout: PlusCheckout = { kind: "page", url: "https://checkout.stripe.com/c/pay/cs_test_1" };
@@ -178,6 +180,14 @@ function expectPrivate(response: Response, label: string): void {
 
 const BACK = '<a class="btn btn--lg btn--block" href="/account">Back to your account</a>';
 
+/** A page answered behind a session shows the signed-in nav: Account, never Log in or Get started. */
+function expectSignedInNav(html: string, label: string): void {
+  expect(html, label).toContain(
+    '<a class="kt-nav__login" href="/account" aria-current="page">Account</a>',
+  );
+  expect(html, label).not.toMatch(/>Log in<|>Get started</);
+}
+
 describe("without a session", () => {
   it("sends every plan route to sign in, and asks billing nothing", async () => {
     const plans = new FakePlans();
@@ -220,6 +230,7 @@ describe("the form token and the site a form came from", () => {
         const html = await response.text();
         expect(html).toContain("That request could not be checked, so nothing was changed.");
         expect(html).toContain('href="/account">Go back and try again</a>');
+        expectSignedInNav(html, `${path} ${token}`);
       }
     }
     expect(plans.calls).toEqual([]);
@@ -236,31 +247,41 @@ describe("the form token and the site a form came from", () => {
         form({ form: token, ...fields }, { cookie, "sec-fetch-site": "cross-site" }),
       );
       expect(response.status, path).toBe(403);
-      expect(await response.text()).toContain("Nothing was changed");
+      const html = await response.text();
+      expect(html).toContain("Nothing was changed");
+      expectSignedInNav(html, path);
     }
     expect(plans.calls).toEqual([]);
   });
 });
 
 describe("cancel and resume", () => {
-  const OUTCOMES: readonly (readonly [PlanChangeOutcome, number, string | undefined])[] = [
-    ["done", 303, undefined],
-    ["nothing_to_change", 303, undefined],
-    ["off", 303, undefined],
+  const OUTCOMES: readonly (readonly [
+    PlanChangeOutcome,
+    number,
+    heading: string | undefined,
+    words: string | undefined,
+  ])[] = [
+    ["done", 303, undefined, undefined],
+    ["nothing_to_change", 303, undefined, undefined],
+    ["off", 303, undefined, undefined],
     [
       "refused",
       409,
-      "Stripe, the payment provider, did not accept the change. Your plan is as it was.",
+      "Plus was not changed",
+      "Stripe, the payment provider, did not accept the change. Your account page shows your plan as Stripe last reported it.",
     ],
     [
       "not_reached",
       502,
-      "Stripe, the payment provider, could not be reached just now, so your plan is as it was. Please try again in a few minutes.",
+      "Plus was not changed",
+      "Stripe, the payment provider, could not be asked just now, so no change was sent. Please try again in a few minutes.",
     ],
     [
       "not_confirmed",
       502,
-      "Stripe, the payment provider, has not confirmed the change. Your account page shows your plan as Stripe has it, and it updates by itself once Stripe answers.",
+      "Not confirmed yet",
+      "Ambaron could not confirm the change with Stripe, the payment provider. Your account page shows your plan as Stripe last reported it, and it is updated when Stripe answers.",
     ],
   ];
 
@@ -272,7 +293,7 @@ describe("cancel and resume", () => {
       ["/account/plan/cancel", "cancelAtPeriodEnd"],
       ["/account/plan/resume", "resume"],
     ] as const) {
-      for (const [outcome, status, words] of OUTCOMES) {
+      for (const [outcome, status, heading, words] of OUTCOMES) {
         plans.calls = [];
         plans.change = outcome;
         // A field that names another customer or subscription is not read.
@@ -284,15 +305,15 @@ describe("cancel and resume", () => {
         expectPrivate(response, `${path} ${outcome}`);
         expect(plans.calls).toEqual([[method, customerId]]);
         if (words === undefined) {
-          expect(response.headers.get("location")).toBe("/account#plan");
+          expect(response.headers.get("location")).toBe("/account");
         } else {
           const html = await response.text();
           expect(response.headers.get("location")).toBe(null);
           expect(lead(html), outcome).toBe(words);
           expect(html).toContain(BACK);
-          expect(html).toContain(
-            outcome === "not_confirmed" ? "Not confirmed yet</h1>" : "Nothing was changed</h1>",
-          );
+          expect(html).toContain(`<title>${heading} | Ambaron</title>`);
+          expect(html).toContain(`<h1 class="kt-signin__boxh1">${heading}</h1>`);
+          expectSignedInNav(html, outcome);
           expect(html).not.toMatch(/<script/);
         }
       }
@@ -322,7 +343,7 @@ describe("Get Plus", () => {
     expect(html).toContain("Ambaron Plus</h1>");
     // The price is the setting's, 25 here.
     expect(lead(html)).toBe(
-      "$25 a month. You pay on Stripe's page, and you can cancel on your account page whenever you like.",
+      "$25 a month. You pay on Stripe's page, and you can cancel on your account page.",
     );
     expect(html).toContain(
       '<a class="btn btn--lg btn--block" href="https://checkout.stripe.com/c/pay/cs_test_a1?x=1&amp;y=&quot;2&quot;&lt;b&gt;">Continue to payment</a>',
@@ -331,6 +352,7 @@ describe("Get Plus", () => {
     expect(html).toContain(
       '<a class="btn btn--line btn--lg btn--block" href="/account">Back to your account</a>',
     );
+    expectSignedInNav(html, "checkout");
     expect(html).not.toMatch(/<script|<form/);
     for (const spy of logged) {
       for (const call of spy.mock.calls) {
@@ -348,26 +370,29 @@ describe("Get Plus", () => {
     plans.calls = [];
     const response = await app.request("/account/plus", form({ form: token }, { cookie }));
     expect(response.status).toBe(303);
-    expect(response.headers.get("location")).toBe("/account#plan");
+    expect(response.headers.get("location")).toBe("/account");
     expect(plans.changes()).toEqual([]);
   });
 
-  it("answers already Plus and payments off with the plan block, and a failure with its panel", async () => {
+  it("answers a subscription already held and payments off with the account page, and a failure with its panel", async () => {
     const plans = new FakePlans();
     const app = site(plans);
     const { cookie, token } = await buyer(app);
-    for (const checkout of [{ kind: "already_plus" }, { kind: "off" }] as const) {
+    for (const checkout of [{ kind: "has_subscription" }, { kind: "off" }] as const) {
       plans.checkout = checkout;
       const response = await app.request("/account/plus", form({ form: token }, { cookie }));
       expect(response.status, checkout.kind).toBe(303);
-      expect(response.headers.get("location")).toBe("/account#plan");
+      expect(response.headers.get("location")).toBe("/account");
     }
     plans.checkout = { kind: "failed" };
     const failed = await app.request("/account/plus", form({ form: token }, { cookie }));
     expect(failed.status).toBe(502);
-    expect(lead(await failed.text())).toBe(
-      "The payment page could not be made just now. Please try again in a few minutes.",
+    const failedHtml = await failed.text();
+    expect(failedHtml).toContain('<h1 class="kt-signin__boxh1">The payment page did not open</h1>');
+    expect(lead(failedHtml)).toBe(
+      "Ambaron could not open the payment page just now. Please try again in a few minutes.",
     );
+    expectSignedInNav(failedHtml, "failed");
   });
 
   it("asks the provider again when Stripe sends the buyer back, and goes to the plan block whatever it answers", async () => {
@@ -379,13 +404,13 @@ describe("Get Plus", () => {
       headers: { cookie },
     });
     expect(back.status).toBe(303);
-    expect(back.headers.get("location")).toBe("/account#plan");
+    expect(back.headers.get("location")).toBe("/account");
     expect(plans.calls).toEqual([["refresh", customerId]]);
     plans.throws.add("refresh");
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     const failed = await app.request("/account/plus/done", { headers: { cookie } });
     expect(failed.status).toBe(303);
-    expect(failed.headers.get("location")).toBe("/account#plan");
+    expect(failed.headers.get("location")).toBe("/account");
     expect(logged.mock.calls.map((call) => String(call[0]))).toEqual([
       "account: GET /account/plus/done failed (Error)",
     ]);
@@ -418,10 +443,13 @@ describe("the card page", () => {
     expect(html).toContain(
       `<form class="kt-account__row" id="card-form" method="post" action="/account/card/done">\n<input type="hidden" name="form" value="${token}">\n<input type="hidden" name="setup" value="${SETUP_ID}">`,
     );
+    // Disabled as sent: card.js enables it once Stripe's fields say they are ready, so with script
+    // off or Stripe not loaded it cannot post a set-up that was never confirmed.
     expect(html).toContain(
-      '<button class="btn btn--sm" id="card-save" type="submit">Save card</button>',
+      '<button class="btn btn--sm" id="card-save" type="submit" disabled>Save card</button>',
     );
     expect(html).toContain('<a class="kt-link" href="/account">Back to your account</a>');
+    expectSignedInNav(html, "card page");
     // Two scripts at the end, both deferred and neither inline: Stripe's, then ours.
     const scripts = [...html.matchAll(/<script\b[^>]*>/g)].map((m) => m[0]);
     expect(scripts).toEqual([
@@ -435,7 +463,7 @@ describe("the card page", () => {
     expect(html).not.toMatch(/<style|\sstyle=|\son[a-z]+=/i);
   });
 
-  it("sends a buyer with no subscription, or with payments off, to the plan block", async () => {
+  it("sends a buyer with no subscription, or with payments off, to the account page", async () => {
     const plans = new FakePlans();
     const app = site(plans);
     const { cookie } = await buyer(app);
@@ -443,36 +471,83 @@ describe("the card page", () => {
       plans.setup = setup;
       const response = await app.request("/account/card", { headers: { cookie } });
       expect(response.status, setup.kind).toBe(303);
-      expect(response.headers.get("location")).toBe("/account#plan");
+      expect(response.headers.get("location")).toBe("/account");
       expectPrivate(response, setup.kind);
     }
   });
 
-  it("answers a set-up that failed or threw with its panel and the private class's header", async () => {
+  it("answers a set-up that failed or threw with the card form's panel and the private class's header", async () => {
     const plans = new FakePlans();
     const app = site(plans);
     const { cookie } = await buyer(app);
     plans.setup = { kind: "failed" };
-    const failed = await app.request("/account/card", { headers: { cookie } });
-    expect(failed.status).toBe(502);
-    expectPrivate(failed, "failed");
-    const html = await failed.text();
-    expect(lead(html)).toBe(
-      "The card form could not be made just now. Please try again in a few minutes.",
-    );
-    expect(html).not.toMatch(/<script/);
-    plans.throws.add("cardSetup");
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failed = await app.request("/account/card", { headers: { cookie } });
+    plans.throws.add("cardSetup");
     const thrown = await app.request("/account/card", { headers: { cookie } });
-    expect(thrown.status).toBe(502);
-    expectPrivate(thrown, "thrown");
-    const words = await thrown.text();
-    expect(lead(words)).toContain("could not be reached just now");
-    expect(words).not.toMatch(/provider words|4242|cus_secret|<script/);
+    for (const [label, response] of [
+      ["failed", failed],
+      ["thrown", thrown],
+    ] as const) {
+      expect(response.status, label).toBe(502);
+      expectPrivate(response, label);
+      const html = await response.text();
+      expect(html).toContain('<h1 class="kt-signin__boxh1">The card form did not open</h1>');
+      expect(html).toContain("<title>The card form did not open | Ambaron</title>");
+      expect(lead(html), label).toBe(
+        "Ambaron could not open the card form just now. Please try again in a few minutes.",
+      );
+      expectSignedInNav(html, label);
+      expect(html).not.toMatch(/provider words|4242|cus_secret|<script/);
+    }
     expect(logged.mock.calls.map((call) => String(call[0]))).toEqual([
       "account: GET /account/card failed (Error)",
     ]);
     logged.mockRestore();
+  });
+
+  it("gives the card class's header to the card page alone, never to any other answer of its path", async () => {
+    const plans = new FakePlans();
+    const app = site(plans);
+    const { cookie, token } = await buyer(app);
+    plans.calls = [];
+    // A HEAD is answered with the private header and makes no card set-up at the provider.
+    const head = await app.request("/account/card", { method: "HEAD", headers: { cookie } });
+    expect(head.status).toBe(200);
+    expectPrivate(head, "HEAD");
+    expect(plans.calls).toEqual([]);
+    // An escaped spelling of the path reaches the same route once decoded: it is sent to the one
+    // spelling, and makes no set-up.
+    for (const spelling of ["/account/%63ard", "/account/c%61rd", "/account/%63%61%72%64"]) {
+      const encoded = await app.request(spelling, { headers: { cookie } });
+      expect(encoded.status, spelling).toBe(303);
+      expect(encoded.headers.get("location"), spelling).toBe("/account/card");
+      expectPrivate(encoded, spelling);
+    }
+    expect(plans.calls).toEqual([]);
+    // A trailing slash is no route of ours, and a POST is a method the path does not take.
+    const slash = await app.request("/account/card/", { headers: { cookie } });
+    expect(slash.status).toBe(404);
+    expectPrivate(slash, "trailing slash");
+    const post = await app.request("/account/card", form({ form: token }, { cookie }));
+    expect(post.status).toBe(404);
+    expectPrivate(post, "POST");
+    expect(plans.calls).toEqual([]);
+    // A session read that throws on this path: the error's answer carries the private header.
+    const throwing: Account = Object.create(h.ambaron.account);
+    throwing.session = () => Promise.reject(new Error("the session store failed"));
+    const broken = new Hono();
+    registerEveryAnswersHeaders(broken);
+    registerAccount(broken, { account: throwing, baseUrl: BASE, plans });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const thrown = await broken.request("/account/card", { headers: { cookie } });
+    logged.mockRestore();
+    expect(thrown.status).toBe(500);
+    expectPrivate(thrown, "thrown session read");
+    expect(plans.calls).toEqual([]);
+    // The page itself still has the card header.
+    const page = await app.request("/account/card", { headers: { cookie } });
+    expect(page.headers.get("content-security-policy")).toBe(CARD_CSP);
   });
 });
 
@@ -481,25 +556,23 @@ describe("the card page's form coming back", () => {
     const plans = new FakePlans();
     const app = site(plans);
     const { cookie, token, customerId } = await buyer(app);
+    const NOT_SAVED =
+      "This card was not saved for Plus. To change the card, open the card page again.";
     const CASES: readonly (readonly [CardApplied, number, string, string | undefined])[] = [
-      ["changed", 200, "Card changed</h1>", "Plus is now charged to the new card."],
       [
-        "not_finished",
-        409,
-        "Nothing was changed</h1>",
-        "The card was not confirmed, so Plus is still charged to the card it was.",
+        "changed",
+        200,
+        "Card saved",
+        "Stripe saved the new card, and Plus is charged to it from now on.",
       ],
-      [
-        "refused",
-        409,
-        "Nothing was changed</h1>",
-        "The card was not confirmed, so Plus is still charged to the card it was.",
-      ],
+      ["not_finished", 409, "The card was not changed", NOT_SAVED],
+      ["refused", 409, "The card was not changed", NOT_SAVED],
+      // Also a set-up Stripe is still confirming ("processing"), which is not a failure.
       [
         "not_confirmed",
         502,
-        "Not confirmed yet</h1>",
-        "Ambaron could not confirm the new card with Stripe just now. If Stripe accepted the card, it is applied by itself within a few minutes, and you do not need to enter it again.",
+        "Not confirmed yet",
+        "Ambaron could not confirm the new card with Stripe just now. If Stripe accepted it, Ambaron applies it when Stripe's confirmation arrives, and you do not need to enter it again.",
       ],
       ["off", 303, "", undefined],
     ];
@@ -514,12 +587,14 @@ describe("the card page's form coming back", () => {
       expectPrivate(response, applied);
       expect(plans.calls).toEqual([["applyCard", customerId, SETUP_ID]]);
       if (words === undefined) {
-        expect(response.headers.get("location")).toBe("/account#plan");
+        expect(response.headers.get("location")).toBe("/account");
       } else {
         const html = await response.text();
-        expect(html).toContain(heading);
+        expect(html).toContain(`<h1 class="kt-signin__boxh1">${heading}</h1>`);
+        expect(html).toContain(`<title>${heading} | Ambaron</title>`);
         expect(lead(html)).toBe(words);
         expect(html).toContain(BACK);
+        expectSignedInNav(html, applied);
       }
     }
   });
@@ -558,26 +633,36 @@ describe("the card page's form coming back", () => {
 });
 
 describe("a call to billing that throws", () => {
-  it("is answered with the not-reached panel in fixed words, and logged as one fixed line", async () => {
+  it("is answered with the route's own panel for an unknown outcome, never 'nothing was sent', and logged as one fixed line", async () => {
     const plans = new FakePlans();
     const app = site(plans);
     const { cookie, token } = await buyer(app);
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    for (const [path, fields, method] of [
-      ["/account/plan/cancel", {}, "cancelAtPeriodEnd"],
-      ["/account/plan/resume", {}, "resume"],
-      ["/account/plus", {}, "plusCheckout"],
-      ["/account/card/done", { setup: SETUP_ID }, "applyCard"],
+    const NOT_CONFIRMED_CHANGE =
+      "Ambaron could not confirm the change with Stripe, the payment provider. Your account page shows your plan as Stripe last reported it, and it is updated when Stripe answers.";
+    for (const [path, fields, method, words] of [
+      ["/account/plan/cancel", {}, "cancelAtPeriodEnd", NOT_CONFIRMED_CHANGE],
+      ["/account/plan/resume", {}, "resume", NOT_CONFIRMED_CHANGE],
+      [
+        "/account/plus",
+        {},
+        "plusCheckout",
+        "Ambaron could not open the payment page just now. Please try again in a few minutes.",
+      ],
+      [
+        "/account/card/done",
+        { setup: SETUP_ID },
+        "applyCard",
+        "Ambaron could not confirm the new card with Stripe just now. If Stripe accepted it, Ambaron applies it when Stripe's confirmation arrives, and you do not need to enter it again.",
+      ],
     ] as const) {
       plans.throws.add(method);
       const response = await app.request(path, form({ form: token, ...fields }, { cookie }));
       expect(response.status, path).toBe(502);
       expectPrivate(response, path);
       const html = await response.text();
-      expect(lead(html)).toBe(
-        "Stripe, the payment provider, could not be reached just now, so your plan is as it was. Please try again in a few minutes.",
-      );
-      expect(html).not.toMatch(/provider words|4242|cus_secret/);
+      expect(lead(html), path).toBe(words);
+      expect(html).not.toMatch(/provider words|4242|cus_secret|no change was sent/);
     }
     expect(logged.mock.calls.map((call) => String(call[0]))).toEqual([
       "account: POST /account/plan/cancel failed (Error)",
@@ -617,9 +702,13 @@ describe("the account page with the plan's stored billing", () => {
 });
 
 // card.js cannot meet Stripe here, so it is held to its limits by reading it, and run in a small
-// hand-made document against a stand-in Stripe for each of its four paths.
+// hand-made document against a stand-in Stripe for each of its paths.
 describe("the card page's script", () => {
   const script = readFileSync(`${SITE_FOLDER}js/card.js`, "utf8");
+  const CHECK_CARD = "Check the card details, or use another card.";
+  const NOT_CONFIRMED =
+    "The card could not be confirmed just now. Load this page again to try once more.";
+  const NOT_LOADED = "The card fields did not load. Load this page again.";
 
   it("sends nothing of its own, writes no markup and names no address", () => {
     expect(script).not.toMatch(
@@ -671,31 +760,53 @@ describe("the card page's script", () => {
       "data-key": "pk_test_123",
       "data-secret": "seti_1_secret_x",
     });
-    make("card-needs-script");
+    make("card-needs-script").textContent = CARD_NEEDS_SCRIPT;
     const formNode = make("card-form");
     const button = make("card-save");
+    // As the page sends it: disabled until Stripe's fields are ready.
+    button.disabled = true;
     const problem = make("card-error");
     const document = { getElementById: (id: string) => nodes.get(id) ?? null };
     return { nodes, fields, form: formNode, button, problem, document };
   }
 
-  /** A stand-in Stripe whose confirmSetup answers `answer`, with every call it was given. */
-  function stripe(answer: unknown) {
+  /** How the stand-in's payment element behaves once mounted. */
+  type Fields = "ready" | "loaderror" | "silent";
+
+  /**
+   * A stand-in Stripe whose payment element reports `fields` when mounted, and whose confirmSetup
+   * answers `answer` (or throws, for "throw"), with every call it was given. `fails` names a step
+   * that throws instead.
+   */
+  function stripe(answer: unknown, fields: Fields = "ready", fails?: "Stripe" | "elements") {
     const calls: unknown[][] = [];
     const Stripe = (key: string) => {
       calls.push(["Stripe", key]);
+      if (fails === "Stripe") throw new Error("Stripe's own words");
       return {
         elements: (options: { clientSecret: string }) => {
           calls.push(["elements", options.clientSecret]);
+          if (fails === "elements") throw new Error("Stripe's own words");
           return {
             create: (kind: string) => {
               calls.push(["create", kind]);
-              return { mount: (node: Node) => calls.push(["mount", node.id]) };
+              const handlers: Record<string, () => void> = {};
+              return {
+                on: (event: string, handler: () => void) => {
+                  calls.push(["on", event]);
+                  handlers[event] = handler;
+                },
+                mount: (node: Node) => {
+                  calls.push(["mount", node.id]);
+                  if (fields !== "silent") handlers[fields]?.();
+                },
+              };
             },
           };
         },
         confirmSetup: (options: { redirect: string; elements: unknown }) => {
           calls.push(["confirmSetup", options.redirect, options.elements !== undefined]);
+          if (answer === "throw") throw new Error("Stripe's own words");
           return Promise.resolve(answer);
         },
       };
@@ -703,27 +814,54 @@ describe("the card page's script", () => {
     return { Stripe, calls };
   }
 
-  /** Runs the script in the page, then presses Save card and waits for Stripe's answer. */
+  /** Runs the script in the page, then presses Save card (when it is enabled) and waits. */
   async function run(Stripe: unknown) {
     const p = page();
     runInNewContext(script, { document: p.document, window: Stripe ? { Stripe } : {} });
+    const enabledBeforePress = !p.button.disabled;
     let prevented = 0;
     const submit = p.form.listeners.submit;
-    if (submit) {
+    if (submit && enabledBeforePress) {
       submit({ preventDefault: () => (prevented += 1) });
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    return { ...p, prevented, hasListener: submit !== undefined };
+    return { ...p, prevented, hasListener: submit !== undefined, enabledBeforePress };
   }
 
-  it("leaves the page as it is when Stripe.js did not load", async () => {
+  it("leaves the page as it is, and Save card disabled, when Stripe.js did not load", async () => {
     const p = await run(undefined);
     expect(p.hasListener).toBe(false);
-    expect(p.nodes.has("card-needs-script")).toBe(true);
+    expect(p.nodes.get("card-needs-script")?.textContent).toBe(CARD_NEEDS_SCRIPT);
+    expect(p.button.disabled).toBe(true);
     expect(p.problem.textContent).toBe("");
   });
 
-  it("mounts Stripe's fields, and posts the form once Stripe says the set-up succeeded", async () => {
+  it("removes the sentence about script and enables Save card only when the fields say they are ready", async () => {
+    const silent = await run(stripe({ setupIntent: { status: "succeeded" } }, "silent").Stripe);
+    // Mounted, but Stripe has not said its fields are drawn.
+    expect(silent.nodes.get("card-needs-script")?.textContent).toBe(CARD_NEEDS_SCRIPT);
+    expect(silent.enabledBeforePress).toBe(false);
+    expect(silent.form.submitted).toBe(0);
+    const ready = await run(stripe({ setupIntent: { status: "succeeded" } }).Stripe);
+    expect(ready.nodes.has("card-needs-script")).toBe(false);
+    expect(ready.enabledBeforePress).toBe(true);
+  });
+
+  it("puts the load sentence in the script sentence's place when the fields could not load, and keeps Save card disabled", async () => {
+    for (const [label, stand] of [
+      ["loaderror", stripe({}, "loaderror")],
+      ["Stripe throws", stripe({}, "ready", "Stripe")],
+      ["elements throws", stripe({}, "ready", "elements")],
+    ] as const) {
+      const p = await run(stand.Stripe);
+      expect(p.nodes.get("card-needs-script")?.textContent, label).toBe(NOT_LOADED);
+      expect(p.button.disabled, label).toBe(true);
+      expect(p.form.submitted, label).toBe(0);
+      expect(JSON.stringify(p.problem.textContent)).not.toMatch(/own words/);
+    }
+  });
+
+  it("mounts Stripe's fields, and posts the form once Stripe says the set-up succeeded or is being confirmed", async () => {
     for (const status of ["succeeded", "processing"]) {
       const { Stripe, calls } = stripe({ setupIntent: { status } });
       const p = await run(Stripe);
@@ -731,6 +869,8 @@ describe("the card page's script", () => {
         ["Stripe", "pk_test_123"],
         ["elements", "seti_1_secret_x"],
         ["create", "payment"],
+        ["on", "ready"],
+        ["on", "loaderror"],
         ["mount", "card-fields"],
         ["confirmSetup", "if_required", true],
       ]);
@@ -742,7 +882,7 @@ describe("the card page's script", () => {
     }
   });
 
-  it("says in fixed words that a card was not accepted, and lets the buyer try again", async () => {
+  it("says in fixed words to check the card, and lets the buyer try again", async () => {
     for (const type of ["card_error", "validation_error"]) {
       const { Stripe } = stripe({
         error: { type, message: "<b>Your card was declined</b> by the bank" },
@@ -750,25 +890,23 @@ describe("the card page's script", () => {
       const p = await run(Stripe);
       expect(p.form.submitted).toBe(0);
       expect(p.button.disabled).toBe(false);
-      expect(p.problem.textContent).toBe(
-        "That card was not accepted. Check the details, or use another card.",
-      );
+      expect(p.problem.textContent).toBe(CHECK_CARD);
     }
   });
 
-  it("says in fixed words that the fields could not be used, for any other answer", async () => {
+  it("says in fixed words that the card could not be confirmed for any other answer, a throw among them", async () => {
     for (const answer of [
       { error: { type: "api_connection_error", message: "Stripe's own words" } },
       { setupIntent: { status: "requires_payment_method" } },
       {},
+      null,
+      "throw",
     ]) {
       const { Stripe } = stripe(answer);
       const p = await run(Stripe);
-      expect(p.form.submitted).toBe(0);
+      expect(p.form.submitted, JSON.stringify(answer)).toBe(0);
       expect(p.button.disabled).toBe(false);
-      expect(p.problem.textContent).toBe(
-        "The card fields could not be used just now. Nothing was changed.",
-      );
+      expect(p.problem.textContent).toBe(NOT_CONFIRMED);
     }
   });
 });

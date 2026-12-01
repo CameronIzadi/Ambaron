@@ -25,7 +25,7 @@ import {
   setImprovementUse,
 } from "../db/queries.js";
 import { actions, customerIdentities, signinLinks, signups, webSessions } from "../db/schema.js";
-import { customerScope, systemRun } from "../db/scope.js";
+import { type Claim, customerScope, renewClaim, systemRun } from "../db/scope.js";
 import type { Vault } from "../secrets/vault.js";
 import { secretPlaceholder } from "../secrets/vault.js";
 import { type AccountFacts, readAccountView } from "./account-view.js";
@@ -55,6 +55,12 @@ const SESSION_TOUCH_MS = 5 * MINUTE_MS;
 /** Sign-ups one network address may make in a day, and all addresses together. */
 export const SIGNUPS_PER_ADDRESS = 10;
 export const SIGNUPS_IN_ALL = 2000;
+
+/**
+ * Which way asked for a sign-in link: the website's form, where anyone can type a buyer's number,
+ * or the buyer's own text in the chat (accountLink). Each way is held to the limits on its own.
+ */
+export type LinkVia = "form" | "chat";
 
 /** The name of the sealed value a sign-in link is kept under in a text's payload. */
 const SIGNIN_LINK = "signin_link";
@@ -232,9 +238,10 @@ export class Account {
     const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
     const now = this.deps.clock.now();
     const actionId = await systemRun(this.deps.db, async (tx) => {
-      // Requests for one customer take turns, so the limits cannot be raced.
+      // Requests for one customer take turns, the form's and the chat's alike, so neither way's
+      // limits can be raced.
       await lockCustomer(tx, customerId);
-      if (!(await this.underLinkLimits(tx, customerId, now))) {
+      if (!(await this.underLinkLimits(tx, customerId, "form", now))) {
         return undefined;
       }
       // The provider said the buyer's last text did not reach them. This one would not either.
@@ -258,6 +265,7 @@ export class Account {
         conversationId,
         body: SIGNIN_TEXT,
         now,
+        via: "form",
       });
       return action.id;
     });
@@ -270,17 +278,23 @@ export class Account {
   /**
    * Makes a sign-in link to the buyer's account page and writes down the text that carries it,
    * when the buyer asked in the chat to cancel Plus or change their card (docs/billing.md, rule
-   * 11). It is the form's link in all but its words: the same limits, counted from the same rows
-   * and shared with the form, the same ten minutes, the same deadline for the text, and an
-   * action of the same kind, with the link sealed and put in by the outbox. It sends nothing:
-   * the caller dispatches the action it answers, as it does every text.
+   * 11). It is the form's link in all but its words and its count: the same limits, but counted
+   * from the chat's own links (`via = "chat"`), so the form, where anyone can type a buyer's
+   * number, cannot use up the links the buyer's own text may ask for; the same ten minutes, the
+   * same deadline for the text, and an action of the same kind, with the link sealed and put in
+   * by the outbox. It sends nothing: the caller dispatches the action it answers, as it does
+   * every text.
    *
    * The customer id is the run's or the gate's own scope's, never one a model gave, and the
    * text goes to the buyer's own verified number, which the outbox reads when it sends. The key
-   * is the caller's, made from the event, and is looked up under the buyer's lock before
-   * anything is made: a second try of the event finds the first text, and makes no second link.
-   * Whatever was recorded under the key is answered, a fixed text of the caller's among them,
-   * since the caller keys its other texts for the event the same way.
+   * is the caller's, one for the event, and is looked up under the buyer's lock before anything
+   * is made: a second call or a second try of the event finds the first text, and makes no second
+   * link. Whatever was recorded under the key is answered, a fixed text of the caller's among
+   * them, since the caller keys its other texts for the event the same way.
+   *
+   * When the caller holds an event (`claim`, the scope's), the hold is renewed in this same
+   * transaction, under the buyer's lock, before anything is read or written: a worker that lost
+   * its event while the provider was being asked makes no link and uses up no limit.
    *
    * The form's check that the buyer's last text reached them is not made here: that check is
    * for a number typed into a form, which may be out of reach. Here the buyer has just texted
@@ -291,10 +305,14 @@ export class Account {
     conversationId: string;
     key: string;
     runId?: string | undefined;
+    claim?: Claim | undefined;
   }): Promise<AccountLinkAnswer> {
     const now = this.deps.clock.now();
     return systemRun(this.deps.db, async (tx): Promise<AccountLinkAnswer> => {
       await lockCustomer(tx, input.customerId);
+      if (input.claim) {
+        await renewClaim(tx, input.claim);
+      }
       const earlier = await this.deps.outbox.findByKey(tx, input.key);
       if (earlier) {
         // Asked as the owner, so across customers: a key is made from one buyer's event, and
@@ -304,7 +322,7 @@ export class Account {
         }
         return { kind: "recorded", action: earlier };
       }
-      if (!(await this.underLinkLimits(tx, input.customerId, now))) {
+      if (!(await this.underLinkLimits(tx, input.customerId, "chat", now))) {
         return { kind: "limit" };
       }
       const action = await this.recordLinkText(tx, {
@@ -312,6 +330,7 @@ export class Account {
         conversationId: input.conversationId,
         body: MANAGE_PLAN_TEXT,
         now,
+        via: "chat",
         key: input.key,
         runId: input.runId,
       });
@@ -320,17 +339,25 @@ export class Account {
   }
 
   /**
-   * Whether another link may be made for the buyer now: at most LINKS_PER_HOUR in an hour and
-   * LINKS_PER_DAY in a day, counted from the stored links, whichever way each was asked for.
-   * Call under the buyer's lock, so that two requests cannot both slip under a limit.
+   * Whether another link may be made for the buyer now by this way (the form or the chat): at
+   * most LINKS_PER_HOUR in an hour and LINKS_PER_DAY in a day of that way's own stored links. The
+   * two ways are counted apart, so the form, which anyone can fill in with a buyer's number, cannot
+   * use up the links the buyer's own text may ask for (docs/account.md, rule 5). Call under the
+   * buyer's lock, so that two requests, of one way or of both, cannot both slip under a limit.
    */
-  private async underLinkLimits(tx: Tx, customerId: string, now: Date): Promise<boolean> {
+  private async underLinkLimits(
+    tx: Tx,
+    customerId: string,
+    via: LinkVia,
+    now: Date,
+  ): Promise<boolean> {
     const [inDay] = await tx
       .select({ total: count() })
       .from(signinLinks)
       .where(
         and(
           eq(signinLinks.customerId, customerId),
+          eq(signinLinks.via, via),
           gt(signinLinks.createdAt, new Date(now.getTime() - DAY_MS)),
         ),
       );
@@ -340,6 +367,7 @@ export class Account {
       .where(
         and(
           eq(signinLinks.customerId, customerId),
+          eq(signinLinks.via, via),
           gt(signinLinks.createdAt, new Date(now.getTime() - 60 * MINUTE_MS)),
         ),
       );
@@ -347,9 +375,10 @@ export class Account {
   }
 
   /**
-   * Stores a new link, by its hash, and writes down the text that carries it, in one step, as
-   * the owner. The text is on record before anything is sent, and only the sealed link is in it.
-   * With no key given, the key is made from the link's own id.
+   * Stores a new link, by its hash, with the way it was asked for, and writes down the text that
+   * carries it, in one step, as the owner. The text is on record before anything is sent, and only
+   * the sealed link is in it: the outbox keeps it sealed until the text is sent. With no key
+   * given, the key is made from the link's own id.
    */
   private async recordLinkText(
     tx: Tx,
@@ -358,6 +387,7 @@ export class Account {
       conversationId: string;
       body: string;
       now: Date;
+      via: LinkVia;
       key?: string | undefined;
       runId?: string | undefined;
     },
@@ -370,6 +400,7 @@ export class Account {
         customerId: input.customerId,
         tokenHash: sha256Hex(token),
         expiresAt: new Date(now.getTime() + LINK_LIFE_MINUTES * MINUTE_MS),
+        via: input.via,
         createdAt: now,
       })
       .returning({ id: signinLinks.id });
@@ -392,8 +423,7 @@ export class Account {
         sendBy: new Date(now.getTime() + LINK_SEND_WITHIN_MS).toISOString(),
       },
       status: "approved",
-      // A key from the caller means the chat asked (accountLink); the form gives none.
-      grant: allowSignInLink(input.key === undefined ? "website" : "chat"),
+      grant: allowSignInLink(input.via === "form" ? "website" : "chat"),
     });
     return action;
   }

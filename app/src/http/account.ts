@@ -45,7 +45,7 @@ import {
 import { signUpText } from "../account/signups.js";
 import { waitlistDocument, waitlistFullPage } from "../account/waitlist-pages.js";
 import type { PlanChangeOutcome, PlanManagement } from "../billing/plan-management.js";
-import { fromThisSite, PRIVATE_CSP, registerPagePath } from "../site/policy.js";
+import { CARD_CSP, fromThisSite, PRIVATE_CSP, registerPagePath } from "../site/policy.js";
 
 export interface AccountHttpDeps {
   account: Account;
@@ -86,12 +86,18 @@ const PATHS: readonly (readonly [path: string, back: string])[] = [
 export const IMPROVE_DONE = "/account#privacy";
 
 /**
- * Where every plan route sends the buyer back: the plan's own block on the account page, which
- * shows the plan as stored, so the page is the answer whatever was done.
+ * Where a plan route's redirect sends the buyer back: the account page, whose first block is the
+ * plan as stored. No fragment: the page has no script, so its nav is not fixed, and the scroll
+ * padding a fragment is read against would cut the page's heading in half. A panel's button goes
+ * to the same page; the redirect to sign in goes to /signin.
  */
-export const PLAN_DONE = "/account#plan";
+export const PLAN_DONE = "/account";
 
-/** The card page: the one path of the card class (src/site/policy.ts). */
+/**
+ * The card page: the one path of the card class (src/site/policy.ts). The page is answered only
+ * for this spelling of the path as the request wrote it: Hono decodes an escaped character before
+ * it routes, so "/account/%63ard" reaches the same route, and is sent here by a redirect.
+ */
 export const CARD_PATH = "/account/card";
 
 /**
@@ -281,7 +287,8 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       refused: () => refusedPage(back),
     });
   }
-  // After /account/*, so that on the card page itself its header replaces the private one.
+  // Registered as the card class for the record of every path's class; its headers are the private
+  // class's, and only the card page's own answer below sets CARD_CSP.
   registerPagePath(app, CARD_PATH, "card", {
     baseUrl: deps.baseUrl,
     refused: () => refusedPage("/account"),
@@ -359,12 +366,14 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   });
 
   /**
-   * A POST of the plan's: a session, then the session's form token, then the work, whose throw is
-   * answered with the not-reached panel in fixed words. The customer is the session's: nothing in
-   * a form says whose plan.
+   * A POST of the plan's: a session, then the session's form token, then the work. The customer is
+   * the session's: nothing in a form says whose plan. A throw in the work is answered with the
+   * route's own panel for it (`thrown`), in fixed words: by then a request may have gone to the
+   * provider, so it is never "nothing was sent" (the not-reached panel is for that outcome alone).
    */
   const planPost = (
     route: string,
+    thrown: () => string,
     work: (c: Context, customerId: string) => Promise<Response>,
   ): ((c: Context) => Promise<Response>) => {
     return async (c) => {
@@ -379,7 +388,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
         return await work(c, session.customerId);
       } catch (error) {
         console.error(planRouteFailedLine(route, error));
-        return c.html(notReachedPage(), 502);
+        return c.html(thrown(), 502);
       }
     };
   };
@@ -402,21 +411,21 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
 
   app.post(
     "/account/plan/cancel",
-    planPost("POST /account/plan/cancel", async (c, customerId) =>
+    planPost("POST /account/plan/cancel", notConfirmedPage, async (c, customerId) =>
       changed(c, await deps.plans.cancelAtPeriodEnd(customerId)),
     ),
   );
 
   app.post(
     "/account/plan/resume",
-    planPost("POST /account/plan/resume", async (c, customerId) =>
+    planPost("POST /account/plan/resume", notConfirmedPage, async (c, customerId) =>
       changed(c, await deps.plans.resume(customerId)),
     ),
   );
 
   app.post(
     "/account/plus",
-    planPost("POST /account/plus", async (c, customerId) => {
+    planPost("POST /account/plus", checkoutFailedPage, async (c, customerId) => {
       const view = await deps.account.settings(customerId);
       if (!view || view.plan.plan === "plus") {
         return c.redirect(PLAN_DONE, 303);
@@ -427,8 +436,10 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
           // A link on a page of ours, never a redirect, and never logged: the address is Stripe's
           // page for this one checkout.
           return c.html(checkoutPage(checkout.url, view.plan.plusPriceDollars));
-        case "already_plus":
+        case "has_subscription":
         case "off":
+          // A subscription the provider can still collect (one that gives Plus, or one whose
+          // payment is overdue) is never sold a second time: the plan block shows it.
           return c.redirect(PLAN_DONE, 303);
         case "failed":
           return c.html(checkoutFailedPage(), 502);
@@ -453,24 +464,30 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   });
 
   app.get(CARD_PATH, async (c) => {
-    // Only the card page itself goes out with the card class's header: every other answer of this
-    // path (a redirect, a panel) is an ordinary private page.
-    const plain = () => c.header("Content-Security-Policy", PRIVATE_CSP);
+    // Every answer of this path goes out with the private class's header, set by its middleware;
+    // only the card page itself, at the end, is given the card class's. Hono routes a HEAD here as
+    // a GET, and decodes an escaped spelling of the path before it routes: neither is the page.
+    if (new URL(c.req.url).pathname !== CARD_PATH) {
+      return c.redirect(CARD_PATH, 303);
+    }
     const session = await sessionOf(c);
     if (!session) {
-      plain();
       return c.redirect("/signin", 303);
+    }
+    if (c.req.method === "HEAD") {
+      // A HEAD carries no page, so no card set-up is made at the provider for it.
+      return c.body(null, 200);
     }
     let setup: Awaited<ReturnType<PlanManagement["cardSetup"]>>;
     try {
       setup = await deps.plans.cardSetup(session.customerId);
     } catch (error) {
       console.error(planRouteFailedLine(`GET ${CARD_PATH}`, error));
-      plain();
-      return c.html(notReachedPage(), 502);
+      return c.html(cardSetupFailedPage(), 502);
     }
     switch (setup.kind) {
       case "ready":
+        c.header("Content-Security-Policy", CARD_CSP);
         return c.html(
           cardPage({
             formToken: session.formToken,
@@ -481,17 +498,15 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
         );
       case "no_subscription":
       case "off":
-        plain();
         return c.redirect(PLAN_DONE, 303);
       case "failed":
-        plain();
         return c.html(cardSetupFailedPage(), 502);
     }
   });
 
   app.post(
     "/account/card/done",
-    planPost("POST /account/card/done", async (c, customerId) => {
+    planPost("POST /account/card/done", cardNotConfirmedPage, async (c, customerId) => {
       const setup = await formField(c, "setup");
       if (setup === undefined || !SETUP_ID_SHAPE.test(setup)) {
         return c.html(refusedPage("/account"), 400);
@@ -503,6 +518,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
         case "refused":
           return c.html(cardNotChangedPage(), 409);
         case "not_confirmed":
+          // Also a set-up Stripe is still confirming: Stripe's own delivery applies it later.
           return c.html(cardNotConfirmedPage(), 502);
         case "off":
           return c.redirect(PLAN_DONE, 303);
