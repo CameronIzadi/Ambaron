@@ -11,6 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { turnedAway } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { NO_CUSTOMER_REASON, TURNED_AWAY_TEXT } from "../src/events/router.js";
 import type { InboundEvent } from "../src/events/types.js";
@@ -109,10 +110,30 @@ describe("after a buyer's rows are gone", () => {
     }
     expect(await stored(h)).toEqual(before);
 
-    // A text from their old number, handled as any number's that has not signed up.
+    // A text from their old number, handled as any number's that has not signed up: answered once
+    // a day in fixed words, and the number kept in turned_away for 30 days, as for every such
+    // number. That row is the one thing an arrival leaves, and it holds nothing of the account.
+    expect(await systemRun(h.ambaron.db, (tx) => tx.select().from(turnedAway))).toEqual([]);
     expect(await h.text(phone, "hello again")).toEqual({ status: "turned_away", answered: "sent" });
     expect(h.messaging.bodies(phone).at(-1)).toBe(TURNED_AWAY_TEXT);
+    expect(await h.text(phone, "and again")).toEqual({
+      status: "turned_away",
+      answered: "not_again",
+    });
     expect(await stored(h)).toEqual(before);
+    const kept = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({
+          phone: turnedAway.phone,
+          texts: turnedAway.texts,
+          status: turnedAway.answerStatus,
+        })
+        .from(turnedAway),
+    );
+    expect(kept).toEqual([{ phone, texts: 2, status: "sent" }]);
+    h.clock.advanceMinutes(30 * 24 * 60 + 1);
+    await h.ambaron.router.sweepTurnedAway();
+    expect(await systemRun(h.ambaron.db, (tx) => tx.select().from(turnedAway))).toEqual([]);
 
     // A delivery-failed report and a chat-health reading for their old chat.
     expect(await h.ambaron.outbox.markUndelivered("linq", reply.providerRef)).toBe(false);

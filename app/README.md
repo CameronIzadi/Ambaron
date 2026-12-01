@@ -338,7 +338,17 @@ More, with why each is accepted, in `docs/owner.md`, "Known limits".
 - **A buyer with a row in a Buying Pass table is refused,** with nothing changed, until the Buying Pass stream's part of the deletion is merged. A pilot buyer has none.
 - **Whether Stripe refunds or prorates anything of a running month** when its customer is deleted is not established; code asks for nothing.
 - **An event naming a customer who does not exist is no longer stored,** not even as a dropped event, so the router keeps no trace of a deleted buyer's id.
-- **Nothing of it has met Stripe or Linq,** and its real-server tests are written and have not run.
+- **A text from a deleted buyer's old number is handled as any number's that has not signed up:** answered once a day in fixed words, with the number kept in `turned_away` for 30 days, as for every such number. It is how the once-a-day limit is kept, and the row says nothing of the account.
+- **A deletion asked for in the very moment the buyer's own text or sign-in is being handled can fail at the door with nothing changed,** when PostgreSQL ends one side of a lock cycle: `deleteBuyer` throws and the page says to try again. After the door it never throws.
+- **A text already claimed for sending when the door closes still goes out:** it is at the provider, and its outcome is its own.
+- **Work chosen before the door (a check, a timer, a reconcile) can write a row after it,** which the rows step takes; a listings call whose cost could not be written because the buyer was gone is left out of the day's count. A window of seconds, cleaned by the rows step.
+- **With `PASS_SALES` on, a reach in flight can write `pass_dealers` after the door,** and the job then waits at `pass_rows` after the provider's customer is gone and the last text sent. It cannot happen while production refuses `PASS_SALES`; the Buying Pass stream's part must close it before a pass is sold.
+- **An upgrade waiting on the provider when the door closed leaves the provider customer it made at Stripe,** with no subscription and only our own id as its client reference: no binding is written, so the deletion never learns of it. It charges nothing.
+- **A crash between claiming the last text and sending it means no last text:** the text is unknown and, as every text, never sent again.
+- **The texting provider's webhook logs a failed message's own id,** which is Linq's id for the text, not the buyer's.
+- **The Stripe adapter follows a redirect as Node's fetch does and takes any 2xx as an answer** to read; Stripe's pages document neither for these calls.
+- **Another buyer's free text that holds the deleted buyer's number, email or id is not deleted:** it is the neighbour's, and the catalogue test cannot tell it from a missed row.
+- **Nothing of it has met Stripe or Linq.** Its real-server tests have run on a local PostgreSQL server only.
 
 **The eval**
 
