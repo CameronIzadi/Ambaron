@@ -98,7 +98,7 @@ describe("the two policy pages", () => {
 
   it("open with the draft notice, and mark their own link in the footer", async () => {
     expect(POLICIES_DRAFT).toBe(true);
-    expect(policyNotice()).toBe("Draft. Not yet in force. Last changed 30 November 2026.");
+    expect(policyNotice()).toBe("Draft. Not yet in force. Last changed 1 December 2026.");
     for (const path of PATHS) {
       const html = await page(path);
       expect(html, path).toContain(`<p class="kt-legal__notice">${escapeHtml(policyNotice())}</p>`);

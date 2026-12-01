@@ -193,14 +193,13 @@ ${inner}
 // ---------- Continue with Google ----------
 
 /**
- * Where each form's "Continue with Google" starts the flow, and where the account page's "Connect
- * Google" does. Plain links: the start route answers with the redirect to Google, so no page loads
- * anything from Google (docs/account.md, "Signing in with Google").
+ * Where each form's "Continue with Google" starts the flow. Plain links: the start route answers
+ * with the redirect to Google, so no page loads anything from Google (docs/account.md, "Signing in
+ * with Google"). The account page's "Connect Google" is a form's POST, not one of these.
  */
 export const GOOGLE_START = {
   signin: "/auth/google/start?for=signin",
   signup: "/auth/google/start?for=signup",
-  connect: "/auth/google/start?for=connect",
 } as const;
 
 /**

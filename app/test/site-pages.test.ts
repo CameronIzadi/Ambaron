@@ -68,7 +68,8 @@ const PRIVATE_POSTS = [
   "/account/plan/resume",
   "/account/plus",
   "/account/card/done",
-  // Google sign-in's two forms of the account page: with Google off (as here), the ordinary 404.
+  // Google sign-in's three forms of the account page: with Google off (as here), the ordinary 404.
+  "/account/google/connect",
   "/account/google/allow",
   "/account/google/remove",
 ];
@@ -421,6 +422,7 @@ describe("a form refused as from another site", () => {
     "/account/plan/resume": "/account",
     "/account/plus": "/account",
     "/account/card/done": "/account",
+    "/account/google/connect": "/account",
     "/account/google/allow": "/account",
     "/account/google/remove": "/account",
     "/waitlist/state": "/",
@@ -880,8 +882,9 @@ describe("the card page", () => {
 
 // Google sign-in's pages (docs/account.md, "Signing in with Google"), with Google on: built here
 // from the app's own account service with a hand-made door, since the flow needs Google. Every one
-// is a private page with no script, and no page names a Google host: the one way to Google is the
-// start route's redirect, whose address is a header and no page's markup.
+// is a private page with no script, and no page names a Google host of its own: the ways to Google
+// are the start route's redirect, whose address is a header, and the connect page's one link,
+// whose address is the door's (here a made-up host).
 describe("the Google sign-in pages", () => {
   const GOOGLE_HOSTS = /google\.com|googleapis|gstatic|googleusercontent|googletagmanager/i;
   const proof = { sub: "1098765", email: "maya@gmail.com", authoritative: true };
@@ -913,7 +916,7 @@ describe("the Google sign-in pages", () => {
     return {
       enabled: true,
       start: async () => ({ redirectTo: "https://accounts.example/auth?s=1", cookie: "sealed" }),
-      finish: async () => next.returns ?? { kind: "failed" },
+      finish: async () => next.returns ?? { kind: "failed", cookie: "clear" },
       signIn: async () => next.signIn ?? { kind: "unknown" },
       ask: async () => next.ask ?? "asked",
       allow: async () => true,
@@ -947,18 +950,18 @@ describe("the Google sign-in pages", () => {
     const tapped = await h.ambaron.http.request(`/sign-in-link/${link}`, { method: "POST" });
     const cookie = String(tapped.headers.get("set-cookie")?.split(";")[0]);
     const customerId = (await h.scopeFor(phone)).customerId;
+    const sessionId = String((await h.ambaron.account.session(cookie.split("=")[1]))?.id);
     const linkOf = vi.spyOn(h.ambaron.account, "googleLinkOf");
 
     const answers: { label: string; google: GoogleDoor; path: string; status: number }[] = [
       { label: "sign-in form", google: door({}), path: "/signin", status: 200 },
       { label: "sign-up form", google: door({}), path: "/signup", status: 200 },
       { label: "start", google: door({}), path: "/auth/google/start?for=signin", status: 303 },
-      { label: "connect", google: door({}), path: "/auth/google/start?for=connect", status: 303 },
       { label: "failed", google: door({}), path: "/auth/google/callback?code=c", status: 400 },
       {
         label: "one more step",
         google: door({
-          returns: { kind: "proved", intent: "signin", customerId: undefined, proof },
+          returns: { kind: "proved", intent: "signin", connect: undefined, proof },
           signIn: { kind: "pending" },
         }),
         path: "/auth/google/callback?code=c",
@@ -967,7 +970,7 @@ describe("the Google sign-in pages", () => {
       {
         label: "not connected",
         google: door({
-          returns: { kind: "proved", intent: "signin", customerId: undefined, proof },
+          returns: { kind: "proved", intent: "signin", connect: undefined, proof },
         }),
         path: "/auth/google/callback?code=c",
         status: 200,
@@ -975,17 +978,18 @@ describe("the Google sign-in pages", () => {
       {
         label: "taken",
         google: door({
-          returns: { kind: "proved", intent: "connect", customerId, proof },
+          returns: { kind: "proved", intent: "connect", connect: { customerId, sessionId }, proof },
           ask: "taken",
         }),
         path: "/auth/google/callback?code=c",
         status: 409,
       },
     ];
+    const id = "3f2a9c1e-7b4d-4e8f-a6c5-1d0b9e8f7a62";
     for (const state of [
       { state: "none" },
-      { state: "pending", email: "maya@gmail.com" },
-      { state: "allowed", email: "maya@gmail.com" },
+      { state: "pending", id, email: "maya@gmail.com" },
+      { state: "allowed", id, email: "maya@gmail.com", authoritative: true },
     ] as const) {
       linkOf.mockResolvedValueOnce(state);
       answers.push({
@@ -1006,12 +1010,27 @@ describe("the Google sign-in pages", () => {
       expect(html, answer.label).not.toMatch(GOOGLE_HOSTS);
     }
 
-    // The two forms of the account page answer with a redirect, under the private class's header.
+    // Connect Google answers with its page, private with no script, whose one link off the site is
+    // the door's address; the other two forms answer with a redirect, under the private header.
     const page = await (await app(door({})).request("/account", { headers: { cookie } })).text();
     const token = String(/name="form" value="([0-9a-f]{64})"/.exec(page)?.[1]);
+    linkOf.mockResolvedValueOnce({ state: "none" });
+    const connected = await app(door({})).request("/account/google/connect", {
+      ...form({ form: token }),
+      headers: { "content-type": "application/x-www-form-urlencoded", cookie },
+    });
+    expect(connected.status).toBe(200);
+    expect(connected.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
+    expect(connected.headers.get("cache-control")).toBe("no-store");
+    const connectHtml = await connected.text();
+    expect(connectHtml).not.toMatch(/<script|<style|\sstyle=|\son[a-z]+=/i);
+    expect(connectHtml).not.toMatch(GOOGLE_HOSTS);
+    expect(addresses(connectHtml).filter((a) => /^https?:/.test(a))).toEqual([
+      "https://accounts.example/auth?s=1",
+    ]);
     for (const path of ["/account/google/allow", "/account/google/remove"]) {
       const response = await app(door({})).request(path, {
-        ...form({ form: token }),
+        ...form({ form: token, link: id }),
         headers: { "content-type": "application/x-www-form-urlencoded", cookie },
       });
       expect(response.status, path).toBe(303);

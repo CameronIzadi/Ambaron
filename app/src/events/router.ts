@@ -1,11 +1,5 @@
 import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
-import {
-  type ClaimedSignUp,
-  claimSignUpWithTime,
-  isSignUpCode,
-  linkGoogleAtFirstText,
-  SIGNUP_CODE_SHAPE,
-} from "../account/signups.js";
+import { claimSignUpWithTime, isSignUpCode, SIGNUP_CODE_SHAPE } from "../account/signups.js";
 import { listFromClaim, lockCap, mayJoinAtClaim } from "../account/waitlist.js";
 import { DefiniteFailure, type MessagingAdapter, RecipientOptedOut } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
@@ -368,11 +362,6 @@ export class Router {
       customerId: customer.id,
       data: signUp ? { email: signUp.email, email_verified: false } : {},
     });
-    // A sign-up made with Google leaves a pending Google link, in this same step, which signs
-    // nobody in until the buyer allows it from a session (docs/account.md, "Signing in with Google").
-    if (signUp) {
-      await linkGoogleAtFirstText(tx, { customerId: customer.id, signUp, now });
-    }
     return { customerId: customer.id };
   }
 
@@ -429,7 +418,11 @@ export class Router {
    * code has is looked for, standing alone, in either case of letter, and only the first
    * few such things in a text are tried. A wrong, stale or used code finds nothing.
    */
-  private async claimCodeIn(tx: Tx, body: string, now: Date): Promise<ClaimedSignUp | undefined> {
+  private async claimCodeIn(
+    tx: Tx,
+    body: string,
+    now: Date,
+  ): Promise<{ email: string; createdAt: Date; holdsPlace: boolean } | undefined> {
     for (const candidate of this.codesTried(body)) {
       const claimed = await claimSignUpWithTime(tx, candidate, now);
       if (claimed) {

@@ -73,15 +73,11 @@ export interface SearchFacts {
 export interface AccountFacts {
   maskedPhone: string | undefined;
   /**
-   * The address on the buyer's card: the one from their sign-up, typed or proved by Google, or
-   * Google's when an allowed Google link put it on a card that had none.
+   * The address the buyer gave when they signed up, typed or taken from their Google account. Not
+   * verified by anything here: the account page works out its tag when it is read, from the
+   * buyer's Google link (docs/account.md, "Signing in with Google").
    */
   email: string | undefined;
-  /**
-   * The card's `email_verified`, strictly true. Only allowing a Google link for which Google is
-   * authoritative over that same address makes it so (docs/account.md, "Signing in with Google").
-   */
-  emailVerified: boolean;
   improvementOn: boolean;
   plan: PlanFacts;
   /** Active ones newest first, then paused ones newest first, at most SEARCHES_SHOWN. */
@@ -187,11 +183,9 @@ export async function readAccountView(
     .from(customerCards)
     .where(eq(customerCards.customerId, input.customerId))
     .limit(1);
-  // The card's email and whether it is verified are written only by the account's own code (the
-  // buyer's first text, from their sign-up, and an allowed or removed Google link): the model
-  // cannot set either. They are still read as data and checked for their types.
+  // The card's email is written only by the buyer's first text, from their sign-up: the model
+  // cannot set it. It is still read as data and checked for its type.
   const email = card?.data.email;
-  const emailVerified = card?.data.email_verified === true;
 
   // The month as the allowance gate counts it (src/billing/allowance.ts): the same start, from
   // the same timezone, and the same count. No text is being decided, so none is left out.
@@ -236,7 +230,6 @@ export async function readAccountView(
   return {
     maskedPhone: phone === undefined ? undefined : maskPhone(phone),
     email: typeof email === "string" && email ? email : undefined,
-    emailVerified: typeof email === "string" && email !== "" && emailVerified,
     improvementOn: buyer.offAt === null,
     plan: {
       plan: buyer.plan === "plus" ? "plus" : "free",

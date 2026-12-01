@@ -49,7 +49,7 @@ import { signUpText } from "../account/signups.js";
 import { waitlistDocument, waitlistFullPage } from "../account/waitlist-pages.js";
 import type { PlanChangeOutcome, PlanManagement } from "../billing/plan-management.js";
 import { CARD_CSP, fromThisSite, PRIVATE_CSP, registerPagePath } from "../site/policy.js";
-import { GOOGLE_OFF, googleRouteFailedLine, registerGoogle } from "./google.js";
+import { clearGoogleCookie, GOOGLE_OFF, googleRouteFailedLine, registerGoogle } from "./google.js";
 
 export interface AccountHttpDeps {
   account: Account;
@@ -408,7 +408,13 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       }
     }
     return c.html(
-      accountPage({ ...view, billing, google: googleLink, formToken: session.formToken }),
+      accountPage({
+        ...view,
+        billing,
+        google: googleLink,
+        googleSession: !session.byTextedLink,
+        formToken: session.formToken,
+      }),
     );
   });
 
@@ -625,6 +631,10 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     }
     await deps.account.signOut(getCookie(c, cookieName));
     deleteCookie(c, cookieName, { path: "/", secure });
+    if (google.enabled) {
+      // A Google flow this browser started ends with its session: its return finds no cookie.
+      clearGoogleCookie(c, deps.baseUrl);
+    }
     return c.redirect("/", 303);
   });
 

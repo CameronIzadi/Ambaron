@@ -1071,11 +1071,36 @@ function checkLiveSettings(config: Config): void {
   if ((config.GOOGLE_CLIENT_ID === undefined) !== (config.GOOGLE_CLIENT_SECRET === undefined)) {
     throw new SettingsError(GOOGLE_HALF_GIVEN);
   }
+  // The redirect address Google is told is the site's origin and the callback's path, one string
+  // for the start and the exchange (googleRedirectUri). A base address with a path, a query or a
+  // fragment could be spelled two ways, so Google sign-in refuses to turn on with one.
+  if (googleSignInOn(config) && !isOriginOnly(config.PUBLIC_BASE_URL)) {
+    throw new SettingsError(GOOGLE_BASE_URL_NOT_ORIGIN);
+  }
 }
 
 /** The loader's refusal of one of the two Google settings without the other. */
 export const GOOGLE_HALF_GIVEN =
   "Google sign-in needs both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither";
+
+/** The loader's refusal of Google sign-in on a base address that is more than a site's origin. */
+export const GOOGLE_BASE_URL_NOT_ORIGIN =
+  "Google sign-in needs PUBLIC_BASE_URL to be the site's address alone, with no path, query or fragment";
+
+/**
+ * Whether an address is an http or https origin and nothing more: no user name or password, no
+ * path but "/", no query and no fragment, not even an empty one. Its spelling may differ from the
+ * origin's (upper-case letters, a default port), which `new URL(...).origin` takes away.
+ */
+export function isOriginOnly(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  return (url.protocol === "https:" || url.protocol === "http:") && url.href === `${url.origin}/`;
+}
 
 /** Whether "Continue with Google" is on: both of its settings are given. */
 export function googleSignInOn(config: Config): boolean {

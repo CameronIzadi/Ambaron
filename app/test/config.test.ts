@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
   failureText,
+  GOOGLE_BASE_URL_NOT_ORIGIN,
   GOOGLE_HALF_GIVEN,
   googleSignInOn,
+  isOriginOnly,
   listingsFrom,
   loadConfig,
   loadEnvFile,
@@ -1600,6 +1602,41 @@ describe("the public address and the website's settings", () => {
       expect(said).toMatch(/^these settings are not valid: GOOGLE_CLIENT_(ID|SECRET)$/);
       expect(said).not.toContain(secret);
     }
+    // Google sign-in refuses to turn on when the base address is more than a site's origin, so the
+    // redirect address has one spelling; without Google the same address is taken as before.
+    for (const base of [
+      "https://ambaron.example/app",
+      "https://ambaron.example/?",
+      "https://ambaron.example/?x=1",
+      "https://ambaron.example/#top",
+      "https://user:pass@ambaron.example",
+    ]) {
+      expect(
+        () =>
+          loadConfig(
+            env({ PUBLIC_BASE_URL: base, GOOGLE_CLIENT_ID: id, GOOGLE_CLIENT_SECRET: secret }),
+          ),
+        base,
+      ).toThrow(new SettingsError(GOOGLE_BASE_URL_NOT_ORIGIN));
+      expect(googleSignInOn(loadConfig(env({ PUBLIC_BASE_URL: base }))), base).toBe(false);
+    }
+    for (const base of [
+      "https://ambaron.example",
+      "https://ambaron.example/",
+      "https://AMBARON.example:443",
+    ]) {
+      expect(
+        googleSignInOn(
+          loadConfig(
+            env({ PUBLIC_BASE_URL: base, GOOGLE_CLIENT_ID: id, GOOGLE_CLIENT_SECRET: secret }),
+          ),
+        ),
+        base,
+      ).toBe(true);
+    }
+    expect(isOriginOnly("http://localhost:3000")).toBe(true);
+    expect(isOriginOnly("ftp://ambaron.example")).toBe(false);
+    expect(isOriginOnly("not an address")).toBe(false);
     // Production takes them, on its https address.
     expect(
       googleSignInOn(

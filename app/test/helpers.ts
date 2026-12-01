@@ -215,6 +215,8 @@ export function harness(
     gates?: readonly MessageGate[];
     /** Whether the Buying Pass allows dealer outreach, in place of the app's answer, which is no. */
     dealerOutreach?: DealerOutreach;
+    /** A stand-in Google for "Continue with Google" (test/account-google.test.ts): no network. */
+    googleFetch?: typeof fetch;
   } = {},
 ): Harness {
   const clock = new ManualClock();
@@ -249,6 +251,7 @@ export function harness(
     welcome: options.welcome === true,
     ...(options.gates ? { gates: options.gates } : {}),
     ...(options.dealerOutreach ? { dealerOutreach: options.dealerOutreach } : {}),
+    ...(options.googleFetch ? { googleFetch: options.googleFetch } : {}),
   });
   if (!ambaron.fakes) {
     throw new Error("the test harness expects the stand-in providers");

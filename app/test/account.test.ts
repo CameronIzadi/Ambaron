@@ -332,8 +332,8 @@ describe("the pages' headers (rules 11 and 12)", () => {
     const account = accountPage({
       maskedPhone: nasty,
       email: nasty,
-      emailVerified: false,
       google: { state: "off" },
+      googleSession: false,
       improvementOn: true,
       formToken: nasty,
       plan: {

@@ -1,6 +1,6 @@
 {
-  "id": "60ed82c1-5842-4ad5-8b06-6f56fc5c1ebe",
-  "prevId": "3baefd3e-864f-410d-86d6-fbad1cf28454",
+  "id": "43f5f0d7-ce99-483b-9278-269bef867c6e",
+  "prevId": "71c33a7b-9924-4706-80c0-3a3633c0fef7",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -941,10 +941,17 @@
       "name": "google_links",
       "schema": "",
       "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
         "customer_id": {
           "name": "customer_id",
           "type": "uuid",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true
         },
         "sub": {
@@ -979,6 +986,21 @@
         }
       },
       "indexes": {
+        "google_links_customer": {
+          "name": "google_links_customer",
+          "columns": [
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "google_links_sub": {
           "name": "google_links_sub",
           "columns": [
@@ -2450,18 +2472,6 @@
           "notNull": true,
           "default": false
         },
-        "google_sub": {
-          "name": "google_sub",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "google_authoritative": {
-          "name": "google_authoritative",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -3020,6 +3030,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "google_link_id": {
+          "name": "google_link_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -3073,6 +3089,19 @@
           ],
           "onUpdate": "no action",
           "onDelete": "no action"
+        },
+        "web_sessions_google_link_id_google_links_id_fk": {
+          "name": "web_sessions_google_link_id_google_links_id_fk",
+          "tableFrom": "web_sessions",
+          "columnsFrom": [
+            "google_link_id"
+          ],
+          "tableTo": "google_links",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},

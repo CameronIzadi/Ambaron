@@ -6,15 +6,16 @@
 // The address is not verified. Nothing proves it belongs to the person who typed it, so it is
 // never an identity: it goes on the buyer's card marked unverified, never into
 // customer_identities, and two sign-ups or two customers may hold the same one. A sign-up made
-// with Google is the same kind of row, with Google's id for the account beside the address; its
-// first text leaves a pending Google link, which signs nobody in (linkGoogleAtFirstText).
+// with "Continue with Google" is the same kind of row, whose address came from Google in place of
+// being typed: nothing else of the Google account is kept on it, and its first text writes no
+// Google link (docs/account.md, "Signing in with Google").
 
 import { randomInt } from "node:crypto";
 import { and, eq, gt, isNull, lt } from "drizzle-orm";
 import { z } from "zod";
 import { sha256Hex } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
-import { googleLinks, signups } from "../db/schema.js";
+import { signups } from "../db/schema.js";
 
 /** How long a sign-up waits for the buyer's first text. */
 export const SIGNUP_LIFE_MS = 24 * 60 * 60_000;
@@ -98,18 +99,7 @@ function hashOf(code: string): string {
  */
 export async function storeSignUp(
   tx: Tx,
-  input: {
-    email: string;
-    addressHash: string | undefined;
-    now: Date;
-    holdsPlace?: boolean;
-    /**
-     * For a sign-up made with Google: Google's id for the account that proved the address, and
-     * whether Google is authoritative for it. The buyer's first text turns them into a pending
-     * link (linkGoogleAtFirstText), which signs nobody in.
-     */
-    google?: { sub: string; authoritative: boolean } | undefined;
-  },
+  input: { email: string; addressHash: string | undefined; now: Date; holdsPlace?: boolean },
 ): Promise<string> {
   const code = newSignUpCode();
   await tx.insert(signups).values({
@@ -117,8 +107,6 @@ export async function storeSignUp(
     email: input.email,
     addressHash: input.addressHash,
     holdsPlace: input.holdsPlace === true,
-    googleSub: input.google?.sub ?? null,
-    googleAuthoritative: input.google ? input.google.authoritative : null,
     expiresAt: new Date(input.now.getTime() + SIGNUP_LIFE_MS),
     createdAt: input.now,
   });
@@ -158,7 +146,7 @@ export async function claimSignUpWithTime(
   tx: Tx,
   codeAsWritten: string,
   now: Date,
-): Promise<ClaimedSignUp | undefined> {
+): Promise<{ email: string; createdAt: Date; holdsPlace: boolean } | undefined> {
   const code = codeAsWritten.trim().toUpperCase();
   if (!WHOLE_CODE.test(code)) {
     return undefined;
@@ -172,50 +160,8 @@ export async function claimSignUpWithTime(
       email: signups.email,
       createdAt: signups.createdAt,
       holdsPlace: signups.holdsPlace,
-      googleSub: signups.googleSub,
-      googleAuthoritative: signups.googleAuthoritative,
     });
   return claimed;
-}
-
-/** A sign-up its code has just claimed: what the router needs to make the customer. */
-export interface ClaimedSignUp {
-  email: string;
-  createdAt: Date;
-  holdsPlace: boolean;
-  /** Set only for a sign-up made with Google. */
-  googleSub: string | null;
-  googleAuthoritative: boolean | null;
-}
-
-/**
- * For a sign-up made with Google, writes a PENDING Google link for the customer its first text
- * has just made, in the router's own owner-role transaction, beside the card (docs/account.md,
- * "Signing in with Google"). Pending, because the texter and the person who signed in to Google
- * are not proved to be one person: it signs nobody in until the buyer allows it from a session a
- * texted link started. When a row with that Google account already exists, for anyone, nothing
- * is written and nothing fails: the customer is new, so the conflict can only be on the account.
- * A typed sign-up writes nothing.
- */
-export async function linkGoogleAtFirstText(
-  tx: Tx,
-  input: { customerId: string; signUp: ClaimedSignUp; now: Date },
-): Promise<void> {
-  const { googleSub, googleAuthoritative, email } = input.signUp;
-  if (googleSub === null || googleSub.length === 0) {
-    return;
-  }
-  await tx
-    .insert(googleLinks)
-    .values({
-      customerId: input.customerId,
-      sub: googleSub,
-      email,
-      emailAuthoritative: googleAuthoritative === true,
-      askedAt: input.now,
-      allowedAt: null,
-    })
-    .onConflictDoNothing();
 }
 
 /**

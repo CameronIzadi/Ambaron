@@ -102,6 +102,34 @@
 .kt-account__row--stack > .kt-account__name {
   white-space: nowrap;
 }
+/* Beside the name, the Sign-in row's sentences and their buttons, set right as every value is.
+   The name stays at the top of a block that runs to several lines */
+.kt-account__row--stack > .kt-account__text {
+  text-align: right;
+}
+:where(.kt-account__row--stack > .kt-account__text) > .kt-account__desc {
+  margin-left: auto;
+}
+:where(.kt-account__row--stack > .kt-account__text) > .kt-account__desc:first-child {
+  margin-top: 0;
+}
+:where(.kt-account__row--stack > .kt-account__text) > .kt-account__acts {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.kt-account__row--stack:has(> .kt-account__text) > .kt-account__name {
+  align-self: start;
+}
+@media (min-width: 640px) {
+  /* The name takes what it needs and the value the rest, so a long address wraps inside the value
+     and the control beside it keeps its place at the right, as in every other row */
+  .kt-account__row--stack {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .kt-account__row--stack .kt-account__right > .kt-account__value {
+    flex: 1 1 0;
+  }
+}
 
 /* Plan. Its sides are the rows' 20px, so its contents line up with every other card's */
 .kt-account__plan {
@@ -563,8 +591,15 @@ button.kt-account__pill {
   .kt-account__row--stack .kt-account__right {
     justify-content: flex-start;
   }
-  .kt-account__row--stack .kt-account__value {
+  .kt-account__row--stack .kt-account__value,
+  .kt-account__row--stack > .kt-account__text {
     text-align: left;
+  }
+  :where(.kt-account__row--stack > .kt-account__text) > .kt-account__desc {
+    margin-left: 0;
+  }
+  :where(.kt-account__row--stack > .kt-account__text) > .kt-account__acts {
+    justify-content: flex-start;
   }
   /* the switch stays beside the name; the long sentence takes the card's full width under both */
   .kt-account__row--switch {

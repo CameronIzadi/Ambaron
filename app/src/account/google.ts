@@ -2,11 +2,12 @@
 // the routes reach it and the account's side through (docs/account.md, "Signing in with Google").
 //
 // What Google proves is kept to three things: its id for the account (`sub`, the key), the address
-// it calls verified, and whether it is authoritative for that address. Nothing else of the Google
-// account is asked for, read or stored, and the tokens are dropped as soon as the ID token's
-// claims are read. Which Ambaron account a Google account may sign in to is decided by the account
-// service (src/account/service.ts), only from a link the buyer allowed in a session a texted link
-// started; an address is never matched against anyone's to find an account.
+// it calls verified, and whether it is authoritative for that address. The flow asks Google for an
+// ID token and reads its claims; nothing else of the Google account is asked for, read or kept,
+// and the tokens are dropped as soon as the claims are read. Which Ambaron account a Google account
+// may sign in to is decided by the account service (src/account/service.ts), only from a link the
+// buyer allowed in a session a texted link started; an address is never matched against anyone's
+// to find an account.
 //
 // No request to Google is ever repeated by this code: an exchange that fails is `failed`, and the
 // visitor presses the button again. Every request the library makes goes through the fetch the
@@ -19,9 +20,11 @@
 
 import * as oidc from "openid-client";
 import { z } from "zod";
+import { isOriginOnly } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import type { Vault } from "../secrets/vault.js";
 import type {
+  GoogleConnectSession,
   GoogleDoor,
   GoogleIntent,
   GoogleProof,
@@ -39,7 +42,8 @@ import { cleanSignUpEmail, isGoogleSub } from "./signups.js";
  * id_token_signing_alg_values_supported ["RS256"] are as written. The document also says
  * authorization_response_iss_parameter_supported is true; it is left out here on purpose, so the
  * library does not demand `iss` on the return (with one provider there is no mix-up to defend
- * against). When Google does send `iss` there, the library still compares it with the issuer.
+ * against). When the return does carry `iss`, GoogleFlow.finish holds it to the issuer exactly,
+ * an empty one included, before the library is asked.
  */
 export const GOOGLE_METADATA: oidc.ServerMetadata = {
   issuer: "https://accounts.google.com",
@@ -49,7 +53,7 @@ export const GOOGLE_METADATA: oidc.ServerMetadata = {
   id_token_signing_alg_values_supported: ["RS256"],
 };
 
-/** Where Google sends the browser back. The address Google is told is PUBLIC_BASE_URL and this. */
+/** Where Google sends the browser back. The address Google is told is the site's origin and this. */
 export const GOOGLE_CALLBACK_PATH = "/auth/google/callback";
 
 /** How long the cookie that binds a return to the browser that started it is good for. */
@@ -58,15 +62,20 @@ export const GOOGLE_COOKIE_LIFE_MS = 10 * 60_000;
 /**
  * The cookie's name: `__Host-ambaron_google` when the site is https, which the browser holds to
  * Secure, Path=/ and no domain, and `ambaron_google` on plain http, as the session's cookie is
- * named. HttpOnly, SameSite=Lax, Path=/, ten minutes, and cleared on return: the routes set it.
+ * named. HttpOnly, SameSite=Lax, Path=/, ten minutes: the routes set it, and clear it with the
+ * same attributes.
  */
 export function googleCookieName(baseUrl: string): string {
   return /^https:\/\//i.test(baseUrl) ? "__Host-ambaron_google" : "ambaron_google";
 }
 
-/** The redirect address Google is told and must match: built from the setting, never a request. */
+/**
+ * The redirect address Google is told and must match: the ORIGIN of the setting and the callback's
+ * path, built here once and used for the authorisation request and the exchange alike, never from a
+ * request. Google sign-in does not turn on unless the setting is an origin alone (isOriginOnly).
+ */
 export function googleRedirectUri(baseUrl: string): string {
-  return `${baseUrl.replace(/\/$/, "")}${GOOGLE_CALLBACK_PATH}`;
+  return `${new URL(baseUrl).origin}${GOOGLE_CALLBACK_PATH}`;
 }
 
 /** Ties a sealed value to this cookie, so nothing else the vault sealed can stand in for it. */
@@ -82,6 +91,8 @@ const CookieContents = z.strictObject({
   verifier: z.string().min(43).max(128),
   intent: z.enum(["signin", "signup", "connect"]),
   customerId: z.uuid().nullable(),
+  /** The session row that started a connect: only that session may finish it. */
+  sessionId: z.uuid().nullable(),
   until: z.number().int(),
 });
 
@@ -90,15 +101,18 @@ type FailedWhy =
   | "no_cookie"
   | "cookie"
   | "stale"
+  | "state"
   | "provider_error"
   | "no_code"
+  | "iss"
   | "exchange"
+  | "audience"
   | "claims";
 
 export interface GoogleFlowDeps {
   clientId: string;
   clientSecret: string;
-  /** PUBLIC_BASE_URL. The redirect address is built from it, never from the request. */
+  /** PUBLIC_BASE_URL. The redirect address is built from its origin, never from the request. */
   baseUrl: string;
   vault: Vault;
   clock: Clock;
@@ -118,6 +132,11 @@ export class GoogleFlow {
   private readonly log: (line: string) => void;
 
   constructor(private readonly deps: GoogleFlowDeps) {
+    // The settings loader refuses this first (GOOGLE_BASE_URL_NOT_ORIGIN); said again here, so no
+    // other way of making the flow can send Google two spellings of one address.
+    if (!isOriginOnly(deps.baseUrl)) {
+      throw new Error("Google sign-in needs a base address that is an origin alone");
+    }
     this.config = new oidc.Configuration(GOOGLE_METADATA, deps.clientId, deps.clientSecret);
     // The ID token's signature is checked against Google's published keys, though it comes
     // straight from Google over TLS: defence in depth, one line, and the keys are cached.
@@ -132,13 +151,13 @@ export class GoogleFlow {
 
   /**
    * The address to send the browser to, and the sealed cookie that binds the return to it:
-   * state, nonce, the PKCE verifier, the intent, the customer for "connect", and a time ten
-   * minutes ahead. Scope `openid email` and nothing else: no prompt, no login hint, no hosted
-   * domain, and access_type left at its default, so no refresh token is issued.
+   * state, nonce, the PKCE verifier, the intent, for "connect" the session that started it, and a
+   * time ten minutes ahead. Scope `openid email` and nothing else: no prompt, no login hint, no
+   * hosted domain, and access_type left at its default, so no offline access is asked for.
    */
-  async start(intent: GoogleIntent, customerId?: string): Promise<GoogleStart> {
-    if ((intent === "connect") !== (customerId !== undefined)) {
-      throw new Error("connect needs the session's customer, and only connect takes one");
+  async start(intent: GoogleIntent, connect?: GoogleConnectSession): Promise<GoogleStart> {
+    if ((intent === "connect") !== (connect !== undefined)) {
+      throw new Error("connect needs the session that starts it, and only connect takes one");
     }
     const state = oidc.randomState();
     const nonce = oidc.randomNonce();
@@ -159,7 +178,8 @@ export class GoogleFlow {
       nonce,
       verifier,
       intent,
-      customerId: customerId ?? null,
+      customerId: connect?.customerId ?? null,
+      sessionId: connect?.sessionId ?? null,
       until: this.deps.clock.now().getTime() + GOOGLE_COOKIE_LIFE_MS,
     };
     return {
@@ -170,9 +190,11 @@ export class GoogleFlow {
 
   /**
    * The return from Google: the cookie as the browser sent it and the query Google sent the
-   * browser back with. Every way it can fail is the one answer `failed`, logged in one fixed line
-   * that names a reason from a closed list and, for the library's refusal, the error's class:
-   * never its words, a token, a code, the verifier or the cookie's contents.
+   * browser back with. The cookie is opened first; then the query's state must be the cookie's,
+   * or the return belongs to another flow and the cookie is kept for it. Every way it can fail
+   * is the one answer `failed`, logged in one fixed line that names a reason from a closed list
+   * and, for the library's refusal, the error's class: never its words, a token, a code, the
+   * verifier or the cookie's contents.
    */
   async finish(input: {
     cookie: string | undefined;
@@ -180,21 +202,35 @@ export class GoogleFlow {
   }): Promise<GoogleReturn> {
     const cookie = this.openCookie(input.cookie);
     if (typeof cookie === "string") {
-      return this.failed(cookie);
+      return this.failed(cookie, "clear");
     }
-    if (input.query.has("error")) {
+    const { query } = input;
+    const states = query.getAll("state");
+    if (states.length !== 1 || states[0] !== cookie.state) {
+      // Not this cookie's flow (or no state at all): this browser may have started another flow
+      // since, and that one can still finish.
+      return this.failed("state", "keep");
+    }
+    if (query.has("error")) {
       // The visitor's refusal (access_denied) or Google's own error.
-      return this.failed("provider_error");
+      return this.failed("provider_error", "clear");
     }
-    if (!input.query.get("code")) {
-      return this.failed("no_code");
+    if (!query.get("code")) {
+      return this.failed("no_code", "clear");
+    }
+    if (query.has("iss")) {
+      // The library treats an empty iss as absent; here one that is there must be the issuer.
+      const issuers = query.getAll("iss");
+      if (issuers.length !== 1 || issuers[0] !== GOOGLE_METADATA.issuer) {
+        return this.failed("iss", "clear");
+      }
     }
     // The address the exchange is made from is the public one, with the query as received:
     // behind the host's proxy the request's own address is not the public one, and the
     // library sends this address, without its query, as the redirect address, which must match
     // what Google was told exactly.
     const currentUrl = new URL(this.redirectUri);
-    for (const [name, value] of input.query) {
+    for (const [name, value] of query) {
       currentUrl.searchParams.append(name, value);
     }
     let claims: oidc.IDToken | undefined;
@@ -208,18 +244,20 @@ export class GoogleFlow {
       // The claims alone are read; the tokens go no further than this line.
       claims = tokens.claims();
     } catch (error) {
-      return this.failed("exchange", error);
+      return this.failed("exchange", "clear", error);
+    }
+    if (!audienceIsOurs(claims, this.deps.clientId)) {
+      return this.failed("audience", "clear");
     }
     const proof = proofFrom(claims);
     if (!proof) {
-      return this.failed("claims");
+      return this.failed("claims", "clear");
     }
-    return {
-      kind: "proved",
-      intent: cookie.intent,
-      customerId: cookie.customerId ?? undefined,
-      proof,
-    };
+    const connect =
+      cookie.intent === "connect" && cookie.customerId !== null && cookie.sessionId !== null
+        ? { customerId: cookie.customerId, sessionId: cookie.sessionId }
+        : undefined;
+    return { kind: "proved", intent: cookie.intent, connect, proof };
   }
 
   /** The cookie's contents, or why it cannot be used. */
@@ -242,7 +280,8 @@ export class GoogleFlow {
     } catch {
       return "cookie";
     }
-    if ((contents.intent === "connect") !== (contents.customerId !== null)) {
+    const connect = contents.intent === "connect";
+    if (connect !== (contents.customerId !== null) || connect !== (contents.sessionId !== null)) {
       return "cookie";
     }
     if (contents.until <= this.deps.clock.now().getTime()) {
@@ -251,12 +290,28 @@ export class GoogleFlow {
     return contents;
   }
 
-  private failed(why: FailedWhy, error?: unknown): GoogleReturn {
+  private failed(why: FailedWhy, cookie: "clear" | "keep", error?: unknown): GoogleReturn {
     const kind = error instanceof Error ? error.constructor.name : undefined;
     const named = kind !== undefined && /^\w{1,60}$/.test(kind) ? ` (${kind})` : "";
     this.log(`google: a return from Google was not finished: ${why}${named}`);
-    return { kind: "failed" };
+    return { kind: "failed", cookie };
   }
+}
+
+/**
+ * The ID token is for this client alone. The library checks that `aud` holds the client id, and
+ * `azp` only when `aud` names more than one; here, after it, `aud` must be exactly the client id
+ * (a string, or a list of that one entry), and `azp`, when present, must be the client id too
+ * (openid.net/specs/openid-connect-core-1_0.html, "ID Token Validation").
+ */
+export function audienceIsOurs(claims: oidc.IDToken | undefined, clientId: string): boolean {
+  if (!claims) {
+    return false;
+  }
+  const aud: unknown = claims.aud;
+  const audOk = aud === clientId || (Array.isArray(aud) && aud.length === 1 && aud[0] === clientId);
+  const azp: unknown = claims.azp;
+  return audOk && (azp === undefined || azp === clientId);
 }
 
 /**
@@ -293,23 +348,23 @@ export function googleDoor(flow: GoogleFlow | undefined, account: Account): Goog
   };
   return {
     enabled: flow !== undefined,
-    start: async (intent, customerId) => on().start(intent, customerId),
-    finish: async (input) => (flow ? flow.finish(input) : { kind: "failed" }),
+    start: async (intent, connect) => on().start(intent, connect),
+    finish: async (input) => (flow ? flow.finish(input) : { kind: "failed", cookie: "clear" }),
     signIn: async (proof) => {
       on();
       return account.googleSignIn(proof);
     },
-    ask: async (customerId, proof) => {
+    ask: async (session, proof) => {
       on();
-      return account.googleAsk(customerId, proof);
+      return account.googleAsk(session, proof);
     },
-    allow: async (customerId) => {
+    allow: async (input) => {
       on();
-      return account.googleAllow(customerId);
+      return account.googleAllow(input);
     },
-    remove: async (customerId) => {
+    remove: async (input) => {
       on();
-      return account.googleRemove(customerId);
+      return account.googleRemove(input);
     },
   };
 }

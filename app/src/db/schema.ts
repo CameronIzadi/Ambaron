@@ -460,15 +460,6 @@ export const signups = pgTable(
      * the first to text gets a free place.
      */
     holdsPlace: boolean("holds_place").notNull().default(false),
-    /**
-     * For a sign-up made with "Continue with Google" (docs/account.md, "Signing in with Google"):
-     * Google's own id for the account that proved the address, and whether Google is
-     * authoritative for it. Both null for a typed sign-up. The buyer's first text that claims the
-     * code turns them into a pending Google link, which signs nobody in until the buyer allows it
-     * from a session.
-     */
-    googleSub: text("google_sub"),
-    googleAuthoritative: boolean("google_authoritative"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -547,17 +538,21 @@ export const signinLinks = pgTable(
 
 /**
  * A Google account a buyer asked to sign in with (docs/account.md, "Signing in with Google"). One
- * Google account for a customer, and one customer for a Google account. Pending while
- * `allowed_at` is null: it signs nobody in until the buyer allows it on their account page, in a
- * session a texted link started. Keyed by Google's `sub`, never by the address, which is kept
- * only to show the buyer which account it is. Nothing else of the Google account is kept: no
- * name, no picture, no token. Never read or written by a run.
+ * link for a customer, and one customer for a Google account. Pending while `allowed_at` is null:
+ * it signs nobody in until the buyer allows it on their account page, in a session a texted link
+ * started. Keyed by Google's `sub`, never by the address, which is kept to show the buyer which
+ * account it is and, with `email_authoritative`, to work out the email's tag when the page is read.
+ * Nothing else of the Google account is kept: no name, no picture, no token. A link is never
+ * replaced: the buyer disconnects it first. Removing it ends every session it started
+ * (`web_sessions.google_link_id`, ON DELETE CASCADE). Never read or written by a run.
  */
 export const googleLinks = pgTable(
   "google_links",
   {
+    /** What the account page's forms name, so a stale form changes nothing. */
+    id: id(),
     customerId: uuid("customer_id")
-      .primaryKey()
+      .notNull()
       .references(() => customers.id),
     /** Google's id for the account: unique among Google accounts and never reused. */
     sub: text("sub").notNull(),
@@ -566,10 +561,13 @@ export const googleLinks = pgTable(
     /** Google is authoritative for the address: a Gmail address, or a Workspace account (`hd`). */
     emailAuthoritative: boolean("email_authoritative").notNull(),
     askedAt: ts("asked_at").notNull(),
-    /** When the buyer allowed it from a session. Null while it is pending. */
+    /** When the buyer allowed it from a session a texted link started. Null while it is pending. */
     allowedAt: ts("allowed_at"),
   },
-  (t) => [uniqueIndex("google_links_sub").on(t.sub)],
+  (t) => [
+    uniqueIndex("google_links_customer").on(t.customerId),
+    uniqueIndex("google_links_sub").on(t.sub),
+  ],
 );
 
 /** One signed-in browser. Only a hash of the cookie's value is kept. Never read or written by a run. */
@@ -584,6 +582,14 @@ export const webSessions = pgTable(
     expiresAt: ts("expires_at").notNull(),
     lastUsedAt: ts("last_used_at").notNull(),
     endedAt: ts("ended_at"),
+    /**
+     * The allowed Google link a "Continue with Google" sign-in started this session from; null for
+     * a session a texted link started. Removing the link deletes the session with it, in the
+     * database itself, and only a session with none may allow a link (docs/account.md).
+     */
+    googleLinkId: uuid("google_link_id").references(() => googleLinks.id, {
+      onDelete: "cascade",
+    }),
     createdAt: createdAt(),
   },
   (t) => [
