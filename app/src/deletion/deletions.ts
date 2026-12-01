@@ -6,21 +6,29 @@
 // This file is among those allowed systemRun (test/architecture.test.ts): the deletion reads and
 // writes across the buyer's tables as the owner, and its own table has no right for the run role.
 
-import { and, asc, eq, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lt, lte, ne, or } from "drizzle-orm";
 import type { Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
+import { readOptOut } from "../alerts/opt-out.js";
 import { type CustomerPresence, type PaymentsAdapter, PaymentsError } from "../billing/payments.js";
 import { failureText } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import { eachWithProgress } from "../core/progress.js";
-import type { Db } from "../db/client.js";
-import { ensureCustomerConversation, lockCustomer } from "../db/queries.js";
+import type { Db, Tx } from "../db/client.js";
+import { lockCustomer } from "../db/queries.js";
 import { type DeletionStep, deletions } from "../db/schema/live.js";
-import { actions, billingAccounts, customers } from "../db/schema.js";
+import {
+  actions,
+  billingAccounts,
+  conversations,
+  customers,
+  events,
+  messages,
+} from "../db/schema.js";
 import { customerScope, systemRun } from "../db/scope.js";
 import { tellOwner } from "../owner/tell.js";
 import type { Vault } from "../secrets/vault.js";
-import { lastTextKey, standingOf } from "./closing.js";
+import { CLOSING_NOT_RUN, lastTextKey, standingOf } from "./closing.js";
 import { closeDoor, hasPassRows } from "./door.js";
 import { deleteRows } from "./rows.js";
 import { LAST_TEXT } from "./wording.js";
@@ -354,43 +362,58 @@ export class Deletions {
    */
   private async lastTextStep(row: DeletionRow): Promise<boolean> {
     const key = lastTextKey(row.id);
-    const found = await systemRun(this.deps.db, async (tx) => {
+    // One owner transaction under the buyer's lock, which the rows step takes too: the job's step
+    // is read again first, so a second caller that read a stale step neither records a text for a
+    // buyer whose rows are gone (a foreign key would refuse it) nor answers that step.
+    const decided = await systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, row.customerId);
+      const [job] = await tx
+        .select({ step: deletions.step })
+        .from(deletions)
+        .where(eq(deletions.id, row.id))
+        .limit(1);
+      if (job?.step !== "last_text") {
+        return { kind: "moved" as const };
+      }
+      const [found] = await tx
+        .select({ id: actions.id, status: actions.status })
+        .from(actions)
+        .where(eq(actions.idempotencyKey, key))
+        .limit(1);
+      if (found) {
+        return { kind: "text" as const, text: found };
+      }
       const [buyer] = await tx
         .select({ unaskedOffAt: customers.unaskedOffAt })
         .from(customers)
         .where(eq(customers.id, row.customerId))
         .limit(1);
-      const [text] = await tx
-        .select({ id: actions.id, status: actions.status })
-        .from(actions)
-        .where(eq(actions.idempotencyKey, key))
-        .limit(1);
-      return { saidStop: !buyer || buyer.unaskedOffAt !== null, text };
+      if (!buyer || buyer.unaskedOffAt !== null || (await stopEndedAtDoor(tx, row.customerId))) {
+        return { kind: "none" as const };
+      }
+      const conversationId = await latestConversation(tx, row.customerId);
+      if (!conversationId) {
+        return { kind: "none" as const };
+      }
+      const { action } = await this.deps.outbox.record(tx, {
+        customerId: row.customerId,
+        kind: "message.send",
+        idempotencyKey: key,
+        payload: { conversationId, body: LAST_TEXT, notice: true },
+        status: "approved",
+        grant: allowMessageToCustomer("the fixed last text of a buyer's deletion"),
+      });
+      return { kind: "text" as const, text: { id: action.id, status: action.status } };
     });
-    if (!found.text && found.saidStop) {
+    if (decided.kind === "moved") {
+      // Another carrying-on moved the job on meanwhile: the loop reads where it stands now.
+      return true;
+    }
+    if (decided.kind === "none") {
       return this.advance(row, "rows");
     }
     const scope = customerScope(this.deps.db, row.customerId);
-    let text = found.text;
-    if (!text) {
-      // The buyer's thread is found in their own scope: as the owner, the same question would look
-      // across every customer's messages.
-      const conversationId = await scope.run((tx) =>
-        ensureCustomerConversation(tx, row.customerId),
-      );
-      text = await systemRun(this.deps.db, async (tx) => {
-        await lockCustomer(tx, row.customerId);
-        const { action } = await this.deps.outbox.record(tx, {
-          customerId: row.customerId,
-          kind: "message.send",
-          idempotencyKey: key,
-          payload: { conversationId, body: LAST_TEXT, notice: true },
-          status: "approved",
-          grant: allowMessageToCustomer("the fixed last text of a buyer's deletion"),
-        });
-        return { id: action.id, status: action.status };
-      });
-    }
+    let text = decided.text;
     if (text.status === "approved") {
       await this.deps.outbox.dispatch(scope, text.id);
       const textId = text.id;
@@ -463,6 +486,54 @@ export class Deletions {
   private log(line: string): void {
     (this.deps.log ?? console.info)(line);
   }
+}
+
+/**
+ * Whether the buyer's own texts that the door ended unrun said STOP, read by the opt-out reader's own
+ * function: the last of them that turns unasked texts off or on decides. A STOP still waiting for
+ * its run when the door closed is the buyer's STOP, and they are sent no last text.
+ */
+async function stopEndedAtDoor(tx: Tx, customerId: string): Promise<boolean> {
+  const ended = await tx
+    .select({ payload: events.payload })
+    .from(events)
+    .where(
+      and(
+        eq(events.customerId, customerId),
+        eq(events.type, "message.received"),
+        eq(events.status, "dropped"),
+        eq(events.error, CLOSING_NOT_RUN),
+      ),
+    )
+    .orderBy(asc(events.arrival));
+  let said: "off" | "on" | undefined;
+  for (const { payload } of ended) {
+    const word = typeof payload.body === "string" ? readOptOut(payload.body) : undefined;
+    said = word ?? said;
+  }
+  return said === "off";
+}
+
+/**
+ * The buyer's thread the last text goes to: the one their latest text came in on, or else any of
+ * theirs. Read as the owner, naming the buyer, in the transaction that records the text.
+ */
+async function latestConversation(tx: Tx, customerId: string): Promise<string | undefined> {
+  const [latest] = await tx
+    .select({ conversationId: messages.conversationId })
+    .from(messages)
+    .where(and(eq(messages.customerId, customerId), eq(messages.direction, "in")))
+    .orderBy(desc(messages.seq))
+    .limit(1);
+  if (latest) {
+    return latest.conversationId;
+  }
+  const [any] = await tx
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(eq(conversations.customerId, customerId))
+    .limit(1);
+  return any?.id;
 }
 
 /** A deletion as the job reads it: an unfinished one names its buyer. */

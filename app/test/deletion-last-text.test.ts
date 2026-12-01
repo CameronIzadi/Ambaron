@@ -77,6 +77,53 @@ describe("the last text", () => {
     expect(h.messaging.bodies(buyer.phone).slice(before)).toEqual([LAST_TEXT]);
   });
 
+  it("is not recorded for a buyer whose STOP was still waiting for its run when the door closed", async () => {
+    const h = deletionApp(database, { queueMode: "manual" });
+    const buyer = await textedBuyer(h);
+    await h.text(buyer.phone, "STOP");
+    const sent = h.messaging.sent.length;
+    expect(await deleted(h, buyer)).toBe("none");
+    expect(h.messaging.sent.length).toBe(sent);
+  });
+
+  it("is sent when a STOP waiting at the door was followed by a START", async () => {
+    const h = deletionApp(database, { queueMode: "manual" });
+    const buyer = await textedBuyer(h);
+    await h.text(buyer.phone, "stop");
+    await h.text(buyer.phone, "start");
+    expect(await deleted(h, buyer)).toBe("sent");
+    expect(h.messaging.bodies(buyer.phone).at(-1)).toBe(LAST_TEXT);
+  });
+
+  it("records nothing for a caller that read a step the job has since left, even once the rows are gone", async () => {
+    const h = deletionApp(database);
+    const buyer = await textedBuyer(h);
+    const answer = await h.ambaron.deletions.deleteBuyer(buyer.customerId);
+    if (answer.status !== "deleted") {
+      throw new Error("expected the deletion to finish");
+    }
+    const sent = h.messaging.sent.length;
+    // A second caller that read the job at the last text's step before the rows went.
+    const stale = deletionsOf(h) as unknown as {
+      lastTextStep(row: {
+        id: string;
+        customerId: string;
+        step: "last_text";
+        waitingReason: null;
+      }): Promise<boolean>;
+    };
+    await expect(
+      stale.lastTextStep({
+        id: answer.deletionId,
+        customerId: buyer.customerId,
+        step: "last_text",
+        waitingReason: null,
+      }),
+    ).resolves.toBe(true);
+    expect(h.messaging.sent.length).toBe(sent);
+    expect(await lastText(h, answer.deletionId)).toBeUndefined();
+  });
+
   it("is not recorded for a buyer who said STOP", async () => {
     const h = deletionApp(database);
     const buyer = await textedBuyer(h);
