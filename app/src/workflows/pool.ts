@@ -15,6 +15,8 @@ export interface PoolOptions {
   /** In place of POLL_EVERY_MS. For tests. */
   pollEveryMs?: number;
   log?: (line: string) => void;
+  /** The poll's clock for silentMs, in place of performance.now. For tests. */
+  now?: () => number;
 }
 
 /** What a stop found when it gave up waiting, or when the last job ended. */
@@ -58,7 +60,18 @@ export class WorkerPool implements EventQueue {
       },
       failure: "queue: the look for waiting events failed, and the next look runs as planned",
       ...(options.log ? { log: options.log } : {}),
+      ...(options.now ? { now: options.now } : {}),
     });
+  }
+
+  /**
+   * How long the poll has gone without a look at the database ending (Ticker.silentMs), or
+   * undefined before start and after stop. One look is one query and never waits for a job: a
+   * job is only started from it. So a look that has not ended for minutes is a stuck query or
+   * a stopped schedule, never a long run, and the health check may hold it to a limit.
+   */
+  silentMs(): number | undefined {
+    return this.poller.silentMs();
   }
 
   /** Starts the poll, with a first look at once. */

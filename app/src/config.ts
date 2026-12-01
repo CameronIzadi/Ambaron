@@ -119,6 +119,19 @@ const headerSafeKey = () => z.string().regex(/^[!-~]+$/);
  */
 const modelName = () => z.string().regex(/^[!-~]+$/);
 
+/**
+ * One plain email address and nothing else: no display name, no angle brackets, no comma or
+ * space that would make a second address, at most 254 characters, a dotted domain. For the
+ * owner's alerts, whose address goes to the mail provider as it is.
+ */
+const plainAddress = () =>
+  z
+    .string()
+    .max(254)
+    .regex(
+      /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/,
+    );
+
 const Env = z.object({
   AMBARON_ENV: z.enum(["development", "test", "production"]).default("development"),
   // No port is above 65535: a larger number would pass here and fail only when the server listens.
@@ -411,6 +424,19 @@ const Env = z.object({
    * run sends nothing either, and the next check offers its cars again. A whole number, 1 to 48.
    */
   CHECK_LATE_HOURS: z.coerce.number().int().min(1).max(48).default(6),
+  /**
+   * How many minutes the server's scheduled work (housekeeping, run every minute, and the
+   * queue's look at the database every five seconds) may go without moving on before GET
+   * /health answers unhealthy, so that the host restarts the server and emails the owner
+   * (src/http/health.ts, docs/deploy.md). Moving on is a pass that ends, or a step of a
+   * housekeeping pass, or one item of a step that waits on a provider for each item, that ends
+   * (Ticker.beat), so a long pass that keeps moving is never taken for a stopped one. A new
+   * server has this long after its start, so a server whose scheduled work hangs at every start
+   * is restarted about once in this many minutes plus one, never faster. Keep it well above the
+   * longest honest gap between two such signs, a few minutes. A whole number, 5 to 1440. Only
+   * with QUEUE=inline: with Inngest the server runs no schedule of its own.
+   */
+  HOUSEKEEPING_SILENT_MINUTES: wholeNumber(5, 1440, 15),
 
   // --- The Buying Pass and the dealer channel. ---
   /**
@@ -447,7 +473,8 @@ const Env = z.object({
    * Amazon SES (src/dealers/ses.ts). SES_REGION, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY,
    * SES_INBOUND_BUCKET and SES_INBOUND_TOPIC_ARN are given together, exactly when DEALER_EMAIL is
    * "ses". The region is where SES sends and receives and where the SNS topics are, such as
-   * "us-east-1".
+   * "us-east-1". With DEALER_EMAIL off, the first three alone serve the owner's alerts
+   * (OWNER_ALERTS=ses), and the receiving ones are refused.
    */
   SES_REGION: z
     .string()
@@ -608,6 +635,24 @@ const Env = z.object({
    * (docs/searches.md, "The offer to look across Florida"). 0 turns the offer off.
    */
   WIDER_OFFER_UNDER: wholeNumber(0, 20, 3),
+
+  // --- The owner's alerts: faults the owner must act on himself (docs/owner.md). ---
+  /**
+   * How a fault reaches the owner: "off", the stored list (`npm run faults`) and one fixed log
+   * line alone; "ses", one email for each fault through Amazon SES, which needs SES_REGION,
+   * SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY, OWNER_ALERTS_TO and OWNER_ALERTS_FROM, and works
+   * with DEALER_EMAIL off; or "stand-in", which sends nothing. Off unless set. Production refuses
+   * the stand-in.
+   */
+  OWNER_ALERTS: z.enum(["off", "stand-in", "ses"]).default("off"),
+  /** The owner's own address, which the alerts go to. One plain address. Needed with ses. */
+  OWNER_ALERTS_TO: plainAddress().optional(),
+  /**
+   * The address the alerts come from: one that is a verified identity at SES, which may be the
+   * owner's own address. One plain address, never on ambaron.com or a name under it (that domain
+   * belongs to someone else). Needed with ses.
+   */
+  OWNER_ALERTS_FROM: plainAddress().optional(),
 });
 
 /**
@@ -894,6 +939,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   checkLiveSettings(config);
   checkPassSettings(config);
   checkLongDistanceSettings(config);
+  checkOwnerSettings(config);
   return config;
 }
 
@@ -965,6 +1011,13 @@ const SES_TOGETHER = [
   "SES_INBOUND_BUCKET",
   "SES_INBOUND_TOPIC_ARN",
 ] as const;
+/** The SES settings only the dealer channel uses: receiving mail and its reports. */
+const SES_RECEIVING = [
+  "SES_INBOUND_BUCKET",
+  "SES_INBOUND_TOPIC_ARN",
+  "SES_EVENTS_TOPIC_ARN",
+  "SES_CONFIGURATION_SET",
+] as const;
 
 /** The checks of the Buying Pass's and the dealer channel's settings. */
 function checkPassSettings(config: Config): void {
@@ -1000,7 +1053,10 @@ function checkPassSettings(config: Config): void {
     throw new SettingsError("DEALER_EMAIL_DOMAIN must not be ambaron.com or a name under it");
   }
   const sesMissing = SES_TOGETHER.filter((name) => !config[name]);
-  if (sesMissing.length > 0 && sesMissing.length < SES_TOGETHER.length) {
+  // The owner's alerts send through SES with the three sending settings alone, while the dealer
+  // channel is off (checkOwnerSettings holds them).
+  const ownerSendsAlone = config.OWNER_ALERTS === "ses" && config.DEALER_EMAIL !== "ses";
+  if (!ownerSendsAlone && sesMissing.length > 0 && sesMissing.length < SES_TOGETHER.length) {
     // Half a connection: mail out with no way to hear the replies, or the reverse.
     throw new SettingsError(
       `Amazon SES needs all of its settings together. Missing: ${sesMissing.join(", ")}`,
@@ -1023,6 +1079,13 @@ function checkPassSettings(config: Config): void {
       if (arn !== undefined && arn.split(":")[3] !== config.SES_REGION) {
         throw new SettingsError(`${name} must be a topic in SES_REGION`);
       }
+    }
+  } else if (ownerSendsAlone) {
+    const receiving = SES_RECEIVING.filter((name) => config[name]);
+    if (receiving.length > 0) {
+      throw new SettingsError(
+        `these SES_ settings are for dealer mail and need DEALER_EMAIL=ses: ${receiving.join(", ")}`,
+      );
     }
   } else if (sesMissing.length === 0 || sesOptional.length > 0) {
     throw new SettingsError("the SES_ settings are given, but DEALER_EMAIL is not ses");
@@ -1078,4 +1141,38 @@ function checkDealerListSettings(config: Config): void {
  */
 function checkLongDistanceSettings(_config: Config): void {
   // No check across settings is needed.
+}
+
+/** The SES settings the owner's alerts send with, when OWNER_ALERTS is ses. */
+const OWNER_SES = ["SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY"] as const;
+
+/** The checks of the owner's alerts' settings (docs/owner.md). */
+function checkOwnerSettings(config: Config): void {
+  if (config.AMBARON_ENV === "production" && config.OWNER_ALERTS === "stand-in") {
+    // The stand-in sends nothing, so the owner would never hear of a fault.
+    throw new SettingsError("production needs OWNER_ALERTS to be off or ses");
+  }
+  const from = config.OWNER_ALERTS_FROM;
+  if (from !== undefined) {
+    const domain = from.slice(from.lastIndexOf("@") + 1).toLowerCase();
+    if (domain === "ambaron.com" || domain.endsWith(".ambaron.com")) {
+      // That domain belongs to someone else: mail from it is never ours.
+      throw new SettingsError("OWNER_ALERTS_FROM must not be on ambaron.com or a name under it");
+    }
+  }
+  if (config.OWNER_ALERTS === "ses") {
+    const missing = [...OWNER_SES, "OWNER_ALERTS_TO", "OWNER_ALERTS_FROM"].filter(
+      (name) => !config[name as keyof Config],
+    );
+    if (missing.length > 0) {
+      throw new SettingsError(`OWNER_ALERTS=ses needs these settings: ${missing.join(", ")}`);
+    }
+  } else if (config.OWNER_ALERTS === "off") {
+    // An address with nothing to send to it would be ignored in silence.
+    for (const name of ["OWNER_ALERTS_TO", "OWNER_ALERTS_FROM"] as const) {
+      if (config[name]) {
+        throw new SettingsError(`${name} is given, but OWNER_ALERTS is off`);
+      }
+    }
+  }
 }

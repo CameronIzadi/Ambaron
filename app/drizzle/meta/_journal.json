@@ -183,6 +183,20 @@
       "when": 1796146590157,
       "tag": "0025_dealer_run_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796150400901,
+      "tag": "0026_owner_faults",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796150401781,
+      "tag": "0027_owner_faults_rights",
+      "breakpoints": true
     }
   ]
 }

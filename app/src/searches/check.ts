@@ -12,6 +12,7 @@ import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import { type Entitlements, entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import type { Config } from "../config.js";
 import type { Clock } from "../core/clock.js";
+import { eachWithProgress } from "../core/progress.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { customers, listings, type Plan, searches } from "../db/schema.js";
@@ -221,6 +222,8 @@ export interface SearchCheckDeps {
   /** Where the fixed lines about failing checks go. The console unless a test says otherwise. */
   log?: (line: string) => void;
   pace?: RequestPace;
+  /** Told after each search checked, that housekeeping has moved on (src/core/progress.ts). */
+  onProgress?: (() => void) | undefined;
 }
 
 export interface CheckPass {
@@ -394,7 +397,7 @@ export class SearchCheck {
       return pass;
     }
     pass.scheduled = await this.scheduleNew();
-    for (const due of await this.findDue()) {
+    for (const due of eachWithProgress(await this.findDue(), this.deps.onProgress)) {
       const outcome = await this.checkOne(due);
       if (outcome === "found") {
         pass.found += 1;

@@ -5,6 +5,7 @@
 import type { Outbox } from "../actions/outbox.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
+import { eachWithProgress } from "../core/progress.js";
 import type { Db } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
 import { customerScope } from "../db/scope.js";
@@ -65,6 +66,8 @@ export interface BillingDeps {
   payments?: PaymentsAdapter | undefined;
   /** What the plans allow, for the texts that tell the buyer of a change of plan. */
   settings: PlanSettings;
+  /** Told after each buyer reconcile asked about, that housekeeping has moved on. */
+  onProgress?: (() => void) | undefined;
 }
 
 export class Billing implements BillingEvents, PlanLinks {
@@ -168,7 +171,7 @@ export class Billing implements BillingEvents, PlanLinks {
       now: this.deps.clock.now(),
       limit: RECONCILE_BATCH,
     });
-    for (const row of due) {
+    for (const row of eachWithProgress(due, this.deps.onProgress)) {
       const now = this.deps.clock.now();
       const lookupSeq = await claimLookup(this.deps.db, {
         customerId: row.customerId,
