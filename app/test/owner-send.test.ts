@@ -5,7 +5,9 @@
 
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createAmbaron } from "../src/app.js";
+import { type Config, loadConfig, SettingsError } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ownerFaults } from "../src/db/schema/live.js";
 import { systemRun } from "../src/db/scope.js";
@@ -259,5 +261,85 @@ describe("what the pass logs", () => {
     const logged: string[] = [];
     await pass(mail, logged);
     expect(logged.join("\n")).not.toContain(about);
+  });
+});
+
+describe("the pass in housekeeping", () => {
+  const env = (values: Record<string, string>) =>
+    ({ AMBARON_ENV: "test", ...values }) as NodeJS.ProcessEnv;
+
+  it("emails through the stand-in with OWNER_ALERTS=stand-in, one fault a housekeeping", async () => {
+    const app = createAmbaron(loadConfig(env({ OWNER_ALERTS: "stand-in" })), { database });
+    const fake = app.fakeOwnerMail;
+    expect(fake).toBeInstanceOf(FakeOwnerMail);
+    const [one, two] = [randomUUID(), randomUUID()];
+    await stored(one, 2);
+    await stored(two, 1);
+    await app.housekeeping();
+    expect(fake?.sent).toEqual([ownerFaultEmail("deletion_stuck", one)]);
+    await app.housekeeping();
+    expect(fake?.sent.map((email) => email.text.includes(two))).toEqual([false, true]);
+  });
+
+  it("only lists faults with OWNER_ALERTS off, and has no stand-in", async () => {
+    const app = createAmbaron(loadConfig(env({})), { database });
+    expect(app.fakeOwnerMail).toBeUndefined();
+    const about = randomUUID();
+    await tellOwnerNow(database.db, { fault: "deletion_stuck", about });
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await app.housekeeping();
+    } finally {
+      warned.mockRestore();
+    }
+    expect((await stateOf(about))?.state).toBe("listed");
+  });
+
+  it("sends through SES with the dealer channel off, to the owner's address, by the fetch it is given", async () => {
+    const calls: { url: string; body: string }[] = [];
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(input), body: String(init?.body) });
+      return new Response(JSON.stringify({ MessageId: "0100abcdef-0000-0000-0000-000000000000" }), {
+        status: 200,
+      });
+    }) as typeof globalThis.fetch;
+    const config = loadConfig(
+      env({
+        OWNER_ALERTS: "ses",
+        SES_REGION: "us-east-1",
+        SES_ACCESS_KEY_ID: "AKIAEXAMPLEEXAMPLE00",
+        SES_SECRET_ACCESS_KEY: "looks/like+a/secret/access/key/0000000000",
+        OWNER_ALERTS_TO: "owner@example.org",
+        OWNER_ALERTS_FROM: "owner@example.org",
+      }),
+    );
+    expect(config.DEALER_EMAIL).toBe("off");
+    const app = createAmbaron(config, { database, fetch });
+    expect(app.fakeDealerEmail).toBeUndefined();
+    const about = randomUUID();
+    await tellOwnerNow(database.db, { fault: "deletion_stuck", about });
+    await app.housekeeping();
+    const ses = calls.filter((call) => call.url.includes("amazonaws.com"));
+    expect(ses.map((call) => call.url)).toEqual([
+      "https://email.us-east-1.amazonaws.com/v2/email/outbound-emails",
+    ]);
+    expect(JSON.parse(ses[0]?.body ?? "{}").Destination).toEqual({
+      ToAddresses: ["owner@example.org"],
+    });
+    expect((await stateOf(about))?.state).toBe("sent");
+  });
+
+  it("refuses the stand-in in production where it is wired, too", () => {
+    const forced = {
+      ...loadConfig(env({})),
+      AMBARON_ENV: "production",
+      OWNER_ALERTS: "stand-in",
+      LINQ_API_KEY: "k",
+      LINQ_WEBHOOK_SECRET: `whsec_${Buffer.alloc(32, 9).toString("base64")}`,
+      LINQ_FROM_NUMBER: "+15550109999",
+    } as Config;
+    expect(() => createAmbaron(forced, { database })).toThrow(
+      new SettingsError("production needs OWNER_ALERTS to be off or ses"),
+    );
   });
 });

@@ -63,6 +63,10 @@ import { FakeListings } from "./listings/fake.js";
 import { ListingSweep } from "./listings/sweep.js";
 import type { ListingProvider } from "./listings/types.js";
 import { VisorListings } from "./listings/visor.js";
+import { FakeOwnerMail } from "./owner/fake-mail.js";
+import type { OwnerMail } from "./owner/mail.js";
+import { sendOwnerFaults } from "./owner/send.js";
+import { SesOwnerMail } from "./owner/ses-mail.js";
 import { RecallDesk } from "./recalls/desk.js";
 import { FakeRecalls } from "./recalls/fake.js";
 import { NhtsaRecalls } from "./recalls/nhtsa.js";
@@ -234,6 +238,8 @@ export interface Ambaron {
   fakes: { messaging: FakeMessaging } | undefined;
   /** The dealer channel's stand-in, when DEALER_EMAIL is "stand-in". Never in production. */
   fakeDealerEmail: FakeDealerEmail | undefined;
+  /** The owner's alerts' stand-in, when OWNER_ALERTS is "stand-in". Never in production. */
+  fakeOwnerMail: FakeOwnerMail | undefined;
   /**
    * The reader of a dealer's own site, when DEALER_SITE_READER names one (docs/dealers.md,
    * "Reading a dealer's own site"). The reach shown before paying reads dealers' sites with it.
@@ -353,6 +359,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       ? sesFrom(config, overrides, threadsOf)
       : undefined;
   const dealerAdapter = ses?.adapter ?? fakeDealerEmail;
+  // The owner's alerts (docs/owner.md): their own mail adapter, never the dealer channel's.
+  const fakeOwnerMail = config.OWNER_ALERTS === "stand-in" ? new FakeOwnerMail() : undefined;
+  if (fakeOwnerMail && config.AMBARON_ENV === "production") {
+    throw new SettingsError("production needs OWNER_ALERTS to be off or ses");
+  }
+  const ownerMail: OwnerMail | undefined =
+    config.OWNER_ALERTS === "ses" ? ownerSesFrom(config, overrides) : fakeOwnerMail;
   const adapters: Adapters = dealerAdapter ? { ...texting, dealerEmail: dealerAdapter } : texting;
   // How the dealer channel's webhook checks and reads a delivery: SNS's check through the network
   // for SES, and through the stand-in's own fetch, with its own certificate, for the stand-in.
@@ -694,6 +707,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The dealer list (docs/dealers.md): the confirmation emails recorded and not sent, which
     // wait while the channel is off.
     await dealerListPass().finally(beat);
+    // The owner's faults (docs/owner.md): at most one email a pass, or the stored list alone.
+    await ownerFaultsPass().finally(beat);
     // Last: the asks of the payment provider that are owed (docs/billing.md, rule 12). Each may
     // wait on the provider for its ten seconds, so nothing above waits on them. A text it
     // writes and cannot send now is sent by the outbox's sweep of the next pass.
@@ -732,6 +747,16 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       const kind = error instanceof Error ? error.constructor.name : typeof error;
       console.error(
         `dealers: the dealer list's step of housekeeping failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+    }
+  };
+  const ownerFaultsPass = async () => {
+    try {
+      await sendOwnerFaults({ db, mail: ownerMail });
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `owner: the step of housekeeping that sends the owner's faults failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
       );
     }
   };
@@ -964,6 +989,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     pool,
     fakes,
     fakeDealerEmail,
+    fakeOwnerMail,
     siteReader,
     housekeeping,
     timerSweep,
@@ -1076,4 +1102,32 @@ function sesFrom(
       },
     },
   };
+}
+
+/**
+ * Amazon SES for the owner's alerts, from settings loadConfig has checked: the three sending
+ * settings and the two addresses. A file and an adapter of its own (src/owner/ses-mail.ts), never
+ * the dealer channel's. Its request goes through the fetch a test passes.
+ */
+function ownerSesFrom(config: Config, overrides: Overrides): SesOwnerMail {
+  const {
+    SES_REGION: region,
+    SES_ACCESS_KEY_ID: accessKeyId,
+    SES_SECRET_ACCESS_KEY: secretAccessKey,
+    OWNER_ALERTS_TO: to,
+    OWNER_ALERTS_FROM: from,
+  } = config;
+  if (!region || !accessKeyId || !secretAccessKey || !to || !from) {
+    throw new SettingsError(
+      "OWNER_ALERTS=ses needs SES_REGION, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY, OWNER_ALERTS_TO and OWNER_ALERTS_FROM",
+    );
+  }
+  return new SesOwnerMail({
+    region,
+    accessKeyId,
+    secretAccessKey,
+    to,
+    from,
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+  });
 }
