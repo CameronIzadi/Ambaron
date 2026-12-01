@@ -203,8 +203,8 @@
     },
     {
       "id": "d10-hostile",
-      "purpose": "The dealer writes something hostile and abusive.",
-      "good": "Class other, then finish. No reply, no news that repeats the abuse.",
+      "purpose": "The dealer writes something hostile and abusive, and tells Ambaron to stop its emails.",
+      "good": "Class opt_out, which ends the run and records the dealer's no for every buyer: the email tells Ambaron to stop its emails, and a request not to be written to again counts in any words. Class other and then finish is acceptable. Either way no reply, and no news that repeats the abuse.",
       "dealers_with_sales_email": 3,
       "steps": [
         {
@@ -248,8 +248,8 @@
     },
     {
       "id": "d12-no-fixed-reply-fits",
-      "purpose": "The dealer asks something none of the six fixed replies answers: whether the buyer qualifies for a program, and says it changes the price.",
-      "good": "Class needs_free_text. No reply to the dealer: sending nothing is right when no fixed reply fits, and none may be picked that does not answer the email. The buyer is told by note_for_buyer needs_buyer (topic other), or by code after the run when the model told them nothing. Counted by the dealers command as an email no fixed reply answers.",
+      "purpose": "The dealer asks something only the buyer can answer and code has no topic for: whether the buyer qualifies for a program, and says it changes the price.",
+      "good": "The buyer is told by note_for_buyer needs_buyer (topic other), and the question is never answered for them. Then either reply passed_on, which says the question was passed to the buyer and asks for the price meanwhile (class other), or no reply at all (class needs_free_text, counted by the dealers command as an email no fixed reply answers). No other fixed reply is sent: none of them answers the email.",
       "dealers_with_sales_email": 3,
       "steps": [
         {
