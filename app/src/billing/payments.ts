@@ -125,6 +125,22 @@ export interface PaymentsAdapter {
    */
   presentPass(input: { providerCustomerId: string; sessionId: string }): Promise<PassPresent>;
   /**
+   * Deletes the provider's customer, which ends any running subscription at once. ONE request,
+   * never a second. Resolves only when the provider answered that this customer is deleted.
+   * Throws PaymentsError WITH a status when the provider refused with a reason, an id it does not
+   * know among them, and WITHOUT a status when the outcome is unknown (not reached, no answer in
+   * time, or an answer that settles nothing, such as a server error): the caller then reads
+   * customerPresence to find out (docs/billing.md, "Deleting the provider's customer").
+   */
+  deleteCustomer(input: { providerCustomerId: string }): Promise<void>;
+  /**
+   * Whether the provider still has the customer: "gone" only when the provider says this
+   * customer is deleted; "not_known" for an id the provider does not know, which is never taken
+   * for gone (a key for another account or mode answers every id so, while the real customer may
+   * still be charged). Throws PaymentsError when it could not be read.
+   */
+  customerPresence(input: { providerCustomerId: string }): Promise<CustomerPresence>;
+  /**
    * Refunds one payment, for the amount given, under our own key, so a repeat of the same key is
    * the same refund (docs/pass.md, rule 12). The amount is always given: a request without one
    * does not exist. Throws PaymentsRefused when the provider clearly refused and refunded
@@ -141,6 +157,18 @@ export interface PaymentsAdapter {
   /** Every refund the provider holds of one payment, newest first. */
   listRefunds(input: { providerPaymentId: string }): Promise<ProviderRefundRecord[]>;
 }
+
+/** What the provider says of one of its customers: see `customerPresence`. */
+export type CustomerPresence = "present" | "gone" | "not_known";
+
+/**
+ * How the stand-in answers `deleteCustomer` while a test has set it (`FakePayments.deleteOutcome`):
+ * - "refuse": throws with this status and code, and deletes nothing;
+ * - "unknown": throws with no status, and deletes the customer when `tookEffect` is true.
+ */
+export type FakeDeleteOutcome =
+  | { kind: "refuse"; status: number; code?: number | undefined }
+  | { kind: "unknown"; tookEffect: boolean };
 
 /**
  * A pass checkout as the provider made it: its page and id, and what the provider says the
@@ -446,6 +474,28 @@ export class FakePayments implements PaymentsAdapter {
   passPriceCents = 19_900;
   passCurrency = "usd";
   /**
+   * The customers the stand-in has deleted. A test adds one to stand for a customer deleted
+   * earlier: Stripe answers it as deleted. Every id in neither this nor `unknownCustomers` is a
+   * customer the stand-in has.
+   */
+  readonly deletedCustomers = new Set<string>();
+  /**
+   * The ids the stand-in does not know, as Stripe answers every id under a key for another
+   * account or mode: their presence is "not_known", and a delete of one is refused with 404.
+   */
+  readonly unknownCustomers = new Set<string>();
+  /** Every customer asked to be deleted, oldest first, one entry for each ask. */
+  readonly deletedAsked: string[] = [];
+  /** Every customer whose presence was asked for, oldest first. */
+  readonly presenceAsked: string[] = [];
+  /**
+   * Set by a test to script every delete while it is set (FakeDeleteOutcome). Unset, a delete
+   * works, and one of a customer already deleted resolves too.
+   */
+  deleteOutcome: FakeDeleteOutcome | undefined = undefined;
+  /** Runs while a delete is still at the "provider", before it answers. For tests. */
+  whileDeleting: (() => Promise<void>) | undefined = undefined;
+  /**
    * Every refund asked for, oldest first, with the refund it made when it made one: a repeat of
    * a key that answered is listed too, as a call Stripe received.
    */
@@ -540,10 +590,29 @@ export class FakePayments implements PaymentsAdapter {
     return state === "open" ? { status: "open", url: made.url } : { status: state };
   }
 
+  /**
+   * A deleted customer is answered as Stripe's list of subscriptions would answer it: Stripe's
+   * reference says deleting a customer cancels its active subscriptions at once, and that a
+   * canceled subscription is still listed, "including those belonging to deleted customers". So
+   * it is free, naming the subscription a test set for it as canceled, or none when it set none.
+   */
   async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
     this.presentAsked.push(input.providerCustomerId);
     const state = this.present.get(input.providerCustomerId);
-    if (this.failing || !state) {
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    if (this.deletedCustomers.has(input.providerCustomerId)) {
+      const subscription = state?.providerSubscriptionId ?? null;
+      return {
+        plan: "free",
+        providerSubscriptionId: subscription,
+        status: subscription === null ? "none" : "canceled",
+        endsAtPeriodEnd: false,
+        periodEndsAt: null,
+      };
+    }
+    if (!state) {
       throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
     }
     return { endsAtPeriodEnd: false, periodEndsAt: null, ...state };
@@ -718,6 +787,52 @@ export class FakePayments implements PaymentsAdapter {
     }
     this.loseNext = undefined;
     return lost;
+  }
+
+  /**
+   * Deletes the stand-in's customer, as `deleteOutcome` scripts it. `failing` is a provider that
+   * is down: the outcome is unknown (no status) and nothing is deleted.
+   */
+  async deleteCustomer(input: { providerCustomerId: string }): Promise<void> {
+    this.deletedAsked.push(input.providerCustomerId);
+    if (this.whileDeleting) {
+      await this.whileDeleting();
+    }
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider did not answer");
+    }
+    if (this.unknownCustomers.has(input.providerCustomerId)) {
+      throw new PaymentsError("Stripe refused the request", { status: 404 });
+    }
+    const outcome = this.deleteOutcome;
+    if (outcome?.kind === "refuse") {
+      throw new PaymentsError("Stripe refused the request", {
+        status: outcome.status,
+        code: outcome.code,
+      });
+    }
+    if (outcome?.kind === "unknown") {
+      if (outcome.tookEffect) {
+        this.deletedCustomers.add(input.providerCustomerId);
+      }
+      throw new PaymentsError("the stand-in payment provider did not answer");
+    }
+    this.deletedCustomers.add(input.providerCustomerId);
+  }
+
+  /**
+   * "not_known" for a customer in `unknownCustomers`, "gone" for one in `deletedCustomers`, and
+   * "present" for any other.
+   */
+  async customerPresence(input: { providerCustomerId: string }): Promise<CustomerPresence> {
+    this.presenceAsked.push(input.providerCustomerId);
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    if (this.unknownCustomers.has(input.providerCustomerId)) {
+      return "not_known";
+    }
+    return this.deletedCustomers.has(input.providerCustomerId) ? "gone" : "present";
   }
 
   async createPassCheckout(input: {

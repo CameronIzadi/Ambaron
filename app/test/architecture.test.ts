@@ -137,6 +137,7 @@ describe("boundaries in the code", () => {
       "src/dealers/news.ts", // news for the buyer from a dealer's run, and housekeeping's sending of what waited: the run role may write no news
       "src/dealers/open-thread.ts", // opening a pass's thread with a dealer, which only the owner may write after its checks: the run role may not insert a thread
       "src/dealers/quote-store.ts", // storing a dealer's written quote: the run role cannot write one, because the check stored with it must be code's, never a run's
+      "src/deletion/deletions.ts", // a buyer's deletion: it closes the door and removes the buyer's rows as the owner, and its own table has no right for the run role
       "src/events/router.ts", // matching an event to a customer
       "src/http/dev-viewer.ts", // reading conversations on the developer's machine: development only, never registered in production
       "src/listings/calls.ts", // what listings calls cost, which has no grant for the run role and caps spending across customers
@@ -146,6 +147,21 @@ describe("boundaries in the code", () => {
       "src/searches/check.ts", // the scheduled check of searches, which finds what is due across customers and writes what only the owner role may
       "src/timers/sweep.ts", // finding timers that are due, across customers
     ]);
+  });
+
+  it("reaches a buyer's deletion only from the app's wiring, and its closing question from anywhere", () => {
+    // docs/deletion.md: owner-role code, never reachable from a run. Other parts may ask whether a
+    // buyer is closing (src/deletion/closing.ts reads and writes nothing), and nothing else.
+    const outside = files.filter((file) => !file.name.startsWith("src/deletion/"));
+    const reachers = outside
+      .filter((file) => /from "\.\.?\/(\.\.\/)*deletion\/(?!closing\.js")/.test(file.text))
+      .map((file) => file.name);
+    expect(reachers.sort()).toEqual(["src/app.ts"]);
+    for (const file of files.filter((candidate) => candidate.name.startsWith("src/agent/"))) {
+      expect(file.text, file.name).not.toMatch(/deletion\//);
+    }
+    const closing = files.find((file) => file.name === "src/deletion/closing.ts");
+    expect(closing?.text).not.toMatch(/\.(insert|update|delete)\(/);
   });
 
   it("keeps tools and the context builder inside the customer's scope", () => {
@@ -238,6 +254,12 @@ describe("boundaries in the code", () => {
       "dealer_pending_reports",
       "owner_faults",
     ];
+    // deletions (a buyer's deletion, docs/deletion.md) is closed the same way, and is the one
+    // closed table that names a customer: its customer_id is a plain uuid with no foreign key,
+    // held while the job runs and set to null once the buyer's rows are gone. A policy on it
+    // would hand a run its own buyer's deletion, so it has none; only owner-role code in
+    // src/deletion/ reaches it.
+    const closedNamingCustomer = ["deletions"];
     // listing_calls (what the listings provider cost) and billing_accounts (the payment
     // provider's ids for a buyer) hold a customer id too, and only owner-role code reads or
     // writes either. So do dealer_optins and dealer_suppression_sources (the evidence of a
@@ -246,6 +268,7 @@ describe("boundaries in the code", () => {
     // against) and dealer_future_questions (the email that asked a dealer about future requests).
     const noGrant = [
       ...closed,
+      ...closedNamingCustomer,
       "signin_links",
       "web_sessions",
       "listing_calls",
@@ -273,6 +296,19 @@ describe("boundaries in the code", () => {
       expect(migrations, table).not.toMatch(new RegExp(`GRANT[^;]* ON "?${table}"?(?!\\w)`));
     }
     for (const [, table, body] of created) {
+      if (table !== undefined && closedNamingCustomer.includes(table)) {
+        // A customer id with no foreign key: the row outlives the buyer's.
+        expect(body, table).toContain('"customer_id" uuid,');
+        expect(migrations, table).not.toMatch(
+          new RegExp(`ALTER TABLE "${table}" ADD CONSTRAINT [^;]* FOREIGN KEY`),
+        );
+        expect(migrations, table).toContain(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;`);
+        expect(migrations, table).toContain(`REVOKE ALL ON ${table} FROM ambaron_app;`);
+        expect(migrations, table).not.toMatch(
+          new RegExp(`CREATE POLICY [a-z_]+ ON ${table}(?!\\w)`),
+        );
+        continue;
+      }
       if (table !== undefined && closed.includes(table)) {
         expect(body, table).not.toContain('"customer_id"');
         expect(migrations, table).toContain(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;`);

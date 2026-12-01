@@ -60,6 +60,15 @@ async function waitingForLock(): Promise<number> {
   return row?.waiting ?? 0;
 }
 
+/** How many sessions in this database are waiting for a row's lock right now. */
+async function waitingForRow(): Promise<number> {
+  const [row] = await rows<{ waiting: number }>(sql`
+    select count(*)::int as waiting from pg_locks
+    where locktype in ('transactionid', 'tuple') and not granted
+      and pid in (select pid from pg_stat_activity where datname = current_database())`);
+  return row?.waiting ?? 0;
+}
+
 async function until(condition: () => Promise<boolean>, what: string): Promise<void> {
   for (let tries = 0; tries < 200; tries += 1) {
     if (await condition()) {
@@ -263,9 +272,10 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
       return Number(row?.last);
     };
 
-    // The router sets an event's customer after the insert, and that update's foreign-key
-    // check needs a key-share lock on the buyer's row, which FOR UPDATE refuses. So the first
-    // ingest stops there holding its number, its arrival lock and nothing committed.
+    // The router reads the buyer's row for key share straight after it takes the arrival lock
+    // and before it stores the event (docs/deletion.md, rule 4), which FOR UPDATE refuses. So
+    // the first ingest stops there holding its arrival lock, with no number and nothing
+    // committed.
     const rowHeld = gate();
     const letGo = gate();
     const holder = systemRun(h.ambaron.db, async (tx) => {
@@ -279,12 +289,14 @@ describe.skipIf(!onServer)("on a real Postgres server", () => {
       await rowHeld.opened;
       const before = await lastNumber();
       first = h.text(phone, "first");
-      await until(async () => (await lastNumber()) === before + 1, "the first event has a number");
+      await until(async () => (await waitingForRow()) === 1, "the first event waits at the row");
       second = h.text(phone, "second");
-      // Without the arrival lock this times out: the second ingest never waits, takes a
-      // number of its own and stops at the buyer's row beside the first.
+      // Without the arrival lock this times out: the second ingest never waits for an advisory
+      // lock, and stops at the buyer's row beside the first, to be let through in any order.
       await until(async () => (await waitingForLock()) === 1, "the second event waits");
-      expect(await lastNumber()).toBe(before + 1);
+      expect(await waitingForRow()).toBe(1);
+      // Neither has a number while the first has not committed.
+      expect(await lastNumber()).toBe(before);
     } finally {
       letGo.open();
       await holder;

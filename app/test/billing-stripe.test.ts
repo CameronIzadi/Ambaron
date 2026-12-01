@@ -1141,6 +1141,201 @@ describe("the Stripe adapter", () => {
     });
   });
 
+  describe("deleting the customer and reading whether it is gone", () => {
+    const CUS = "cus_Gone1";
+    const missing = {
+      error: {
+        type: "invalid_request_error",
+        code: "resource_missing",
+        message: "No such customer: 'cus_Gone1'; sk_test_123",
+      },
+    };
+    const failure = (made: Promise<unknown>) =>
+      made.then(
+        () => undefined,
+        (caught: unknown) => caught as PaymentsError,
+      );
+    /** The one request was exactly this method on the customer's path, with the key and no body. */
+    const askedOnce = (sent: Sent[], method: string) => {
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.url).toBe(`https://api.stripe.com/v1/customers/${CUS}`);
+      expect(sent[0]?.init.method).toBe(method);
+      expect(sent[0]?.init.body).toBeUndefined();
+      expect(sent[0]?.init.headers).toEqual({ Authorization: "Bearer sk_test_123" });
+      expect(sent[0]?.init.signal).toBeInstanceOf(AbortSignal);
+    };
+
+    it("deletes with one DELETE, no body and no idempotency key, and resolves when Stripe says it is deleted", async () => {
+      const sent: Sent[] = [];
+      await expect(
+        adapter(
+          answering(200, { id: CUS, object: "customer", deleted: true }, sent),
+        ).deleteCustomer({ providerCustomerId: CUS }),
+      ).resolves.toBeUndefined();
+      askedOnce(sent, "DELETE");
+    });
+
+    it("takes a 404, resource_missing or any other, as a refusal and never as gone", async () => {
+      // Under a key for another account or mode every stored id answers so, while the real
+      // customer may still be charged: only Stripe's own `deleted: true` is done.
+      const sent: Sent[] = [];
+      const missingError = await failure(
+        adapter(answering(404, missing, sent)).deleteCustomer({ providerCustomerId: CUS }),
+      );
+      expect(missingError?.message).toBe("Stripe refused the request");
+      expect(missingError?.details).toEqual({ status: 404, code: 4 });
+      expect(String(missingError)).not.toContain("No such customer");
+      askedOnce(sent, "DELETE");
+
+      const other: Sent[] = [];
+      const error = await failure(
+        adapter(
+          answering(404, { error: { type: "invalid_request_error", code: "url_invalid" } }, other),
+        ).deleteCustomer({ providerCustomerId: CUS }),
+      );
+      expect(error?.message).toBe("Stripe refused the request");
+      expect(error?.details).toEqual({ status: 404, code: 4 });
+      expect(other).toHaveLength(1);
+    });
+
+    it("throws a refusal with its status and code, in fixed words, and asks once", async () => {
+      for (const [status, type, code] of [
+        [400, "invalid_request_error", 4],
+        [401, "invalid_request_error", 4],
+        [403, "invalid_request_error", 4],
+        [409, "invalid_request_error", 4],
+        [429, "invalid_request_error", 4],
+      ] as const) {
+        const sent: Sent[] = [];
+        const error = await failure(
+          adapter(
+            answering(status, { error: { type, message: "said by Stripe sk_test_123" } }, sent),
+          ).deleteCustomer({ providerCustomerId: CUS }),
+        );
+        expect(error).toBeInstanceOf(PaymentsError);
+        expect(error?.message).toBe("Stripe refused the request");
+        expect(error?.details).toEqual({ status, code });
+        expect(String(error)).not.toContain("said by Stripe");
+        askedOnce(sent, "DELETE");
+      }
+    });
+
+    it("throws with no status when the outcome is unknown, and never asks again", async () => {
+      const unknown = async (send: typeof fetch, sent: Sent[], words: string) => {
+        const error = await failure(adapter(send).deleteCustomer({ providerCustomerId: CUS }));
+        expect(error).toBeInstanceOf(PaymentsError);
+        expect(error?.message).toBe(words);
+        expect(error?.details.status).toBeUndefined();
+        expect(error?.details.code).toBeUndefined();
+        expect(sent).toHaveLength(1);
+      };
+      // Not reached, or no answer in time.
+      const down: Sent[] = [];
+      await unknown(
+        (async (url: unknown, init?: RequestInit) => {
+          down.push({ url: String(url), init: init ?? {} });
+          throw new Error("getaddrinfo ENOTFOUND api.stripe.com sk_test_123");
+        }) as typeof fetch,
+        down,
+        "Stripe could not be reached or did not answer in time",
+      );
+      // A server error, whose outcome Stripe's guide calls indeterminate, in JSON or not.
+      for (const [status, body] of [
+        [500, { error: { type: "api_error" } }],
+        [503, "<html>unavailable</html>"],
+      ] as const) {
+        const sent: Sent[] = [];
+        await unknown(
+          answering(status, body, sent),
+          sent,
+          "Stripe answered with a server error, so whether the customer was deleted is not known",
+        );
+      }
+      // An answer that is not JSON.
+      for (const status of [200, 404]) {
+        const sent: Sent[] = [];
+        await unknown(
+          answering(status, "<html>ok</html>", sent),
+          sent,
+          "Stripe's answer was not JSON, so whether the customer was deleted is not known",
+        );
+      }
+      // A 200 that does not say this customer is deleted is never taken as done.
+      for (const body of [
+        { id: CUS, object: "customer" },
+        { id: CUS, object: "customer", deleted: false },
+        { id: "cus_Other", object: "customer", deleted: true },
+        { id: CUS, object: "subscription", deleted: true },
+        { deleted: true },
+        [],
+      ]) {
+        const sent: Sent[] = [];
+        await unknown(
+          answering(200, body, sent),
+          sent,
+          "Stripe's answer did not say the customer was deleted, so whether it was is not known",
+        );
+      }
+    });
+
+    it("reads a customer as present, a deleted one as gone and an unknown id as not known, with one GET", async () => {
+      const presence = async (status: number, body: unknown) => {
+        const sent: Sent[] = [];
+        const answer = await adapter(answering(status, body, sent)).customerPresence({
+          providerCustomerId: CUS,
+        });
+        askedOnce(sent, "GET");
+        return answer;
+      };
+      expect(await presence(200, { id: CUS, object: "customer", email: null })).toBe("present");
+      expect(await presence(200, { id: CUS, object: "customer", deleted: true })).toBe("gone");
+      expect(await presence(404, missing)).toBe("not_known");
+    });
+
+    it("throws when presence cannot be read, and keeps the meaning of each failure", async () => {
+      const presenceFailure = async (send: typeof fetch) =>
+        failure(adapter(send).customerPresence({ providerCustomerId: CUS }));
+      for (const body of [
+        { id: "cus_Other", object: "customer" },
+        { id: CUS, object: "customer", deleted: false },
+        { id: CUS, object: "subscription" },
+        { object: "customer" },
+      ]) {
+        const error = await presenceFailure(answering(200, body, []));
+        expect(error?.message).toBe("Stripe's customer answer could not be read");
+        expect(error?.details).toEqual({});
+      }
+      const refused = await presenceFailure(
+        answering(404, { error: { type: "invalid_request_error", code: "url_invalid" } }, []),
+      );
+      expect(refused?.details).toEqual({ status: 404, code: 4 });
+      const server = await presenceFailure(answering(500, { error: { type: "api_error" } }, []));
+      expect(server?.details).toEqual({ status: 500, code: 1 });
+      const notJson = await presenceFailure(answering(502, "<html>bad gateway</html>", []));
+      expect(notJson?.message).toBe("Stripe's answer was not JSON");
+      expect(notJson?.details).toEqual({ status: 502 });
+      const down = await presenceFailure((async () => {
+        throw new Error("timeout");
+      }) as typeof fetch);
+      expect(down?.message).toBe("Stripe could not be reached or did not answer in time");
+      expect(down?.details).toEqual({});
+    });
+
+    it("refuses an id not in Stripe's shape in fixed words, with nothing sent", async () => {
+      const sent: Sent[] = [];
+      const stripe = adapter(answering(200, { id: CUS, object: "customer", deleted: true }, sent));
+      for (const id of ["cus_1/../subscriptions", "cus_1?expand[]=x", "cus 1", "", "cus_1#x"]) {
+        await expect(stripe.deleteCustomer({ providerCustomerId: id })).rejects.toThrow(
+          /^the Stripe customer id is not in Stripe's shape$/,
+        );
+        await expect(stripe.customerPresence({ providerCustomerId: id })).rejects.toThrow(
+          /^the Stripe customer id is not in Stripe's shape$/,
+        );
+      }
+      expect(sent).toHaveLength(0);
+    });
+  });
+
   it("fails in fixed words with a status and a numeric code, never Stripe's own words", async () => {
     const said = "No such price: 'price_Plus1'; the key sk_test_123 was used";
     const stripe = adapter(
@@ -1322,6 +1517,84 @@ describe("the Stripe adapter", () => {
     const top = text.slice(0, text.indexOf("import "));
     expect(top).toContain("RUN AGAINST STRIPE IN TEST MODE BY THIS FILE ON 2026-11-29, IN PART");
     expect(top).toContain("NOT RUN against Stripe by this file");
+    expect(top).toContain("DELETING THE CUSTOMER HAS MET NO LIVE SERVICE");
     expect(top).not.toContain("NEVER RUN");
+  });
+});
+
+describe("the stand-in's deletion of a customer, as a test scripts it", () => {
+  const CUS = "cus_standin_x";
+  const failure = (made: Promise<unknown>) =>
+    made.then(
+      () => undefined,
+      (caught: unknown) => caught as PaymentsError,
+    );
+
+  it("deletes, after which the customer is gone and its plan is free with its subscription canceled", async () => {
+    const fake = new FakePayments();
+    fake.present.set(CUS, { plan: "plus", providerSubscriptionId: "sub_1", status: "active" });
+    expect(await fake.customerPresence({ providerCustomerId: CUS })).toBe("present");
+    await fake.deleteCustomer({ providerCustomerId: CUS });
+    expect(fake.deletedCustomers.has(CUS)).toBe(true);
+    expect(await fake.customerPresence({ providerCustomerId: CUS })).toBe("gone");
+    expect(await fake.presentState({ providerCustomerId: CUS })).toEqual({
+      plan: "free",
+      providerSubscriptionId: "sub_1",
+      status: "canceled",
+    });
+    // A second delete of a deleted customer resolves at the stand-in. The job never makes one: it
+    // reads first, and a deleted customer is done.
+    await fake.deleteCustomer({ providerCustomerId: CUS });
+    expect(fake.deletedAsked).toEqual([CUS, CUS]);
+    expect(fake.presenceAsked).toEqual([CUS, CUS]);
+    // One deleted with no state set has no subscription.
+    fake.deletedCustomers.add("cus_never");
+    expect(await fake.presentState({ providerCustomerId: "cus_never" })).toEqual({
+      plan: "free",
+      providerSubscriptionId: null,
+      status: "none",
+    });
+  });
+
+  it("answers an id it does not know as not known, and refuses its delete with 404", async () => {
+    const fake = new FakePayments();
+    fake.unknownCustomers.add(CUS);
+    expect(await fake.customerPresence({ providerCustomerId: CUS })).toBe("not_known");
+    const error = await failure(fake.deleteCustomer({ providerCustomerId: CUS }));
+    expect(error?.details).toEqual({ status: 404 });
+    expect(fake.deletedCustomers.has(CUS)).toBe(false);
+  });
+
+  it("refuses with a status and deletes nothing, when scripted to", async () => {
+    const fake = new FakePayments();
+    fake.deleteOutcome = { kind: "refuse", status: 403, code: 4 };
+    const error = await failure(fake.deleteCustomer({ providerCustomerId: CUS }));
+    expect(error?.details).toEqual({ status: 403, code: 4 });
+    expect(await fake.customerPresence({ providerCustomerId: CUS })).toBe("present");
+  });
+
+  it("fails unknown with no status, and takes effect or not as scripted", async () => {
+    for (const tookEffect of [true, false]) {
+      const fake = new FakePayments();
+      fake.deleteOutcome = { kind: "unknown", tookEffect };
+      const error = await failure(fake.deleteCustomer({ providerCustomerId: CUS }));
+      expect(error).toBeInstanceOf(PaymentsError);
+      expect(error?.details.status).toBeUndefined();
+      expect(await fake.customerPresence({ providerCustomerId: CUS })).toBe(
+        tookEffect ? "gone" : "present",
+      );
+    }
+  });
+
+  it("while failing, deletes nothing with an unknown outcome and cannot say whether a customer is there", async () => {
+    const fake = new FakePayments();
+    fake.failing = true;
+    const deleted = await failure(fake.deleteCustomer({ providerCustomerId: CUS }));
+    expect(deleted?.details.status).toBeUndefined();
+    const presence = await failure(fake.customerPresence({ providerCustomerId: CUS }));
+    expect(presence?.details).toEqual({ status: 503 });
+    fake.failing = false;
+    expect(fake.deletedCustomers.size).toBe(0);
+    expect(await fake.customerPresence({ providerCustomerId: CUS })).toBe("present");
   });
 });

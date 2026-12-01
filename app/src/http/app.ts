@@ -408,7 +408,7 @@ export function createHttpApp(deps: HttpDeps): Hono {
         // Our own code's event now, from a delivery whose signature was checked. If this
         // throws, onError answers 500 and Stripe retries; the router's dedupe key drops the
         // repeat if the first try was stored after all. A delivery that names no customer of
-        // ours is stored as dropped and changes nothing.
+        // ours, or one being deleted, is dropped with nothing stored and changes nothing.
         const result = await deps.router.ingest(found.event);
         console.info(
           `stripe: plan event ${result.status}${result.status === "dropped" ? `: ${result.reason}` : ""}`,

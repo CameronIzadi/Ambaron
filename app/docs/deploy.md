@@ -269,6 +269,8 @@ Two things to know:
 
 **Nothing of this has met AWS.** The code was written from AWS's pages and has sent no email.
 
+A buyer's deletion that is stuck (`docs/deletion.md`) is one of these faults, raised once when a deletion has not finished `DELETION_STUCK_MINUTES` after it was asked (60 by default; leave it unset). The email names the deletion's id only: `npm run deletions -- --settings <that file>` lists every unfinished deletion with the step it stands at and our word for why it waits, and housekeeping keeps carrying each one on by itself.
+
 ## Deploying a new version
 
 `render.yaml` sets `autoDeployTrigger` to `off`: a merge into `main` deploys nothing by itself. Before a deploy, start the checks on GitHub by hand as step 8 says and read their result: deploy only from a commit whose run is green. Then open the service in Render and start a manual deploy of the latest commit. The label of that button was not checked when this was written.

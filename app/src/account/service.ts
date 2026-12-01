@@ -24,8 +24,16 @@ import {
   lockKey,
   setImprovementUse,
 } from "../db/queries.js";
-import { actions, customerIdentities, signinLinks, signups, webSessions } from "../db/schema.js";
+import {
+  actions,
+  customerIdentities,
+  customers,
+  signinLinks,
+  signups,
+  webSessions,
+} from "../db/schema.js";
 import { type Claim, customerScope, renewClaim, systemRun } from "../db/scope.js";
+import { isClosing } from "../deletion/closing.js";
 import type { Vault } from "../secrets/vault.js";
 import { secretPlaceholder } from "../secrets/vault.js";
 import { type AccountFacts, readAccountView } from "./account-view.js";
@@ -115,6 +123,39 @@ export type SignUpResult =
    * the waitlist page's state form, and is kept nowhere.
    */
   | { ok: false; reason: "full"; stateToken: string };
+
+/**
+ * Ends every web session of one customer and removes their sign-in links, in the caller's owner
+ * transaction: the deletion's door (docs/deletion.md, docs/account.md). The links go first, so a
+ * tap on one that is being redeemed at this moment has committed its session before the sessions
+ * are ended, and that session is ended too.
+ */
+export async function endEverySession(tx: Tx, customerId: string, now: Date): Promise<void> {
+  await tx.delete(signinLinks).where(eq(signinLinks.customerId, customerId));
+  await tx
+    .update(webSessions)
+    .set({ endedAt: now })
+    .where(and(eq(webSessions.customerId, customerId), isNull(webSessions.endedAt)));
+}
+
+/**
+ * Removes what the website holds of one customer, in the caller's owner transaction: the
+ * deletion's last step (docs/deletion.md). Their sign-in links and sessions, and every USED sign-up
+ * whose email is the one on their card, compared as signups stores it (cleaned when it was taken):
+ * a sign-up holds no customer id, so the address is how it is found. An unused one may be another
+ * person's who typed the same address, and its code still works for them: it is left to go by its
+ * own expiry within a day.
+ */
+export async function removeAccountRows(
+  tx: Tx,
+  input: { customerId: string; email: string | undefined },
+): Promise<void> {
+  await tx.delete(signinLinks).where(eq(signinLinks.customerId, input.customerId));
+  await tx.delete(webSessions).where(eq(webSessions.customerId, input.customerId));
+  if (input.email !== undefined) {
+    await tx.delete(signups).where(and(eq(signups.email, input.email), isNotNull(signups.usedAt)));
+  }
+}
 
 /** The token a signed-in form carries. Worked out from the session's secret, so nothing is stored. */
 function formTokenFor(secret: string): string {
@@ -234,13 +275,25 @@ export class Account {
     const customerId = identity.customerId;
     const scope = customerScope(this.deps.db, customerId);
     // The buyer's thread is found inside their own scope: asked as the owner, the same question
-    // would look across every customer's messages.
-    const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
+    // would look across every customer's messages. A buyer whose deletion has closed the door gets
+    // no thread made here (docs/deletion.md); the check under the lock below settles a door that
+    // closes in between.
+    const conversationId = await scope.run(async (tx) =>
+      (await isClosing(tx, customerId)) ? undefined : ensureCustomerConversation(tx, customerId),
+    );
+    if (conversationId === undefined) {
+      return;
+    }
     const now = this.deps.clock.now();
     const actionId = await systemRun(this.deps.db, async (tx) => {
       // Requests for one customer take turns, the form's and the chat's alike, so neither way's
       // limits can be raced.
       await lockCustomer(tx, customerId);
+      // A buyer whose deletion has closed the door is sent nothing, as a number that is nobody's
+      // (docs/deletion.md). Read under the lock the door takes too.
+      if (await isClosing(tx, customerId)) {
+        return undefined;
+      }
       if (!(await this.underLinkLimits(tx, customerId, "form", now))) {
         return undefined;
       }
@@ -502,9 +555,13 @@ export class Account {
           lastUsedAt: webSessions.lastUsedAt,
         })
         .from(webSessions)
+        // A closing buyer's sessions were ended at the door; this holds one that a tap made at
+        // the same moment to the same (docs/deletion.md).
+        .innerJoin(customers, eq(customers.id, webSessions.customerId))
         .where(
           and(
             eq(webSessions.secretHash, sha256Hex(secret)),
+            isNull(customers.closingAt),
             isNull(webSessions.endedAt),
             gt(webSessions.expiresAt, now),
             gt(webSessions.lastUsedAt, new Date(now.getTime() - SESSION_IDLE_MS)),
