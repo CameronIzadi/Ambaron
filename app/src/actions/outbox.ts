@@ -60,6 +60,7 @@ import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
 import { storedPacing } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE, isQuiet, type TimerSettings } from "../timers/settings.js";
+import { passNewsToday } from "../timers/unasked.js";
 import {
   ContactCardPayload,
   DealerEmailPayload,
@@ -164,6 +165,12 @@ export interface OutboxDeps {
    */
   shippingFromMiles?: number | undefined;
   /**
+   * PASS_NEWS_PER_DAY, asked again when a text of news from a dealer's run (`passNews`) is claimed,
+   * for the buyer's calendar day it is actually sent on (docs/dealers.md, "A dealer's run"). Left
+   * out, no such cap is asked at the claim.
+   */
+  passNewsPerDay?: number | undefined;
+  /**
    * Told, after a text to the buyer is recorded as sent, the chat's health that the texting
    * provider's answer carried (SendResult.chatHealth), with the thread the text was for. The app
    * wires it to recordChatHealth (src/alerts/store.ts), owner-role code. A failure is logged in
@@ -186,6 +193,7 @@ export interface OutboxDeps {
 export const UNASKED_HELD = {
   off: "unasked texts were turned off before it was sent",
   quiet: "it was the buyer's quiet hours when it was to be sent",
+  newsCap: "the buyer had had as many texts of news as they may that day when it was to be sent",
   paced: "the texting provider marked the buyer's chat critical or opted out before it was sent",
 } as const;
 
@@ -459,7 +467,7 @@ function stillClaimed(claimed: ActionRow) {
 
 /** An approved action that has waited this long without being sent is too old to send. */
 const STALE_APPROVED_MS = 6 * 60 * 60_000;
-const STALE_REASON = "it waited too long to be sent";
+export const STALE_REASON = "it waited too long to be sent";
 /** How long a provider may take to answer one request. */
 const PROVIDER_TIMEOUT_MS = 60_000;
 
@@ -993,6 +1001,7 @@ export class Outbox {
       .where(eq(customers.id, customerId))
       .limit(1);
     const now = this.deps.clock.now();
+    const timezone = buyer?.timezone ?? DEFAULT_TIMEZONE;
     // The provider's two statuses that hold everything (docs/alerts.md, rule 13), read here as
     // the buyer's own switch is. Not the ladder: a text counted when it was recorded would count
     // itself, and the ladder was asked then.
@@ -1000,11 +1009,17 @@ export class Outbox {
     const reason =
       !buyer || buyer.unaskedOffAt
         ? UNASKED_HELD.off
-        : isQuiet(now, buyer.timezone ?? DEFAULT_TIMEZONE, this.deps.quietHours)
+        : isQuiet(now, timezone, this.deps.quietHours)
           ? UNASKED_HELD.quiet
           : status === "critical" || status === "opted_out"
             ? UNASKED_HELD.paced
-            : undefined;
+            : // News from a dealer's run has its own cap, counted for the day it is sent.
+              row.payload.passNews === true &&
+                this.deps.passNewsPerDay !== undefined &&
+                (await passNewsToday(tx, { customerId, timezone, now, except: actionId })) >=
+                  this.deps.passNewsPerDay
+              ? UNASKED_HELD.newsCap
+              : undefined;
     if (!reason) {
       return undefined;
     }

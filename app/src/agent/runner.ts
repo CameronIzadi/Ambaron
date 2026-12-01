@@ -24,8 +24,12 @@ import {
   type Trust,
 } from "../db/schema.js";
 import { ClaimLost, customerScope, type Scope, systemRun } from "../db/scope.js";
+import type { DealerRuns } from "../dealers/dealer-runs.js";
 import { storeInboundEmail } from "../dealers/inbound.js";
+import type { DealerNewsDesk } from "../dealers/news.js";
+import type { DealerOutreach } from "../dealers/outreach.js";
 import type { QuoteRecorder } from "../dealers/quote-store.js";
+import type { DealerRunState } from "../dealers/run-tools.js";
 import { MAX_ATTEMPTS, STALE_CLAIM_MINUTES } from "../events/router.js";
 import {
   ApprovalGranted,
@@ -99,6 +103,20 @@ export interface RunnerDeps {
    * dealer's no (applyOptOutReply in src/dealers/directory.ts). Left out, nothing.
    */
   dealerReply?: (input: { customerId: string; eventId: string }) => Promise<unknown>;
+  /**
+   * A dealer's run (docs/dealers.md, "A dealer's run"): the owner's gate and desks, and its
+   * settings. Left out, a dealer's email starts no model run, as before this piece.
+   */
+  dealerRuns?: {
+    desk: DealerRuns;
+    news: DealerNewsDesk;
+    channelOn: boolean;
+    outreach: DealerOutreach;
+    /** DEALER_EMAILS_PER_THREAD_PER_DAY. */
+    emailsPerDay: number;
+    /** DEALER_MODEL_CALLS. */
+    modelCalls: number;
+  };
   approvals: Approvals;
   /**
    * True when PAY_ON_BEHALF is "stand-in": the payment tool is offered to a run the buyer's own
@@ -705,14 +723,83 @@ export class Runner {
         return { status: "done", steps: 0, toolsUsed: [], replied: applied.replied };
       }
       case "dealer.message": {
-        // No model here yet: a dealer's run has no rules or tools until a later piece gives it
-        // them (buildContext refuses one). Code stores the email in its thread, once, and tells
-        // nobody anything (docs/dealers.md).
+        // Code stores the email in its thread, once (docs/dealers.md).
         await storeInboundEmail(scope, { eventId: event.id, payload, clock: this.deps.clock });
         // A reply whose own first line is a no is recorded for every buyer, by code alone
         // (docs/dealers.md, "A dealer's no"). Asked again when the event is tried again.
         await this.deps.dealerReply?.({ customerId: scope.customerId, eventId: event.id });
-        return { status: "done", steps: 0, toolsUsed: [], replied: false };
+        const dealer = this.deps.dealerRuns;
+        if (!dealer) {
+          return { status: "done", steps: 0, toolsUsed: [], replied: false };
+        }
+        // A model run only when code finds every condition true from stored rows (a closed
+        // thread, a stranger, a virus, no live pass, the day's runs: none starts one), and the
+        // reason is stored on the email otherwise. A stranger's mail never reaches a model.
+        const claim = scope.claim;
+        if (!claim) {
+          throw new Error("a dealer's email is handled only under its event's claim");
+        }
+        // Decided and reserved in one step, under the buyer's lock and the event's claim.
+        const gate = await dealer.desk.gate({
+          customerId: scope.customerId,
+          claim,
+          now: this.deps.clock.now(),
+        });
+        if (!gate.start) {
+          // No run reads it, so code reads it for a no in a few plain phrases (docs/dealers.md,
+          // "A dealer's no"), from the dealership's own authenticated sender only.
+          await dealer.desk.readNoWhenNoRun({ customerId: scope.customerId, eventId: event.id });
+          return { status: "done", steps: 0, toolsUsed: [], replied: false };
+        }
+        // The buyer's own thread with Ambaron, which note_for_buyer's text goes into.
+        const conversationId = await scope.run((tx) =>
+          ensureCustomerConversation(tx, scope.customerId),
+        );
+        const summary = await this.runModel(scope, {
+          eventId: event.id,
+          trust: event.trust,
+          conversationId,
+          // One model for the whole thread, whatever a step asks for: no actor to move to.
+          model: this.deps.models.dealer,
+          effort: this.deps.efforts?.dealer,
+          buyerWords: [],
+          maxSteps: dealer.modelCalls,
+          dealerRun: {
+            threadId: gate.threadId,
+            emailId: gate.emailId,
+            replied: false,
+            classed: null,
+            deps: {
+              runs: dealer.desk,
+              news: dealer.news,
+              channelOn: dealer.channelOn,
+              outreach: dealer.outreach,
+              emailsPerDay: dealer.emailsPerDay,
+            },
+          },
+        });
+        // An email the run left unclassed is "other", and a quote recorded in the run may pass
+        // checkQuote: the thread's class follows, by code, under the claim.
+        await dealer.desk.settle({
+          customerId: scope.customerId,
+          claim,
+          threadId: gate.threadId,
+          emailId: gate.emailId,
+        });
+        // Code's own news: a quote that passes, once, for that quote; and an email no fixed reply
+        // answers that the run told the buyer nothing of. Sent now when it may go now.
+        const texts = await dealer.news.recordAfterRun({
+          customerId: scope.customerId,
+          claim,
+          conversationId,
+        });
+        for (const text of texts) {
+          await this.deps.outbox.dispatch(scope, text.id);
+        }
+        if (texts.length > 0) {
+          await dealer.news.settle(scope.customerId);
+        }
+        return summary;
       }
       default:
         throw new Error(`no handler for event type ${String(payload.type)}`);
@@ -744,6 +831,8 @@ export class Runner {
       alert?: AlertFacts | undefined;
       /** The most model turns this run may take, when it is not the runner's own limit. */
       maxSteps?: number | undefined;
+      /** In a dealer's run, its thread, its email and the desks its tools write through. */
+      dealerRun?: DealerRunState | undefined;
     },
   ): Promise<RunSummary> {
     const { clock } = this.deps;
@@ -806,6 +895,7 @@ export class Runner {
       approvalsAsked: 0,
       toolErrors: [],
       ...(input.alert ? { alert: input.alert } : {}),
+      ...(input.dealerRun ? { dealerRun: input.dealerRun } : {}),
     };
     const context = await buildContext(scope, {
       trust: input.trust,
@@ -815,6 +905,15 @@ export class Runner {
       firstMessage: input.firstMessage,
       welcome: input.welcome,
       planSettings: this.deps.planSettings,
+      ...(input.dealerRun
+        ? {
+            dealer: {
+              threadId: input.dealerRun.threadId,
+              emailId: input.dealerRun.emailId,
+              emailsPerDay: input.dealerRun.deps.emailsPerDay,
+            },
+          }
+        : {}),
       ...(this.deps.passes
         ? { pass: { onSale: this.deps.passes.onSale, settings: this.deps.passes.settings } }
         : {}),
@@ -929,7 +1028,8 @@ export class Runner {
           : toolsUsed.length >= maxToolCalls
             ? { ok: false, error: "this run has used all its tool calls. Stop here." }
             : await executeTool(toolContext, toolCall.name, toolCall.arguments);
-        if (!ended && output.ok === true && toolEndsRun(toolCall.name)) {
+        // A tool may end the run from what code stored (a dealer's opt-out), as endsRun does.
+        if (!ended && output.ok === true && (toolEndsRun(toolCall.name) || toolContext.endRun)) {
           ended = true;
         }
         if (toolsUsed.length < maxToolCalls) {
@@ -975,7 +1075,14 @@ export class Runner {
     // two tools, and its plain text is not a reply to anything the buyer said. And never a
     // plain text that reads as a tool call gone astray: the fixed line below goes instead.
     const strayCall = finalText !== undefined && readsAsStrayCall(finalText);
-    if (input.trust !== "alert" && finalText?.trim() && !toolContext.replied && !strayCall) {
+    if (
+      input.trust !== "alert" &&
+      // A dealer's run speaks only through its tools: its plain text reaches nobody.
+      input.trust !== "dealer" &&
+      finalText?.trim() &&
+      !toolContext.replied &&
+      !strayCall
+    ) {
       toolsUsed.push("reply_to_customer");
       await executeTool(
         toolContext,

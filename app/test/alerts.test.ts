@@ -1298,10 +1298,16 @@ describe("the alert tools", () => {
     expect(allowAlert("alert")?.reason).toBeTruthy();
   });
 
-  it("are, with the Buying Pass's two tools that text code's own words, the only tools that end a run, by their own declaration", () => {
+  it("are, with the Buying Pass's two tools that text code's own words and a dealer's run's finish, the only tools that end a run, by their own declaration", () => {
     // end_buying_pass's question must stay Ambaron's latest text for the buyer's YES to count,
     // and explain_pass_refund's rule is code's words with nothing added (docs/pass.md).
-    const ending = ["send_alert", "send_nothing", "end_buying_pass", "explain_pass_refund"];
+    const ending = [
+      "send_alert",
+      "send_nothing",
+      "end_buying_pass",
+      "explain_pass_refund",
+      "finish",
+    ];
     for (const { name } of toolMarks()) {
       expect(toolEndsRun(name), name).toBe(ending.includes(name));
     }

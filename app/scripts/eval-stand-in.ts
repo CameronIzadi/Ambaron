@@ -106,6 +106,16 @@ export class EvalStandIn implements ModelClient {
       };
     }
 
+    // A dealer's run: record the email as "other" and finish, writing to nobody.
+    if (offered.has("record_dealer_reply")) {
+      return {
+        toolCalls: [
+          toolCall("record_dealer_reply", { kind: "other" }),
+          toolCall("finish", { reason: "The stand-in reads no dealer's email." }),
+        ],
+      };
+    }
+
     // The buyer's newest words, which a text of code's (the allowance's notice) may stand after.
     const said = [...request.messages].reverse().find((message) => message.role === "user");
     const text = said?.role === "user" ? withoutSentLine(said.content) : "";

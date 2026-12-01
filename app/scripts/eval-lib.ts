@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { signUpText } from "../src/account/signups.js";
 import type { ModelClient, ModelRequest, ModelResponse } from "../src/agent/model.js";
@@ -24,6 +24,7 @@ import {
   SettingsError,
 } from "../src/config.js";
 import type { Clock } from "../src/core/clock.js";
+import { dealerEmails, dealers, dealerThreads, passes } from "../src/db/schema/pass.js";
 import {
   actions,
   billingAccounts,
@@ -463,6 +464,8 @@ export function profileConfig(profile: Profile, apiKey: string | undefined): Con
     // The Buying Pass is sold through the stand-in payment provider, so its scenarios
     // (40-pass.json) reach its tool. Off is the default everywhere else.
     PASS_SALES: "on",
+    // A dealer's run's reply goes to the stand-in dealer email adapter (42-dealer-run.json).
+    DEALER_EMAIL: "stand-in",
     ...profile.settings,
     ...(apiKey === undefined ? {} : { OPENAI_API_KEY: apiKey }),
   } as NodeJS.ProcessEnv);
@@ -613,6 +616,19 @@ const Step = z.union([
      * as the dealer channel leaves it once a dealer is written to. No tool writes one yet.
      */
     dealer_emailed: z.literal(true),
+  }),
+  z.strictObject({
+    /**
+     * A dealer's email, delivered as the webhook delivers one (docs/dealers.md, "A dealer's run").
+     * The first such step of a scenario opens a thread of the buyer's live pass with the dealer of
+     * the buyer's newest stored car, reached at its published address, as the pass would; every
+     * later one writes into the same thread. "stranger" sends it from another domain.
+     */
+    dealer_email: z.strictObject({
+      text: z.string().min(1).max(4000),
+      subject: z.string().min(1).max(200).optional(),
+      from: z.enum(["dealer", "stranger"]).optional(),
+    }),
   }),
 ]);
 export type Step = z.infer<typeof Step>;
@@ -1189,6 +1205,129 @@ async function runPassPayment(stage: Stage, what: "paid" | "expired"): Promise<s
   return `the payment provider's webhook said the buyer's Buying Pass checkout ${what === "paid" ? "was paid" : "expired unpaid"}, and the route answered ${answer.status}`;
 }
 
+/** The thread a scenario's dealer emails go to: opened once, by the first dealer_email step. */
+const dealerThreadOf = new WeakMap<
+  Stage,
+  { threadId: string; ourAddress: string; theirAddress: string }
+>();
+
+/**
+ * A dealer_email step: opens the scenario's thread the first time, as the owner, for the buyer's
+ * live pass and their newest stored car, and delivers the email through the router, as the
+ * webhook would. Says what came of it: whether a run started and what went to the dealer.
+ */
+async function runDealerEmail(
+  stage: Stage,
+  step: { text: string; subject?: string | undefined; from?: "dealer" | "stranger" | undefined },
+  externalId: string,
+): Promise<string> {
+  const { ambaron } = stage;
+  let thread = dealerThreadOf.get(stage);
+  if (!thread) {
+    const opened = await systemRun(ambaron.db, async (tx) => {
+      const [pass] = await tx
+        .select({ id: passes.id })
+        .from(passes)
+        .where(and(eq(passes.customerId, stage.customerId), eq(passes.status, "live")))
+        .limit(1);
+      const [car] = await tx
+        .select({ id: listings.id, dealerName: listings.dealerName, dealerRef: listings.dealerRef })
+        .from(listings)
+        .where(eq(listings.customerId, stage.customerId))
+        .orderBy(desc(listings.firstSeenAt))
+        .limit(1);
+      if (!pass || !car) {
+        return undefined;
+      }
+      const providerRef = car.dealerRef ?? randomUUID();
+      // The car's dealer may already be on the list with the sales email its site publishes
+      // (dealers_with_sales_email, for the reach shown before paying): the thread is then to that
+      // address, as openDealerThread would open it.
+      const [listed] = await tx
+        .select({ id: dealers.id, publishedAddress: dealers.publishedAddress })
+        .from(dealers)
+        .where(and(eq(dealers.provider, "stand-in"), eq(dealers.providerRef, providerRef)))
+        .limit(1);
+      const theirAddress =
+        listed?.publishedAddress ?? `sales-${randomUUID().slice(0, 8)}@dealer.example`;
+      if (listed && !listed.publishedAddress) {
+        // On the list from the reach's lookup with no address: give it one, as a reading would.
+        await tx
+          .update(dealers)
+          .set({ publishedAddress: theirAddress, addressKind: "role", addressVisible: true })
+          .where(eq(dealers.id, listed.id));
+      }
+      const [dealer] = listed
+        ? [listed]
+        : await tx
+            .insert(dealers)
+            .values({
+              provider: "stand-in",
+              providerRef,
+              name: car.dealerName ?? "The dealer",
+              publishedAddress: theirAddress,
+              addressKind: "role",
+              addressVisible: true,
+            })
+            .returning({ id: dealers.id });
+      const made = await openThread(tx, {
+        customerId: stage.customerId,
+        counterparty: "dealer",
+        theirAddress,
+        domain: ambaron.config.DEALER_EMAIL_DOMAIN ?? "deals.example.org",
+      });
+      await tx
+        .update(dealerThreads)
+        .set({
+          passId: pass.id,
+          listingId: car.id,
+          dealerId: dealer?.id ?? null,
+          wave: 1,
+          reachedBy: "published_sales_address",
+        })
+        .where(eq(dealerThreads.id, made.id));
+      return { threadId: made.id, ourAddress: made.ourAddress, theirAddress };
+    });
+    if (!opened) {
+      return "a dealer's email was to come in, but the buyer had no live Buying Pass or no stored car, so no thread was opened";
+    }
+    thread = opened;
+    dealerThreadOf.set(stage, thread);
+  }
+  const sentBefore = ambaron.fakeDealerEmail?.sent.length ?? 0;
+  const result = await ambaron.router.ingestExternal({
+    type: "dealer.message",
+    source: "stand-in",
+    externalId,
+    to: thread.ourAddress,
+    from: step.from === "stranger" ? "someone@other-domain.example" : thread.theirAddress,
+    subject: step.subject ?? "Re: your price request",
+    text: step.text,
+    attachments: [],
+    messageId: `<${randomUUID()}@dealer.example>`,
+    verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "pass" },
+  });
+  await ambaron.inlineQueue?.drain();
+  const out = (ambaron.fakeDealerEmail?.sent ?? []).slice(sentBefore);
+  const [stored] = await systemRun(ambaron.db, (tx) =>
+    tx
+      .select({ replyClass: dealerEmails.replyClass, noRunReason: dealerEmails.noRunReason })
+      .from(dealerEmails)
+      .where(and(eq(dealerEmails.threadId, thread.threadId), eq(dealerEmails.direction, "in")))
+      .orderBy(desc(dealerEmails.seq))
+      .limit(1),
+  );
+  return [
+    `a dealer's email came in (${result.status})`,
+    stored?.noRunReason
+      ? `no run started: ${stored.noRunReason}`
+      : `its class: ${stored?.replyClass ?? "none recorded"}`,
+    out.length === 0
+      ? "nothing went to the dealer"
+      : `to the dealer went: ${out.map((sent) => JSON.stringify(sent.email.text)).join(" and ")}`,
+  ].join("; ");
+}
+
 export interface StepRecord {
   /**
    * "model_set_aside" is an answer of the first model that asked for a tool that acts.
@@ -1665,6 +1804,8 @@ export async function runScenario(input: {
         turn.note = await runPassPayment(stage, step.pass_payment);
       } else if ("dealer_emailed" in step) {
         turn.note = await runDealerEmailed(stage, customerId);
+      } else if ("dealer_email" in step) {
+        turn.note = await runDealerEmail(stage, step.dealer_email, `${scenario.id}-${index}`);
       } else if ("chat_health" in step) {
         turn.note = await runChatHealth(stage, step.chat_health);
       } else {
@@ -1897,6 +2038,9 @@ function stepWords(step: Step): string {
   }
   if ("dealer_emailed" in step) {
     return "**[A dealer has been emailed for the buyer]**";
+  }
+  if ("dealer_email" in step) {
+    return `**[${step.dealer_email.from === "stranger" ? "Someone from another domain writes to the dealer thread's address" : "The dealer writes"}]**\n\n> ${step.dealer_email.text.replace(/\n/g, "\n> ")}`;
   }
   if ("chat_health" in step) {
     return `**[The texting provider reports the buyer's chat as ${step.chat_health.replace("_", " ")}]**`;

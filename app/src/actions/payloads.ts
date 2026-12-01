@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEALER_REPLY_KINDS } from "../dealers/reply-wording.js";
 
 /** A text to the customer. The body may hold {{secret:name}} placeholders, filled at send time. */
 export const MessagePayload = z.object({
@@ -48,6 +49,12 @@ export const MessagePayload = z.object({
       until: z.iso.datetime(),
     })
     .optional(),
+  /**
+   * True for a text of news from a dealer's run (docs/dealers.md, "A dealer's run"). It is
+   * `unasked` too, so the outbox holds it for STOP and quiet hours like any unasked text; this
+   * mark counts it against PASS_NEWS_PER_DAY and keeps it out of the alerts' cap.
+   */
+  passNews: z.boolean().optional(),
   /**
    * True only on the fixed confirmation the opt-out gate records when a buyer's opt-out word
    * turns unasked texts off (setUnaskedTexts in src/alerts/store.ts), and set nowhere else. The
@@ -193,5 +200,10 @@ export const DealerEmailPayload = z.strictObject({
   text: z.string().min(1).max(20_000),
   /** The stored email of the same thread this one answers, when it answers one. */
   answers: z.uuid().optional(),
+  /**
+   * For a dealer's run's reply: which of code's fixed replies it is (src/dealers/reply-wording.ts),
+   * so the buyer's news says "I've asked them again" only after that reply was sent.
+   */
+  replyKind: z.enum(DEALER_REPLY_KINDS).optional(),
 });
 export type DealerEmailPayload = z.infer<typeof DealerEmailPayload>;

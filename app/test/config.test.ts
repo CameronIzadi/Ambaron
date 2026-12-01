@@ -1074,6 +1074,9 @@ describe("the settings of listings, searches and plans", () => {
       "PASS_REFUND_REPLAY_MARGIN_MINUTES",
       "QUOTE_TAX_TOLERANCE_CENTS",
       "QUOTES_SIDE_BY_SIDE_MAX",
+      "DEALER_RUNS_PER_THREAD_PER_DAY",
+      "DEALER_MODEL_CALLS",
+      "PASS_NEWS_PER_DAY",
       "DEALER_EMAIL_DOMAIN",
       "DEALER_EMAIL_FROM_NAME",
       "SES_REGION",
@@ -1122,6 +1125,13 @@ describe("the settings of the Buying Pass", () => {
     expect(config.PASS_REFUND_REPLAY_MARGIN_MINUTES).toBe(60);
     // A written quote's tax may be $5 off either way, and four quotes are shown side by side.
     expect([config.QUOTE_TAX_TOLERANCE_CENTS, config.QUOTES_SIDE_BY_SIDE_MAX]).toEqual([500, 4]);
+    // A dealer thread starts at most six runs a day, each asking the model at most six times, and
+    // a buyer gets at most six texts of news from dealers a day.
+    expect([
+      config.DEALER_RUNS_PER_THREAD_PER_DAY,
+      config.DEALER_MODEL_CALLS,
+      config.PASS_NEWS_PER_DAY,
+    ]).toEqual([6, 6, 6]);
     // Off is valid in production, where Free and Plus run before the pass is switched on.
     expect(loadConfig(env(PRODUCTION)).PASS_SALES).toBe("off");
   });
@@ -1193,6 +1203,12 @@ describe("the settings of the Buying Pass", () => {
       ["QUOTE_TAX_TOLERANCE_CENTS", "2.5"],
       ["QUOTES_SIDE_BY_SIDE_MAX", "1"],
       ["QUOTES_SIDE_BY_SIDE_MAX", "11"],
+      ["DEALER_RUNS_PER_THREAD_PER_DAY", "0"],
+      ["DEALER_RUNS_PER_THREAD_PER_DAY", "51"],
+      ["DEALER_MODEL_CALLS", "0"],
+      ["DEALER_MODEL_CALLS", "21"],
+      ["PASS_NEWS_PER_DAY", "0"],
+      ["PASS_NEWS_PER_DAY", "1.5"],
     ] as const) {
       expect(whatItSays(() => loadConfig(env({ ...stripe, [name]: value })))).toContain(
         `these settings are not valid: ${name}`,

@@ -1,0 +1,139 @@
+// The fixed words of the news a dealer's run sends the buyer (docs/dealers.md, "A dealer's run").
+// Pure functions: every fact in them is a stored row's, named by code and cleaned as a card's
+// names are (cleanLabel). No word of a model's is in any of them: a run chooses a kind, and for a
+// question only the buyer can answer a topic from a closed list.
+//
+// A second sentence that says Ambaron did something ("I work by email and told them so", "I've
+// asked once more") is said only when the matching reply to the dealer was recorded as sent: its
+// action's status, read when the text is written.
+
+import { cleanLabel } from "../core/clean.js";
+import type { DealerNewsKind, DealerNewsTopic } from "../db/schema/pass.js";
+
+/** The most pieces of news one text carries; more wait for the next. */
+export const NEWS_PER_TEXT = 5;
+
+/** The topics of a question only the buyer can answer, each in code's words. */
+export const NEWS_TOPICS = [
+  "payment",
+  "trade_in",
+  "contact",
+  "visit",
+  "deposit",
+  "car_choice",
+  "other",
+] as const satisfies readonly DealerNewsTopic[];
+
+/** What a piece of news names, all of it from stored rows. */
+export interface NewsFacts {
+  kind: DealerNewsKind;
+  /** For needs_buyer: what the question is about. */
+  topic?: DealerNewsTopic | null | undefined;
+  /** The dealer, as the thread's dealer or its stored car names it. */
+  dealer: string;
+  /** The car, as carName writes it from the stored listing; null once its row has gone. */
+  car: string | null;
+  /** The stored listing's own page address, for asked_to_talk; null when it has none. */
+  pageUrl: string | null;
+  /** For asked_to_talk: whether the dealer asked to text rather than to talk by phone. */
+  byText?: boolean | undefined;
+  /** Whether the reply to the dealer that matches this news was recorded as sent. */
+  replySent: boolean;
+  /** For quote_arrived: piece 8's one-quote card of the quote this news is bound to. */
+  quoteCard?: string | undefined;
+}
+
+/** The questions only the buyer can answer, one sentence each. */
+const TOPIC_SENTENCES: Record<DealerNewsTopic, (dealer: string, car: string) => string> = {
+  payment: (dealer, car) =>
+    `${dealer} asked how you plan to pay for the ${car}. I haven't answered it for you.`,
+  trade_in: (dealer, car) =>
+    `${dealer} asked whether you have a trade-in for the ${car}. I haven't answered it for you.`,
+  contact: (dealer, car) =>
+    `${dealer} asked for your name or contact details about the ${car}. I haven't given them.`,
+  visit: (dealer, car) =>
+    `${dealer} asked about a visit, a test drive or an appointment for the ${car}. I haven't answered it for you.`,
+  deposit: (dealer, car) =>
+    `${dealer} asked about a deposit or a hold on the ${car}. I haven't agreed to anything.`,
+  car_choice: (dealer, car) =>
+    `${dealer} asked about the color or options you want, or about another car than the ${car}. I haven't answered it for you.`,
+  other: (dealer, car) =>
+    `${dealer} asked something about the ${car} that only you can answer. I haven't answered it for you.`,
+};
+
+/** The fixed sentences of the news, filled from stored rows. */
+export const NEWS_SENTENCES = {
+  askedToTalk: (dealer: string, car: string) =>
+    `${dealer} asked to talk by phone about the ${car}.`,
+  askedToText: (dealer: string, car: string) => `${dealer} asked to text about the ${car}.`,
+  toldEmailOnly: "I work by email and told them so.",
+  callThemWithLink: (link: string) =>
+    `If you'd like to call them yourself, their number is on the listing: ${link}`,
+  callThem: "If you'd like to call them yourself, their number is on the listing.",
+  carGone: (dealer: string, car: string) => `${dealer} says the ${car} has sold.`,
+  wrongCar: (dealer: string, car: string) =>
+    `${dealer} answered about a different car than the ${car}.`,
+  askedAgainAboutYours: "I've asked them about yours again.",
+  visitRequired: (dealer: string) => `${dealer} says they only give a price in person.`,
+  askedAgainInWriting: "I've asked once more for it in writing.",
+  quoteArrived: (dealer: string) => `${dealer} sent a written quote:`,
+  quoteInAttachment: (dealer: string, car: string) =>
+    `${dealer} sent a file about the ${car} that I can't open yet.`,
+  askedForItInTheEmail: "I've asked them to put the price in the email itself.",
+  needsBuyer: TOPIC_SENTENCES,
+  toldPassedOn: "I've told them I passed the question to you.",
+} as const;
+
+/** What the car is called when its stored row has gone. */
+const THE_CAR = "car you asked about";
+/** What the dealer is called when no stored row names it. */
+const THE_DEALER = "The dealer";
+
+/** One piece of news, in code's words. */
+export function newsText(facts: NewsFacts): string {
+  const dealer = cleanLabel(facts.dealer, 80) || THE_DEALER;
+  const car = (facts.car === null ? "" : cleanLabel(facts.car, 120)) || THE_CAR;
+  const ifSent = (sentence: string) => (facts.replySent ? [sentence] : []);
+  switch (facts.kind) {
+    case "asked_to_talk":
+      return [
+        facts.byText
+          ? NEWS_SENTENCES.askedToText(dealer, car)
+          : NEWS_SENTENCES.askedToTalk(dealer, car),
+        ...ifSent(NEWS_SENTENCES.toldEmailOnly),
+        facts.pageUrl ? NEWS_SENTENCES.callThemWithLink(facts.pageUrl) : NEWS_SENTENCES.callThem,
+      ].join(" ");
+    case "car_gone":
+      return NEWS_SENTENCES.carGone(dealer, car);
+    case "wrong_car":
+      return [
+        NEWS_SENTENCES.wrongCar(dealer, car),
+        ...ifSent(NEWS_SENTENCES.askedAgainAboutYours),
+      ].join(" ");
+    case "visit_required":
+      return [
+        NEWS_SENTENCES.visitRequired(dealer),
+        ...ifSent(NEWS_SENTENCES.askedAgainInWriting),
+      ].join(" ");
+    case "quote_arrived":
+      return [NEWS_SENTENCES.quoteArrived(dealer), facts.quoteCard ?? ""].join("\n").trim();
+    case "quote_in_attachment":
+      return [
+        NEWS_SENTENCES.quoteInAttachment(dealer, car),
+        ...ifSent(NEWS_SENTENCES.askedForItInTheEmail),
+      ].join(" ");
+    case "needs_buyer":
+      return [
+        NEWS_SENTENCES.needsBuyer[facts.topic ?? "other"](dealer, car),
+        ...ifSent(NEWS_SENTENCES.toldPassedOn),
+      ].join(" ");
+  }
+}
+
+/** Several pieces of news in one text, oldest first, a blank line between: at most NEWS_PER_TEXT. */
+export function newsTexts(items: readonly NewsFacts[]): string {
+  return items
+    .slice(0, NEWS_PER_TEXT)
+    .map((item) => newsText(item))
+    .join("\n\n");
+}

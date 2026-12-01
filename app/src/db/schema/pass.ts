@@ -287,7 +287,29 @@ export type DealerReply =
   | "visit_required"
   | "car_gone"
   | "wrong_car"
-  | "opt_out";
+  | "opt_out"
+  | "quote_in_attachment"
+  | "needs_free_text";
+
+/**
+ * What one inbound email was, as its dealer's run recorded it (docs/dealers.md, "A dealer's run"):
+ * the thread's classes that a model may say, "other" for anything else, and "full_quote", which
+ * only code sets. "no_reply" is a thread's, never an email's. "quote_in_attachment": the price is
+ * only in an attachment, which this build cannot open; "needs_free_text": the email asks or says
+ * something none of the fixed replies answers.
+ */
+export type DealerEmailClass =
+  | "full_quote"
+  | "partial_price"
+  | "asked_for_phone_or_call"
+  | "asked_to_text"
+  | "visit_required"
+  | "car_gone"
+  | "wrong_car"
+  | "opt_out"
+  | "quote_in_attachment"
+  | "needs_free_text"
+  | "other";
 
 /** Why code closed a thread, in fixed words (docs/dealers.md, "A dealer's no"). */
 /**
@@ -406,6 +428,23 @@ export const dealerEmails = pgTable(
     afterClose: boolean("after_close"),
     /** For an outgoing email: null, or "bounced" or "complained", as the provider reported. */
     delivery: text("delivery").$type<"bounced" | "complained">(),
+    /**
+     * For an inbound email: what it was, as the dealer's run recorded it (record_dealer_reply),
+     * or "full_quote" when code found a quote of it that passes checkQuote. Null until then.
+     * Written by the owner only (src/dealers/reply-class.ts).
+     */
+    replyClass: text("reply_class").$type<DealerEmailClass>(),
+    /**
+     * For an inbound email that started no model run: why not, in fixed words
+     * (DEALER_RUN_NOT_STARTED in src/dealers/run-gate.ts). Written by the owner only.
+     */
+    noRunReason: text("no_run_reason"),
+    /**
+     * For an inbound email that starts a model run: when code reserved that run, in the step that
+     * decided it (src/dealers/dealer-runs.ts). A run tried again for the same email reserves
+     * nothing more. Written by the owner only.
+     */
+    runAt: timestamp("run_at", { withTimezone: true }),
     /** The outgoing email's action. */
     actionId: uuid("action_id").references(() => actions.id),
     /** The inbound email's event. */
@@ -875,6 +914,81 @@ export const dealerQuoteLines = pgTable(
     cents: integer("cents").notNull(),
   },
   (t) => [uniqueIndex("dealer_quote_lines_position").on(t.quoteId, t.position)],
+);
+
+// News for the buyer from a dealer's run (docs/dealers.md, "A dealer's run").
+
+/**
+ * What a dealer's run may tell the buyer, each in code's fixed words (src/dealers/news-wording.ts).
+ * "quote_arrived" is code's alone: it is written when a quote that passes is recorded.
+ */
+export type DealerNewsKind =
+  | "asked_to_talk"
+  | "car_gone"
+  | "wrong_car"
+  | "visit_required"
+  | "quote_arrived"
+  | "quote_in_attachment"
+  | "needs_buyer";
+
+/** What a dealer asked that only the buyer can answer (needs_buyer), each in code's words. */
+export type DealerNewsTopic =
+  | "payment"
+  | "trade_in"
+  | "contact"
+  | "visit"
+  | "deposit"
+  | "car_choice"
+  | "other";
+
+/**
+ * Where a piece of news stands: waiting for a text; queued, a text recorded to carry it; sent,
+ * that text recorded as sent; unknown, that text's outcome could not be confirmed, so it is never
+ * offered again. A text held, expired or refused puts its news back to waiting.
+ */
+export type DealerNewsState = "waiting" | "queued" | "sent" | "unknown";
+
+/**
+ * One piece of news for the buyer from a dealer's run: which thread, what kind, the email it is
+ * about, a topic for a question only the buyer can answer, and for a quote the quote it is about.
+ * No word of a model's is stored. Written by the owner only (src/dealers/news.ts), once for an
+ * email and a kind. Never sent to a buyer who said STOP.
+ */
+export const dealerNews = pgTable(
+  "dealer_news",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => dealerThreads.id),
+    emailId: uuid("email_id")
+      .notNull()
+      .references(() => dealerEmails.id),
+    kind: text("kind").$type<DealerNewsKind>().notNull(),
+    /** For needs_buyer: what the dealer asked about. Null for every other kind. */
+    topic: text("topic").$type<DealerNewsTopic>(),
+    /** For quote_arrived: the quote it tells of, whose card the text carries. */
+    quoteId: uuid("quote_id").references(() => dealerQuotes.id),
+    state: text("state").$type<DealerNewsState>().notNull().default("waiting"),
+    /** How many texts have been recorded for it: each try has its own action key. */
+    tries: integer("tries").notNull().default(0),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    /** The latest text that carries it: set while queued, sent or unknown; null while waiting. */
+    actionId: uuid("action_id").references(() => actions.id),
+    /**
+     * When the texting provider last refused a text of it (an opt-out held at the provider, or any
+     * other definite refusal): it then waits for the buyer's next text and is not offered again by
+     * itself before. Null otherwise.
+     */
+    refusedAt: ts("refused_at"),
+  },
+  (t) => [
+    uniqueIndex("dealer_news_email_kind").on(t.emailId, t.kind),
+    index("dealer_news_state").on(t.customerId, t.state),
+  ],
 );
 
 // Who asked for the pass (docs/pass.md, "Who asked, and the waitlist by state").

@@ -476,6 +476,7 @@ describe("the counts Cameron reads", () => {
         dealers: 1,
         byReply: [{ reply: "asked_for_phone_or_call", dealers: 1 }],
       });
+      expect(counts.emailsByClass).toEqual([]);
       expect(counts.bySiteMaker).toEqual([
         {
           siteMaker: "Dealer.com",
@@ -485,6 +486,8 @@ describe("the counts Cameron reads", () => {
           writtenTo: 1,
           noReply: 0,
           askedForCallOrText: 1,
+          needsFreeText: 0,
+          quoteInAttachment: 0,
         },
         {
           siteMaker: "DealerOn",
@@ -494,6 +497,8 @@ describe("the counts Cameron reads", () => {
           writtenTo: 0,
           noReply: 0,
           askedForCallOrText: 0,
+          needsFreeText: 0,
+          quoteInAttachment: 0,
         },
         {
           siteMaker: "unknown",
@@ -503,6 +508,8 @@ describe("the counts Cameron reads", () => {
           writtenTo: 0,
           noReply: 0,
           askedForCallOrText: 0,
+          needsFreeText: 0,
+          quoteInAttachment: 0,
         },
       ]);
     } finally {
