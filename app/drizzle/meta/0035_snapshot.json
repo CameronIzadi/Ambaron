@@ -1,6 +1,6 @@
 {
-  "id": "ca46c339-4550-412e-be92-54cd86221274",
-  "prevId": "671a8e25-16e8-4245-8f0a-903670a37784",
+  "id": "83b46542-7c67-482a-9756-9ed35a3ac0ae",
+  "prevId": "078af168-6de6-40d5-ab7d-639c3c1b57f6",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -6109,23 +6109,17 @@
           "where": "\"pass_waitlist\".\"customer_id\" is not null",
           "concurrently": false
         },
-        "pass_waitlist_email_state": {
-          "name": "pass_waitlist_email_state",
+        "pass_waitlist_email": {
+          "name": "pass_waitlist_email",
           "columns": [
             {
               "expression": "email_key",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            },
-            {
-              "expression": "state",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
             }
           ],
-          "isUnique": true,
+          "isUnique": false,
           "with": {},
           "method": "btree",
           "where": "\"pass_waitlist\".\"email_key\" is not null",

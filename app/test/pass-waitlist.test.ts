@@ -150,15 +150,25 @@ describe("joining", () => {
     ]);
   });
 
-  it("answers a repeat the same, with one row, and a second state with a second row", async () => {
+  it("answers a visitor's repeat the same and keeps it as a row of its own, in any case", async () => {
     const email = address("lee");
     expect(await join({ email }, "NJ")).toBe("joined");
-    // The same address in another case is the same person: one row still.
+    // The same address in another case is the same address, found by the one key.
     expect(await join({ email: email.toUpperCase() }, "NJ")).toBe("joined");
     expect(await join({ email }, "NJ")).toBe("joined");
-    expect(await rowsFor({ emailKey: email })).toHaveLength(1);
+    const rows = await rowsFor({ emailKey: email });
+    expect(rows.map((row) => [row.state, row.emailKey])).toEqual([
+      ["NJ", email],
+      ["NJ", email],
+      ["NJ", email],
+    ]);
     expect(await join({ email }, "NY")).toBe("joined");
-    expect((await rowsFor({ emailKey: email })).map((row) => row.state)).toEqual(["NJ", "NY"]);
+    expect((await rowsFor({ emailKey: email })).map((row) => row.state)).toEqual([
+      "NJ",
+      "NJ",
+      "NJ",
+      "NY",
+    ]);
   });
 
   it("lets a second visitor change nothing of the first one's row", async () => {
@@ -167,8 +177,11 @@ describe("joining", () => {
     const at = new Date("2026-11-20T10:00:00Z");
     await join({ email }, "WA", { addressHash: firstHash, now: at });
     await join({ email: email.toUpperCase() }, "WA", { addressHash: networkHash() });
-    const [row] = await rowsFor({ emailKey: email });
-    expect(row).toMatchObject({ email, addressHash: firstHash, createdAt: at });
+    const rows = await rowsFor({ emailKey: email });
+    expect(rows).toHaveLength(2);
+    expect(rows).toContainEqual(
+      expect.objectContaining({ email, addressHash: firstHash, createdAt: at }),
+    );
   });
 
   it("puts a signed-in buyer on the list by their customer id, with no address", async () => {
@@ -255,6 +268,30 @@ describe("the limits", () => {
         now: new Date(now.getTime() + DAY_MS + 1),
       }),
     ).toBe("joined");
+  });
+
+  it("says nothing of whether an address was listed: one address's nine rows, the target, then one more", async () => {
+    const now = new Date("2026-12-01T15:00:00Z");
+    // The probe the review described, run once with the target already listed and once without.
+    const probe = async (targetListed: boolean) => {
+      const target = address("target");
+      if (targetListed) {
+        await join({ email: target }, "GA", { addressHash: networkHash(), now });
+      }
+      const hash = networkHash();
+      for (let i = 0; i < SIGNUPS_PER_ADDRESS - 1; i += 1) {
+        expect(await join({ email: address("probe") }, "GA", { addressHash: hash, now })).toBe(
+          "joined",
+        );
+      }
+      const atTarget = await join({ email: target }, "GA", { addressHash: hash, now });
+      const after = await join({ email: address("probe") }, "GA", { addressHash: hash, now });
+      return [atTarget, after];
+    };
+    const listed = await probe(true);
+    const absent = await probe(false);
+    expect(listed).toEqual(absent);
+    expect(listed).toEqual(["joined", "limit"]);
   });
 
   it("holds every address together to the sign-up form's number of rows a day", async () => {
@@ -373,24 +410,34 @@ describe("housekeeping's sweep", () => {
 });
 
 describe("the counts", () => {
-  it("counts rows by state, buyers and visitors apart, most first", async () => {
+  it("counts people by state, buyers and visitors apart, an address once for a state, most first", async () => {
     const local = await freshDatabase();
     try {
       const [a, b] = await systemRun(local.db, (tx) =>
         tx.insert(customers).values([{}, {}]).returning({ id: customers.id }),
       );
+      const visitor = (email: string, state: string) => ({
+        email,
+        emailKey: email.toLowerCase(),
+        state,
+      });
       await systemRun(local.db, (tx) =>
         tx.insert(passWaitlist).values([
           { customerId: a?.id, state: "TX" },
           { customerId: b?.id, state: "TX" },
-          { email: "x@example.org", emailKey: "x@example.org", state: "TX" },
-          { email: "y@example.org", emailKey: "y@example.org", state: "AZ" },
+          visitor("x@example.org", "TX"),
+          visitor("y@example.org", "AZ"),
+          // One address submitted four times for Arizona, in two cases: one person there.
+          visitor("z@example.org", "AZ"),
+          visitor("z@example.org", "AZ"),
+          visitor("Z@example.org", "AZ"),
+          visitor("z@example.org", "AZ"),
         ]),
       );
       expect(await passWaitlistCounts(local.db)).toEqual({
         byState: [
           { state: "TX", buyers: 2, visitors: 1 },
-          { state: "AZ", buyers: 0, visitors: 1 },
+          { state: "AZ", buyers: 0, visitors: 2 },
         ],
       });
       const none = await freshDatabase();

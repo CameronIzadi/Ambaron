@@ -1071,8 +1071,10 @@ export const passAsks = pgTable(
 
 /**
  * The Buying Pass's waitlist from the website (docs/pass-waitlist.md): a signed-in buyer, or a
- * visitor's email address, waiting for the pass to open in one state. One row for each person and
- * state. A buyer's row names the buyer and holds no address; a visitor's holds the address as
+ * visitor's email address, waiting for the pass to open in one state. One row for a buyer and a
+ * state; for a visitor, one row for every submission, so an address may have several rows for a
+ * state and the limits, which count rows, say nothing about whether an address was there before.
+ * A buyer's row names the buyer and holds no address; a visitor's holds the address as
  * cleanSignUpEmail keeps it, unproved and never an identity. Written only by owner-role code
  * (src/billing/pass-waitlist.ts); no run may read or write it (drizzle/0035_pass_waitlist_rights.sql).
  * A buyer's rows go with their customers row (ON DELETE CASCADE).
@@ -1085,7 +1087,7 @@ export const passWaitlist = pgTable(
     customerId: uuid("customer_id").references(() => customers.id, { onDelete: "cascade" }),
     /** A visitor's address as cleanSignUpEmail keeps it. Null for a buyer's row. Not proved. */
     email: text("email"),
-    /** The whole address in lower case, which a repeat and a leave find the rows by. */
+    /** The whole address in lower case, which a leave and the counts find an address's rows by. */
     emailKey: text("email_key"),
     /** Two capital letters, one of US_STATES (src/account/waitlist.ts). */
     state: text("state").notNull(),
@@ -1101,9 +1103,8 @@ export const passWaitlist = pgTable(
     uniqueIndex("pass_waitlist_customer_state")
       .on(t.customerId, t.state)
       .where(sql`${t.customerId} is not null`),
-    uniqueIndex("pass_waitlist_email_state")
-      .on(t.emailKey, t.state)
-      .where(sql`${t.emailKey} is not null`),
+    // Not unique: a visitor's every submission is a row of its own (joinPassWaitlist says why).
+    index("pass_waitlist_email").on(t.emailKey).where(sql`${t.emailKey} is not null`),
     index("pass_waitlist_state").on(t.state),
     index("pass_waitlist_address_created").on(t.addressHash, t.createdAt),
   ],

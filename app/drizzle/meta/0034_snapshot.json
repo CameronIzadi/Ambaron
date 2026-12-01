@@ -1,5 +1,5 @@
 {
-  "id": "671a8e25-16e8-4245-8f0a-903670a37784",
+  "id": "078af168-6de6-40d5-ab7d-639c3c1b57f6",
   "prevId": "7cced27f-04dd-45fa-82bf-3d32b4208df1",
   "version": "7",
   "dialect": "postgresql",
@@ -6109,23 +6109,17 @@
           "method": "btree",
           "with": {}
         },
-        "pass_waitlist_email_state": {
-          "name": "pass_waitlist_email_state",
+        "pass_waitlist_email": {
+          "name": "pass_waitlist_email",
           "columns": [
             {
               "expression": "email_key",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            },
-            {
-              "expression": "state",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
             }
           ],
-          "isUnique": true,
+          "isUnique": false,
           "where": "\"pass_waitlist\".\"email_key\" is not null",
           "concurrently": false,
           "method": "btree",
