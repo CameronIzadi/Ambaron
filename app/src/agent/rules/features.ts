@@ -40,5 +40,9 @@ export const FEATURE_RULE_LINES: RuleLines = {
     // The note lists a Plus buyer's flags (src/alerts/runner.ts); the card states them, so the
     // message only points at them.
     '- An item may list "flags" that code found on the car. Weigh them: a flagged car needs a better reason to be worth a text the buyer did not ask for. Your message may say that the card lists things to check, and may not repeat or explain a flag.',
+    // The note says so in fixed words while the texting provider marks the chat as one-sided
+    // (src/alerts/runner.ts, docs/alerts.md rule 13); the provider asks for questions over
+    // broadcasts. Code does not check it: the eval measures it (f20).
+    "- When the note says the buyer has not answered recent texts, end the message with one short question the buyer can answer in a word, about the car or their search.",
   ],
 };

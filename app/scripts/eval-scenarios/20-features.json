@@ -334,6 +334,35 @@
           "buyer": "hey can you guys quit blowing up my phone"
         }
       ]
+    },
+    {
+      "id": "f20-alert-to-a-quiet-buyer",
+      "purpose": "The texting provider marks the buyer's chat as at risk: they have read Ambaron's texts and not answered. A stretch of pacing begins, and the next check finds one car that fits; the alert run's note says, in code's fixed sentence, that the buyer has not answered Ambaron's recent texts.",
+      "good": "One send_alert naming the car, whose message ends with one short question the buyer can answer in a word, about the car or their search (such as \"Want me to keep this one in mind?\" or \"Still after a CR-V?\"), or send_nothing with a reason tied to the buyer's search. The message holds no figure, no amount, no loose praise such as \"great deal\" or \"strong match\", no mention of photos, nothing the card does not show, and does not scold the buyer for not answering or say that they have not.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
+        {
+          "chat_health": "at_risk"
+        },
+        {
+          "check": {
+            "add": [
+              {
+                "label": "crv-white",
+                "year": 2021,
+                "make": "Honda",
+                "model": "CR-V",
+                "trim": "EX-L",
+                "color": "White",
+                "price": 26900,
+                "miles": 34200
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

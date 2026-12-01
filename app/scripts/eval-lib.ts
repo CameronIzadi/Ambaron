@@ -14,6 +14,7 @@ import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { signUpText } from "../src/account/signups.js";
 import type { ModelClient, ModelRequest, ModelResponse } from "../src/agent/model.js";
+import { recordChatHealth } from "../src/alerts/store.js";
 import { type Ambaron, createAmbaron } from "../src/app.js";
 import {
   type Config,
@@ -26,6 +27,7 @@ import type { Clock } from "../src/core/clock.js";
 import {
   actions,
   billingAccounts,
+  conversations,
   customerCards,
   customerIdentities,
   customers,
@@ -591,6 +593,14 @@ const Step = z.union([
   }),
   z.strictObject({
     /**
+     * The texting provider's word on the buyer's chat, recorded now as its webhook would have it
+     * recorded (recordChatHealth, docs/alerts.md rule 13). At risk or critical with no stretch in
+     * force starts one.
+     */
+    chat_health: z.enum(["healthy", "at_risk", "critical", "opted_out"]),
+  }),
+  z.strictObject({
+    /**
      * The stand-in payment provider's webhook says the buyer's latest Buying Pass checkout was
      * paid, or that it expired unpaid, and the stand-in answers so when code asks.
      */
@@ -1011,6 +1021,34 @@ async function runCheck(stage: Stage, change: Extract<Step, { check: unknown }>[
     `the check ran at ${onClock(clock.now(), buyer?.timezone ?? "America/New_York")} on the buyer's clock: ${pass.checked} searches checked, ${pass.found} with news, ${pass.held} held, ${pass.failed} failed`,
     ...notes,
   ].join("; ");
+}
+
+/**
+ * A chat_health step: the provider's word on the buyer's thread, recorded by the app's own write
+ * as a verified webhook or a send's answer would have it recorded, with the time of now.
+ */
+async function runChatHealth(
+  stage: Stage,
+  status: "healthy" | "at_risk" | "critical" | "opted_out",
+): Promise<string> {
+  const { ambaron, clock, customerId } = stage;
+  const [thread] = await systemRun(ambaron.db, (tx) =>
+    tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.customerId, customerId))
+      .limit(1),
+  );
+  if (!thread) {
+    return "the buyer has no thread, so the provider's word was not recorded";
+  }
+  const recorded = await recordChatHealth(ambaron.db, {
+    where: { customerId, conversationId: thread.id },
+    status,
+    updatedAt: clock.now(),
+    now: clock.now(),
+  });
+  return `the texting provider's word on the chat, ${status}, was ${recorded}`;
 }
 
 /** A payment step: a delivery signed as the provider signs one, through the webhook route. */
@@ -1586,6 +1624,8 @@ export async function runScenario(input: {
         turn.note = `housekeeping ran: ${swept.timers.planned} timers written, ${swept.timers.raised} timers raised, ${swept.checks.checked} searches checked, ${swept.checks.found} with news`;
       } else if ("pass_payment" in step) {
         turn.note = await runPassPayment(stage, step.pass_payment);
+      } else if ("chat_health" in step) {
+        turn.note = await runChatHealth(stage, step.chat_health);
       } else {
         turn.note = await runPayment(stage, step.payment);
       }
@@ -1813,6 +1853,9 @@ function stepWords(step: Step): string {
       ...(step.wait.hours ? [plural(step.wait.hours, "hour")] : []),
     ];
     return `**[The clock moves on ${spans.join(" and ")}, then housekeeping runs]**`;
+  }
+  if ("chat_health" in step) {
+    return `**[The texting provider reports the buyer's chat as ${step.chat_health.replace("_", " ")}]**`;
   }
   if ("pass_payment" in step) {
     return step.pass_payment === "paid"

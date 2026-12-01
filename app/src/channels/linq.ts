@@ -53,6 +53,16 @@
  * refusal has met the live service. A 2024 is read as RecipientOptedOut, final for
  * its send, and no second request follows it.
  *
+ * NEVER RUN: the reading of a chat's health (readLinqHealth, webhookHealth and the send's answer).
+ * Written on 2026-11-30 from Linq's documentation as the stream's lead read it that day (Chat
+ * Health, the webhook events of version 2026-02-03 and the answer of POST /v3/chats, where the
+ * field is marked BETA), not from a call: `chat.health_status` is { status, doc_url, updated_at },
+ * status one of HEALTHY, AT_RISK, CRITICAL and OPTED_OUT, on message.sent, message.received,
+ * message.delivered, message.read and message.edited and on the send's answer. No delivery or
+ * answer carrying it has met this code. Not documented: whether a tapped reaction counts as a
+ * reply, how soon the status moves after a reply, and whether a send's answer or its message.sent
+ * already counts that send.
+ *
  * NEVER RUN: shareContactCard, written on 2026-11-15 from Linq's contact-card guide and the
  * reference page of the share call. No card was set up and no share was sent. The page
  * documents no answer for a share that worked, so any 2xx is taken as one.
@@ -63,9 +73,11 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import type { ProviderHealth } from "../db/schema.js";
 import { MessageReceived } from "../events/types.js";
 import { WITHOUT_PICTURES_KEY_SUFFIX, withoutPictures } from "./pictures.js";
 import {
+  type ChatHealth,
   DefiniteFailure,
   type MessagingAdapter,
   type OutboundMessage,
@@ -201,6 +213,106 @@ export function isLinqOptOutKeyword(body: string): boolean {
   return LINQ_OPT_OUT_KEYWORDS.includes(trimmed) || OPT_OUT_ANY_CASING.test(trimmed);
 }
 
+/**
+ * Linq's four words for a chat's health, by its Chat Health page as read on 2026-11-30, and ours
+ * for each. A Map, so that no word inherited by every object ("toString") can be read as one.
+ */
+const LINQ_HEALTH: ReadonlyMap<string, ProviderHealth> = new Map([
+  ["HEALTHY", "healthy"],
+  ["AT_RISK", "at_risk"],
+  ["CRITICAL", "critical"],
+  ["OPTED_OUT", "opted_out"],
+]);
+
+/** An instant as Linq writes one ("2026-02-05T19:52:17.000Z"), with its offset always given. */
+const ISO_INSTANT =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+/**
+ * Whether the date and time an instant is written with exist: the runtime reads 30 February as 2
+ * March, and 24:00 as the next day's midnight, so the written fields are put together again and
+ * must come back the same. The offset's hours and minutes must be a real offset too.
+ */
+function realInstant(written: string): boolean {
+  const parts = ISO_INSTANT.exec(written);
+  if (!parts) {
+    return false;
+  }
+  const [year, month, day, hour, minute, second, offsetHours, offsetMinutes] = parts
+    .slice(1)
+    .map((part) => (part === undefined ? 0 : Number(part)));
+  const at = new Date(
+    Date.UTC(year ?? 0, (month ?? 0) - 1, day ?? 0, hour ?? 0, minute ?? 0, second ?? 0),
+  );
+  return (
+    at.getUTCFullYear() === year &&
+    at.getUTCMonth() + 1 === month &&
+    at.getUTCDate() === day &&
+    at.getUTCHours() === hour &&
+    at.getUTCMinutes() === minute &&
+    at.getUTCSeconds() === second &&
+    (offsetHours ?? 0) <= 23 &&
+    (offsetMinutes ?? 0) <= 59
+  );
+}
+
+/**
+ * Reads Linq's `health_status` object whole, or not at all: `status` exactly one of Linq's four
+ * words, and `updated_at` ("when the status last changed") an instant with its offset whose date
+ * and time exist as written (realInstant). Anything else, a status in another case or an unknown one, a
+ * missing or unreadable time, is no reading: a guessed status could hold a buyer's alerts back,
+ * or let them through, on nothing. `doc_url` is not read. NEVER RUN against Linq: written from its
+ * documentation as read on 2026-11-30, which marks the field BETA on a send's answer.
+ */
+export function readLinqHealth(raw: unknown): ChatHealth | undefined {
+  if (!isRecord(raw) || typeof raw.status !== "string" || typeof raw.updated_at !== "string") {
+    return undefined;
+  }
+  const status = LINQ_HEALTH.get(raw.status);
+  if (!status || !realInstant(raw.updated_at)) {
+    return undefined;
+  }
+  const at = Date.parse(raw.updated_at);
+  return Number.isFinite(at) ? { status, updatedAt: new Date(at) } : undefined;
+}
+
+/**
+ * The chat's health that a verified webhook carries, whatever its event type, or undefined. Taken
+ * only from the layout this file reads, for a one-to-one chat (is_group false, as Linq writes it)
+ * with an id in the form of a UUID, on our own line when the payload names the line. By Linq's
+ * documentation as read on 2026-11-30, message.sent, message.received, message.delivered,
+ * message.read and message.edited carry it, and message.failed and the reactions do not. Never
+ * throws.
+ */
+function webhookHealth(raw: unknown, ourNumber: string): LinqHealthReading | undefined {
+  try {
+    if (!isRecord(raw) || raw.webhook_version !== LINQ_WEBHOOK_VERSION || !isRecord(raw.data)) {
+      return undefined;
+    }
+    const chat = raw.data.chat;
+    if (!isRecord(chat) || chat.is_group !== false || typeof chat.id !== "string") {
+      return undefined;
+    }
+    if (!UUID.test(chat.id)) {
+      return undefined;
+    }
+    const owner = isRecord(chat.owner_handle) ? chat.owner_handle.handle : undefined;
+    if (owner !== undefined && owner !== ourNumber) {
+      return undefined;
+    }
+    const health = readLinqHealth(chat.health_status);
+    return health ? { chatId: chat.id.toLowerCase(), ...health } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A chat's health as a webhook carried it, with the chat it is about. */
+export interface LinqHealthReading extends ChatHealth {
+  /** Linq's id for the chat, lower-cased. The conversation is found by it alone. */
+  chatId: string;
+}
+
 /** A refusal that REFUSALS proves: nothing was queued. Its status and code are kept, as numbers. */
 class LinqRefusal extends DefiniteFailure {
   constructor(
@@ -312,6 +424,11 @@ function wordsOnlyRetry(
   return { parts: words, key, refusal: { status: error.status, code: error.code } };
 }
 
+/** A request Linq took, as the send reports it: the message's id, and the chat's health if read. */
+function taken(answer: { id: string; health: ChatHealth | undefined }): SendResult {
+  return { providerRef: answer.id, ...(answer.health ? { chatHealth: answer.health } : {}) };
+}
+
 export interface LinqMessagingOptions {
   apiKey: string;
   /** Our line's number, E.164. */
@@ -409,7 +526,7 @@ export class LinqMessaging implements MessagingAdapter {
     try {
       try {
         // The override, when asked for, goes on this first request and on no other.
-        return { providerRef: await post(parts, idempotencyKey, override) };
+        return taken(await post(parts, idempotencyKey, override));
       } catch (error) {
         const words = wordsOnlyRetry(error, parts, idempotencyKey, message.to);
         // Past the limit already, a second request could not be answered, and it is not
@@ -421,15 +538,20 @@ export class LinqMessaging implements MessagingAdapter {
         }
         // Never with the override: a text that asks for it has no picture, so it never gets
         // here, and the override is asked for once for one opt-out.
-        const providerRef = await post(words.parts, words.key, false);
-        return { providerRef, picturesLeftOut: words.refusal };
+        return {
+          ...taken(await post(words.parts, words.key, false)),
+          picturesLeftOut: words.refusal,
+        };
       }
     } finally {
       clearTimeout(timer);
     }
   }
 
-  /** One request to POST /v3/chats, and what Linq's answer means (see send). */
+  /**
+   * One request to POST /v3/chats, and what Linq's answer means (see send): the message's id,
+   * and the chat's health when the answer carried one that reads whole.
+   */
   private async post(
     to: string,
     parts: OutboundPart[],
@@ -437,7 +559,7 @@ export class LinqMessaging implements MessagingAdapter {
     overrideOptOut: boolean,
     signal: AbortSignal,
     tooLong: Promise<never>,
-  ): Promise<string> {
+  ): Promise<{ id: string; health: ChatHealth | undefined }> {
     // message.channel is not sent. Linq picks iMessage, then RCS, then SMS by itself, and
     // its preferred_service field is deprecated.
     const request = JSON.stringify({
@@ -508,8 +630,16 @@ export class LinqMessaging implements MessagingAdapter {
           `Linq answered HTTP ${status} with a message id and an error together, so it is not known whether the text went out`,
         );
       }
-      // Accepted by Linq. Whether it was delivered arrives later, by webhook.
-      return id.data.chat.message.id;
+      // Accepted by Linq. Whether it was delivered arrives later, by webhook. The chat's health
+      // is read from the same answer, by Linq's documentation "always present", and its absence
+      // or an unreadable one changes nothing about the send.
+      return {
+        id: id.data.chat.message.id,
+        health:
+          isRecord(body) && isRecord(body.chat)
+            ? readLinqHealth(body.chat.health_status)
+            : undefined,
+      };
     }
 
     // An answer that refuses and names a message at once contradicts itself: the message it
@@ -734,7 +864,7 @@ export function verifyLinqSignature(
   return { ok: false, reason: "no signature matched" };
 }
 
-export type LinqEvent =
+export type LinqEvent = (
   | {
       kind: "message";
       event: ReceivedEvent;
@@ -747,7 +877,14 @@ export type LinqEvent =
       /** Set for message.failed, when both are in a form that is safe to log. */
       failed?: { messageId: string; code: number };
     }
-  | { kind: "unreadable"; reason: string; eventId: string };
+  | { kind: "unreadable"; reason: string; eventId: string }
+) & {
+  /**
+   * The chat's health the delivery carried, read whole (webhookHealth), whatever its event type:
+   * a message.sent or message.delivered that is otherwise ignored still gives it.
+   */
+  health?: LinqHealthReading;
+};
 
 type ReceivedEvent = z.infer<typeof MessageReceived>;
 
@@ -784,12 +921,15 @@ export const LINQ_FAILED_REASON =
  * with an error so that Linq retries and the fault shows on Linq's side.
  */
 export function readLinqEvent(raw: unknown, options: { ourNumber: string; now: Date }): LinqEvent {
+  let event: LinqEvent;
   try {
-    return read(raw, options);
+    event = read(raw, options);
   } catch {
     // Not eventIdOf here: whatever made the reading throw could make that throw too.
-    return { kind: "unreadable", reason: "the payload could not be read", eventId: "unknown" };
+    event = { kind: "unreadable", reason: "the payload could not be read", eventId: "unknown" };
   }
+  const health = webhookHealth(raw, options.ourNumber);
+  return health ? { ...event, health } : event;
 }
 
 function eventIdOf(raw: unknown): string {

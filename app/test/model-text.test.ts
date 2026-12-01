@@ -29,7 +29,7 @@ describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
     expect(hash(RULES)).toBe("51ed9df2744ed34dfc788d6a46952bf340ea46719a8325051cac8f07a442f553");
     expect(hash(ALERT_RULES)).toBe(
-      "87a9f0a86fc9ba682ed844e328cf258d73ce1c05ef693453ddc6f62ce1f30d31",
+      "3cb0ad9319da555602ae9f15258ff61557cfc2a629df4d862aadad1409b6ae99",
     );
   });
 
@@ -97,7 +97,7 @@ describe("the rules as buildContext puts them together", () => {
       customer: "e7946fa21c6f30c1947c39569d817e0659f5ace357f4f3d5673c34aec98954ce",
       third_party: "2b53a640d91f955230367347b9138f05113bdf263e3aef3d2aa12e7538a5c4ea",
       system: "15de5014f3207f9f1bde7ebdacbc380b05a839a516eed44b4bdf1e13a9c87cc9",
-      alert: "543f9e6c503f9cf8c0a5cc76210ebec3647d0f84bf55689ee2ce4a6254cdd80a",
+      alert: "7e2a650f2d3cffa120e215aaf84c85b9009bcdaabda46505a5ef45cb7bdf0ad1",
     });
   });
 });
@@ -118,7 +118,7 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(FEATURE_RULE_LINES.buyer[4]).toMatch(
       /^- When the buyer asks, in whatever words, to stop/,
     );
-    expect(FEATURE_RULE_LINES.alert).toHaveLength(3);
+    expect(FEATURE_RULE_LINES.alert).toHaveLength(4);
     expect(PASS_RULE_LINES.buyer).toHaveLength(6);
     expect(PASS_RULE_LINES.alert).toEqual([]);
     expect(SHIPPING_RULE_LINES.buyer).toHaveLength(1);
