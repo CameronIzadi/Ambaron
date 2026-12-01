@@ -52,7 +52,7 @@ Set on the server's Environment page in Render. The first seven are asked for wh
 | `CONTACT_CARD`                                                                | `on` only once Ambaron's contact card has been set up with Linq                  | Linq                                                                                                                       | later       |
 | `TEST_DATABASE_URL`                                                           | not a setting of the server: a secret of the GitHub repository, for the tests    | Neon, the `test` branch, the direct address (step 2)                                                                       | 8           |
 
-Every other setting has a default that suits launch. `app/.env.example` lists them all with what each does. One of them is a promise to buyers: `TRACE_KEPT_DAYS` (30 unless set) is how many days the trace of a run is kept before housekeeping deletes it, and the privacy policy must state the same number.
+Every other setting has a default that suits launch. `app/.env.example` lists them all with what each does. One of them is a promise to buyers: `TRACE_KEPT_DAYS` (30 unless set) is how many days after it was written a step of a run's trace becomes due to be deleted, and the privacy policy must state the same number. Housekeeping deletes at most 5,000 due steps a pass, oldest first, so after a long stop the oldest go first and the rest follow in the next passes, a minute apart.
 
 **The check for settings, by name.** In the server's Shell page on Render, run:
 

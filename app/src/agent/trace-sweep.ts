@@ -7,7 +7,7 @@
 
 import { asc, inArray, lt } from "drizzle-orm";
 import type { Clock } from "../core/clock.js";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { runSteps } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 
@@ -34,23 +34,34 @@ export class TraceSweep {
 
   /**
    * Deletes up to one batch of steps written more than `keptDays` before now, oldest first. A step
-   * written exactly `keptDays` ago is kept until the next pass.
+   * written exactly `keptDays` ago is kept until the next pass. The period is when a step becomes
+   * due to be deleted, not a promise that it is gone that moment: at most one batch goes a pass,
+   * so after a long stop the oldest go first and the rest follow in the next passes.
    */
   async run(): Promise<{ deleted: number }> {
     const before = new Date(this.deps.clock.now().getTime() - this.deps.keptDays * DAY_MS);
     const batch = this.deps.batch ?? TRACE_SWEEP_BATCH;
     return systemRun(this.deps.db, async (tx) => {
-      const due = tx
-        .select({ id: runSteps.id })
-        .from(runSteps)
-        .where(lt(runSteps.createdAt, before))
-        .orderBy(asc(runSteps.createdAt))
-        .limit(batch);
       const deleted = await tx
         .delete(runSteps)
-        .where(inArray(runSteps.id, due))
+        .where(inArray(runSteps.id, dueSteps(tx, before, batch)))
         .returning({ id: runSteps.id });
       return { deleted: deleted.length };
     });
   }
+}
+
+/**
+ * The ids of one batch of steps written before `before`, oldest first. During a deploy two
+ * servers run housekeeping at once: each takes only rows the other has not locked, so neither
+ * waits on the other's delete. Exported for its test.
+ */
+export function dueSteps(tx: Db | Tx, before: Date, batch: number) {
+  return tx
+    .select({ id: runSteps.id })
+    .from(runSteps)
+    .where(lt(runSteps.createdAt, before))
+    .orderBy(asc(runSteps.createdAt))
+    .limit(batch)
+    .for("update", { skipLocked: true });
 }

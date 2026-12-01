@@ -1,10 +1,10 @@
 // The age limit on the trace of a run: housekeeping deletes the steps written more than
 // TRACE_KEPT_DAYS ago (src/agent/trace-sweep.ts), a batch a pass, and leaves the run's record.
 
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ScriptedModel } from "../src/agent/models/scripted.js";
-import { TRACE_SWEEP_BATCH, TraceSweep } from "../src/agent/trace-sweep.js";
+import { dueSteps, TRACE_SWEEP_BATCH, TraceSweep } from "../src/agent/trace-sweep.js";
 import { createAmbaron } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
@@ -140,7 +140,7 @@ describe("the age limit on the trace of a run", () => {
     expect(await runCount(h, buyer)).toBe(3);
   });
 
-  it("finds nothing of a buyer whose switch is off, and breaks nothing", async () => {
+  it("deletes the steps written before a buyer switched the trace off, finds none written after, and breaks nothing", async () => {
     const h = harness(await ownDatabase(), { script: replyOnce("Hello.") });
     const phone = newPhone();
     const buyer = await textedBy(h, phone, "hi");
@@ -155,6 +155,57 @@ describe("the age limit on the trace of a run", () => {
     expect(await stepIdsOf(h, buyer)).toEqual([]);
     expect(await runCount(h, buyer)).toBe(2);
   });
+
+  it("takes its batch oldest first, bounded, and only from rows no other sweep holds", async () => {
+    const database = await ownDatabase();
+    const query = dueSteps(database.db, new Date(0), 7).toSQL();
+    expect(query.sql).toMatch(
+      /order by "run_steps"\."created_at" asc limit \$\d+ for update skip locked$/,
+    );
+    expect(query.params).toContain(7);
+  });
+
+  // PGlite has one connection, so a lock held by another transaction can only be shown on a real
+  // server (npm run test:postgres).
+  it.skipIf(!process.env.TEST_DATABASE_URL)(
+    "skips the steps another server's sweep holds, without waiting, and takes them at the next pass",
+    async () => {
+      const h = harness(await ownDatabase(), { script: replyOnce("Hello.") });
+      const buyer = await textedBy(h, newPhone(), "hi");
+      const all = await stepIdsOf(h, buyer);
+      expect(all.length).toBeGreaterThan(2);
+      const held = all.slice(0, 2);
+      h.clock.advanceMinutes(31 * DAY_MINUTES);
+
+      let release = () => {};
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let holding = () => {};
+      const isHolding = new Promise<void>((resolve) => {
+        holding = resolve;
+      });
+      const other = systemRun(h.ambaron.db, async (tx) => {
+        await tx
+          .select({ id: runSteps.id })
+          .from(runSteps)
+          .where(inArray(runSteps.id, held))
+          .for("update");
+        holding();
+        await released;
+      });
+      await isHolding;
+      try {
+        expect(await h.ambaron.traceSweep.run()).toEqual({ deleted: all.length - 2 });
+        expect(await stepIdsOf(h, buyer)).toEqual([...held].sort());
+      } finally {
+        release();
+        await other;
+      }
+      expect(await h.ambaron.traceSweep.run()).toEqual({ deleted: 2 });
+      expect(await stepIdsOf(h, buyer)).toEqual([]);
+    },
+  );
 
   it("is the owner's alone: the run role still cannot delete or change a step", async () => {
     const h = harness(await ownDatabase(), { script: replyOnce("Hello.") });
