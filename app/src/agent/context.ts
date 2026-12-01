@@ -329,7 +329,6 @@ export async function buildContext(
     ...(input.planSettings
       ? { buyer_plan: planForModel(state.customer?.plan, input.planSettings) }
       : {}),
-    ...(state.pass ? { buyer_pass: state.pass } : {}),
     buyer_open_tasks: buyerTasks.map((task) => ({
       title: task.title,
       due: task.dueAt?.toISOString() ?? null,

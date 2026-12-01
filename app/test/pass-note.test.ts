@@ -465,7 +465,13 @@ describe("buyer_pass, read in the buyer's own scope", () => {
   it("gives an ended pass as ended, and a live row past its end as ended too", async () => {
     const ended = await newCustomer();
     await givePass(ended, "ended");
-    expect(await forModel(ended, false)).toMatchObject({ on_sale: false, status: "ended" });
+    // This note also says why it ended and where its refund stands.
+    expect(await forModel(ended, false)).toEqual({
+      on_sale: false,
+      status: "ended",
+      ended_because: "it reached the end of its time",
+      refund: "no refund",
+    });
     const lapsed = await newCustomer();
     await givePass(lapsed, "live");
     await systemRun(database.db, (tx) =>
@@ -473,7 +479,12 @@ describe("buyer_pass, read in the buyer's own scope", () => {
         sql`update passes set ends_at = now() - interval '1 minute' where customer_id = ${lapsed}`,
       ),
     );
-    expect(await forModel(lapsed, true)).toMatchObject({ on_sale: true, status: "ended" });
+    expect(await forModel(lapsed, true)).toEqual({
+      on_sale: true,
+      status: "ended",
+      ended_because: "it reached the end of its time",
+      refund: "no refund",
+    });
   });
 
   it("reads nothing of another buyer's: their live pass and their threads are not this buyer's", async () => {
