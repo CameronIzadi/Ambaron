@@ -153,7 +153,7 @@ export class OpenAIModel implements ModelClient {
         : new ModelRequestFailed("the model request could not be completed", "not_completed");
     }
     if (!response.ok) {
-      throw await this.refusal(response);
+      throw await this.refusal(response, ours);
     }
     return this.read(response);
   }
@@ -161,11 +161,12 @@ export class OpenAIModel implements ModelClient {
   /**
    * Why the provider answered with an error status, and its Retry-After when it gave one on a 429
    * or a 503 (OpenAI's error-codes and rate-limits guides, read 2026-12-01). The message is the
-   * same fixed sentence for every status. Only a 429's body is read, and only its error's code and
-   * type are looked at, each compared whole with QUOTA_SPENT: nothing of the body is repeated,
-   * stored or logged.
+   * same fixed sentence for every status. Only a 429's body is read, at most QUOTA_BODY_MAX_BYTES
+   * of it and inside the request's own time limit (`signal`), and only its error's code and type
+   * are looked at, each compared whole with QUOTA_SPENT: nothing of the body is repeated, stored or
+   * logged.
    */
-  private async refusal(response: Response): Promise<ModelRequestFailed> {
+  private async refusal(response: Response, signal: AbortSignal): Promise<ModelRequestFailed> {
     const message = `the model request failed with status ${response.status}`;
     const status = response.status;
     const waitFor =
@@ -178,7 +179,7 @@ export class OpenAIModel implements ModelClient {
     } else if (status === 404) {
       failure = "model_unknown";
     } else if (status === 429) {
-      failure = (await quotaSpent(response)) ? "quota_spent" : "rate_limited";
+      failure = (await quotaSpent(response, signal)) ? "quota_spent" : "rate_limited";
     } else if (status >= 500) {
       failure = "provider_down";
     } else {
@@ -359,13 +360,25 @@ const QUOTA_SPENT: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether a 429's body says the quota is spent: its `error.code`, or its `error.type`, is on
- * QUOTA_SPENT. Anything else, a body that is not JSON or cannot be read among it, is a rate limit.
- * The body is read here and dropped: nothing of it leaves this function but the yes or no.
+ * The most of a 429's body that is read. OpenAI's error bodies are a few hundred bytes; a longer
+ * one is not read through, and is taken for a plain rate limit.
  */
-async function quotaSpent(response: Response): Promise<boolean> {
+export const QUOTA_BODY_MAX_BYTES = 64 * 1024;
+
+/**
+ * Whether a 429's body says the quota is spent: its `error.code`, or its `error.type`, is on
+ * QUOTA_SPENT. Anything else is a rate limit: a body that is not JSON, one over
+ * QUOTA_BODY_MAX_BYTES, by its declared length or as it is read, and one still unread when the
+ * request's own time limit runs out. The body is read here and dropped: nothing of it leaves this
+ * function but the yes or no.
+ */
+async function quotaSpent(response: Response, signal: AbortSignal): Promise<boolean> {
   try {
-    const parsed: unknown = await response.json();
+    const text = await boundedText(response, signal, QUOTA_BODY_MAX_BYTES);
+    if (text === undefined) {
+      return false;
+    }
+    const parsed: unknown = JSON.parse(text);
     if (!isRecord(parsed) || !isRecord(parsed.error)) {
       return false;
     }
@@ -379,37 +392,94 @@ async function quotaSpent(response: Response): Promise<boolean> {
   }
 }
 
-/** The longest Retry-After value that is read at all. Anything longer is not one. */
-const RETRY_AFTER_MAX_LENGTH = 40;
-/** A number of seconds, whole or with a fraction, 0 or more. */
-const RETRY_AFTER_SECONDS = /^[0-9]{1,10}(\.[0-9]{1,6})?$/;
-/** An HTTP date in the one form RFC 9110 says a sender generates (IMF-fixdate). */
+/**
+ * At most `max` bytes of a body as text, read from its stream and given up as soon as the stream
+ * passes `max` or `signal` (the request's own time limit) ends it. Undefined then, and when the
+ * body declares a longer `content-length` or cannot be read: the reader is cancelled either way.
+ */
+async function boundedText(
+  response: Response,
+  signal: AbortSignal,
+  max: number,
+): Promise<string | undefined> {
+  const body = response.body;
+  const declared = Number(response.headers.get("content-length") ?? Number.NaN);
+  if (!body || (Number.isFinite(declared) && declared > max)) {
+    await body?.cancel().catch(() => undefined);
+    return undefined;
+  }
+  const reader = body.getReader();
+  const ended = new Promise<"ended">((resolve) => {
+    if (signal.aborted) {
+      resolve("ended");
+    } else {
+      signal.addEventListener("abort", () => resolve("ended"), { once: true });
+    }
+  });
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const next = await Promise.race([reader.read(), ended]);
+      if (next === "ended") {
+        return undefined;
+      }
+      if (next.done) {
+        break;
+      }
+      total += next.value.byteLength;
+      if (total > max) {
+        return undefined;
+      }
+      parts.push(next.value);
+    }
+  } catch {
+    return undefined;
+  } finally {
+    reader.cancel().catch(() => undefined);
+  }
+  return new TextDecoder().decode(Buffer.concat(parts));
+}
+
+/**
+ * The longest wait the adapter reports, in seconds: a day. A longer Retry-After is still a wait,
+ * and is reported as this, which the runner cuts to RETRY_AFTER_MAX_SECONDS in its turn.
+ */
+export const RETRY_AFTER_LONGEST_SECONDS = 86_400;
+/** A number of seconds of any length, whole or with a fraction, 0 or more. */
+const RETRY_AFTER_SECONDS = /^[0-9]+(\.[0-9]+)?$/;
+/**
+ * An HTTP date in the one form RFC 9110 says a sender generates (IMF-fixdate). The two obsolete
+ * forms a recipient may also read (RFC 850's and asctime's) are ignored on purpose: such a header
+ * gives no wait, and the event waits by our own spacing (nextTryAt in src/agent/runner.ts).
+ */
 const RETRY_AFTER_DATE =
   /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$/;
 
 /**
- * The provider's Retry-After as a whole number of seconds from `now`, rounded up: a number of
- * seconds, or an HTTP date (a date already past is a wait of 0). Undefined when there is no header
- * or it cannot be read as a wait from 0 seconds up. Only the number leaves here.
+ * The provider's Retry-After as a whole number of seconds from `now`, rounded up and at most
+ * RETRY_AFTER_LONGEST_SECONDS: a number of seconds, or an HTTP date that is a real date (written
+ * back by toUTCString it is the same text, so "31 Feb" is refused; a date already past is a wait of
+ * 0). Undefined when there is no header or it cannot be read as a wait from 0 seconds up. Only the
+ * number leaves here.
  */
 export function readRetryAfter(value: string | null, now: number): number | undefined {
   if (value === null) {
     return undefined;
   }
   const text = value.trim();
-  if (text.length === 0 || text.length > RETRY_AFTER_MAX_LENGTH) {
-    return undefined;
-  }
   if (RETRY_AFTER_SECONDS.test(text)) {
     const seconds = Math.ceil(Number(text));
-    return Number.isSafeInteger(seconds) && seconds >= 0 ? seconds : undefined;
+    return Number.isFinite(seconds)
+      ? Math.min(seconds, RETRY_AFTER_LONGEST_SECONDS)
+      : RETRY_AFTER_LONGEST_SECONDS;
   }
   if (RETRY_AFTER_DATE.test(text)) {
     const at = Date.parse(text);
-    if (!Number.isFinite(at)) {
+    if (!Number.isFinite(at) || new Date(at).toUTCString() !== text) {
       return undefined;
     }
-    return Math.max(0, Math.ceil((at - now) / 1000));
+    return Math.min(Math.max(0, Math.ceil((at - now) / 1000)), RETRY_AFTER_LONGEST_SECONDS);
   }
   return undefined;
 }

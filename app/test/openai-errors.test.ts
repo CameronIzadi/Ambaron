@@ -4,7 +4,12 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { isOwnersCause, type ModelRequest, ModelRequestFailed } from "../src/agent/model.js";
-import { OpenAIModel, readRetryAfter } from "../src/agent/models/openai.js";
+import {
+  OpenAIModel,
+  QUOTA_BODY_MAX_BYTES,
+  RETRY_AFTER_LONGEST_SECONDS,
+  readRetryAfter,
+} from "../src/agent/models/openai.js";
 
 // Made up for these tests. It is not a key, and nothing here reaches OpenAI.
 const DUMMY_KEY = "test-key-not-real";
@@ -212,7 +217,17 @@ describe("the provider's Retry-After", () => {
   });
 
   it("is ignored when it cannot be read as a wait from 0 seconds up", async () => {
-    for (const value of [`${PRIVATE}`, "-5", "soon", "1e3", "0x10", "5 seconds", " ", "Infinity"]) {
+    for (const value of [
+      `${PRIVATE}`,
+      "-5",
+      "soon",
+      "1e3",
+      "0x10",
+      "5 seconds",
+      " ",
+      "Infinity",
+      "Sat, 31 Feb 2026 12:00:00 GMT",
+    ]) {
       const error = await failureOf(
         answering(429, errorBody({ code: "rate_limit_exceeded" }), { "retry-after": value }),
       );
@@ -227,14 +242,79 @@ describe("the provider's Retry-After", () => {
     expect(readRetryAfter(" 7 ", NOW)).toBe(7);
     expect(readRetryAfter("0.001", NOW)).toBe(1);
     expect(readRetryAfter("3600", NOW)).toBe(3600);
-    expect(readRetryAfter("99999999999", NOW)).toBeUndefined();
+    // A long wait is still a wait: the adapter reports a day at most, and the runner cuts that
+    // to RETRY_AFTER_MAX_SECONDS.
+    expect(RETRY_AFTER_LONGEST_SECONDS).toBe(86_400);
+    expect(readRetryAfter("86401", NOW)).toBe(RETRY_AFTER_LONGEST_SECONDS);
+    expect(readRetryAfter("99999999999", NOW)).toBe(RETRY_AFTER_LONGEST_SECONDS);
+    expect(readRetryAfter("1".repeat(400), NOW)).toBe(RETRY_AFTER_LONGEST_SECONDS);
     expect(readRetryAfter("Tue, 01 Dec 2026 12:00:10 GMT", NOW)).toBe(10);
+    expect(readRetryAfter("Fri, 01 Dec 2028 12:00:00 GMT", NOW)).toBe(RETRY_AFTER_LONGEST_SECONDS);
     // A date already past is a wait of nothing.
     expect(readRetryAfter("Tue, 01 Dec 2026 11:00:00 GMT", NOW)).toBe(0);
-    // Other forms Date.parse would take are not the HTTP date's.
+    // Only a real date: no 31st of February, no weekday that is not the date's.
+    expect(readRetryAfter("Sat, 31 Feb 2026 12:00:00 GMT", NOW)).toBeUndefined();
+    expect(readRetryAfter("Mon, 01 Dec 2026 12:00:10 GMT", NOW)).toBeUndefined();
+    expect(readRetryAfter("Tue, 01 Dec 2026 25:00:00 GMT", NOW)).toBeUndefined();
+    // Other forms Date.parse would take are not the HTTP date's, and the two obsolete forms of
+    // RFC 9110 are ignored on purpose.
     expect(readRetryAfter("2026-12-01T12:00:10Z", NOW)).toBeUndefined();
     expect(readRetryAfter("Tuesday, 01-Dec-26 12:00:10 GMT", NOW)).toBeUndefined();
-    expect(readRetryAfter("1".repeat(41), NOW)).toBeUndefined();
+    expect(readRetryAfter("Tue Dec  1 12:00:10 2026", NOW)).toBeUndefined();
+  });
+});
+
+describe("a 429's body", () => {
+  const QUOTA = JSON.stringify({ error: { code: "insufficient_quota" } });
+
+  it("is read only up to its bound: a longer one is a plain rate limit", async () => {
+    const long = JSON.stringify({
+      error: { code: "insufficient_quota", padding: "x".repeat(QUOTA_BODY_MAX_BYTES) },
+    });
+    expect(QUOTA_BODY_MAX_BYTES).toBe(65_536);
+    expect((await failureOf(answering(429, long))).failure).toBe("rate_limited");
+    // Its declared length is enough to refuse it, whatever follows.
+    expect(
+      (
+        await failureOf(
+          answering(429, QUOTA, { "content-length": String(QUOTA_BODY_MAX_BYTES + 1) }),
+        )
+      ).failure,
+    ).toBe("rate_limited");
+    // At the bound it is read.
+    const fits = JSON.stringify({ error: { code: "insufficient_quota", padding: "" } });
+    const padded = fits.replace('""', `"${"x".repeat(QUOTA_BODY_MAX_BYTES - fits.length)}"`);
+    expect(padded).toHaveLength(QUOTA_BODY_MAX_BYTES);
+    expect((await failureOf(answering(429, padded))).failure).toBe("quota_spent");
+  });
+
+  it("is given up when it never ends, inside the request's own time limit", async () => {
+    let cancelled = false;
+    const neverEnds = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"error":{"code":"insufficient_quota"'));
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+        { status: 429 },
+      )) as typeof fetch;
+    const started = Date.now();
+    const error: unknown = await new OpenAIModel({
+      apiKey: DUMMY_KEY,
+      fetch: neverEnds,
+      timeoutMs: 50,
+    })
+      .respond(request)
+      .catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(ModelRequestFailed);
+    expect((error as ModelRequestFailed).failure).toBe("rate_limited");
+    expect((error as ModelRequestFailed).message).toBe("the model request failed with status 429");
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(cancelled).toBe(true);
   });
 });
 
