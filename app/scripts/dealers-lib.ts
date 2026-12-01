@@ -18,6 +18,7 @@
 import { parseArgs } from "node:util";
 import { parse as parseCsv } from "csv-parse/sync";
 import { z } from "zod";
+import { askCounts } from "../src/billing/pass-asks.js";
 import { SettingsError } from "../src/config.js";
 import type { Db } from "../src/db/client.js";
 import {
@@ -794,8 +795,10 @@ async function list(deps: DealersDeps, json: boolean): Promise<number> {
 
 async function counts(deps: DealersDeps, json: boolean): Promise<number> {
   const found = await reachCounts(deps.db);
+  // Who asked for the pass (docs/pass.md): counts only, no buyer's id, number or ZIP code.
+  const asks = await askCounts(deps.db);
   if (json) {
-    deps.out(JSON.stringify(found));
+    deps.out(JSON.stringify({ ...found, asks }));
     return 0;
   }
   deps.out("Dealers with a comparable car, by how they were reached:");
@@ -821,6 +824,17 @@ async function counts(deps: DealersDeps, json: boolean): Promise<number> {
     deps.out(
       `  ${printable(row.siteMaker)}: ${row.dealers} dealers, ${row.notReachable} not reachable (${row.withForm} with a form), ${row.writtenTo} written to, ${row.noReply} no reply, ${row.askedForCallOrText} asked for a call or a text, ${row.needsFreeText} wrote what no fixed reply answers, ${row.quoteInAttachment} sent a price only in an attachment`,
     );
+  }
+  deps.out("Buyers who asked for the Buying Pass, by what came of their latest ask:");
+  for (const row of asks.byOutcome) {
+    deps.out(`  ${row.outcome}: ${row.buyers}`);
+  }
+  deps.out("Waiting outside Florida, by state:");
+  if (asks.waitlistByState.length === 0) {
+    deps.out("  none");
+  }
+  for (const row of asks.waitlistByState) {
+    deps.out(`  ${printable(row.state)}: ${row.buyers}`);
   }
   return 0;
 }

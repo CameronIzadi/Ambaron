@@ -8,6 +8,7 @@ import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { failureText } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/client.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
 import { RunRoleRefused } from "../src/db/run-role.js";
 import { dealerEmails, dealerThreads, passes } from "../src/db/schema/pass.js";
 import {
@@ -15,6 +16,7 @@ import {
   type ActionStatus,
   actions,
   billingAccounts,
+  conversations,
   customers,
   events,
   listingCalls,
@@ -162,6 +164,7 @@ const SCOPED_TABLES = [
   "listings",
   "messages",
   "observations",
+  "pass_asks",
   "pass_dealers",
   "passes",
   "run_steps",
@@ -756,6 +759,102 @@ describe("a text reported as not delivered", () => {
       expect(marked?.undeliveredAt).not.toBeNull();
     } finally {
       await database.close();
+    }
+  });
+});
+
+describe("the texting provider's word on a conversation's health", () => {
+  it("is never stored by a run's insert of a thread, while a run's ordinary insert still works", async () => {
+    const scope = await newScope();
+    const at = new Date("2026-11-30T12:00:00.000Z");
+    for (const named of [
+      { providerHealth: "critical" as const, providerHealthAt: at },
+      { pacedSince: at },
+      { providerHealth: "critical" as const, providerHealthAt: at, pacedSince: at },
+    ]) {
+      expect(
+        await refusal(
+          scope.run((tx) =>
+            tx
+              .insert(conversations)
+              .values({ customerId: scope.customerId, channel: "sms", ...named }),
+          ),
+        ),
+        Object.keys(named).join(),
+      ).toContain("a run stores a thread with no word from the texting provider on its health");
+    }
+    // The one place a run inserts a thread, as every run of the buyer's makes it.
+    const id = await scope.run((tx) => ensureCustomerConversation(tx, scope.customerId, "sms"));
+    const [kept] = await scope.run((tx) =>
+      tx.select().from(conversations).where(eq(conversations.id, id)),
+    );
+    expect(kept).toMatchObject({ providerHealth: null, providerHealthAt: null, pacedSince: null });
+    // The owner may still insert one with a word on it.
+    const owner = await newScope();
+    await systemRun(database.db, (tx) =>
+      tx.insert(conversations).values({
+        customerId: owner.customerId,
+        channel: "imessage",
+        providerHealth: "at_risk",
+        providerHealthAt: at,
+        pacedSince: at,
+      }),
+    );
+  });
+
+  it("is read by a run and written only by the owner, a status always with its time", async () => {
+    const scope = await newScope();
+    const [thread] = await scope.run((tx) =>
+      tx
+        .insert(conversations)
+        .values({ customerId: scope.customerId, channel: "imessage" })
+        .returning({ id: conversations.id }),
+    );
+    const theirs = eq(conversations.id, thread?.id ?? "");
+    const rights = await rightsOf("ambaron_app");
+    expect(rights.filter((line) => line.startsWith("column conversations.")).sort()).toEqual([
+      "column conversations.provider_chat_id UPDATE",
+    ]);
+    for (const change of [
+      { providerHealth: "critical" as const, providerHealthAt: new Date() },
+      { providerHealthAt: new Date() },
+      { pacedSince: new Date() },
+    ]) {
+      expect(
+        await refusal(scope.run((tx) => tx.update(conversations).set(change).where(theirs))),
+        Object.keys(change).join(),
+      ).toContain("permission denied");
+    }
+    const at = new Date("2026-11-30T12:00:00.000Z");
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(conversations)
+        .set({ providerHealth: "at_risk", providerHealthAt: at, pacedSince: at })
+        .where(theirs),
+    );
+    const [read] = await scope.run((tx) =>
+      tx
+        .select({
+          health: conversations.providerHealth,
+          at: conversations.providerHealthAt,
+          since: conversations.pacedSince,
+        })
+        .from(conversations)
+        .where(theirs),
+    );
+    expect(read).toEqual({ health: "at_risk", at, since: at });
+    for (const change of [
+      { providerHealth: "AT_RISK" as "at_risk" },
+      { providerHealth: "unknown" as "at_risk" },
+      { providerHealthAt: null },
+      { providerHealth: null },
+    ]) {
+      expect(
+        await refusal(
+          systemRun(database.db, (tx) => tx.update(conversations).set(change).where(theirs)),
+        ),
+        JSON.stringify(change),
+      ).toContain("conversations_provider_health_check");
     }
   });
 });

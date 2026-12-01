@@ -130,7 +130,26 @@ export function confirmationText(dealershipName: string, link: string): string {
 export interface InviteDoorSettings {
   /** DEALER_EMAIL_DOMAIN, when the dealer channel has one. */
   ourMailDomain?: string | undefined;
+  /**
+   * DEALER_CONFIRM_OTHER_DOMAIN: with "hold", the confirmation of an address on another domain
+   * than the invited address's and the website's is held for Cameron when the yes is recorded,
+   * as housekeeping would hold it. Left out, "send", the setting's default.
+   */
+  otherDomain?: "send" | "hold" | undefined;
+  /**
+   * Whether the dealer channel is on, so housekeeping sends a confirmation recorded. Left out,
+   * false: the answer then never says one will be sent.
+   */
+  channelOn?: boolean | undefined;
 }
+
+/**
+ * What became of the confirmation email when an invite was accepted, from what acceptDealerInvite
+ * itself wrote: "queued", recorded and the dealer channel will send it; "held", the address is on
+ * another domain and DEALER_CONFIRM_OTHER_DOMAIN=hold keeps it for the owner; "channel_off",
+ * recorded and nothing is sent until dealer email is on.
+ */
+export type InviteConfirmation = "queued" | "held" | "channel_off";
 
 const INVALID = { status: "invalid" } as const;
 
@@ -238,12 +257,16 @@ export async function dealerOf(
  * could not be read records that, and keeps what was found before, and a form it did find. Every
  * value is held again here: an address to the channel's check, a page to rule 5, words cleaned
  * and capped, and a title is never a person's name (the reader keeps only the title's words).
+ * With `claim`, the reading is stored only while the claim on reading the site (the reach's,
+ * src/billing/pass-reach.ts) is still this token's, still live, for that website, and (`live`)
+ * before the claimant's own deadline. True when it was stored.
  */
 export async function storeSiteReading(
   db: Db,
   dealerId: string,
   reading: SiteReading,
-): Promise<void> {
+  claim?: { token: string; website: string; live?: () => boolean },
+): Promise<boolean> {
   const address = reading.address ? listAddress(reading.address.address) : undefined;
   const sourceUrl = reading.address ? cleanListingAddress(reading.address.sourceUrl) : null;
   const kind = reading.address?.kind;
@@ -288,8 +311,24 @@ export async function storeSiteReading(
       ? reading.stoppedAt
       : "home";
   const read = reading.state === "read";
-  await systemRun(db, (tx) =>
-    tx
+  return systemRun(db, async (tx) => {
+    // The dealer's lock first (src/dealers/locks.ts): a no or a thread's opening for this dealer
+    // never sees half of a reading.
+    await lockDealerKeys(tx, { dealerIds: [dealerId] });
+    // The claimant's own deadline, asked at the moment of writing.
+    if (claim?.live && !claim.live()) {
+      return false;
+    }
+    // A reading made under a claim is kept only while that claim is still this reader's, still
+    // live, and for the website that was claimed: a late reader changes nothing.
+    const owned = claim
+      ? and(
+          eq(dealers.siteClaimToken, claim.token),
+          sql`${dealers.siteClaimedUntil} > now()`,
+          eq(dealers.website, claim.website),
+        )
+      : undefined;
+    const stored = await tx
       .update(dealers)
       .set({
         siteState: reading.state,
@@ -320,8 +359,10 @@ export async function storeSiteReading(
             }
           : (keptForm ?? {})),
       })
-      .where(eq(dealers.id, dealerId)),
-  );
+      .where(owned ? and(eq(dealers.id, dealerId), owned) : eq(dealers.id, dealerId))
+      .returning({ id: dealers.id });
+    return stored.length > 0;
+  });
 }
 
 /** Whether the dealer itself said no, as the owner asks it. */
@@ -535,7 +576,9 @@ export async function acceptDealerInvite(
   },
   settings: InviteDoorSettings = {},
 ): Promise<
-  { status: "accepted" } | { status: "invalid" } | { status: "refused"; reason: DealerOptInRefusal } // fixed words the page can show; the invite is NOT used up
+  | { status: "accepted"; confirmation: InviteConfirmation }
+  | { status: "invalid" }
+  | { status: "refused"; reason: DealerOptInRefusal } // fixed words the page can show; the invite is NOT used up
 > {
   const hash = hashOf(input.token);
   return systemRun(db, async (tx) => {
@@ -582,26 +625,88 @@ export async function acceptDealerInvite(
     if (await isSuppressed(tx, { dealerId: invite.dealerId, address })) {
       return { status: "refused", reason: OPT_IN_REFUSED.suppressed } as const;
     }
-    await tx.insert(dealerOptins).values({
-      dealerId: invite.dealerId,
-      door: "invite",
-      inviteId: invite.id,
-      designatedAddress: address,
-      agreedByName: name,
-      agreedByRole: role,
-      agreedAt: sql`now()`,
-      evidence: evidenceText(input.evidence),
-      otherDomain: !onVouchedDomain(address, invite.invitedAddress, invite.website),
-      status: "unconfirmed",
-      // Recorded before it is sent, in the same step as the yes: housekeeping sends it once, or,
-      // for an address on another domain with DEALER_CONFIRM_OTHER_DOMAIN=hold, holds it.
-      confirmation: "pending",
-    });
+    const otherDomain = !onVouchedDomain(address, invite.invitedAddress, invite.website);
+    const [stored] = await tx
+      .insert(dealerOptins)
+      .values({
+        dealerId: invite.dealerId,
+        door: "invite",
+        inviteId: invite.id,
+        designatedAddress: address,
+        agreedByName: name,
+        agreedByRole: role,
+        agreedAt: sql`now()`,
+        evidence: evidenceText(input.evidence),
+        otherDomain,
+        status: "unconfirmed",
+        // Recorded before it is sent, in the same step as the yes: housekeeping sends it once.
+        // One on another domain with DEALER_CONFIRM_OTHER_DOMAIN=hold is held here, as
+        // housekeeping would hold it, so the answer below says what was written.
+        confirmation: otherDomain && settings.otherDomain === "hold" ? "held" : "pending",
+      })
+      .returning({ confirmation: dealerOptins.confirmation });
     await tx
       .update(dealerInvites)
       .set({ usedAt: sql`now()` })
       .where(eq(dealerInvites.id, invite.id));
-    return { status: "accepted" } as const;
+    const confirmation: InviteConfirmation =
+      stored?.confirmation === "held"
+        ? "held"
+        : settings.channelOn === true
+          ? "queued"
+          : "channel_off";
+    return { status: "accepted", confirmation } as const;
+  });
+}
+
+/**
+ * Which dealership and address a confirmation link is for, read only, for the page the link opens
+ * (its GET): it confirms nothing and writes nothing. The address is given because whoever holds the
+ * token got it at that address. A token that would not confirm, for whatever reason (unknown,
+ * used, expired, withdrawn, never sent, or the dealer or the address has said no since), answers
+ * "invalid", one answer for all, as confirmDealerAddress would refuse it. Looked up by its hash.
+ */
+export async function readDealerConfirmation(
+  db: Db,
+  token: string,
+): Promise<
+  | { status: "valid"; dealershipName: string; address: string; expiresAt: Date }
+  | { status: "invalid" }
+> {
+  const hash = hashOf(token);
+  return systemRun(db, async (tx) => {
+    const [row] = await tx
+      .select({
+        tokenHash: dealerOptins.confirmTokenHash,
+        dealerId: dealerOptins.dealerId,
+        address: dealerOptins.designatedAddress,
+        status: dealerOptins.status,
+        confirmation: dealerOptins.confirmation,
+        expiresAt: dealerOptins.confirmExpiresAt,
+        live: sql<boolean>`${dealerOptins.confirmExpiresAt} > now()`,
+        name: dealers.name,
+      })
+      .from(dealerOptins)
+      .innerJoin(dealers, eq(dealers.id, dealerOptins.dealerId))
+      .where(eq(dealerOptins.confirmTokenHash, hash))
+      .limit(1);
+    // Every answer takes the lookup's path; the stored hash is compared in constant time after it.
+    if (
+      row?.status !== "unconfirmed" ||
+      !sameHash(row.tokenHash ?? "", hash) ||
+      (row.confirmation !== "sent" && row.confirmation !== "unknown") ||
+      row.live !== true ||
+      row.expiresAt === null ||
+      (await isSuppressed(tx, { dealerId: row.dealerId, address: row.address }))
+    ) {
+      return INVALID;
+    }
+    return {
+      status: "valid",
+      dealershipName: row.name,
+      address: row.address,
+      expiresAt: row.expiresAt,
+    } as const;
   });
 }
 

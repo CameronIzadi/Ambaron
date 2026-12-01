@@ -1035,6 +1035,12 @@ describe("the eval's dry run", () => {
         } else if ("wait" in step) {
           kinds.add("wait");
           expect(turn.note, scenario.id).toMatch(/^housekeeping ran: /);
+        } else if ("chat_health" in step) {
+          kinds.add("chat_health");
+          expect(turn.note, scenario.id).toBe(
+            `the texting provider's word on the chat, ${step.chat_health}, was recorded`,
+          );
+          expect(turn.texts, scenario.id).toEqual([]);
         } else if ("pass_payment" in step) {
           kinds.add("pass_payment");
           expect(turn.note, scenario.id).toMatch(/the route answered 200$/);
@@ -1070,6 +1076,7 @@ describe("the eval's dry run", () => {
     expect([...kinds].sort()).toEqual(
       [
         "buyer",
+        "chat_health",
         "check",
         "dealer_email",
         "outside_report",

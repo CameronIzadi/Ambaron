@@ -148,9 +148,9 @@ export function alertMessage(
  * the words texting carriers treat as an opt-out, among them the seven the federal rule on
  * revoking consent names (47 CFR 64.1200(a)(10): stop, quit, end, revoke, opt out, cancel,
  * unsubscribe), and every keyword after which the texting
- * provider blocks the number (LINQ_OPT_OUT_KEYWORDS in src/channels/linq.ts, which counts only
- * exact upper case): a keyword our code processes must turn our switch off as the provider's
- * block goes on.
+ * provider blocks the number (isLinqOptOutKeyword in src/channels/linq.ts, which counts five
+ * only in exact upper case and "opt out" in any casing): a keyword our code processes must turn
+ * our switch off as the provider's block goes on.
  */
 export const OPT_OUT_WORDS: readonly string[] = [
   "stop",
@@ -166,7 +166,130 @@ export const OPT_OUT_WORDS: readonly string[] = [
   "opt-out",
 ];
 
-/** The whole messages that turn them back on. */
+/**
+ * A whole message made plain, for the opt-out reader's second look and nothing else:
+ * lower-cased; an apostrophe (the straight one, or U+2019, which an iPhone types) taken out
+ * where it stands between two letters, so "don't" reads "dont"; runs of white space made one
+ * space; trimmed; then the full stops and exclamation marks at the end taken off (with any
+ * spaces among them), and trimmed again. That is all it does. A comma, a question mark, an
+ * apostrophe anywhere else, an emoji, a name or any other word is left as it is, and leaves a
+ * different message: "Don't, text me." means the opposite of a stop, and "'STOP'?" or
+ * "optout?" asks about the word. A stop must be read from the whole message and never
+ * searched for inside a longer one.
+ */
+export function plainMessage(body: string): string {
+  return body
+    .toLowerCase()
+    .replace(/(?<=\p{L})['\u2019](?=\p{L})/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/[.!\s]+$/u, "")
+    .trim();
+}
+
+/**
+ * The cores of a stop in ordinary words, already made plain: the opt-out words themselves, so
+ * that "Stop." and "please unsubscribe" count, and the ways a buyer asks for no more texts from
+ * Ambaron at all. Nothing about some cars or one search is here ("stop sending me white cars",
+ * "stop looking", "pause alerts"), nothing that answers a car ("not interested", "no thanks"),
+ * nothing about the plan ("cancel my plan"), and not "stop it", which can be about anything.
+ * Nor "stop sending me these", "stop sending these" or "can you stop": after an alert or a
+ * question they can mean one car or one search. Those reach the model.
+ */
+export const OPT_OUT_CORES: readonly string[] = [
+  ...OPT_OUT_WORDS,
+  "stop texting me",
+  "stop texting",
+  "stop messaging me",
+  "stop messaging",
+  "stop texts",
+  "stop the texts",
+  "stop all texts",
+  "stop sending me texts",
+  "stop sending me messages",
+  "stop sending texts",
+  "stop sending messages",
+  "stop sending me these texts",
+  "stop sending me these messages",
+  "stop contacting me",
+  "stop alerts",
+  "stop the alerts",
+  "stop sending alerts",
+  "stop sending me alerts",
+  "no more alerts",
+  "turn off alerts",
+  "turn alerts off",
+  "turn off the alerts",
+  "cancel alerts",
+  "cancel my alerts",
+  "cancel the alerts",
+  "no more texts",
+  "no more messages",
+  "dont text me",
+  "dont text me anymore",
+  "dont text me again",
+  "dont message me",
+  "do not text me",
+  "do not text me anymore",
+  "do not text me again",
+  "do not message me",
+  "dont contact me",
+  "do not contact me",
+  "quit texting me",
+  "quit messaging me",
+  "can you stop texting me",
+  "could you stop texting me",
+  "unsubscribe me",
+  "remove me",
+  "opt me out",
+  "take me off your list",
+  "take me off the list",
+  "leave me alone",
+  "i want to unsubscribe",
+  "i want to opt out",
+];
+
+/**
+ * The two cores that are questions. Each is in the set with and without a closing "?", alone
+ * and in each polite form ("can you stop texting me please?"). No other member of the set has
+ * a question mark: "stop?" asks about the word.
+ */
+export const OPT_OUT_QUESTIONS: readonly string[] = [
+  "can you stop texting me",
+  "could you stop texting me",
+];
+
+/** One polite word a buyer may put in front of a core ("please stop texting me")... */
+export const POLITE_BEFORE: readonly string[] = ["please", "pls", "plz"];
+
+/** ...or one behind it ("stop thanks"), never both. */
+export const POLITE_AFTER: readonly string[] = ["please", "pls", "thanks", "thank you"];
+
+/**
+ * Every whole message, made plain, that turns unasked texts off as "stop" does: each core
+ * alone, with one polite word in front, or with one behind, the polite word joined by a space
+ * or by a comma and a space ("please, stop texting me", "stop texting me, thanks"), the one
+ * place a comma may stand; and each form of a question core also with a closing "?". Built
+ * once from the lists above, so that the lists are what a reader checks.
+ */
+export const OPT_OUT_PHRASES: ReadonlySet<string> = new Set(
+  OPT_OUT_CORES.flatMap((core) => {
+    const forms = [
+      core,
+      ...POLITE_BEFORE.flatMap((word) => [`${word} ${core}`, `${word}, ${core}`]),
+      ...POLITE_AFTER.flatMap((word) => [`${core} ${word}`, `${core}, ${word}`]),
+    ];
+    return OPT_OUT_QUESTIONS.includes(core)
+      ? [...forms, ...forms.map((form) => `${form}?`)]
+      : forms;
+  }),
+);
+
+/**
+ * The whole messages that turn them back on, compared trimmed and lower-cased, exactly: not
+ * made plain, so "start." is an ordinary message. A wrong "on" sends texts the buyer did not
+ * ask for, where a missed one costs the buyer one more word.
+ */
 export const OPT_IN_WORDS: readonly string[] = ["start", "unstop", "optin", "opt in", "opt-in"];
 
 /** What the buyer is told when unasked texts are turned off. */

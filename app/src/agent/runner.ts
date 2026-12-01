@@ -914,6 +914,9 @@ export class Runner {
             },
           }
         : {}),
+      ...(this.deps.passes
+        ? { pass: { onSale: this.deps.passes.onSale, settings: this.deps.passes.settings } }
+        : {}),
     });
 
     // Exactly what the model is about to be given. Sealed values and approval links are

@@ -9,6 +9,7 @@ import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
 import { sendablePhoto } from "../channels/pictures.js";
 import {
   type Adapters,
+  type ChatHealth,
   DefiniteFailure,
   type OutboundPart,
   RecipientOptedOut,
@@ -53,6 +54,7 @@ import { cardText, goneCardText } from "../listings/wording.js";
 import { activateReadBack, readBackNoLongerDue } from "../searches/store.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
+import { storedPacing } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE, isQuiet, type TimerSettings } from "../timers/settings.js";
 import { passNewsToday } from "../timers/unasked.js";
 import {
@@ -153,6 +155,19 @@ export interface OutboxDeps {
    * out, no such cap is asked at the claim.
    */
   passNewsPerDay?: number | undefined;
+  /**
+   * Told, after a text to the buyer is recorded as sent, the chat's health that the texting
+   * provider's answer carried (SendResult.chatHealth), with the thread the text was for. The app
+   * wires it to recordChatHealth (src/alerts/store.ts), owner-role code. A failure is logged in
+   * fixed words and changes nothing about the send. Left out, nothing is recorded.
+   */
+  onChatHealth?:
+    | ((input: {
+        customerId: string;
+        conversationId: string;
+        health: ChatHealth;
+      }) => Promise<unknown>)
+    | undefined;
 }
 
 /**
@@ -164,6 +179,7 @@ export const UNASKED_HELD = {
   off: "unasked texts were turned off before it was sent",
   quiet: "it was the buyer's quiet hours when it was to be sent",
   newsCap: "the buyer had had as many texts of news as they may that day when it was to be sent",
+  paced: "the texting provider marked the buyer's chat critical or opted out before it was sent",
 } as const;
 
 /**
@@ -233,6 +249,8 @@ interface Sent {
   /** Kept as the sent action's `error`: today only that its pictures were left out. */
   note?: string | undefined;
   finalize?: (tx: Tx) => Promise<ActionRow | undefined>;
+  /** The chat's health the provider's answer carried, with the buyer's thread the text was for. */
+  chatHealth?: { conversationId: string; health: ChatHealth } | undefined;
 }
 
 /**
@@ -639,6 +657,15 @@ export class Outbox {
       // The action's own id and the fixed note: nothing the provider or the buyer wrote.
       console.warn(`outbox: text ${claimed.id} ${sent.note}`);
     }
+    if (sent.chatHealth && this.deps.onChatHealth) {
+      // After the mark: the reading is about the chat, and a send that went out stays sent
+      // whatever becomes of it. The next reading, by webhook or send, brings it up to date.
+      await this.deps
+        .onChatHealth({ customerId: claimed.customerId, ...sent.chatHealth })
+        .catch(() => {
+          console.warn(`outbox: text ${claimed.id}: the chat's health it carried was not recorded`);
+        });
+    }
     if (claimed.kind === "email.send") {
       const at = sent.providerRef.indexOf(":");
       await settleEmailReceipt(this.deps.db, {
@@ -875,18 +902,24 @@ export class Outbox {
       .limit(1);
     const now = this.deps.clock.now();
     const timezone = buyer?.timezone ?? DEFAULT_TIMEZONE;
+    // The provider's two statuses that hold everything (docs/alerts.md, rule 13), read here as
+    // the buyer's own switch is. Not the ladder: a text counted when it was recorded would count
+    // itself, and the ladder was asked then.
+    const { status } = await storedPacing(tx, customerId);
     const reason =
       !buyer || buyer.unaskedOffAt
         ? UNASKED_HELD.off
         : isQuiet(now, timezone, this.deps.quietHours)
           ? UNASKED_HELD.quiet
-          : // News from a dealer's run has its own cap, counted for the day it is sent.
-            row.payload.passNews === true &&
-              this.deps.passNewsPerDay !== undefined &&
-              (await passNewsToday(tx, { customerId, timezone, now, except: actionId })) >=
-                this.deps.passNewsPerDay
-            ? UNASKED_HELD.newsCap
-            : undefined;
+          : status === "critical" || status === "opted_out"
+            ? UNASKED_HELD.paced
+            : // News from a dealer's run has its own cap, counted for the day it is sent.
+              row.payload.passNews === true &&
+                this.deps.passNewsPerDay !== undefined &&
+                (await passNewsToday(tx, { customerId, timezone, now, except: actionId })) >=
+                  this.deps.passNewsPerDay
+              ? UNASKED_HELD.newsCap
+              : undefined;
     if (!reason) {
       return undefined;
     }
@@ -1175,11 +1208,14 @@ export class Outbox {
       });
       return { message: { to: target.to, channel: target.channel, body }, secrets };
     });
-    const { providerRef } = await atProvider(outgoing.secrets, () =>
+    const { providerRef, chatHealth } = await atProvider(outgoing.secrets, () =>
       this.deps.adapters.messaging.send(outgoing.message, action.idempotencyKey),
     );
     return {
       providerRef,
+      ...(chatHealth
+        ? { chatHealth: { conversationId: payload.conversationId, health: chatHealth } }
+        : {}),
       finalize: async (tx) => {
         await tx.insert(messages).values({
           customerId: scope.customerId,
@@ -1263,11 +1299,14 @@ export class Outbox {
         stored: cars ? inCarOrder(cars.cards, payload.body, wordsFirst) : payload.body,
       };
     });
-    const { providerRef, picturesLeftOut } = await atProvider(outgoing.secrets, () =>
+    const { providerRef, picturesLeftOut, chatHealth } = await atProvider(outgoing.secrets, () =>
       this.deps.adapters.messaging.send(outgoing.message, action.idempotencyKey),
     );
     return {
       providerRef,
+      ...(chatHealth
+        ? { chatHealth: { conversationId: payload.conversationId, health: chatHealth } }
+        : {}),
       // The cars are still marked shown below: the buyer read their cards, if not their photos.
       note: picturesLeftOut ? picturesLeftOutNote(picturesLeftOut) : undefined,
       finalize: async (tx) => {

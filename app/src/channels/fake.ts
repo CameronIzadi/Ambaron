@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isLinqOptOutKeyword } from "./linq.js";
 import { WITHOUT_PICTURES_KEY_SUFFIX, withoutPictures } from "./pictures.js";
 import {
+  type ChatHealth,
   DefiniteFailure,
   type MessagingAdapter,
   type OutboundMessage,
@@ -61,6 +62,19 @@ export class FakeMessaging implements MessagingAdapter {
   readonly overridesAsked: { to: string; idempotencyKey: string }[] = [];
   /** The sends refused because the recipient had opted out at the provider. */
   readonly refusedAsOptedOut: { message: OutboundMessage; idempotencyKey: string }[] = [];
+
+  /**
+   * The chat health the stand-in reports for each recipient, as Linq's answer to a send carries
+   * it: set with setChatHealth, given in every send's result to that number from then on. A test
+   * that needs the status to move with what was sent passes `chatHealthFor`, which wins.
+   */
+  readonly chatHealth = new Map<string, ChatHealth>();
+  chatHealthFor: ((to: string) => ChatHealth | undefined) | undefined;
+
+  /** Says the provider reports this status for the number's chat, changed at `updatedAt`. */
+  setChatHealth(to: string, status: ChatHealth["status"], updatedAt: Date): void {
+    this.chatHealth.set(to, { status, updatedAt });
+  }
 
   /** Says the provider holds an opt-out for this number from now on. */
   optOutAtProvider(to: string): void {
@@ -134,7 +148,9 @@ export class FakeMessaging implements MessagingAdapter {
       ? { ...message, parts: message.parts.map((part) => ({ ...part })) }
       : message;
     this.sent.push({ message: kept, idempotencyKey, providerRef });
-    return { providerRef };
+    // Read after the text is counted as sent, so a test's own rule can count this one too.
+    const health = this.chatHealthFor?.(message.to) ?? this.chatHealth.get(message.to);
+    return { providerRef, ...(health ? { chatHealth: { ...health } } : {}) };
   }
 
   /** How a share of the contact card ends. Separate from `mode`, so a test can fail one alone. */

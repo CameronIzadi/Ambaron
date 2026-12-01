@@ -9,17 +9,19 @@ import { OpenAIModel } from "./agent/models/openai.js";
 import { RETRY_COOLDOWN_SECONDS, RETRY_TOO_SOON, Runner } from "./agent/runner.js";
 import { optOutGate } from "./alerts/opt-out.js";
 import { Alerts } from "./alerts/runner.js";
+import { type ChatHealthRecorded, recordChatHealth } from "./alerts/store.js";
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
 import { passOutreach } from "./billing/pass-outreach.js";
+import { PassReach } from "./billing/pass-reach.js";
 import { Passes } from "./billing/pass-service.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
 import { StripePayments } from "./billing/stripe.js";
 import type { ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
-import { LinqMessaging } from "./channels/linq.js";
+import { type LinqHealthReading, LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
 import {
   type Config,
@@ -38,6 +40,7 @@ import {
   applyOptOutReply,
   applyPendingReports,
   confirmDealerAddress,
+  readDealerConfirmation,
   readDealerInvite,
   sendDealerConfirmations,
 } from "./dealers/directory.js";
@@ -69,6 +72,7 @@ import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./sear
 import { registerSearchCommands } from "./searches/commands.js";
 import { Vault } from "./secrets/vault.js";
 import { TimerHandlers } from "./timers/handlers.js";
+import { pacingSettingsFrom } from "./timers/pacing.js";
 import { timerSettingsFrom } from "./timers/settings.js";
 import { TimerSweep } from "./timers/sweep.js";
 import { createWorkflows } from "./workflows/inngest.js";
@@ -85,6 +89,10 @@ export interface Overrides {
   listingProvider?: ListingProvider;
   /** Where the listings desk's line about the spending cap goes. For tests. */
   listingsLog?: (line: string) => void;
+  /** The reader of dealers' sites, in place of the one DEALER_SITE_READER names. For tests. */
+  siteReader?: DealerSiteReader;
+  /** The reach's deadline timer (docs/pass.md, "The reach shown before paying"). For tests. */
+  reachAfter?: (ms: number, cancel: AbortSignal) => Promise<void>;
   /** The recalls provider, in place of the one RECALLS names. `fakeRecalls` is then undefined. */
   recallProvider?: RecallProvider;
   /** Where the recalls desk's line about its daily cap goes. For tests. */
@@ -190,6 +198,7 @@ export interface Ambaron {
     acceptDealerInvite: (
       input: Parameters<typeof acceptDealerInvite>[1],
     ) => ReturnType<typeof acceptDealerInvite>;
+    readDealerConfirmation: (token: string) => ReturnType<typeof readDealerConfirmation>;
     confirmDealerAddress: (token: string) => ReturnType<typeof confirmDealerAddress>;
   };
   /**
@@ -226,7 +235,7 @@ export interface Ambaron {
   fakeDealerEmail: FakeDealerEmail | undefined;
   /**
    * The reader of a dealer's own site, when DEALER_SITE_READER names one (docs/dealers.md,
-   * "Reading a dealer's own site"). Nothing calls it yet: the piece that stores readings will.
+   * "Reading a dealer's own site"). The reach shown before paying reads dealers' sites with it.
    */
   siteReader: DealerSiteReader | undefined;
   /**
@@ -251,6 +260,12 @@ export interface Ambaron {
   }>;
   /** The timer pass of housekeeping, by itself. For tests. */
   timerSweep: TimerSweep;
+  /**
+   * What the texting provider's webhook route does with the chat's health a verified delivery
+   * carried: recordChatHealth, on this app's database and clock. The test harness records a
+   * reading through it, as the route would.
+   */
+  recordChatHealth: (reading: LinqHealthReading) => Promise<ChatHealthRecorded>;
   /** The check of buyers' searches, by itself. For tests. */
   searchCheck: SearchCheck;
   /**
@@ -442,6 +457,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
 
   const timerSettings = timerSettingsFrom(config);
+  // The ladder of unasked texts while the provider marks a chat as one-sided (docs/alerts.md,
+  // rule 13), read by the alert runner and its tool, the check and the timers.
+  const pacingSettings = pacingSettingsFrom(config);
   // Whether the Buying Pass allows dealer outreach for a buyer now (src/billing/pass-outreach.ts).
   // A test may pass its own. noOutreach stays the default of anything not wired to the pass.
   const dealerOutreach: DealerOutreach = overrides.dealerOutreach ?? passOutreach(config);
@@ -473,7 +491,24 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       });
     },
     shippingFromMiles: config.SHIPPING_FROM_MILES,
+    // The chat's health a send's answer carried, recorded against the thread the text was for
+    // (docs/alerts.md, "Pacing").
+    onChatHealth: ({ customerId, conversationId, health }) =>
+      recordChatHealth(db, {
+        where: { customerId, conversationId },
+        status: health.status,
+        updatedAt: health.updatedAt,
+        now: clock.now(),
+      }),
   });
+  // The same for a verified webhook, which names the chat by the provider's id alone.
+  const chatHealthFromWebhook = (reading: LinqHealthReading) =>
+    recordChatHealth(db, {
+      where: { chatId: reading.chatId },
+      status: reading.status,
+      updatedAt: reading.updatedAt,
+      now: clock.now(),
+    });
   const approvals = new Approvals({
     db,
     clock,
@@ -491,6 +526,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       ...timerSettings,
       PRICE_DROP_MIN_DOLLARS: config.PRICE_DROP_MIN_DOLLARS,
       PRICE_DROP_MIN_PERCENT: config.PRICE_DROP_MIN_PERCENT,
+      pacing: pacingSettings,
     },
     lateHours: config.CHECK_LATE_HOURS,
     // A Plus buyer's alert run is shown each car's red flags, so that it can weigh them.
@@ -520,7 +556,26 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     throw new SettingsError("production needs PAYMENTS to be stripe or unset");
   }
   const billing = new Billing({ db, outbox, vault, clock, payments, settings: config });
-  const passes = new Passes({ db, outbox, vault, clock, payments, billing, settings: config });
+  // The reader of dealers' sites: one for the app, which the reach shown before paying reads with.
+  const siteReader = overrides.siteReader ?? siteReaderFrom(config);
+  const passes = new Passes({
+    db,
+    outbox,
+    vault,
+    clock,
+    payments,
+    billing,
+    settings: config,
+    reachMin: config.PASS_REACH_MIN,
+    reach: new PassReach({
+      db,
+      desk: listings,
+      siteReader,
+      clock,
+      settings: config,
+      ...(overrides.reachAfter ? { after: overrides.reachAfter } : {}),
+    }),
+  });
   const commands = new WholeMessageCommands();
   registerPlanCommands(commands, { outbox, plans: billing, config });
   // "pause", "resume" and "end my search" past the allowance (docs/billing.md, rule 4).
@@ -589,7 +644,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     recallLookupsAtSave: config.RECALL_LOOKUPS_AT_SAVE,
     flags: config,
     longDistance: config,
-    timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
+    timers: new TimerHandlers({ outbox, clock, settings: timerSettings, pacing: pacingSettings }),
     alerts,
     billing,
     plans: billing,
@@ -613,6 +668,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     settings: timerSettings,
     ingest,
     idle: { askDays: config.IDLE_ASK_DAYS, pauseDays: config.IDLE_PAUSE_DAYS },
+    pacing: pacingSettings,
   });
   const searchCheck = new SearchCheck({
     db,
@@ -856,6 +912,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       clientAddressHeader: config.CLIENT_ADDRESS_HEADER,
     },
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
+    onChatHealth: chatHealthFromWebhook,
     // A bounce or a complaint is recorded on the stored email and acted on: the dealer list's
     // no (docs/dealers.md). One that matches no stored email yet is held and applied later.
     dealerEmail:
@@ -888,7 +945,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     dealerInvitePage: {
       readDealerInvite: (token) => readDealerInvite(db, token),
       acceptDealerInvite: (input) =>
-        acceptDealerInvite(db, input, { ourMailDomain: config.DEALER_EMAIL_DOMAIN }),
+        acceptDealerInvite(db, input, {
+          ourMailDomain: config.DEALER_EMAIL_DOMAIN,
+          otherDomain: config.DEALER_CONFIRM_OTHER_DOMAIN,
+          // Housekeeping sends the confirmations only while the dealer channel has an adapter.
+          channelOn: dealerAdapter !== undefined,
+        }),
+      readDealerConfirmation: (token) => readDealerConfirmation(db, token),
       confirmDealerAddress: (token) => confirmDealerAddress(db, token),
     },
     commands,
@@ -902,9 +965,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     pool,
     fakes,
     fakeDealerEmail,
-    siteReader: siteReaderFrom(config),
+    siteReader,
     housekeeping,
     timerSweep,
+    recordChatHealth: chatHealthFromWebhook,
     searchCheck,
     start,
     stop,

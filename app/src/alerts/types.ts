@@ -5,6 +5,7 @@
 import type { RunSummary } from "../agent/runner.js";
 import type { Scope } from "../db/scope.js";
 import type { SearchFound } from "../events/types.js";
+import type { PacingSettings } from "../timers/pacing.js";
 
 /** One car of a search.found event, as the event names it. */
 export type AlertItem = SearchFound["items"][number];
@@ -29,6 +30,11 @@ export interface AlertLimits {
   unaskedPerDay: number;
   PRICE_DROP_MIN_DOLLARS: number;
   PRICE_DROP_MIN_PERCENT: number;
+  /**
+   * The ladder of pacing (docs/alerts.md, rule 13). Left out, the provider's documented ladder
+   * (DEFAULT_PACING), which is also the settings' default.
+   */
+  pacing?: PacingSettings | undefined;
 }
 
 export interface AlertRunInput {

@@ -1,52 +1,26 @@
 // Who may buy a Buying Pass: a buyer whose stored ZIP code is in Florida (docs/pass.md, rule 4).
 // Code decides it from stored data and never from what a model says.
 //
-// The plan's-features stream is building a fuller Florida table (counties, tax and fees) that is
-// to replace this list when the two are merged. Until then the pass's own code holds this one.
+// It rests on the plan's features' table of Florida ZIP codes (src/estimate/zips.ts, from the
+// Census Bureau's 2020 ZIP-area-to-county file), which replaced the three-digit prefixes this file
+// held until 2026-11-30. That table holds only ZIP codes with land: a code of post-office boxes
+// alone, or of one building or organisation, is not in it. Of the 1,494 five-digit codes the
+// `zipcodes` package marks FL, 481 are such codes, and every code the table holds the package marks
+// FL. So a code the table does not hold is taken as Florida's when the package marks it FL, and a
+// buyer with a post-office box ZIP code is not turned away (test/pass-florida.test.ts pins both).
 
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { searches } from "../db/schema.js";
-
-/**
- * The first three digits of every Florida ZIP code. Read on 2026-11-29 from two sources that
- * agree: the data of the `zipcodes` package, version 8.0.0, already a dependency here (every
- * five-digit code it marks FL, by its prefix), and Wikipedia's list of ZIP Code prefixes, as
- * mirrored at wiki.riteme.site. 340 is the armed forces' (APO and FPO, the Americas), and 343,
- * 345 and 348 are not in use; none of the four is Florida's.
- */
-const FLORIDA_ZIP_PREFIXES: ReadonlySet<string> = new Set([
-  "320",
-  "321",
-  "322",
-  "323",
-  "324",
-  "325",
-  "326",
-  "327",
-  "328",
-  "329",
-  "330",
-  "331",
-  "332",
-  "333",
-  "334",
-  "335",
-  "336",
-  "337",
-  "338",
-  "339",
-  "341",
-  "342",
-  "344",
-  "346",
-  "347",
-  "349",
-]);
+import { stateOfZip } from "../estimate/estimator.js";
+import { floridaZipCounties } from "../estimate/zips.js";
 
 /** Whether a five-digit US ZIP code is in Florida. Anything else is not. */
 export function isFloridaZip(postalCode: string): boolean {
-  return /^\d{5}$/.test(postalCode) && FLORIDA_ZIP_PREFIXES.has(postalCode.slice(0, 3));
+  if (!/^\d{5}$/.test(postalCode)) {
+    return false;
+  }
+  return floridaZipCounties(postalCode) !== undefined || stateOfZip(postalCode) === "FL";
 }
 
 /**

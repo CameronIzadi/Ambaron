@@ -20,11 +20,20 @@ import {
 import type { Clock } from "../core/clock.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { actions, customers, messages, searches, timers } from "../db/schema.js";
+import {
+  actions,
+  conversations,
+  customers,
+  events,
+  messages,
+  searches,
+  timers,
+} from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import type { IngestResult } from "../events/router.js";
 import type { InboundEvent } from "../events/types.js";
 import { StillLookingData } from "./handlers.js";
+import { type PacingSettings, pacingNow } from "./pacing.js";
 import { mustWait, TIMER_LIMITS, type TimerSettings } from "./settings.js";
 import { timerTextKey, unaskedTextsToday } from "./unasked.js";
 
@@ -45,6 +54,8 @@ const TRY_AGAIN = [
   "skipped: quiet hours",
   "skipped: daily cap",
   "skipped: unasked texts are off",
+  // Held by pacing (docs/alerts.md, rule 13). Planned again only once pacing allows its step.
+  "skipped: paced",
   "not sent: the text failed",
 ];
 
@@ -81,16 +92,74 @@ export interface TimerSweepDeps {
   ingest: (event: InboundEvent) => Promise<IngestResult>;
   /** When a quiet buyer is asked and paused. Left out, no still_looking timer is planned. */
   idle?: IdleSettings | undefined;
+  /** The ladder of pacing (docs/alerts.md, rule 13). Left out, the provider's documented one. */
+  pacing?: PacingSettings | undefined;
+  /** Where the owner's daily count goes. The console unless a test says otherwise. */
+  log?: ((line: string) => void) | undefined;
+}
+
+/** The owner's daily line: fixed words and counts, never an id. */
+export function healthCountLine(counts: {
+  healthy: number;
+  atRisk: number;
+  critical: number;
+  optedOut: number;
+  none: number;
+  paced: number;
+}): string {
+  return `timers: conversations by the texting provider's status: healthy ${counts.healthy}, at risk ${counts.atRisk}, critical ${counts.critical}, opted out ${counts.optedOut}, none yet ${counts.none}; in a stretch of pacing ${counts.paced}`;
 }
 
 export class TimerSweep {
+  /** The UTC day the owner's count was last logged, in this process's memory. */
+  private countedOn: string | undefined;
+
   constructor(private readonly deps: TimerSweepDeps) {}
 
-  /** The whole timer pass, in the order docs/timers.md gives. */
+  /** The whole timer pass, in the order docs/timers.md gives, and the owner's count once a day. */
   async run(): Promise<{ planned: number; raised: number }> {
     const planned = await this.plan();
     const raised = await this.raise();
+    await this.countHealth();
     return { planned, raised };
+  }
+
+  /**
+   * One fixed line a day for the owner (docs/alerts.md, rule 13): how many customer conversations
+   * are in each stored status of the texting provider's, and how many are in a stretch of pacing
+   * in force. Counts only, never an id. "Once a day" is kept in this process's memory, so a
+   * restart logs it again; a failure is logged in fixed words and the count is tried at the next
+   * pass.
+   */
+  private async countHealth(): Promise<void> {
+    const day = this.deps.clock.now().toISOString().slice(0, 10);
+    if (this.countedOn === day) {
+      return;
+    }
+    const log = this.deps.log ?? ((line: string) => console.info(line));
+    try {
+      const [row] = await systemRun(this.deps.db, (tx) =>
+        tx
+          .select({
+            healthy: sql<number>`count(*) filter (where ${conversations.providerHealth} = 'healthy')::int`,
+            atRisk: sql<number>`count(*) filter (where ${conversations.providerHealth} = 'at_risk')::int`,
+            critical: sql<number>`count(*) filter (where ${conversations.providerHealth} = 'critical')::int`,
+            optedOut: sql<number>`count(*) filter (where ${conversations.providerHealth} = 'opted_out')::int`,
+            none: sql<number>`count(*) filter (where ${conversations.providerHealth} is null)::int`,
+            // In force by the same time storedPacing reads: when the router stored the text.
+            paced: sql<number>`count(*) filter (where ${conversations.pacedSince} is not null and not exists (select 1 from ${events} where ${events.customerId} = ${conversations.customerId} and ${events.type} = 'message.received' and ${events.receivedAt} > ${conversations.pacedSince}))::int`,
+          })
+          .from(conversations),
+      );
+      this.countedOn = day;
+      log(
+        healthCountLine(
+          row ?? { healthy: 0, atRisk: 0, critical: 0, optedOut: 0, none: 0, paced: 0 },
+        ),
+      );
+    } catch {
+      log("timers: the count of conversations by the texting provider's status could not be read");
+    }
   }
 
   /**
@@ -105,9 +174,15 @@ export class TimerSweep {
     const now = this.deps.clock.now();
     const quietSince = new Date(now.getTime() - idle.askDays * DAY_MS);
     const lastText = sql`(select max(${messages.createdAt}) from ${messages} where ${messages.customerId} = ${searches.customerId} and ${messages.direction} = 'in')`;
+    // A stretch of pacing in force on any of the buyer's conversations (src/timers/pacing.ts),
+    // by the time storedPacing reads, when the router stored the buyer's latest text: the ladder
+    // may owe them its one question before they have been quiet for IDLE_ASK_DAYS.
+    const lastTextStored = sql`(select max(${events.receivedAt}) from ${events} where ${events.customerId} = ${searches.customerId} and ${events.type} = 'message.received')`;
+    const inStretch = sql`exists (select 1 from ${conversations} where ${conversations.customerId} = ${searches.customerId} and ${conversations.pacedSince} is not null and (${lastTextStored} is null or ${lastTextStored} <= ${conversations.pacedSince}))`;
     // A buyer has a place here when a search of theirs is running and either they have been
-    // asked, or they have sent no text for IDLE_ASK_DAYS. With no text at all, the time their
-    // oldest running search was made stands in for their last text.
+    // asked, or they have sent no text for IDLE_ASK_DAYS, or a stretch of pacing is in force.
+    // With no text at all, the time their oldest running search was made stands in for their
+    // last text.
     const quiet = await systemRun(this.deps.db, (tx) =>
       tx
         .select({
@@ -120,7 +195,7 @@ export class TimerSweep {
         .where(eq(searches.status, "active"))
         .groupBy(searches.customerId, customers.timezone, customers.unaskedOffAt)
         .having(
-          sql`bool_or(${searches.idleAskedAt} is not null) or coalesce(${lastText}, min(${searches.createdAt})) <= ${quietSince}`,
+          sql`bool_or(${searches.idleAskedAt} is not null) or coalesce(${lastText}, min(${searches.createdAt})) <= ${quietSince.toISOString()}::timestamptz or bool_or(${inStretch})`,
         )
         .orderBy(asc(searches.customerId))
         .limit(IDLE_BUYERS_PER_PASS),
@@ -158,11 +233,12 @@ export class TimerSweep {
       .from(messages)
       .where(and(eq(messages.customerId, buyer.customerId), eq(messages.direction, "in")));
     const lastText = latest?.at ?? null;
+    const ids = running.map((row) => row.id);
     const askedTimes = running.flatMap((row) =>
       row.idleAskedAt ? [row.idleAskedAt.getTime()] : [],
     );
-    if (askedTimes.length > 0) {
-      const askedAt = new Date(Math.max(...askedTimes));
+    const askedAt = askedTimes.length > 0 ? new Date(Math.max(...askedTimes)) : undefined;
+    if (askedAt) {
       if (lastText && lastText.getTime() > askedAt.getTime()) {
         // The buyer answered, in any words.
         await tx
@@ -179,7 +255,29 @@ export class TimerSweep {
           .where(and(eq(searches.customerId, buyer.customerId), isNotNull(searches.idleAskedAt)));
         return 0;
       }
+    }
+    // Pacing (docs/alerts.md, rule 13), read under the buyer's lock. When the ladder has come
+    // to its one question, that question is planned, due when the ladder says, whether or not
+    // the buyer has been quiet for IDLE_ASK_DAYS. In a stretch nothing ordinary is planned, on
+    // any rung: its only question is the paced one, and a buyer in a stretch keeps their searches
+    // running until they text. Outside one, an ordinary step is planned only on "open".
+    // `ordinary` says whether the ordinary question or pause may be planned now.
+    const pacing = await pacingNow(
+      tx,
+      { customerId: buyer.customerId, timezone: buyer.timezone, now },
+      this.deps.pacing,
+    );
+    if (pacing.state === "question") {
+      return buyer.unaskedOffAt
+        ? 0
+        : this.planStep(tx, buyer, "ask", pacing.pacedSince, ids, now, pacing.dueAt);
+    }
+    const ordinary = pacing.state === "open" && !pacing.inStretch;
+    if (askedAt) {
       if (buyer.unaskedOffAt || now.getTime() < askedAt.getTime() + idle.pauseDays * DAY_MS) {
+        return 0;
+      }
+      if (!ordinary) {
         return 0;
       }
       const asked = running.filter((row) => row.idleAskedAt !== null).map((row) => row.id);
@@ -192,7 +290,6 @@ export class TimerSweep {
     if (since.getTime() > now.getTime() - idle.askDays * DAY_MS) {
       return 0;
     }
-    const ids = running.map((row) => row.id);
     // A question of this quiet stretch whose text is recorded as sent: the searches it named
     // count as asked from the moment it was sent.
     const asks = await tx
@@ -205,6 +302,8 @@ export class TimerSweep {
           eq(timers.subjectAt, since),
           eq(timers.outcome, "sent"),
           sql`${timers.data}->>'step' = 'ask'`,
+          // The paced question starts no pause clock: after it nothing goes until the buyer texts.
+          sql`coalesce(${timers.data}->>'paced', '') <> 'true'`,
         ),
       );
     for (const ask of asks) {
@@ -240,6 +339,9 @@ export class TimerSweep {
             isNull(searches.idleAskedAt),
           ),
         );
+      return 0;
+    }
+    if (!ordinary) {
       return 0;
     }
     return this.planStep(tx, buyer, "ask", since, ids, now);
@@ -311,7 +413,14 @@ export class TimerSweep {
     subjectAt: Date,
     searchIds: string[],
     now: Date,
+    /**
+     * Given for the one question of a stretch of pacing: when the ladder says it is due. Its
+     * timers are kept apart from the ordinary question's, marked `paced`, and its subject is the
+     * stretch's start, so a new stretch gets a question of its own.
+     */
+    pacedDue?: Date,
   ): Promise<number> {
+    const paced = pacedDue !== undefined;
     const earlier = await tx
       .select({ id: timers.id, dueAt: timers.dueAt, outcome: timers.outcome })
       .from(timers)
@@ -321,6 +430,9 @@ export class TimerSweep {
           eq(timers.kind, "still_looking"),
           eq(timers.subjectAt, subjectAt),
           sql`${timers.data}->>'step' = ${step}`,
+          paced
+            ? sql`${timers.data}->>'paced' = 'true'`
+            : sql`coalesce(${timers.data}->>'paced', '') <> 'true'`,
         ),
       )
       .orderBy(desc(timers.dueAt));
@@ -337,16 +449,27 @@ export class TimerSweep {
         return 0;
       }
     }
-    const from = last ? new Date(Math.max(now.getTime(), last.dueAt.getTime() + DAY_MS)) : now;
-    const data: StillLookingData = { step, searchIds: searchIds.slice(0, 50) };
+    const from = new Date(
+      Math.max(
+        now.getTime(),
+        last ? last.dueAt.getTime() + DAY_MS : 0,
+        pacedDue ? pacedDue.getTime() : 0,
+      ),
+    );
+    const data: StillLookingData = {
+      step,
+      searchIds: searchIds.slice(0, 50),
+      ...(paced ? { paced: true as const } : {}),
+    };
     const written = await tx
       .insert(timers)
       .values({
         customerId: buyer.customerId,
         kind: "still_looking",
         dueAt: firstAwake(from, buyer.timezone, this.deps.settings),
-        // One timer for each try at each step of each quiet stretch.
-        dedupeKey: `still_looking:${step}:${buyer.customerId}:${subjectAt.toISOString()}:${earlier.length}`,
+        // One timer for each try at each step of each quiet stretch, and of each stretch of
+        // pacing for its question.
+        dedupeKey: `still_looking:${paced ? "paced" : step}:${buyer.customerId}:${subjectAt.toISOString()}:${earlier.length}`,
         subjectAt,
         data,
       })

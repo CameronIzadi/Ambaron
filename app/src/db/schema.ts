@@ -45,6 +45,12 @@ export type Trust = "customer" | "third_party" | "system" | "alert" | "dealer";
 export type Source = Exclude<Trust, "alert" | "dealer">;
 export type Plan = "free" | "plus";
 export type Channel = "imessage" | "sms";
+/**
+ * The texting provider's own word on a conversation's health, as its webhooks and its answers to
+ * a send carry it (Linq's HEALTHY, AT_RISK, CRITICAL and OPTED_OUT, lower-cased). The CHECK on
+ * conversations.provider_health names these four.
+ */
+export type ProviderHealth = "healthy" | "at_risk" | "critical" | "opted_out";
 /** "email.send" is an email to a dealer or a shipper in one of the buyer's threads (docs/dealers.md). */
 export type ActionKind =
   | "message.send"
@@ -127,6 +133,20 @@ export const conversations = pgTable(
      * line's contact card is shared into a chat by this id. Null until a text brings one.
      */
     providerChatId: text("provider_chat_id"),
+    /**
+     * The provider's latest word on this chat's health, and the time the provider says it last
+     * changed (its updated_at), as owner-role code recorded them from a verified webhook or a
+     * send's answer (recordChatHealth in src/alerts/store.ts). The run role may read both and
+     * write neither. Null until a reading arrives.
+     */
+    providerHealth: text("provider_health").$type<ProviderHealth>(),
+    providerHealthAt: ts("provider_health_at"),
+    /**
+     * Our own clock when a stretch of pacing began: a reading of at_risk or critical recorded
+     * while none was in force. The stretch is in force while the buyer has sent nothing since
+     * (src/timers/pacing.ts). Written by the same owner-role code, never by a run.
+     */
+    pacedSince: ts("paced_since"),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("conversations_customer_channel").on(t.customerId, t.channel)],
@@ -575,9 +595,11 @@ export type ListingStatus = "considered" | "shown" | "passed" | "gone";
 /**
  * Where a stored car came from. "saved" is a first result, stored when a search was saved or
  * changed: the buyer's to ask for, never news. "check" is a car a scheduled check found: news
- * until an alert settles it.
+ * until an alert settles it. "reach" is the one car the reach shown before paying keeps at a
+ * dealer (docs/pass.md): the check neither counts it as held nor offers it as news, and takes it
+ * over as its own find when its newest cars name it, so the reach never changes an alert.
  */
-export type ListingOrigin = "saved" | "check";
+export type ListingOrigin = "saved" | "check" | "reach";
 
 /**
  * One car in one buyer's search, as cleaned by the listing desk (docs/listings.md). Only cars

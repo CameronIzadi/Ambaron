@@ -377,6 +377,15 @@ const Env = z.object({
   RECALL_LOOKUPS_AT_SAVE: wholeNumber(0, 5, 3),
   /** The most recall lookups one scheduled check makes, for the cars it will offer or tell of. */
   RECALL_LOOKUPS_PER_CHECK: wholeNumber(0, 10, 3),
+  /**
+   * The ladder of unasked texts while the texting provider marks the buyer's chat as one-sided
+   * (docs/alerts.md, rule 13), in calendar days on the buyer's clock after their latest unasked
+   * text: before the first text of a stretch, before the second, and before the one question
+   * whether they are still looking, after which nothing unasked goes until they text.
+   */
+  PACING_FIRST_DAYS: wholeNumber(1, 60, 1),
+  PACING_SECOND_DAYS: wholeNumber(1, 60, 3),
+  PACING_QUESTION_DAYS: wholeNumber(1, 60, 3),
 
   // --- Going live: the hosted database, the queue, the server's stop handling, hosting. ---
   /**
@@ -516,6 +525,23 @@ const Env = z.object({
   PASS_PRICE_DOLLARS: wholeNumber(1, 10_000, 199),
   /** How many days a Buying Pass lasts from the moment it becomes live. */
   PASS_DAYS: wholeNumber(1, 365, 90),
+  // The reach shown before paying (docs/pass.md, "The reach shown before paying").
+  /**
+   * The fewest dealers Ambaron must be able to email for the pass to be offered: with fewer, the
+   * buyer is told the numbers and nothing is sold. 0 offers it whatever the reach, for a test
+   * environment.
+   */
+  PASS_REACH_MIN: wholeNumber(0, 50, 2),
+  /** The most dealers with a matching car one reach looks at, nearest first. At least PASS_REACH_MIN. */
+  PASS_REACH_DEALERS: wholeNumber(1, 100, 20),
+  /** The one deadline for a whole reach: what is not settled by then counts as not known. */
+  PASS_REACH_SECONDS: wholeNumber(1, 120, 20),
+  /** How many dealers' sites one reach reads side by side, each at the reader's own pace. */
+  PASS_REACH_READS_AT_ONCE: wholeNumber(1, 20, 5),
+  /** A reach for the same search worked out less than this many hours ago is counted again from what was stored, with no new call. */
+  PASS_REACH_FRESH_HOURS: wholeNumber(0, 168, 24),
+  /** A dealer's site is read again for a reach only when its last reading is older than this. */
+  DEALER_SITE_REREAD_DAYS: wholeNumber(1, 365, 30),
   // The dealer list, the waves and a dealer's no (docs/dealers.md, "The dealer list").
   /** The most dealers one pass writes to, counted over the whole pass, a reopening included. */
   PASS_DEALERS_MAX: wholeNumber(1, 50, 10),
@@ -1019,6 +1045,10 @@ function checkPassSettings(config: Config): void {
 
 /** The dealer list's and the waves' settings, which must agree with each other. */
 function checkDealerListSettings(config: Config): void {
+  if (config.PASS_REACH_DEALERS < config.PASS_REACH_MIN) {
+    // Fewer dealers looked at than must be reachable: the pass could never be offered.
+    throw new SettingsError("PASS_REACH_DEALERS must be at least PASS_REACH_MIN");
+  }
   if (config.PASS_WAVE_SIZE > config.PASS_DEALERS_MAX) {
     throw new SettingsError("PASS_WAVE_SIZE must be at most PASS_DEALERS_MAX");
   }

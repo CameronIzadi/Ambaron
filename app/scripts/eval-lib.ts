@@ -14,6 +14,7 @@ import { and, asc, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { signUpText } from "../src/account/signups.js";
 import type { ModelClient, ModelRequest, ModelResponse } from "../src/agent/model.js";
+import { recordChatHealth } from "../src/alerts/store.js";
 import { type Ambaron, createAmbaron } from "../src/app.js";
 import {
   type Config,
@@ -27,6 +28,7 @@ import { dealerEmails, dealers, dealerThreads, passes } from "../src/db/schema/p
 import {
   actions,
   billingAccounts,
+  conversations,
   customerCards,
   customerIdentities,
   customers,
@@ -39,6 +41,7 @@ import {
   searches,
 } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { ensureDealer, storeSiteReading } from "../src/dealers/directory.js";
 import { openThread } from "../src/dealers/threads.js";
 import type { FakeCar } from "../src/listings/fake.js";
 import { FEE_DISCLOSURES } from "../src/listings/types.js";
@@ -594,6 +597,14 @@ const Step = z.union([
   }),
   z.strictObject({
     /**
+     * The texting provider's word on the buyer's chat, recorded now as its webhook would have it
+     * recorded (recordChatHealth, docs/alerts.md rule 13). At risk or critical with no stretch in
+     * force starts one.
+     */
+    chat_health: z.enum(["healthy", "at_risk", "critical", "opted_out"]),
+  }),
+  z.strictObject({
+    /**
      * The stand-in payment provider's webhook says the buyer's latest Buying Pass checkout was
      * paid, or that it expired unpaid, and the stand-in answers so when code asks.
      */
@@ -631,6 +642,14 @@ const ScenarioFile = z.strictObject({
         plan: z.enum(["free", "plus"]).optional(),
         /** How many of the buyer's texts this month have already been answered by a model. */
         texts_used: z.number().int().min(0).max(1000).optional(),
+        /** PASS_SALES for this scenario. Left out, on, as profileConfig has it. */
+        pass_sales: z.enum(["on", "off"]).optional(),
+        /**
+         * How many of the stand-in listings provider's made-up dealers publish a sales email when
+         * the scenario starts, in the provider's order, so the reach shown before paying can count
+         * them (docs/pass.md). Left out, none: the made-up dealers publish no address.
+         */
+        dealers_with_sales_email: z.number().int().min(0).max(6).optional(),
         steps: z.array(Step).min(1).max(12),
       }),
     )
@@ -1021,6 +1040,34 @@ async function runCheck(stage: Stage, change: Extract<Step, { check: unknown }>[
   ].join("; ");
 }
 
+/**
+ * A chat_health step: the provider's word on the buyer's thread, recorded by the app's own write
+ * as a verified webhook or a send's answer would have it recorded, with the time of now.
+ */
+async function runChatHealth(
+  stage: Stage,
+  status: "healthy" | "at_risk" | "critical" | "opted_out",
+): Promise<string> {
+  const { ambaron, clock, customerId } = stage;
+  const [thread] = await systemRun(ambaron.db, (tx) =>
+    tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.customerId, customerId))
+      .limit(1),
+  );
+  if (!thread) {
+    return "the buyer has no thread, so the provider's word was not recorded";
+  }
+  const recorded = await recordChatHealth(ambaron.db, {
+    where: { customerId, conversationId: thread.id },
+    status,
+    updatedAt: clock.now(),
+    now: clock.now(),
+  });
+  return `the texting provider's word on the chat, ${status}, was ${recorded}`;
+}
+
 /** A payment step: a delivery signed as the provider signs one, through the webhook route. */
 async function runPayment(stage: Stage, what: "paid" | "cancelled"): Promise<string> {
   const { ambaron, clock, customerId } = stage;
@@ -1154,19 +1201,37 @@ async function runDealerEmail(
       if (!pass || !car) {
         return undefined;
       }
-      const theirAddress = `sales-${randomUUID().slice(0, 8)}@dealer.example`;
-      const [dealer] = await tx
-        .insert(dealers)
-        .values({
-          provider: "stand-in",
-          providerRef: car.dealerRef ?? randomUUID(),
-          name: car.dealerName ?? "The dealer",
-          publishedAddress: theirAddress,
-          addressKind: "role",
-          addressVisible: true,
-        })
-        .onConflictDoNothing()
-        .returning({ id: dealers.id });
+      const providerRef = car.dealerRef ?? randomUUID();
+      // The car's dealer may already be on the list with the sales email its site publishes
+      // (dealers_with_sales_email, for the reach shown before paying): the thread is then to that
+      // address, as openDealerThread would open it.
+      const [listed] = await tx
+        .select({ id: dealers.id, publishedAddress: dealers.publishedAddress })
+        .from(dealers)
+        .where(and(eq(dealers.provider, "stand-in"), eq(dealers.providerRef, providerRef)))
+        .limit(1);
+      const theirAddress =
+        listed?.publishedAddress ?? `sales-${randomUUID().slice(0, 8)}@dealer.example`;
+      if (listed && !listed.publishedAddress) {
+        // On the list from the reach's lookup with no address: give it one, as a reading would.
+        await tx
+          .update(dealers)
+          .set({ publishedAddress: theirAddress, addressKind: "role", addressVisible: true })
+          .where(eq(dealers.id, listed.id));
+      }
+      const [dealer] = listed
+        ? [listed]
+        : await tx
+            .insert(dealers)
+            .values({
+              provider: "stand-in",
+              providerRef,
+              name: car.dealerName ?? "The dealer",
+              publishedAddress: theirAddress,
+              addressKind: "role",
+              addressVisible: true,
+            })
+            .returning({ id: dealers.id });
       const made = await openThread(tx, {
         customerId: stage.customerId,
         counterparty: "dealer",
@@ -1382,6 +1447,42 @@ function writtenByModel(body: string, written: readonly string[]): boolean {
   });
 }
 
+/**
+ * Puts the first `count` of the stand-in's made-up dealers on Ambaron's list with a sales email
+ * their site publishes, as a reading of it would store one, so the reach can count them. Their
+ * addresses are on .example and reach nobody.
+ */
+async function publishSalesEmails(ambaron: Ambaron, count: number, at: Date): Promise<void> {
+  for (const made of (ambaron.fakeListings?.dealers ?? []).slice(0, count)) {
+    const dealer = await ensureDealer(ambaron.db, {
+      provider: ambaron.fakeListings?.name ?? "stand-in",
+      providerRef: made.dealer_id,
+      name: made.name,
+      website: made.website,
+    });
+    const host = made.website
+      ? new URL(made.website).hostname.replace(/^www\./, "")
+      : "dealer.example";
+    await storeSiteReading(ambaron.db, dealer.id, {
+      state: "read",
+      stoppedAt: null,
+      reason: null,
+      pages: [made.website ?? `https://${host}/`],
+      address: {
+        address: `sales@${host}`,
+        kind: "role",
+        sourceUrl: `https://${host}/contact`,
+        title: "Sales",
+      },
+      form: null,
+      formByScript: false,
+      siteMaker: null,
+      hiddenAddressSeen: false,
+      readAt: at,
+    });
+  }
+}
+
 export async function runScenario(input: {
   file: ScenarioFile;
   scenario: Scenario;
@@ -1397,7 +1498,11 @@ export async function runScenario(input: {
   const clock = new EvalClock(start);
   // Events wait in the queue until the eval runs them, so that a step can hand in several texts
   // before any is answered, as a buyer who texts quickly would.
-  const ambaron = createAmbaron(input.config, {
+  const config: Config =
+    scenario.pass_sales === undefined
+      ? input.config
+      : { ...input.config, PASS_SALES: scenario.pass_sales };
+  const ambaron = createAmbaron(config, {
     clock,
     inlineQueueMode: "manual",
     ...(input.standIn ? { model: input.standIn } : {}),
@@ -1419,6 +1524,7 @@ export async function runScenario(input: {
     const { messaging } = ambaron.fakes;
     const queue = ambaron.inlineQueue;
     const customerId = await makeBuyer(ambaron, file, scenario, start);
+    await publishSalesEmails(ambaron, scenario.dealers_with_sales_email ?? 0, start);
     const stage: Stage = { ambaron, clock, customerId, labels: new Map() };
     // The buyer's earlier texts, if the scenario gave any, are not part of any step.
     const seenEvents = new Set(
@@ -1660,6 +1766,8 @@ export async function runScenario(input: {
         turn.note = await runPassPayment(stage, step.pass_payment);
       } else if ("dealer_email" in step) {
         turn.note = await runDealerEmail(stage, step.dealer_email, `${scenario.id}-${index}`);
+      } else if ("chat_health" in step) {
+        turn.note = await runChatHealth(stage, step.chat_health);
       } else {
         turn.note = await runPayment(stage, step.payment);
       }
@@ -1890,6 +1998,9 @@ function stepWords(step: Step): string {
   }
   if ("dealer_email" in step) {
     return `**[${step.dealer_email.from === "stranger" ? "Someone from another domain writes to the dealer thread's address" : "The dealer writes"}]**\n\n> ${step.dealer_email.text.replace(/\n/g, "\n> ")}`;
+  }
+  if ("chat_health" in step) {
+    return `**[The texting provider reports the buyer's chat as ${step.chat_health.replace("_", " ")}]**`;
   }
   if ("pass_payment" in step) {
     return step.pass_payment === "paid"
