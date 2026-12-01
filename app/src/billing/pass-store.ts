@@ -1647,6 +1647,54 @@ export async function keepNoticeIfStopped(
   });
 }
 
+/**
+ * For the two timers about a pass's end: a text the texting provider refused, because the buyer
+ * opted out there (RecipientOptedOut) or for any other definite reason, is kept for the buyer's
+ * catch-up and never offered again by itself, as a notice about money is (docs/pass.md, rule 14)
+ * and as a dealer's news is (src/dealers/news.ts). A text the outbox ended before the provider was
+ * asked (`heldBefore`, the outbox's own fixed words) is left to the timer pass, which plans it
+ * again while its window is open. As the owner under the buyer's lock. Says whether it kept it.
+ */
+export async function keepRefusedPassText(
+  db: Db,
+  input: {
+    customerId: string;
+    passId: string;
+    kind: "pass_ending" | "pass_ended";
+    /** The key of the timer's text (timerTextKey). */
+    actionKey: string;
+    heldBefore: readonly string[];
+  },
+): Promise<boolean> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const [text] = await tx
+      .select({ status: actions.status, error: actions.error })
+      .from(actions)
+      .where(
+        and(eq(actions.customerId, input.customerId), eq(actions.idempotencyKey, input.actionKey)),
+      )
+      .limit(1);
+    if (text?.status !== "failed" || input.heldBefore.includes(text.error ?? "")) {
+      return false;
+    }
+    const [pass] = await tx
+      .select({ id: passes.id })
+      .from(passes)
+      .where(and(eq(passes.id, input.passId), eq(passes.customerId, input.customerId)))
+      .limit(1);
+    if (!pass) {
+      return false;
+    }
+    await keepPassNotice(tx, {
+      customerId: input.customerId,
+      passId: input.passId,
+      kind: input.kind,
+    });
+    return true;
+  });
+}
+
 /** A refund of a pass's that is the company's to act on, as `npm run passes -- owed` lists it. */
 export interface RefundForOwner {
   passId: string;

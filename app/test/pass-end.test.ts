@@ -292,6 +292,43 @@ describe("the texts about a pass's end", () => {
     ]);
   });
 
+  it("keeps a notice the provider refused because the buyer opted out there, never sends it again by itself, and tells it once at their next text", async () => {
+    const h = harness(database, { script: passScript });
+    const { phone, customerId } = await buyer(h);
+    const passId = await livePass(h, customerId, "5 days");
+    // The provider holds an opt-out for the number that Ambaron's own switch does not know of.
+    h.messaging.optOutAtProvider(phone);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const before = h.messaging.bodies(phone).length;
+    const notice = passEndingText(await endsAt(h, passId), "America/New_York", settings);
+    const refused = () =>
+      h.messaging.refusedAsOptedOut
+        .filter((entry) => entry.message.to === phone)
+        .map((entry) => entry.message.body);
+    await h.ambaron.housekeeping();
+    expect(refused()).toEqual([notice]);
+    // No timer is planned again for it, however many days of its window are left.
+    for (const hours of [1, 24, 48]) {
+      h.clock.advanceMinutes(hours * 60);
+      await h.ambaron.housekeeping();
+    }
+    expect(refused()).toEqual([notice]);
+    expect(h.messaging.bodies(phone).length).toBe(before);
+    // The buyer's next text lifts the provider's block: the catch-up tells it, before the model.
+    await h.text(phone, "anything new?");
+    expect(h.messaging.bodies(phone).slice(before)).toEqual([
+      `${HELD_NOTICES_OPENING}\n${notice}`,
+      "hi",
+    ]);
+    await h.text(phone, "ok");
+    expect(h.messaging.bodies(phone).slice(before)).toEqual([
+      `${HELD_NOTICES_OPENING}\n${notice}`,
+      "hi",
+      "hi",
+    ]);
+    expect(refused()).toEqual([notice]);
+  });
+
   it("holds the notice through the buyer's quiet hours and sends it once they are over", async () => {
     const h = harness(database, { script: passScript });
     const { phone, customerId } = await buyer(h);

@@ -6,15 +6,27 @@
 // The timer pass plans them (src/timers/sweep.ts); nothing here writes a timer.
 
 import { eq, sql } from "drizzle-orm";
+import { PASS_TIMER_HELD, STALE_REASON, UNASKED_HELD } from "../actions/outbox.js";
 import type { Db, Tx } from "../db/client.js";
 import { passes } from "../db/schema/pass.js";
 import { customers, type TimerKind } from "../db/schema.js";
 import { type KindHandler, sendTimerText, type TimerSendDeps } from "../timers/handlers.js";
 import { PASS_ENDED_TEXT_DAYS, PASS_NOTICE_LAST_HOURS } from "../timers/sweep.js";
-import { keepNoticeIfStopped } from "./pass-store.js";
+import { timerTextKey } from "../timers/unasked.js";
+import { keepNoticeIfStopped, keepRefusedPassText } from "./pass-store.js";
 import { PASS_ENDED_TEXT, type PassSettings, passEndingText } from "./pass-wording.js";
 
 const HOUR_MS = 3_600_000;
+
+/**
+ * Why the outbox ended a timer's text before the provider was asked: its own fixed words. Such a
+ * text is planned again by the timer pass; any other failed text was refused by the provider.
+ */
+const HELD_BEFORE_THE_PROVIDER: readonly string[] = [
+  ...Object.values(UNASKED_HELD),
+  STALE_REASON,
+  PASS_TIMER_HELD,
+];
 
 /** The pass a timer is about, as the timer pass wrote it, or undefined. */
 function passIdOf(data: Record<string, unknown>): string | undefined {
@@ -48,8 +60,9 @@ export function passTimerHandlers(
 ): Partial<Record<TimerKind, KindHandler>> {
   /**
    * For a buyer who said STOP, the text is kept for their catch-up and not written (docs/pass.md,
-   * rule 14); one the outbox held at its claim for a STOP since is kept the same way. Nothing of
-   * it is dropped.
+   * rule 14); one the outbox held at its claim for a STOP since is kept the same way, and so is
+   * one the texting provider refused (because the buyer opted out there, or for any other definite
+   * reason), which is never offered again by itself. Nothing of it is dropped.
    */
   const keptOr =
     (kind: "pass_ending" | "pass_ended", send: KindHandler): KindHandler =>
@@ -64,6 +77,19 @@ export function passTimerHandlers(
       }
       const outcome = await send(scope, timer);
       if (outcome === "skipped: unasked texts are off" && (await keep())) {
+        return KEPT_FOR_CATCH_UP;
+      }
+      if (
+        outcome === "not sent: the text failed" &&
+        passId &&
+        (await keepRefusedPassText(deps.db, {
+          customerId: scope.customerId,
+          passId,
+          kind,
+          actionKey: timerTextKey(timer.id),
+          heldBefore: HELD_BEFORE_THE_PROVIDER,
+        }))
+      ) {
         return KEPT_FOR_CATCH_UP;
       }
       return outcome;
