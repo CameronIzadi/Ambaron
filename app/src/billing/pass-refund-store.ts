@@ -70,6 +70,12 @@ export function passRefundKey(passId: string, send: number): string {
   return idempotencyKey("pass-refund-send", passId, send);
 }
 
+/**
+ * What applied the payment that made a pass live: the provider's verified delivery, the buyer's own
+ * ask for the pass (start_buying_pass settling an earlier checkout), or housekeeping's reconcile.
+ */
+export type PassAppliedBy = "delivery" | "ask" | "reconcile";
+
 /** The key of a text about a pass the buyer did not ask for, one of each kind for a pass. */
 export function passNoticeKey(passId: string, kind: PassNoticeKind): string {
   return idempotencyKey("pass-notice", passId, kind);
@@ -90,8 +96,11 @@ export async function recordPassNotice(
     passId: string;
     kind: PassNoticeKind;
     body: string;
-    /** The live text is tagged unasked too, so the outbox's shared hold applies to it. */
-    unasked?: boolean | undefined;
+    /**
+     * For the live text: what applied the payment (MessagePayload.passNotice.appliedBy), which
+     * decides whether it waits for the end of the buyer's quiet hours.
+     */
+    appliedBy?: PassAppliedBy | undefined;
   },
 ): Promise<ActionRow | undefined> {
   const { action, created } = await outbox.record(tx, {
@@ -102,8 +111,11 @@ export async function recordPassNotice(
       conversationId: await ensureCustomerConversation(tx, input.customerId),
       body: input.body,
       notice: true,
-      passNotice: { passId: input.passId, kind: input.kind },
-      ...(input.unasked ? { unasked: true } : {}),
+      passNotice: {
+        passId: input.passId,
+        kind: input.kind,
+        ...(input.appliedBy ? { appliedBy: input.appliedBy } : {}),
+      },
     },
     status: "approved",
     grant: allowMessageToCustomer("a fixed text about the buyer's Buying Pass"),

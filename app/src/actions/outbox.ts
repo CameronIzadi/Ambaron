@@ -1190,6 +1190,15 @@ export class Outbox {
     if (await this.deps.passTextsWaitOnPacing?.(tx, { customerId, timezone, now })) {
       return end(MONEY_NOTICE_PACED);
     }
+    // The live text answers a payment the buyer just made: applied from the provider's delivery or
+    // the buyer's own ask, it goes at once at any hour. Found by housekeeping's reconcile (a lost
+    // delivery, perhaps a day later), it waits for the morning as the notices about money do.
+    if (
+      about.kind === "pass_live" &&
+      (about.appliedBy === "delivery" || about.appliedBy === "ask")
+    ) {
+      return undefined;
+    }
     return isQuiet(now, timezone, this.deps.quietHours) ? "wait" : undefined;
   }
 

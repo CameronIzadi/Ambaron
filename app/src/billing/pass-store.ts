@@ -49,6 +49,7 @@ import { type PassNoticeFacts, passNoticeStillTrue } from "./pass-notice-truth.j
 import {
   keepPassNotice,
   openRefund,
+  type PassAppliedBy,
   passNoticeKey,
   REFUND_KEY_HOURS,
   type RefundRow,
@@ -2172,6 +2173,11 @@ export interface PassApplied {
   refund?: ActionRow | undefined;
   /** The money notices this answer recorded, to send now. */
   texts?: ActionRow[] | undefined;
+  /**
+   * True when this answer made an offered pass live: the caller then makes the plan of first
+   * emails and sends it for the buyer's approval (src/billing/pass-plan.ts).
+   */
+  madeLive?: true | undefined;
 }
 
 /** The key of the text that tells the buyer a pass is live: from the pass, so it is written once. */
@@ -2219,6 +2225,12 @@ export async function applyPassAnswer(
     now: Date;
     /** The ladder of pacing, for newsWaitsOnPacing. Left out, the provider's documented one. */
     pacing?: PacingSettings | undefined;
+    /**
+     * What prompted this ask: the provider's delivery, the buyer's own ask, or housekeeping's
+     * reconcile. Carried on the live text (MessagePayload.passNotice.appliedBy). Left out, the
+     * reconcile's, which waits for the end of the buyer's quiet hours.
+     */
+    appliedBy?: PassAppliedBy | undefined;
   },
 ): Promise<PassApplied> {
   const { present } = input;
@@ -2479,18 +2491,21 @@ export async function applyPassAnswer(
         passId: input.passId,
         kind: "pass_live",
       });
-      return { applied: true, status: "live" };
+      return { applied: true, status: "live", madeLive: true };
     }
-    // It comes from the provider's delivery, not from the buyer's message: a text the buyer did
-    // not ask for, held for STOP and the night and kept for the catch-up (docs/pass.md, rule 14).
+    // A payment's confirmation, which answers what the buyer just did: not tagged unasked, so the
+    // day's cap and the ladder do not count it. Kept for a buyer who said STOP (holdPassNotice), and
+    // sent at once at any hour when a delivery or the buyer's own ask applied the payment; when
+    // housekeeping's reconcile found it, it waits for the end of the buyer's quiet hours, as the
+    // notices about money do (docs/pass.md, rule 14).
     const action = await recordPassNotice(tx, outbox, {
       customerId: input.customerId,
       passId: input.passId,
       kind: "pass_live",
       body: passLiveText(made.endsAt, buyer?.timezone ?? "", input.settings),
-      unasked: true,
+      appliedBy: input.appliedBy ?? "reconcile",
     });
-    return { applied: true, status: "live", text: action };
+    return { applied: true, status: "live", text: action, madeLive: true };
   });
 }
 

@@ -19,6 +19,7 @@ import type { PacingSettings } from "../timers/pacing.js";
 import { eventArrival, type ReachCounts, recordPassAskIn, type StoredReach } from "./pass-asks.js";
 import { recordPassDecision } from "./pass-decide.js";
 import { countMembers, type PassReach, type ReachResult } from "./pass-reach.js";
+import type { PassAppliedBy } from "./pass-refund-store.js";
 import {
   applyPassAnswer,
   askToEndPass,
@@ -291,7 +292,9 @@ export class Passes implements PassEvents, PassLinks {
       if (lookupSeq === undefined) {
         continue;
       }
-      const done = await this.askAndApply(payments, pass, lookupSeq, conversationId);
+      const done = await this.askAndApply(payments, pass, lookupSeq, conversationId, {
+        appliedBy: "delivery",
+      });
       replied = (await this.sendWhatWasRecorded(scope, done)) || replied;
     }
     return { replied };
@@ -331,7 +334,9 @@ export class Passes implements PassEvents, PassLinks {
         const conversationId = await scope.run((tx) =>
           ensureCustomerConversation(tx, pass.customerId),
         );
-        const result = await this.askAndApply(payments, pass, lookupSeq, conversationId);
+        const result = await this.askAndApply(payments, pass, lookupSeq, conversationId, {
+          appliedBy: "reconcile",
+        });
         if (!result.asked) {
           done.postponed += 1;
           console.warn(
@@ -454,7 +459,9 @@ export class Passes implements PassEvents, PassLinks {
       if (lookupSeq === undefined) {
         continue;
       }
-      const done = await this.askAndApply(payments, pass, lookupSeq, conversationId);
+      const done = await this.askAndApply(payments, pass, lookupSeq, conversationId, {
+        appliedBy: "reconcile",
+      });
       await this.sendWhatWasRecorded(scope, done);
     }
   }
@@ -528,8 +535,10 @@ export class Passes implements PassEvents, PassLinks {
     }
     const scope = customerScope(this.deps.db, customerId);
     const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
+    // The buyer's own ask: the live text, if this makes the pass live, goes at once.
     const result = await this.askAndApply(payments, offered, lookupSeq, conversationId, {
       expireOpen: true,
+      appliedBy: "ask",
     });
     if (!result.asked || !result.applied) {
       return { kind: "unchecked" };
@@ -644,7 +653,7 @@ export class Passes implements PassEvents, PassLinks {
     pass: StoredPass,
     lookupSeq: number,
     conversationId: string,
-    options: { expireOpen?: boolean } = {},
+    options: { expireOpen?: boolean; appliedBy: PassAppliedBy },
   ): Promise<{
     asked: boolean;
     applied?: boolean;
@@ -708,6 +717,7 @@ export class Passes implements PassEvents, PassLinks {
       again: minutesFrom(this.deps.clock.now(), OFFER_ASK_AGAIN_MINUTES),
       now: this.deps.clock.now(),
       pacing: this.deps.pacing,
+      appliedBy: options.appliedBy,
     });
     return { asked: true, ...result, present };
   }
