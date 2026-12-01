@@ -239,6 +239,20 @@
       "when": 1796160144292,
       "tag": "0033_waitlist_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796164327498,
+      "tag": "0034_event_retry_at_and_failure_cause",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796164332821,
+      "tag": "0035_event_failure_cause_check",
+      "breakpoints": true
     }
   ]
 }

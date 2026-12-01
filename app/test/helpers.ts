@@ -215,6 +215,12 @@ export function harness(
     gates?: readonly MessageGate[];
     /** Whether the Buying Pass allows dealer outreach, in place of the app's answer, which is no. */
     dealerOutreach?: DealerOutreach;
+    /**
+     * The random numbers that spread a failed event's next try. Left out, always 0.5, which
+     * spreads nothing: the second try comes exactly RETRY_SECOND_TRY_SECONDS after a failed
+     * first, and the provider's Retry-After gets a tenth on top.
+     */
+    retrySpread?: () => number;
   } = {},
 ): Harness {
   const clock = new ManualClock();
@@ -249,6 +255,7 @@ export function harness(
     welcome: options.welcome === true,
     ...(options.gates ? { gates: options.gates } : {}),
     ...(options.dealerOutreach ? { dealerOutreach: options.dealerOutreach } : {}),
+    retrySpread: options.retrySpread ?? (() => 0.5),
   });
   if (!ambaron.fakes) {
     throw new Error("the test harness expects the stand-in providers");

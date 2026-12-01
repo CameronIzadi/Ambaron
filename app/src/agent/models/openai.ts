@@ -1,5 +1,13 @@
 import { declareForStrictMode } from "../arguments.js";
-import type { ModelClient, ModelMessage, ModelRequest, ModelResponse, ToolCall } from "../model.js";
+import {
+  type ModelClient,
+  type ModelFailureCause,
+  type ModelMessage,
+  type ModelRequest,
+  ModelRequestFailed,
+  type ModelResponse,
+  type ToolCall,
+} from "../model.js";
 
 export interface OpenAIModelOptions {
   apiKey: string;
@@ -13,6 +21,8 @@ export interface OpenAIModelOptions {
   maxOutputTokens?: number;
   /** What requests are sent with. Tests pass their own, so nothing reaches the network. */
   fetch?: typeof fetch;
+  /** The time a Retry-After given as a date is read against, in milliseconds. For tests. */
+  now?: () => number;
 }
 
 type InputItem =
@@ -96,6 +106,26 @@ const KNOWN_STATUSES = ["completed", "failed", "in_progress", "cancelled", "queu
  *
  * The effort and output cap parameters (`reasoning.effort`, `max_output_tokens`) and the
  * `incomplete` status follow OpenAI's reference as read on 2026-11-14.
+ *
+ * WHY A REQUEST FAILED (`ModelRequestFailed`, src/agent/model.ts) follows OpenAI's own guides as
+ * read on 2026-12-01 (developers.openai.com/api/docs/guides/error-codes and .../rate-limits), and
+ * NO ERROR ANSWER OF ANY KIND HAS MET THE LIVE API: every status, body and header below is the
+ * guides' word, met only by this file's tests. What the guides say: 401 is a wrong, revoked or
+ * unauthorised key, an organisation the account is not in, or an address outside the project's
+ * allowlist, and 403 a country, region or territory not supported: both `key_refused`. A 429 is
+ * a rate limit ("Rate limit reached for requests", or "Slow down", `error.code` `slow_down`), or
+ * credits, quota or a spend limit used up, told apart by `error.code`
+ * (`credit_balance_exhausted`, `organization_spend_limit_exceeded`,
+ * `project_spend_limit_exceeded`, `organization_usage_limit_exceeded`; "For billing-related
+ * errors, inspect `error.code`"), where "the broader `error.type` can still be
+ * `insufficient_quota`" and the rate-limits guide's samples test `error.code` for
+ * `insufficient_quota`: any of those is `quota_spent`, any other 429 `rate_limited`. 500 is "Issue
+ * on our servers" and 503 "Model temporarily overloaded": `provider_down`. The error-codes guide
+ * has no entry for 404; it is read as `model_unknown`, a model's name the provider does not have,
+ * which is our own guess and not the guide's. Retry-After is "the minimum number of seconds to
+ * wait" and "may be present on 429 responses caused by a temporary rate limit" and on a 503; the
+ * guide gives no HTTP date form, but its samples read one, so both are read. Retrying a quota
+ * error "won't restore API access".
  */
 export class OpenAIModel implements ModelClient {
   private readonly baseUrl: string;
@@ -115,16 +145,47 @@ export class OpenAIModel implements ModelClient {
     // fixed and the original is not kept as a cause.
     const response = await this.post(send, ours, request);
     if (!response) {
-      throw new Error(
-        ours.aborted
-          ? "the model request could not be completed (timed out)"
-          : "the model request could not be completed",
-      );
+      throw ours.aborted
+        ? new ModelRequestFailed(
+            "the model request could not be completed (timed out)",
+            "timed_out",
+          )
+        : new ModelRequestFailed("the model request could not be completed", "not_completed");
     }
     if (!response.ok) {
-      throw new Error(`the model request failed with status ${response.status}`);
+      throw await this.refusal(response, ours);
     }
     return this.read(response);
+  }
+
+  /**
+   * Why the provider answered with an error status, and its Retry-After when it gave one on a 429
+   * or a 503 (OpenAI's error-codes and rate-limits guides, read 2026-12-01). The message is the
+   * same fixed sentence for every status. Only a 429's body is read, at most QUOTA_BODY_MAX_BYTES
+   * of it and inside the request's own time limit (`signal`), and only its error's code and type
+   * are looked at, each compared whole with QUOTA_SPENT: nothing of the body is repeated, stored or
+   * logged.
+   */
+  private async refusal(response: Response, signal: AbortSignal): Promise<ModelRequestFailed> {
+    const message = `the model request failed with status ${response.status}`;
+    const status = response.status;
+    const waitFor =
+      status === 429 || status === 503
+        ? readRetryAfter(response.headers.get("retry-after"), (this.options.now ?? Date.now)())
+        : undefined;
+    let failure: ModelFailureCause;
+    if (status === 401 || status === 403) {
+      failure = "key_refused";
+    } else if (status === 404) {
+      failure = "model_unknown";
+    } else if (status === 429) {
+      failure = (await quotaSpent(response, signal)) ? "quota_spent" : "rate_limited";
+    } else if (status >= 500) {
+      failure = "provider_down";
+    } else {
+      failure = "other";
+    }
+    return new ModelRequestFailed(message, failure, waitFor);
   }
 
   /** The request. Undefined when it could not be completed, whatever the reason. */
@@ -283,6 +344,145 @@ export class OpenAIModel implements ModelClient {
 }
 
 const MALFORMED_ITEM = "the model's response had an output item that was unfinished or malformed";
+
+/**
+ * The values of a 429's `error.code` that mean the account's credits, quota or spend limit is used
+ * up, as OpenAI's error-codes guide lists them on 2026-12-01 (and `insufficient_quota`, which its
+ * rate-limits guide's code samples test `error.code` for and its error-codes guide names as the
+ * `error.type` such an error can still carry). Retrying any of them "won't restore API access".
+ */
+const QUOTA_SPENT: ReadonlySet<string> = new Set([
+  "insufficient_quota",
+  "credit_balance_exhausted",
+  "organization_spend_limit_exceeded",
+  "project_spend_limit_exceeded",
+  "organization_usage_limit_exceeded",
+]);
+
+/**
+ * The most of a 429's body that is read. OpenAI's error bodies are a few hundred bytes; a longer
+ * one is not read through, and is taken for a plain rate limit.
+ */
+export const QUOTA_BODY_MAX_BYTES = 64 * 1024;
+
+/**
+ * Whether a 429's body says the quota is spent: its `error.code`, or its `error.type`, is on
+ * QUOTA_SPENT. Anything else is a rate limit: a body that is not JSON, one over
+ * QUOTA_BODY_MAX_BYTES, by its declared length or as it is read, and one still unread when the
+ * request's own time limit runs out. The body is read here and dropped: nothing of it leaves this
+ * function but the yes or no.
+ */
+async function quotaSpent(response: Response, signal: AbortSignal): Promise<boolean> {
+  try {
+    const text = await boundedText(response, signal, QUOTA_BODY_MAX_BYTES);
+    if (text === undefined) {
+      return false;
+    }
+    const parsed: unknown = JSON.parse(text);
+    if (!isRecord(parsed) || !isRecord(parsed.error)) {
+      return false;
+    }
+    const { code, type } = parsed.error;
+    return (
+      (typeof code === "string" && QUOTA_SPENT.has(code)) ||
+      (typeof type === "string" && type === "insufficient_quota")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * At most `max` bytes of a body as text, read from its stream and given up as soon as the stream
+ * passes `max` or `signal` (the request's own time limit) ends it. Undefined then, and when the
+ * body declares a longer `content-length` or cannot be read: the reader is cancelled either way.
+ */
+async function boundedText(
+  response: Response,
+  signal: AbortSignal,
+  max: number,
+): Promise<string | undefined> {
+  const body = response.body;
+  const declared = Number(response.headers.get("content-length") ?? Number.NaN);
+  if (!body || (Number.isFinite(declared) && declared > max)) {
+    await body?.cancel().catch(() => undefined);
+    return undefined;
+  }
+  const reader = body.getReader();
+  const ended = new Promise<"ended">((resolve) => {
+    if (signal.aborted) {
+      resolve("ended");
+    } else {
+      signal.addEventListener("abort", () => resolve("ended"), { once: true });
+    }
+  });
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const next = await Promise.race([reader.read(), ended]);
+      if (next === "ended") {
+        return undefined;
+      }
+      if (next.done) {
+        break;
+      }
+      total += next.value.byteLength;
+      if (total > max) {
+        return undefined;
+      }
+      parts.push(next.value);
+    }
+  } catch {
+    return undefined;
+  } finally {
+    reader.cancel().catch(() => undefined);
+  }
+  return new TextDecoder().decode(Buffer.concat(parts));
+}
+
+/**
+ * The longest wait the adapter reports, in seconds: a day. A longer Retry-After is still a wait,
+ * and is reported as this, which the runner cuts to RETRY_AFTER_MAX_SECONDS in its turn.
+ */
+export const RETRY_AFTER_LONGEST_SECONDS = 86_400;
+/** A number of seconds of any length, whole or with a fraction, 0 or more. */
+const RETRY_AFTER_SECONDS = /^[0-9]+(\.[0-9]+)?$/;
+/**
+ * An HTTP date in the one form RFC 9110 says a sender generates (IMF-fixdate). The two obsolete
+ * forms a recipient may also read (RFC 850's and asctime's) are ignored on purpose: such a header
+ * gives no wait, and the event waits by our own spacing (nextTryAt in src/agent/runner.ts).
+ */
+const RETRY_AFTER_DATE =
+  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$/;
+
+/**
+ * The provider's Retry-After as a whole number of seconds from `now`, rounded up and at most
+ * RETRY_AFTER_LONGEST_SECONDS: a number of seconds, or an HTTP date that is a real date (written
+ * back by toUTCString it is the same text, so "31 Feb" is refused; a date already past is a wait of
+ * 0). Undefined when there is no header or it cannot be read as a wait from 0 seconds up. Only the
+ * number leaves here.
+ */
+export function readRetryAfter(value: string | null, now: number): number | undefined {
+  if (value === null) {
+    return undefined;
+  }
+  const text = value.trim();
+  if (RETRY_AFTER_SECONDS.test(text)) {
+    const seconds = Math.ceil(Number(text));
+    return Number.isFinite(seconds)
+      ? Math.min(seconds, RETRY_AFTER_LONGEST_SECONDS)
+      : RETRY_AFTER_LONGEST_SECONDS;
+  }
+  if (RETRY_AFTER_DATE.test(text)) {
+    const at = Date.parse(text);
+    if (!Number.isFinite(at) || new Date(at).toUTCString() !== text) {
+      return undefined;
+    }
+    return Math.min(Math.max(0, Math.ceil((at - now) / 1000)), RETRY_AFTER_LONGEST_SECONDS);
+  }
+  return undefined;
+}
 
 /** OpenAI's own rule for a function's name. */
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;

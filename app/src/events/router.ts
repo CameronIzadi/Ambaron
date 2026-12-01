@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { claimSignUpWithTime, isSignUpCode, SIGNUP_CODE_SHAPE } from "../account/signups.js";
 import { listFromClaim, lockCap, mayJoinAtClaim } from "../account/waitlist.js";
 import { DefiniteFailure, type MessagingAdapter, RecipientOptedOut } from "../channels/types.js";
@@ -601,9 +601,13 @@ export class Router {
    * There is no limit on attempts here on purpose. The runner counts them when it claims
    * the event, and it is the runner that gives up and tells the buyer. An event left out here
    * after its last run died would sit unfinished for ever, and the buyer would never hear.
+   *
+   * A failed event is queued only once its next try is due (`retry_at`, rule 7): its job would
+   * otherwise only throw that it is too soon. A failed row with no time is due as before.
    */
   async requeueStale(olderThanMinutes = 5): Promise<number> {
-    const now = this.deps.clock.now().getTime();
+    const at = this.deps.clock.now();
+    const now = at.getTime();
     const cutoff = new Date(now - olderThanMinutes * 60_000);
     const deadClaim = new Date(now - STALE_CLAIM_MINUTES * 60_000);
     const stale = await systemRun(this.deps.db, (tx) =>
@@ -613,7 +617,12 @@ export class Router {
         .where(
           or(
             and(eq(events.status, "received"), lt(events.receivedAt, cutoff)),
-            and(inArray(events.status, ["processing", "failed"]), lt(events.claimedAt, deadClaim)),
+            and(eq(events.status, "processing"), lt(events.claimedAt, deadClaim)),
+            and(
+              eq(events.status, "failed"),
+              lt(events.claimedAt, deadClaim),
+              or(isNull(events.retryAt), lte(events.retryAt, at)),
+            ),
           ),
         ),
     );
@@ -628,22 +637,28 @@ export class Router {
   }
 
   /**
-   * The buyers with an event nobody holds, by their oldest such event, for the worker pool's
-   * poll (src/workflows/pool.ts): an event stored more than POLL_HEAD_START_SECONDS ago that
-   * no run has claimed, one that failed longer ago than the runner's cooldown (passed in,
-   * because the runner already imports from here), and one whose run has not renewed its
-   * hold for STALE_CLAIM_MINUTES. This is what makes the events table the queue: whatever a
-   * crash, a deploy or a failed try left behind is found here, by any server.
+   * The buyers whose oldest unfinished event can be started now, for the worker pool's poll
+   * (src/workflows/pool.ts): an event stored more than POLL_HEAD_START_SECONDS ago that no run
+   * has claimed (or that a stop let go of), a failed one whose next try is due (its `retry_at`,
+   * or for a row with none `retryCooldownSeconds` after its claim, passed in because the runner
+   * already imports from here), and one whose run has not renewed its hold for
+   * STALE_CLAIM_MINUTES. This is what makes the events table the queue: whatever a crash, a
+   * deploy or a failed try left behind is found here, by any server.
+   *
+   * Only the buyer's oldest unfinished event is looked at (rule 7: a later event never overtakes
+   * an earlier one). A buyer whose oldest is a failed event not yet due is not handed back,
+   * whatever waits behind it: their job could only throw that it is too soon, every five seconds
+   * for minutes. Nor is a buyer with an event a live run holds: their job would stop at it.
    *
    * The times are the router's clock, not the database's, as in requeueStale, so a test's
    * clock moves them.
    */
   async waitingCustomers(retryCooldownSeconds: number, most = WAITING_PER_POLL): Promise<string[]> {
-    const now = this.deps.clock.now().getTime();
+    const at = this.deps.clock.now();
+    const now = at.getTime();
     const storedBefore = new Date(now - POLL_HEAD_START_SECONDS * 1000);
     const failedBefore = new Date(now - retryCooldownSeconds * 1000);
     const deadClaim = new Date(now - STALE_CLAIM_MINUTES * 60_000);
-    const oldest = sql`min(${events.arrival})`;
     const found = await systemRun(this.deps.db, (tx) =>
       tx
         .select({ customerId: events.customerId })
@@ -653,17 +668,24 @@ export class Router {
             isNotNull(events.customerId),
             or(
               and(eq(events.status, "received"), lt(events.receivedAt, storedBefore)),
-              and(eq(events.status, "failed"), lt(events.claimedAt, failedBefore)),
+              and(
+                eq(events.status, "failed"),
+                or(
+                  lte(events.retryAt, at),
+                  and(isNull(events.retryAt), lte(events.claimedAt, failedBefore)),
+                ),
+              ),
               and(eq(events.status, "processing"), lt(events.claimedAt, deadClaim)),
             ),
+            // The buyer's oldest unfinished event: none of theirs came before it.
+            sql`not exists (select 1 from ${events} earlier where earlier.customer_id = ${events.customerId} and earlier.status in ('received', 'failed', 'processing') and earlier.arrival < ${events.arrival})`,
             // A buyer with an event a live run holds cannot be started now: their job would
             // stop at that event. Left out, so that they do not fill the poll's bound and keep
             // a buyer who can run waiting behind them.
             sql`not exists (select 1 from ${events} held where held.customer_id = ${events.customerId} and held.status = 'processing' and held.claimed_at >= ${deadClaim.toISOString()}::timestamptz)`,
           ),
         )
-        .groupBy(events.customerId)
-        .orderBy(oldest)
+        .orderBy(events.arrival)
         .limit(most),
     );
     return found.flatMap((row) => (row.customerId ? [row.customerId] : []));

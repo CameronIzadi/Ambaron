@@ -185,6 +185,8 @@ describe("one timer, one event, one text", () => {
     expect(h.messaging.bodies(phone)).toEqual([]);
     expect((await allTimers(h))[0]?.handledAt).toBeNull();
 
+    // The second try is made at its time: the claim takes a failed event only once it is due.
+    h.clock.advanceMinutes(30 / 60);
     const again = await h.ambaron.runner.processEvent(event?.id ?? "");
     expect(again).toMatchObject({ status: "done", steps: 0, replied: true });
     expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING]);
