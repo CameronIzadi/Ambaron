@@ -449,6 +449,34 @@ interface DeletionRow {
   waitingReason: string | null;
 }
 
+/** One unfinished deletion, as `npm run deletions` prints it: our own id, times and fixed words. */
+export interface UnfinishedDeletion {
+  id: string;
+  requestedAt: Date;
+  step: WaitingStep;
+  waitingReason: string | null;
+  stuckAt: Date | null;
+}
+
+/** Every unfinished deletion, oldest first, for the command. At most `limit`. Nothing of a buyer. */
+export async function unfinishedDeletions(db: Db, limit = 200): Promise<UnfinishedDeletion[]> {
+  const rows = await systemRun(db, (tx) =>
+    tx
+      .select({
+        id: deletions.id,
+        requestedAt: deletions.requestedAt,
+        step: deletions.step,
+        waitingReason: deletions.waitingReason,
+        stuckAt: deletions.stuckAt,
+      })
+      .from(deletions)
+      .where(ne(deletions.step, "done"))
+      .orderBy(asc(deletions.requestedAt), asc(deletions.id))
+      .limit(limit),
+  );
+  return rows.flatMap((row) => (row.step === "done" ? [] : [{ ...row, step: row.step }]));
+}
+
 /** The steps after the door, in order. */
 const STEP_ORDER: readonly WaitingStep[] = ["provider", "last_text", "rows"];
 
