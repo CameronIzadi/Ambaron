@@ -75,10 +75,8 @@ export interface PaymentsAdapter {
     paymentMethodId: string;
   }): Promise<void>;
   deleteCustomer(input: { providerCustomerId: string }): Promise<void>;
-  customerPresence(input: {
-    providerCustomerId: string;
-  }): Promise<"present" | "gone" | "not_known">;
-  // and the Buying Pass's calls, its refunds among them (docs/pass.md)
+  customerPresence(input: { providerCustomerId: string }): Promise<"present" | "gone">;
+  // and the Buying Pass's three calls (docs/pass.md)
 }
 
 export interface PresentState {
@@ -225,7 +223,7 @@ Five more columns let the account page act once ("Managing Plus on the account p
 - `card_setup_id` and `card_setup_applied_at`: the last card set-up the card page made for the buyer, and when its card was given to the subscription. A new set-up replaces the id and clears the time; the time is written only while the id is still that set-up's.
 - `change_pending_until`: set to sixty seconds ahead while a cancel, a keep or a card is being sent, only when it is unset or has passed, and cleared by the same call when it ends, unless a request it sent has an outcome that is still unknown: then it runs out by itself.
 
-A binding of another provider's that is replaced (rule 8) is written with all five cleared. No grant for the run role on that table. The code holds a provider customer to one buyer and a subscription to one buyer by itself (rule 8); unique indexes on `(provider, provider_customer_id)` and `(provider, provider_subscription_id)` are a backstop. The migration is `drizzle/0032_website_plan_and_google.sql`, which also makes the waitlist (`docs/waitlist.md`) and the Google links (`docs/account.md`).
+A binding of another provider's that is replaced (rule 8) is written with all five cleared. No grant for the run role on that table. The code holds a provider customer to one buyer and a subscription to one buyer by itself (rule 8); unique indexes on `(provider, provider_customer_id)` and `(provider, provider_subscription_id)` are a backstop. The migration is `drizzle/0032_website_and_plan.sql`, which also makes the waitlist (`docs/waitlist.md`).
 
 The page and the chat share one payable checkout for Plus. The page sells none beside a subscription the provider names, when asked, as giving Plus or as overdue; the chat sells none beside one stored as Plus or as overdue (rule 11), and does not ask the provider first. A second subscription made any other way is not prevented ("Known limits").
 

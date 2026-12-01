@@ -229,22 +229,29 @@
     {
       "idx": 32,
       "version": "7",
-      "when": 1796160866379,
-      "tag": "0032_website_plan_and_google",
+      "when": 1796160138699,
+      "tag": "0032_website_and_plan",
       "breakpoints": true
     },
     {
       "idx": 33,
       "version": "7",
-      "when": 1796160889006,
+      "when": 1796160144292,
       "tag": "0033_waitlist_rights",
       "breakpoints": true
     },
     {
       "idx": 34,
       "version": "7",
-      "when": 1796160901822,
-      "tag": "0034_google_links_rights",
+      "when": 1796164812790,
+      "tag": "0034_google_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796164818969,
+      "tag": "0035_google_links_rights",
       "breakpoints": true
     }
   ]

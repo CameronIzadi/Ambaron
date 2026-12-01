@@ -1,5 +1,5 @@
 {
-  "id": "dbabd0da-841e-4dde-b225-d045b3e89e9f",
+  "id": "42fac077-d624-411f-b7a2-976ae7a249a4",
   "prevId": "49fe37a6-a5a8-4a4c-acce-704beabe7600",
   "version": "7",
   "dialect": "postgresql",
@@ -948,107 +948,6 @@
         "events_customer_id_customers_id_fk": {
           "name": "events_customer_id_customers_id_fk",
           "tableFrom": "events",
-          "tableTo": "customers",
-          "columnsFrom": [
-            "customer_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.google_links": {
-      "name": "google_links",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "customer_id": {
-          "name": "customer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "sub": {
-          "name": "sub",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "email_authoritative": {
-          "name": "email_authoritative",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "asked_at": {
-          "name": "asked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "allowed_at": {
-          "name": "allowed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "google_links_customer": {
-          "name": "google_links_customer",
-          "columns": [
-            {
-              "expression": "customer_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "google_links_sub": {
-          "name": "google_links_sub",
-          "columns": [
-            {
-              "expression": "sub",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "google_links_customer_id_customers_id_fk": {
-          "name": "google_links_customer_id_customers_id_fk",
-          "tableFrom": "google_links",
           "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
@@ -3058,12 +2957,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "google_link_id": {
-          "name": "google_link_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -3116,19 +3009,6 @@
             "id"
           ],
           "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "web_sessions_google_link_id_google_links_id_fk": {
-          "name": "web_sessions_google_link_id_google_links_id_fk",
-          "tableFrom": "web_sessions",
-          "tableTo": "google_links",
-          "columnsFrom": [
-            "google_link_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },

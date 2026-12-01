@@ -608,7 +608,6 @@ export class FakePayments implements PaymentsAdapter {
         plan: "free",
         providerSubscriptionId: subscription,
         status: subscription === null ? "none" : "canceled",
-        // Cancelled at once, so it ends at no period's end.
         endsAtPeriodEnd: false,
         periodEndsAt: null,
       };

@@ -49,7 +49,7 @@ One table, `waitlist`, with no customer id. Row security is on, it has no policy
 - `state_token_hash` and `state_token_expires_at`: the state form's token, as a hash.
 - `invited_at`, `invite_token_hash` and `invite_expires_at`: an invitation from the list, as a hash, on the address's earliest row only.
 
-A row is kept until its address takes an invitation or the owner removes it. Housekeeping (`Account.sweep`) clears state tokens and invitations that have run out and keeps the rows. **Known limit for the privacy policy:** an address on the list is kept with no end date, and there is no way off the list yet. A buyer's deletion leaves the rows of the address on their card, as it leaves an unused sign-up: a row holds no customer id, and anyone can type an address, so it may be another person's place (`docs/deletion.md`, "What is kept").
+A row is kept until its address takes an invitation or the owner removes it. Housekeeping (`Account.sweep`) clears state tokens and invitations that have run out and keeps the rows. **Known limit for the privacy policy:** an address on the list is kept with no end date, and there is no way off the list yet.
 
 ## The three moments
 

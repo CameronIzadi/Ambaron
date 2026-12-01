@@ -250,7 +250,7 @@ Live mode is the same four Stripe settings from Stripe's live side and a second 
 
 ### 12. The owner's alerts by email
 
-Some things only Cameron can fix: a dealer's confirmation email that did not go out, or the day's budget for car listings used up. The server keeps each such fault in a list (`npm run faults`), and with this step, `OWNER_ALERTS=ses`, it also emails him each fault on that list once, through Amazon SES, the mail provider already planned for dealers. A buyer's deletion that has not finished after an hour is on the list too, as `deletion_stuck`; it is raised by the deletion function (`docs/deletion.md`). `docs/owner.md` says what a fault is and what the email holds: the fault's name, two fixed sentences and one id of ours, never anything about a buyer or a dealer.
+Some things only Cameron can fix: a dealer's confirmation email that did not go out, or the day's budget for car listings used up. The server keeps each such fault in a list (`npm run faults`), and with this step, `OWNER_ALERTS=ses`, it also emails him each fault on that list once, through Amazon SES, the mail provider already planned for dealers. A buyer's deletion that has not finished after an hour is on the list too, as `deletion_stuck`; it is raised by the deletion function, which lands with the next piece, so nothing raises it yet. `docs/owner.md` says what a fault is and what the email holds: the fault's name, two fixed sentences and one id of ours, never anything about a buyer or a dealer.
 
 **What it costs.** No new vendor and no monthly fee. SES charges for each email sent: $0.10 for 1,000 on aws.amazon.com/ses/pricing as read on 2026-11-30, so a handful of alerts costs a fraction of a cent.
 

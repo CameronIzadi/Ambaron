@@ -1,8 +1,7 @@
 // The buyer's account on the website: sign-ups, sign-in links, sessions and Google links.
 //
-// This is the one file that reaches the tables behind the website (with signups.ts and
-// waitlist.ts beside it). None of them
-// has a grant for the run role, so every query here runs as the owner, through
+// This is the one file that reaches the three tables behind the website, and google_links.
+// None of them has a grant for the run role, so every query here runs as the owner, through
 // systemRun, and a link or a session is found by its hash before any customer is known.
 // That is why this file is on the short list in test/architecture.test.ts. Nothing here is
 // handed to a tool. One method, accountLink, is reached from the chat, through billing's
@@ -166,8 +165,7 @@ export async function endEverySession(tx: Tx, customerId: string, now: Date): Pr
  * whose email is the one on their card, compared as signups stores it (cleaned when it was taken):
  * a sign-up holds no customer id, so the address is how it is found. An unused one may be another
  * person's who typed the same address, and its code still works for them: it is left to go by its
- * own expiry within a day. The waitlist is not touched, for the same reason: a row there holds no
- * customer id and may be another person's place (docs/waitlist.md).
+ * own expiry within a day.
  */
 export async function removeAccountRows(
   tx: Tx,
@@ -418,12 +416,6 @@ export class Account {
           throw new Error("an action with this key belongs to another customer");
         }
         return { kind: "recorded", action: earlier };
-      }
-      // A buyer whose deletion has closed the door is given no link (docs/deletion.md): their
-      // event was dropped at the door, so a caller that holds one has already stopped above, and
-      // this holds a caller that holds none. Read under the lock the door takes too.
-      if (await isClosing(tx, input.customerId)) {
-        return { kind: "limit" };
       }
       if (!(await this.underLinkLimits(tx, input.customerId, "chat", now))) {
         return { kind: "limit" };

@@ -616,7 +616,7 @@ describe("after the door has closed", () => {
     expect(h.messaging.sent.length).toBe(texts);
   });
 
-  it("(e) their Google link signs nobody in, its session opens nothing, and the chat makes them no link to the account page", async () => {
+  it("(e) their Google link signs nobody in, and its session opens nothing", async () => {
     const h = deletionApp(database);
     const buyer = await textedBuyer(h);
     const session = await h.ambaron.account.session(await signIn(h, buyer.phone));
@@ -652,10 +652,6 @@ describe("after the door has closed", () => {
       customerId: buyer.customerId,
       byTextedLink: false,
     });
-    const conversationId = await (await h.scopeFor(buyer.phone)).run((tx) =>
-      ensureCustomerConversation(tx, buyer.customerId),
-    );
-
     await closed(h, buyer);
     // The session Google started opens nothing, and the link signs nobody in, as a link on no
     // account. The link itself stays until the rows.
@@ -668,18 +664,6 @@ describe("after the door has closed", () => {
         .where(and(eq(webSessions.customerId, buyer.customerId), isNull(webSessions.endedAt))),
     );
     expect(open).toEqual([]);
-    // The chat's way to the account page makes no link and records no text.
-    expect(
-      await h.ambaron.account.accountLink({
-        customerId: buyer.customerId,
-        conversationId,
-        key: `closing-account-link-${randomUUID()}`,
-      }),
-    ).toEqual({ kind: "limit" });
-    const links = await systemRun(h.ambaron.db, (tx) =>
-      tx.select().from(signinLinks).where(eq(signinLinks.customerId, buyer.customerId)),
-    );
-    expect(links).toEqual([]);
   });
 
   it("(f) the plan's and the pass's passes ask the provider nothing, and a payment delivery changes and stores nothing", async () => {
