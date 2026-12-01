@@ -463,7 +463,7 @@ describe("a scheduled check that came due while the server was not running", () 
   it.each([
     {
       plan: "free",
-      back: ny("2026-11-16", "08:50"),
+      back: ny("2026-11-15", "15:10"),
       due: ny("2026-11-16", "09:00"),
       after: ny("2026-11-17", "09:00"),
     },
@@ -474,17 +474,19 @@ describe("a scheduled check that came due while the server was not running", () 
       after: ny("2026-11-16", "09:00"),
     },
   ] as const)(
-    "runs only the check on time when a $plan buyer's server is back ten minutes before one, so one alert goes and not two ten minutes apart",
+    "drops the missed check of a $plan buyer whose server is back past the limit and outside quiet hours, and runs only the check on time, with one alert",
     async ({ plan, back, due, after }) => {
       const { h, phone, scope } = await setup();
       const id = await checkedOnSaturday(h, scope, { plan });
       advanceTo(h, new Date(back.getTime() - 3 * HOUR));
       const first = newCar(h);
 
-      // The latest time that has passed at `back` is a day earlier on Free and 9:00 on Plus,
-      // nearly nine hours earlier, so the missed check is dropped; the next is the one due ten
-      // minutes later. On Free, 8:50 is also inside the default quiet hours (to 9:00), which
-      // hold the check the same way: either way it is claimed and held, and one alert goes.
+      // The latest time that has passed at `back` is Sunday's 9:00 on both plans: six hours and
+      // ten minutes earlier on Free, nearly nine hours on Plus, so the missed check is dropped for
+      // lateness alone. Both moments are outside quiet hours (8 p.m. to 9 a.m.) and the ten
+      // minutes before them, so nothing else holds it. On Free a check ten minutes before its
+      // only time, 9:00, would fall inside quiet hours, which would hold it whatever its lateness,
+      // so the Free row is back in the afternoon instead. The next check is the one on time.
       advanceTo(h, back);
       await expectDropped(h, id, { lastCheckedAt: ny("2026-11-14", "09:00"), nextCheckAt: due });
       advanceTo(h, new Date(back.getTime() + 5 * MINUTE));
