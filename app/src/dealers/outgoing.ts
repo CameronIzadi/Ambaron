@@ -100,6 +100,12 @@ export async function recordDealerEmail(
   },
 ): Promise<DealerEmailRecord> {
   await lockCustomer(tx, input.customerId);
+  // A run's reply is never one of code's own emails: a first email, a follow-up and a closing
+  // note each have a grant of their own (src/agent/policy.ts), and none is recorded here. The
+  // input has no such field; this refuses one smuggled in past the type all the same.
+  if ("codeKind" in input || "planDealerId" in input) {
+    return { status: "refused", reason: DEALER_EMAIL_REFUSED.shape };
+  }
   const payload = DealerEmailPayload.safeParse({
     threadId: input.threadId,
     subject: input.subject,

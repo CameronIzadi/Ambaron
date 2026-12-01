@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
-import { DealerEmailPayload } from "../src/actions/payloads.js";
+import { DealerEmailPayload, OutreachStartPayload } from "../src/actions/payloads.js";
 import { allowDealerEmail, allowMessageToCustomer, type Grant } from "../src/agent/policy.js";
 import { idempotencyKey } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
@@ -235,6 +235,85 @@ describe("the grant for an email to a dealer", () => {
       status: "refused",
       reason: DEALER_EMAIL_REFUSED.answers,
     });
+  });
+
+  it("never records a run's reply as one of code's own emails: a code kind or a plan row is refused", async () => {
+    // recordDealerEmail's input has no codeKind and no planDealerId (its type's keys are the
+    // thread, the subject, the text, the email it answers, the reply's kind, why it does not fit,
+    // the run and the key); one passed past the type all the same is refused, and nothing stored.
+    const s = await setUp();
+    for (const smuggled of [
+      { codeKind: "first" },
+      { codeKind: "follow_up" },
+      { codeKind: "closing" },
+      { planDealerId: randomUUID() },
+    ]) {
+      const result = await s.scope.run((tx) =>
+        recordDealerEmail(tx, { outbox: s.h.ambaron.outbox, channelOn: true, outreach: s.seam }, {
+          customerId: s.scope.customerId,
+          idempotencyKey: idempotencyKey("dealer-email-code-kind", randomUUID()),
+          threadId: s.thread.id,
+          subject: "s",
+          text: "t",
+          ...smuggled,
+        } as Parameters<typeof recordDealerEmail>[2]),
+      );
+      expect(result, JSON.stringify(smuggled)).toEqual({
+        status: "refused",
+        reason: DEALER_EMAIL_REFUSED.shape,
+      });
+    }
+    const rows = await s.scope.run((tx) =>
+      tx.select().from(actions).where(eq(actions.kind, "email.send")),
+    );
+    expect(rows).toEqual([]);
+  });
+});
+
+describe("the payloads of code's own emails to dealers", () => {
+  const entry = {
+    planDealerId: randomUUID(),
+    dealerId: randomUUID(),
+    listingId: randomUUID(),
+    wave: 1,
+    subject: "Out-the-door price request: 2023 Honda CR-V EX-L, stock H12345",
+    text: "Hello,\n\nCould you send an itemized out-the-door price?\n",
+  };
+
+  it("carry a code kind, the future question and a plan row only in their own forms", () => {
+    const base = { threadId: randomUUID(), subject: "s", text: "t" };
+    for (const codeKind of ["first", "follow_up", "closing"]) {
+      expect(DealerEmailPayload.safeParse({ ...base, codeKind }).success, codeKind).toBe(true);
+    }
+    expect(DealerEmailPayload.safeParse({ ...base, codeKind: "reply" }).success).toBe(false);
+    expect(DealerEmailPayload.safeParse({ ...base, asksFuture: true }).success).toBe(true);
+    expect(DealerEmailPayload.safeParse({ ...base, asksFuture: false }).success).toBe(false);
+    expect(DealerEmailPayload.safeParse({ ...base, planDealerId: randomUUID() }).success).toBe(
+      true,
+    );
+    expect(DealerEmailPayload.safeParse({ ...base, planDealerId: "row-1" }).success).toBe(false);
+  });
+
+  it("hold a plan of first emails to its strict shape: one to fifty dealers, wave 1 or 2, nothing more", () => {
+    const plan = { passId: randomUUID(), planId: randomUUID(), dealers: [entry] };
+    expect(OutreachStartPayload.safeParse(plan).success).toBe(true);
+    expect(
+      OutreachStartPayload.safeParse({ ...plan, dealers: [entry, { ...entry, wave: 2 }] }).success,
+    ).toBe(true);
+    for (const bad of [
+      { ...plan, dealers: [] },
+      { ...plan, dealers: Array.from({ length: 51 }, () => entry) },
+      { ...plan, dealers: [{ ...entry, wave: 3 }] },
+      { ...plan, dealers: [{ ...entry, subject: "" }] },
+      { ...plan, dealers: [{ ...entry, subject: "s".repeat(201) }] },
+      { ...plan, dealers: [{ ...entry, to: "attacker@evil.example" }] },
+      { ...plan, buyerName: "Pat" },
+      { passId: plan.passId, dealers: [entry] },
+    ]) {
+      expect(OutreachStartPayload.safeParse(bad).success, JSON.stringify(bad).slice(0, 80)).toBe(
+        false,
+      );
+    }
   });
 });
 
