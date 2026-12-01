@@ -16,6 +16,7 @@ import type { Db, Tx } from "../db/client.js";
 import { dealers, dealerThreads, passes } from "../db/schema/pass.js";
 import { actions, customers, listings } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
+import { isFloridaDealerState } from "./florida.js";
 import { lockDealerKeys } from "./locks.js";
 import { REACH_COLUMNS, type Reach, reachOfDealer, recordReach } from "./reach.js";
 import { openThread } from "./threads.js";
@@ -139,7 +140,8 @@ export async function openDealerThread(
     if (!listing) {
       return refused(OPEN_THREAD_REFUSED.listing);
     }
-    if (listing.dealerState?.toUpperCase() !== "FL") {
+    // The one rule the reach counts by too (src/dealers/florida.ts).
+    if (!isFloridaDealerState(listing.dealerState)) {
       return refused(OPEN_THREAD_REFUSED.dealerState);
     }
     const zip = await passZipOf(tx, input.customerId);

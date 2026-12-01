@@ -1,6 +1,6 @@
 {
-  "id": "85c27042-f7eb-40fe-9174-40ee66ed0051",
-  "prevId": "5c4e621e-4737-4dbb-8f93-6e9cbb67f15c",
+  "id": "0859d7c2-1833-468a-b800-418638ea8a10",
+  "prevId": "a2174d87-d07c-40ac-baf3-d68e290fbcf8",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2296,13 +2296,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "holds_place": {
-          "name": "holds_place",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2660,148 +2653,6 @@
           "columns": [
             {
               "expression": "last_answered_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.waitlist": {
-      "name": "waitlist",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "email_key": {
-          "name": "email_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "address_hash": {
-          "name": "address_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "state_token_hash": {
-          "name": "state_token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "state_token_expires_at": {
-          "name": "state_token_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "invited_at": {
-          "name": "invited_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "invite_token_hash": {
-          "name": "invite_token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "invite_expires_at": {
-          "name": "invite_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "waitlist_email_key": {
-          "name": "waitlist_email_key",
-          "columns": [
-            {
-              "expression": "email_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        },
-        "waitlist_state_token_hash": {
-          "name": "waitlist_state_token_hash",
-          "columns": [
-            {
-              "expression": "state_token_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        },
-        "waitlist_invite_token_hash": {
-          "name": "waitlist_invite_token_hash",
-          "columns": [
-            {
-              "expression": "invite_token_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        },
-        "waitlist_created": {
-          "name": "waitlist_created",
-          "columns": [
-            {
-              "expression": "created_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -4947,6 +4798,18 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "site_claimed_until": {
+          "name": "site_claimed_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "site_claim_token": {
+          "name": "site_claim_token",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -4973,6 +4836,210 @@
         }
       },
       "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.pass_asks": {
+      "name": "pass_asks",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "search_id": {
+          "name": "search_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "zip": {
+          "name": "zip",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_ask_key": {
+          "name": "last_ask_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_ask_arrival": {
+          "name": "last_ask_arrival",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "first_asked_at": {
+          "name": "first_asked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_asked_at": {
+          "name": "last_asked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "asks": {
+          "name": "asks",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "reach_at": {
+          "name": "reach_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dealers_with_car": {
+          "name": "dealers_with_car",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dealers_looked": {
+          "name": "dealers_looked",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reachable": {
+          "name": "reachable",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "by_agreed": {
+          "name": "by_agreed",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "by_published": {
+          "name": "by_published",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "not_reachable": {
+          "name": "not_reachable",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "said_no": {
+          "name": "said_no",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "not_known": {
+          "name": "not_known",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dealers_with_car_floor": {
+          "name": "dealers_with_car_floor",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dealers_found": {
+          "name": "dealers_found",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reach_members": {
+          "name": "reach_members",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "pass_asks_customer": {
+          "name": "pass_asks_customer",
+          "columns": [
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "pass_asks_outcome_state": {
+          "name": "pass_asks_outcome_state",
+          "columns": [
+            {
+              "expression": "outcome",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "state",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "pass_asks_customer_id_customers_id_fk": {
+          "name": "pass_asks_customer_id_customers_id_fk",
+          "tableFrom": "pass_asks",
+          "columnsFrom": [
+            "customer_id"
+          ],
+          "tableTo": "customers",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},

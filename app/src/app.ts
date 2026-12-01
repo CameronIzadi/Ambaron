@@ -14,6 +14,7 @@ import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
 import { passOutreach } from "./billing/pass-outreach.js";
+import { PassReach } from "./billing/pass-reach.js";
 import { Passes } from "./billing/pass-service.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
@@ -38,6 +39,7 @@ import {
   applyOptOutReply,
   applyPendingReports,
   confirmDealerAddress,
+  readDealerConfirmation,
   readDealerInvite,
   sendDealerConfirmations,
 } from "./dealers/directory.js";
@@ -84,6 +86,10 @@ export interface Overrides {
   listingProvider?: ListingProvider;
   /** Where the listings desk's line about the spending cap goes. For tests. */
   listingsLog?: (line: string) => void;
+  /** The reader of dealers' sites, in place of the one DEALER_SITE_READER names. For tests. */
+  siteReader?: DealerSiteReader;
+  /** The reach's deadline timer (docs/pass.md, "The reach shown before paying"). For tests. */
+  reachAfter?: (ms: number, cancel: AbortSignal) => Promise<void>;
   /** The recalls provider, in place of the one RECALLS names. `fakeRecalls` is then undefined. */
   recallProvider?: RecallProvider;
   /** Where the recalls desk's line about its daily cap goes. For tests. */
@@ -189,6 +195,7 @@ export interface Ambaron {
     acceptDealerInvite: (
       input: Parameters<typeof acceptDealerInvite>[1],
     ) => ReturnType<typeof acceptDealerInvite>;
+    readDealerConfirmation: (token: string) => ReturnType<typeof readDealerConfirmation>;
     confirmDealerAddress: (token: string) => ReturnType<typeof confirmDealerAddress>;
   };
   /**
@@ -225,7 +232,7 @@ export interface Ambaron {
   fakeDealerEmail: FakeDealerEmail | undefined;
   /**
    * The reader of a dealer's own site, when DEALER_SITE_READER names one (docs/dealers.md,
-   * "Reading a dealer's own site"). Nothing calls it yet: the piece that stores readings will.
+   * "Reading a dealer's own site"). The reach shown before paying reads dealers' sites with it.
    */
   siteReader: DealerSiteReader | undefined;
   /**
@@ -526,7 +533,26 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     throw new SettingsError("production needs PAYMENTS to be stripe or unset");
   }
   const billing = new Billing({ db, outbox, vault, clock, payments, settings: config });
-  const passes = new Passes({ db, outbox, vault, clock, payments, billing, settings: config });
+  // The reader of dealers' sites: one for the app, which the reach shown before paying reads with.
+  const siteReader = overrides.siteReader ?? siteReaderFrom(config);
+  const passes = new Passes({
+    db,
+    outbox,
+    vault,
+    clock,
+    payments,
+    billing,
+    settings: config,
+    reachMin: config.PASS_REACH_MIN,
+    reach: new PassReach({
+      db,
+      desk: listings,
+      siteReader,
+      clock,
+      settings: config,
+      ...(overrides.reachAfter ? { after: overrides.reachAfter } : {}),
+    }),
+  });
   const commands = new WholeMessageCommands();
   registerPlanCommands(commands, { outbox, plans: billing, config });
   // "pause", "resume" and "end my search" past the allowance (docs/billing.md, rule 4).
@@ -798,7 +824,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   const dealerInvitePage: Ambaron["dealerInvitePage"] = {
     readDealerInvite: (token) => readDealerInvite(db, token),
     acceptDealerInvite: (input) =>
-      acceptDealerInvite(db, input, { ourMailDomain: config.DEALER_EMAIL_DOMAIN }),
+      acceptDealerInvite(db, input, {
+        ourMailDomain: config.DEALER_EMAIL_DOMAIN,
+        otherDomain: config.DEALER_CONFIRM_OTHER_DOMAIN,
+        // Housekeeping sends the confirmations only while the dealer channel has an adapter.
+        channelOn: dealerAdapter !== undefined,
+      }),
+    readDealerConfirmation: (token) => readDealerConfirmation(db, token),
     confirmDealerAddress: (token) => confirmDealerAddress(db, token),
   };
 
@@ -887,7 +919,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     pool,
     fakes,
     fakeDealerEmail,
-    siteReader: siteReaderFrom(config),
+    siteReader,
     housekeeping,
     timerSweep,
     searchCheck,
