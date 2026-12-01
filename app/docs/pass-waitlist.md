@@ -99,6 +99,16 @@ For the owner to approve, all in `src/billing/pass-waitlist-pages.ts` unless sai
 - Past the limits: the sign-up limit's page as it is ("Try again later", `src/account/pages.ts`).
 - On the pricing page (`site/parts/pricing/10-pricing.html`): the link "Join the waitlist for your state" after "Not on sale yet. It opens first in Florida.", and in the answer to "Where can I use Ambaron?" the sentence "Anyone can join the waitlist to get an email when the pass opens in their state." with "join the waitlist" as the link.
 
+## Known limits
+
+Written down after the review of 2026-12-01, each with why it is accepted:
+
+- **Leaving gives a network address its place under the day's limit back.** The limit counts the rows kept from one address in the last day, and a leave deletes rows, so join-and-leave cycles from one address can make more than ten submissions in a day, while the rows kept from it in a day never pass ten. Accepted: what such cycles can do is add and remove addresses on a list nothing yet sends to, and counting deleted submissions would mean keeping a record of each one after its person asked to leave.
+- **A form posted from another site by a browser that sends no `Sec-Fetch-Site` and no `Origin`, or an `Origin` of "null", is let through on a visitor's join and leave,** as it is on `/signup` (an existing limit: `docs/account.md`, its known limit "Rule 7, forms before a session"; `fromThisSite` in `src/site/policy.ts`). It can add a state for an address or take an address off the list, and nothing else; a signed-in buyer's write needs the session's form token, and the store takes the customer from the session alone. Accepted, as on `/signup`: a browser that sends `Sec-Fetch-Site` is judged by it first, and a browser without it that writes "null" as the Origin of its own form (as it may under `Referrer-Policy: no-referrer`) cannot be told from one posting from another site, so refusing "null" would refuse the site's own visitors on such a browser.
+- **The pages promise an email when the pass opens in a state, and nothing sends one yet** (also `docs/policies.md` (a) and "What is not built" below). Accepted for now: no state but Florida is planned, and the sending piece is where the promise is kept.
+- **A signed-in buyer whose card has no email address is still told that Ambaron will email them.** It can happen only where sign-up by email is off (`SIGNUP_REQUIRED=off`, development), since a sign-up puts the address on the card. Accepted: production requires sign-up by email; the sending piece must still skip a buyer with no address ("What the sending piece will take").
+- **Nothing writes `notified_at`,** so the sweep's branch for rows told more than 30 days ago deletes nothing today. Accepted: it is the sending piece's column, and the branch is tested with rows written by hand.
+
 ## What is not built
 
 - **The email when a state opens.** No state but Florida is planned, so nothing sends anything to anyone on the list, and the pages' promise of an email is kept only once that piece is built.
