@@ -15,6 +15,7 @@ import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
 import { heldNoticesGate, passEndGate } from "./billing/pass-end-gate.js";
 import { passOutreach } from "./billing/pass-outreach.js";
+import { PassPlans, releasePlan } from "./billing/pass-plan.js";
 import { PassReach } from "./billing/pass-reach.js";
 import { PassRefunder } from "./billing/pass-refunds.js";
 import { Passes } from "./billing/pass-service.js";
@@ -559,6 +560,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       });
     },
     shippingFromMiles: config.SHIPPING_FROM_MILES,
+    // The buyer's tap on the plan of first emails releases the plan, and sends nothing
+    // (docs/pass.md, "The plan and the one approval").
+    releasePlan: (actionId) => releasePlan(db, actionId),
     // The chat's health a send's answer carried, recorded against the thread the text was for
     // (docs/alerts.md, "Pacing").
     onChatHealth: ({ customerId, conversationId, health }) =>
@@ -613,6 +617,31 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   // The reader of dealers' sites: one for the app, which the reach shown before paying reads with.
   const siteReader = overrides.siteReader ?? siteReaderFrom(config);
+  const passReach = new PassReach({
+    db,
+    desk: listings,
+    siteReader,
+    clock,
+    settings: config,
+    ...(overrides.reachAfter ? { after: overrides.reachAfter } : {}),
+  });
+  // The plans of first emails to dealers, made and sent for the buyer's one approval after a pass
+  // becomes live (docs/pass.md, "The plan and the one approval"): only while the dealer channel is
+  // on, since no dealer can be written to while it is off.
+  const passPlans =
+    config.DEALER_EMAIL === "off"
+      ? undefined
+      : new PassPlans({
+          db,
+          outbox,
+          approvals,
+          clock,
+          settings: config,
+          timerSettings,
+          reach: (input) => passReach.workOut(input),
+          pacing: pacingSettings,
+          onProgress: beat,
+        });
   const passes = new Passes({
     onProgress: beat,
     db,
@@ -625,14 +654,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     reachMin: config.PASS_REACH_MIN,
     // The live text is held by pacing only as newsWaitsOnPacing says.
     pacing: pacingSettings,
-    reach: new PassReach({
-      db,
-      desk: listings,
-      siteReader,
-      clock,
-      settings: config,
-      ...(overrides.reachAfter ? { after: overrides.reachAfter } : {}),
-    }),
+    reach: passReach,
+    plans: passPlans,
   });
   const commands = new WholeMessageCommands();
   registerPlanCommands(commands, { outbox, plans: billing, config });
@@ -775,6 +798,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       // in this same housekeeping (docs/pass.md, rule 7).
       passEnds: await passStep("ending the passes that have run out", () =>
         passes.endExpired(),
+      ).finally(beat),
+      // The plans of first emails owed to live passes, outside the buyers' quiet hours
+      // (docs/pass.md, "The plan and the one approval").
+      passPlans: await passStep("making the plans of first emails owed to live passes", () =>
+        passes.planOwed(),
       ).finally(beat),
       // Passes a failure of ours kept from every dealer are cancelled and refunded (docs/pass.md).
       passFailures: await passStep("refunding the passes a failure of ours kept from dealers", () =>

@@ -5,6 +5,7 @@
 // and sends fixed wording. The checkout link is made by code and sealed at once.
 
 import type { ActionRow, Outbox } from "../actions/outbox.js";
+import type { Config } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import { eachWithProgress } from "../core/progress.js";
@@ -18,6 +19,7 @@ import type { Vault } from "../secrets/vault.js";
 import type { PacingSettings } from "../timers/pacing.js";
 import { eventArrival, type ReachCounts, recordPassAskIn, type StoredReach } from "./pass-asks.js";
 import { recordPassDecision } from "./pass-decide.js";
+import type { PassPlans } from "./pass-plan.js";
 import { countMembers, type PassReach, type ReachResult } from "./pass-reach.js";
 import type { PassAppliedBy } from "./pass-refund-store.js";
 import {
@@ -134,8 +136,18 @@ export type EarlierCheckout =
 export interface PassLinks {
   /** True only while PASS_SALES is on and payments are connected. Off, nothing reaches a provider. */
   readonly onSale: boolean;
-  /** The pass's price and length, for its texts. */
-  readonly settings: PassSettings;
+  /**
+   * The pass's price and length, for its texts, and the second wave's numbers, which the note
+   * states (src/billing/pass-note.ts).
+   */
+  readonly settings: PassNoteSettings;
+  /**
+   * The plans of first emails (src/billing/pass-plan.ts), which send_dealer_plan reaches. Left out
+   * while the dealer channel is off: no plan is made, and none is owed.
+   */
+  readonly plans: PassPlans | undefined;
+  /** QUOTES_SIDE_BY_SIDE_MAX: the most quotes show_quotes puts side by side. */
+  readonly quotesSideBySideMax: number;
   /**
    * Asks the provider about the buyer's open checkout, if there is one, and settles it before a
    * new one may be made (docs/pass.md, rule 2): paid, it is applied and no new checkout is made;
@@ -204,6 +216,17 @@ export type OfferResult =
   | { action: ActionRow }
   | { refused: OfferRefused; stored: boolean; counts?: ReachCounts | undefined };
 
+/** The pass's settings the note reads beside its price and length. */
+export type PassNoteSettings = PassSettings &
+  Partial<
+    Pick<
+      Config,
+      | "PASS_SECOND_WAVE_MIN_QUOTES"
+      | "PASS_SECOND_WAVE_AFTER_BUSINESS_DAYS"
+      | "QUOTES_SIDE_BY_SIDE_MAX"
+    >
+  >;
+
 export interface PassesDeps {
   db: Db;
   outbox: Outbox;
@@ -213,7 +236,7 @@ export interface PassesDeps {
   payments?: PaymentsAdapter | undefined;
   /** The one place a buyer is bound to a provider customer (docs/billing.md, rule 8). */
   billing: { providerCustomerFor(customerId: string): Promise<string> };
-  settings: PassSettings & {
+  settings: PassNoteSettings & {
     PASS_SALES: "on" | "off";
     PASS_OUTREACH_FAILURE_DAYS: number;
     PASS_REFUND_REPLAY_MARGIN_MINUTES: number;
@@ -224,6 +247,12 @@ export interface PassesDeps {
   reachMin?: number | undefined;
   /** The ladder of pacing, for the live text (newsWaitsOnPacing). Left out, the provider's. */
   pacing?: PacingSettings | undefined;
+  /**
+   * The plans of first emails (src/billing/pass-plan.ts): made and sent for the buyer's approval
+   * right after a pass becomes live, and by housekeeping when owed. Left out (the dealer channel
+   * off), no plan is made.
+   */
+  plans?: PassPlans | undefined;
   /**
    * Told after each pass reconcile asked about, and after each pass refundOurFailures looked at,
    * that housekeeping has moved on.
@@ -252,8 +281,38 @@ export class Passes implements PassEvents, PassLinks {
     return recordPassDecision(this.deps.db, this.deps.outbox, input);
   }
 
-  get settings(): PassSettings {
+  get settings(): PassNoteSettings {
     return this.deps.settings;
+  }
+
+  get plans(): PassPlans | undefined {
+    return this.deps.plans;
+  }
+
+  get quotesSideBySideMax(): number {
+    return this.deps.settings.QUOTES_SIDE_BY_SIDE_MAX ?? 4;
+  }
+
+  /**
+   * Housekeeping's plans owed (PassPlans.planOwed), after the passes that have run out are ended:
+   * none while no plan is wired.
+   */
+  planOwed(): Promise<number> {
+    return this.deps.plans ? this.deps.plans.planOwed() : Promise.resolve(0);
+  }
+
+  /**
+   * After an answer made a pass live and its texts were dispatched: the plan of first emails is
+   * made and sent for approval (PassPlans.afterLive), which never throws.
+   */
+  private async afterLive(
+    done: { madeLive?: true | undefined } | undefined,
+    customerId: string,
+    appliedBy: PassAppliedBy,
+  ): Promise<void> {
+    if (done?.madeLive && this.deps.plans) {
+      await this.deps.plans.afterLive(customerId, appliedBy);
+    }
   }
 
   async apply(input: PassEventInput): Promise<{ replied: boolean }> {
@@ -296,6 +355,7 @@ export class Passes implements PassEvents, PassLinks {
         appliedBy: "delivery",
       });
       replied = (await this.sendWhatWasRecorded(scope, done)) || replied;
+      await this.afterLive(done, pass.customerId, "delivery");
     }
     return { replied };
   }
@@ -348,6 +408,7 @@ export class Passes implements PassEvents, PassLinks {
           done.applied += 1;
         }
         await this.sendWhatWasRecorded(scope, result);
+        await this.afterLive(result, pass.customerId, "reconcile");
       } catch {
         // Claiming the ask has put it off already, so a later pass tries again.
         done.postponed += 1;
@@ -463,6 +524,7 @@ export class Passes implements PassEvents, PassLinks {
         appliedBy: "reconcile",
       });
       await this.sendWhatWasRecorded(scope, done);
+      await this.afterLive(done, customerId, "reconcile");
     }
   }
 
@@ -535,7 +597,8 @@ export class Passes implements PassEvents, PassLinks {
     }
     const scope = customerScope(this.deps.db, customerId);
     const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
-    // The buyer's own ask: the live text, if this makes the pass live, goes at once.
+    // The buyer's own ask: the live text, if this makes the pass live, goes at once. The plan of
+    // first emails is left to housekeeping (planOwed), so it follows the live text the tool sends.
     const result = await this.askAndApply(payments, offered, lookupSeq, conversationId, {
       expireOpen: true,
       appliedBy: "ask",
@@ -662,6 +725,7 @@ export class Passes implements PassEvents, PassLinks {
     text?: ActionRow | undefined;
     refund?: ActionRow | undefined;
     texts?: ActionRow[] | undefined;
+    madeLive?: true | undefined;
   }> {
     const binding = await providerCustomerOf(this.deps.db, pass.customerId);
     // A pass's checkout is the bound customer's; ids of another provider mean nothing here.
