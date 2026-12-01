@@ -41,6 +41,7 @@ import { actions, billingAccounts, customers, events, OUR_FAILURE_CODES } from "
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
 import { newsWaitsOnPacing } from "../dealers/news.js";
 import type { PassChanged } from "../events/types.js";
+import { tellOwner } from "../owner/tell.js";
 import { DEFAULT_PACING, type PacingSettings } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import type { BuyerPass } from "./entitlements.js";
@@ -439,6 +440,9 @@ export async function recordRefundCreated(
   });
 }
 
+/** Stripe's code for an object it does not have: here, the payment the pass was paid with. */
+const MISSING_AT_PROVIDER = "resource_missing";
+
 /**
  * A request Stripe definitely refused (Sol's finding 9): never sent again. Already refunded leads
  * to reads only (found_other_refunds); any other refusal keeps Stripe's code for the owner's list
@@ -457,7 +461,7 @@ export async function recordRefundRefused(
 ): Promise<void> {
   const changed = await systemRun(db, async (tx) => {
     await lockCustomer(tx, input.customerId);
-    return tx
+    const rows = await tx
       .update(passes)
       .set({
         refundState: "needs_owner",
@@ -474,6 +478,19 @@ export async function recordRefundRefused(
         ),
       )
       .returning({ id: passes.id });
+    if (rows.length > 0) {
+      // With the refusal, in its transaction (docs/owner.md). Stripe cannot find the payment the
+      // pass was paid with: a fault of ours the database should make impossible; any other code,
+      // already refunded among them, is a refusal for the owner to read.
+      await tellOwner(tx, {
+        fault:
+          input.reason === "refused" && input.detail === MISSING_AT_PROVIDER
+            ? "payment_missing_at_provider"
+            : "refund_refused",
+        about: input.passId,
+      });
+    }
+    return rows;
   });
   if (changed.length > 0) {
     console.error(
@@ -517,7 +534,7 @@ export async function refundDeadlines(db: Db, marginMinutes: number): Promise<nu
   for (const row of owed) {
     const changed = await systemRun(db, async (tx) => {
       await lockCustomer(tx, row.customerId);
-      return tx
+      const handedOver = await tx
         .update(passes)
         .set({
           refundState: "needs_owner",
@@ -534,6 +551,10 @@ export async function refundDeadlines(db: Db, marginMinutes: number): Promise<nu
           ),
         )
         .returning({ id: passes.id });
+      if (handedOver.length > 0) {
+        await tellOwner(tx, { fault: "refund_unknown_after_a_day", about: row.id });
+      }
+      return handedOver;
     });
     if (changed.length > 0) {
       handed += 1;
@@ -1257,6 +1278,8 @@ async function followProvider(
         updatedAt: sql`now()`,
       })
       .where(eq(passes.id, input.passId));
+    // The money has to reach the buyer another way, as for a refund of ours the bank sent back.
+    await tellOwner(tx, { fault: "refund_returned_by_bank", about: input.passId });
     console.error(
       `pass: a refund made at the provider later failed, and it is listed by npm run passes -- owed (pass ${input.passId})`,
     );
@@ -2205,7 +2228,11 @@ export async function applyPassAnswer(
     // so a later answer never changes its reason (Sol's finding 2).
     await endExpiredIn(tx, input.customerId);
     const [row] = await tx
-      .select({ status: passes.status, lookupSeq: passes.lookupSeq })
+      .select({
+        status: passes.status,
+        lookupSeq: passes.lookupSeq,
+        disputedAt: passes.disputedAt,
+      })
       .from(passes)
       .where(
         and(
@@ -2274,6 +2301,10 @@ export async function applyPassAnswer(
           ...(present.disputed ? { disputedAt: sql`coalesce(${passes.disputedAt}, now())` } : {}),
         })
         .where(own);
+      if (present.disputed && !row.disputedAt) {
+        // The dispute is first recorded here: the owner answers it at the provider.
+        await tellOwner(tx, { fault: "payment_disputed", about: input.passId });
+      }
       const [pass] = await tx
         .select(REFUND_ROW)
         .from(passes)
@@ -2392,6 +2423,10 @@ export async function applyPassAnswer(
             : { disputedAt: sql`now()` }),
         })
         .where(own);
+      if (!refundedInFull) {
+        // The dispute is first recorded here, on a pass that never went live.
+        await tellOwner(tx, { fault: "payment_disputed", about: input.passId });
+      }
       const text = await recordPassNotice(tx, outbox, {
         customerId: input.customerId,
         passId: input.passId,

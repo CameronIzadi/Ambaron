@@ -4,7 +4,7 @@
 // changes nothing but the amount, and a dispute ends it with one text.
 
 import { eq, sql } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { passRefundProviderKey } from "../src/billing/pass-store.js";
 import {
   PASS_DISPUTED_TEXT,
@@ -13,6 +13,7 @@ import {
 } from "../src/billing/pass-wording.js";
 import { readPassPrompt } from "../src/billing/stripe.js";
 import type { Database } from "../src/db/client.js";
+import { ownerFaults } from "../src/db/schema/live.js";
 import { dealerThreads, passes } from "../src/db/schema/pass.js";
 import { events } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
@@ -26,6 +27,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await database.close();
+  vi.restoreAllMocks();
 });
 
 type Bought = Awaited<ReturnType<typeof bought>>;
@@ -76,6 +78,14 @@ function aboutPayment(type: string, paymentId: string | null) {
             status: "succeeded",
           };
   return { id: eventId(), type, data: { object } };
+}
+
+/** The owner's faults stored about one pass, by name (docs/owner.md). */
+async function faultsAbout(h: Harness, passId: string): Promise<string[]> {
+  const rows = await systemRun(h.ambaron.db, (tx) =>
+    tx.select({ fault: ownerFaults.fault }).from(ownerFaults).where(eq(ownerFaults.about, passId)),
+  );
+  return rows.map((row) => row.fault).sort();
 }
 
 async function thread(h: Harness, customerId: string) {
@@ -144,6 +154,69 @@ describe("a refund or a dispute made in Stripe", () => {
     expect(PASS_DISPUTED_TEXT).toBe(
       "Your Buying Pass has been closed because the payment was disputed with your bank. If that wasn't you, reply here and I'll help.",
     );
+  });
+
+  it("stores payment_disputed once, when the dispute is first recorded: on a live pass, on an ended one, and on a first paid answer that was never live", async () => {
+    const h = harness(database);
+    const live = await bought(h);
+    stripeSays(h, live, { disputed: true });
+    await deliver(h, aboutPayment("charge.dispute.created", live.paymentId));
+    expect(await faultsAbout(h, live.passId)).toEqual(["payment_disputed"]);
+    // Read again, and closed: nothing more is stored.
+    await deliver(h, aboutPayment("charge.dispute.updated", live.paymentId));
+    await deliver(h, aboutPayment("charge.dispute.closed", live.paymentId));
+    expect(await faultsAbout(h, live.passId)).toEqual(["payment_disputed"]);
+    // An ended pass: the dispute is recorded and the owner told.
+    const ended = await bought(h);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(passes)
+        .set({
+          startsAt: sql`now() - interval '90 days'`,
+          endsAt: sql`now() - interval '1 minute'`,
+        })
+        .where(eq(passes.id, ended.passId)),
+    );
+    await h.ambaron.housekeeping();
+    expect(await faultsAbout(h, ended.passId)).toEqual([]);
+    stripeSays(h, ended, { disputed: true });
+    await deliver(h, aboutPayment("charge.dispute.created", ended.paymentId));
+    expect((await passRow(h, ended.passId)).disputedAt).toBeInstanceOf(Date);
+    expect(await faultsAbout(h, ended.passId)).toEqual(["payment_disputed"]);
+    // A payment already disputed when it is first read: the pass never goes live.
+    await expect(bought(h, { disputed: true })).rejects.toThrow("the pass did not become live");
+    const sessionId = fake(h).passCheckouts.at(-1)?.sessionId ?? "";
+    const [never] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(passes).where(eq(passes.providerSessionId, sessionId)),
+    );
+    expect(never).toMatchObject({ status: "ended", endReason: "disputed" });
+    expect(await faultsAbout(h, never?.id ?? "")).toEqual(["payment_disputed"]);
+    await deliver(h, aboutPayment("charge.dispute.created", never?.providerPaymentId ?? null));
+    expect(await faultsAbout(h, never?.id ?? "")).toEqual(["payment_disputed"]);
+    // No dispute, no fault: a refund in part changes nothing.
+    const partial = await bought(h);
+    handRefund(h, partial, 5_000);
+    await deliver(h, aboutPayment("refund.created", partial.paymentId));
+    expect(await faultsAbout(h, partial.passId)).toEqual([]);
+  });
+
+  it("stores refund_returned_by_bank once when a refund made at the provider that closed the pass later fails", async () => {
+    const h = harness(database);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const who = await bought(h);
+    const hand = handRefund(h, who, 19_900);
+    await deliver(h, aboutPayment("charge.refunded", who.paymentId));
+    expect((await passRow(h, who.passId)).refundCase).toBe("at_provider");
+    expect(await faultsAbout(h, who.passId)).toEqual([]);
+    fake(h).settleRefund(hand, "failed");
+    await deliver(h, aboutPayment("refund.failed", who.paymentId));
+    expect(await passRow(h, who.passId)).toMatchObject({
+      refundState: "needs_owner",
+      refundReason: "provider_refund_failed",
+    });
+    expect(await faultsAbout(h, who.passId)).toEqual(["refund_returned_by_bank"]);
+    await deliver(h, aboutPayment("refund.failed", who.paymentId));
+    expect(await faultsAbout(h, who.passId)).toEqual(["refund_returned_by_bank"]);
   });
 
   it("records a refund or a dispute of a pass that had already ended, and texts about a refund only when none was sent", async () => {

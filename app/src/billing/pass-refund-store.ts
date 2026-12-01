@@ -30,6 +30,8 @@ import {
   type RefundState,
 } from "../db/schema/pass.js";
 import { actions, customers } from "../db/schema.js";
+import type { OwnerFault } from "../owner/faults.js";
+import { tellOwner } from "../owner/tell.js";
 import {
   PASS_DISPUTED_TEXT,
   PASS_REFUNDED_AT_PROVIDER_TEXT,
@@ -223,8 +225,24 @@ async function recordSend(
 }
 
 /**
+ * The owner's fault (docs/owner.md) for a refund that has become the company's to act on, by its
+ * reason. A reason with none here is in the owner's list and its log line alone: a mismatch, more
+ * than one refund that could be ours, a refund that needs an action, one stopped by hand, and
+ * refunds made by someone else that do not cover it.
+ */
+const FAULT_OF_REASON: Partial<Record<RefundReason, OwnerFault>> = {
+  returned: "refund_returned_by_bank",
+  balance_gave_up: "refund_returned_by_bank",
+  balance_short: "provider_balance_short",
+  unknown_after_a_day: "refund_unknown_after_a_day",
+  // The one replay was not known either: the same question for Stripe's support as a day's end.
+  unknown_after_replay: "refund_unknown_after_a_day",
+};
+
+/**
  * Marks the refund's state, and logs one fixed line once when it becomes the company's to act on.
- * A detail is kept for the owner's list: Stripe's code for a refusal, or what a read showed.
+ * A detail is kept for the owner's list: Stripe's code for a refusal, or what a read showed. A
+ * reason that is an owner's fault stores it in the same transaction, once for the pass.
  */
 export async function markRefund(
   tx: Tx,
@@ -243,6 +261,10 @@ export async function markRefund(
       updatedAt: sql`now()`,
     })
     .where(eq(passes.id, passId));
+  const fault = state === "needs_owner" && reason ? FAULT_OF_REASON[reason] : undefined;
+  if (fault) {
+    await tellOwner(tx, { fault, about: passId });
+  }
   if (state === "needs_owner" && !input.logged) {
     console.error(
       `pass: a refund needs the owner (${reason ?? "unknown"}), and is listed by npm run passes -- owed (pass ${passId})`,

@@ -34,6 +34,7 @@ import {
 import { StripePayments } from "../src/billing/stripe.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation, lockCustomer } from "../src/db/queries.js";
+import { ownerFaults } from "../src/db/schema/live.js";
 import { passes, passNotices } from "../src/db/schema/pass.js";
 import { actions, conversations, customers, type ProviderHealth } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
@@ -666,6 +667,202 @@ describe("a pass's one refund", () => {
     ]) {
       expect(allowPassRefund({ ...base, ...facts }), JSON.stringify(facts)).toBeUndefined();
     }
+  });
+});
+
+/** The owner's faults stored about one pass, by name (docs/owner.md). */
+async function faultsAbout(h: Harness, passId: string): Promise<string[]> {
+  const rows = await systemRun(h.ambaron.db, (tx) =>
+    tx.select({ fault: ownerFaults.fault }).from(ownerFaults).where(eq(ownerFaults.about, passId)),
+  );
+  return rows.map((row) => row.fault).sort();
+}
+
+/** Our refund, made pending at Stripe, then moved to `status` and read from a delivery. */
+async function ourRefundBecomes(
+  h: Harness,
+  status: ProviderRefundRecord["status"],
+  reasons: { pending?: string; failure?: string } = {},
+): Promise<Bought> {
+  const who = await bought(h);
+  fake(h).refundAnswer = "pending";
+  await cancelWithRefund(h, who);
+  const id = (await passRow(h, who.passId)).providerRefundId ?? "";
+  fake(h).settleRefund(id, status);
+  for (const held of fake(h).refundRecords.get(who.paymentId ?? "") ?? []) {
+    held.pendingReason = reasons.pending ?? null;
+    held.failureReason = reasons.failure ?? null;
+  }
+  await deliver(h, refundUpdated(who, id));
+  // A second reading of the same fact stores nothing more.
+  await deliver(h, refundUpdated(who, id));
+  return who;
+}
+
+describe("the owner's faults for a pass's refund and payment (docs/owner.md)", () => {
+  it("stores refund_returned_by_bank once for a refund of ours the bank sent back or Stripe gave up on for the balance", async () => {
+    const h = harness(database, { script });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const returned = await ourRefundBecomes(h, "failed", { failure: "expired_or_canceled_card" });
+    expect((await passRow(h, returned.passId)).refundReason).toBe("returned");
+    expect(await faultsAbout(h, returned.passId)).toEqual(["refund_returned_by_bank"]);
+    const gaveUp = await ourRefundBecomes(h, "failed", { failure: "insufficient_funds" });
+    expect((await passRow(h, gaveUp.passId)).refundReason).toBe("balance_gave_up");
+    expect(await faultsAbout(h, gaveUp.passId)).toEqual(["refund_returned_by_bank"]);
+  });
+
+  it("stores provider_balance_short once for a refund Stripe holds for a short balance, and the bank's fault too when it later gives up", async () => {
+    const h = harness(database, { script });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const who = await ourRefundBecomes(h, "pending", { pending: "insufficient_funds" });
+    expect((await passRow(h, who.passId)).refundReason).toBe("balance_short");
+    expect(await faultsAbout(h, who.passId)).toEqual(["provider_balance_short"]);
+    await later(h, 7 * 60);
+    expect(await faultsAbout(h, who.passId)).toEqual(["provider_balance_short"]);
+  });
+
+  it("stores refund_unknown_after_a_day once at the key's day's end and after an unknown replay", async () => {
+    const h = harness(database, { script });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // Housekeeping's deadline, with no provider call.
+    const deadline = await bought(h);
+    fake(h).refundAnswer = "down";
+    await cancelWithRefund(h, deadline);
+    await requestedAgo(h, deadline, 24 * 60 - 30);
+    expect((await later(h, 1)).refundDeadlines).toBe(1);
+    expect(await faultsAbout(h, deadline.passId)).toEqual(["refund_unknown_after_a_day"]);
+    await later(h, 60);
+    expect(await faultsAbout(h, deadline.passId)).toEqual(["refund_unknown_after_a_day"]);
+    // The one replay not known either, and nothing at Stripe.
+    const replayed = await bought(h);
+    await cancelWithRefund(h, replayed);
+    await requestedAgo(h, replayed, 11);
+    await later(h, REFUND_READ_AFTER_MINUTES + 2);
+    await requestedAgo(h, replayed, 40);
+    await later(h, REFUND_ASK_MINUTES + 1);
+    expect((await passRow(h, replayed.passId)).refundReason).toBe("unknown_after_replay");
+    expect(await faultsAbout(h, replayed.passId)).toEqual(["refund_unknown_after_a_day"]);
+    await deliver(h, refundUpdated(replayed));
+    expect(await faultsAbout(h, replayed.passId)).toEqual(["refund_unknown_after_a_day"]);
+  });
+
+  it("stores refund_refused for a refusal, already refunded included, and payment_missing_at_provider alone for a payment Stripe cannot find", async () => {
+    const h = harness(database, { script });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const refused = await bought(h);
+    fake(h).refundAnswer = "refused";
+    fake(h).refusalCode = "amount_too_large";
+    await cancelWithRefund(h, refused);
+    expect(await passRow(h, refused.passId)).toMatchObject({
+      refundReason: "refused",
+      refundDetail: "amount_too_large",
+    });
+    expect(await faultsAbout(h, refused.passId)).toEqual(["refund_refused"]);
+    const missing = await bought(h);
+    fake(h).refusalCode = "resource_missing";
+    await cancelWithRefund(h, missing);
+    expect(await faultsAbout(h, missing.passId)).toEqual(["payment_missing_at_provider"]);
+    fake(h).refundAnswer = "made";
+    const already = await bought(h);
+    vi.spyOn(fake(h), "refundPass").mockRejectedValueOnce(
+      new PaymentsAlreadyRefunded("Stripe refused the refund", {
+        status: 400,
+        code: 4,
+        stripeCode: "charge_already_refunded",
+        readable: true,
+      }),
+    );
+    await cancelWithRefund(h, already);
+    expect(await faultsAbout(h, already.passId)).toEqual(["refund_refused"]);
+    // The reads that follow store nothing more.
+    await later(h, 3 * 24 * 60);
+    expect(await faultsAbout(h, refused.passId)).toEqual(["refund_refused"]);
+    expect(await faultsAbout(h, missing.passId)).toEqual(["payment_missing_at_provider"]);
+    expect(await faultsAbout(h, already.passId)).toEqual(["refund_refused"]);
+  });
+
+  it("stores no fault for the reasons that are the owner's list alone, nor for a refund that went through", async () => {
+    const h = harness(database, { script });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const quiet: Bought[] = [
+      await ourRefundBecomes(h, "requires_action"),
+      await ourRefundBecomes(h, "canceled"),
+      await ourRefundBecomes(h, "failed", { failure: "merchant_request" }),
+      await ourRefundBecomes(h, "succeeded"),
+    ];
+    // Refunds by someone else that do not cover it.
+    const other = await bought(h);
+    fake(h).addRefundRecord(other.paymentId ?? "", record({ amountCents: 5_000 }));
+    await cancelWithRefund(h, other);
+    quiet.push(other);
+    // More than one refund that could be ours.
+    const ambiguous = await bought(h);
+    fake(h).refundAnswer = "lost";
+    await cancelWithRefund(h, ambiguous);
+    for (let i = 0; i < 2; i += 1) {
+      fake(h).addRefundRecord(
+        ambiguous.paymentId ?? "",
+        record({ amountCents: 19_900, status: "pending", passId: ambiguous.passId }),
+      );
+    }
+    await later(h, REFUND_READ_AFTER_MINUTES + 1);
+    quiet.push(ambiguous);
+    // A capture that is not what the pass recorded.
+    fake(h).refundAnswer = "made";
+    const short = await bought(h);
+    const paid = fake(h).passPresent.get(short.sessionId);
+    if (paid?.kind === "paid") {
+      fake(h).passPresent.set(short.sessionId, { ...paid, capturedCents: 10_000 });
+    }
+    await cancelWithRefund(h, short);
+    quiet.push(short);
+    const reasons = [];
+    for (const who of quiet) {
+      reasons.push((await passRow(h, who.passId)).refundReason);
+      expect(await faultsAbout(h, who.passId)).toEqual([]);
+    }
+    expect(reasons).toEqual([
+      "requires_action",
+      "stopped_by_hand",
+      "stopped_by_hand",
+      null,
+      "found_other_refunds",
+      "ambiguous_refunds",
+      "mismatch",
+    ]);
+  });
+
+  it("stores the fault with its fact or neither: a fault that cannot be stored leaves the refund where it was, and the next housekeeping stores both", async () => {
+    const h = harness(database, { script });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const who = await bought(h);
+    fake(h).refundAnswer = "down";
+    await cancelWithRefund(h, who);
+    await requestedAgo(h, who, 24 * 60 - 30);
+    // The fault's own insert fails, in the fact's transaction.
+    await systemRun(h.ambaron.db, async (tx) => {
+      await tx.execute(
+        sql.raw(`CREATE FUNCTION test_owner_faults_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'refused for a test'; END $$`),
+      );
+      await tx.execute(
+        sql.raw(`CREATE TRIGGER test_owner_faults_refuse BEFORE INSERT ON owner_faults
+  FOR EACH ROW EXECUTE FUNCTION test_owner_faults_refuse()`),
+      );
+    });
+    expect((await later(h, 1)).refundDeadlines).toBe(0);
+    expect((await passRow(h, who.passId)).refundState).toBe("requested");
+    expect(await faultsAbout(h, who.passId)).toEqual([]);
+    await systemRun(h.ambaron.db, async (tx) => {
+      await tx.execute(sql.raw("DROP TRIGGER test_owner_faults_refuse ON owner_faults"));
+      await tx.execute(sql.raw("DROP FUNCTION test_owner_faults_refuse()"));
+    });
+    expect((await later(h, 1)).refundDeadlines).toBe(1);
+    expect(await passRow(h, who.passId)).toMatchObject({
+      refundState: "needs_owner",
+      refundReason: "unknown_after_a_day",
+    });
+    expect(await faultsAbout(h, who.passId)).toEqual(["refund_unknown_after_a_day"]);
   });
 });
 
