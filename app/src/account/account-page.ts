@@ -38,12 +38,17 @@ export const BILLING_OFF: PlanBilling = {
 
 /**
  * The provider's words for a subscription whose payment is overdue and which it may still collect.
- * Such a subscription gives no Plus, and is cancelled at once (PlanManagement.cancelAtPeriodEnd).
+ * Such a subscription gives no Plus, and is cancelled at once by its own form, which posts to
+ * /account/plan/cancel-now (PlanManagement.cancelNow).
  */
 const OVERDUE = new Set(["past_due", "unpaid"]);
 
-/** Said under the plan's line while the provider reports a payment for Plus as overdue. */
-export const PAST_DUE_LINE = "Stripe reports that a payment for Plus is overdue.";
+/**
+ * Said under the plan's line while the provider reports a payment for Plus as overdue. It says why
+ * the plan above reads Free while "Cancel Plus" is offered under it.
+ */
+export const PAST_DUE_LINE =
+  "Stripe reports that a payment for Plus is overdue, so your account is on Free until it goes through.";
 
 /**
  * The sentence over "Cancel Plus" for a subscription whose payment is overdue. Stripe's page on
@@ -214,7 +219,7 @@ ${inside}
     return {
       pill: "",
       lines: [{ words: PAST_DUE_LINE, ink: true }],
-      below: cancelBlock(changeCard, CANCEL_AT_ONCE_SENTENCE, token),
+      below: cancelBlock(changeCard, CANCEL_AT_ONCE_SENTENCE, token, "/account/plan/cancel-now"),
     };
   }
   if (plan.plan !== "plus") {
@@ -241,7 +246,7 @@ ${inside}
   return {
     pill: "",
     lines: date === undefined ? [] : [{ words: renewsLine(date) }],
-    below: cancelBlock(changeCard, cancelSentence(date), token),
+    below: cancelBlock(changeCard, cancelSentence(date), token, "/account/plan/cancel"),
   };
 }
 
@@ -250,16 +255,23 @@ ${inside}
  * design's delete block: a <details> whose summary turns into "Not now" when open (it only closes
  * the box; "Keep Plus" is the resume button's alone), with the sentence and the real button shown
  * under the row, so it works with no script. Where a browser cannot read :has() the sentence and
- * the button stay shown.
+ * the button stay shown. `action` says which cancel the form was shown for: a renewing plan's
+ * (/account/plan/cancel, at the period's end) or an overdue one's (/account/plan/cancel-now), so
+ * a form sent after the state changed never does the other.
  */
-function cancelBlock(changeCard: string, sentence: string, token: string): string {
+function cancelBlock(
+  changeCard: string,
+  sentence: string,
+  token: string,
+  action: "/account/plan/cancel" | "/account/plan/cancel-now",
+): string {
   return `<div class="kt-account__manage kt-account__end">
 <div class="kt-account__acts">
 ${changeCard}${changeCard === "" ? "" : "\n"}<details class="kt-account__cancel">
 <summary class="btn btn--sm kt-account__danger"><span class="kt-account__when-closed">Cancel Plus</span><span class="kt-account__when-open">Not now</span></summary>
 </details>
 </div>
-<form class="kt-account__confirm" method="post" action="/account/plan/cancel">
+<form class="kt-account__confirm" method="post" action="${action}">
 <input type="hidden" name="form" value="${token}">
 <p class="kt-account__desc">${escapeHtml(sentence)}</p>
 <span><button class="btn btn--sm kt-account__yes" type="submit">Cancel Plus</button></span>

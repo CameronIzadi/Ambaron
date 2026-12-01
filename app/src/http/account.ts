@@ -24,6 +24,7 @@ import {
 } from "../account/pages.js";
 import { normaliseUsPhone } from "../account/phone.js";
 import {
+  type CardPageInput,
   cardChangedPage,
   cardNotChangedPage,
   cardNotConfirmedPage,
@@ -60,6 +61,11 @@ export interface AccountHttpDeps {
   lineNumber?: string | undefined;
   /** The header a proxy in front of the server writes the visitor's address into, if any. */
   clientAddressHeader?: string | undefined;
+  /**
+   * What builds the card page: src/account/plan-pages.ts's `cardPage` unless a test hands one of
+   * its own, to show that a page that fails to build never goes out under the card class's header.
+   */
+  cardPage?: ((input: CardPageInput) => string) | undefined;
 }
 
 /**
@@ -261,6 +267,7 @@ export function answerSignUpDone(
 /** Adds the website's routes to the app. */
 export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   const secure = /^https:\/\//i.test(deps.baseUrl);
+  const buildCardPage = deps.cardPage ?? cardPage;
   // The __Host- prefix makes the browser refuse the cookie unless it is Secure, has
   // Path=/ and names no domain, so no other site under the same name can set it.
   const cookieName = secure ? "__Host-ambaron_session" : "ambaron_session";
@@ -416,6 +423,15 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     ),
   );
 
+  // The overdue state's own form: a renewing plan's cancel never becomes a cancel at once, and this
+  // one never a cancel at the period's end (PlanManagement.cancelNow).
+  app.post(
+    "/account/plan/cancel-now",
+    planPost("POST /account/plan/cancel-now", notConfirmedPage, async (c, customerId) =>
+      changed(c, await deps.plans.cancelNow(customerId)),
+    ),
+  );
+
   app.post(
     "/account/plan/resume",
     planPost("POST /account/plan/resume", notConfirmedPage, async (c, customerId) =>
@@ -486,16 +502,31 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       return c.html(cardSetupFailedPage(), 502);
     }
     switch (setup.kind) {
-      case "ready":
-        c.header("Content-Security-Policy", CARD_CSP);
-        return c.html(
-          cardPage({
+      case "ready": {
+        // Built before the header is set: a throw while building is answered with the private
+        // class's header, never the card class's.
+        let page: string;
+        try {
+          page = buildCardPage({
             formToken: session.formToken,
             setupId: setup.setupId,
             clientSecret: setup.clientSecret,
             publishableKey: setup.publishableKey,
-          }),
-        );
+          });
+        } catch (error) {
+          console.error(planRouteFailedLine(`GET ${CARD_PATH}`, error));
+          return c.html(cardSetupFailedPage(), 502);
+        }
+        c.header("Content-Security-Policy", CARD_CSP);
+        return c.html(page);
+      }
+      case "saved":
+        // A reload after Stripe took the card: the set-up was applied now.
+        return c.html(cardChangedPage());
+      case "pending":
+        // Stripe is still confirming the last set-up, or it could not be applied now: no new one
+        // was made, and Stripe's own delivery applies it.
+        return c.html(cardNotConfirmedPage(), 502);
       case "no_subscription":
       case "off":
         return c.redirect(PLAN_DONE, 303);

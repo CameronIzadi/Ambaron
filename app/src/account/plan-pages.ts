@@ -61,11 +61,15 @@ export function refusedChangePage(): string {
   );
 }
 
-/** A cancel or a resume for which no request to change anything was sent ("not_reached"). */
+/**
+ * A cancel or a resume for which no request to change anything was sent ("not_reached"): Stripe
+ * could not be asked, its answer was passed by a later ask, or another change was being sent. It
+ * says only what is known, that nothing was sent.
+ */
 export function notReachedPage(): string {
   return panel(
     "Plus was not changed",
-    "Stripe, the payment provider, could not be asked just now, so no change was sent. Please try again in a few minutes.",
+    "No change was sent to Stripe, the payment provider. Check your account page, and try again in a few minutes if it is not as you want it.",
   );
 }
 
@@ -97,8 +101,9 @@ export function cardSetupFailedPage(): string {
 }
 
 /**
- * The provider says the subscription's card is this set-up's. That a charge went through, or that
- * an overdue payment was paid, is not known here, and is not said.
+ * The provider says the subscription's card is this set-up's: from the card page's form, or from
+ * the card page loaded again after Stripe took the card ("saved"). That a charge went through, or
+ * that an overdue payment was paid, is not known here, and is not said.
  */
 export function cardChangedPage(): string {
   return panel("Card saved", "Stripe saved the new card, and Plus is charged to it from now on.");
@@ -114,7 +119,9 @@ export function cardNotChangedPage(): string {
 
 /**
  * Whether the card was applied is not known: the provider could not be read, did not answer, or is
- * still confirming the set-up; and any throw in the route. Stripe's own delivery about the set-up
+ * still confirming the set-up; another change of the buyer's held the claim; and any throw in the
+ * route. Also the card page's answer when it was loaded again while the last set-up is still being
+ * confirmed or could not be applied now ("pending"). Stripe's own delivery about the set-up
  * applies it (the webhook), once it reaches the app.
  */
 export function cardNotConfirmedPage(): string {

@@ -779,12 +779,12 @@ ${CHANGE_CARD}
       expect(now).not.toContain("Renews on");
     });
 
-    it("says an overdue payment in ink, whatever the stored plan, with Change card and Cancel Plus at once", () => {
+    it("says an overdue payment in ink, and why the plan reads Free, whatever the stored plan, with Change card and Cancel Plus at once on its own route", () => {
       for (const status of ["past_due", "unpaid"]) {
         for (const plan of [PLUS, { ...PLUS, plan: "free" as const }]) {
           const block = planOf(accountPage(view({ plan, billing: paying({ status }) })));
           expect(block).toContain(
-            '<p class="kt-account__plansub kt-account__plansub--ink">Stripe reports that a payment for Plus is overdue.</p>',
+            '<p class="kt-account__plansub kt-account__plansub--ink">Stripe reports that a payment for Plus is overdue, so your account is on Free until it goes through.</p>',
           );
           expect(block).toContain(
             `<div class="kt-account__manage kt-account__end">
@@ -794,7 +794,7 @@ ${CHANGE_CARD}
 <summary class="btn btn--sm kt-account__danger"><span class="kt-account__when-closed">Cancel Plus</span><span class="kt-account__when-open">Not now</span></summary>
 </details>
 </div>
-<form class="kt-account__confirm" method="post" action="/account/plan/cancel">
+<form class="kt-account__confirm" method="post" action="/account/plan/cancel-now">
 <input type="hidden" name="form" value="${TOKEN}">
 <p class="kt-account__desc">Plus is cancelled at once, and Stripe stops trying the payment.</p>
 <span><button class="btn btn--sm kt-account__yes" type="submit">Cancel Plus</button></span>

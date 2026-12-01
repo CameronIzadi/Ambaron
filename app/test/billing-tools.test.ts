@@ -2,7 +2,7 @@
 // "The tools"), and how payments are wired at start (rule 10).
 
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LINKS_PER_HOUR } from "../src/account/service.js";
 import { call } from "../src/agent/models/scripted.js";
@@ -435,6 +435,58 @@ describe("manage_plan", () => {
     expect(again.textsTried).toBe(1);
     expect(await linksMadeFor(h, customerId)).toBe(1);
     expect(linkTokens(h, phone)).toHaveLength(1);
+  });
+
+  it("shares one key for the event with the whole-message command, so a try by the other path makes no second link", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const { customerId } = await h.scopeFor(phone);
+    await h.ambaron.billing.providerCustomerFor(customerId);
+    const command = h.ambaron.commands.find("manage plan");
+    if (!command) {
+      throw new Error("manage plan is not registered");
+    }
+    const scope = await h.scopeFor(phone);
+    const [message] = await scope.run((tx) =>
+      tx
+        .select()
+        .from(messages)
+        .where(eq(messages.direction, "in"))
+        .orderBy(desc(messages.createdAt))
+        .limit(1),
+    );
+    if (!message) {
+      throw new Error("the buyer's text is not stored");
+    }
+    const asCommand = (eventId: string) =>
+      command({
+        scope,
+        eventId,
+        message: {
+          id: message.id,
+          conversationId: message.conversationId,
+          channel: "imessage",
+          body: "manage plan",
+          createdAt: message.createdAt,
+        },
+        plan: "free",
+      });
+    // The tool first, as when the gate saw no provider customer; then the command, on a retry.
+    const toolFirst = randomUUID();
+    expect(
+      await executeTool(await contextFor(h, phone, { eventId: toolFirst }), "manage_plan", "{}"),
+    ).toEqual(LINK_SENT);
+    expect(await asCommand(toolFirst)).toBe("done");
+    expect(await linksMadeFor(h, customerId)).toBe(1);
+    // The command first; then the tool, on a retry that reached the model.
+    const commandFirst = randomUUID();
+    expect(await asCommand(commandFirst)).toBe("done");
+    expect(
+      await executeTool(await contextFor(h, phone, { eventId: commandFirst }), "manage_plan", "{}"),
+    ).toEqual(LINK_SENT);
+    expect(await linksMadeFor(h, customerId)).toBe(2);
+    expect(linkTokens(h, phone)).toHaveLength(2);
   });
 
   it("makes one link when the model calls it twice in one run: one key for the event", async () => {

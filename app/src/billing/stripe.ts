@@ -48,7 +48,7 @@
  * tests' own fetch has answered them.
  *
  * THE CALLS THAT MANAGE PLUS ON THE ACCOUNT PAGE HAVE MET NO LIVE SERVICE, in test mode or live:
- * `setEndAtPeriodEnd`, `cancelNow`, `createCardSetup`, `readCardSetup`, `readSubscriptionCard`,
+ * `setEndAtPeriodEnd`, `cancelNow`, `createCardSetup`, `readCardSetup`, `readSubscription`,
  * `setSubscriptionCard`, `readCheckout`, the return paths and `expires_at` of `createCheckout`,
  * the two facts about the period read by `presentState` (from the Plus price's item) and its
  * choice of an overdue subscription, and `readCardSetupPrompt`. They were written on 2026-12-01
@@ -307,14 +307,15 @@ export class StripePayments implements PaymentsAdapter {
   }
 
   /**
-   * The card one subscription charges now (`GET /v1/subscriptions/{id}`): its own
-   * `default_payment_method`, an id or an expanded object with one, or null when it has none of
-   * its own. The answer must be that subscription, of that customer.
+   * One subscription as Stripe says it is now (`GET /v1/subscriptions/{id}`): the card it charges,
+   * its own `default_payment_method` (an id or an expanded object with one, or null when it has
+   * none of its own), and its `status`, or null when the answer has none. The answer must be that
+   * subscription, of that customer.
    */
-  async readSubscriptionCard(input: {
+  async readSubscription(input: {
     providerCustomerId: string;
     providerSubscriptionId: string;
-  }): Promise<{ paymentMethodId: string | null }> {
+  }): Promise<{ paymentMethodId: string | null; status: string | null }> {
     checkSubscriptionIds(input);
     const answer = await this.request("GET", `/v1/subscriptions/${input.providerSubscriptionId}`);
     const read = UpdatedSubscription.safeParse(answer);
@@ -329,7 +330,10 @@ export class StripePayments implements PaymentsAdapter {
         "Stripe's subscription answer named another subscription or customer",
       );
     }
-    return { paymentMethodId: read.data.default_payment_method };
+    return {
+      paymentMethodId: read.data.default_payment_method,
+      status: read.data.status ?? null,
+    };
   }
 
   /**

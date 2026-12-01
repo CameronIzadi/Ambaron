@@ -822,31 +822,38 @@ describe("the Stripe adapter", () => {
       expect(busy.details).toEqual({ status: 429, code: 4 });
     });
 
-    it("reads the card a subscription charges, as an id or an object, and only of that subscription and customer", async () => {
+    it("reads the card a subscription charges, as an id or an object, and its state, and only of that subscription and customer", async () => {
       const sent: Sent[] = [];
       expect(
-        await adapter(answering(200, subscription(), sent)).readSubscriptionCard(asked),
-      ).toEqual({ paymentMethodId: "pm_Old1" });
+        await adapter(answering(200, subscription({ status: "past_due" }), sent)).readSubscription(
+          asked,
+        ),
+      ).toEqual({ paymentMethodId: "pm_Old1", status: "past_due" });
       expect(sent[0]?.url).toBe("https://api.stripe.com/v1/subscriptions/sub_Live1");
       expect(sent[0]?.init.method).toBe("GET");
       expect(sent[0]?.init.body).toBeUndefined();
       expect(
         await adapter(
           answering(200, subscription({ default_payment_method: { id: "pm_New1" } }), []),
-        ).readSubscriptionCard(asked),
-      ).toEqual({ paymentMethodId: "pm_New1" });
+        ).readSubscription(asked),
+      ).toEqual({ paymentMethodId: "pm_New1", status: null });
       expect(
         await adapter(
           answering(200, subscription({ default_payment_method: null }), []),
-        ).readSubscriptionCard(asked),
-      ).toEqual({ paymentMethodId: null });
+        ).readSubscription(asked),
+      ).toEqual({ paymentMethodId: null, status: null });
+      expect(
+        await adapter(
+          answering(200, subscription({ status: "canceled", default_payment_method: null }), []),
+        ).readSubscription(asked),
+      ).toEqual({ paymentMethodId: null, status: "canceled" });
       for (const answer of [
         subscription({ id: "sub_Other1" }),
         subscription({ customer: "cus_Other1" }),
       ]) {
-        await expect(
-          adapter(answering(200, answer, [])).readSubscriptionCard(asked),
-        ).rejects.toThrow("Stripe's subscription answer named another subscription or customer");
+        await expect(adapter(answering(200, answer, [])).readSubscription(asked)).rejects.toThrow(
+          "Stripe's subscription answer named another subscription or customer",
+        );
       }
     });
   });

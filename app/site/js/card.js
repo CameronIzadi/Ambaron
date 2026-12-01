@@ -5,16 +5,18 @@
 //
 // It has no dependency and makes no request of its own (Stripe.js makes Stripe's). It reads no
 // field of ours and sets none: the set-up's id in the form is the server's. It writes only fixed
-// words, as text, and never Stripe's own message. Without Stripe.js (blocked, or script off) it
-// leaves the page's sentence about script as it is, and "Save card" stays disabled, as the page
-// sends it. test/account-plan.test.ts holds it to this.
+// words, as text, and never Stripe's own message. With script off nothing runs, and the page's
+// sentence about script stays. That this script runs proves script is on, so when Stripe.js did not
+// load (blocked by an ad blocker or a firewall) it puts the load sentence in that sentence's place,
+// as it does when Stripe's fields fail to load. "Save card" stays disabled, as the page sends it,
+// until Stripe's fields say they are ready. test/account-plan.test.ts holds it to this.
 
 (() => {
   const box = document.getElementById("card-fields");
   const form = document.getElementById("card-form");
   const button = document.getElementById("card-save");
   const problem = document.getElementById("card-error");
-  if (!box || !form || !button || !problem || typeof window.Stripe !== "function") return;
+  if (!box || !form || !button || !problem) return;
 
   const CHECK_CARD = "Check the card details, or use another card.";
   const NOT_CONFIRMED =
@@ -33,6 +35,10 @@
       say(NOT_LOADED);
     }
   };
+  if (typeof window.Stripe !== "function") {
+    notLoaded();
+    return;
+  }
 
   let stripe;
   let elements;

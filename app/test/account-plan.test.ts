@@ -90,6 +90,9 @@ class FakePlans implements PlanManagement {
   cancelAtPeriodEnd(customerId: string) {
     return this.answer("cancelAtPeriodEnd", [customerId], this.change);
   }
+  cancelNow(customerId: string) {
+    return this.answer("cancelNow", [customerId], this.change);
+  }
   resume(customerId: string) {
     return this.answer("resume", [customerId], this.change);
   }
@@ -161,6 +164,7 @@ async function buyer(
 /** Every POST of the plan's, with the fields it needs besides the token. */
 const POSTS: readonly (readonly [path: string, fields: Record<string, string>])[] = [
   ["/account/plan/cancel", {}],
+  ["/account/plan/cancel-now", {}],
   ["/account/plan/resume", {}],
   ["/account/plus", {}],
   ["/account/card/done", { setup: SETUP_ID }],
@@ -275,7 +279,7 @@ describe("cancel and resume", () => {
       "not_reached",
       502,
       "Plus was not changed",
-      "Stripe, the payment provider, could not be asked just now, so no change was sent. Please try again in a few minutes.",
+      "No change was sent to Stripe, the payment provider. Check your account page, and try again in a few minutes if it is not as you want it.",
     ],
     [
       "not_confirmed",
@@ -291,6 +295,7 @@ describe("cancel and resume", () => {
     const { cookie, token, customerId } = await buyer(app);
     for (const [path, method] of [
       ["/account/plan/cancel", "cancelAtPeriodEnd"],
+      ["/account/plan/cancel-now", "cancelNow"],
       ["/account/plan/resume", "resume"],
     ] as const) {
       for (const [outcome, status, heading, words] of OUTCOMES) {
@@ -506,6 +511,69 @@ describe("the card page", () => {
     logged.mockRestore();
   });
 
+  it("answers a reload whose last set-up was applied now with Card saved, and one still being confirmed with its panel, and makes no page", async () => {
+    const plans = new FakePlans();
+    const app = site(plans);
+    const { cookie } = await buyer(app);
+    const CASES = [
+      [
+        { kind: "saved" },
+        200,
+        "Card saved",
+        "Stripe saved the new card, and Plus is charged to it from now on.",
+      ],
+      [
+        { kind: "pending" },
+        502,
+        "Not confirmed yet",
+        "Ambaron could not confirm the new card with Stripe just now. If Stripe accepted it, Ambaron applies it when Stripe's confirmation arrives, and you do not need to enter it again.",
+      ],
+    ] as const;
+    for (const [setup, status, heading, words] of CASES) {
+      plans.setup = setup;
+      const response = await app.request("/account/card", { headers: { cookie } });
+      expect(response.status, setup.kind).toBe(status);
+      expectPrivate(response, setup.kind);
+      const html = await response.text();
+      expect(html).toContain(`<h1 class="kt-signin__boxh1">${heading}</h1>`);
+      expect(lead(html), setup.kind).toBe(words);
+      expect(html).toContain(BACK);
+      expectSignedInNav(html, setup.kind);
+      expect(html).not.toMatch(/<script|card-fields/);
+    }
+  });
+
+  it("answers a card page that fails to build with the card form's panel under the private class's header", async () => {
+    const plans = new FakePlans();
+    const app = site(plans);
+    const { cookie } = await buyer(app);
+    // As a deployment without js/card.js: the page cannot be built after the set-up was made.
+    const broken = new Hono();
+    registerEveryAnswersHeaders(broken);
+    registerAccount(broken, {
+      account: h.ambaron.account,
+      baseUrl: BASE,
+      plans,
+      cardPage: () => {
+        throw new Error("the site has no file js/card.js");
+      },
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const response = await broken.request("/account/card", { headers: { cookie } });
+    expect(response.status).toBe(502);
+    expectPrivate(response, "a page that failed to build");
+    expect(response.headers.get("content-security-policy")).not.toBe(CARD_CSP);
+    const html = await response.text();
+    expect(lead(html)).toBe(
+      "Ambaron could not open the card form just now. Please try again in a few minutes.",
+    );
+    expect(html).not.toMatch(/<script|card\.js/);
+    expect(logged.mock.calls.map((call) => String(call[0]))).toEqual([
+      "account: GET /account/card failed (Error)",
+    ]);
+    logged.mockRestore();
+  });
+
   it("gives the card class's header to the card page alone, never to any other answer of its path", async () => {
     const plans = new FakePlans();
     const app = site(plans);
@@ -642,6 +710,7 @@ describe("a call to billing that throws", () => {
       "Ambaron could not confirm the change with Stripe, the payment provider. Your account page shows your plan as Stripe last reported it, and it is updated when Stripe answers.";
     for (const [path, fields, method, words] of [
       ["/account/plan/cancel", {}, "cancelAtPeriodEnd", NOT_CONFIRMED_CHANGE],
+      ["/account/plan/cancel-now", {}, "cancelNow", NOT_CONFIRMED_CHANGE],
       ["/account/plan/resume", {}, "resume", NOT_CONFIRMED_CHANGE],
       [
         "/account/plus",
@@ -662,10 +731,11 @@ describe("a call to billing that throws", () => {
       expectPrivate(response, path);
       const html = await response.text();
       expect(lead(html), path).toBe(words);
-      expect(html).not.toMatch(/provider words|4242|cus_secret|no change was sent/);
+      expect(html).not.toMatch(/provider words|4242|cus_secret|no change was sent/i);
     }
     expect(logged.mock.calls.map((call) => String(call[0]))).toEqual([
       "account: POST /account/plan/cancel failed (Error)",
+      "account: POST /account/plan/cancel-now failed (Error)",
       "account: POST /account/plan/resume failed (Error)",
       "account: POST /account/plus failed (Error)",
       "account: POST /account/card/done failed (Error)",
@@ -828,12 +898,25 @@ describe("the card page's script", () => {
     return { ...p, prevented, hasListener: submit !== undefined, enabledBeforePress };
   }
 
-  it("leaves the page as it is, and Save card disabled, when Stripe.js did not load", async () => {
-    const p = await run(undefined);
-    expect(p.hasListener).toBe(false);
-    expect(p.nodes.get("card-needs-script")?.textContent).toBe(CARD_NEEDS_SCRIPT);
+  it("puts the load sentence in the script sentence's place, and keeps Save card disabled, when Stripe.js did not load", async () => {
+    // card.js ran, so script is on: the sentence that blames script would be false.
+    for (const [label, Stripe] of [
+      ["no Stripe", undefined],
+      ["not a function", { not: "a function" }],
+    ] as const) {
+      const p = await run(Stripe);
+      expect(p.hasListener, label).toBe(false);
+      expect(p.nodes.get("card-needs-script")?.textContent, label).toBe(NOT_LOADED);
+      expect(p.button.disabled, label).toBe(true);
+      expect(p.form.submitted, label).toBe(0);
+      expect(p.problem.textContent, label).toBe("");
+    }
+    // With the sentence already gone, the load sentence is said in the error's place instead.
+    const p = page();
+    p.nodes.delete("card-needs-script");
+    runInNewContext(script, { document: p.document, window: {} });
+    expect(p.problem.textContent).toBe(NOT_LOADED);
     expect(p.button.disabled).toBe(true);
-    expect(p.problem.textContent).toBe("");
   });
 
   it("removes the sentence about script and enables Save card only when the fields say they are ready", async () => {

@@ -40,15 +40,18 @@ export interface PlanBilling {
 /**
  * How a cancel or a resume ended.
  * - "done": the provider took the request and its present state was applied. The page shows it.
- * - "nothing_to_change": the provider says there is no subscription to change, or it was already
- *   as asked. Its present state was applied, and the page shows it.
+ * - "nothing_to_change": the provider says there is no subscription of the kind the form was
+ *   for (one that gives Plus for a cancel or a keep, one whose payment is overdue for a cancel at
+ *   once), or it was already as asked. Its present state was applied, and the page shows it.
  * - "refused": the provider answered and refused. Nothing was changed.
  * - "not_reached": no request to change anything was sent: the provider could not be asked which
- *   subscription to change, its answer was passed by a later ask before it could be acted on, or
- *   another change of this buyer's is still being sent.
+ *   subscription to change, its answer was passed by a later ask before it could be acted on, an
+ *   ask could not be marked owed first, or another change of this buyer's is still being sent.
  * - "not_confirmed": the request was sent, and either its own outcome is unknown or the
  *   provider's state after it could not be read. Whether it took is not known here; an ask of the
- *   provider is owed, housekeeping makes it, and the provider's own delivery prompts one too.
+ *   provider was marked owed before it was sent, housekeeping makes it, and the provider's own
+ *   delivery prompts one too. While its own outcome is unknown, the buyer's change claim is kept
+ *   until it runs out, so no other change crosses one that may still land.
  * - "off": payments are off, or no customer of the connected provider is on record.
  */
 export type PlanChangeOutcome =
@@ -84,6 +87,17 @@ export type CardSetup =
       /** The provider's publishable key, which is safe in a page. */
       publishableKey: string;
     }
+  /**
+   * The set-up last made for the buyer had succeeded and was not yet applied (the page was loaded
+   * again after Stripe took the card): it was applied now, and the subscription's card is its.
+   */
+  | { kind: "saved" }
+  /**
+   * The set-up last made for the buyer is still being confirmed at the provider, or succeeded and
+   * could not be applied now: no new set-up was made, so the card Stripe may have taken is not
+   * thrown away. The provider's delivery about it applies it.
+   */
+  | { kind: "pending" }
   /** The provider says there is no subscription whose card could be changed. */
   | { kind: "no_subscription" }
   | { kind: "failed" }
@@ -98,21 +112,37 @@ export type CardSetup =
  * - "refused": the set-up is not the one the card page last made for this buyer, is not this
  *   buyer's at the provider, or there is no subscription to give it to; or the provider refused.
  *   Nothing was changed by this call.
- * - "not_confirmed": the set-up is still being confirmed at the provider, or the provider could
- *   not be read or did not answer. The provider's own delivery about the set-up applies it later
- *   (the webhook), after reading what the subscription's card is.
+ * - "not_confirmed": the set-up is still being confirmed at the provider, the provider could not
+ *   be read or did not answer, or another change of the buyer's holds the change claim. The
+ *   provider's own delivery about the set-up applies it later (the webhook), after reading what
+ *   the subscription's card is.
+ *
+ * A set-up is applied under the buyer's change claim, the one cancel and resume take, from before
+ * the subscription's card is read until the set-up is marked applied or given up, so two set-ups'
+ * applications never cross and one set-up's card is written once.
  */
 export type CardApplied = "changed" | "not_finished" | "refused" | "not_confirmed" | "off";
 
 export interface PlanManagement {
   planBilling(customerId: string): Promise<PlanBilling>;
   /**
-   * Cancels Plus: at the end of the paid period for a subscription that gives Plus, and at once
-   * for one whose payment is overdue, so the provider stops trying to collect it. One request to
-   * the provider, then its present state.
+   * Cancels Plus at the end of the paid period, for a subscription that gives Plus. One request to
+   * the provider, then its present state. When the provider's fresh answer is not a subscription
+   * that gives Plus (its payment has since failed, say), nothing is sent: "nothing_to_change", and
+   * the page the buyer goes back to shows the state now and its own button.
    */
   cancelAtPeriodEnd(customerId: string): Promise<PlanChangeOutcome>;
-  /** Undoes that before the period ends. One request to the provider, then its present state. */
+  /**
+   * Cancels at once a subscription whose payment is overdue, so the provider stops trying to
+   * collect it: the overdue state's own form. One request to the provider, confirmed by reading
+   * that subscription. When the provider's fresh answer is not an overdue subscription (the
+   * payment has since gone through, say), nothing is sent: "nothing_to_change".
+   */
+  cancelNow(customerId: string): Promise<PlanChangeOutcome>;
+  /**
+   * Undoes a cancel at the period's end before the period ends, for a subscription that gives
+   * Plus. One request to the provider, then its present state; otherwise "nothing_to_change".
+   */
   resume(customerId: string): Promise<PlanChangeOutcome>;
   /**
    * Asks the provider for the buyer's plan now and applies the answer under the latest-ask rule.
@@ -126,7 +156,12 @@ export interface PlanManagement {
    * there is never a second payable one.
    */
   plusCheckout(customerId: string): Promise<PlusCheckout>;
-  /** Starts a card set-up at the provider for the buyer's bound provider customer. */
+  /**
+   * Starts a card set-up at the provider for the buyer's bound provider customer. While the one
+   * last made is not applied it is read first, so a reload never throws away a card Stripe took:
+   * one that succeeded is applied now ("saved", or "pending" when that cannot be confirmed), and
+   * one still being confirmed is "pending"; only otherwise is a new one made in its place.
+   */
   cardSetup(customerId: string): Promise<CardSetup>;
   /**
    * Makes the card of a finished set-up the one the buyer's subscription charges. Called with the

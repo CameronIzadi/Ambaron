@@ -760,6 +760,7 @@ describe("the card page", () => {
       checking: false,
     }),
     cancelAtPeriodEnd: async () => "refused",
+    cancelNow: async () => "refused",
     resume: async () => "not_confirmed",
     refresh: async () => true,
     plusCheckout: async () => ({ kind: "failed" }),

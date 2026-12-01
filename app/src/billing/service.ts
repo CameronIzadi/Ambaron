@@ -86,10 +86,23 @@ function minutesFrom(at: Date, minutes: number): Date {
 
 /**
  * The provider's words for the states of a subscription whose card can be changed: giving Plus
- * (`active`, `trialing`), or not, for now, because its last payment failed (`past_due`), which
- * a new card is how to put right.
+ * (`active`, `trialing`), or not, for now, because a payment is overdue (`past_due`, `unpaid`),
+ * which a new card is how to put right. The account page offers "Change card" for each of them.
  */
-export const CARD_STATES: ReadonlySet<string> = new Set(["active", "trialing", "past_due"]);
+export const CARD_STATES: ReadonlySet<string> = new Set([
+  "active",
+  "trialing",
+  "past_due",
+  "unpaid",
+]);
+
+/**
+ * How long after a checkout's stored end (Stripe's own `expires_at`) the provider is still asked
+ * about it before another is made: our clock is not Stripe's, so a checkout whose time has passed
+ * by ours may still be open by Stripe's. Past this, a checkout that still cannot be read no longer
+ * blocks a new one.
+ */
+export const CHECKOUT_CLOCK_GRACE_MINUTES = 5;
 
 /** Where Stripe sends a buyer who paid for Plus from the account page, and one who turned back. */
 export const ACCOUNT_CHECKOUT_RETURN = {
@@ -140,13 +153,32 @@ const SETUP_STILL_CONFIRMING: ReadonlySet<string> = new Set([
 
 /**
  * The buyer holds a subscription for Plus that a second one must not be sold beside: one that
- * gives Plus, or one whose card can be changed because its payment is overdue (`CARD_STATES`).
+ * gives Plus, one whose card can be changed (`CARD_STATES`), or one whose payment is overdue and
+ * may still be collected (`OVERDUE_STATES`).
  */
 function holdsSubscription(present: PresentState): boolean {
   return (
     present.plan === "plus" ||
-    (present.providerSubscriptionId !== null && CARD_STATES.has(present.status))
+    (present.providerSubscriptionId !== null &&
+      (CARD_STATES.has(present.status) || OVERDUE_STATES.has(present.status)))
   );
+}
+
+/**
+ * Which change of Plus the account page asked for, each its own form: "end" (Cancel Plus on a plan
+ * that renews), "keep" (Keep Plus) and "now" (Cancel Plus on a subscription whose payment is
+ * overdue). Each acts only on the kind of subscription it was shown for.
+ */
+type PlanChange = "end" | "keep" | "now";
+
+/**
+ * Whether a change's request was sent and what it did is not known yet: set just before the
+ * request goes, and cleared when the provider answered it or a read shows it took. While set, the
+ * buyer's change claim is not released, so it runs out by itself and no other change crosses one
+ * that may still land.
+ */
+interface Unresolved {
+  unresolved: boolean;
 }
 
 /** What the one way to a checkout for Plus came to (`plusCheckoutFor`). */
@@ -471,11 +503,15 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
   }
 
   cancelAtPeriodEnd(customerId: string): Promise<PlanChangeOutcome> {
-    return this.setEnd(customerId, true);
+    return this.changePlan(customerId, "end");
   }
 
   resume(customerId: string): Promise<PlanChangeOutcome> {
-    return this.setEnd(customerId, false);
+    return this.changePlan(customerId, "keep");
+  }
+
+  cancelNow(customerId: string): Promise<PlanChangeOutcome> {
+    return this.changePlan(customerId, "now");
   }
 
   async plusCheckout(customerId: string): Promise<PlusCheckout> {
@@ -493,11 +529,14 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
    * ones. The buyer is bound first (rule 8). From the page the provider is asked for the plan,
    * and a buyer who holds a subscription for Plus (one that gives it, or one whose payment is
    * overdue) is sold none. Then the checkout last made for the buyer is read from the store:
-   * while its time has not passed the provider is asked what it is now, and an open one is
-   * answered again, a completed one makes none, and an expired one is replaced; a read that
-   * fails makes none, since a second checkout is never made blind. A new one is asked for with a
-   * key made from the buyer and the checkout it replaces, so two presses at once are given the
-   * same one, and it is stored only while the one it replaces is still the stored one.
+   * until its stored time has passed by more than CHECKOUT_CLOCK_GRACE_MINUTES the provider is
+   * asked what it is now, and an open one is answered again, a completed one makes none, and an
+   * expired one is replaced; a read that fails makes none, since a second checkout is never made
+   * blind. A new one is asked for with a key made from the buyer, the provider customer, the
+   * checkout it replaces, the UTC day and the way asked, so two presses at once the same way are
+   * given the same one, and it is stored only while the one it replaces is still the stored one.
+   * A press that loses that compare-and-set hands out nothing: the address it holds was never
+   * stored.
    */
   private async plusCheckoutFor(customerId: string, via: "page" | "chat"): Promise<CheckoutMade> {
     const payments = this.needPayments();
@@ -544,7 +583,13 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       return failed("the buyer's binding changed");
     }
     const now = this.deps.clock.now();
-    if (stored.id && stored.expiresAt && stored.expiresAt.getTime() > now.getTime()) {
+    // Asked about until its stored end has passed by more than the grace on our clock: Stripe's
+    // clock decides when it expires, and an open one is never replaced.
+    const askAbout =
+      stored.id !== null &&
+      (stored.expiresAt === null ||
+        stored.expiresAt.getTime() + CHECKOUT_CLOCK_GRACE_MINUTES * 60_000 > now.getTime());
+    if (stored.id && askAbout) {
       let state: CheckoutPresent;
       try {
         state = await payments.readCheckout({ providerCustomerId, sessionId: stored.id });
@@ -564,11 +609,17 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     try {
       made = await payments.createCheckout({
         customerRef: customerId,
+        // The UTC day: a create whose answer was lost is not answered again by Stripe from its
+        // saved answer once that checkout may have expired. The way asked: the page's checkout
+        // carries its own return paths and the chat's does not, and Stripe refuses one key sent
+        // with different parameters.
         idempotencyKey: idempotencyKey(
           "plus-checkout",
           customerId,
           providerCustomerId,
           stored.id ?? "first",
+          now.toISOString().slice(0, 10),
+          via,
         ),
         providerCustomerId,
         returnTo: via === "page" ? ACCOUNT_CHECKOUT_RETURN : undefined,
@@ -611,6 +662,17 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     if (!present.providerSubscriptionId || !CARD_STATES.has(present.status)) {
       return { kind: "no_subscription" };
     }
+    const target = {
+      customerId,
+      provider: payments.name,
+      providerCustomerId: asked.providerCustomerId,
+    };
+    // A reload must never throw away a card Stripe took: the set-up last made, while not applied,
+    // is read before a new one replaces it.
+    const earlier = await this.earlierCardSetup(payments, target);
+    if (earlier !== "replace") {
+      return earlier;
+    }
     let made: { setupId: string; clientSecret: string };
     try {
       made = await payments.createCardSetup({
@@ -638,6 +700,61 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       return { kind: "failed" };
     }
     return { kind: "ready", ...made, publishableKey };
+  }
+
+  /**
+   * What becomes of the set-up the card page last made for the buyer, before a new one replaces
+   * it. Applied already, or none: "replace". Otherwise it is read at the provider: one that
+   * succeeded is applied now through `applyCard`'s own path ("saved" when that changed the card,
+   * "pending" when it could not be confirmed, and "replace" for any other end, a refused card
+   * among them); one still being confirmed is "pending", and no new set-up is made beside it; any
+   * other state, one that is not ours for this buyer, or a read the provider refuses, "replace";
+   * a read that cannot be made, "failed".
+   */
+  private async earlierCardSetup(
+    payments: PaymentsAdapter,
+    target: { customerId: string; provider: string; providerCustomerId: string },
+  ): Promise<CardSetup | "replace"> {
+    const { customerId } = target;
+    let record: Awaited<ReturnType<typeof storedCardSetup>>;
+    try {
+      record = await storedCardSetup(this.deps.db, target);
+    } catch {
+      return { kind: "failed" };
+    }
+    if (!record?.setupId || record.appliedAt || !CARD_SETUP_ID.test(record.setupId)) {
+      return "replace";
+    }
+    let setup: CardSetupState;
+    try {
+      setup = await payments.readCardSetup({ setupId: record.setupId });
+    } catch (error: unknown) {
+      if (refusedByProvider(error)) {
+        return "replace";
+      }
+      console.warn(
+        `billing: no card set-up was offered: the last one could not be read (customer ${customerId})`,
+      );
+      return { kind: "failed" };
+    }
+    if (
+      setup.providerCustomerId !== target.providerCustomerId ||
+      !setup.ours ||
+      setup.customerRef !== customerId
+    ) {
+      return "replace";
+    }
+    if (SETUP_STILL_CONFIRMING.has(setup.status)) {
+      return { kind: "pending" };
+    }
+    if (setup.status !== "succeeded") {
+      return "replace";
+    }
+    const applied = await this.applyCard(customerId, record.setupId);
+    if (applied === "changed") {
+      return { kind: "saved" };
+    }
+    return applied === "not_confirmed" ? { kind: "pending" } : "replace";
   }
 
   async applyCard(customerId: string, setupId: string): Promise<CardApplied> {
@@ -700,11 +817,52 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       return "not_finished";
     }
     const paymentMethodId = setup.paymentMethodId;
+    // Under the buyer's change claim, from before the subscription's card is read until the
+    // set-up is marked applied or given up: two set-ups' applications, or the form and the
+    // delivery of one, never cross, so an older card never overwrites a newer one and one card is
+    // written once.
+    const now = this.deps.clock.now();
+    const until = new Date(now.getTime() + CHANGE_CLAIM_SECONDS * 1000);
+    if (!(await claimPlanChange(this.deps.db, { ...target, now, until }))) {
+      console.warn(
+        `billing: a card was not applied now: another change of this buyer's is still being sent (customer ${customerId})`,
+      );
+      return "not_confirmed";
+    }
+    const state: Unresolved = { unresolved: false };
+    try {
+      return await this.giveCard(payments, target, setupId, paymentMethodId, state);
+    } finally {
+      await this.endClaim(customerId, until, state);
+    }
+  }
+
+  /** The part of `applyCard` done under the buyer's change claim. */
+  private async giveCard(
+    payments: PaymentsAdapter,
+    target: { customerId: string; provider: string; providerCustomerId: string },
+    setupId: string,
+    paymentMethodId: string,
+    state: Unresolved,
+  ): Promise<CardApplied> {
+    const { customerId } = target;
+    // Read again inside the claim: a newer set-up stored meanwhile, or this one applied by the
+    // other way in, is found here.
+    const record = await storedCardSetup(this.deps.db, target);
+    if (!record || record.setupId !== setupId) {
+      console.warn(
+        `billing: a card set-up was refused: it is not the one last made for this buyer (customer ${customerId})`,
+      );
+      return "refused";
+    }
+    if (record.appliedAt) {
+      return "changed";
+    }
     const asked = await this.askAndApply(customerId);
     if (asked.kind === "failed") {
       return "not_confirmed";
     }
-    if (asked.kind === "off" || asked.providerCustomerId !== binding.providerCustomerId) {
+    if (asked.kind === "off" || asked.providerCustomerId !== target.providerCustomerId) {
       return "refused";
     }
     if (!asked.applied) {
@@ -717,22 +875,41 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       return "refused";
     }
     const subscription = {
-      providerCustomerId: binding.providerCustomerId,
+      providerCustomerId: target.providerCustomerId,
       providerSubscriptionId: subscriptionId,
     };
+    // "changed" only once the mark is written for this set-up, or found written for it.
     const applied = async (): Promise<CardApplied> => {
-      // Kept only while this is still the set-up last made; the card was given either way.
-      await markCardApplied(this.deps.db, {
+      const marked = await markCardApplied(this.deps.db, {
         ...target,
         setupId,
         at: this.deps.clock.now(),
       }).catch(() => false);
+      if (!marked) {
+        const found = await storedCardSetup(this.deps.db, target).catch(() => undefined);
+        if (found === undefined) {
+          console.warn(
+            `billing: a subscription was given its new card and the set-up could not be marked applied, so it is to be applied again (customer ${customerId})`,
+          );
+          return "not_confirmed";
+        }
+        if (found.setupId !== setupId) {
+          // A newer set-up replaced it meanwhile: that one is applied in its turn.
+          console.warn(
+            `billing: a card set-up was given to the subscription and then replaced by a newer one (customer ${customerId})`,
+          );
+          return "refused";
+        }
+        if (!found.appliedAt) {
+          return "not_confirmed";
+        }
+      }
       console.info(`billing: a subscription was given its new card (customer ${customerId})`);
       return "changed";
     };
     // Read first: a second call for the same set-up (the page's form and the provider's delivery,
     // or a delivery sent again) finds the card set and writes nothing.
-    const before = await this.subscriptionCard(subscription);
+    const before = await this.readSubscription(subscription);
     if (before.kind === "refused") {
       return "refused";
     }
@@ -742,18 +919,21 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     if (before.paymentMethodId === paymentMethodId) {
       return applied();
     }
+    state.unresolved = true;
     try {
       await payments.setSubscriptionCard({ ...subscription, paymentMethodId });
     } catch (error: unknown) {
       if (refusedByProvider(error)) {
+        state.unresolved = false;
         console.warn(
           `billing: the provider refused to give a subscription its new card (customer ${customerId})`,
         );
         return "refused";
       }
       // The request may have taken. Found out by reading the card, never by sending it again.
-      const after = await this.subscriptionCard(subscription);
+      const after = await this.readSubscription(subscription);
       if (after.kind === "read" && after.paymentMethodId === paymentMethodId) {
+        state.unresolved = false;
         return applied();
       }
       console.warn(
@@ -761,36 +941,67 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       );
       return "not_confirmed";
     }
+    state.unresolved = false;
     return applied();
   }
 
-  /** The card a subscription charges now, as the provider says, or why it could not be read. */
-  private async subscriptionCard(input: {
+  /**
+   * One subscription of the buyer's as the provider says it is now: its card and its state, or
+   * why it could not be read.
+   */
+  private async readSubscription(input: {
     providerCustomerId: string;
     providerSubscriptionId: string;
   }): Promise<
-    { kind: "read"; paymentMethodId: string | null } | { kind: "refused" } | { kind: "unknown" }
+    | { kind: "read"; paymentMethodId: string | null; status: string | null }
+    | { kind: "refused" }
+    | { kind: "unknown" }
   > {
     const payments = this.needPayments();
     try {
-      const read = await payments.readSubscriptionCard(input);
-      return { kind: "read", paymentMethodId: read.paymentMethodId };
+      const read = await payments.readSubscription(input);
+      return { kind: "read", paymentMethodId: read.paymentMethodId, status: read.status };
     } catch (error: unknown) {
       return refusedByProvider(error) ? { kind: "refused" } : { kind: "unknown" };
     }
   }
 
   /**
-   * Cancel (`end` true) or undo a cancel (`end` false), in the order docs/billing.md sets. A claim
-   * is taken first (`claimPlanChange`), so a second press while one is being sent sends nothing,
-   * and released when this ends, whatever happened. Then the provider is asked, and only an
-   * answer that was applied is acted on, for the subscription it names, never a stored id or one
-   * from a form: one that gives Plus is set to end at the period's end or kept; one whose payment
-   * is overdue is cancelled at once, so the provider stops trying to collect it. The request is
-   * sent once; then the provider is asked again, and "done" needs that answer applied, naming the
-   * same subscription, and showing the change.
+   * Ends a change claim this operation took: released when its request was resolved, or never
+   * sent, and left to run out at `until` when a request was sent whose outcome is still unknown,
+   * so that no other change crosses one that may still land. The release clears only the value
+   * this operation set (`releasePlanChange`).
    */
-  private async setEnd(customerId: string, end: boolean): Promise<PlanChangeOutcome> {
+  private async endClaim(customerId: string, until: Date, state: Unresolved): Promise<void> {
+    if (state.unresolved) {
+      console.warn(
+        `billing: a change whose outcome is not known keeps its claim until it runs out (customer ${customerId})`,
+      );
+      return;
+    }
+    await releasePlanChange(this.deps.db, { customerId, until }).catch(() => {
+      // The claim runs out by itself at `until`.
+      console.warn(
+        `billing: a claim on a change to Plus was left to run out (customer ${customerId})`,
+      );
+    });
+  }
+
+  /**
+   * Cancel at the period's end ("end"), undo that ("keep"), or cancel at once a subscription whose
+   * payment is overdue ("now"), in the order docs/billing.md sets. A claim is taken first
+   * (`claimPlanChange`), so a second press while one is being sent sends nothing. Then the
+   * provider is asked, and only an answer that was applied is acted on, for the subscription it
+   * names, never a stored id or one from a form, and only when it is the kind the form was shown
+   * for: "end" and "keep" a subscription that gives Plus, "now" one whose payment is overdue.
+   * Anything else is "nothing_to_change", so the buyer is sent back to the page with the state now
+   * and its own button. An ask is marked owed before the request is sent, so a worker that stops
+   * after sending leaves housekeeping an ask. The request is sent once. A flag is confirmed by the
+   * provider's plan asked again (applied, the same subscription, showing the change); a cancel at
+   * once by reading that subscription itself. The claim is released on every resolved outcome and
+   * kept until it runs out when the outcome stays unknown (`endClaim`).
+   */
+  private async changePlan(customerId: string, change: PlanChange): Promise<PlanChangeOutcome> {
     const payments = this.deps.payments;
     if (!payments) {
       return "off";
@@ -812,23 +1023,20 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       );
       return "not_reached";
     }
+    const state: Unresolved = { unresolved: false };
     try {
-      return await this.sendEnd(payments, target, end);
+      return await this.sendChange(payments, target, change, state);
     } finally {
-      await releasePlanChange(this.deps.db, { customerId, until }).catch(() => {
-        // The claim runs out by itself at `until`.
-        console.warn(
-          `billing: a claim on a change to Plus was left to run out (customer ${customerId})`,
-        );
-      });
+      await this.endClaim(customerId, until, state);
     }
   }
 
-  /** The part of `setEnd` done under its claim. */
-  private async sendEnd(
+  /** The part of `changePlan` done under its claim. */
+  private async sendChange(
     payments: PaymentsAdapter,
     target: { customerId: string; provider: string; providerCustomerId: string },
-    end: boolean,
+    change: PlanChange,
+    state: Unresolved,
   ): Promise<PlanChangeOutcome> {
     const { customerId } = target;
     const before = await this.askAndApply(customerId);
@@ -848,15 +1056,16 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     if (!subscriptionId) {
       return "nothing_to_change";
     }
-    let change: "flag" | "now";
-    if (present.plan === "plus") {
-      if (present.endsAtPeriodEnd === end) {
+    const end = change === "end";
+    if (change === "now") {
+      // Only a subscription whose payment is overdue: a form shown for one, sent after its payment
+      // went through, cancels nothing.
+      if (present.plan === "plus" || !OVERDUE_STATES.has(present.status)) {
         return "nothing_to_change";
       }
-      change = "flag";
-    } else if (end && OVERDUE_STATES.has(present.status)) {
-      change = "now";
-    } else {
+    } else if (present.plan !== "plus" || present.endsAtPeriodEnd === end) {
+      // Only a subscription that gives Plus, and only when the flag is not already as asked: a
+      // renewing plan's form, sent after its payment failed, deletes nothing.
       return "nothing_to_change";
     }
     const subscription = {
@@ -865,46 +1074,71 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
     };
     const what =
       change === "now" ? "cancel Plus at once" : end ? "end Plus at the period's end" : "keep Plus";
+    try {
+      await markAskOwed(this.deps.db, {
+        ...target,
+        due: minutesFrom(this.deps.clock.now(), RECONCILE_FIRST_MINUTES),
+      });
+    } catch {
+      console.warn(
+        `billing: a change to Plus was not sent: an ask could not be marked owed first (customer ${customerId})`,
+      );
+      return "not_reached";
+    }
+    state.unresolved = true;
     let unknown = false;
     try {
-      if (change === "flag") {
-        await payments.setEndAtPeriodEnd({ ...subscription, end });
-      } else {
+      if (change === "now") {
         await payments.cancelNow(subscription);
+      } else {
+        await payments.setEndAtPeriodEnd({ ...subscription, end });
       }
     } catch (error: unknown) {
       if (refusedByProvider(error)) {
+        state.unresolved = false;
         console.warn(`billing: the provider refused to ${what} (customer ${customerId})`);
         // Asked again so the page shows the provider's state now; its answer decides nothing here.
         await this.askAndApply(customerId);
         return "refused";
       }
       // No answer, a server error, or a 408, 409 or 429: the request may have taken. Found out
-      // by asking below.
+      // by reading below.
       unknown = true;
     }
-    const after = await this.askAndApply(customerId);
-    const read = after.kind === "answered" && after.applied ? after.present : undefined;
-    const shown =
-      read !== undefined &&
-      (change === "flag"
-        ? read.providerSubscriptionId === subscriptionId &&
-          read.plan === "plus" &&
-          read.endsAtPeriodEnd === end
-        : read.providerSubscriptionId === subscriptionId
-          ? read.status === "canceled"
-          : // Cancelled, as its own answer said; the provider now names an ended one beside it.
-            !unknown && !holdsSubscription(read) && !OVERDUE_STATES.has(read.status));
-    if (shown) {
-      console.info(`billing: the provider took the request to ${what} (customer ${customerId})`);
-      return "done";
+    if (!unknown) {
+      // The provider answered the request: its outcome is known, whatever the read below says.
+      state.unresolved = false;
     }
-    if (unknown) {
-      // It may still land after the read above cleared the obligation: housekeeping asks again.
-      await markAskOwed(this.deps.db, {
-        ...target,
-        due: minutesFrom(this.deps.clock.now(), RECONCILE_FIRST_MINUTES),
-      }).catch(() => undefined);
+    if (change === "now") {
+      // Confirmed by reading that subscription, never by which one the plan's lookup names now.
+      const read = await this.readSubscription(subscription);
+      if (read.kind === "read" && read.status === "canceled") {
+        state.unresolved = false;
+        // Asked so the page shows it; this answer decides nothing.
+        await this.askAndApply(customerId);
+        console.info(`billing: the provider took the request to ${what} (customer ${customerId})`);
+        return "done";
+      }
+    } else {
+      const after = await this.askAndApply(customerId);
+      const read = after.kind === "answered" && after.applied ? after.present : undefined;
+      if (
+        read !== undefined &&
+        read.providerSubscriptionId === subscriptionId &&
+        read.plan === "plus" &&
+        read.endsAtPeriodEnd === end
+      ) {
+        state.unresolved = false;
+        console.info(`billing: the provider took the request to ${what} (customer ${customerId})`);
+        return "done";
+      }
+      if (unknown) {
+        // It may still land after the read above cleared the obligation: housekeeping asks again.
+        await markAskOwed(this.deps.db, {
+          ...target,
+          due: minutesFrom(this.deps.clock.now(), RECONCILE_FIRST_MINUTES),
+        }).catch(() => undefined);
+      }
     }
     console.warn(
       `billing: whether the provider took the request to ${what} is not known yet (customer ${customerId})`,

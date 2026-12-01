@@ -503,6 +503,30 @@ describe("the allowance, its grace and past it", () => {
     expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
   });
 
+  it("takes a stored status that cannot be read as no link: the text is answered at the allowance, and past the grace gets the line without one", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const phone = newPhone();
+    await texts(h, phone, ["text 1", "text 2"]);
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const overdue = vi
+      .spyOn(h.ambaron.plans, "overdue")
+      .mockRejectedValue(new Error("the database failed"));
+    const sealed = vi.spyOn(h.ambaron.plans, "sealedCheckout");
+    // The text that reaches the allowance: answered, with no notice, and the turn not failed.
+    await texts(h, phone, ["text 3"]);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", "ok", "ok"]);
+    await texts(h, phone, ["text 4", "text 5"]);
+    // Past the grace: the line without a link.
+    await texts(h, phone, ["text 6"]);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
+    expect(overdue).toHaveBeenCalled();
+    expect(sealed).not.toHaveBeenCalled();
+    expect(fake(h).checkouts).toEqual([]);
+    expect(warned.mock.calls.map((call) => String(call[0]))).toContain(
+      "billing: no Plus link could be made for a fixed text (Error)",
+    );
+  });
+
   it("sells no Plus beside a subscription whose payment is overdue: the notice waits, plus is any other text, and no checkout is made", async () => {
     const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
     const phone = newPhone();

@@ -170,6 +170,18 @@ export const MANAGE_PLAN_WORDS = [
 ] as const;
 
 /**
+ * The one key the account page's link is texted under for an event, whichever text that is (the
+ * link, the limit's line, or manage_plan's no-plan line), by the whole-message command and the
+ * manage_plan tool alike. A message such as "manage plan" can reach the model on one try (the
+ * buyer had no provider customer when the gate looked) and the command on the next (a checkout
+ * bound them meanwhile): either path finds the other's text by this key and only sends it, so no
+ * second link is made and no second slot of the sign-in limits is used.
+ */
+export function managePlanKey(eventId: string): string {
+  return idempotencyKey("manage_plan", eventId);
+}
+
+/**
  * Registers the plan's commands. "plus" and "upgrade": past the grace, either as a whole
  * message does what upgrade_to_plus does. A Plus buyer, a buyer whose stored subscription's
  * payment is overdue, or a buyer for whom no link can be made, gets the past-the-grace line
@@ -188,8 +200,10 @@ export function registerPlanCommands(
     if (!deps.plans.connected) {
       return "not_for_this_buyer";
     }
-    // One key for the event, whichever text it sends: the link or the limit's words.
-    const key = idempotencyKey("manage-command", input.eventId);
+    // One key for the event, whichever text it sends (the link or the limit's words), and the same
+    // key the manage_plan tool uses: a second try of the event that takes the other path finds the
+    // first text and only sends it.
+    const key = managePlanKey(input.eventId);
     const earlier = await input.scope.run(async (tx) => ({
       action: await deps.outbox.findByKey(tx, key),
       linkable: await threadHasOurText(tx, input.message.conversationId),
@@ -457,17 +471,15 @@ async function lookFor(
 /**
  * A sealed checkout link for the buyer, or undefined when none can be made: payments are off,
  * the buyer's stored subscription's payment is overdue (no second one is sold beside it), the
- * thread has no text of ours yet (a link is never a thread's first text), or the provider
- * failed. A failure is logged in fixed words and the buyer's text is still dealt with.
+ * thread has no text of ours yet (a link is never a thread's first text), the stored status
+ * could not be read, or the provider failed. A failure is logged in fixed words and the buyer's
+ * text is still dealt with.
  */
 async function sealedLinkOrNothing(
   deps: AllowanceDeps,
   input: GateInput,
 ): Promise<string | undefined> {
   if (!deps.plans.connected) {
-    return undefined;
-  }
-  if (await deps.plans.overdue(input.scope.customerId)) {
     return undefined;
   }
   const linkable = await input.scope.run((tx) =>
@@ -477,6 +489,11 @@ async function sealedLinkOrNothing(
     return undefined;
   }
   try {
+    // Inside the catch: a stored status that cannot be read is no link, as a provider that fails
+    // is, and the buyer's text is still dealt with.
+    if (await deps.plans.overdue(input.scope.customerId)) {
+      return undefined;
+    }
     return await deps.plans.sealedCheckout(
       input.scope.customerId,
       idempotencyKey("allowance-link", input.eventId),

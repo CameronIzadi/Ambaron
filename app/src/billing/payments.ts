@@ -69,14 +69,15 @@ export interface PaymentsAdapter {
    */
   cancelNow(input: { providerCustomerId: string; providerSubscriptionId: string }): Promise<void>;
   /**
-   * The card one subscription of this customer's charges now (its own default), or null when it
-   * has none of its own. Refused in fixed words when the answer is not that subscription or not
-   * that customer's.
+   * One subscription of this customer's as the provider says it is now: the card it charges (its
+   * own default, or null when it has none of its own) and the provider's word for its state (null
+   * when the answer has none). Refused in fixed words when the answer is not that subscription or
+   * not that customer's. A cancel at once is confirmed by this read of the subscription itself.
    */
-  readSubscriptionCard(input: {
+  readSubscription(input: {
     providerCustomerId: string;
     providerSubscriptionId: string;
-  }): Promise<{ paymentMethodId: string | null }>;
+  }): Promise<{ paymentMethodId: string | null; status: string | null }>;
   /**
    * Starts a set-up of a card, by card only, for this customer at the provider, tagged as ours
    * for Plus's card (`readCardSetup`'s `ours`). The client secret is what the provider's own
@@ -306,6 +307,12 @@ export class FakePayments implements PaymentsAdapter {
   now: () => Date = () => new Date();
   /** Every request to cancel a subscription at once, oldest first. */
   readonly cancelRequests: { providerCustomerId: string; providerSubscriptionId: string }[] = [];
+  /**
+   * What the stand-in says of a subscription that is not a customer's present one, by its id: set
+   * by a cancel at once, and by a test to stand for a subscription the plan's lookup no longer
+   * names. A customer's present one is answered from `present`.
+   */
+  readonly subscriptionStates = new Map<string, { providerCustomerId: string; status: string }>();
   /** Every customer of the stand-in's asked for, oldest first, one entry for each ask. */
   readonly customersAsked: { customerRef: string; providerCustomerId: string }[] = [];
   /** Set by a test to make the next calls fail as a provider that is down would. */
@@ -509,23 +516,33 @@ export class FakePayments implements PaymentsAdapter {
       status: "canceled",
       endsAtPeriodEnd: false,
     });
+    this.subscriptionStates.set(input.providerSubscriptionId, {
+      providerCustomerId: input.providerCustomerId,
+      status: "canceled",
+    });
     if (lost) {
       throw new PaymentsError("the stand-in payment provider lost the answer");
     }
   }
 
-  async readSubscriptionCard(input: {
+  async readSubscription(input: {
     providerCustomerId: string;
     providerSubscriptionId: string;
-  }): Promise<{ paymentMethodId: string | null }> {
+  }): Promise<{ paymentMethodId: string | null; status: string | null }> {
     const state = this.present.get(input.providerCustomerId);
     if (this.failing || !state) {
       throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
     }
-    if (state.providerSubscriptionId !== input.providerSubscriptionId) {
+    const paymentMethodId = this.subscriptionCards.get(input.providerSubscriptionId) ?? null;
+    if (state.providerSubscriptionId === input.providerSubscriptionId) {
+      return { paymentMethodId, status: state.status };
+    }
+    const other = this.subscriptionStates.get(input.providerSubscriptionId);
+    // As Stripe: a subscription the stand-in does not know, or another customer's, is not found.
+    if (!other || other.providerCustomerId !== input.providerCustomerId) {
       throw new PaymentsError("Stripe refused the request", { status: 404, code: 4 });
     }
-    return { paymentMethodId: this.subscriptionCards.get(input.providerSubscriptionId) ?? null };
+    return { paymentMethodId, status: other.status };
   }
 
   async createCardSetup(input: {

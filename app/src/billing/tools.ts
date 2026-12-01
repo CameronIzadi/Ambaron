@@ -12,11 +12,11 @@
 import { z } from "zod";
 import type { ActionRow } from "../actions/outbox.js";
 import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
-import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { threadHasOurText } from "../db/queries.js";
 import { customers, type Plan } from "../db/schema.js";
-import { accountLinkHeld, refreshOrGoOn } from "./allowance.js";
+// managePlanKey is shared with the whole-message command, so it is made in one place.
+import { accountLinkHeld, managePlanKey, refreshOrGoOn } from "./allowance.js";
 import {
   MANAGE_PLAN_LIMIT_TEXT,
   NO_PLAN_TO_MANAGE_TEXT,
@@ -129,16 +129,6 @@ async function textLink(
     kit.recordText(ctx, tx, key, body, { sealed: { [PLAN_LINK]: sealed } }),
   );
   return reportSent(await kit.dispatchText(ctx, action));
-}
-
-/**
- * The one key manage_plan records its text under for an event, whichever text that is (the link,
- * the limit's line or the no-plan line): a second call in the same run, or a later try of the
- * event, finds the first text by it and only sends it, so no second link is made and no second
- * slot of the sign-in limits is used.
- */
-export function managePlanKey(eventId: string): string {
-  return idempotencyKey("manage_plan", eventId);
 }
 
 /**
@@ -285,7 +275,9 @@ export function billingTools(kit: ToolKit): ToolDef<any>[] {
         return refused;
       }
       const plans = ctx.plans;
-      // One key for the event, whichever text goes out, so repeated calls make one link at most.
+      // One key for the event, whichever text goes out and whichever way (this tool or the
+      // whole-message command), so repeated calls and a retry by the other path make one link at
+      // most.
       const key = managePlanKey(ctx.eventId);
       // Whatever the stored plan says: were it wrongly free while the provider still charges,
       // the buyer must still reach the page that cancels (docs/billing.md, rule 11).
