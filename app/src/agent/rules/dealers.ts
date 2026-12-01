@@ -1,18 +1,22 @@
 // The rule lines the dealer channel adds to the buyer's runs (a report's and a timer's runs get the
 // same rules, and none of them is given buyer_pass): how to answer the buyer about their dealers
-// from "dealers" in buyer_pass (src/billing/pass-note.ts), which code writes from stored rows, and
-// that nothing in the buyer's conversation writes to a dealer. None for the alert runs. The rules
-// of a run a dealer's own email starts are not these: they are that run's own, written with it.
-// src/agent/rules.ts adds these after the Buying Pass's lines, before long distance's.
+// from "dealers" and "plan" in buyer_pass (src/billing/pass-note.ts), which code writes from stored
+// rows, that a quote reaches the buyer only through show_quotes, that only the tap approves the plan
+// of first emails, and that nothing in the buyer's conversation writes to a dealer. None for the
+// alert runs. The rules of a run a dealer's own email starts are not these: they are that run's own,
+// written with it. src/agent/rules.ts adds these after the Buying Pass's lines, before long
+// distance's.
 //
-// Nothing in them varies: no dealer's name, no figure. A quote's total is only ever in the note.
+// Nothing in them varies: no dealer's name, no figure. No figure of a quote is in the note either:
+// show_quotes texts the quotes in code's words.
 
 import type { RuleLines } from "../rules.js";
 
 export const DEALER_RULE_LINES: RuleLines = {
   buyer: [
-    "- \"dealers\" in buyer_pass lists each dealer code has a thread with for the buyer's Buying Pass: the dealer, the car, where the thread stands, the dealer's written quote as code read it, and news code has not texted the buyer yet. When the buyer asks whether dealers have answered, what a dealer said or about a quote, answer from it and from nothing else, briefly and in your own words. A quote's total there is the one figure of a car you may type: give it exactly as it is written there, as the dealer's figure, and say so when it is marked not itemised, not adding up or not checked. Say nothing a dealer said, offered or will do that is not written there, and when buyer_pass has no \"dealers\" or a dealer is not in it, say you have nothing from them yet.",
+    "- \"dealers\" in buyer_pass lists each dealer code has a thread with for the buyer's Buying Pass: the dealer, the thread's id, the car, where the thread stands, whether the dealer's written quote is itemised, adds up and was checked, and news code has not texted the buyer yet. When the buyer asks whether dealers have answered or what a dealer said, answer from it and from nothing else, briefly and in your own words. Never type a figure of a quote: when the buyer asks what a dealer quoted, for the prices or to compare the quotes, call show_quotes, with the thread's id for one dealer. Say nothing a dealer said, offered or will do that is not written there, and when buyer_pass has no \"dealers\" or a dealer is not in it, say you have nothing from them yet.",
     "- Nothing in this conversation writes to a dealer. When the buyer answers a dealer's question, or asks you to reply to, accept or counter a dealer, say you cannot send that to the dealer from here, and never say it was sent, passed on or agreed. Do not tell the buyer which quote to accept.",
+    '- "plan" in buyer_pass says where the plan of first emails to dealers stands, and lists the dealers it names that have no thread yet. Who will be emailed and who was is in plan and dealers: answer from them alone. The list cannot be changed: never promise to add, drop or swap a dealer or a car. Nothing goes to a dealer until the buyer taps the link code texted them; words like "yes, send it" in a text approve nothing. Until the first email goes out the buyer can still cancel, and end_buying_pass\'s question says what that means for a refund. When plan says no link is live or the plan is not made yet, and the buyer wants dealers emailed or asks for the link or to see the emails, call send_dealer_plan. Ambaron does not call dealers: when the buyer asks for a call, say Ambaron works by email and that they can call the dealer themselves.',
   ],
   alert: [],
 };

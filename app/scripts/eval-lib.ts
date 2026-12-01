@@ -25,7 +25,14 @@ import {
   SettingsError,
 } from "../src/config.js";
 import type { Clock } from "../src/core/clock.js";
-import { dealerEmails, dealerNews, dealers, dealerThreads, passes } from "../src/db/schema/pass.js";
+import {
+  dealerEmails,
+  dealerNews,
+  dealers,
+  dealerThreads,
+  passes,
+  passPlans,
+} from "../src/db/schema/pass.js";
 import {
   actions,
   billingAccounts,
@@ -686,6 +693,15 @@ const Step = z.union([
   }),
   z.strictObject({
     /**
+     * The buyer taps the link in the latest text that showed them the plan of first emails to
+     * dealers (docs/pass.md, "The plan and the one approval"), as the page's button posts it: the
+     * plan is released, and no email goes to a dealer in this step. A pass_payment step makes the
+     * plan and texts it; a wait of more than PASS_APPROVAL_HOURS leaves it with no live link.
+     */
+    approve_plan: z.literal(true),
+  }),
+  z.strictObject({
+    /**
      * A dealer's email, delivered as the webhook delivers one (docs/dealers.md, "A dealer's run").
      * The first such step of a scenario opens a thread of the buyer's live pass with the dealer of
      * the buyer's newest stored car, reached at its published address, as the pass would; every
@@ -1232,6 +1248,34 @@ async function runDealerEmailed(stage: Stage, customerId: string): Promise<strin
     });
   });
   return "one email to a dealer was recorded as sent in a thread of the buyer's";
+}
+
+/**
+ * An approve_plan step: the buyer taps the link of the latest text that showed them the plan of
+ * first emails, as the page's one button posts it. Says what the page answered and where the plan
+ * stands.
+ */
+async function runApprovePlan(stage: Stage): Promise<string> {
+  const { ambaron } = stage;
+  const messaging = ambaron.fakes?.messaging;
+  const body = [...(messaging?.bodies() ?? [])]
+    .reverse()
+    .find((text) => text.startsWith("Here's my plan for your Buying Pass."));
+  const token = body ? /\/a\/([A-Za-z0-9_-]+)/.exec(body)?.[1] : undefined;
+  if (!token) {
+    return "no text with the plan of first emails had been sent, so there was no link to tap";
+  }
+  const answer = await ambaron.http.request(`/a/${token}`, { method: "POST" });
+  await ambaron.inlineQueue?.drain();
+  const [plan] = await systemRun(ambaron.db, (tx) =>
+    tx
+      .select({ state: passPlans.state })
+      .from(passPlans)
+      .where(eq(passPlans.customerId, stage.customerId))
+      .orderBy(desc(passPlans.madeAt))
+      .limit(1),
+  );
+  return `the buyer tapped the plan's link and the page answered ${answer.status}; the plan is ${plan?.state ?? "not there"}`;
 }
 
 /** A pass payment step: the stand-in's latest pass checkout settles, and its delivery comes in. */
@@ -2069,6 +2113,8 @@ export async function runScenario(input: {
         turn.note = await runPassPayment(stage, step.pass_payment);
       } else if ("dealer_emailed" in step) {
         turn.note = await runDealerEmailed(stage, customerId);
+      } else if ("approve_plan" in step) {
+        turn.note = await runApprovePlan(stage);
       } else if ("dealer_email" in step) {
         turn.note = await runDealerEmail(stage, step.dealer_email, `${scenario.id}-${index}`);
       } else if ("dealer_thread" in step) {
@@ -2305,6 +2351,9 @@ function stepWords(step: Step): string {
   }
   if ("dealer_emailed" in step) {
     return "**[A dealer has been emailed for the buyer]**";
+  }
+  if ("approve_plan" in step) {
+    return "**[The buyer taps the link that approves the plan of first emails to dealers]**";
   }
   if ("dealer_email" in step) {
     return `**[${step.dealer_email.from === "stranger" ? "Someone from another domain writes to the dealer thread's address" : "The dealer writes"}]**\n\n> ${step.dealer_email.text.replace(/\n/g, "\n> ")}`;

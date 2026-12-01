@@ -1130,7 +1130,7 @@ describe("texts about a pass the buyer did not ask for, and STOP", () => {
         },
       );
 
-    it("sends the live text on a healthy or an at-risk status in the middle of a stretch, and the ladder counts it", async () => {
+    it("sends the live text on a healthy or an at-risk status in the middle of a stretch, and the ladder does not count it", async () => {
       for (const status of ["healthy", "at_risk"] as const) {
         const h = harness(database, { script });
         let from = 0;
@@ -1141,8 +1141,9 @@ describe("texts about a pass the buyer did not ask for, and STOP", () => {
         expect(h.messaging.bodies(who.phone).slice(from).at(-1), status).toBe(
           await liveText(h, who),
         );
-        // Two unasked texts since the stretch began: the alert and the live text.
-        expect((await ladder(h, who.customerId)).state, status).toBe("question");
+        // A payment's confirmation is not an unasked text (piece 9): the stretch has counted only
+        // the alert, so the ladder still waits.
+        expect((await ladder(h, who.customerId)).state, status).toBe("wait");
       }
     });
 

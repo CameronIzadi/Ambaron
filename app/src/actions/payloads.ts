@@ -35,6 +35,14 @@ export const MessagePayload = z.object({
         "pass_ending",
         "pass_ended",
       ]),
+      /**
+       * For the live text alone: what applied the payment that made the pass live. "delivery" (the
+       * provider's verified delivery) and "ask" (the buyer's own ask for the pass) answer what the
+       * buyer just did, so the text goes at once, at any hour; "reconcile" (housekeeping found the
+       * payment, a delivery having been lost) waits for the end of the buyer's quiet hours, as the
+       * notices about money do (holdPassNotice, docs/pass.md, rule 14). Left out, it waits.
+       */
+      appliedBy: z.enum(["delivery", "ask", "reconcile"]).optional(),
     })
     .optional(),
   /**

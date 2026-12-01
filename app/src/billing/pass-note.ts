@@ -5,30 +5,83 @@
 // varies is here and nothing of it is in the rules. The phrases are fixed and chosen by code.
 //
 // The dealers' threads (passThreadsForNote in src/dealers/news.ts) are given as code holds them:
-// each dealer's and car's name cleaned as a card's are, where the thread stands and what news is
-// not yet texted, in fixed phrases, and a quote's total in code's own money words. No word of a
-// dealer's email and no word of a model's is in any of it.
+// each dealer's and car's name cleaned as a card's are, the thread's id, where the thread stands and
+// what news is not yet texted, in fixed phrases, and whether a quote is itemised, adds up and was
+// checked. No figure of a quote is in the note (show_quotes texts them), and no word of a dealer's
+// email and no word of a model's is in any of it. The plan of first emails (src/billing/pass-plan.ts)
+// is given in code's words too: where it stands, and the dealers it names that have no thread yet.
 
-import { and, countDistinct, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, countDistinct, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { cleanLabel } from "../core/clean.js";
 import type { Tx } from "../db/client.js";
 import {
   type DealerNewsKind,
   type DealerNewsTopic,
   type DealerReply,
+  dealers,
   dealerThreads,
   type PassEndReason,
+  type PassPlanReason,
   passes,
+  passPlanDealers,
+  passPlans,
 } from "../db/schema/pass.js";
-import { actions } from "../db/schema.js";
+import { actions, approvals, listings } from "../db/schema.js";
 import { type PassThreadForNote, passThreadsForNote } from "../dealers/news.js";
-import { quoteDollars } from "../dealers/quote-wording.js";
+import { carName } from "../listings/wording.js";
+import { noDealerTextKey } from "./pass-plan.js";
+import type { PassNoteSettings } from "./pass-service.js";
 import { END_QUESTION_HOURS, type RefundLabel, refundLabelOf } from "./pass-store.js";
-import { type PassSettings, passEndDate } from "./pass-wording.js";
+import { passEndDate } from "./pass-wording.js";
 
-/** What comes next for a live pass, as code knows it today. */
+/** What comes next for a live pass while no dealer has been written to. */
 export const PASS_NEXT_STEP =
-  "No dealer is emailed until the buyer approves the first email, which code texts them first.";
+  "No dealer is emailed until the buyer taps the link in the text that shows them the plan of first emails; plan says where that stands.";
+
+/** Where the plan of first emails stands, in the note's fixed words (`plan.state`). */
+export const PLAN_STATE = {
+  linkLive: (until: string) =>
+    `waiting for the buyer's approval; a link was texted and works until ${until}`,
+  noLink: "waiting for the buyer's approval; no link is live, call send_dealer_plan",
+  approved: (on: string) => `approved on ${on}`,
+  noDealer: "no dealer can be emailed for this search right now",
+  notMade: "not made yet",
+} as const;
+
+/** Where one dealer of the plan with no thread yet stands, in the note's fixed words. */
+export const PLAN_STANDS = {
+  onApproval: "will be emailed once the buyer approves",
+  inHours: "will be emailed in dealers' business hours",
+  notAsked: (why: string) => `not emailed: ${why}`,
+} as const;
+
+/** Why a dealer of the plan was not emailed, by its stored reason, in the note's words. */
+export const PLAN_NOT_ASKED: Record<PassPlanReason, string> = {
+  no_pass: "the pass no longer allowed dealer emails",
+  not_buyers_car: "the car is not one of the buyer's",
+  dealer_not_in_florida: "the dealer is not in Florida",
+  buyer_not_in_florida: "the buyer's ZIP code is not in Florida",
+  not_on_list: "the dealer is not on Ambaron's list",
+  suppressed: "the dealer asked not to be emailed",
+  not_reachable: "there is no address to email it at now",
+  dealers_max: "the pass has emailed as many dealers as it may",
+  wave_full: "its group was full",
+  car_gone: "the car is no longer for sale",
+  car_not_stored: "the car's listing is no longer kept",
+  pass_ended: "the pass ended",
+  plan_replaced: "a newer plan took this one's place",
+};
+
+/**
+ * The second group's condition, with the settings' numbers: "will be emailed only if fewer than 2
+ * of the first group send a full written price within 3 business days".
+ */
+export function secondGroupStands(minQuotes: number, days: number): string {
+  const within = `within ${days} business ${days === 1 ? "day" : "days"}`;
+  return minQuotes === 1
+    ? `will be emailed only if none of the first group sends a full written price ${within}`
+    : `will be emailed only if fewer than ${minQuotes} of the first group send a full written price ${within}`;
+}
 
 /** Why a pass ended, in the note's words. A checkout that expired unpaid was never a pass. */
 const ENDED_BECAUSE: Record<Exclude<PassEndReason, "checkout_expired">, string> = {
@@ -119,15 +172,31 @@ const NO_DEALER_NAME = "the dealer";
 /** One of the buyer's dealer threads as the note gives it: every word chosen by code. */
 export interface DealerForModel {
   dealer: string;
+  /** The thread's id, which show_quotes takes. */
+  thread: string;
   car?: string;
   stands: string;
+  /** No figure: the quote itself reaches the buyer only through show_quotes. */
   quote?: {
-    total?: string;
     itemised: boolean;
     adds_up: boolean;
     checked: (typeof QUOTE_CHECKED)[keyof typeof QUOTE_CHECKED];
   };
   not_yet_texted?: string[];
+}
+
+/** One dealer of the plan with no thread yet, as the note gives it. */
+export interface PlanDealerForModel {
+  dealer: string;
+  car?: string;
+  stands: string;
+}
+
+/** The plan of first emails as the note gives it: where it stands, and its dealers with no thread. */
+export interface PlanForModel {
+  state: string;
+  first?: PlanDealerForModel[];
+  then?: PlanDealerForModel[];
 }
 
 /** The buyer's Buying Pass as the note gives it. */
@@ -137,6 +206,8 @@ export interface PassForModel {
   live_until?: string;
   dealers_written_to?: number;
   next_step?: string;
+  /** The plan of first emails, for a live pass. */
+  plan?: PlanForModel;
   waiting_for_buyer?: string;
   ended_because?: string;
   /** Where the pass's refund stands, in fixed labels (refundLabelOf): for an ended pass. */
@@ -165,14 +236,12 @@ export function dealerForModel(thread: PassThreadForNote, ended: boolean): Deale
   );
   return {
     dealer,
+    thread: thread.threadId,
     ...(car === "" ? {} : { car }),
     stands,
     ...(thread.quote
       ? {
           quote: {
-            ...(thread.quote.totalCents === null
-              ? {}
-              : { total: quoteDollars(thread.quote.totalCents) }),
             itemised: thread.quote.itemised,
             adds_up: thread.quote.addsUp,
             checked: QUOTE_CHECKED[thread.quote.sourceCheck],
@@ -233,7 +302,7 @@ export async function passForModel(
   input: {
     customerId: string;
     onSale: boolean;
-    settings: PassSettings;
+    settings: PassNoteSettings;
     timezone: string;
     /** The app's clock, which the question's time was written on and answerEndQuestion reads. */
     now: Date;
@@ -295,6 +364,13 @@ export async function passForModel(
       dealers_written_to: dealers,
       // Only while no dealer has been written to: after that, the first approval is behind them.
       ...(dealers === 0 ? { next_step: PASS_NEXT_STEP } : {}),
+      plan: await planForModel(tx, {
+        customerId: input.customerId,
+        passId: row.id,
+        settings: input.settings,
+        timezone: input.timezone,
+        now: input.now,
+      }),
       ...(row.endAskedReason &&
       row.endAskedAt &&
       input.now.getTime() - row.endAskedAt.getTime() < END_QUESTION_HOURS * 3_600_000
@@ -313,5 +389,178 @@ export async function passForModel(
     ended_because: ENDED_BECAUSE[reason],
     refund: refundLabelOf(row),
     ...withDealers,
+  };
+}
+
+/** A moment on the buyer's clock, in plain ASCII: "December 2 at 3:15 PM". */
+function momentOnClock(at: Date, timezone: string): string {
+  const write = (zone: string) =>
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      month: "long",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(at);
+  let text: string;
+  try {
+    text = write(timezone || "America/New_York");
+  } catch {
+    text = write("America/New_York");
+  }
+  // ICU writes a narrow no-break space before AM and PM: the note keeps to ASCII.
+  return text.replace(/[\u00a0\u202f]/g, " ");
+}
+
+/** A day on the buyer's clock, as the texts write a pass's last day: "December 2". */
+function dayOnClock(at: Date, timezone: string): string {
+  const write = (zone: string) =>
+    new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "long", day: "numeric" }).format(at);
+  try {
+    return write(timezone || "America/New_York");
+  } catch {
+    return write("America/New_York");
+  }
+}
+
+/**
+ * The plan of first emails of the buyer's live pass, read in the run's scope (the run role may read
+ * its own plans and their dealers, the approvals of its own actions and its own texts): where it
+ * stands in fixed words (PLAN_STATE), and its dealers that have no thread yet, the first group and
+ * then the second, each with where it stands (PLAN_STANDS). A dealer with a thread is in "dealers".
+ */
+export async function planForModel(
+  tx: Tx,
+  input: {
+    customerId: string;
+    passId: string;
+    settings: PassNoteSettings;
+    timezone: string;
+    now: Date;
+  },
+): Promise<PlanForModel> {
+  const [plan] = await tx
+    .select({
+      id: passPlans.id,
+      state: passPlans.state,
+      actionId: passPlans.actionId,
+      releasedAt: passPlans.releasedAt,
+    })
+    .from(passPlans)
+    .where(
+      and(
+        eq(passPlans.customerId, input.customerId),
+        eq(passPlans.passId, input.passId),
+        inArray(passPlans.state, ["waiting", "released"]),
+      ),
+    )
+    .limit(1);
+  if (!plan) {
+    const [none] = await tx
+      .select({ id: actions.id })
+      .from(actions)
+      .where(eq(actions.idempotencyKey, noDealerTextKey(input.passId)))
+      .limit(1);
+    return { state: none ? PLAN_STATE.noDealer : PLAN_STATE.notMade };
+  }
+  let state: string;
+  if (plan.state === "released") {
+    state = PLAN_STATE.approved(dayOnClock(plan.releasedAt ?? input.now, input.timezone));
+  } else {
+    const [link] = await tx
+      .select({ expiresAt: approvals.expiresAt })
+      .from(approvals)
+      .where(
+        and(
+          eq(approvals.actionId, plan.actionId),
+          isNull(approvals.usedAt),
+          gt(approvals.expiresAt, input.now),
+        ),
+      )
+      .orderBy(desc(approvals.expiresAt))
+      .limit(1);
+    // A link counts only once its text has gone, or may have: one still waiting to be sent, or one
+    // whose text failed, is no link the buyer holds.
+    const [carried] = link
+      ? await tx
+          .select({ status: actions.status })
+          .from(actions)
+          .where(
+            and(
+              eq(actions.kind, "message.send"),
+              sql`${actions.payload} -> 'approval' ->> 'actionId' = ${plan.actionId}`,
+              inArray(actions.status, ["sent", "unknown"]),
+            ),
+          )
+          .limit(1)
+      : [];
+    state =
+      link && carried
+        ? PLAN_STATE.linkLive(momentOnClock(link.expiresAt, input.timezone))
+        : PLAN_STATE.noLink;
+  }
+  const rows = await tx
+    .select({
+      wave: passPlanDealers.wave,
+      state: passPlanDealers.state,
+      reason: passPlanDealers.reason,
+      name: dealers.name,
+      year: listings.year,
+      make: listings.make,
+      model: listings.model,
+      trim: listings.trim,
+    })
+    .from(passPlanDealers)
+    .innerJoin(dealers, eq(dealers.id, passPlanDealers.dealerId))
+    .leftJoin(
+      listings,
+      and(
+        eq(listings.id, passPlanDealers.listingId),
+        eq(listings.customerId, passPlanDealers.customerId),
+      ),
+    )
+    .where(
+      and(
+        eq(passPlanDealers.customerId, input.customerId),
+        eq(passPlanDealers.planId, plan.id),
+        isNull(passPlanDealers.threadId),
+      ),
+    )
+    .orderBy(asc(passPlanDealers.position));
+  const second = secondGroupStands(
+    input.settings.PASS_SECOND_WAVE_MIN_QUOTES ?? 2,
+    input.settings.PASS_SECOND_WAVE_AFTER_BUSINESS_DAYS ?? 3,
+  );
+  const entry = (row: (typeof rows)[number]): PlanDealerForModel => {
+    const named = cleanLabel(row.name, 80);
+    const car =
+      row.year !== null && row.make !== null && row.model !== null
+        ? cleanLabel(
+            carName({ year: row.year, make: row.make, model: row.model, trim: row.trim }),
+            120,
+          )
+        : "";
+    const stands =
+      row.state === "not_asked"
+        ? PLAN_STANDS.notAsked(PLAN_NOT_ASKED[row.reason ?? "pass_ended"])
+        : plan.state === "waiting"
+          ? row.wave === 2
+            ? `${PLAN_STANDS.onApproval}, and then ${second.replace(/^will be emailed /, "")}`
+            : PLAN_STANDS.onApproval
+          : row.wave === 2
+            ? second
+            : PLAN_STANDS.inHours;
+    return {
+      dealer: named === "" ? "the dealer" : named,
+      ...(car === "" ? {} : { car }),
+      stands,
+    };
+  };
+  const first = rows.filter((row) => row.wave !== 2).map(entry);
+  const then = rows.filter((row) => row.wave === 2).map(entry);
+  return {
+    state,
+    ...(first.length > 0 ? { first } : {}),
+    ...(then.length > 0 ? { then } : {}),
   };
 }

@@ -17,12 +17,17 @@
 // the text at send time, so the address never reaches a tool's output, the trace or the model.
 // Nothing here imports the code of src/agent/tools.ts, only its types.
 
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { ActionRow } from "../actions/outbox.js";
 import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
 import { threadHasOurText } from "../db/queries.js";
+import { dealerThreads, passes } from "../db/schema/pass.js";
 import { actions, customers } from "../db/schema.js";
+import { threadNames } from "../dealers/news.js";
+import { currentQuote } from "../dealers/quote-facts.js";
+import { threadQuotes } from "../dealers/quote-store.js";
+import { type QuoteView, quoteText, sideBySideText } from "../dealers/quote-wording.js";
 import { stateOfZip } from "../estimate/estimator.js";
 import { passSearchOf } from "./pass-asks.js";
 import { type PassDecision, passDecisionKey } from "./pass-decide.js";
@@ -207,6 +212,72 @@ function reportOffer(status: TextStatus): ToolOutput {
       }
     : sent;
 }
+
+/** What send_dealer_plan tells the model when the buyer has no live pass. */
+export const PLAN_NO_LIVE_PASS: ToolOutput = {
+  ok: false,
+  error:
+    "the buyer has no live Buying Pass, so there is no plan of dealer emails to send. Tell the buyer, and do not say that any dealer will be emailed.",
+};
+
+/** What send_dealer_plan tells the model when the buyer has approved the plan already. */
+export const PLAN_APPROVED_ALREADY: ToolOutput = {
+  ok: false,
+  error:
+    "the buyer has already approved the plan of first emails, so nothing was sent. Answer from plan and dealers in buyer_pass, and do not say the list can be changed.",
+};
+
+/**
+ * What send_dealer_plan tells the model when the dealers could not be checked just now: the reach
+ * failed, or the dealer channel is not connected. Nothing was sent.
+ */
+export const PLAN_UNCHECKED: ToolOutput = {
+  ok: false,
+  error:
+    "the dealers with a car matching the buyer's search could not be checked just now, so no plan was sent. Tell the buyer you couldn't check dealers just now and to try again later. Do not state or guess a number of dealers.",
+};
+
+/** What send_dealer_plan tells the model when the buyer has no search that has not ended. */
+export const PLAN_NO_SEARCH: ToolOutput = {
+  ok: false,
+  error:
+    "the buyer has no active or paused search, so there are no cars to email dealers about and no plan was sent. Ask what car they want, and save the search first.",
+};
+
+/** What send_dealer_plan tells the model when the buyer was told before that no dealer can be emailed. */
+export const PLAN_NONE_TOLD_BEFORE: ToolOutput = {
+  ok: false,
+  error:
+    "no dealer with a car matching the buyer's search can be emailed right now, and code texted the buyer so earlier. Nothing was sent now. Tell the buyer briefly, and do not state or guess a number of dealers.",
+};
+
+/** What send_dealer_plan tells the model once the plan and its link went out. */
+const PLAN_SENT: ToolOutput = {
+  ok: true,
+  status: "sent",
+  note: "Code has texted the buyer the plan of first emails to dealers and the link that approves it. Do not repeat it, and do not name or count the dealers yourself. Nothing goes to a dealer until the buyer taps the link.",
+};
+
+/** What show_quotes tells the model when there is no written quote to show. */
+export const SHOW_QUOTES_NONE: ToolOutput = {
+  ok: false,
+  error:
+    "no dealer has sent a written quote yet, so nothing was sent. Tell the buyer, and do not state or guess a price.",
+};
+
+/** What show_quotes tells the model when the thread it named is not one of the buyer's. */
+export const SHOW_QUOTES_NOT_A_THREAD: ToolOutput = {
+  ok: false,
+  error:
+    "that is not one of the buyer's dealer threads, so nothing was sent. Use a thread id from dealers in buyer_pass, or leave thread out for every current quote.",
+};
+
+/** What show_quotes tells the model once the quotes went out. */
+const QUOTES_SENT: ToolOutput = {
+  ok: true,
+  status: "sent",
+  note: "Code has texted the buyer the dealers' written quotes as code read them. Do not repeat them or type any figure of them, and do not tell the buyer which quote to accept.",
+};
 
 /** The decision a text of this tool's records, read from its payload. */
 function decisionOf(action: ActionRow): PassDecision | undefined {
@@ -525,11 +596,202 @@ export function passTools(kit: ToolKit): ToolDef<any>[] {
         ? {
             ok: true,
             status: "sent",
-            note: "Code has texted the buyer how refunds of the Buying Pass work. Do not repeat it or add to it.",
+            note: "Code has texted the buyer how refunds of the Buying Pass work. Do not repeat the rule or put it in your own words. If the buyer's message held a bank account, routing or card number, still tell them, in one sentence, not to send such numbers by text.",
           }
         : passTextNotSent(status);
     },
   };
 
-  return [startBuyingPass, endBuyingPass, explainPassRefund];
+  const sendDealerPlan: ToolDef<Record<string, never>> = {
+    name: "send_dealer_plan",
+    description:
+      "Text the buyer the plan of first emails to dealers for their Buying Pass, in words code writes: which dealers will be emailed, each about the car it has, the first email word for word, and the one link that approves it. Use when buyer_pass says the plan is waiting for the buyer's approval with no link live, or the plan is not made yet, and the buyer wants dealers emailed or asks to see the emails or for the link again. Code chooses the dealers; the list cannot be changed. Nothing goes to a dealer until the buyer taps the link.",
+    args: z.strictObject({}),
+    trust: ["customer"],
+    label: "plan",
+    // The plan is code's words, and its link the buyer's next step: the run adds nothing after it.
+    endsRun: true,
+    async run(ctx) {
+      const passes = ctx.passes;
+      if (!passes) {
+        return PLAN_NO_LIVE_PASS;
+      }
+      const plans = passes.plans;
+      if (!plans) {
+        return PLAN_UNCHECKED;
+      }
+      if (!kit.mayText(ctx)) {
+        return NO_MORE_TEXTS;
+      }
+      const customerId = ctx.scope.customerId;
+      const linkable = await ctx.scope.run((tx) => threadHasOurText(tx, ctx.conversationId));
+      if (!linkable) {
+        return LINK_REPLY_FIRST;
+      }
+      await passes.endIfOver(customerId);
+      const now = await plans.now(customerId);
+      if (now.kind === "no_pass") {
+        return PLAN_NO_LIVE_PASS;
+      }
+      if (now.kind === "released") {
+        return PLAN_APPROVED_ALREADY;
+      }
+      const asked = { asked: true, runId: ctx.runId, conversationId: ctx.conversationId };
+      // A plan made less than PASS_APPROVAL_HOURS ago, still waiting for the tap, is sent again
+      // with a fresh link; any other is made again from what is true now.
+      const fresh =
+        now.kind === "waiting" &&
+        now.actionWaiting &&
+        ctx.clock.now().getTime() - now.madeAt.getTime() < plans.approvalHours * 3_600_000;
+      let sent =
+        fresh && now.kind === "waiting"
+          ? await plans.send(customerId, now.planId, asked)
+          : undefined;
+      if (sent?.kind !== "recorded") {
+        const made = await plans.make(customerId, asked);
+        switch (made.kind) {
+          case "no_pass":
+            return PLAN_NO_LIVE_PASS;
+          case "released":
+            return PLAN_APPROVED_ALREADY;
+          case "no_search":
+            return PLAN_NO_SEARCH;
+          case "reach_failed":
+            ctx.toolErrors.push(
+              "send_dealer_plan: the dealers of the buyer's search could not be checked",
+            );
+            return PLAN_UNCHECKED;
+          case "none": {
+            if (!made.text) {
+              return PLAN_UNCHECKED;
+            }
+            if (made.earlier && made.text.status !== "approved") {
+              return PLAN_NONE_TOLD_BEFORE;
+            }
+            const status = await kit.dispatchText(ctx, made.text);
+            return reportFixed(
+              status,
+              "that no dealer with a car matching their search can be emailed right now, and that no dealer has been contacted",
+            );
+          }
+          case "made":
+            sent = await plans.send(customerId, made.planId, asked);
+        }
+      }
+      if (sent?.kind !== "recorded") {
+        return PLAN_UNCHECKED;
+      }
+      ctx.approvalsAsked += 1;
+      const status = await kit.dispatchText(ctx, sent.text);
+      return status === "sent" || status === "already_sent" ? PLAN_SENT : passTextNotSent(status);
+    },
+  };
+
+  const showQuotes: ToolDef<{ thread?: string | undefined }> = {
+    name: "show_quotes",
+    description:
+      "Text the buyer the written out-the-door quotes dealers sent for their Buying Pass, in words code writes from the stored quotes: one dealer's quote, or every current quote side by side. Use when the buyer asks what a dealer quoted, for the prices, or to compare the quotes. Never type a figure of a quote yourself.",
+    args: z.strictObject({
+      thread: z
+        .uuid()
+        .optional()
+        .describe(
+          "One dealer's thread, as its thread id in dealers in buyer_pass. Null for every current quote of the live pass.",
+        ),
+    }),
+    trust: ["customer"],
+    label: "plan",
+    // The quotes are code's words: the run adds no figure after them.
+    endsRun: true,
+    async run(ctx, args) {
+      if (!kit.mayText(ctx)) {
+        return NO_MORE_TEXTS;
+      }
+      const customerId = ctx.scope.customerId;
+      const key = ctx.nextKey("show_quotes");
+      const most = ctx.passes?.quotesSideBySideMax ?? 4;
+      const found = await ctx.scope.run(async (tx) => {
+        const earlier = await ctx.outbox.findByKey(tx, key);
+        if (earlier) {
+          return { earlier } as const;
+        }
+        const views = await quotesFor(tx, customerId, args.thread);
+        if (views === "not_a_thread") {
+          return "not_a_thread" as const;
+        }
+        if (views.length === 0) {
+          return "none" as const;
+        }
+        const now = ctx.clock.now();
+        const body =
+          views.length === 1 && views[0]
+            ? quoteText(views[0], now)
+            : sideBySideText(views, most, now);
+        if (!body) {
+          return "none" as const;
+        }
+        return { text: (await kit.recordText(ctx, tx, key, body)).action } as const;
+      });
+      if (found === "not_a_thread") {
+        return SHOW_QUOTES_NOT_A_THREAD;
+      }
+      if (found === "none") {
+        return SHOW_QUOTES_NONE;
+      }
+      const text = "earlier" in found ? found.earlier : found.text;
+      if (!text) {
+        return SHOW_QUOTES_NONE;
+      }
+      const status = await kit.dispatchText(ctx, text);
+      return status === "sent" || status === "already_sent" ? QUOTES_SENT : passTextNotSent(status);
+    },
+  };
+
+  return [startBuyingPass, endBuyingPass, explainPassRefund, sendDealerPlan, showQuotes];
+}
+
+/**
+ * The current quotes of the buyer's dealer threads, each named from stored rows, read in the
+ * buyer's own scope: the one thread named, when it is one of the buyer's dealer threads; with none
+ * named, every thread of the buyer's live pass. "not_a_thread" when the thread named is not one of
+ * the buyer's dealer threads (row security hides every other buyer's).
+ */
+async function quotesFor(
+  tx: Parameters<Parameters<ToolContext["scope"]["run"]>[0]>[0],
+  customerId: string,
+  thread: string | undefined,
+): Promise<QuoteView[] | "not_a_thread"> {
+  const [live] = await tx
+    .select({ id: passes.id })
+    .from(passes)
+    .where(and(eq(passes.customerId, customerId), eq(passes.status, "live")))
+    .limit(1);
+  const threads = await tx
+    .select({ id: dealerThreads.id })
+    .from(dealerThreads)
+    .where(
+      and(
+        eq(dealerThreads.customerId, customerId),
+        eq(dealerThreads.counterparty, "dealer"),
+        thread
+          ? eq(dealerThreads.id, thread)
+          : live
+            ? eq(dealerThreads.passId, live.id)
+            : sql`false`,
+      ),
+    )
+    .orderBy(asc(dealerThreads.createdAt), asc(dealerThreads.id));
+  if (thread && threads.length === 0) {
+    return "not_a_thread";
+  }
+  const views: QuoteView[] = [];
+  for (const row of threads) {
+    const quote = currentQuote(await threadQuotes(tx, row.id));
+    if (!quote) {
+      continue;
+    }
+    const names = await threadNames(tx, customerId, row.id);
+    views.push({ dealer: names.dealer, car: names.car, quote });
+  }
+  return views;
 }
