@@ -8,7 +8,12 @@ import { HTTPException } from "hono/http-exception";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig, SettingsError } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
-import { registerEveryAnswersHeaders, strictTransportHeader } from "../src/site/policy.js";
+import {
+  FORM_TOO_LARGE,
+  MAX_FORM_BYTES,
+  registerEveryAnswersHeaders,
+  strictTransportHeader,
+} from "../src/site/policy.js";
 import { freshDatabase, type Harness, harness } from "./helpers.js";
 
 let database: Database;
@@ -42,6 +47,15 @@ async function answers(h: Harness): Promise<{ what: string; response: Response }
     },
     { what: "the health check", response: await ask("/health") },
     { what: "the approval page", response: await ask(`/a/${"x".repeat(43)}`) },
+    { what: "a HEAD", response: await ask("/", { method: "HEAD" }) },
+    {
+      what: "the form-size limit's own refusal",
+      response: await ask("/signup", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: `email=${"a".repeat(MAX_FORM_BYTES + 1)}`,
+      }),
+    },
   ];
 }
 
@@ -61,7 +75,11 @@ describe("Strict-Transport-Security", () => {
       "a webhook's answer": 400,
       "the health check": 200,
       "the approval page": 404,
+      "a HEAD": 200,
+      "the form-size limit's own refusal": 413,
     });
+    const refused = all.find(({ what }) => what === "the form-size limit's own refusal");
+    expect(await refused?.response.text()).toBe(FORM_TOO_LARGE);
     for (const { what, response } of all) {
       expect(response.headers.get("strict-transport-security"), what).toBe(YEAR);
     }
@@ -83,7 +101,7 @@ describe("Strict-Transport-Security", () => {
     }
   });
 
-  it("is on an error answer and on Hono's own raw refusal, whose headers cannot be changed in place", async () => {
+  it("is on an error answer, on Hono's own raw refusal, and on an answer whose headers cannot be changed in place", async () => {
     const app = new Hono();
     registerEveryAnswersHeaders(app, { strictTransport: YEAR });
     app.onError((error, c) =>
@@ -97,11 +115,19 @@ describe("Strict-Transport-Security", () => {
     app.get("/refused", () => {
       throw new HTTPException(413, { res: new Response("too large", { status: 413 }) });
     });
+    // Response.redirect gives a response whose headers are immutable, as fetch's are: setting one
+    // throws, so the middleware has to copy the response before it can write the header.
+    const immutable = () => Response.redirect("https://ambaron.test/elsewhere", 302);
+    expect(() => immutable().headers.set("x-probe", "1")).toThrow(TypeError);
+    app.get("/immutable", () => immutable());
     app.get("/health", (c) => c.json({ ok: true }));
-    for (const path of ["/thrown", "/refused", "/health", "/nowhere"]) {
+    for (const path of ["/thrown", "/refused", "/immutable", "/health", "/nowhere"]) {
       const response = await app.request(path);
       expect(response.headers.get("strict-transport-security"), path).toBe(YEAR);
     }
+    const copied = await app.request("/immutable");
+    expect(copied.status).toBe(302);
+    expect(copied.headers.get("location")).toBe("https://ambaron.test/elsewhere");
     // The health check keeps its own headers otherwise: it gets none of the private class's.
     const health = await app.request("/health");
     expect(health.headers.has("content-security-policy")).toBe(false);
