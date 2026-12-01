@@ -25,7 +25,6 @@ const PRODUCTION: Record<string, string> = {
   LINQ_WEBHOOK_SECRET: `whsec_${Buffer.alloc(32, 9).toString("base64")}`,
   LINQ_FROM_NUMBER: "+13055550143",
   CLIENT_ADDRESS_HEADER: "true-client-ip",
-  SIGNUP_CAP: "20",
   QUEUE: "inline",
   STOP_GRACE_SECONDS: "50",
 };
@@ -125,7 +124,6 @@ describe("the settings report", () => {
       "  LINQ_WEBHOOK_SECRET",
       "  LINQ_FROM_NUMBER",
       "  STOP_GRACE_SECONDS",
-      "  SIGNUP_CAP",
       "Names that look like Ambaron's settings but are not ones it knows: none.",
       "The settings check passed for production. Nothing was connected to.",
     ]);

@@ -18,7 +18,7 @@ import {
   WAITLIST_STATE_PATH,
 } from "../src/account/waitlist.js";
 import { joinLink } from "../src/account/waitlist-pages.js";
-import { loadConfig, SettingsError, SIGNUP_CAP_MISSING } from "../src/config.js";
+import { loadConfig, SettingsError } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import {
   customerCards,
@@ -203,6 +203,75 @@ describe("the count", () => {
       held: 0,
       room: undefined,
     });
+  });
+});
+
+describe("with no cap set, the owner's decision of 2026-12-01", () => {
+  it("gives every sign-up from the form a code, many times over, and lists nobody", async () => {
+    const h = capped(await newDatabase(), undefined);
+    // Customers who can text, far past any cap the pilot ever had.
+    for (let i = 0; i < 25; i += 1) {
+      await customerWith(h, "phone");
+    }
+    for (let i = 0; i < 60; i += 1) {
+      const response = await h.ambaron.http.request(
+        "/signup",
+        form({ email: `many${i}@example.com` }),
+      );
+      expect(response.status, `sign-up ${i}`).toBe(200);
+      expect(await response.text()).toContain('<h1 class="kt-signin__h1">One step left.</h1>');
+    }
+    expect(await listRows(h)).toEqual([]);
+    expect(await systemRun(h.ambaron.db, (tx) => tx.$count(signups))).toBe(60);
+  });
+
+  it("keeps the form's own limits: the limit by network address still answers", async () => {
+    const h = capped(await newDatabase(), undefined);
+    const results = [];
+    for (let i = 0; i <= SIGNUPS_PER_ADDRESS; i += 1) {
+      results.push(await h.ambaron.account.signUp(`p${i}@example.com`, "203.0.113.7"));
+    }
+    expect(results.map((result) => (result.ok ? "ok" : result.reason))).toEqual([
+      ...Array(SIGNUPS_PER_ADDRESS).fill("ok"),
+      "limit",
+    ]);
+    expect(await listRows(h)).toEqual([]);
+  });
+
+  it("makes a customer of every first text with a live code, however many there are", async () => {
+    const h = capped(await newDatabase(), undefined);
+    for (let i = 0; i < 25; i += 1) {
+      await customerWith(h, "phone");
+    }
+    for (let i = 0; i < 5; i += 1) {
+      const code = await storedSignUp(h, `texter${i}@example.com`);
+      expect((await h.text(newPhone(), `Hi Ambaron! My sign-up code is ${code}`)).status).toBe(
+        "accepted",
+      );
+    }
+    expect(await listRows(h)).toEqual([]);
+    expect(h.messaging.bodies()).not.toContain(WAITLISTED_TEXT);
+  });
+
+  it("answers the state form's path and an invitation's path as a link that does not work", async () => {
+    const h = capped(await newDatabase(), undefined);
+    const token = "A".repeat(43);
+    // The state form: nothing to save, so its one refusal; it has no page of its own to open.
+    const posted = await h.ambaron.http.request(WAITLIST_STATE_PATH, form({ token, state: "FL" }));
+    expect(posted.status).toBe(400);
+    expect(await posted.text()).toContain('<h1 class="kt-signin__boxh1">Nothing was saved</h1>');
+    const opened = await h.ambaron.http.request(WAITLIST_STATE_PATH);
+    expect(opened.status).toBe(404);
+    // An invitation: the one page for a link that does not work, opened or tapped.
+    for (const init of [undefined, { method: "POST" }]) {
+      const answer = await h.ambaron.http.request(`${JOIN_PATH}/${token}`, init);
+      expect(answer.status).toBe(404);
+      expect(await answer.text()).toContain(
+        '<h1 class="kt-signin__boxh1">This link does not work.</h1>',
+      );
+    }
+    expect(await listRows(h)).toEqual([]);
+    expect(await systemRun(h.ambaron.db, (tx) => tx.$count(signups))).toBe(0);
   });
 });
 
@@ -754,12 +823,15 @@ describe("the cap's settings", () => {
   };
   const load = (values: Record<string, string>) => loadConfig(values as NodeJS.ProcessEnv);
 
-  it("refuses production without SIGNUP_CAP, in fixed words that name it, and starts with one", () => {
-    expect(() => load(production)).toThrow(new SettingsError(SIGNUP_CAP_MISSING));
-    expect(SIGNUP_CAP_MISSING).toContain("SIGNUP_CAP");
+  it("starts production without SIGNUP_CAP, which means no limit on sign-ups, and takes one when set", () => {
+    // The owner's decision of 2026-12-01: no limit unless one is set on purpose.
+    expect(load(production).SIGNUP_CAP).toBeUndefined();
     expect(load({ ...production, SIGNUP_CAP: "20" }).SIGNUP_CAP).toBe(20);
-    // No limit is a large number set on purpose.
     expect(load({ ...production, SIGNUP_CAP: "1000000" }).SIGNUP_CAP).toBe(1_000_000);
+    // A blank is still refused in production, never read as a cap of 0.
+    expect(() => load({ ...production, SIGNUP_CAP: "" })).toThrow(
+      new SettingsError("these settings are not valid: SIGNUP_CAP"),
+    );
   });
 
   it("means no cap when unset outside production, and refuses a blank, a sign or too large a number", () => {
