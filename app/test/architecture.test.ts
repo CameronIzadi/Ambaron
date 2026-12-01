@@ -283,7 +283,7 @@ describe("boundaries in the code", () => {
     // held to "no grant" as well, because that list is made from this one, so a table
     // cannot be closed here and still be handed to the run role.
     // waitlist is the same kind again: an address waiting for a place under the sign-up cap,
-    // nobody's, touched only by owner-role code (docs/waitlist.md).
+    // nobody's, touched only by owner-role code (docs/signup-cap.md).
     // dealer_invites (an invite link Cameron makes for one dealer, by its token's hash) and
     // dealer_pending_reports (a provider's report that matched no stored email yet) belong to
     // no customer, and only owner-role code in src/dealers/directory.ts reaches them.

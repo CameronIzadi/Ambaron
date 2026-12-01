@@ -652,7 +652,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // A plan of first emails is approved only while it can be released now (docs/pass.md).
     outreachMayRelease: (tx, input) => planMayBeReleased(tx, input, config),
   });
-  // With SIGNUP_CAP set, a full email field puts the address on the waitlist (docs/waitlist.md).
+  // With SIGNUP_CAP set, a full email field puts the address on the waitlist (docs/signup-cap.md).
   const account = new Account({
     db,
     clock,

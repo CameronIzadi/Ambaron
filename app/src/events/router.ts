@@ -42,7 +42,7 @@ export type IngestResult =
       answered: TurnedAwayStatus | "not_again" | "late";
       /**
        * Present when the text held a live code but every place under SIGNUP_CAP was taken: the
-       * code was used up and its address put on the waitlist (docs/waitlist.md).
+       * code was used up and its address put on the waitlist (docs/signup-cap.md).
        */
       waitlisted?: true;
     };
@@ -72,7 +72,7 @@ export const TURNED_AWAY_TEXT =
   "Hi, this is Ambaron. I can only chat with people who have signed up. Sign up on the Ambaron website, then text me from the button there.";
 /**
  * The one text a first text with a live code is answered with when every place under SIGNUP_CAP
- * is taken (docs/waitlist.md). Fixed, written by code, and with no web address for the same reason.
+ * is taken (docs/signup-cap.md). Fixed, written by code, and with no web address for the same reason.
  */
 export const WAITLISTED_TEXT =
   "Hi, this is Ambaron. Every place is taken right now, so I've put your email address on the waiting list. When a place opens, an invitation may come to it by email.";
@@ -125,7 +125,7 @@ export interface RouterDeps {
   signUpRequired: boolean;
   /**
    * SIGNUP_CAP: at a first text with a live code, no customer is made once the customers who
-   * can text have reached it (docs/waitlist.md). Undefined for no cap. A first text with no code,
+   * can text have reached it (docs/signup-cap.md). Undefined for no cap. A first text with no code,
    * let through while signUpRequired is false, is not held to it.
    */
   signUpCap?: number | undefined;
@@ -420,7 +420,7 @@ export class Router {
       return { none: "not_signed_up" };
     }
     // The texting provider's limit is on numbers that text, so the cap holds here, where a
-    // number becomes a customer's (docs/waitlist.md): the first to text gets a free place, a
+    // number becomes a customer's (docs/signup-cap.md): the first to text gets a free place, a
     // sign-up from an invitation comes on its own, and nobody takes a place an invitation holds.
     // Otherwise the code stays used up, and its address goes on the waitlist with its place from
     // when the sign-up was made.

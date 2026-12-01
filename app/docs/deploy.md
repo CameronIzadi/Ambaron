@@ -190,7 +190,7 @@ These are the lead session's to run, with Cameron's go-ahead for each, because t
 
 Check: the welcome and one answer arrive on the phone, the log line is absent, and the two marks differ.
 
-**When the pilot is full.** `SIGNUP_CAP` is 20: once the pilot's places are taken (`docs/waitlist.md` says exactly what takes one), the next person to type an email address is put on the waitlist instead. They see a page that says every place is taken and asks which state they live in, and no new customer is made. Nothing is sent to an address on the list. The command that invites people from the list, in order, **is not built yet**, so until it is, a full pilot stays full: raising `SIGNUP_CAP` on the Environment page (which starts a deploy) lets the next sign-ups in, and does not reach the people already on the list.
+**When the pilot is full.** `SIGNUP_CAP` is 20: once the pilot's places are taken (`docs/signup-cap.md` says exactly what takes one), the next person to type an email address is put on the waitlist instead. They see a page that says every place is taken and asks which state they live in, and no new customer is made. Nothing is sent to an address on the list. The command that invites people from the list, in order, **is not built yet**, so until it is, a full pilot stays full: raising `SIGNUP_CAP` on the Environment page (which starts a deploy) lets the next sign-ups in, and does not reach the people already on the list.
 
 ### 8. The checks on GitHub
 

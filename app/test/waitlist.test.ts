@@ -1,4 +1,4 @@
-// The sign-up cap and the waitlist (docs/waitlist.md): the count, the form when every place is
+// The sign-up cap and the waitlist (docs/signup-cap.md): the count, the form when every place is
 // taken, the state form, the cap at the buyer's first text, moving people from the list, and the
 // cap's settings.
 // Each test has a database of its own, because the count is of every customer in it.

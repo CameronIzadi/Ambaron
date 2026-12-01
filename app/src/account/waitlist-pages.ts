@@ -1,4 +1,4 @@
-// The waitlist's pages (docs/waitlist.md): a title, a heading and what follows it. Every word is
+// The waitlist's pages (docs/signup-cap.md): a title, a heading and what follows it. Every word is
 // fixed here, and every value that is not (a token) goes through escapeHtml. None of them writes
 // an email address back. There is no script.
 //

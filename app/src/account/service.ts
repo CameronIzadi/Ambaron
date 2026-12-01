@@ -158,7 +158,7 @@ export interface AccountDeps {
   outbox: Outbox;
   /** Where the pages are served, such as https://ambaron.example. */
   baseUrl: string;
-  /** The sign-up cap's settings (docs/waitlist.md). With none, or no SIGNUP_CAP, there is no cap. */
+  /** The sign-up cap's settings (docs/signup-cap.md). With none, or no SIGNUP_CAP, there is no cap. */
   cap?: CapSettings | undefined;
   /** The settings the plans are made from, for the account page's plan and its limits. */
   plans: PlanSettings;
@@ -321,7 +321,7 @@ export class Account {
         .select({ total: count() })
         .from(signups)
         .where(and(gt(signups.createdAt, since), isNull(signups.googleAccountId)));
-      // A row the form put on the waitlist counts as a sign-up does (docs/waitlist.md).
+      // A row the form put on the waitlist counts as a sign-up does (docs/signup-cap.md).
       if ((all?.total ?? 0) + (await waitlistRowsSince(tx, since)) >= SIGNUPS_IN_ALL) {
         return { ok: false, reason: "limit" };
       }
@@ -340,7 +340,7 @@ export class Account {
       const cap = this.deps.cap?.SIGNUP_CAP;
       if (cap !== undefined) {
         // An ordinary sign-up holds no place and promises none: while there is room it is made,
-        // and the first to text gets a free place (docs/waitlist.md). No room, the waitlist.
+        // and the first to text gets a free place (docs/signup-cap.md). No room, the waitlist.
         const taken = await placesTaken(tx, now);
         if (taken.customers + taken.held >= cap) {
           return {

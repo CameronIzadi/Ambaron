@@ -494,7 +494,7 @@ const Env = z.object({
   CHECK_LATE_HOURS: z.coerce.number().int().min(1).max(48).default(6),
   /**
    * How many buyers can be signed up at once: customers who can text Ambaron, plus the places
-   * held by invitations from the waitlist (docs/waitlist.md). An ordinary sign-up holds none.
+   * held by invitations from the waitlist (docs/signup-cap.md). An ordinary sign-up holds none.
    * Past it, the email field puts the address on the waitlist, and a first text with a live code
    * that finds no free place is turned away and listed. A whole number from 0 to 1,000,000.
    * Production refuses to start without it; elsewhere, unset means no cap. Written as digits

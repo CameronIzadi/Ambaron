@@ -1,4 +1,4 @@
-// The sign-up cap and the waitlist (docs/waitlist.md is the contract).
+// The sign-up cap and the waitlist (docs/signup-cap.md is the contract).
 //
 // The pilot is at most SIGNUP_CAP buyers, because the texting provider's free tier carries that
 // many contacts. So the one count that matters is the buyers who can actually text Ambaron, plus
@@ -436,7 +436,7 @@ export async function joinFromInvitation(
 /**
  * Clears state tokens and invitations that have run out, in housekeeping. The caller holds the
  * cap's lock (Account.sweep), so this never takes rows in another order than inviteNext. A row
- * itself stays until its address takes an invitation or the owner removes it (docs/waitlist.md).
+ * itself stays until its address takes an invitation or the owner removes it (docs/signup-cap.md).
  */
 export async function sweepWaitlist(tx: Tx, now: Date): Promise<void> {
   await tx
