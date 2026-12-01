@@ -259,10 +259,35 @@ describe("the plan's order and waves", () => {
     expect(await plans.send(buyer.customerId, made.planId, { asked: true })).toEqual({
       kind: "not_waiting",
     });
+    // endLivePass made the waiting plan void in its own transaction (docs/dealers.md, "Sending the
+    // first emails", rule 6), so its link releases nothing.
+    expect(await planOf(h, made.planId)).toMatchObject({ state: "void" });
     expect(await releasePlan(h.ambaron.db, made.actionId)).toEqual({
+      status: "refused",
+      reason: PLAN_NOT_RELEASED.notWaiting,
+    });
+    // A pass past its end whose row housekeeping has not yet ended: its plan is still waiting, and
+    // is released by nothing, on the database's clock.
+    const late = await planBuyer(h);
+    const lateCar = await dealerWithCar(h, late);
+    const lateMade = await plansWith(h, async () => counted(h, [lateCar.member])).make(
+      late.customerId,
+      { asked: false },
+    );
+    if (lateMade.kind !== "made") {
+      throw new Error(lateMade.kind);
+    }
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(passes)
+        .set({ endsAt: sql`now() - interval '1 minute'` })
+        .where(eq(passes.id, late.passId)),
+    );
+    expect(await releasePlan(h.ambaron.db, lateMade.actionId)).toEqual({
       status: "refused",
       reason: PLAN_NOT_RELEASED.passNotLive,
     });
+    expect(await planOf(h, lateMade.planId)).toMatchObject({ state: "waiting" });
   });
 });
 
