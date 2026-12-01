@@ -52,6 +52,8 @@ export interface PaymentsAdapter {
   }): Promise<{ url: string; sessionId: string }>;
   createPortal(input: { providerCustomerId: string }): Promise<{ url: string }>;
   presentState(input: { providerCustomerId: string }): Promise<PresentState>;
+  deleteCustomer(input: { providerCustomerId: string }): Promise<void>;
+  customerPresence(input: { providerCustomerId: string }): Promise<"present" | "gone">;
 }
 
 export interface PresentState {
@@ -62,6 +64,36 @@ export interface PresentState {
 ```
 
 `StripePayments` uses plain `fetch`, as the OpenAI client does: `POST /v1/customers` with our id for the buyer in `metadata[ambaron_customer]` and an `Idempotency-Key` made from that id alone (`ambaron_customer:<id>`), so two asks within the day Stripe keeps a key for make one customer; `POST /v1/checkout/sessions` with `mode=subscription`, `customer` always set to the buyer's bound customer, the price in `STRIPE_PRICE_PLUS`, `client_reference_id` and the subscription's metadata set to our id for a person reading the dashboard, and an `Idempotency-Key` header; `POST /v1/billing_portal/sessions`; and `GET /v1/subscriptions?customer=...&price=...&status=all&limit=100` for the present state, with the Plus price in `price`, so Stripe answers only subscriptions to that price and no item is read; a subscription to any other price is never in the answer, whatever its state. The present state is Plus when one of those read is `active` or `trialing` (the newest such one), and otherwise the newest of them, or `none`. When none on a page gives Plus and Stripe says there are more, the next page is asked for (`starting_after` the last one's id), up to five pages; a list longer than that, or one that cannot be read, is refused rather than answered Free on part of it, so the ask fails and is made again. Ten seconds a request. An error carries fixed wording, a status and a numeric code (Stripe's error types as our own numbers: `api_error` 1, `card_error` 2, `idempotency_error` 3, `invalid_request_error` 4), and a tool's failure keeps the words on the run's record, then the status and the code each when the adapter had it, as `Stripe refused the request (HTTP 404, code 4)` (`safeErrorText` in `src/secrets/redact.ts`): a request that never got an answer has neither, an answer that is not JSON has the status alone, and an answer that could not be read or named a page on another host has neither. The model is told only that the tool failed. A checkout or portal address on any host but `PAYMENT_PAGE_HOSTS`, on another port or with a user name is refused in fixed words, and the address returned is the one the parser writes (so `https://billing.stripe.com:443/...` goes out without the port), and only when inbound redaction, given it alone, removes all of it: a page that redaction would stop short on is refused. `FakePayments` returns made-up addresses on a host the tests name, makes a stable made-up customer id for each buyer (`FakePayments.customerIdFor`), keeps a present state for each customer that a test sets (one with none set cannot be answered for, as a provider that is down), and lets a test deliver a signed event.
+
+## Deleting the provider's customer
+
+Two calls by which code deletes a buyer's provider customer and reads whether it is gone, for the deletion behind "Delete my data". **Nothing calls them yet: the deletion function will. Neither has met Stripe**, in test mode or live; only the tests' own `fetch` has answered them.
+
+What was read at Stripe, on docs.stripe.com on 2026-12-01:
+
+- "Delete a customer" (`/api/customers/delete`): `DELETE /v1/customers/{id}`. "Permanently deletes a customer. It cannot be undone. Also immediately cancels any active subscriptions on the customer." It answers `{ "id": ..., "object": "customer", "deleted": true }`, and "If the customer ID does not exist, this call raises an error."
+- "Retrieve a customer" (`/api/customers/retrieve`): `GET /v1/customers/{id}`. For a deleted customer "a subset of the customer's information is returned, including a `deleted` property that's set to true."
+- "Error codes" (`/error-codes`): `resource_missing` is "The ID provided isn't valid. Either the resource doesn't exist, or an ID for a different resource has been provided." "Errors" (`/api/errors`): 404 is "The requested resource doesn't exist." Neither customer page names the status or the code of its error for an unknown id: a 404 with `resource_missing` is taken from these two pages.
+- "Idempotent requests" (`/api/idempotent_requests`): "Don't send idempotency keys in `GET` and `DELETE` requests because it has no effect. These requests are idempotent by definition." So the DELETE carries none.
+- "Advanced error handling" (`/error-low-level`): "Treat the outcome of a request that returns `500` as indeterminate: the operation might have produced side effects even though you received an error."
+- "List subscriptions" (`/api/subscriptions/list`): `status=canceled` returns "all canceled subscriptions, including those belonging to deleted customers", and `status=all` every status. So `presentState` of a deleted customer is expected to answer Free with its subscription canceled; this has not been seen.
+- Refunds and proration: the "Delete a customer" page says nothing of either. "Cancel a subscription" says that `prorate` and `invoice_now` default to false there, but no page read says which of them a deletion's own cancellation uses. Nothing is assumed: whether a deletion refunds or credits anything is not known.
+
+What each answer means:
+
+| Call               | Stripe's answer                                                                                                       | Means                                         |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `deleteCustomer`   | 200 with this id, `object: "customer"` and `deleted: true`                                                            | resolves: deleted                             |
+| `deleteCustomer`   | 404 whose error code is `resource_missing`                                                                            | resolves: already gone                        |
+| `deleteCustomer`   | any other 4xx                                                                                                         | throws with the status and our code: refused  |
+| `deleteCustomer`   | a 5xx, no answer or none in ten seconds, an answer that is not JSON, a 200 that does not say this customer is deleted | throws with no status: the outcome is unknown |
+| `customerPresence` | 200 with this id, `object: "customer"` and no `deleted`                                                               | `present`                                     |
+| `customerPresence` | 200 with this id and `deleted: true`, or 404 `resource_missing`                                                       | `gone`                                        |
+| `customerPresence` | anything else                                                                                                         | throws, with the status where there was one   |
+
+`deleteCustomer` is one request and is never asked again by the adapter. When it throws with no status the caller reads `customerPresence` to find out; a refusal carries its status, and is handled for its reason. Both refuse a customer id not in Stripe's shape in fixed words, with nothing sent, since the id goes into the path.
+
+The stand-in keeps a set of deleted customers (`deletedCustomers`; every other id is a customer it has), records each ask (`deletedAsked`, `presenceAsked`), and a test scripts its deletes with `deleteOutcome`: a refusal with a status and a code, or an unknown outcome that took effect or did not. While `failing`, a delete is unknown and deletes nothing, and presence cannot be read. A deleted stand-in customer's `presentState` is Free, naming the subscription a test set for it as `canceled`, or `none`.
 
 ## The webhook
 
