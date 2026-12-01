@@ -19,7 +19,7 @@ import { Passes } from "./billing/pass-service.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
 import { StripePayments } from "./billing/stripe.js";
-import type { ProviderChange } from "./billing/types.js";
+import type { PlanLinks, ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
 import { LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
@@ -134,6 +134,12 @@ export interface Overrides {
    * here, which is the pass's own (src/billing/pass-outreach.ts). For tests.
    */
   dealerOutreach?: DealerOutreach;
+  /**
+   * A made-up publishable key, so the stand-in's account page offers its card page. For the
+   * script that takes pictures of the pages and for tests; nothing else may pass it, and it is
+   * ignored with Stripe, whose key is STRIPE_PUBLISHABLE_KEY.
+   */
+  standInPublishableKey?: string;
 }
 
 /** How often the background work runs. Left out, the pool's POLL_EVERY_MS and HOUSEKEEPING_EVERY_MS. */
@@ -177,6 +183,12 @@ export interface Ambaron {
   alerts: AlertRunner;
   /** What a billing.changed event does, and the maker of the buyer's plan links. */
   billing: Billing;
+  /**
+   * What the plan tools and the allowance gate are handed: billing's checkout and its ask of
+   * the provider, and the account service's sign-in link to the account page (docs/billing.md,
+   * rule 11).
+   */
+  plans: PlanLinks;
   /** What a pass.changed event does, and the maker of the Buying Pass's checkouts (docs/pass.md). */
   passes: Passes;
   /**
@@ -516,7 +528,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   const fakePayments = paymentsMode === "stand-in" ? new FakePayments() : undefined;
   let payments: PaymentsAdapter | undefined = fakePayments;
   if (paymentsMode === "stripe") {
-    // loadConfig lets PAYMENTS=stripe through only with all three Stripe settings.
+    // loadConfig lets PAYMENTS=stripe through only with all four Stripe settings.
     if (!config.STRIPE_SECRET_KEY || !config.STRIPE_PRICE_PLUS || !config.STRIPE_WEBHOOK_SECRET) {
       throw new SettingsError("PAYMENTS=stripe needs all of the STRIPE_ settings");
     }
@@ -532,7 +544,33 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   if (fakePayments && config.AMBARON_ENV === "production") {
     throw new SettingsError("production needs PAYMENTS to be stripe or unset");
   }
-  const billing = new Billing({ db, outbox, vault, clock, payments, settings: config });
+  const billing = new Billing({
+    db,
+    outbox,
+    vault,
+    clock,
+    payments,
+    settings: config,
+    // Stripe's own. The stand-in has none unless the picture script or a test gives it one.
+    publishableKey:
+      paymentsMode === "stripe"
+        ? config.STRIPE_PUBLISHABLE_KEY
+        : fakePayments
+          ? overrides.standInPublishableKey
+          : undefined,
+  });
+  // Billing cannot hold the account service, so the plan tools and the gate get one object that
+  // takes the checkout and the ask of the provider from billing and the sign-in link to the
+  // account page, where Plus is managed, from the account service (docs/billing.md, rule 11).
+  const plans: PlanLinks = {
+    get connected() {
+      return billing.connected;
+    },
+    sealedCheckout: (customerId, key) => billing.sealedCheckout(customerId, key),
+    hasProviderCustomer: (customerId) => billing.hasProviderCustomer(customerId),
+    refresh: (customerId) => billing.refresh(customerId),
+    accountLink: (input) => account.accountLink(input),
+  };
   // The reader of dealers' sites: one for the app, which the reach shown before paying reads with.
   const siteReader = overrides.siteReader ?? siteReaderFrom(config);
   const passes = new Passes({
@@ -554,7 +592,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     }),
   });
   const commands = new WholeMessageCommands();
-  registerPlanCommands(commands, { outbox, plans: billing, config });
+  registerPlanCommands(commands, { outbox, plans, config });
   // "pause", "resume" and "end my search" past the allowance (docs/billing.md, rule 4).
   registerSearchCommands(commands, { outbox, clock, config });
   // In this order: a buyer must always be able to stop, so the opt-out words are read before
@@ -566,7 +604,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     optOutGate({ ...gateDeps, db }),
     ...(overrides.welcome === false ? [] : [welcomeGate(gateDeps)]),
     helpGate(gateDeps),
-    allowanceGate({ ...gateDeps, plans: billing, commands }),
+    allowanceGate({ ...gateDeps, plans, commands }),
   ];
   const runner = new Runner({
     db,
@@ -603,7 +641,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
     alerts,
     billing,
-    plans: billing,
+    plans,
     passes,
     gates,
     clock,
@@ -859,11 +897,20 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
             provider: payments.name,
             buyerFor: (change: ProviderChange) => billing.buyerFor(change),
             passFor: (prompt: { eventId: string; sessionId: string }) => passes.passFor(prompt),
+            cardSetups: {
+              buyerOf: (providerCustomerId: string) =>
+                billing.buyerOfProviderCustomer(providerCustomerId),
+              applyCard: (customerId: string, setupId: string) =>
+                billing.applyCard(customerId, setupId),
+            },
           }
         : undefined;
     })(),
     account: {
       account,
+      // The account page's plan block and its routes reach the payment provider only through
+      // billing (docs/billing.md, "Managing Plus on the account page").
+      plans: billing,
       baseUrl: config.PUBLIC_BASE_URL,
       // The number the buyer texts is shown only when a real line is connected.
       lineNumber: linq?.fromNumber,
@@ -905,6 +952,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     vault,
     alerts,
     billing,
+    plans,
     passes,
     dealerOutreach,
     dealerInvitePage,

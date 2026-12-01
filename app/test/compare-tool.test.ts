@@ -175,7 +175,7 @@ function contextFor(
     clock: h.clock,
     outbox: h.ambaron.outbox,
     approvals: h.ambaron.approvals,
-    plans: h.ambaron.billing,
+    plans: h.ambaron.plans,
     listings: h.ambaron.listings,
     planSettings: h.ambaron.config,
     flagSettings: h.ambaron.config,

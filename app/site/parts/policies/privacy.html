@@ -50,7 +50,7 @@
           <li><strong>Your texts</strong> with Ambaron. Before a text you send is stored, payment card numbers, sign-up codes and Ambaron's own sign-in and payment links are removed from it, and a text too long to keep is replaced by a note. The rest is stored as you typed it, so do not text a Social Security number or any other private number.</li>
           <li><strong>Your searches</strong>: the cars you describe, your ZIP code, how far you will travel, and what else you ask Ambaron to look for, in your own words.</li>
           <li><strong>Notes about you</strong> that Ambaron keeps from what you tell it, such as a name or a budget.</li>
-          <li><strong>Your plan</strong>, and the payment provider's references to your payments. Ambaron never asks for your card number: you type it on the payment provider's own page.</li>
+          <li><strong>Your plan</strong>, and the payment provider's references to your payments. Ambaron never asks for your card number: you type it on the payment provider's own page, or into the payment provider's own fields on the page of your account where a card is changed.</li>
           <li><strong>The cars</strong> Ambaron found for you or showed you, from the listings provider.</li>
           <li><strong>A one-way hash of your network address</strong>, made with a secret key when you send your email address and the site can read the network address, to limit sign-ups. The address itself is not kept.</li>
           <li><strong>On the waitlist</strong>, when every place is taken: your email address, the state if you choose one, and that hash.</li>
@@ -73,7 +73,7 @@
           <li><strong>Linq</strong>, the texting provider: your phone number and every text between you and Ambaron, with any picture, contact card or link in it.</li>
           <li><strong>OpenAI</strong>, the AI model provider: what the section above describes.</li>
           <li><strong>Visor</strong>, the listings provider: the details of your search, with its ZIP code and distance, and a car's VIN when Ambaron checks that car again. Nothing that names you: not your number, not your email address, and not the wishes you wrote in your own words.</li>
-          <li><strong>Stripe</strong>, the payment provider: an internal id that is not your name, number or email address, Stripe's own reference to you, and the plan you chose. You type your card details on Stripe's own page.</li>
+          <li><strong>Stripe</strong>, the payment provider: an internal id that is not your name, number or email address, Stripe's own reference to you, and the plan you chose. You type your card details on Stripe's own page, or into Stripe's own fields on your account's card page. That one page loads Stripe's script, so Stripe sees your browser's request for it, as any site you open does.</li>
           <li><strong>The National Highway Traffic Safety Administration</strong>, for recall flags on Plus when they are switched on: a car's make, model and model year, and nothing about you.</li>
           <li><strong>Render and Neon</strong>, which will host Ambaron's server and its database.</li>
           <li><strong>Amazon Web Services</strong>, later, to send and receive email with dealers once the Buying Pass is on sale.</li>
@@ -94,7 +94,7 @@
 
       <section class="kt-legal__sec" id="cookie" aria-labelledby="cookie-h">
         <h2 class="kt-legal__h" id="cookie-h">No selling, no advertising, one cookie</h2>
-        <p>Ambaron does not sell or rent your data, shows no advertising, and runs no analytics or tracking. The site loads nothing from any other site.</p>
+        <p>Ambaron does not sell or rent your data, shows no advertising, and runs no analytics or tracking. The site loads nothing from any other site, but for one page: the page of your account where a card is changed loads Stripe's script, from Stripe.</p>
         <p>The site sets one cookie, and only when you sign in: a random code that keeps you signed in. Your browser keeps it for <span data-period="session-life">30 days</span>. Ambaron ends the session sooner when you sign out, or when you leave it unused for <span data-period="session-idle">14 days</span>.</p>
       </section>
 
@@ -119,7 +119,7 @@
           <li><strong>HELP.</strong> Text HELP for a short note on who Ambaron is and how to stop.</li>
           <li><strong>Your searches.</strong> Ask in a text to pause, resume or end a search.</li>
           <li><strong>The switch</strong> on your <a class="kt-link" href="@@href:account@@">account page</a>, described above.</li>
-          <li><strong>Plus.</strong> Text "manage plan" for a link to the payment provider's page, where you cancel.</li>
+          <li><strong>Plus.</strong> Cancel it on your account page. Texting "manage plan" gets you a sign-in link to it.</li>
           <li><strong>Signing out</strong>, from your account page, ends the session in that browser.</li>
         </ul>
       </section>
@@ -141,10 +141,10 @@
         <ul class="kt-legal__list">
           <li>Sign-up codes, and the codes in sign-in links and in the cookie that keeps you signed in, are checked against one-way hashes, not stored as they are.</li>
           <li>A link in a text that signs you in or opens a payment page is stored encrypted until the text is sent, and the AI never sees it.</li>
-          <li>Ambaron never asks for your card number: you pay on the payment provider's own page.</li>
+          <li>Ambaron never asks for your card number: you pay on the payment provider's own page, and a card is changed in the payment provider's own fields.</li>
           <li>Each time the AI works, it can reach only one buyer's records.</li>
           <li>Ambaron's own logs are written to hold internal ids and fixed words, not your texts, your number or your email address.</li>
-          <li>The pages of your account load no script, and your browser is told not to keep them.</li>
+          <li>The pages of your account load no script, but for the one where a card is changed, which loads Stripe's and one small file of Ambaron's own. Your browser is told not to keep any of them.</li>
         </ul>
       </section>
 
