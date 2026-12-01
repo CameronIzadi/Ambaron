@@ -437,6 +437,24 @@ const Env = z.object({
    * with QUEUE=inline: with Inngest the server runs no schedule of its own.
    */
   HOUSEKEEPING_SILENT_MINUTES: wholeNumber(5, 1440, 15),
+  /**
+   * How long after a failed first try an event is tried the second time, in seconds, spread by up
+   * to a fifth either way at random so that many failed events do not come back together (rule
+   * 7). A whole number, 1 to 3600. With the third try's wait the three tries of a buyer's text
+   * span about five minutes, after which they get the fixed apology.
+   */
+  RETRY_SECOND_TRY_SECONDS: wholeNumber(1, 3600, 30),
+  /**
+   * How long after a failed second try an event is tried the third and last time, in seconds,
+   * spread the same way. A whole number, 1 to 3600, and not shorter than RETRY_SECOND_TRY_SECONDS.
+   */
+  RETRY_THIRD_TRY_SECONDS: wholeNumber(1, 3600, 240),
+  /**
+   * The longest wait, in seconds, that the model provider's own Retry-After is obeyed for: a
+   * failed event is not tried again before the provider's time, and a longer time is cut to this.
+   * A whole number, 1 to 3600.
+   */
+  RETRY_AFTER_MAX_SECONDS: wholeNumber(1, 3600, 600),
 
   // --- The Buying Pass and the dealer channel. ---
   /**
@@ -1023,6 +1041,13 @@ function checkLiveSettings(config: Config): void {
     // address would hold every visitor together and shut real people out.
     throw new SettingsError(
       "production needs CLIENT_ADDRESS_HEADER: the server sits behind the host's proxy, and without the header every visitor would share the proxy's address",
+    );
+  }
+  // The tries are spaced further apart as they go: a third try sooner than the second would
+  // spend the last try while whatever failed the first two is most likely still failing.
+  if (config.RETRY_THIRD_TRY_SECONDS < config.RETRY_SECOND_TRY_SECONDS) {
+    throw new SettingsError(
+      "RETRY_THIRD_TRY_SECONDS must not be shorter than RETRY_SECOND_TRY_SECONDS",
     );
   }
 }

@@ -214,6 +214,14 @@ export const events = pgTable(
     attempts: integer("attempts").notNull().default(0),
     /** When the latest run claimed it. A claim that goes stale can be taken over. */
     claimedAt: ts("claimed_at"),
+    /**
+     * When a failed event may be tried again, from the runner's clock (rule 7): the spaced wait
+     * after its try, or the model provider's Retry-After when that is later. Written only by the
+     * owner role, in the write that records the failed try. Null on a row a run has not failed,
+     * and on a failed row stored before the column, which is due RETRY_COOLDOWN_SECONDS after its
+     * claim as before.
+     */
+    retryAt: ts("retry_at"),
     error: text("error"),
     receivedAt: ts("received_at").notNull().defaultNow(),
     /**
