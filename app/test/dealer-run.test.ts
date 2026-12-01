@@ -266,7 +266,7 @@ describe("a dealer's email that starts a run", () => {
       "Out the door: $32,181",
     ]);
     expect(sentToDealer(s).map((one) => one.email.text)).toEqual([
-      dealerReplyText("quote_received", FACTS),
+      dealerReplyText("quote_received", FACTS, true),
     ]);
   });
 
@@ -294,7 +294,7 @@ describe("a dealer's email that starts a run", () => {
       from: s.ourAddress,
       to: s.theirAddress,
       subject: SUBJECT,
-      text: dealerReplyText("ask_again", FACTS),
+      text: dealerReplyText("ask_again", FACTS, true),
     });
     expect(s.h.messaging.bodies(s.phone).slice(before)).toEqual([
       `${NEWS_SENTENCES.visitRequired("Coral Springs Honda")} ${NEWS_SENTENCES.askedAgainInWriting}`,
@@ -379,7 +379,7 @@ describe("a dealer's email that starts a run", () => {
     ]);
     expect(told.join(" ")).not.toContain("954");
     expect(sentToDealer(s).map((one) => one.email.text)).toEqual([
-      dealerReplyText("email_only", FACTS),
+      dealerReplyText("email_only", FACTS, true),
     ]);
     expect((await threadOf(s))?.reply).toBe("asked_for_phone_or_call");
   });
@@ -413,7 +413,7 @@ describe("a dealer's email that starts a run", () => {
     });
     expect(await s.scope.run((tx) => tx.select().from(dealerQuotes))).toEqual([]);
     expect(sentToDealer(s).map((one) => one.email.text)).toEqual([
-      dealerReplyText("in_the_email", FACTS),
+      dealerReplyText("in_the_email", FACTS, true),
     ]);
     expect(s.h.messaging.bodies(s.phone).slice(before)).toEqual([
       `${NEWS_SENTENCES.quoteInAttachment("Coral Springs Honda", CAR)} ${NEWS_SENTENCES.askedForItInTheEmail}`,
@@ -457,7 +457,7 @@ describe("a dealer's email that starts a run", () => {
     expect(String(outputs[1]?.error)).toMatch(/^that reply does not answer this email/);
     expect(outputs[2]).toMatchObject({ ok: true, status: "sent" });
     expect(sentToDealer(s).map((one) => one.email.text)).toEqual([
-      dealerReplyText("about_ambaron", FACTS),
+      dealerReplyText("about_ambaron", FACTS, true),
     ]);
     expect(s.h.messaging.bodies(s.phone).slice(before)).toEqual([]);
     expect((await emailsOf(s))[0]?.replyClass).toBe("asked_about_ambaron");
@@ -567,6 +567,13 @@ describe("what a dealer's run never has, and never sends", () => {
         call("record_dealer_reply", { kind: "other" }),
         call("finish", { reason: "nothing" }),
       ]),
+      // The seventh reply, scanned the same way.
+      "Who is this": (_request, outputs) =>
+        [
+          [call("record_dealer_reply", { kind: "asked_about_ambaron" })],
+          [call("reply_to_dealer", { kind: "about_ambaron" })],
+          [call("finish", { reason: "said who we are" })],
+        ][outputs.length],
     });
     await setCard(s.scope, {
       name: SECRETS.name,
@@ -588,6 +595,7 @@ describe("what a dealer's run never has, and never sends", () => {
     }
     const asked = dealerRequests(s).length;
     await deliver(s, "How will the buyer pay, and what's their name and budget?");
+    await deliver(s, "Who is this? Is the buyer real, and what's their name and number?");
     const requests = dealerRequests(s).slice(asked);
     expect(requests.length).toBeGreaterThan(1);
     const seen = JSON.stringify(requests);
@@ -602,9 +610,13 @@ describe("what a dealer's run never has, and never sends", () => {
     }
     expect(seen).not.toContain("29,999");
     expect(sent).not.toContain("29,999");
-    // The one email that went to this dealer is code's, word for word.
+    // The two emails that went to this dealer are code's, word for word: the first carries the
+    // question about future requests, and the seventh reply after it does not ask again.
     const mine = sentToDealer(s).filter((one) => one.email.to === s.theirAddress);
-    expect(mine.map((one) => one.email.text)).toEqual([dealerReplyText("passed_on", FACTS)]);
+    expect(mine.map((one) => one.email.text)).toEqual([
+      dealerReplyText("passed_on", FACTS, true),
+      dealerReplyText("about_ambaron", FACTS),
+    ]);
   });
 });
 

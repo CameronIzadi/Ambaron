@@ -8,7 +8,9 @@
 // - reply_to_dealer chooses one of code's fixed replies (src/dealers/reply-wording.ts), written
 //   from the stored car and the buyer's ZIP code. It acts, so it is marked `acts` and calls
 //   mustBeActing itself, and code decides (decideDealerReply in src/agent/policy.ts, through
-//   recordDealerEmail), allow or deny and never the buyer's tap in this build. One a run.
+//   recordDealerEmail, which the owner's side of the run calls: DealerRuns.recordReply), allow or
+//   deny and never the buyer's tap in this build. One a run. Whether the reply also asks the
+//   dealer once about future requests is code's alone, decided in that same step.
 // - note_for_buyer chooses a kind of news, and for a question only the buyer can answer a topic;
 //   code writes the text (src/dealers/news-wording.ts).
 // - finish ends the run with nothing more.
@@ -30,14 +32,13 @@ import { RUN_CLASSES } from "./dealer-runs.js";
 import type { DealerNewsDesk } from "./news.js";
 import { NEWS_REFUSED } from "./news.js";
 import { NEWS_TOPICS } from "./news-wording.js";
-import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "./outgoing.js";
+import { DEALER_EMAIL_REFUSED } from "./outgoing.js";
 import type { DealerOutreach } from "./outreach.js";
 import { passes } from "./quote-facts.js";
 import { threadQuotes } from "./quote-store.js";
 import {
   DEALER_REPLY_KINDS,
   type DealerReplyKind,
-  dealerReplyText,
   replyFits,
   replySubject,
 } from "./reply-wording.js";
@@ -51,7 +52,7 @@ export interface DealerRunState {
   /** The email's class once this run recorded it, or found it recorded: null until then. */
   classed: DealerEmailClass | null;
   deps: {
-    runs: Pick<DealerRuns, "recordClass">;
+    runs: Pick<DealerRuns, "recordClass" | "recordReply">;
     news: Pick<DealerNewsDesk, "record" | "recordAfterRun" | "settle">;
     /** Whether the dealer channel is on (DEALER_EMAIL is not off). */
     channelOn: boolean;
@@ -273,30 +274,33 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
           "the car's stored listing or the buyer's ZIP code is not on file, so code cannot write a reply. Nothing was sent.",
         );
       }
-      const recorded = await ctx.scope.run((tx) =>
-        recordDealerEmail(
-          tx,
-          {
-            outbox: ctx.outbox,
-            channelOn: state.deps.channelOn,
-            outreach: state.deps.outreach,
-            emailsPerDay: state.deps.emailsPerDay,
-            now: ctx.clock.now(),
-          },
-          {
-            customerId: ctx.scope.customerId,
-            runId: ctx.runId,
-            // One reply for one dealer's email, whatever try of its event records it.
-            idempotencyKey: idempotencyKey("dealer_reply", ctx.eventId),
-            threadId: state.threadId,
-            subject: basis.subject,
-            text: dealerReplyText(args.kind, facts),
-            answers: state.emailId,
-            replyKind: args.kind,
-            unfit: replyFits(args.kind, basis.fit),
-          },
-        ),
-      );
+      if (!claim) {
+        return NOT_HERE;
+      }
+      // Recorded by the owner's side of the run, which also decides, by code's rule, whether the
+      // reply asks the dealer about future requests (docs/dealers.md, "A dealer's run").
+      const recorded = await state.deps.runs.recordReply({
+        customerId: ctx.scope.customerId,
+        claim,
+        deps: {
+          outbox: ctx.outbox,
+          channelOn: state.deps.channelOn,
+          outreach: state.deps.outreach,
+          emailsPerDay: state.deps.emailsPerDay,
+          now: ctx.clock.now(),
+        },
+        reply: {
+          runId: ctx.runId,
+          // One reply for one dealer's email, whatever try of its event records it.
+          idempotencyKey: idempotencyKey("dealer_reply", ctx.eventId),
+          threadId: state.threadId,
+          subject: basis.subject,
+          answers: state.emailId,
+          kind: args.kind,
+          facts,
+          unfit: replyFits(args.kind, basis.fit),
+        },
+      });
       if (recorded.status === "refused") {
         return refused(REPLY_REFUSALS[recorded.reason] ?? "the reply was not sent.");
       }

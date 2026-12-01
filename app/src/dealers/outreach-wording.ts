@@ -121,10 +121,11 @@ export function closingNote(facts: OutreachCar & { firstSubject: string }): Outr
 
 /**
  * The one paragraph that asks a dealer whether future requests may come to its address, put by
- * code into a fixed reply after the reply's own paragraphs and before the opt-out line.
+ * code into a fixed reply after the reply's own paragraphs and before the opt-out line. Written
+ * beside the replies that carry it (src/dealers/reply-wording.ts), so neither file imports the
+ * other in a circle; named here too.
  */
-export const FUTURE_REQUESTS_PARAGRAPH =
-  'One more question: may I send out-the-door price requests from Ambaron\'s other buyers to this address in the future? A yes or no in your reply is enough, and you can withdraw a yes at any time by replying "stop".';
+export { FUTURE_REQUESTS_PARAGRAPH } from "./reply-wording.js";
 
 /** The settings the buyer's approval words state. */
 export type ApprovalSettings = Pick<

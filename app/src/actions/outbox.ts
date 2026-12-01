@@ -41,7 +41,11 @@ import {
   type Trust,
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
-import { settleEmailReceipt, startEmailReceipt } from "../dealers/directory.js";
+import {
+  markFutureQuestionSent,
+  settleEmailReceipt,
+  startEmailReceipt,
+} from "../dealers/directory.js";
 import { lockDealerKeys } from "../dealers/locks.js";
 import { DEALER_EMAILS_PER_DAY_DEFAULT, dealerEmailFor, emailsInDay } from "../dealers/outgoing.js";
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
@@ -813,6 +817,21 @@ export class Outbox {
       // fails, housekeeping applies it at its next pass.
       await this.deps.onDealerEmailSent(sent.providerRef).catch(() => {
         console.warn(`outbox: email ${claimed.id}: reports held for it are left to housekeeping`);
+      });
+    }
+    if (
+      claimed.kind === "email.send" &&
+      DealerEmailPayload.safeParse(claimed.payload).data?.asksFuture === true
+    ) {
+      // A reply that asked the dealer about future requests counts as asking only now that it is
+      // recorded as sent, as the owner; a failed or unknown send marks nothing (docs/dealers.md,
+      // "A dealer's run"). If this fails, the sent email itself keeps the dealer from being asked
+      // again (futureQuestionDue counts it), but a yes in its thread is not taken.
+      await markFutureQuestionSent(this.deps.db, {
+        customerId: claimed.customerId,
+        actionId: claimed.id,
+      }).catch(() => {
+        console.warn(`outbox: email ${claimed.id}: its question about future requests is unmarked`);
       });
     }
     // If this send does not happen now, housekeeping sends the recorded text later.

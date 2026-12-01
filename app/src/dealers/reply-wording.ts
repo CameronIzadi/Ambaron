@@ -80,14 +80,36 @@ function lowerFirst(sentence: string): string {
   return sentence.charAt(0).toLowerCase() + sentence.slice(1);
 }
 
-/** A reply's whole text: a greeting, its paragraphs, the opt-out line and the sign-off. */
-export function dealerReplyText(kind: DealerReplyKind, facts: ReplyFacts): string {
+/**
+ * The one paragraph that asks a dealer whether future requests from Ambaron's other buyers may
+ * come to its address (docs/dealers.md, "A dealer's run"). Code puts it into a fixed reply, after
+ * the reply's own paragraphs and before the opt-out line, by its own rule where the reply is
+ * recorded (DealerRuns.recordReply): once for a dealer, ever.
+ */
+export const FUTURE_REQUESTS_PARAGRAPH =
+  'One more question: may I send out-the-door price requests from Ambaron\'s other buyers to this address in the future? A yes or no in your reply is enough, and you can withdraw a yes at any time by replying "stop".';
+
+/**
+ * A reply's whole text: a greeting, its paragraphs, the paragraph about future requests when code
+ * decided to ask it (`asksFuture`), the opt-out line and the sign-off.
+ */
+export function dealerReplyText(
+  kind: DealerReplyKind,
+  facts: ReplyFacts,
+  asksFuture = false,
+): string {
   const clean: ReplyFacts = {
     car: cleanLabel(facts.car, 120),
     vin: cleanLabel(facts.vin, 20),
     zip: cleanLabel(facts.zip, 10),
   };
-  return ["Hello,", ...REPLY_PARAGRAPHS[kind](clean), REPLY_OPT_OUT, REPLY_SIGN_OFF].join("\n\n");
+  return [
+    "Hello,",
+    ...REPLY_PARAGRAPHS[kind](clean),
+    ...(asksFuture ? [FUTURE_REQUESTS_PARAGRAPH] : []),
+    REPLY_OPT_OUT,
+    REPLY_SIGN_OFF,
+  ].join("\n\n");
 }
 
 /**

@@ -97,6 +97,11 @@ export async function recordDealerEmail(
     replyKind?: DealerReplyKind | undefined;
     /** For a dealer's run's reply: why code found it does not fit the email, if it does not. */
     unfit?: string | undefined;
+    /**
+     * For a dealer's run's reply: true when code decided the reply asks the dealer about future
+     * requests (futureQuestionDue in src/dealers/directory.ts), and the text carries the paragraph.
+     */
+    asksFuture?: boolean | undefined;
   },
 ): Promise<DealerEmailRecord> {
   await lockCustomer(tx, input.customerId);
@@ -112,6 +117,7 @@ export async function recordDealerEmail(
     text: input.text,
     ...(input.answers ? { answers: input.answers } : {}),
     ...(input.replyKind ? { replyKind: input.replyKind } : {}),
+    ...(input.asksFuture === true ? { asksFuture: true } : {}),
   });
   if (!payload.success) {
     return { status: "refused", reason: DEALER_EMAIL_REFUSED.shape };
