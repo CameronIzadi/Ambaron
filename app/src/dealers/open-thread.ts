@@ -351,8 +351,12 @@ export async function secondWaveMayOpen(
   return quotes < input.settings.PASS_SECOND_WAVE_MIN_QUOTES;
 }
 
-/** A moment's calendar date and time of day on a clock. */
-function localParts(at: Date, timeZone: string) {
+/**
+ * A moment's calendar date and time of day on a clock: the date as a count of days since 1 January
+ * 1970, and the milliseconds since that day's midnight on that clock. Business days and dealers'
+ * send hours (src/dealers/send-hours.ts) are both read from it.
+ */
+export function localParts(at: Date, timeZone: string): { day: number; msOfDay: number } {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
