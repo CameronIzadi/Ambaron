@@ -94,6 +94,7 @@ import type { RecallProvider } from "./recalls/types.js";
 import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./searches/check.js";
 import { registerSearchCommands } from "./searches/commands.js";
 import { Vault } from "./secrets/vault.js";
+import { strictTransportHeader } from "./site/policy.js";
 import { TimerHandlers } from "./timers/handlers.js";
 import { pacingSettingsFrom } from "./timers/pacing.js";
 import { timerSettingsFrom } from "./timers/settings.js";
@@ -1339,6 +1340,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       ),
       ...(background.now ? { now: background.now } : {}),
     }),
+    // Browsers go only to the secure address once they have seen it, when the site is https.
+    strictTransport: strictTransportHeader(config.PUBLIC_BASE_URL, config.HSTS_MAX_AGE_SECONDS),
   });
 
   return {

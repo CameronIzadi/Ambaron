@@ -116,6 +116,11 @@ export interface HttpDeps {
   inngestHandler?: Handler | undefined;
   /** Whether this process can reach its database, for GET /health (src/http/health.ts). */
   health: HealthCheck;
+  /**
+   * The Strict-Transport-Security value every answer carries (strictTransportHeader in
+   * src/site/policy.ts): present only when the site's address is https. Left out, none is sent.
+   */
+  strictTransport?: string | undefined;
 }
 
 const LINQ_MAX_BODY_BYTES = 1024 * 1024;
@@ -153,8 +158,9 @@ export function createHttpApp(deps: HttpDeps): Hono {
 
   // First, so it runs around every route, and around the error and not-found answers too: every
   // answer but the webhooks' and the health check's leaves with the private class's headers
-  // unless its route set the public class's (src/site/policy.ts).
-  registerEveryAnswersHeaders(app);
+  // unless its route set the public class's (src/site/policy.ts). Every answer, those included,
+  // carries Strict-Transport-Security when the site is served at an https address.
+  registerEveryAnswersHeaders(app, { strictTransport: deps.strictTransport });
 
   // One place for every failure in a handler. An error from the database carries the row
   // it was writing, which can be the buyer's text and number, and a path can hold an approval
