@@ -32,6 +32,7 @@ import {
 import type { Db } from "../db/client.js";
 import type { Vault } from "../secrets/vault.js";
 import { registerPagePath } from "../site/policy.js";
+import { paymentsOn, type SiteSettings } from "../site/settings.js";
 import {
   type AccountHttpDeps,
   clientAddress,
@@ -42,8 +43,11 @@ import {
 export interface PassWaitlistHttpDeps {
   db: Db;
   now: () => Date;
-  /** Whether the pass is on sale: a state where it is takes no row (passOpenIn). */
-  settings: PassWaitlistSettings;
+  /**
+   * Whether the pass is on sale: a state where it is takes no row (passOpenIn). And whether Plus
+   * can be paid for (paymentsOn), read as the pricing page reads it, for what the pages say is open.
+   */
+  settings: PassWaitlistSettings & Pick<SiteSettings, "PAYMENTS" | "AMBARON_ENV">;
   /** The keyed hash of the network address, made as the sign-up form makes it (signUpAddressHash). */
   vault: Pick<Vault, "keyedHash">;
 }
@@ -76,6 +80,7 @@ export function registerPassWaitlist(
   },
 ): void {
   const { site } = deps;
+  const payments = paymentsOn(deps.settings);
   const sessionOf = sessionReader(site.account, site.baseUrl);
   const unread = unreadAddressLogger();
   for (const path of [PASS_WAITLIST_PATH, PASS_WAITLIST_LEAVE_PATH]) {
@@ -89,7 +94,7 @@ export function registerPassWaitlist(
   app.get(PASS_WAITLIST_PATH, async (c) => {
     const session = await sessionOf(c);
     if (!session) {
-      return c.html(passWaitlistForm({ viewer: { kind: "visitor" } }));
+      return c.html(passWaitlistForm({ viewer: { kind: "visitor" }, payments }));
     }
     const listed = await passWaitlistOf(deps.db, session.customerId);
     if (listed === undefined) {
@@ -97,7 +102,11 @@ export function registerPassWaitlist(
       return c.redirect(SIGN_IN_PATH, 303);
     }
     return c.html(
-      passWaitlistForm({ viewer: { kind: "buyer", formToken: session.formToken }, listed }),
+      passWaitlistForm({
+        viewer: { kind: "buyer", formToken: session.formToken },
+        payments,
+        listed,
+      }),
     );
   });
 
@@ -117,7 +126,7 @@ export function registerPassWaitlist(
     const emailOk = session !== undefined || cleanSignUpEmail(typed) !== undefined;
     if (!stateOk || !emailOk) {
       const problem: WaitlistProblem = !stateOk && !emailOk ? "both" : stateOk ? "email" : "state";
-      return c.html(passWaitlistForm({ viewer, problem, chosen: state }), 400);
+      return c.html(passWaitlistForm({ viewer, payments, problem, chosen: state }), 400);
     }
     const address = clientAddress(c, site.clientAddressHeader, unread);
     const answer = await joinPassWaitlist(deps.db, {
@@ -129,13 +138,13 @@ export function registerPassWaitlist(
     });
     switch (answer) {
       case "joined":
-        return c.html(passWaitlistJoinedPage(viewer, state));
+        return c.html(passWaitlistJoinedPage(viewer, state, payments));
       case "open":
         return c.html(passWaitlistOpenPage(viewer, state));
       case "limit":
         return c.html(signUpLimitPage(), 429);
       case "invalid":
-        return c.html(passWaitlistForm({ viewer, problem: "both", chosen: state }), 400);
+        return c.html(passWaitlistForm({ viewer, payments, problem: "both", chosen: state }), 400);
       case "no_buyer":
         return c.redirect(SIGN_IN_PATH, 303);
     }

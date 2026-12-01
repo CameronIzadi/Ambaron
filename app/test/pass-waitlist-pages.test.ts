@@ -203,6 +203,35 @@ describe("joining as a visitor", () => {
   });
 });
 
+describe("with payments off, as in production before Stripe is connected", () => {
+  it("says Free alone is open, on the form and on the answer to a join", async () => {
+    const app = new Hono();
+    registerEveryAnswersHeaders(app);
+    registerPassWaitlist(app, {
+      db: h.ambaron.db,
+      now: () => h.clock.now(),
+      settings: { PASS_SALES: "off", AMBARON_ENV: "production", PAYMENTS: undefined },
+      vault: h.ambaron.vault,
+      site: {
+        account: h.ambaron.account,
+        baseUrl: "https://ambaron.test",
+        clientAddressHeader: undefined,
+      },
+    });
+    const empty = await page("/waitlist", undefined, app);
+    expect(empty.html).toContain(
+      '<p class="kt-signin__small">Free is open in every state now. Your email address is used only to email you about the Buying Pass in your state.',
+    );
+    const joined = await page("/waitlist", form({ state: "OR", email: address("free") }), app);
+    expect(joined.html).toContain(
+      "Ambaron will email you when the Buying Pass opens in Oregon. Free is open to you now.",
+    );
+    for (const answer of [empty, joined]) {
+      expect(answer.html).not.toContain("Plus");
+    }
+  });
+});
+
 describe("the limits", () => {
   /** The waitlist's routes alone, reading the visitor's address from a header. */
   function siteWith(header: string | undefined): Hono {
@@ -211,7 +240,7 @@ describe("the limits", () => {
     registerPassWaitlist(app, {
       db: h.ambaron.db,
       now: () => h.clock.now(),
-      settings: { PASS_SALES: "off" },
+      settings: { PASS_SALES: "off", AMBARON_ENV: "test", PAYMENTS: undefined },
       vault: h.ambaron.vault,
       site: {
         account: h.ambaron.account,
@@ -263,8 +292,9 @@ describe("a signed-in buyer", () => {
     expect(empty.html).not.toContain('name="email"');
     expect(empty.html).not.toContain("You are on the waitlist for");
     expect(empty.html).toContain(
-      "The email address on your account is used only to email you about the Buying Pass in your state.",
+      '<p class="kt-signin__small">Free and Plus are open in every state now. Ambaron will send that email to the address on your account. <a class="kt-link" href="/waitlist/leave">Leave the waitlist</a></p>',
     );
+    expect(empty.html).not.toContain("used only");
     expect(empty.html).toContain('<a class="kt-nav__login" href="/account"');
     const typed = address("ignored");
     for (const state of ["GA", "OH", "GA"]) {
@@ -328,7 +358,7 @@ describe("a signed-in buyer whose account is being deleted or is gone", () => {
     registerPassWaitlist(app, {
       db: h.ambaron.db,
       now: () => h.clock.now(),
-      settings: { PASS_SALES: "off" },
+      settings: { PASS_SALES: "off", AMBARON_ENV: "test", PAYMENTS: undefined },
       vault: h.ambaron.vault,
       site: { account, baseUrl: "https://ambaron.test", clientAddressHeader: undefined },
     });
