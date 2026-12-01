@@ -50,7 +50,7 @@ import {
 } from "./dealers/directory.js";
 import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
 import { FakeSiteReader } from "./dealers/fake-site.js";
-import { DealerNewsDesk } from "./dealers/news.js";
+import { DealerNewsDesk, newsWaitsOnPacing } from "./dealers/news.js";
 import type { DealerOutreach } from "./dealers/outreach.js";
 import { OwnSiteReader } from "./dealers/own-site.js";
 import { QuoteStore } from "./dealers/quote-store.js";
@@ -521,6 +521,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     }),
     // Waits on counsel: off unless set, and nothing turns it on (docs/pass.md, rule 14).
     moneyNoticesAfterStop: config.PASS_NOTICES_AFTER_STOP === "on",
+    // Pacing holds a notice about money as it holds dealers' news: the one function decides both.
+    passTextsWaitOnPacing: (tx, input) => newsWaitsOnPacing(tx, input, pacingSettings),
     // The dealer list (docs/dealers.md): the day's cap asked again at the claim, and a bounce or
     // a complaint that came before an email's row applied once the row is stored.
     dealerEmailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,

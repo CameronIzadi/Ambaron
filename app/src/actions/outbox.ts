@@ -148,6 +148,16 @@ export interface OutboxDeps {
    */
   moneyNoticesAfterStop?: boolean | undefined;
   /**
+   * Whether pacing holds a notice about money of a Buying Pass's now (docs/pass.md, rule 14),
+   * asked under the buyer's lock in the claim. The app hands it newsWaitsOnPacing
+   * (src/dealers/news.ts), the one place that decides it for dealers' news and the pass's texts
+   * alike; it is handed in, not imported, because that file imports this one. Left out, pacing
+   * holds no such notice.
+   */
+  passTextsWaitOnPacing?:
+    | ((tx: Tx, input: { customerId: string; timezone: string; now: Date }) => Promise<boolean>)
+    | undefined;
+  /**
    * DEALER_EMAILS_PER_THREAD_PER_DAY, asked again when an email to a dealer is claimed.
    * DEALER_EMAILS_PER_DAY_DEFAULT when left out.
    */
@@ -216,6 +226,14 @@ export const DEALER_EMAIL_HELD = {
  * and told at their next text (docs/pass.md, rule 14).
  */
 export const MONEY_NOTICE_HELD = "kept for a buyer who turned unasked texts off";
+
+/**
+ * Why a money notice was not sent: pacing held it (the texting provider marked the buyer's chat
+ * critical or opted out). It is kept, as for STOP, and told at their next text (docs/pass.md, rule
+ * 14).
+ */
+export const MONEY_NOTICE_PACED =
+  "kept because the texting provider marked the buyer's chat critical or opted out";
 
 /** Why a text about a pass was not sent: what it said was no longer true when it was to go. */
 export const PASS_NOTICE_UNTRUE =
@@ -1077,7 +1095,8 @@ export class Outbox {
    * "gone through" notice for a refund since sent back, the live text for a pass that has since
    * ended) is ended with PASS_NOTICE_UNTRUE and never sent. To a buyer who said STOP it is not
    * sent: it is ended with MONEY_NOTICE_HELD and kept for their next text (unless
-   * PASS_NOTICES_AFTER_STOP is on, which waits on counsel). In their quiet hours it waits: left
+   * PASS_NOTICES_AFTER_STOP is on, which waits on counsel); and when pacing holds it
+   * (passTextsWaitOnPacing) it is kept the same way, ended with MONEY_NOTICE_PACED. In their quiet hours it waits: left
    * approved and sent by the sweep of approved actions once they are over. It is never dropped for
    * its wait: the six hours an approved action may wait do not apply to it.
    */
@@ -1131,9 +1150,12 @@ export class Outbox {
     if (buyer?.unaskedOffAt && !this.deps.moneyNoticesAfterStop) {
       return end(MONEY_NOTICE_HELD);
     }
-    return isQuiet(now, buyer?.timezone ?? DEFAULT_TIMEZONE, this.deps.quietHours)
-      ? "wait"
-      : undefined;
+    const timezone = buyer?.timezone ?? DEFAULT_TIMEZONE;
+    // Pacing, as newsWaitsOnPacing says, and kept exactly as for STOP.
+    if (await this.deps.passTextsWaitOnPacing?.(tx, { customerId, timezone, now })) {
+      return end(MONEY_NOTICE_PACED);
+    }
+    return isQuiet(now, timezone, this.deps.quietHours) ? "wait" : undefined;
   }
 
   /**

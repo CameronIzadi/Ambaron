@@ -7,6 +7,7 @@
 
 import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MONEY_NOTICE_PACED } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer, allowPassRefund } from "../src/agent/policy.js";
 import {
@@ -942,6 +943,53 @@ describe("texts about a pass the buyer did not ask for, and STOP", () => {
         expect(h.messaging.bodies(who.phone).slice(from), status).toEqual([
           ...offered,
           `${HELD_NOTICES_OPENING}\n${await liveCatchUp(h, who)}`,
+          "hi",
+          "hi",
+        ]);
+      }
+    });
+
+    it("sends a notice about money on a healthy or an at-risk status in the middle of a stretch, outside the ladder's count", async () => {
+      for (const status of ["healthy", "at_risk"] as const) {
+        const h = harness(database, { script });
+        const who = await bought(h);
+        await stretchOnWait(h, who.customerId, status);
+        const from = h.messaging.bodies(who.phone).length;
+        await cancelWithRefund(h, who);
+        await later(h, REFUND_READ_AFTER_MINUTES);
+        expect(h.messaging.bodies(who.phone).slice(from), status).toEqual([
+          refundGoneThroughText(19_900),
+        ]);
+        // Its tags are unchanged: not unasked, so the ladder does not count it.
+        expect((await ladder(h, who.customerId)).state, status).toBe("wait");
+      }
+    });
+
+    it("keeps a notice about money on a stored critical or opted_out status, as for STOP, and tells it once at the buyer's next text", async () => {
+      for (const status of ["critical", "opted_out"] as const) {
+        const h = harness(database, { script });
+        const who = await bought(h);
+        await setHealth(h, who.customerId, status, null);
+        const from = h.messaging.bodies(who.phone).length;
+        await cancelWithRefund(h, who);
+        await later(h, REFUND_READ_AFTER_MINUTES);
+        expect((await passRow(h, who.passId)).refundState, status).toBe("gone_through");
+        const [notice] = await systemRun(h.ambaron.db, (tx) =>
+          tx
+            .select({ done: passNotices.done, status: actions.status, error: actions.error })
+            .from(passNotices)
+            .innerJoin(actions, eq(actions.id, passNotices.actionId))
+            .where(
+              and(eq(passNotices.passId, who.passId), eq(passNotices.kind, "refund_gone_through")),
+            ),
+        );
+        expect(notice, status).toEqual({ done: null, status: "failed", error: MONEY_NOTICE_PACED });
+        await later(h, 24 * 60);
+        expect(h.messaging.bodies(who.phone).slice(from), status).toEqual([]);
+        await h.text(who.phone, "any news?");
+        await h.text(who.phone, "thanks");
+        expect(h.messaging.bodies(who.phone).slice(from), status).toEqual([
+          `${HELD_NOTICES_OPENING}\n${refundGoneThroughText(19_900)}`,
           "hi",
           "hi",
         ]);
