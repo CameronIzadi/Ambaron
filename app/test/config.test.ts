@@ -1876,3 +1876,19 @@ describe("the settings of the owner's alerts (docs/owner.md)", () => {
     );
   });
 });
+
+describe("the days the trace of a run is kept", () => {
+  it("is 30 by default, named in .env.example, and taken from 1 to 3650", () => {
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    expect(loadConfig(env({})).TRACE_KEPT_DAYS).toBe(30);
+    expect(SETTING_NAMES).toContain("TRACE_KEPT_DAYS");
+    expect(example).toContain("# TRACE_KEPT_DAYS=30");
+    expect(loadConfig(env({ TRACE_KEPT_DAYS: "1" })).TRACE_KEPT_DAYS).toBe(1);
+    expect(loadConfig(env({ TRACE_KEPT_DAYS: "3650" })).TRACE_KEPT_DAYS).toBe(3650);
+    for (const value of ["0", "3651", "-1", "1.5", "abc", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ TRACE_KEPT_DAYS: value })));
+      expect(said, value).toContain("these settings are not valid: TRACE_KEPT_DAYS");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
+  });
+});

@@ -7,6 +7,7 @@ import type { ModelClient } from "./agent/model.js";
 import { DemoModel } from "./agent/models/demo.js";
 import { OpenAIModel } from "./agent/models/openai.js";
 import { RETRY_COOLDOWN_SECONDS, RETRY_TOO_SOON, Runner } from "./agent/runner.js";
+import { TraceSweep } from "./agent/trace-sweep.js";
 import { optOutGate } from "./alerts/opt-out.js";
 import { Alerts } from "./alerts/runner.js";
 import { type ChatHealthRecorded, recordChatHealth } from "./alerts/store.js";
@@ -229,6 +230,8 @@ export interface Ambaron {
   fakeListings: FakeListings | undefined;
   /** The listings pass of housekeeping, by itself. For tests. */
   listingSweep: ListingSweep;
+  /** The trace's pass of housekeeping, by itself: steps past TRACE_KEPT_DAYS. For tests. */
+  traceSweep: TraceSweep;
   /**
    * The one caller of the recalls provider (docs/recalls.md). Not connected when RECALLS works
    * out as off. Handed to the search tools and the scheduled check, which look up a Plus
@@ -455,6 +458,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     onBudgetReached: (day) => tellOwnerNow(db, { fault: "listings_budget_reached", about: day }),
   });
   const listingSweep = new ListingSweep({ db, clock });
+  const traceSweep = new TraceSweep({ db, clock, keptDays: config.TRACE_KEPT_DAYS });
 
   // How Ambaron is paid for Plus and the Buying Pass, and how a pass is refunded. Built before the
   // outbox, which sends a pass's refund through the refunder. Not PAY_ON_BEHALF, which is the
@@ -802,6 +806,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     await router?.sweepTurnedAway().finally(beat);
     // And the stored cars whose time is up (docs/listings.md, rule 4).
     await listingSweep.run().finally(beat);
+    // And the trace's steps past TRACE_KEPT_DAYS, a batch a pass.
+    await tracePass().finally(beat);
     // The dealer list (docs/dealers.md): the confirmation emails recorded and not sent, which
     // wait while the channel is off.
     await dealerListPass().finally(beat);
@@ -868,6 +874,17 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       const kind = error instanceof Error ? error.constructor.name : typeof error;
       console.error(
         `dealers: the dealer list's step of housekeeping failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+    }
+  };
+  // The steps it could not delete are still past their time at the next pass, which deletes them.
+  const tracePass = async () => {
+    try {
+      await traceSweep.run();
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `trace: the step of housekeeping that deletes old steps of runs failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
       );
     }
   };
@@ -1104,6 +1121,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     listings,
     fakeListings,
     listingSweep,
+    traceSweep,
     recalls,
     fakeRecalls,
     inlineQueue,
