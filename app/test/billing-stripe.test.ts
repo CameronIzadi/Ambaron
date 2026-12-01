@@ -635,7 +635,7 @@ describe("the Stripe adapter", () => {
         .setEndAtPeriodEnd({ ...asked, end: true })
         .catch((caught: unknown) => caught)) as PaymentsError;
       expect(refused.message).toBe("Stripe refused the request");
-      expect(refused.details).toEqual({ status: 404, code: 4 });
+      expect(refused.details).toEqual({ status: 404, code: 4, readable: true });
     });
 
     it("makes a card set-up for the customer, cards only, off session and tagged as ours, and never puts its secret in an error", async () => {
@@ -819,7 +819,7 @@ describe("the Stripe adapter", () => {
       const busy = (await adapter(answering(429, { error: { type: "invalid_request_error" } }, []))
         .cancelNow(asked)
         .catch((caught: unknown) => caught)) as PaymentsError;
-      expect(busy.details).toEqual({ status: 429, code: 4 });
+      expect(busy.details).toEqual({ status: 429, code: 4, readable: true });
     });
 
     it("reads the card a subscription charges, as an id or an object, and its state, and only of that subscription and customer", async () => {
@@ -1541,6 +1541,8 @@ describe("the stand-in's deletion of a customer, as a test scripts it", () => {
       plan: "free",
       providerSubscriptionId: "sub_1",
       status: "canceled",
+      endsAtPeriodEnd: false,
+      periodEndsAt: null,
     });
     // A second delete of a deleted customer resolves at the stand-in. The job never makes one: it
     // reads first, and a deleted customer is done.
@@ -1553,6 +1555,8 @@ describe("the stand-in's deletion of a customer, as a test scripts it", () => {
       plan: "free",
       providerSubscriptionId: null,
       status: "none",
+      endsAtPeriodEnd: false,
+      periodEndsAt: null,
     });
   });
 
