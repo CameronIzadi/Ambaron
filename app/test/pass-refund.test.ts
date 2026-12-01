@@ -32,7 +32,7 @@ import {
 import { StripePayments } from "../src/billing/stripe.js";
 import type { Database } from "../src/db/client.js";
 import { lockCustomer } from "../src/db/queries.js";
-import { passes } from "../src/db/schema/pass.js";
+import { passes, passNotices } from "../src/db/schema/pass.js";
 import { actions, customers } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { byBuyerText, freshDatabase, type Harness, harness } from "./helpers.js";
@@ -793,6 +793,51 @@ describe("texts about a pass the buyer did not ask for, and STOP", () => {
     const told = h.messaging.bodies(who.phone).slice(from);
     expect(told[0]).toBe(`${HELD_NOTICES_OPENING}\n${refundGoneThroughText(19_900)}`);
     expect(told).toHaveLength(2);
+  });
+
+  it("keeps a notice the provider refused because the buyer opted out there, never sends it again by itself, and tells it once at their next text", async () => {
+    const h = harness(database, { script });
+    const who = await bought(h);
+    // The provider holds an opt-out for the number that Ambaron's own switch does not know of.
+    h.messaging.optOutAtProvider(who.phone);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const from = h.messaging.bodies(who.phone).length;
+    await cancelWithRefund(h, who);
+    await later(h, REFUND_READ_AFTER_MINUTES);
+    expect((await passRow(h, who.passId)).refundState).toBe("gone_through");
+    // The notice went to the provider once and was refused as a text to a buyer who opted out.
+    const refused = () =>
+      h.messaging.refusedAsOptedOut.filter((entry) => entry.message.to === who.phone);
+    expect(refused().map((entry) => entry.message.body)).toEqual([refundGoneThroughText(19_900)]);
+    const [notice] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ done: passNotices.done, status: actions.status })
+        .from(passNotices)
+        .innerJoin(actions, eq(actions.id, passNotices.actionId))
+        .where(
+          and(eq(passNotices.passId, who.passId), eq(passNotices.kind, "refund_gone_through")),
+        ),
+    );
+    expect(notice).toEqual({ done: null, status: "failed" });
+    // Housekeeping does not offer it again by itself, however long the buyer stays silent.
+    await later(h, 60);
+    await later(h, 24 * 60);
+    expect(refused()).toHaveLength(1);
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([]);
+    // The buyer's next text lifts the provider's block: the catch-up tells it, before the model.
+    await h.text(who.phone, "any news?");
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([
+      `${HELD_NOTICES_OPENING}\n${refundGoneThroughText(19_900)}`,
+      "hi",
+    ]);
+    // Told once: the next text has no catch-up.
+    await h.text(who.phone, "thanks");
+    expect(h.messaging.bodies(who.phone).slice(from)).toEqual([
+      `${HELD_NOTICES_OPENING}\n${refundGoneThroughText(19_900)}`,
+      "hi",
+      "hi",
+    ]);
+    expect(refused()).toHaveLength(1);
   });
 
   it("words the failure-of-ours apology for a STOP buyer with no promise of a later text", () => {
