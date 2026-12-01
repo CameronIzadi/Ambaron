@@ -19,9 +19,23 @@ import { messages } from "../db/schema.js";
 import { SIGNUP_CODE_REMOVED } from "../events/router.js";
 import { signUpText } from "./signups.js";
 
-/** The first text Ambaron sends a buyer, in answer to their first. Fixed wording, written by code. */
-export const WELCOME_TEXT =
+/** What Ambaron is and what to tell it: the greeting the welcome opens with. */
+export const WELCOME_GREETING =
   "Hi! I'm Ambaron, the AI advocate for car buyers. Tell me the car you want, your budget and your ZIP code, and I'll watch the listings and text you the matches.";
+
+/**
+ * The disclosures a recurring texting program's first message carries: that texts recur and
+ * how often, that rates may apply, and how to get help and to opt out. Twilio's messaging
+ * policy asks that the first message name STOP, and the CTIA's Messaging Principles and Best
+ * Practices (section 5.1.2.1) ask for all four, as the research of 2026-12-01 read them. Kept
+ * as one piece so the owner and counsel can approve or change these words alone. No web
+ * address: the provider refuses a link in the first message of a chat.
+ */
+export const WELCOME_DISCLOSURE =
+  "How often I text varies, message and data rates may apply, and you can text HELP for help or STOP to stop the texts I send first.";
+
+/** The first text Ambaron sends a buyer, in answer to their first. Fixed wording, written by code. */
+export const WELCOME_TEXT = `${WELCOME_GREETING} ${WELCOME_DISCLOSURE}`;
 
 /** The key of the welcome to one event's text. The runner reads it to choose the first-message note. */
 export function welcomeKey(eventId: string): string {

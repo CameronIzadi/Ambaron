@@ -106,7 +106,8 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const PLAIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 const MAX_KEY_LENGTH = 255;
-const MAX_BODY_LENGTH = 10_000;
+/** Linq's limit on the words of one message we send. Exported so a fixed text can be held to it. */
+export const MAX_BODY_LENGTH = 10_000;
 /** Linq's limit on attachments by address in a message we send. Nothing limits what comes in. */
 const MAX_MEDIA = 40;
 /** Linq's limit on the parts of one message we send. */
