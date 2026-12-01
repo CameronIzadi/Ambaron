@@ -12,6 +12,7 @@
     "demo": "tsx scripts/demo.ts",
     "dealers": "tsx scripts/dealers.ts",
     "passes": "tsx scripts/passes.ts",
+    "faults": "tsx scripts/faults.ts",
     "eval": "tsx scripts/eval.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",

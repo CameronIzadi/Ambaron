@@ -140,6 +140,8 @@ describe("boundaries in the code", () => {
       "src/http/dev-viewer.ts", // reading conversations on the developer's machine: development only, never registered in production
       "src/listings/calls.ts", // what listings calls cost, which has no grant for the run role and caps spending across customers
       "src/listings/sweep.ts", // deleting stored cars whose time is up, across customers
+      "src/owner/send.ts", // claiming and settling the owner's faults across all of them, in housekeeping: the run role has no right on the table
+      "src/owner/tell.ts", // storing an owner's fault that has no transaction of its own to join, and reading the stored list for the command: the run role has no right on the table
       "src/searches/check.ts", // the scheduled check of searches, which finds what is due across customers and writes what only the owner role may
       "src/timers/sweep.ts", // finding timers that are due, across customers
     ]);
@@ -223,7 +225,15 @@ describe("boundaries in the code", () => {
     // dealer_invites (an invite link Cameron makes for one dealer, by its token's hash) and
     // dealer_pending_reports (a provider's report that matched no stored email yet) belong to
     // no customer, and only owner-role code in src/dealers/directory.ts reaches them.
-    const closed = ["signups", "turned_away", "dealer_invites", "dealer_pending_reports"];
+    // owner_faults (a fault the owner must act on himself, docs/owner.md) belongs to no customer
+    // either, and only owner-role code in src/owner/ reaches it.
+    const closed = [
+      "signups",
+      "turned_away",
+      "dealer_invites",
+      "dealer_pending_reports",
+      "owner_faults",
+    ];
     // listing_calls (what the listings provider cost) and billing_accounts (the payment
     // provider's ids for a buyer) hold a customer id too, and only owner-role code reads or
     // writes either. So do dealer_optins and dealer_suppression_sources (the evidence of a

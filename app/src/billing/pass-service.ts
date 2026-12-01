@@ -7,6 +7,7 @@
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
+import { eachWithProgress } from "../core/progress.js";
 import type { Db } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
 import { type Claim, customerScope, type Scope } from "../db/scope.js";
@@ -222,6 +223,8 @@ export interface PassesDeps {
   reachMin?: number | undefined;
   /** The ladder of pacing, for the live text (newsWaitsOnPacing). Left out, the provider's. */
   pacing?: PacingSettings | undefined;
+  /** Told after each pass reconcile asked about, that housekeeping has moved on. */
+  onProgress?: (() => void) | undefined;
 }
 
 export class Passes implements PassEvents, PassLinks {
@@ -308,7 +311,7 @@ export class Passes implements PassEvents, PassLinks {
       now: this.deps.clock.now(),
       limit: RECONCILE_BATCH,
     });
-    for (const pass of due) {
+    for (const pass of eachWithProgress(due, this.deps.onProgress)) {
       const now = this.deps.clock.now();
       const lookupSeq = await claimPassLookup(this.deps.db, {
         passId: pass.id,

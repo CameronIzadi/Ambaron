@@ -1732,3 +1732,147 @@ describe("the dealer channel's settings for Amazon SES", () => {
     }
   });
 });
+
+describe("the settings of the owner's alerts (docs/owner.md)", () => {
+  // Made up: they only look like an access key and a secret.
+  const SENDING = {
+    SES_REGION: "us-east-1",
+    SES_ACCESS_KEY_ID: "AKIAEXAMPLEEXAMPLE00",
+    SES_SECRET_ACCESS_KEY: "looks/like+a/secret/access/key/0000000000",
+  };
+  const RECEIVING = {
+    SES_INBOUND_BUCKET: "deals-inbound-example",
+    SES_INBOUND_TOPIC_ARN: "arn:aws:sns:us-east-1:123456789012:deals-inbound",
+  };
+  const ADDRESSES = {
+    OWNER_ALERTS_TO: "owner@example.org",
+    OWNER_ALERTS_FROM: "owner@example.org",
+  };
+  const owner = { OWNER_ALERTS: "ses", ...SENDING, ...ADDRESSES };
+  const dealer = { DEALER_EMAIL: "ses", DEALER_EMAIL_DOMAIN: "deals.example.org" };
+  const production = {
+    AMBARON_ENV: "production",
+    CLIENT_ADDRESS_HEADER: "true-client-ip",
+    DATABASE_URL: "postgres://unused",
+    AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
+    OPENAI_API_KEY: "unused",
+    PUBLIC_BASE_URL: "https://ambaron.example",
+  };
+
+  it("is off by default, and names each setting in .env.example", () => {
+    const config = loadConfig(env({}));
+    expect(config.OWNER_ALERTS).toBe("off");
+    expect(config.OWNER_ALERTS_TO).toBeUndefined();
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    expect(example).toContain("# OWNER_ALERTS=off");
+    for (const name of ["OWNER_ALERTS", "OWNER_ALERTS_TO", "OWNER_ALERTS_FROM"]) {
+      expect(SETTING_NAMES, name).toContain(name);
+      expect(example, name).toContain(`# ${name}=`);
+    }
+  });
+
+  it("sends through SES with the three sending settings alone while the dealer channel is off, in production too", () => {
+    expect(loadConfig(env(owner)).OWNER_ALERTS).toBe("ses");
+    expect(loadConfig(env({ ...owner, DEALER_EMAIL: "off" })).DEALER_EMAIL).toBe("off");
+    expect(loadConfig(env({ ...production, ...owner })).OWNER_ALERTS).toBe("ses");
+    // The same address may be both.
+    expect(loadConfig(env(owner)).OWNER_ALERTS_FROM).toBe(loadConfig(env(owner)).OWNER_ALERTS_TO);
+  });
+
+  it("still refuses the receiving settings without DEALER_EMAIL=ses, by name and never by value", () => {
+    for (const [name, value] of Object.entries({
+      ...RECEIVING,
+      SES_EVENTS_TOPIC_ARN: "arn:aws:sns:us-east-1:123456789012:deals-events",
+      SES_CONFIGURATION_SET: "deals",
+    })) {
+      for (const provider of ["off", "stand-in"]) {
+        const said = whatItSays(() =>
+          loadConfig(env({ ...owner, DEALER_EMAIL: provider, [name]: value })),
+        );
+        expect(said, `${name} ${provider}`).toContain(
+          `these SES_ settings are for dealer mail and need DEALER_EMAIL=ses: ${name}`,
+        );
+        expect(said).not.toContain(SENDING.SES_SECRET_ACCESS_KEY);
+      }
+    }
+  });
+
+  it("leaves DEALER_EMAIL=ses needing all it needed, with the owner's alerts on or off", () => {
+    for (const alerts of [{}, owner]) {
+      expect(loadConfig(env({ ...alerts, ...dealer, ...SENDING, ...RECEIVING })).DEALER_EMAIL).toBe(
+        "ses",
+      );
+      expect(() => loadConfig(env({ ...alerts, ...dealer, ...SENDING }))).toThrow(
+        new SettingsError(
+          "Amazon SES needs all of its settings together. Missing: SES_INBOUND_BUCKET, SES_INBOUND_TOPIC_ARN",
+        ),
+      );
+    }
+  });
+
+  it("refuses the three sending settings alone when the owner's alerts are not ses, as before", () => {
+    for (const alerts of ["off", "stand-in"]) {
+      expect(() => loadConfig(env({ OWNER_ALERTS: alerts, ...SENDING })), alerts).toThrow(
+        new SettingsError(
+          "Amazon SES needs all of its settings together. Missing: SES_INBOUND_BUCKET, SES_INBOUND_TOPIC_ARN",
+        ),
+      );
+    }
+    // And all five with no dealer channel, whatever the owner's alerts.
+    for (const alerts of [{}, owner]) {
+      expect(() => loadConfig(env({ ...alerts, ...SENDING, ...RECEIVING }))).toThrow(SettingsError);
+    }
+  });
+
+  it("needs every sending setting and both addresses with ses, naming those missing and no value", () => {
+    for (const name of [...Object.keys(SENDING), ...Object.keys(ADDRESSES)]) {
+      const partial: Record<string, string> = { ...owner };
+      delete partial[name];
+      const said = whatItSays(() => loadConfig(env(partial)));
+      expect(said, name).toContain(`OWNER_ALERTS=ses needs these settings: ${name}`);
+      expect(said).not.toContain(SENDING.SES_SECRET_ACCESS_KEY);
+      expect(said).not.toContain("owner@example.org");
+    }
+  });
+
+  it("takes a plain single address only, and never a from address on ambaron.com", () => {
+    for (const name of ["OWNER_ALERTS_TO", "OWNER_ALERTS_FROM"]) {
+      for (const value of [
+        "Owner <owner@example.org>",
+        "owner@example.org, other@example.org",
+        "owner@example.org other@example.org",
+        "owner@localhost",
+        "owner",
+        `owner@example.org${String.fromCharCode(10)}Bcc: x@example.org`,
+        `${"a".repeat(65)}@example.org`,
+      ]) {
+        const said = whatItSays(() => loadConfig(env({ ...owner, [name]: value })));
+        expect(said, `${name}=${value}`).toContain(`these settings are not valid: ${name}`);
+        expect(said).not.toContain(value);
+      }
+    }
+    for (const from of ["alerts@ambaron.com", "alerts@deals.ambaron.com", "alerts@AMBARON.COM"]) {
+      expect(() => loadConfig(env({ ...owner, OWNER_ALERTS_FROM: from })), from).toThrow(
+        new SettingsError("OWNER_ALERTS_FROM must not be on ambaron.com or a name under it"),
+      );
+    }
+    expect(
+      loadConfig(env({ ...owner, OWNER_ALERTS_FROM: "alerts@ambaron.ai" })).OWNER_ALERTS_FROM,
+    ).toBe("alerts@ambaron.ai");
+  });
+
+  it("refuses an address with nothing to send to it, and the stand-in in production", () => {
+    for (const name of Object.keys(ADDRESSES)) {
+      expect(() => loadConfig(env({ [name]: "owner@example.org" })), name).toThrow(
+        new SettingsError(`${name} is given, but OWNER_ALERTS is off`),
+      );
+    }
+    expect(loadConfig(env({ OWNER_ALERTS: "stand-in" })).OWNER_ALERTS).toBe("stand-in");
+    expect(() => loadConfig(env({ ...production, OWNER_ALERTS: "stand-in" }))).toThrow(
+      new SettingsError("production needs OWNER_ALERTS to be off or ses"),
+    );
+    expect(whatItSays(() => loadConfig(env({ OWNER_ALERTS: "email" })))).toContain(
+      "these settings are not valid: OWNER_ALERTS",
+    );
+  });
+});

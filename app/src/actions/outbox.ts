@@ -19,6 +19,7 @@ import {
 } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
+import { eachWithProgress } from "../core/progress.js";
 import type { Db, Tx } from "../db/client.js";
 import {
   customerPhone,
@@ -193,6 +194,8 @@ export interface OutboxDeps {
         health: ChatHealth;
       }) => Promise<unknown>)
     | undefined;
+  /** Told after each action the two sweeps settle or send, that housekeeping has moved on. */
+  onProgress?: (() => void) | undefined;
 }
 
 /**
@@ -945,7 +948,7 @@ export class Outbox {
         .where(and(eq(actions.status, "sending"), lt(actions.updatedAt, cutoff))),
     );
     let swept = 0;
-    for (const row of stuck) {
+    for (const row of eachWithProgress(stuck, this.deps.onProgress)) {
       const scope = customerScope(this.deps.db, row.customerId);
       const outcome = await scope.run(async (tx) => {
         const [marked] = await tx
@@ -981,7 +984,7 @@ export class Outbox {
         .where(and(eq(actions.status, "approved"), lt(actions.updatedAt, cutoff))),
     );
     let handled = 0;
-    for (const row of waiting) {
+    for (const row of eachWithProgress(waiting, this.deps.onProgress)) {
       // dispatch sends what is recent and expires what has waited too long.
       const result = await this.dispatch(customerScope(this.deps.db, row.customerId), row.id);
       if (result.status !== "skipped") {

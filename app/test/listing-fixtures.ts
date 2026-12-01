@@ -151,7 +151,12 @@ export class StubProvider implements ListingProvider {
 
 /** A desk over a stub provider and a ledger in memory. */
 export function stubDesk(
-  options: { budgetCents?: number; photosMin?: number; provider?: ListingProvider } = {},
+  options: {
+    budgetCents?: number;
+    photosMin?: number;
+    provider?: ListingProvider;
+    onBudgetReached?: (day: string) => Promise<void>;
+  } = {},
 ) {
   const provider = (options.provider as StubProvider | undefined) ?? new StubProvider();
   const ledger = new MemoryLedger();
@@ -164,6 +169,7 @@ export function stubDesk(
     dailyBudgetCents: options.budgetCents ?? 200,
     photosMinForReal: options.photosMin ?? 4,
     log: (line) => logged.push(line),
+    ...(options.onBudgetReached ? { onBudgetReached: options.onBudgetReached } : {}),
   });
   return { desk, provider, ledger, clock, logged };
 }

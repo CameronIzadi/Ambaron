@@ -4,7 +4,7 @@
 // customers, so each test has a database of its own.
 
 import { and, eq, sql } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
 import type { Database } from "../src/db/client.js";
 import { customers, events, listingCalls, listings, searches } from "../src/db/schema.js";
@@ -159,6 +159,33 @@ describe("a search just made active", () => {
 });
 
 describe("a check", () => {
+  it("tells onProgress once for each search it checks, and a sign that throws changes nothing", async () => {
+    const { h, scope } = await setup();
+    await setPlan(h, scope, "plus");
+    const ids = [await runningSearch(h, scope), await runningSearch(h, scope)];
+    for (const id of ids) {
+      await makeDue(h, id);
+    }
+    const onProgress = vi.fn(() => {
+      throw new Error("a sign that fails");
+    });
+    const check = new SearchCheck({
+      db: h.ambaron.db,
+      clock: h.clock,
+      listings: h.ambaron.listings,
+      settings: { ...h.ambaron.config, QUIET_HOURS_START: 0, QUIET_HOURS_END: 0 },
+      ingest: (event) => h.ambaron.router.ingest(event),
+      pace: new RequestPace(new FakePace()),
+      onProgress,
+    });
+    const pass = await check.run();
+    expect(pass.checked + pass.held + pass.failed).toBe(2);
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    for (const id of ids) {
+      expect((await searchRow(h, id))?.checkCount).toBe(1);
+    }
+  });
+
   it("claims before it asks, so two passes at once run one check", async () => {
     const { h, scope } = await setup();
     const id = await runningSearch(h, scope);
