@@ -4,11 +4,11 @@ This is the contract for a limit on how many buyers can be signed up at once, an
 
 **There is no limit on sign-ups.** The owner, 2026-12-01: "Why would we limit the users we can bring". The cap was built from one line of the launch plan of 2026-11-29 ("up to 20 test buyers on Linq's free tier") as a hard limit that production refused to start without. That was a test stage, not a wish to hold anyone out. So `SIGNUP_CAP` is a switch that is off unless set, anywhere, production included, and it is set only on the day the texting provider's plan forces a limit on how many people can text the line. With it unset, nothing of this contract's list can be reached: the email field always gives a code (inside the form's own limits on sign-ups), a first text with a live code always makes a customer, and no visitor ever sees a page that says every place is taken. The 20 of the free tier has not been found on any page of the texting provider's own; what the plan in use allows is read from the owner's account before launch.
 
-**This list is not "the waitlist".** The owner said on 2026-12-01 what the waitlist is: the Buying Pass's list by state, for people whose state the pass is not offered in yet (its contract is `docs/waitlist.md`). The cap's list is something else. The code's names (the table `waitlist`, `src/account/waitlist.ts`, `src/account/waitlist-pages.ts`, `src/http/waitlist.ts`, `WAITLIST_INVITE_DAYS`) are older than that decision, and name the cap's list, not the Buying Pass's waitlist.
+**This list is not "the waitlist".** The owner said on 2026-12-01 what the waitlist is: the Buying Pass's list by state, for people whose state the pass is not offered in yet (its contract is `docs/waitlist.md`). The cap's list is something else, and nothing a visitor or a buyer reads calls it the waitlist, a waiting list or "the list": with a cap set and every place taken, the words say the pilot is full and the email address is saved. The code's names (the table `waitlist`, `src/account/waitlist.ts`, `src/account/waitlist-pages.ts`, `src/http/waitlist.ts`, `WAITLIST_INVITE_DAYS`) are older than that decision, and name the cap's list, not the Buying Pass's waitlist.
 
 Decided by the owner on 2026-11-29 and 2026-11-30, and holding whenever a cap is set: the number is a setting; past it the same one email field saves the address; the page asks for the state; nothing is sent to a saved address by this piece; and the count that the cap reads must be the buyers who can actually text Ambaron, not the addresses collected. Everything else is the lead's design, and is listed at the end as choices the owner has not reviewed.
 
-Changed on 2026-11-30 after a review: an ordinary sign-up no longer holds a place (only an invitation from the list does), one address may be on the list more than once, and every path takes the cap's lock before any row. Changed on 2026-12-01 by the owner's decision above: production starts without `SIGNUP_CAP`, and `render.yaml` sets none.
+Changed on 2026-11-30 after a review: an ordinary sign-up no longer holds a place (only an invitation from the list does), one address may be on the list more than once, and every path takes the cap's lock before any row. Changed on 2026-12-01 by the owner's decision above: production starts without `SIGNUP_CAP`, and `render.yaml` sets none; the words a person reads no longer say "waitlist" or "list"; and the state form moved from `/waitlist/state` to `/pilot/state`, leaving `/waitlist` to the Buying Pass's waitlist.
 
 ## Settings
 
@@ -21,7 +21,7 @@ A blank `SIGNUP_CAP` is refused by the loader, never read as a cap of 0. `SIGNUP
 
 ## With the cap unset
 
-This is how the server runs. The lock below is still taken by the form and by a first text with a word of a code's shape, so the order of locks is the same with and without a cap; nothing else of this contract happens. `Account.signUp` stores a sign-up and answers "One step left" (or the form's own refusals: a badly formed address, the limits by network address and in all); `Router.whoTexted` makes a customer of every live code it claims; nothing writes a row of `waitlist`. The state form's path and an invitation's path stay registered and answer as a link that does not work, since no row exists for any token: a `POST` to the state form's path (`WAITLIST_STATE_PATH`) the page that nothing was saved (400), a `GET` of it the site's page for an address that does not exist (404), and `GET` or `POST /join/<token>` the page for an invitation that does not work (404). `test/waitlist.test.ts` ("with no cap set") shows each.
+This is how the server runs. The lock below is still taken by the form and by a first text with a word of a code's shape, so the order of locks is the same with and without a cap; nothing else of this contract happens. `Account.signUp` stores a sign-up and answers "One step left" (or the form's own refusals: a badly formed address, the limits by network address and in all); `Router.whoTexted` makes a customer of every live code it claims; nothing writes a row of `waitlist`. The state form's path and an invitation's path stay registered and answer as a link that does not work, since no row exists for any token: `POST /pilot/state` the page that nothing was saved (400), `GET /pilot/state` the site's page for an address that does not exist (404), and `GET` or `POST /join/<token>` the page for an invitation that does not work (404). `test/waitlist.test.ts` ("with no cap set") shows each.
 
 Everything below holds only when `SIGNUP_CAP` is set.
 
@@ -70,7 +70,7 @@ A row is kept until its address takes an invitation or the owner removes it. Hou
 
 ### 1. At the form (`POST /signup`)
 
-The sign-up takes the cap's lock, then the sign-ups key, sweeps, and checks the limits by network address and in all, counting every waitlist row the form made as a sign-up. With a cap set it then counts: room is the cap less the places taken. With room, an ordinary sign-up is stored (it holds nothing) and the answer is "One step left", unchanged. With none, the address goes on the list as a new row and the answer is the waitlist page, with status 200. A badly formed address is asked for again, as before. A repeated address gets a row and a token of its own, and the page is the same bytes but for the token. With no cap set nothing of this happens: the lock is taken and the sign-up is stored.
+The sign-up takes the cap's lock, then the sign-ups key, sweeps, and checks the limits by network address and in all, counting every waitlist row the form made as a sign-up. With a cap set it then counts: room is the cap less the places taken. With room, an ordinary sign-up is stored (it holds nothing) and the answer is "One step left", unchanged. With none, the address goes on the list as a new row and the answer is the page for a full sign-up, with status 200. A badly formed address is asked for again, as before. A repeated address gets a row and a token of its own, and the page is the same bytes but for the token. With no cap set nothing of this happens: the lock is taken and the sign-up is stored.
 
 ### 2. At the buyer's first text (the hard cap)
 
@@ -91,16 +91,18 @@ A customer who already exists is never affected by the cap. With `SIGNUP_REQUIRE
 - `inviteNext(db, settings, { count, now })`, as the owner role under the cap's lock, takes the addresses whose earliest row is oldest, among those with no live invitation on any row, at most `count` and at most the room left (with no cap set, `count` alone). Each address gets one invitation however many rows it has, stored on its earliest row (32 random bytes, only the hash stored, good for `WAITLIST_INVITE_DAYS`), and the function returns the address, the earliest row's state and the token of each, in order. Each holds a place from that moment. Nothing sends anything: a later command prints these for the owner, who writes to each person from his own mailbox. `joinLink` writes the address of the link.
 - `GET /join/<token>` shows a page with one button and uses nothing up, because mail scanners open links. `POST` takes the invitation if it is live: under the cap's lock and in one transaction it removes every row of that address (which is what uses the invitation up) and makes a sign-up for the address that holds the place (`holds_place`), with its code, and answers with the "One step left" page through the same code as `POST /signup`. A used, stale or unknown link gets one fixed page, with status 404, that does not say which. When an invitation runs out, its place is free again and the address can be invited again.
 
-The two paths of the state form and the invitation are private pages (`src/site/policy.ts`): no script, no referrer, `no-store`, and a form posted from another site is refused. The token is never logged: the app's error log names the route as registered.
+The two paths of the state form (`POST /pilot/state`, `WAITLIST_STATE_PATH`) and the invitation (`/join/<token>`) are private pages (`src/site/policy.ts`): no script, no referrer, `no-store`, and a form posted from another site is refused. The token is never logged: the app's error log names the route as registered.
 
-The design has no waitlist page, so each of these pages is the site's layout (`sitePage`, with the site's nav and footer) around one panel on a Dawn card, in the manner of the design's page for a sign-in link that does not work (`panelPage` in `src/account/pages.ts`, styles in `site/css/signin.css`). The list of states is drawn as the design's field, with an arrow made of two CSS gradients, so nothing is loaded for it, and the buttons are the design's. The headings and sentences are those below; only the page titles gained "| Ambaron", and the dead invitation's heading a full stop, to match the sign-in link's.
+The design has no page for a full sign-up, so each of these pages is the site's layout (`sitePage`, with the site's nav and footer) around one panel on a Dawn card, in the manner of the design's page for a sign-in link that does not work (`panelPage` in `src/account/pages.ts`, styles in `site/css/signin.css`). The list of states is drawn as the design's field, with an arrow made of two CSS gradients, so nothing is loaded for it, and the buttons are the design's. The headings and sentences are those below; the page titles are the headings with "| Ambaron", and the dead invitation's heading has a full stop, to match the sign-in link's.
 
 ## Every fixed sentence
 
-The waitlist page (`waitlistFullPage`), the answer to a full sign-up:
+None of them says "waitlist", "waiting list" or "the list" (the owner's decision of 2026-12-01: the waitlist is the Buying Pass's); `test/waitlist.test.ts` holds each page and the text to that. Changed on 2026-12-01: the full page's title and heading (were "You're on the list") and its first sentence (was "Every place is taken right now. Your email address is saved on the list, and when a place opens, an invitation may come to it by email."), the refusal's second sentence (was "Your place on the list is not affected."), and the text (was "Hi, this is Ambaron. Every place is taken right now, so I've put your email address on the waiting list. When a place opens, an invitation may come to it by email."). The words are the owner's to approve.
 
-> **You're on the list**
-> Every place is taken right now. Your email address is saved on the list, and when a place opens, an invitation may come to it by email.
+The page for a full sign-up (`waitlistFullPage`), titled "The pilot is full | Ambaron", the answer to a full sign-up:
+
+> **The pilot is full**
+> Every place in the pilot is taken right now. Your email address is saved, and when a place opens, an invitation may come to it by email.
 > Which state do you live in? (a list of the fifty states and the District of Columbia by name, with an empty first choice, and a button "Save")
 > Searches are not limited to one state. Your state tells us where people are waiting.
 
@@ -112,11 +114,11 @@ A good state (`stateSavedPage`):
 Anything else at the state form (`stateNotSavedPage`, status 400):
 
 > **Nothing was saved**
-> That form could not be used, so nothing was changed. Your place on the list is not affected.
+> That form could not be used, so nothing was changed. Anything saved before is as it was.
 
 The text to a first text that finds no place (`WAITLISTED_TEXT` in `src/events/router.ts`). No web address: the provider refuses a link in the first message of a chat. It is also what a visitor gets who was given a code while there was room and texts after others took the last places.
 
-> Hi, this is Ambaron. Every place is taken right now, so I've put your email address on the waiting list. When a place opens, an invitation may come to it by email.
+> Hi, this is Ambaron. The pilot is full right now, so I've saved your email address. When a place opens, an invitation may come to it by email.
 
 The invitation's page (`joinPage`):
 

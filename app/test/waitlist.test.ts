@@ -276,16 +276,20 @@ describe("with no cap set, the owner's decision of 2026-12-01", () => {
 });
 
 describe("the form when every place is taken", () => {
-  it("puts the address on the list and answers with the waitlist page, which never shows it", async () => {
+  it("saves the address and answers that the pilot is full, on a page that never shows it", async () => {
     const h = capped(await newDatabase(), 1);
     await customerWith(h, "phone");
     const email = "Maya.Lee@Example.COM";
     const { status, page } = await fullAnswer(h, email);
     expect(status).toBe(200);
-    expect(page).toContain(`<h1 class="kt-signin__boxh1">You're on the list</h1>`);
+    expect(page).toContain("<title>The pilot is full | Ambaron</title>");
+    expect(page).toContain(`<h1 class="kt-signin__boxh1">The pilot is full</h1>`);
     expect(page).toContain(
-      "Every place is taken right now. Your email address is saved on the list, and when a place opens, an invitation may come to it by email.",
+      "Every place in the pilot is taken right now. Your email address is saved, and when a place opens, an invitation may come to it by email.",
     );
+    expect(page).toContain('<form method="post" action="/pilot/state">');
+    // The waitlist is the Buying Pass's list by state (the owner, 2026-12-01): never this.
+    expect(page.toLowerCase()).not.toMatch(/wait(ing )?list|the list/);
     expect(page).toContain('<label for="state">Which state do you live in?</label>');
     expect(page).toContain('<option value=""></option>');
     expect(page).toContain('<option value="DC">District of Columbia</option>');
@@ -429,6 +433,7 @@ describe("the state form", () => {
       `<p class="kt-signin__lead">When a place opens, an invitation may come to your email address.</p>`,
     );
     expect(saved.response.headers.get("cache-control")).toBe("no-store");
+    expect(saved.page.toLowerCase()).not.toMatch(/wait(ing )?list|the list/);
     expect((await listRows(h))[0]?.state).toBe("TX");
     h.clock.advanceMinutes(59);
     expect((await post(h, { token, state: "FL" })).status).toBe(200);
@@ -460,7 +465,12 @@ describe("the state form", () => {
     expect(stale.status).toBe(400);
     pages.add(stale.page);
     expect(pages.size).toBe(1);
-    expect([...pages][0]).toContain('<h1 class="kt-signin__boxh1">Nothing was saved</h1>');
+    const refusal = [...pages][0] ?? "";
+    expect(refusal).toContain('<h1 class="kt-signin__boxh1">Nothing was saved</h1>');
+    expect(refusal).toContain(
+      '<p class="kt-signin__lead">That form could not be used, so nothing was changed. Anything saved before is as it was.</p>',
+    );
+    expect(refusal.toLowerCase()).not.toMatch(/wait(ing )?list|the list/);
     expect((await listRows(h)).map((row) => row.state)).toEqual([null, null]);
     expect(other).not.toBe(token);
   });
@@ -514,6 +524,11 @@ describe("the buyer's first text at the cap", () => {
     expect(result).toEqual({ status: "turned_away", answered: "sent", waitlisted: true });
     expect(await counts(h)).toEqual(before);
     expect(h.messaging.bodies()).toEqual([WAITLISTED_TEXT]);
+    expect(WAITLISTED_TEXT).toBe(
+      "Hi, this is Ambaron. The pilot is full right now, so I've saved your email address. When a place opens, an invitation may come to it by email.",
+    );
+    // No web address (the provider refuses one in a first message), and never the waitlist.
+    expect(WAITLISTED_TEXT).not.toMatch(/\/|https?|\.ai|\.com|list/i);
     expect(atSend?.answerStatus).toBe("sending");
     const [row] = await systemRun(h.ambaron.db, (tx) =>
       tx.select().from(turnedAway).where(eq(turnedAway.phone, phone)),

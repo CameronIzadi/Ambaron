@@ -73,9 +73,10 @@ export const TURNED_AWAY_TEXT =
 /**
  * The one text a first text with a live code is answered with when every place under SIGNUP_CAP
  * is taken (docs/signup-cap.md). Fixed, written by code, and with no web address for the same reason.
+ * It never says waitlist or list: the waitlist is the Buying Pass's list by state, not this.
  */
 export const WAITLISTED_TEXT =
-  "Hi, this is Ambaron. Every place is taken right now, so I've put your email address on the waiting list. When a place opens, an invitation may come to it by email.";
+  "Hi, this is Ambaron. The pilot is full right now, so I've saved your email address. When a place opens, an invitation may come to it by email.";
 /**
  * Logged when the texting provider refuses that answer because the number opted out with it
  * (RecipientOptedOut). Fixed words, with no number.

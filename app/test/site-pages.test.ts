@@ -68,7 +68,7 @@ const PRIVATE_POSTS = [
   `/sign-in-link/${"x".repeat(43)}`,
   "/account/improve",
   "/signout",
-  "/waitlist/state",
+  "/pilot/state",
   `/join/${"x".repeat(43)}`,
   `/dealer-invite/${"x".repeat(43)}`,
   `/dealer-confirm/${"x".repeat(43)}`,
@@ -92,7 +92,7 @@ const NO_SESSION_STATUS: Record<string, number> = {
   "/signin": 200,
   "/account/improve": 303,
   "/signout": 303,
-  "/waitlist/state": 400,
+  "/pilot/state": 400,
   "/calculator": 400,
   "/account/plan/cancel": 303,
   "/account/plan/cancel-now": 303,
@@ -211,7 +211,7 @@ describe("the headers of each class of page", () => {
     for (const path of [
       "/no-such-page",
       "/calculator/",
-      "/waitlist/state/",
+      "/pilot/state/",
       "/pricing/",
       "/signup/",
       "/account/",
@@ -260,7 +260,7 @@ describe("the headers of each class of page", () => {
       ["POST", "/account/details"],
       ["PUT", "/account/privacy"],
       ["POST", "/account/privacy"],
-      ["PUT", "/waitlist/state"],
+      ["PUT", "/pilot/state"],
     ] as const) {
       const response = await h.ambaron.http.request(path, { method });
       expect(response.status, `${method} ${path}`).toBe(404);
@@ -496,7 +496,7 @@ describe("a form refused as from another site", () => {
     "/account/google/disconnect": "/account/details",
     "/account/delete": "/account/details",
     "/account/delete/sign-in": "/account/details",
-    "/waitlist/state": "/",
+    "/pilot/state": "/",
     [`/join/${"x".repeat(43)}`]: "/",
     "/calculator": "/calculator",
   };
@@ -574,14 +574,14 @@ describe("the footer's line about examples", () => {
       /@media \(min-width: 960px\) \{[\s\S]*?\.kt-foot__examples \{\s*display: inline;\s*\}[\s\S]*?\.kt-signin__side \.pc \{\s*display: block;\s*\}/,
     );
     const without = [
-      // One step left, the calculator's answer, the dead link pages of signing in, the waitlist
+      // One step left, the calculator's answer, the dead link pages of signing in, the sign-up cap
       // and a dealer, and the refusal.
       (await page("/signup", form({ email: "footer-test@example.com" }))).html,
       (await page("/calculator", form({ price: "30000", zip: "33101" }))).html,
       (await page(`/sign-in-link/${"x".repeat(43)}`)).html,
       (await page(`/join/${"x".repeat(43)}`)).html,
       (await page(`/dealer-invite/${"x".repeat(43)}`)).html,
-      (await page("/waitlist/state", form({}))).html,
+      (await page("/pilot/state", form({}))).html,
     ];
     expect(without[0]).toContain("One step left");
     expect(without[1]).toContain('id="result"');
