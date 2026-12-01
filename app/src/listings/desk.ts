@@ -370,6 +370,10 @@ export class ListingDesk {
   private readonly log: (line: string) => void;
   /** The UTC day the cap's refusal was last logged, so that it is logged once a day. */
   private refusalLoggedFor: string | undefined;
+  /** The UTC day onBudgetReached last resolved for: the owner has been told of that day. */
+  private ownerToldFor: string | undefined;
+  /** True while a call of onBudgetReached has not settled: never two at once. */
+  private tellingOwner = false;
 
   constructor(private readonly deps: ListingDeskDeps) {
     this.readTimeoutMs = deps.readTimeoutMs ?? 10_000;
@@ -595,15 +599,36 @@ export class ListingDesk {
       this.log(
         `listings: the daily cap of ${this.deps.dailyBudgetCents} cents is reached for ${day}; calls are refused until midnight UTC`,
       );
-      if (this.deps.onBudgetReached) {
-        try {
-          await this.deps.onBudgetReached(day);
-        } catch {
-          this.log("listings: the owner could not be told that the daily cap is reached");
-        }
-      }
     }
+    this.tellOwner(day);
     throw new ListingSearchError(OVER_BUDGET);
+  }
+
+  /**
+   * Starts onBudgetReached for the day and never waits for it, so the desk's answer is not held
+   * up by the owner's store. The day counts as told only once a call resolved: a call that failed
+   * is made again at a later refusal that day (the fault is stored once for its day, so a repeat
+   * stores nothing). Never two calls at once.
+   */
+  private tellOwner(day: string): void {
+    const told = this.deps.onBudgetReached;
+    if (!told || this.ownerToldFor === day || this.tellingOwner) {
+      return;
+    }
+    this.tellingOwner = true;
+    void Promise.resolve()
+      .then(() => told(day))
+      .then(
+        () => {
+          this.ownerToldFor = day;
+        },
+        () => {
+          this.log("listings: the owner could not be told that the daily cap is reached");
+        },
+      )
+      .finally(() => {
+        this.tellingOwner = false;
+      });
   }
 
   /** One call with a time limit. Only an adapter's own fixed wording is kept from an error. */

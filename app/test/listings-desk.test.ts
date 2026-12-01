@@ -3,7 +3,7 @@
 // errors (rule 2). docs/listings.md is the contract.
 
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createAmbaron } from "../src/app.js";
 import {
   isSendablePicture,
@@ -668,6 +668,7 @@ describe("the cost of each call (rule 8)", () => {
       await expect(desk.search(listingQuery())).rejects.toThrow(
         "the day's spending on car listings has reached its cap",
       );
+      await settled();
     }
     expect(told).toEqual(["2026-11-27"]);
     expect(logged).toHaveLength(1);
@@ -677,31 +678,76 @@ describe("the cost of each call (rule 8)", () => {
       await desk.search(listingQuery());
     }
     await expect(desk.search(listingQuery())).rejects.toBeInstanceOf(ListingSearchError);
+    await settled();
     expect(told).toEqual(["2026-11-27", "2026-11-28"]);
   });
 
-  it("answers the same whether or not the owner could be told, and logs fixed words when not", async () => {
-    const { desk, provider, logged } = stubDesk({
+  it("answers at once whatever the owner's store does, with never two calls of it at once", async () => {
+    let calls = 0;
+    const { desk, provider } = stubDesk({
       budgetCents: 1,
-      onBudgetReached: async () => {
-        throw new Error("the database is down at postgres://secret@db.example");
+      // A store that never settles, as on a locked row.
+      onBudgetReached: () => {
+        calls += 1;
+        return new Promise<void>(() => {});
       },
     });
     for (let i = 0; i < 5; i += 1) {
       await desk.search(listingQuery());
     }
-    for (let i = 0; i < 2; i += 1) {
+    for (let i = 0; i < 3; i += 1) {
       await expect(desk.search(listingQuery())).rejects.toThrow(
         "the day's spending on car listings has reached its cap",
       );
+      await settled();
     }
+    expect(calls).toBe(1);
     expect(provider.calls).toBe(5);
+  });
+
+  it("tells the owner again at the next refusal after a store that failed, and not after one that worked", async () => {
+    let fail = true;
+    let calls = 0;
+    const { desk, provider, logged } = stubDesk({
+      budgetCents: 1,
+      onBudgetReached: async () => {
+        calls += 1;
+        if (fail) {
+          throw new Error("the database is down at postgres://secret@db.example");
+        }
+      },
+    });
+    for (let i = 0; i < 5; i += 1) {
+      await desk.search(listingQuery());
+    }
+    const refuse = async () => {
+      await expect(desk.search(listingQuery())).rejects.toThrow(
+        "the day's spending on car listings has reached its cap",
+      );
+      await settled();
+    };
+    await refuse();
+    await refuse();
+    expect(calls).toBe(2);
+    fail = false;
+    await refuse();
+    await refuse();
+    await refuse();
+    expect(calls).toBe(3);
+    expect(provider.calls).toBe(5);
+    // The cap's line once for the day, and fixed words for each failed store.
     expect(logged).toEqual([
       "listings: the daily cap of 1 cents is reached for 2026-11-27; calls are refused until midnight UTC",
+      "listings: the owner could not be told that the daily cap is reached",
       "listings: the owner could not be told that the daily cap is reached",
     ]);
   });
 });
+
+/** Lets the callbacks the desk started and did not wait for settle. */
+async function settled(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
 
 describe("the owner told of the cap, through the app (docs/owner.md)", () => {
   it("stores listings_budget_reached once for the day, however many desks reach it", async () => {
@@ -731,6 +777,8 @@ describe("the owner told of the cap, through the app (docs/owner.md)", () => {
           ListingSearchError,
         );
       }
+      // The desk does not wait for the store, so the test does.
+      await vi.waitFor(async () => expect(await stored()).toHaveLength(1));
       const rows = await stored();
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ about: "2026-11-27", state: "stored" });
