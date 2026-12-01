@@ -2373,7 +2373,7 @@ export async function sessionStored(db: Db, provider: string, sessionId: string)
 }
 
 /** Why a new pass checkout could not be stored. */
-export type OfferRefused = "has_live_pass" | "has_open_checkout";
+export type OfferRefused = "has_live_pass" | "has_open_checkout" | "reach_below_minimum";
 
 /**
  * Stores a new pass checkout and the text that offers it, in one owner-role transaction under
@@ -2388,6 +2388,11 @@ export type OfferRefused = "has_live_pass" | "has_open_checkout";
  * already names this very session, that is this offer, stored by the other run: its text is
  * handed back and nothing is refused, so the caller expires nothing. `stored` on a refusal says
  * whether a stored pass names the session, so the caller expires only a checkout none names.
+ *
+ * With `claim`, the event's claim is renewed first, so a run that was replaced writes nothing.
+ * `body` may be worked out inside the transaction, under the buyer's lock (the reach counted
+ * again, src/billing/pass-decide.ts): undefined refuses with "reach_below_minimum". `alongside`
+ * writes what goes with the offer (the buyer's ask) in the same transaction.
  */
 export async function storeOffer(
   db: Db,
@@ -2400,12 +2405,17 @@ export async function storeOffer(
     textKey: string;
     runId: string;
     conversationId: string;
-    body: string;
+    body: string | ((tx: Tx) => Promise<string | undefined>);
     askBy: Date;
     now: Date;
+    claim?: Claim | undefined;
+    alongside?: ((tx: Tx) => Promise<void>) | undefined;
   },
 ): Promise<{ action: ActionRow } | { refused: OfferRefused; stored: boolean }> {
   return systemRun(db, async (tx) => {
+    if (input.claim) {
+      await renewClaim(tx, input.claim);
+    }
     await lockCustomer(tx, input.customerId);
     const [named] = await tx
       .select({ status: passes.status })
@@ -2433,6 +2443,10 @@ export async function storeOffer(
     if (open.length > 0 || stored) {
       return { refused: "has_open_checkout" as const, stored };
     }
+    const body = typeof input.body === "string" ? input.body : await input.body(tx);
+    if (body === undefined) {
+      return { refused: "reach_below_minimum" as const, stored };
+    }
     await tx.insert(passes).values({
       customerId: input.customerId,
       provider: input.provider,
@@ -2448,12 +2462,14 @@ export async function storeOffer(
       idempotencyKey: input.textKey,
       payload: {
         conversationId: input.conversationId,
-        body: input.body,
+        body,
         sealed: { [PASS_LINK]: input.sealedLink },
+        passDecision: "offer",
       },
       status: "approved",
       grant: allowMessageToCustomer("the fixed text that offers a Buying Pass"),
     });
+    await input.alongside?.(tx);
     return { action };
   });
 }

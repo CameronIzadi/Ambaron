@@ -40,6 +40,29 @@
  * message.failed, and a delivery signed by Linq's own servers. A hand-written probe on 2026-11-27, outside this code, sent one text of words
  * then a photo, which Linq took (docs/listings.md).
  *
+ * NEVER RUN: the opt-out override. Written on 2026-11-30 from Linq's documentation as the
+ * build's lead read it that day (the iMessage quickstart, Chat Health, Best Practices and Phone
+ * Reputation pages on docs.linqapp.com), not from a call: after a recipient sends an opt-out
+ * keyword, Linq refuses every send to them with HTTP 403 and code 2024 before queuing, until they
+ * send anything that is not one; and one request may set `override_optout: true`, which applies
+ * to that request alone, lifts no block, and is recorded by Linq each time. The field's place was
+ * read the same day in Linq's published API contract: a property of the request body itself
+ * (CreateChatRequest), beside `from`, `to` and `message`. This file puts it there, in the body of
+ * POST /v3/chats (post, below), on the one text that confirms a buyer's opt-out
+ * (OutboundMessage.confirmsOptOut) and on no other request. Neither the field nor a 2024
+ * refusal has met the live service. A 2024 is read as RecipientOptedOut, final for
+ * its send, and no second request follows it.
+ *
+ * NEVER RUN: the reading of a chat's health (readLinqHealth, webhookHealth and the send's answer).
+ * Written on 2026-11-30 from Linq's documentation as the stream's lead read it that day (Chat
+ * Health, the webhook events of version 2026-02-03 and the answer of POST /v3/chats, where the
+ * field is marked BETA), not from a call: `chat.health_status` is { status, doc_url, updated_at },
+ * status one of HEALTHY, AT_RISK, CRITICAL and OPTED_OUT, on message.sent, message.received,
+ * message.delivered, message.read and message.edited and on the send's answer. No delivery or
+ * answer carrying it has met this code. Not documented: whether a tapped reaction counts as a
+ * reply, how soon the status moves after a reply, and whether a send's answer or its message.sent
+ * already counts that send.
+ *
  * NEVER RUN: shareContactCard, written on 2026-11-15 from Linq's contact-card guide and the
  * reference page of the share call. No card was set up and no share was sent. The page
  * documents no answer for a share that worked, so any 2xx is taken as one.
@@ -50,13 +73,16 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import type { ProviderHealth } from "../db/schema.js";
 import { MessageReceived } from "../events/types.js";
 import { WITHOUT_PICTURES_KEY_SUFFIX, withoutPictures } from "./pictures.js";
 import {
+  type ChatHealth,
   DefiniteFailure,
   type MessagingAdapter,
   type OutboundMessage,
   type OutboundPart,
+  RecipientOptedOut,
   type SendResult,
 } from "./types.js";
 
@@ -130,7 +156,7 @@ const REFUSALS: Readonly<Record<number, readonly number[]>> = {
     2006, // the account may not send from this number
     2008, // the recipient is not on the allowed list (sandbox: the buyer must text first)
     2011, // the feature is not enabled for the account
-    2024, // the buyer asked to stop: "returned before the message is queued"
+    2024, // the buyer asked to stop: "returned before the message is queued" (LINQ_OPTED_OUT)
     2026, // the recipient is on our blocklist
     2027, // the line is restricted: "rejected before anything was created or sent"
     2032, // no international plan: "rejected before anything was created or sent"
@@ -152,6 +178,140 @@ const REFUSALS: Readonly<Record<number, readonly number[]>> = {
  * addresses; the cause is open (docs/listings.md).
  */
 const PICTURE_REFUSALS: readonly number[] = [1004, 1005, 5004, 5005, 5006, 5007];
+
+/**
+ * Linq's refusal of a send to a recipient who sent an opt-out keyword, by its documentation as
+ * read on 2026-11-30: every send to them is refused this way, before queuing, until they send
+ * anything that is not one. It is read as RecipientOptedOut, never as a refusal of pictures, so
+ * nothing is sent after it. Not yet seen from the live service.
+ */
+const LINQ_OPTED_OUT = { status: 403, code: 2024 } as const;
+
+/**
+ * The whole messages after which Linq blocks every send to the number that sent one, by its
+ * documentation and its published API contract as read on 2026-11-30. The keyword is the whole
+ * trimmed message: these five in exact upper case, and "opt out" (OPT_OUT_ANY_CASING) in any
+ * casing, with a space, a hyphen or neither, so "opt out", "Opt-Out" and "optout" all count.
+ * Any other message lifts the block. Our own opt-out reader (src/alerts/opt-out.ts) is wider
+ * and reads every one of them; the stand-in texting adapter plays Linq's block from
+ * isLinqOptOutKeyword (src/channels/fake.ts).
+ */
+export const LINQ_OPT_OUT_KEYWORDS: readonly string[] = [
+  "STOP",
+  "UNSUBSCRIBE",
+  "CANCEL",
+  "END",
+  "QUIT",
+];
+
+/** The contract's one exception to exact upper case: "opt out" in any casing and joining. */
+const OPT_OUT_ANY_CASING = /^opt[ -]?out$/i;
+
+/** Whether Linq, as documented, blocks a number that sent this whole message. */
+export function isLinqOptOutKeyword(body: string): boolean {
+  const trimmed = body.trim();
+  return LINQ_OPT_OUT_KEYWORDS.includes(trimmed) || OPT_OUT_ANY_CASING.test(trimmed);
+}
+
+/**
+ * Linq's four words for a chat's health, by its Chat Health page as read on 2026-11-30, and ours
+ * for each. A Map, so that no word inherited by every object ("toString") can be read as one.
+ */
+const LINQ_HEALTH: ReadonlyMap<string, ProviderHealth> = new Map([
+  ["HEALTHY", "healthy"],
+  ["AT_RISK", "at_risk"],
+  ["CRITICAL", "critical"],
+  ["OPTED_OUT", "opted_out"],
+]);
+
+/** An instant as Linq writes one ("2026-02-05T19:52:17.000Z"), with its offset always given. */
+const ISO_INSTANT =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+/**
+ * Whether the date and time an instant is written with exist: the runtime reads 30 February as 2
+ * March, and 24:00 as the next day's midnight, so the written fields are put together again and
+ * must come back the same. The offset's hours and minutes must be a real offset too.
+ */
+function realInstant(written: string): boolean {
+  const parts = ISO_INSTANT.exec(written);
+  if (!parts) {
+    return false;
+  }
+  const [year, month, day, hour, minute, second, offsetHours, offsetMinutes] = parts
+    .slice(1)
+    .map((part) => (part === undefined ? 0 : Number(part)));
+  const at = new Date(
+    Date.UTC(year ?? 0, (month ?? 0) - 1, day ?? 0, hour ?? 0, minute ?? 0, second ?? 0),
+  );
+  return (
+    at.getUTCFullYear() === year &&
+    at.getUTCMonth() + 1 === month &&
+    at.getUTCDate() === day &&
+    at.getUTCHours() === hour &&
+    at.getUTCMinutes() === minute &&
+    at.getUTCSeconds() === second &&
+    (offsetHours ?? 0) <= 23 &&
+    (offsetMinutes ?? 0) <= 59
+  );
+}
+
+/**
+ * Reads Linq's `health_status` object whole, or not at all: `status` exactly one of Linq's four
+ * words, and `updated_at` ("when the status last changed") an instant with its offset whose date
+ * and time exist as written (realInstant). Anything else, a status in another case or an unknown one, a
+ * missing or unreadable time, is no reading: a guessed status could hold a buyer's alerts back,
+ * or let them through, on nothing. `doc_url` is not read. NEVER RUN against Linq: written from its
+ * documentation as read on 2026-11-30, which marks the field BETA on a send's answer.
+ */
+export function readLinqHealth(raw: unknown): ChatHealth | undefined {
+  if (!isRecord(raw) || typeof raw.status !== "string" || typeof raw.updated_at !== "string") {
+    return undefined;
+  }
+  const status = LINQ_HEALTH.get(raw.status);
+  if (!status || !realInstant(raw.updated_at)) {
+    return undefined;
+  }
+  const at = Date.parse(raw.updated_at);
+  return Number.isFinite(at) ? { status, updatedAt: new Date(at) } : undefined;
+}
+
+/**
+ * The chat's health that a verified webhook carries, whatever its event type, or undefined. Taken
+ * only from the layout this file reads, for a one-to-one chat (is_group false, as Linq writes it)
+ * with an id in the form of a UUID, on our own line when the payload names the line. By Linq's
+ * documentation as read on 2026-11-30, message.sent, message.received, message.delivered,
+ * message.read and message.edited carry it, and message.failed and the reactions do not. Never
+ * throws.
+ */
+function webhookHealth(raw: unknown, ourNumber: string): LinqHealthReading | undefined {
+  try {
+    if (!isRecord(raw) || raw.webhook_version !== LINQ_WEBHOOK_VERSION || !isRecord(raw.data)) {
+      return undefined;
+    }
+    const chat = raw.data.chat;
+    if (!isRecord(chat) || chat.is_group !== false || typeof chat.id !== "string") {
+      return undefined;
+    }
+    if (!UUID.test(chat.id)) {
+      return undefined;
+    }
+    const owner = isRecord(chat.owner_handle) ? chat.owner_handle.handle : undefined;
+    if (owner !== undefined && owner !== ourNumber) {
+      return undefined;
+    }
+    const health = readLinqHealth(chat.health_status);
+    return health ? { chatId: chat.id.toLowerCase(), ...health } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A chat's health as a webhook carried it, with the chat it is about. */
+export interface LinqHealthReading extends ChatHealth {
+  /** Linq's id for the chat, lower-cased. The conversation is found by it alone. */
+  chatId: string;
+}
 
 /** A refusal that REFUSALS proves: nothing was queued. Its status and code are kept, as numbers. */
 class LinqRefusal extends DefiniteFailure {
@@ -219,6 +379,20 @@ function refuseBeforeSending(
 }
 
 /**
+ * Refuses, before sending, a text that would ask Linq to override an opt-out and carries a
+ * picture. The override is for one request (LINQ_OPTED_OUT): a text with a picture can be
+ * followed by a second request with its words alone, and the override must never be asked for
+ * twice for one opt-out. The confirmation it is for is words alone.
+ */
+function refuseOverrideWithPictures(parts: readonly OutboundPart[], override: boolean): void {
+  if (override && parts.some((part) => part.type === "media")) {
+    throw new DefiniteFailure(
+      "not sent to Linq: a text that answers an opt-out may not carry a picture",
+    );
+  }
+}
+
+/**
  * The second request after a refusal of the first, or undefined when none may be made. One is
  * made only when Linq definitely refused (a LinqRefusal, so nothing was queued) with a code of
  * PICTURE_REFUSALS, the text had a picture, and the words alone, under the longer key, pass
@@ -231,6 +405,8 @@ function wordsOnlyRetry(
   to: string,
 ): { parts: OutboundPart[]; key: string; refusal: { status: number; code: number } } | undefined {
   if (
+    // A recipient's opt-out is final for the send: nothing follows it, as words or otherwise.
+    error instanceof RecipientOptedOut ||
     !(error instanceof LinqRefusal) ||
     !PICTURE_REFUSALS.includes(error.code) ||
     !parts.some((part) => part.type === "media")
@@ -246,6 +422,11 @@ function wordsOnlyRetry(
     return undefined;
   }
   return { parts: words, key, refusal: { status: error.status, code: error.code } };
+}
+
+/** A request Linq took, as the send reports it: the message's id, and the chat's health if read. */
+function taken(answer: { id: string; health: ChatHealth | undefined }): SendResult {
+  return { providerRef: answer.id, ...(answer.health ? { chatHealth: answer.health } : {}) };
 }
 
 export interface LinqMessagingOptions {
@@ -299,7 +480,11 @@ export class LinqMessaging implements MessagingAdapter {
    * alone (withoutPictures) under its own key, the text's key with
    * WITHOUT_PICTURES_KEY_SUFFIX, and its outcome is the send's: a text Linq took that way
    * comes back with `picturesLeftOut`, and a refusal or an unknown outcome of it is reported as
-   * any other. After an unknown outcome nothing is sent again, ever (AGENTS.md, rule 3).
+   * any other. After an unknown outcome nothing is sent again, ever (AGENTS.md, rule 3), and
+   * after a refusal because the recipient opted out (RecipientOptedOut) nothing is either.
+   *
+   * A text that confirms the buyer's opt-out (`confirmsOptOut`) is one request that asks Linq to
+   * override the block, and is refused before sending if it carries a picture.
    *
    * A DefiniteFailure means Linq refused, or the message was never offered to it. Any other
    * error means the outcome is unknown.
@@ -317,6 +502,8 @@ export class LinqMessaging implements MessagingAdapter {
       ...(message.media ?? []).map((entry) => ({ type: "media" as const, url: entry.url })),
     ];
     refuseBeforeSending(parts, message.parts !== undefined, idempotencyKey, message.to);
+    const override = message.confirmsOptOut === true;
+    refuseOverrideWithPictures(parts, override);
 
     // Taken once, when the send starts, so the second request can never restart the limit.
     const deadline = this.now() + this.timeoutMs;
@@ -334,11 +521,12 @@ export class LinqMessaging implements MessagingAdapter {
     // It is raced against each request below. Between two requests nothing is listening,
     // and a rejection nobody is listening to must not count as an unhandled one.
     tooLong.catch(() => {});
-    const post = (sent: OutboundPart[], key: string) =>
-      this.post(message.to, sent, key, abort.signal, tooLong);
+    const post = (sent: OutboundPart[], key: string, withOverride: boolean) =>
+      this.post(message.to, sent, key, withOverride, abort.signal, tooLong);
     try {
       try {
-        return { providerRef: await post(parts, idempotencyKey) };
+        // The override, when asked for, goes on this first request and on no other.
+        return taken(await post(parts, idempotencyKey, override));
       } catch (error) {
         const words = wordsOnlyRetry(error, parts, idempotencyKey, message.to);
         // Past the limit already, a second request could not be answered, and it is not
@@ -348,27 +536,38 @@ export class LinqMessaging implements MessagingAdapter {
         if (!words || abort.signal.aborted || this.now() >= deadline) {
           throw error;
         }
-        const providerRef = await post(words.parts, words.key);
-        return { providerRef, picturesLeftOut: words.refusal };
+        // Never with the override: a text that asks for it has no picture, so it never gets
+        // here, and the override is asked for once for one opt-out.
+        return {
+          ...taken(await post(words.parts, words.key, false)),
+          picturesLeftOut: words.refusal,
+        };
       }
     } finally {
       clearTimeout(timer);
     }
   }
 
-  /** One request to POST /v3/chats, and what Linq's answer means (see send). */
+  /**
+   * One request to POST /v3/chats, and what Linq's answer means (see send): the message's id,
+   * and the chat's health when the answer carried one that reads whole.
+   */
   private async post(
     to: string,
     parts: OutboundPart[],
     idempotencyKey: string,
+    overrideOptOut: boolean,
     signal: AbortSignal,
     tooLong: Promise<never>,
-  ): Promise<string> {
+  ): Promise<{ id: string; health: ChatHealth | undefined }> {
     // message.channel is not sent. Linq picks iMessage, then RCS, then SMS by itself, and
     // its preferred_service field is deprecated.
     const request = JSON.stringify({
       from: this.options.fromNumber,
       to: [to],
+      // Only on the one text that confirms the buyer's opt-out (OutboundMessage.confirmsOptOut).
+      // Its place beside `message` is this file's reading, not Linq's word: see the notice above.
+      ...(overrideOptOut ? { override_optout: true } : {}),
       // Each part rebuilt with only the fields Linq reads, so nothing else a caller put on
       // one is sent.
       message: {
@@ -431,8 +630,16 @@ export class LinqMessaging implements MessagingAdapter {
           `Linq answered HTTP ${status} with a message id and an error together, so it is not known whether the text went out`,
         );
       }
-      // Accepted by Linq. Whether it was delivered arrives later, by webhook.
-      return id.data.chat.message.id;
+      // Accepted by Linq. Whether it was delivered arrives later, by webhook. The chat's health
+      // is read from the same answer, by Linq's documentation "always present", and its absence
+      // or an unreadable one changes nothing about the send.
+      return {
+        id: id.data.chat.message.id,
+        health:
+          isRecord(body) && isRecord(body.chat)
+            ? readLinqHealth(body.chat.health_status)
+            : undefined,
+      };
     }
 
     // An answer that refuses and names a message at once contradicts itself: the message it
@@ -450,6 +657,13 @@ export class LinqMessaging implements MessagingAdapter {
       refusal.data.error.status === status &&
       REFUSALS[status]?.includes(refusal.data.error.code)
     ) {
+      if (status === LINQ_OPTED_OUT.status && refusal.data.error.code === LINQ_OPTED_OUT.code) {
+        throw new RecipientOptedOut(
+          `Linq refused the text and nothing was queued: HTTP ${status}, Linq code ${refusal.data.error.code}`,
+          status,
+          refusal.data.error.code,
+        );
+      }
       throw new LinqRefusal(status, refusal.data.error.code);
     }
     // Everything else leaves it open. 404 can be a reused key whose message was deleted,
@@ -650,7 +864,7 @@ export function verifyLinqSignature(
   return { ok: false, reason: "no signature matched" };
 }
 
-export type LinqEvent =
+export type LinqEvent = (
   | {
       kind: "message";
       event: ReceivedEvent;
@@ -663,7 +877,14 @@ export type LinqEvent =
       /** Set for message.failed, when both are in a form that is safe to log. */
       failed?: { messageId: string; code: number };
     }
-  | { kind: "unreadable"; reason: string; eventId: string };
+  | { kind: "unreadable"; reason: string; eventId: string }
+) & {
+  /**
+   * The chat's health the delivery carried, read whole (webhookHealth), whatever its event type:
+   * a message.sent or message.delivered that is otherwise ignored still gives it.
+   */
+  health?: LinqHealthReading;
+};
 
 type ReceivedEvent = z.infer<typeof MessageReceived>;
 
@@ -700,12 +921,15 @@ export const LINQ_FAILED_REASON =
  * with an error so that Linq retries and the fault shows on Linq's side.
  */
 export function readLinqEvent(raw: unknown, options: { ourNumber: string; now: Date }): LinqEvent {
+  let event: LinqEvent;
   try {
-    return read(raw, options);
+    event = read(raw, options);
   } catch {
     // Not eventIdOf here: whatever made the reading throw could make that throw too.
-    return { kind: "unreadable", reason: "the payload could not be read", eventId: "unknown" };
+    event = { kind: "unreadable", reason: "the payload could not be read", eventId: "unknown" };
   }
+  const health = webhookHealth(raw, options.ourNumber);
+  return health ? { ...event, health } : event;
 }
 
 function eventIdOf(raw: unknown): string {

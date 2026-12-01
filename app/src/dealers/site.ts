@@ -84,8 +84,12 @@ export interface SiteReading {
 
 export interface DealerSiteReader {
   readonly name: string;
-  /** Reads one dealer's own site. Never throws for anything the site does: it answers. */
-  read(site: { website: string }): Promise<SiteReading>;
+  /**
+   * Reads one dealer's own site. Never throws for anything the site does: it answers. A `signal`
+   * that aborts stops the reading where it is: no further request is made, the one in flight is
+   * let go, and the answer is not a reading of the site (the caller that aborted keeps none).
+   */
+  read(site: { website: string }, options?: { signal?: AbortSignal }): Promise<SiteReading>;
 }
 
 /** The makers of dealer sites the reader names, in the order they are tried. */

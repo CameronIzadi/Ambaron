@@ -5,6 +5,8 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect } from "vitest";
+import type { StoredReach } from "../src/billing/pass-asks.js";
+import { countMembers } from "../src/billing/pass-reach.js";
 import type { PassPresent } from "../src/billing/payments.js";
 import { FakePayments } from "../src/billing/payments.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
@@ -75,6 +77,23 @@ export function paidState(
 }
 
 /**
+ * A reach of two dealers on the list that publish a sales email, as an offer is made with: no
+ * checkout is made without a reach at or above PASS_REACH_MIN (2, the setting's default).
+ */
+export async function reachOfTwo(h: Harness): Promise<StoredReach> {
+  const two = [await listedDealer(h), await listedDealer(h)];
+  const members = two.map((dealer) => ({
+    providerRef: dealer.providerRef,
+    dealerId: dealer.id,
+    listingId: null,
+    settled: true,
+  }));
+  const found = { dealersFound: 2, floor: false };
+  const counts = await systemRun(h.ambaron.db, (tx) => countMembers(tx, members, found));
+  return { counts, members, found, at: h.clock.now() };
+}
+
+/**
  * A pass bought by the steps a real one takes: offered through the pass's service, paid at the
  * stand-in provider, and made live by a verified delivery, with the confirmation sent. Each
  * buyer's payment has an id of its own.
@@ -99,6 +118,7 @@ export async function bought(
     textKey: `offer-${randomUUID()}`,
     runId: run.id,
     conversationId,
+    reach: await reachOfTwo(h),
   });
   if (!("action" in made)) {
     throw new Error("the pass was not offered");

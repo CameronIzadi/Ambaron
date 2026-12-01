@@ -1254,6 +1254,36 @@ describe("the settings of safety recalls", () => {
   });
 });
 
+describe("the settings of pacing", () => {
+  const RANGES = [
+    ["PACING_FIRST_DAYS", 1, 1, 60],
+    ["PACING_SECOND_DAYS", 3, 1, 60],
+    ["PACING_QUESTION_DAYS", 3, 1, 60],
+  ] as const;
+
+  it("has the provider's ladder as its defaults, and names each in .env.example", () => {
+    const config = loadConfig(env({}));
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    for (const [name, fallback] of RANGES) {
+      expect(config[name], name).toBe(fallback);
+      expect(SETTING_NAMES, name).toContain(name);
+      expect(example, name).toContain(`# ${name}=${fallback}`);
+    }
+  });
+
+  it("takes each as whole days from 1 to 60 and refuses the rest, by name and never by value", () => {
+    for (const [name, , low, high] of RANGES) {
+      expect(loadConfig(env({ [name]: String(low) }))[name], name).toBe(low);
+      expect(loadConfig(env({ [name]: String(high) }))[name], name).toBe(high);
+      for (const value of ["0", "61", "1.5", "abc", LOOKS_SECRET]) {
+        const said = whatItSays(() => loadConfig(env({ [name]: value })));
+        expect(said, `${name}=${value}`).toContain(`these settings are not valid: ${name}`);
+        expect(said).not.toContain(LOOKS_SECRET);
+      }
+    }
+  });
+});
+
 describe("the settings of the red flags", () => {
   const RANGES = [
     ["FLAG_PRICE_UNDER_PERCENT", 20, 5, 90],

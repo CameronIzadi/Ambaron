@@ -125,6 +125,9 @@ describe("boundaries in the code", () => {
       "src/agent/runner.ts", // claiming an event, before its customer's scope is opened
       "src/alerts/store.ts", // turning the buyer's unasked texts off and on: the run role cannot write unasked_off_at
       "src/approvals/service.ts", // finding an approval by its token
+      "src/billing/pass-asks.ts", // the record of who asked for the pass: the run role may read its buyer's row and write none
+      "src/billing/pass-decide.ts", // the event's one decision about the pass: the ask, which no run may write, with its text, in one transaction with the claim renewed
+      "src/billing/pass-reach.ts", // the reach shown before paying: it puts dealers on the shared list, stores a site's reading once for every buyer and claims a reading, which no run may write
       "src/billing/pass-store.ts", // writing a Buying Pass and reading the provider's ids for it: the run role cannot write the pass, nor read its provider ids
       "src/billing/store.ts", // changing a buyer's plan and reading their provider ids: the run role can write neither the plan nor billing_accounts
       "src/db/scope.ts", // where it is defined
@@ -156,6 +159,31 @@ describe("boundaries in the code", () => {
       "src/actions/outbox.ts", // at send time
       "src/secrets/vault.ts", // where it is defined
     ]);
+  });
+
+  it("asks the texting provider to override an opt-out only for the opt-out's own confirmation", () => {
+    // The mark that makes the adapter ask (docs/alerts.md, rule 11) is set on a stored text
+    // only by the opt-out gate's write, and carried to the adapter only by the outbox.
+    const setters = files
+      .filter((file) => /confirmsOptOut:\s*true/.test(file.text))
+      .map((file) => file.name);
+    expect(setters.sort()).toEqual([
+      "src/actions/outbox.ts", // from the stored text's own mark, to the adapter
+      "src/alerts/store.ts", // the confirmation that turns unasked texts off
+    ]);
+    const readers = files.filter((file) => file.text.includes("confirmsOptOut")).map((f) => f.name);
+    expect(readers.sort()).toEqual([
+      "src/actions/outbox.ts",
+      "src/actions/payloads.ts",
+      "src/alerts/store.ts",
+      "src/channels/fake.ts",
+      "src/channels/linq.ts",
+      "src/channels/types.ts",
+    ]);
+    // Only the Linq adapter writes the provider's field.
+    expect(
+      files.filter((file) => file.text.includes("override_optout")).map((file) => file.name),
+    ).toEqual(["src/channels/linq.ts"]);
   });
 
   it("has a row-security policy for every table that holds a customer's data", () => {

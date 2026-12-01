@@ -133,6 +133,17 @@ export function dayStartOnClock(at: Date, timezone: string): Date {
 }
 
 /**
+ * The instant the calendar day `days` after the one `at` falls on begins, on a clock in this
+ * timezone: midnight there. Stepped as dates, as calendarDays is, so a day the clocks change is
+ * counted as one day. The ladder of pacing counts its days this way (src/timers/pacing.ts).
+ */
+export function dayStartDaysAfter(at: Date, timezone: string, days: number): Date {
+  const zone = readableZone(timezone);
+  const [day] = calendarDays(at, zone, days, days);
+  return day ? instantOnClock(day, { hour: 0, minute: 0 }, zone) : dayStartOnClock(at, zone);
+}
+
+/**
  * The first check time after `after`: the plan's times of day on the buyer's clock, each moved
  * on by the search's spread. Asked of the plan and the timezone as they are at the moment it
  * is worked out, so a change of plan or of clock counts from the next check on.

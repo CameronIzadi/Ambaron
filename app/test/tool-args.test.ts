@@ -264,6 +264,10 @@ describe("every tool's arguments go through that one step", () => {
     const seen: string[] = [];
     for (const spec of ALL) {
       const ctx = contextFor(spec.name);
+      // A tool whose every argument is optional runs on nothing at all: what matters for it is
+      // that the value given answers as nothing given does.
+      const noneRequired = (flatShape(spec.parameters)?.required ?? []).length === 0;
+      const asIfNothing = noneRequired ? await executeTool(ctx, spec.name, "{}") : undefined;
       for (const [key, property] of optionalsOf(spec.parameters)) {
         const nothings: unknown[] = [null];
         if (property.type === "string") {
@@ -278,7 +282,11 @@ describe("every tool's arguments go through that one step", () => {
           // about this one: it never saw it.
           const output = await executeTool(ctx, spec.name, JSON.stringify({ [key]: nothing }));
           const label = `${spec.name}.${key} = ${JSON.stringify(nothing)}`;
-          expect(String(output.error), label).toMatch(/^invalid arguments: /);
+          if (noneRequired) {
+            expect(output, label).toEqual(asIfNothing);
+          } else {
+            expect(String(output.error), label).toMatch(/^invalid arguments: /);
+          }
           expect(String(output.error), label).not.toContain(`at ${key}`);
           checked += 1;
         }
@@ -288,9 +296,9 @@ describe("every tool's arguments go through that one step", () => {
         expect(String(wrong.error), `${spec.name}.${key}`).toContain(`at ${key}`);
       }
     }
-    // Every optional argument there is: no tool's optional argument is an id today, so the
-    // all-zeros id is tried only where one belongs, and a new optional id is tried here
-    // the day it is added. The search tools' fields are each optional, and each is tried.
+    // Every optional argument there is: one optional argument is an id today (start_buying_pass's
+    // search), so the all-zeros id is tried only where one belongs, and a new optional id is
+    // tried here the day it is added. The search tools' fields are each optional, and each is tried.
     expect(seen.sort()).toEqual([
       "change_search.body_types",
       "change_search.clear_fields",
@@ -333,10 +341,12 @@ describe("every tool's arguments go through that one step", () => {
       "save_search.year_max",
       "save_search.year_min",
       "show_matches.count",
+      "start_buying_pass.search",
     ]);
-    // Null for each, and a blank and spaces as well for the five that are text (out_the_door's
-    // plate among them: a list of allowed words is text to the model).
-    expect(checked).toBe(seen.length + 2 * 5);
+    // Null for each, a blank and spaces as well for the six that are text (out_the_door's plate
+    // among them: a list of allowed words is text to the model), and the all-zeros id for the one
+    // optional id, start_buying_pass's search.
+    expect(checked).toBe(seen.length + 2 * 6 + 1);
   });
 
   it("refuses the all-zeros id for every required id of every tool, before the tool runs", async () => {

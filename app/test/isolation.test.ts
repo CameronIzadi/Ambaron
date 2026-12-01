@@ -313,39 +313,44 @@ describe("per-customer isolation, enforced by the database", () => {
         .returning({ id: actions.id }),
     );
     const theirText = text?.id ?? "";
+    // Each attempt starts only when its turn comes. Started all at once, the later ones could be
+    // refused while the first was still awaited, with nothing yet listening for their refusal.
     const linked = [
-      a.run((tx) =>
-        tx.insert(searches).values({
-          customerId: a.customerId,
-          makes: ["Honda"],
-          postalCode: "33101",
-          replaces: theirs?.id,
-        }),
-      ),
-      a.run((tx) =>
-        tx.insert(searches).values({
-          customerId: a.customerId,
-          makes: ["Honda"],
-          postalCode: "33101",
-          readBackActionId: theirText,
-        }),
-      ),
-      a.run((tx) =>
-        tx.insert(listings).values({
-          customerId: a.customerId,
-          searchId: theirs?.id ?? "",
-          provider: "stand-in",
-          providerRef: "planted",
-          vin: "1HGCV1F30LA000002",
-          year: 2022,
-          make: "Honda",
-          model: "CR-V",
-          expiresAt: new Date(Date.now() + 86_400_000),
-        }),
-      ),
+      () =>
+        a.run((tx) =>
+          tx.insert(searches).values({
+            customerId: a.customerId,
+            makes: ["Honda"],
+            postalCode: "33101",
+            replaces: theirs?.id,
+          }),
+        ),
+      () =>
+        a.run((tx) =>
+          tx.insert(searches).values({
+            customerId: a.customerId,
+            makes: ["Honda"],
+            postalCode: "33101",
+            readBackActionId: theirText,
+          }),
+        ),
+      () =>
+        a.run((tx) =>
+          tx.insert(listings).values({
+            customerId: a.customerId,
+            searchId: theirs?.id ?? "",
+            provider: "stand-in",
+            providerRef: "planted",
+            vin: "1HGCV1F30LA000002",
+            year: 2022,
+            make: "Honda",
+            model: "CR-V",
+            expiresAt: new Date(Date.now() + 86_400_000),
+          }),
+        ),
     ];
     for (const attempt of linked) {
-      expect(await refusal(attempt)).toMatch(/foreign key constraint/);
+      expect(await refusal(attempt())).toMatch(/foreign key constraint/);
     }
     // An update that points a's own search at b's action is refused the same way.
     const [mine] = await a.run((tx) =>

@@ -27,9 +27,9 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("9e0e0882500b255da1b8339e7eb73fd05bc3fb19d86de3de4bc19a1a72d643f9");
+    expect(hash(RULES)).toBe("34ca222cb943775b04acb621eab98d6030889532c46ae145cec891ea4c64fa3c");
     expect(hash(ALERT_RULES)).toBe(
-      "87a9f0a86fc9ba682ed844e328cf258d73ce1c05ef693453ddc6f62ce1f30d31",
+      "3cb0ad9319da555602ae9f15258ff61557cfc2a629df4d862aadad1409b6ae99",
     );
   });
 
@@ -46,7 +46,7 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "bf6cd278ba94f4f7f60247e9e75f09fc43b6cbaed26cbb1229cfaa2734713f2e",
+      "149b9e100b18b2e227873297a35a8a3c48a2913968e4237559c92d5d80226633",
     );
   });
 
@@ -94,10 +94,10 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "a52b19ef2ff1e47892388b285ab8a6839166cee42a9131997e2eff58a4b44c04",
-      third_party: "ce79adb1dd21792e603ee7c2490ea9cfdedb777e526a1fcb71f3bda05a2d32b6",
-      system: "f339ce641d4d4d86d02d78dcba9744bd856329c1f9e9b3ad176c6c1da7e04066",
-      alert: "543f9e6c503f9cf8c0a5cc76210ebec3647d0f84bf55689ee2ce4a6254cdd80a",
+      customer: "adf770f6b74abf44d35f9598880830cd25b4eae4596271f194481ae2ee491385",
+      third_party: "8412caf0b9b15204af7248d2229e8382960012e2ae2dc16448907fcdc587cb22",
+      system: "540954c876912294345c2f562cdb31f290988569bfb7ae8b993c9522a5e6c7c6",
+      alert: "7e2a650f2d3cffa120e215aaf84c85b9009bcdaabda46505a5ef45cb7bdf0ad1",
     });
   });
 });
@@ -113,7 +113,20 @@ describe("the rule lines each part of phase 1 adds", () => {
         expect(part, name).toEqual({ buyer: [], alert: [] });
       }
     }
-    expect(PASS_RULE_LINES.buyer).toHaveLength(9);
+    // The features' fifth buyer line is the one on a stop in words code does not read.
+    expect(FEATURE_RULE_LINES.buyer).toHaveLength(5);
+    expect(FEATURE_RULE_LINES.buyer[4]).toMatch(
+      /^- When the buyer asks, in whatever words, to stop/,
+    );
+    expect(FEATURE_RULE_LINES.alert).toHaveLength(4);
+    // The pass's six lines of its purchase and reach, then four of its end and refunds.
+    expect(PASS_RULE_LINES.buyer).toHaveLength(10);
+    expect(PASS_RULE_LINES.buyer[5]).toContain("give no date and do not say it is soon");
+    const [ended, refund, bank, end] = PASS_RULE_LINES.buyer.slice(6);
+    expect(ended).toMatch(/^- buyer_pass also says why a pass ended/);
+    expect(refund).toMatch(/call explain_pass_refund/);
+    expect(bank).toMatch(/^- Never ask for or take a bank account or routing number/);
+    expect(end).toMatch(/call end_buying_pass with reason cancel/);
     expect(PASS_RULE_LINES.alert).toEqual([]);
     expect(SHIPPING_RULE_LINES.buyer).toHaveLength(1);
     expect(SHIPPING_RULE_LINES.alert).toEqual([]);

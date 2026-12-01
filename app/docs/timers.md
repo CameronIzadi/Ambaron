@@ -22,6 +22,19 @@ Three kinds exist. Two are the Buying Pass's (`docs/pass.md`, rule 9): `pass_end
 
 **Who may create one.** Only the timer pass, as the owner role, in housekeeping. The run role may read the buyer's timers and set `outcome` and `handled_at`, and nothing else (`drizzle/0001_row_security.sql`).
 
+## Pacing
+
+While the texting provider marks the buyer's chat as one-sided, unasked texts follow the provider's ladder (`docs/alerts.md`, rule 13, which says what the provider documents and what has not met it). The timers read it through the same rule (`pacingNow` in `src/timers/pacing.ts`):
+
+- **The ordinary question** (21 quiet days) does not run in a stretch, whatever its rung: the only question of a stretch is the paced one. Outside a stretch it is planned and sent only when pacing is `open` (a stored `critical` or `opted_out` holds it). One that fires when it may not go ends `skipped: paced`, and its step is planned again by the existing rule, a day later and only once it may go.
+- **The paced question.** When pacing is `question` (two unasked texts after the stretch began), the timer pass plans the `ask` step itself, marked `paced: true`, with the stretch's start as its subject, due when the ladder says (`PACING_QUESTION_DAYS` calendar days after the latest unasked text) or at the first moment outside quiet hours after it, whether or not the buyer has been quiet for `IDLE_ASK_DAYS`. It names every running search. It is sent only on `question`, and it is the stretch's third text, so pacing is `silent` after it until the buyer texts. It starts no pause clock: `idle_asked_at` is never set from it. A paced question held by quiet hours or the cap is tried again a day later, while pacing is still `question`.
+- **The pause** does not run in a stretch either, on any rung, planned before it or not (it ends `skipped: paced`); outside one it is planned and sent only on `open`. For a buyer in a stretch the searches are therefore not paused: they stay active, and their checks run only on the ladder's open rungs (`docs/searches.md`). When the buyer texts, the stretch ends, the existing rule clears `idle_asked_at`, and the checks go on.
+- A healthy conversation, or one with no word from the provider, is as before: the question after 21 quiet days and the pause seven days after it (`test/pacing-ladder.test.ts`; the cases of `test/downtime.test.ts` are unchanged).
+
+| Outcome          | When                                                                         |
+| ---------------- | ---------------------------------------------------------------------------- |
+| `skipped: paced` | pacing allowed neither the question nor the pause when the timer was handled |
+
 ## How a timer is made
 
 Housekeeping runs every minute. Its timer pass (`TimerSweep.run` in `src/timers/sweep.ts`) runs first, before the check of searches, and does two things.
@@ -110,8 +123,9 @@ Read from the code (`housekeeping` in `src/app.ts`), and not tested for a gap:
 - **A timer event that fails three times is dropped in silence.**
 - **A text an earlier try wrote down is sent as written,** even if the searches have changed since.
 - **The daily cap counts unasked texts that went out, may have, or are on their way,** and not the timers or alert runs that sent nothing. A text that could not be confirmed is counted; one that failed is not.
-- **An unasked text held when it was to be sent is marked `failed`,** as an approved text too old to send is, so the buyer's next conversation run sees it among the texts that did not go through.
+- **An unasked text held when it was to be sent is marked `failed`,** as an approved text too old to send is, and the buyer's next conversation run does not see it among the texts that did not go through: no text tagged `unasked` is listed there, since its timer's step is tried again a day later, or its alert's cars are offered by the next check.
 - **A pass looks at up to 200 quiet buyers and 5,000 customers with a timer waiting, and raises at most 50 timers.**
+- **Pacing** (Cameron's decision of 30 November 2026, "Yes, pace them"; the details are the lead's design, to confirm): a stretch outlasts the provider's return to healthy and ends only on the buyer's text; the question comes three calendar days after the second text of a stretch; the paced question's new words, "Still looking for a car? Reply and I'll keep watching for you. Or text STOP and I won't text you first anymore."; no pause during a stretch; and our own switch for unasked texts is never written from the provider's status.
 
 ## Not built
 

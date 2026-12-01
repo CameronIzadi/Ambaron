@@ -2,7 +2,7 @@
 // behind this interface. Linq has one, in linq.ts, which met the live service in part on
 // 2026-11-15, 2026-11-28 and 2026-11-29.
 
-import type { OurFailureCode } from "../db/schema.js";
+import type { OurFailureCode, ProviderHealth } from "../db/schema.js";
 import type { DealerEmailAdapter } from "../dealers/types.js";
 
 /**
@@ -34,6 +34,15 @@ export interface OutboundMessage {
    * followed by every picture in `media`.
    */
   parts?: OutboundPart[];
+  /**
+   * True only on the one text that answers the recipient's own opt-out: the fixed confirmation
+   * the opt-out gate records when a buyer's STOP turns unasked texts off (docs/alerts.md, rule
+   * 11). A provider that blocks every send to a number once it has sent an opt-out keyword may
+   * let this one request through when asked (src/channels/linq.ts says how Linq is asked). The
+   * adapter asks for that on this text's request and on no other, and refuses before sending
+   * such a text that carries a picture, so that no second request can follow it.
+   */
+  confirmsOptOut?: true | undefined;
 }
 
 export interface SendResult {
@@ -45,6 +54,22 @@ export interface SendResult {
    * HTTP status and the provider's own code. Never the provider's words.
    */
   picturesLeftOut?: { status: number; code: number } | undefined;
+  /**
+   * The provider's word on the chat's health, when its answer carried one in a form the adapter
+   * could read whole (Linq's chat.health_status, read strictly by readLinqHealth). Never a
+   * reason to fail a send: an answer without one, or with one that cannot be read, leaves it out.
+   */
+  chatHealth?: ChatHealth | undefined;
+}
+
+/**
+ * A texting provider's word on one chat's health: one of four statuses, and when the provider
+ * says it last changed. Only ever read whole: a status outside the four, or a time that is not
+ * one, is no reading at all (docs/alerts.md, "Pacing").
+ */
+export interface ChatHealth {
+  status: ProviderHealth;
+  updatedAt: Date;
 }
 
 export interface MessagingAdapter {
@@ -88,12 +113,29 @@ export type SendFailureCode = OurFailureCode;
  * Any other error means the outcome is unknown.
  */
 export class DefiniteFailure extends Error {
-  override readonly name = "DefiniteFailure";
+  override readonly name: string = "DefiniteFailure";
   /** Set only when the failure is the service's own, by the code that knows it is. */
   readonly failureCode: SendFailureCode | undefined;
 
   constructor(message?: string, options: { failureCode?: SendFailureCode | undefined } = {}) {
     super(message);
     this.failureCode = options.failureCode;
+  }
+}
+
+/**
+ * A definite refusal because the recipient opted out at the provider: the provider turns down
+ * every send to them, before queuing, until they text something that is not an opt-out keyword
+ * (Linq: HTTP 403, code 2024). Final for the send it ends: nothing is sent again, as words alone
+ * or otherwise. Its status and code are the provider's numbers, never its words.
+ */
+export class RecipientOptedOut extends DefiniteFailure {
+  override readonly name: string = "RecipientOptedOut";
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: number,
+  ) {
+    super(message);
   }
 }

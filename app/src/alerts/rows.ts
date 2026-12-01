@@ -7,6 +7,7 @@ import type { Tx } from "../db/client.js";
 import type { ListingRow } from "../listings/store.js";
 import { markDropsPassed, markListingsGone, markListingsPassed } from "../listings/store.js";
 import { isPriceDrop } from "../searches/check.js";
+import { pacingNow } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE, mustWait } from "../timers/settings.js";
 import { unaskedTextsToday } from "../timers/unasked.js";
 import type { AlertItem, AlertLimits } from "./types.js";
@@ -55,13 +56,14 @@ export function standingItems(
 
 /**
  * Why no unasked text may be written now, if one may not: the buyer's quiet hours or the ten
- * minutes before them, or the day's cap of unasked texts reached. Read at this moment.
+ * minutes before them, the day's cap of unasked texts reached, or pacing (docs/alerts.md, rule
+ * 13), which lets an alert through only when it is "open". Read at this moment.
  */
 export async function heldNow(
   tx: Tx,
   input: { customerId: string; timezone: string | null | undefined; now: Date },
   limits: AlertLimits,
-): Promise<"quiet hours" | "daily cap" | undefined> {
+): Promise<"quiet hours" | "daily cap" | "paced" | undefined> {
   const timezone = input.timezone ?? DEFAULT_TIMEZONE;
   if (mustWait(input.now, timezone, limits)) {
     return "quiet hours";
@@ -71,7 +73,15 @@ export async function heldNow(
     timezone,
     now: input.now,
   });
-  return today >= limits.unaskedPerDay ? "daily cap" : undefined;
+  if (today >= limits.unaskedPerDay) {
+    return "daily cap";
+  }
+  const pacing = await pacingNow(
+    tx,
+    { customerId: input.customerId, timezone, now: input.now },
+    limits.pacing,
+  );
+  return pacing.state === "open" ? undefined : "paced";
 }
 
 /**

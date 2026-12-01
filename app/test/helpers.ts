@@ -13,6 +13,7 @@ import { type Script, ScriptedModel } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer, type Grant } from "../src/agent/policy.js";
 import { type Ambaron, createAmbaron } from "../src/app.js";
 import type { FakeMessaging } from "../src/channels/fake.js";
+import type { ChatHealth } from "../src/channels/types.js";
 import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
 import { createDatabase, type Database } from "../src/db/client.js";
@@ -162,11 +163,20 @@ export interface Harness {
   clock: ManualClock;
   model: ScriptedModel;
   messaging: FakeMessaging;
-  /** Delivers a text from a customer, as the texting provider would. */
+  /**
+   * Delivers a text from a customer, as the texting provider would. With `health` (which needs
+   * `chatId`), the delivery also carries the chat's health, recorded after the text was handed
+   * to the router, as the provider's webhook route records it (recordChatHealth).
+   */
   text(
     from: string,
     body: string,
-    options?: { externalId?: string; channel?: "imessage" | "sms"; chatId?: string },
+    options?: {
+      externalId?: string;
+      channel?: "imessage" | "sms";
+      chatId?: string;
+      health?: ChatHealth;
+    },
   ): Promise<IngestResult>;
   /** The scope of the customer who owns this phone number. */
   scopeFor(phone: string): Promise<Scope>;
@@ -249,9 +259,14 @@ export function harness(
     clock,
     model,
     messaging,
-    text(from, body, textOptions = {}) {
+    async text(from, body, textOptions = {}) {
       textCounter += 1;
-      return ambaron.router.ingestExternal({
+      if (textOptions.health && !textOptions.chatId) {
+        throw new Error("a text that carries the chat's health needs the chat's id");
+      }
+      // The provider sees the text before we do: it may lift, or set, its own opt-out block.
+      messaging.heard(from, body);
+      const result = await ambaron.router.ingestExternal({
         type: "message.received",
         source: "test",
         externalId: textOptions.externalId ?? `text-${textCounter}`,
@@ -260,6 +275,10 @@ export function harness(
         body,
         ...(textOptions.chatId ? { chatId: textOptions.chatId } : {}),
       });
+      if (textOptions.health && textOptions.chatId) {
+        await ambaron.recordChatHealth({ chatId: textOptions.chatId, ...textOptions.health });
+      }
+      return result;
     },
     async scopeFor(phone) {
       const [identity] = await systemRun(ambaron.db, (tx) =>

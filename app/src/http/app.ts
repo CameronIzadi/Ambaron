@@ -3,6 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
 import { z } from "zod";
+import type { ChatHealthRecorded } from "../alerts/store.js";
 import { renderApprovalPage, renderResultPage } from "../approvals/page.js";
 import type { Approvals } from "../approvals/service.js";
 import {
@@ -14,7 +15,7 @@ import {
 } from "../billing/stripe.js";
 import type { BillingBuyer, ProviderChange } from "../billing/types.js";
 import type { FakeMessaging } from "../channels/fake.js";
-import { readLinqEvent, verifyLinqSignature } from "../channels/linq.js";
+import { type LinqHealthReading, readLinqEvent, verifyLinqSignature } from "../channels/linq.js";
 import type { Db } from "../db/client.js";
 import { readSesNotice, type SendOutcome, type SesInboundOptions } from "../dealers/ses-inbound.js";
 import { SNS_MAX_BODY_BYTES, type SnsVerifier } from "../dealers/sns.js";
@@ -65,6 +66,12 @@ export interface HttpDeps {
    * that a text it had taken did not reach the buyer. Given the provider's id for that text.
    */
   onDeliveryFailed?: ((providerRef: string) => Promise<unknown>) | undefined;
+  /**
+   * Told the chat's health that a delivery which passed its signature check carried, whatever its
+   * event type (readLinqEvent's `health`), after the delivery's event, if any, was handed to the
+   * router. The app wires it to recordChatHealth (src/alerts/store.ts) and says what became of it.
+   */
+  onChatHealth?: ((reading: LinqHealthReading) => Promise<ChatHealthRecorded>) | undefined;
   /**
    * Present when the dealer channel is on (DEALER_EMAIL is ses or the stand-in): the check of
    * the SNS messages SES sends, the reader of what they carry, and what a bounce or a complaint
@@ -204,6 +211,21 @@ export function createHttpApp(deps: HttpDeps): Hono {
           return c.json({ error: "the body is not JSON" }, 400);
         }
         const read = readLinqEvent(payload, { ourNumber: linq.ourNumber, now: now() });
+        // The chat's health, recorded after the delivery's own event has been handed over. A
+        // failure is logged in fixed words and answered as the delivery would be otherwise: the
+        // next delivery or send carries a newer reading, and a retry by Linq would hand the
+        // router a duplicate for nothing. The status is one of four fixed words.
+        const recordHealth = async () => {
+          if (!read.health || !deps.onChatHealth) {
+            return;
+          }
+          try {
+            const result = await deps.onChatHealth(read.health);
+            console.info(`linq: chat health ${read.health.status}: ${result}`);
+          } catch {
+            console.warn(`linq: chat health ${read.health.status} could not be recorded`);
+          }
+        };
 
         if (read.kind === "ignored") {
           if (read.failed) {
@@ -216,6 +238,7 @@ export function createHttpApp(deps: HttpDeps): Hono {
             );
             await deps.onDeliveryFailed?.(read.failed.messageId);
           }
+          await recordHealth();
           // Acknowledged, so that Linq does not send it again. The reason is fixed words.
           console.info(`linq: event ignored: ${read.reason}`);
           return c.json({ status: "ignored" });
@@ -229,6 +252,10 @@ export function createHttpApp(deps: HttpDeps): Hono {
         // If this throws, onError answers 500 and Linq retries. The router's dedupe key
         // drops the repeat if the first try was stored after all.
         const result = await deps.router.ingestExternal(read.event);
+        // After the router has the buyer's text. With the in-process queue its run, which stores
+        // the message, has happened by now; with the server's pool it may not have (docs/alerts.md,
+        // "Pacing", says why that changes nothing a buyer would notice).
+        await recordHealth();
         console.info(
           `linq: text received, ${result.status}${result.status === "dropped" ? `: ${result.reason}` : ""}`,
         );
@@ -429,6 +456,14 @@ export function createHttpApp(deps: HttpDeps): Hono {
         from: input.data.from,
         body: input.data.body,
       });
+      // The stand-in plays the provider, which lifts its own opt-out block on any text that is
+      // not an opt-out keyword. Once for each message: only after the router took it as a new
+      // delivery, so a replayed id does not lift it again. The development server's worker pool
+      // runs the event after this returns, so the run's sends see the block as the buyer's
+      // message left it.
+      if (result.status === "accepted" || result.status === "turned_away") {
+        deps.dev?.messaging?.heard(input.data.from, input.data.body);
+      }
       return c.json(result);
     });
   }

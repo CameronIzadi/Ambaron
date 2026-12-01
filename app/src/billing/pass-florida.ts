@@ -1,23 +1,26 @@
 // Who may buy a Buying Pass: a buyer whose stored ZIP code is in Florida (docs/pass.md, rule 4).
 // Code decides it from stored data and never from what a model says.
 //
-// Florida is decided as the out-the-door estimate decides it for a buyer (docs/estimate.md):
-// by the state the ZIP code table of the `zipcodes` package gives the code (stateOfZip). The
-// estimate's Census table of ZIP codes and counties is not used here: it has no entry for a ZIP
-// code of post-office boxes alone or of a single site, which is still a Florida ZIP code.
+// It rests on the plan's features' table of Florida ZIP codes (src/estimate/zips.ts, from the
+// Census Bureau's 2020 ZIP-area-to-county file), which replaced the three-digit prefixes this file
+// held until 2026-11-30. That table holds only ZIP codes with land: a code of post-office boxes
+// alone, or of one building or organisation, is not in it. Of the 1,494 five-digit codes the
+// `zipcodes` package marks FL, 481 are such codes, and every code the table holds the package marks
+// FL. So a code the table does not hold is taken as Florida's when the package marks it FL, and a
+// buyer with a post-office box ZIP code is not turned away (test/pass-florida.test.ts pins both).
 
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { searches } from "../db/schema.js";
 import { stateOfZip } from "../estimate/estimator.js";
+import { floridaZipCounties } from "../estimate/zips.js";
 
-/**
- * Whether a five-digit US ZIP code is in Florida: one the ZIP code table knows and places there.
- * A code with a Florida prefix that the table does not know (one not assigned) is not, and nor is
- * anything else.
- */
+/** Whether a five-digit US ZIP code is in Florida. Anything else is not. */
 export function isFloridaZip(postalCode: string): boolean {
-  return stateOfZip(postalCode) === "FL";
+  if (!/^\d{5}$/.test(postalCode)) {
+    return false;
+  }
+  return floridaZipCounties(postalCode) !== undefined || stateOfZip(postalCode) === "FL";
 }
 
 /**

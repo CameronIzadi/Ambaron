@@ -13,7 +13,7 @@ import { actions } from "../db/schema.js";
 import { dayStartOnClock } from "../searches/schedule.js";
 
 /** The states of a text that count: on its way, gone, or that may have gone. */
-const COUNTED = ["approved", "sending", "sent", "unknown"] as const;
+export const COUNTED = ["approved", "sending", "sent", "unknown"] as const;
 
 /** The key of the one text a timer may send. */
 export function timerTextKey(timerId: string): string {

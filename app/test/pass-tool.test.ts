@@ -1,6 +1,8 @@
 // The tool that sells the Buying Pass, start_buying_pass (docs/pass.md, rules 4 to 6): who may
 // buy one, decided by code from stored rows; one open checkout at a time; the link sealed and
-// put in at send time; and the runs that are never offered it.
+// put in at send time; and the runs that are never offered it. The reach shown before paying is
+// tested in test/pass-reach.test.ts: here PASS_REACH_MIN is 0, so the pass is offered whatever
+// the stand-in's dealers can be reached by.
 
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -12,14 +14,19 @@ import { OFFER_ASK_AGAIN_MINUTES } from "../src/billing/pass-service.js";
 import {
   PASS_EARLIER_UNCHECKED,
   PASS_NEEDS_SEARCH,
-  PASS_NOT_IN_STATE,
   PASS_NOT_ON_SALE,
   PASS_PROCESSING,
 } from "../src/billing/pass-tools.js";
-import { PASS_LINK, passLiveText, passOfferText } from "../src/billing/pass-wording.js";
+import {
+  PASS_LINK,
+  passLiveText,
+  passNotInStateText,
+  passNotOnSaleText,
+  passOfferText,
+} from "../src/billing/pass-wording.js";
 import { FakePayments } from "../src/billing/payments.js";
 import type { Database } from "../src/db/client.js";
-import { passes } from "../src/db/schema/pass.js";
+import { passAsks, passes } from "../src/db/schema/pass.js";
 import { customers, messages, runSteps, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { secretPlaceholder } from "../src/secrets/vault.js";
@@ -43,6 +50,36 @@ afterEach(async () => {
 
 const LINK = secretPlaceholder(PASS_LINK);
 const ASK = "please contact dealers for me";
+/** The pass is offered whatever the reach: these tests are about the checkout. */
+const OFFER_ANYWAY = { PASS_REACH_MIN: "0" };
+
+/** The offer as it was texted: the reach stored with the buyer's ask, then the fixed words. */
+async function offerTextFor(h: Harness, customerId: string): Promise<string> {
+  const [ask] = await systemRun(h.ambaron.db, (tx) =>
+    tx.select().from(passAsks).where(eq(passAsks.customerId, customerId)),
+  );
+  if (!ask || ask.reachAt === null) {
+    throw new Error("no reach was recorded with the ask");
+  }
+  return passOfferText(h.ambaron.config, {
+    dealersWithCar: ask.dealersWithCar ?? 0,
+    dealersWithCarFloor: ask.dealersWithCarFloor === true,
+    dealersLooked: ask.dealersLooked ?? 0,
+    reachable: ask.reachable ?? 0,
+    byAgreed: ask.byAgreed ?? 0,
+    byPublished: ask.byPublished ?? 0,
+    notReachable: ask.notReachable ?? 0,
+    saidNo: ask.saidNo ?? 0,
+    notKnown: ask.notKnown ?? 0,
+  });
+}
+
+async function askOf(h: Harness, customerId: string) {
+  const [ask] = await systemRun(h.ambaron.db, (tx) =>
+    tx.select().from(passAsks).where(eq(passAsks.customerId, customerId)),
+  );
+  return ask;
+}
 
 /** A model that greets, calls the pass's tool when asked, and stops once the tool has answered. */
 const passScript = byBuyerText(
@@ -127,7 +164,7 @@ async function offered(h: Harness, zip?: string) {
 
 describe("start_buying_pass", () => {
   it("makes one checkout for the bound customer, stores the pass offered before the link goes out, and texts the fixed words with a link that no stored message, step or model holds", async () => {
-    const h = harness(database, { script: passScript });
+    const h = harness(database, { script: passScript, settings: OFFER_ANYWAY });
     // At the send boundary: what is stored at the moment the text with the link is handed to
     // the texting provider.
     const atSend: { session: string | undefined; rows: { status: string; session: string }[] }[] =
@@ -162,8 +199,15 @@ describe("start_buying_pass", () => {
       startsAt: null,
       endsAt: null,
     });
-    const offer = passOfferText(h.ambaron.config);
+    const offer = await offerTextFor(h, customerId);
+    expect(offer).toMatch(/^I found \d+ Florida dealers? with a car that matches your search\./);
     expect(h.messaging.bodies(phone)).toEqual(["hi", offer.replace(LINK, checkout.url)]);
+    expect(await askOf(h, customerId)).toMatchObject({
+      outcome: "offered",
+      zip: "33101",
+      state: "FL",
+      asks: 1,
+    });
     expect(passOutputs(h)).toContainEqual(expect.objectContaining({ ok: true, status: "sent" }));
     const out = await scope.run((tx) =>
       tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "out")),
@@ -181,38 +225,69 @@ describe("start_buying_pass", () => {
     }
   });
 
-  it("offers nothing and makes no checkout to a buyer with no search, one outside Florida, or while pass sales are off", async () => {
-    const h = harness(database, { script: passScript });
+  it("offers nothing and makes no checkout to a buyer with no search, one outside Florida, or while pass sales are off, and texts and records the last two", async () => {
+    const h = harness(database, { script: passScript, settings: OFFER_ANYWAY });
     const noSearch = await buyer(h, null);
     await h.text(noSearch.phone, ASK);
+    expect(passOutputs(h).at(-1)).toEqual(PASS_NEEDS_SEARCH);
+    expect(h.messaging.bodies(noSearch.phone)).toEqual(["hi"]);
+    expect(await askOf(h, noSearch.customerId)).toBeUndefined();
     const georgia = await buyer(h, "30303");
     await h.text(georgia.phone, ASK);
-    // The armed forces' code is not Florida's, though it sits among Florida's numbers.
+    // The armed forces' codes are not Florida's, though they sit among Florida's numbers.
     const military = await buyer(h, "34002");
     await h.text(military.phone, ASK);
-    expect(passOutputs(h)).toEqual(expect.arrayContaining([PASS_NEEDS_SEARCH, PASS_NOT_IN_STATE]));
-    expect(
-      passOutputs(h).filter(
-        (output) => JSON.stringify(output) === JSON.stringify(PASS_NOT_IN_STATE),
-      ),
-    ).toHaveLength(2);
+    expect(h.messaging.bodies(georgia.phone)).toEqual(["hi", passNotInStateText("GA")]);
+    expect(passNotInStateText("GA")).toBe(
+      "The Buying Pass isn't available in Georgia yet: for now it's only for buyers in Florida. I've put you on the list for it.",
+    );
+    expect(await askOf(h, georgia.customerId)).toMatchObject({
+      outcome: "not_in_state",
+      state: "GA",
+      zip: "30303",
+      reachAt: null,
+      dealersWithCar: null,
+    });
+    expect((await askOf(h, military.customerId))?.outcome).toBe("not_in_state");
+    expect(h.messaging.bodies(military.phone).at(-1)).toBe(
+      passNotInStateText((await askOf(h, military.customerId))?.state),
+    );
+    expect(passOutputs(h)).toContainEqual(
+      expect.objectContaining({
+        ok: true,
+        status: "sent",
+        note: expect.stringContaining("not in their state yet"),
+      }),
+    );
     expect(fake(h).passCheckouts).toEqual([]);
+    // Nothing was looked up for them: no listings query, no lookup.
+    expect(h.ambaron.fakeListings?.queries).toEqual([]);
     for (const who of [noSearch, georgia, military]) {
       expect(await passRows(h, who.customerId)).toEqual([]);
-      expect(h.messaging.bodies(who.phone)).toEqual(["hi"]);
     }
 
     const off = harness(database, { script: passScript, settings: { PASS_SALES: "off" } });
     const floridian = await buyer(off, "33101");
     await off.text(floridian.phone, ASK);
-    expect(passOutputs(off)).toContainEqual(PASS_NOT_ON_SALE);
+    expect(off.messaging.bodies(floridian.phone)).toEqual(["hi", passNotOnSaleText()]);
+    expect(await askOf(off, floridian.customerId)).toMatchObject({
+      outcome: "not_on_sale",
+      state: "FL",
+      reachAt: null,
+    });
     expect(off.ambaron.fakePayments?.passCheckouts).toEqual([]);
     expect(off.ambaron.fakePayments?.customersAsked).toEqual([]);
+    expect(off.ambaron.fakeListings?.queries).toEqual([]);
     expect(await passRows(off, floridian.customerId)).toEqual([]);
+    // Outside Florida with sales off, the state's words, recorded as such.
+    const ohio = await buyer(off, "43004");
+    await off.text(ohio.phone, ASK);
+    expect(off.messaging.bodies(ohio.phone).at(-1)).toBe(passNotInStateText("OH"));
+    expect((await askOf(off, ohio.customerId))?.outcome).toBe("not_in_state");
   });
 
   it("expires an open checkout at the provider before it makes a second, so never two can be paid", async () => {
-    const h = harness(database, { script: passScript });
+    const h = harness(database, { script: passScript, settings: OFFER_ANYWAY });
     const { phone, customerId, checkout } = await offered(h);
     h.clock.advanceMinutes(10);
     await h.text(phone, ASK);
@@ -233,7 +308,7 @@ describe("start_buying_pass", () => {
   });
 
   it("makes no new checkout when the earlier one was paid, and makes the pass live with its one text", async () => {
-    const h = harness(database, { script: passScript });
+    const h = harness(database, { script: passScript, settings: OFFER_ANYWAY });
     const { phone, customerId, checkout } = await offered(h);
     // Paid, and no delivery has come yet.
     fake(h).passPresent.set(checkout.sessionId, paid());
@@ -260,7 +335,7 @@ describe("start_buying_pass", () => {
   });
 
   it("makes no new checkout while a payment is still going through, or when the earlier checkout cannot be read or expired", async () => {
-    const h = harness(database, { script: passScript });
+    const h = harness(database, { script: passScript, settings: OFFER_ANYWAY });
     const processing = await offered(h);
     fake(h).passPresent.set(processing.checkout.sessionId, { kind: "processing" });
     await h.text(processing.phone, ASK);
@@ -293,9 +368,7 @@ async function timezoneOf(h: Harness, customerId: string): Promise<string> {
 }
 
 describe("who may buy a pass", () => {
-  it("is a buyer whose ZIP code the ZIP code table places in Florida, and no one else", () => {
-    // 32099 is a ZIP code of post-office boxes alone: in the table of ZIP codes and states, and
-    // not in the estimate's Census table of counties, and still Florida's.
+  it("is a buyer whose five-digit ZIP code the Florida table or the zipcodes package places in Florida, and no one else (through the tool: test/pass-decision.test.ts)", () => {
     for (const zip of ["32003", "32099", "33101", "33480", "34102", "34997", "32399"]) {
       expect(isFloridaZip(zip), zip).toBe(true);
     }
@@ -324,7 +397,7 @@ describe("who may buy a pass", () => {
   });
 
   it("is decided by the most recent search that has not ended or been replaced", async () => {
-    const h = harness(database, { script: passScript });
+    const h = harness(database, { script: passScript, settings: OFFER_ANYWAY });
     const { phone, customerId } = await buyer(h, "30303");
     // Newer searches in Florida that ended, or were replaced, decide nothing.
     for (const status of ["ended", "replaced"] as const) {
@@ -339,7 +412,7 @@ describe("who may buy a pass", () => {
       );
     }
     await h.text(phone, ASK);
-    expect(passOutputs(h).at(-1)).toEqual(PASS_NOT_IN_STATE);
+    expect((await askOf(h, customerId))?.outcome).toBe("not_in_state");
     // A newer one that is paused does.
     await systemRun(h.ambaron.db, (tx) =>
       tx.insert(searches).values({
@@ -356,7 +429,7 @@ describe("who may buy a pass", () => {
 
 describe("the search a pass is sold by", () => {
   it("is never a pending one, whose read-back has not gone out to the buyer", async () => {
-    const h = harness(database, { script: passScript });
+    const h = harness(database, { script: passScript, settings: OFFER_ANYWAY });
     const { phone, customerId } = await buyer(h, null);
     await systemRun(h.ambaron.db, (tx) =>
       tx.insert(searches).values({ customerId, status: "pending", postalCode: "33101" }),
@@ -373,7 +446,7 @@ describe("the search a pass is sold by", () => {
       }),
     );
     await h.text(phone, ASK);
-    expect(passOutputs(h).at(-1)).toEqual(PASS_NOT_IN_STATE);
+    expect((await askOf(h, customerId))?.outcome).toBe("not_in_state");
     expect(fake(h).passCheckouts).toEqual([]);
   });
 });
@@ -396,9 +469,10 @@ describe("who is offered start_buying_pass", () => {
     expect(toolMarks().find((mark) => mark.name === "start_buying_pass")?.acts).toBe(false);
   });
 
-  it("takes no argument a model could use to change who pays, what is paid or who may buy", async () => {
+  it("takes no argument a model could use to change who pays, what is paid or who may buy: only which of the buyer's searches", async () => {
     const spec = toolsFor("customer").find((tool) => tool.name === "start_buying_pass");
-    expect(spec?.parameters).toMatchObject({ type: "object", properties: {} });
+    const parameters = spec?.parameters as { properties: object } | undefined;
+    expect(Object.keys(parameters?.properties ?? {})).toEqual(["search"]);
     const ctx = {
       trust: "customer",
       toolErrors: [],
@@ -410,14 +484,26 @@ describe("who is offered start_buying_pass", () => {
         },
       },
     } as unknown as ToolContext;
-    for (const args of ['{"price_cents":0}', '{"customer_id":"x"}', '{"zip":"33101"}']) {
-      expect(await executeTool(ctx, "start_buying_pass", args)).toMatchObject({
+    for (const args of [
+      '{"price_cents":0}',
+      '{"customer_id":"x"}',
+      '{"zip":"33101"}',
+      '{"search":"my newest one"}',
+      '{"search":12}',
+    ]) {
+      expect(await executeTool(ctx, "start_buying_pass", args), args).toMatchObject({
         ok: false,
         error: expect.stringContaining("invalid arguments"),
       });
     }
-    // As the real model sends it, with no argument at all: refused here, before any provider or
-    // the database is reached, because no pass is on sale in this context.
-    expect(await executeTool(ctx, "start_buying_pass", "{}")).toEqual(PASS_NOT_ON_SALE);
+    // As the real model sends it, with the search left out as null or the all-zeros id: refused
+    // here, before any provider or the database is reached, because nothing of the pass is wired.
+    for (const args of [
+      "{}",
+      '{"search":null}',
+      '{"search":"00000000-0000-0000-0000-000000000000"}',
+    ]) {
+      expect(await executeTool(ctx, "start_buying_pass", args), args).toEqual(PASS_NOT_ON_SALE);
+    }
   });
 });

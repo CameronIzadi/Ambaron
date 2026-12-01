@@ -175,6 +175,39 @@ export async function storeListings(
 }
 
 /**
+ * Takes over, as a scheduled check's own find, the rows of these VINs that the reach shown before
+ * paying kept (origin "reach"): each becomes a car the check found now, considered and of origin
+ * "check", as storeListings would have stored it had the reach never run. Owner role only. Rows of
+ * any other origin are left as they are.
+ */
+export async function adoptReachCars(
+  tx: Tx,
+  searchId: string,
+  vins: readonly string[],
+  now: Date,
+): Promise<void> {
+  if (vins.length === 0) {
+    return;
+  }
+  await tx
+    .update(listings)
+    .set({
+      origin: "check",
+      status: "considered",
+      firstSeenAt: now,
+      lastSeenAt: now,
+      expiresAt: listingExpiry(now, false),
+    })
+    .where(
+      and(
+        eq(listings.searchId, searchId),
+        eq(listings.origin, "reach"),
+        inArray(listings.vin, [...vins]),
+      ),
+    );
+}
+
+/**
  * Brings the stored rows of one search up to date with what a provider just returned for
  * them: the facts, when they were last seen and when they end. A car the provider answered
  * for is no longer missing, so its missing_since is cleared. A car whose model year, make or

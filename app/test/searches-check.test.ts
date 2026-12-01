@@ -226,6 +226,51 @@ describe("a check", () => {
     expect(again).toEqual({ status: "duplicate" });
   });
 
+  it("offers a newly listed car the reach shown before paying stored first as news, as if the reach had never run", async () => {
+    const { h, scope } = await setup();
+    const id = await runningSearch(h, scope);
+    h.clock.advanceMinutes(5);
+    const fresh = fakeListings(h).add({ make: "Honda", model: "CR-V" });
+    const found = await h.ambaron.listings.search(listingQuery({ vins: [fresh.vin], limit: 1 }));
+    // Stored by the reach, as the owner, before the check came round.
+    await systemRun(h.ambaron.db, (tx) =>
+      storeListings(tx, scope.customerId, id, found.listings, h.clock.now(), "reach"),
+    );
+    h.clock.advanceMinutes(60);
+    await makeDue(h, id);
+    expect(await checkFor(h).run()).toMatchObject({ found: 1 });
+    const [event] = await alertsHandled(h);
+    const [row] = await carsOf(h, id);
+    expect(event).toMatchObject({ items: [{ listingId: row?.id, kind: "new" }] });
+    // Taken over as the check's own find, with a considered car's life from now.
+    expect(row).toMatchObject({
+      vin: fresh.vin,
+      origin: "check",
+      status: "considered",
+      firstSeenAt: h.clock.now(),
+    });
+  });
+
+  it("never offers an old listing that only the reach shown before paying stored", async () => {
+    const h = harness(database, { script: searchScript({}) });
+    const buyer = await greetedBuyer(h);
+    // Listed long before the search was made: no check of it ever asks for it as newest.
+    const old = fakeListings(h).add({ make: "Honda", model: "CR-V" });
+    h.clock.advanceMinutes(PAST_OVERLAP_MINUTES + 24 * 60);
+    const id = await runningSearch(h, buyer.scope);
+    const found = await h.ambaron.listings.search(listingQuery({ vins: [old.vin], limit: 1 }));
+    await systemRun(h.ambaron.db, (tx) =>
+      storeListings(tx, buyer.scope.customerId, id, found.listings, h.clock.now(), "reach"),
+    );
+    for (let i = 0; i < 2; i += 1) {
+      h.clock.advanceMinutes(60);
+      await makeDue(h, id);
+      expect(await checkFor(h).run()).toMatchObject({ checked: 1, found: 0 });
+    }
+    expect(await alertsHandled(h)).toEqual([]);
+    expect((await carsOf(h, id))[0]).toMatchObject({ vin: old.vin, origin: "reach" });
+  });
+
   it("never offers a search's first results as news, however late they were stored", async () => {
     const { h, scope } = await setup();
     const id = await runningSearch(h, scope);

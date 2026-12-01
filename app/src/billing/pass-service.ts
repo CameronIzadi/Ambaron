@@ -9,10 +9,14 @@ import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
-import { customerScope, type Scope } from "../db/scope.js";
+import { type Claim, customerScope, type Scope } from "../db/scope.js";
+import { lockDealerKeys } from "../dealers/locks.js";
 import type { PassChanged } from "../events/types.js";
+import type { SearchRow } from "../searches/fields.js";
 import type { Vault } from "../secrets/vault.js";
-
+import { eventArrival, type ReachCounts, recordPassAskIn, type StoredReach } from "./pass-asks.js";
+import { recordPassDecision } from "./pass-decide.js";
+import { countMembers, type PassReach, type ReachResult } from "./pass-reach.js";
 import {
   applyPassAnswer,
   askToEndPass,
@@ -160,15 +164,42 @@ export interface PassLinks {
   }): Promise<{ action: ActionRow } | { refused: EndAskRefused }>;
   /**
    * Makes a pass checkout for the buyer and stores it as an offered pass, with the text that
-   * offers it, in one transaction (docs/pass.md, rule 2). Throws when the provider fails.
+   * offers it and the buyer's ask, in one transaction (docs/pass.md, rule 2, and "One decision an
+   * event"). Refused before the provider is asked when the reach is below PASS_REACH_MIN, and in
+   * the transaction when the reach counted again under the dealers' locks is: `counts` is then
+   * the reach the too-few text is written from. Throws when the provider fails.
    */
-  offer(input: {
-    customerId: string;
-    textKey: string;
-    runId: string;
-    conversationId: string;
-  }): Promise<{ action: ActionRow } | { refused: OfferRefused; stored: boolean }>;
+  offer(input: OfferInput): Promise<OfferResult>;
+  /** PASS_REACH_MIN: the fewest reachable dealers the pass is offered with. */
+  readonly reachMin: number;
+  /**
+   * The reach for one of the buyer's searches, worked out by code as the owner
+   * (src/billing/pass-reach.ts). "failed" when the listings query failed or no reach is wired.
+   */
+  reach(input: { customerId: string; search: SearchRow }): Promise<ReachResult>;
+  /** Records a decision that is not an offer, as the owner (src/billing/pass-decide.ts). */
+  decide(input: Parameters<typeof recordPassDecision>[2]): ReturnType<typeof recordPassDecision>;
 }
+
+/** What Passes.offer is given. */
+export interface OfferInput {
+  customerId: string;
+  /** The event's decision key (passDecisionKey): the text's, and the ask's. */
+  textKey: string;
+  runId: string;
+  conversationId: string;
+  /** The reach the offer's text begins with (docs/pass.md, "The reach shown before paying"). */
+  reach: StoredReach;
+  /** The event's claim, renewed in the offer's transaction. */
+  claim?: Claim | undefined;
+  /** The ask recorded with the offer, in its transaction; left out only by tests of the offer alone. */
+  ask?: { eventId: string; searchId: string; zip: string; at: Date } | undefined;
+}
+
+/** What came of Passes.offer. */
+export type OfferResult =
+  | { action: ActionRow }
+  | { refused: OfferRefused; stored: boolean; counts?: ReachCounts | undefined };
 
 export interface PassesDeps {
   db: Db;
@@ -184,6 +215,10 @@ export interface PassesDeps {
     PASS_OUTREACH_FAILURE_DAYS: number;
     PASS_REFUND_REPLAY_MARGIN_MINUTES: number;
   };
+  /** The reach shown before paying. Left out, every reach "failed" and nothing is offered. */
+  reach?: PassReach | undefined;
+  /** PASS_REACH_MIN. Left out, 2, the setting's default. */
+  reachMin?: number | undefined;
 }
 
 export class Passes implements PassEvents, PassLinks {
@@ -191,6 +226,20 @@ export class Passes implements PassEvents, PassLinks {
 
   get onSale(): boolean {
     return this.deps.settings.PASS_SALES === "on" && this.deps.payments !== undefined;
+  }
+
+  get reachMin(): number {
+    return this.deps.reachMin ?? 2;
+  }
+
+  reach(input: { customerId: string; search: SearchRow }): Promise<ReachResult> {
+    return this.deps.reach
+      ? this.deps.reach.workOut(input)
+      : Promise.resolve({ kind: "failed" as const });
+  }
+
+  decide(input: Parameters<typeof recordPassDecision>[2]): ReturnType<typeof recordPassDecision> {
+    return recordPassDecision(this.deps.db, this.deps.outbox, input);
   }
 
   get settings(): PassSettings {
@@ -480,13 +529,13 @@ export class Passes implements PassEvents, PassLinks {
     return result.present?.kind === "processing" ? { kind: "processing" } : { kind: "unchecked" };
   }
 
-  async offer(input: {
-    customerId: string;
-    textKey: string;
-    runId: string;
-    conversationId: string;
-  }): Promise<{ action: ActionRow } | { refused: OfferRefused; stored: boolean }> {
+  async offer(input: OfferInput): Promise<OfferResult> {
     const payments = this.needPayments();
+    // No checkout without a reach at or above the minimum (docs/pass.md, rule 2): asked before
+    // the provider is, so no session is made for an offer that cannot be made.
+    if (input.reach.counts.reachable < this.reachMin) {
+      return { refused: "reach_below_minimum", stored: false, counts: input.reach.counts };
+    }
     const providerCustomerId = await this.deps.billing.providerCustomerFor(input.customerId);
     // Its own key for the provider, made from the text's, so a second try of the same text gets
     // the same checkout back rather than a second one.
@@ -506,23 +555,66 @@ export class Passes implements PassEvents, PassLinks {
       throw new PaymentsError(fault);
     }
     const now = this.deps.clock.now();
-    const stored = await storeOffer(this.deps.db, this.deps.outbox, {
-      customerId: input.customerId,
-      provider: payments.name,
-      sessionId,
-      sealedLink: this.deps.vault.seal(url),
-      textKey: input.textKey,
-      runId: input.runId,
-      conversationId: input.conversationId,
-      body: passOfferText(this.deps.settings),
-      askBy: minutesFrom(now, OFFER_ASK_AGAIN_MINUTES),
-      now,
-    });
+    const reach = input.reach;
+    const ask = input.ask;
+    // The reach as counted again in the offer's transaction, under the dealers' locks.
+    let recounted: ReachCounts | undefined;
+    let stored: Awaited<ReturnType<typeof storeOffer>>;
+    try {
+      stored = await storeOffer(this.deps.db, this.deps.outbox, {
+        customerId: input.customerId,
+        provider: payments.name,
+        sessionId,
+        sealedLink: this.deps.vault.seal(url),
+        textKey: input.textKey,
+        runId: input.runId,
+        conversationId: input.conversationId,
+        claim: input.claim,
+        // The buyer's lock is held (storeOffer takes it first); the dealers' come after it, by
+        // the one order (src/dealers/locks.ts), so a no committed while the session was being
+        // made is counted.
+        body: async (tx) => {
+          await lockDealerKeys(tx, { dealerIds: reach.members.map((member) => member.dealerId) });
+          recounted = await countMembers(tx, reach.members, reach.found);
+          return recounted.reachable < this.reachMin
+            ? undefined
+            : passOfferText(this.deps.settings, recounted);
+        },
+        alongside: ask
+          ? async (tx) =>
+              recordPassAskIn(tx, {
+                customerId: input.customerId,
+                searchId: ask.searchId,
+                zip: ask.zip,
+                outcome: "offered",
+                key: input.textKey,
+                arrival: await eventArrival(tx, ask.eventId),
+                at: ask.at,
+                reach: { ...reach, counts: recounted ?? reach.counts },
+              })
+          : undefined,
+        askBy: minutesFrom(now, OFFER_ASK_AGAIN_MINUTES),
+        now,
+      });
+    } catch (error) {
+      // The transaction failed (the claim was lost, the database went away): no text carries the
+      // checkout's link, so it is expired at the provider, as far as that can be done, unless a
+      // stored pass names it.
+      const named = await sessionStored(this.deps.db, payments.name, sessionId).catch(() => true);
+      if (!named) {
+        await payments.expireCheckout({ providerCustomerId, sessionId }).catch(() => undefined);
+      }
+      throw error;
+    }
     if ("refused" in stored && !stored.stored) {
-      // A pass or a checkout appeared meanwhile, and no stored pass names this checkout, so its
-      // link was never texted and it cannot be paid; it is expired at the provider as well, as
-      // far as that can be done. One a stored pass names is that pass's, and is left alone.
+      // A pass or a checkout appeared meanwhile, or the reach counted again fell below the
+      // minimum, and no stored pass names this checkout, so its link was never texted and it
+      // cannot be paid; it is expired at the provider as well, as far as that can be done. One a
+      // stored pass names is that pass's, and is left alone.
       await payments.expireCheckout({ providerCustomerId, sessionId }).catch(() => undefined);
+    }
+    if ("refused" in stored && stored.refused === "reach_below_minimum") {
+      return { ...stored, counts: recounted ?? reach.counts };
     }
     return stored;
   }
