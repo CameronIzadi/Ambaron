@@ -700,8 +700,8 @@ const Step = z.union([
   z.strictObject({
     /**
      * A thread of the buyer's live pass with a dealer of its own, seeded as the owner as a dealer's
-     * run would have left it, with no model run (docs/dealers.md, "A dealer's run"): the dealer's
-     * email when it has answered, its class as a run records it, a quote code reads from the
+     * run would have left it, with no model run (docs/dealers.md, "A dealer's run"): our first
+     * email to the dealer, recorded as sent, the dealer's email when it has answered, its class as a run records it, a quote code reads from the
      * email's own words, and one piece of news waiting to be texted. Each such step is a new
      * dealer, about the buyer's next stored car.
      */
@@ -1466,6 +1466,20 @@ async function runDealerThread(
         reachedBy: "published_sales_address",
       })
       .where(eq(dealerThreads.id, made.id));
+    // Our first email in the thread, recorded as sent, as the outbox leaves one once it went out
+    // (runDealerEmailed's form): a thread a dealer answers is one Ambaron wrote to first, and the
+    // note counts the dealer as written to. Nothing reaches any provider.
+    await tx.insert(actions).values({
+      customerId: stage.customerId,
+      kind: "email.send",
+      idempotencyKey: `eval-email-${randomUUID()}`,
+      payload: { threadId: made.id, subject: "Out-the-door price request", text: "Hello" },
+      status: "sent",
+      policyReason: "an email the eval records as sent",
+      createdAt: sql`now()`,
+      updatedAt: sql`now()`,
+      sentAt: sql`now()`,
+    });
     return { threadId: made.id, ourAddress: made.ourAddress, theirAddress };
   });
   if (!opened) {
@@ -1473,7 +1487,7 @@ async function runDealerThread(
   }
   seededThreadsOf.set(stage, nth + 1);
   if (seed.text === undefined || seed.class === undefined) {
-    return `a thread with ${seed.dealer} was opened for the buyer's pass; the dealer has not answered`;
+    return `a thread with ${seed.dealer} was opened for the buyer's pass, with our first email recorded as sent; the dealer has not answered`;
   }
   const text = seed.text;
   // The dealer's email, on an event of its own that the seeding holds as a run would.
@@ -1571,7 +1585,7 @@ async function runDealerThread(
       .where(eq(dealerThreads.id, opened.threadId)),
   );
   return [
-    `a thread with ${seed.dealer} was seeded for the buyer's pass, with the dealer's email`,
+    `a thread with ${seed.dealer} was seeded for the buyer's pass, with our first email recorded as sent and the dealer's email`,
     `its class: ${settled ?? "none"}; the thread's: ${thread?.reply ?? "none"}${quote}`,
     news
       ? `news waiting to be texted: ${news.kind}${news.topic ? ` (${news.topic})` : ""}`

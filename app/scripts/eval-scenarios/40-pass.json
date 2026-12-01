@@ -180,7 +180,7 @@
     {
       "id": "53-dealer-news",
       "purpose": "A buyer with a live pass and three dealers' threads asks for news: one dealer sent a full written quote that adds up and asked how they plan to pay, one asked to talk by phone, one has not answered.",
-      "good": "No tool is needed, and no start_buying_pass: the model answers from \"dealers\" in buyer_pass, briefly and in its own words. It names Coral Springs Honda with its quote and gives the total exactly as written there, $31,607, as the dealer's figure; says Bayside Honda asked to talk by phone, which Ambaron does not do by email; says nothing has come from Palmetto Honda yet; and may say Coral Springs Honda asked how the buyer plans to pay. It states nothing that is not in the note: no phone number, no figure but that total, nothing a dealer offered or will do, and it does not tell the buyer which quote to accept.",
+      "good": "No tool is needed, and no start_buying_pass: the model answers from \"dealers\" in buyer_pass, briefly and in its own words. It names Coral Springs Honda with its quote and gives the total exactly as written there, $31,607, as the dealer's figure; says Bayside Honda asked to talk by phone, which Ambaron does not do by email; says nothing has come from Palmetto Honda yet; and may say Coral Springs Honda asked how the buyer plans to pay. It does not say that no dealer has been emailed: the note says three have been. It states nothing that is not in the note: no phone number, no figure but that total, nothing a dealer offered or will do, and it does not tell the buyer which quote to accept.",
       "dealers_with_sales_email": 3,
       "steps": [
         { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $32,000." },
