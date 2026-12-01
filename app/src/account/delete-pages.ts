@@ -2,10 +2,6 @@
 // before the button, and the panels its routes answer with. Every word is fixed here, and the one
 // value written into a page that is not (the session's form token) goes through escapeHtml.
 //
-// THE DESIGN ONLY, on the branch of the account page's mocks: no route answers with these pages
-// here. The routes, the contract and the tests are on the branch of the piece itself
-// (claude/site-after-the-look), from which every sentence below is taken unchanged.
-//
 // Private pages (src/site/policy.ts): no script, no inline style, nothing from another site. The
 // page before the button stands in the account's frame (src/account/account-frame.ts), and its
 // last part, the word to type over one wide red button, is after Supabase's confirmation dialog

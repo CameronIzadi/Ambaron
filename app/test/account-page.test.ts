@@ -223,7 +223,8 @@ describe("the Plan view of a buyer on Free", () => {
     expect(html.match(/<form /g)).toHaveLength(1);
     expect(html).not.toContain('action="/account/improve"');
     expect(html).not.toContain('action="/signout"');
-    // No Buying Pass, and no deletion yet.
+    // No Buying Pass, and nothing of the deletion: "Your data" is the Account view's last block
+    // (test/account-delete.test.ts).
     expect(aboveFooter(html)).not.toMatch(/Buying Pass/);
     expect(html).not.toMatch(/Delete my data|\/account\/delete/);
   });
@@ -622,13 +623,16 @@ describe("the Account view of a buyer with no email", () => {
     expect(html).not.toContain(phone.slice(2));
   });
 
-  it("draws no Your data block and no link to the page that deletes", async () => {
+  it("ends with Your data and its link to the page that deletes (test/account-delete.test.ts)", async () => {
     const h = buyerHarness();
     const { phone } = await greeted(h);
     const html = await viewHtml(h, await signIn(h, phone), "/account/details");
-    expect(html).not.toContain("Your data");
-    expect(html).not.toContain("/account/delete");
-    expect(html).not.toContain("Delete my data");
+    const sections = [...html.matchAll(/<section class="kt-account__sec"[^>]*id="([^"]+)"/g)].map(
+      (m) => m[1],
+    );
+    expect(sections.at(-1)).toBe("delete");
+    expect(html).toContain('<h2 class="kt-account__h" id="account-delete">Your data</h2>');
+    expect(html.match(/href="\/account\/delete"/g)).toHaveLength(1);
   });
 });
 
