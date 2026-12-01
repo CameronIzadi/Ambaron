@@ -1,0 +1,184 @@
+// `npm run faults` (docs/owner.md, "The command"), run on an in-process database. It prints the
+// stored list, newest first, in fixed words and our own ids, and nothing else. Nothing here reaches
+// the network.
+
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  FAULTS_USAGE,
+  faultLines,
+  faultsEnvironmentLine,
+  faultsSettings,
+  NO_FAULTS,
+  runFaults,
+} from "../scripts/faults-lib.js";
+import { SettingsError } from "../src/config.js";
+import type { Database } from "../src/db/client.js";
+import { ownerFaults } from "../src/db/schema/live.js";
+import { systemRun } from "../src/db/scope.js";
+import { FakeOwnerMail } from "../src/owner/fake-mail.js";
+import { sendOwnerFaults } from "../src/owner/send.js";
+import { tellOwnerNow } from "../src/owner/tell.js";
+import { freshDatabase } from "./helpers.js";
+
+let database: Database;
+beforeAll(async () => {
+  database = await freshDatabase();
+});
+afterAll(async () => {
+  await database.close();
+});
+beforeEach(async () => {
+  await systemRun(database.db, (tx) => tx.delete(ownerFaults));
+});
+
+const ENVIRONMENT = "Reading the owner's faults in test: an in-process database on this machine.";
+
+function command() {
+  const lines: string[] = [];
+  const errors: string[] = [];
+  const run = (...argv: string[]) =>
+    runFaults(argv, {
+      db: database.db,
+      environment: ENVIRONMENT,
+      out: (line) => lines.push(line),
+      err: (line) => errors.push(line),
+    });
+  return { run, lines, errors };
+}
+
+/** Sets a fault's stored time, so the printed time is known. */
+async function storedAt(about: string, at: string): Promise<void> {
+  await systemRun(database.db, (tx) =>
+    tx
+      .update(ownerFaults)
+      .set({ storedAt: sql`${at}::timestamptz` })
+      .where(eq(ownerFaults.about, about)),
+  );
+}
+
+describe("npm run faults", () => {
+  it("says which environment it reads first, and that nothing is stored when nothing is", async () => {
+    const { run, lines, errors } = command();
+    expect(await run()).toBe(0);
+    expect(lines).toEqual([ENVIRONMENT, NO_FAULTS]);
+    expect(NO_FAULTS).toBe("No fault is stored.");
+    expect(errors).toEqual([]);
+  });
+
+  it("prints every fault newest first: when, the name, its sentence, what to do, its id, its state and a refusal's word", async () => {
+    const [refusedId, sentId] = ["3f6c2b1a-9d8e-4f7a-8b6c-5d4e3f2a1b0c", randomUUID()];
+    await tellOwnerNow(database.db, { fault: "dealer_confirmation_not_sent", about: refusedId });
+    const mail = new FakeOwnerMail();
+    mail.answer = { kind: "refuse", word: "message_rejected" };
+    await sendOwnerFaults({ db: database.db, mail, log: () => {} });
+    await tellOwnerNow(database.db, { fault: "listings_budget_reached", about: "2026-12-01" });
+    await tellOwnerNow(database.db, { fault: "deletion_stuck", about: sentId });
+    await storedAt(refusedId, "2026-12-01T09:00:00Z");
+    await storedAt("2026-12-01", "2026-12-01T10:30:00Z");
+    await storedAt(sentId, "2026-12-01T11:45:00Z");
+    const [said] = await systemRun(database.db, (tx) =>
+      tx
+        .select({ about: ownerFaults.about })
+        .from(ownerFaults)
+        .where(eq(ownerFaults.fault, "owner_alerts_refused")),
+    );
+    expect(said?.about).toBe(
+      (
+        await systemRun(database.db, (tx) =>
+          tx
+            .select({ id: ownerFaults.id })
+            .from(ownerFaults)
+            .where(eq(ownerFaults.about, refusedId)),
+        )
+      )[0]?.id,
+    );
+    await storedAt(said?.about ?? "", "2026-12-01T09:00:01Z");
+
+    const { run, lines } = command();
+    expect(await run()).toBe(0);
+    expect(lines).toEqual([
+      ENVIRONMENT,
+      `2026-12-01 11:45 UTC  deletion_stuck  (stored)`,
+      "  A buyer's deletion has not finished after an hour.",
+      "  What to do: Run the deletions command to see the step it stopped at, and fix what that step names.",
+      `  Id: ${sentId}`,
+      "2026-12-01 10:30 UTC  listings_budget_reached  (stored)",
+      "  The day's budget for car listings is used up. Searches and checks are refused until midnight UTC.",
+      "  What to do: Raise LISTINGS_DAILY_BUDGET_CENTS if the spending is expected, or read the log for what spent it.",
+      "  Day: 2026-12-01",
+      "2026-12-01 09:00 UTC  owner_alerts_refused  (listed)",
+      "  An alert email was refused. Faults are in the list until it is fixed.",
+      "  What to do: Check the mail provider's settings and the owner's address, then run npm run faults.",
+      `  Id: ${said?.about}`,
+      "2026-12-01 09:00 UTC  dealer_confirmation_not_sent  (refused)",
+      "  A dealership's confirmation email did not go out, or may not have. It needs a new invite.",
+      "  What to do: Run npm run dealers -- list to see which store and why, and make it a new invite.",
+      `  Id: ${refusedId}`,
+      "  Refused by the mail provider: message_rejected",
+    ]);
+  });
+
+  it("prints a name a later version took off the list as such, with no sentence", () => {
+    expect(
+      faultLines({
+        storedAt: new Date("2026-12-01T08:00:00Z"),
+        fault: "taken_off",
+        about: "2026-12-01",
+        state: "listed",
+        refusal: null,
+      }),
+    ).toEqual([
+      "2026-12-01 08:00 UTC  taken_off  (listed)",
+      "  This name is not on this version's list of faults.",
+      "  About: 2026-12-01",
+    ]);
+  });
+
+  it("takes no verb and no other option, and says how it is used", async () => {
+    for (const argv of [["list"], ["--json"], ["--limit", "3"]]) {
+      const { run, lines, errors } = command();
+      expect(await run(...argv), argv.join(" ")).toBe(2);
+      expect(errors).toEqual([FAULTS_USAGE]);
+      expect(lines).toEqual([]);
+    }
+    const { run } = command();
+    expect(await run("--settings", "elsewhere.env")).toBe(0);
+  });
+});
+
+describe("its own settings", () => {
+  it("need only the database's address, and DATABASE_URL in production, named and never shown", () => {
+    const local = faultsSettings({ AMBARON_ENV: "test" } as NodeJS.ProcessEnv);
+    expect(faultsEnvironmentLine(local)).toBe(ENVIRONMENT);
+    const prod = faultsSettings({
+      AMBARON_ENV: "production",
+      DATABASE_URL: "postgres://owner:secret-password@db.example/ambaron",
+    } as NodeJS.ProcessEnv);
+    const line = faultsEnvironmentLine(prod);
+    expect(line).toBe("Reading the owner's faults in production: the database DATABASE_URL names.");
+    expect(line).not.toContain("secret-password");
+    expect(() => faultsSettings({ AMBARON_ENV: "production" } as NodeJS.ProcessEnv)).toThrow(
+      new SettingsError("production needs DATABASE_URL"),
+    );
+    expect(() => faultsSettings({ AMBARON_ENV: "staging" } as NodeJS.ProcessEnv)).toThrow(
+      new SettingsError("these settings are not valid: AMBARON_ENV"),
+    );
+    // Development is the default, as for the server.
+    expect(faultsSettings({} as NodeJS.ProcessEnv).AMBARON_ENV).toBe("development");
+  });
+
+  it("is run through runEntryPoint, reads its settings file, never migrates, and is a script of the package", () => {
+    const entry = readFileSync(new URL("../scripts/faults.ts", import.meta.url), "utf8");
+    expect(entry).toContain('await runEntryPoint("The faults command"');
+    expect(entry).toContain("loadEnvFile(");
+    expect(entry).not.toMatch(/\.migrate\(/);
+    expect(entry).not.toMatch(/console\.(log|error|warn)/);
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    expect(pkg.scripts.faults).toBe("tsx scripts/faults.ts");
+  });
+});
