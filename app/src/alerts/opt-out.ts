@@ -43,6 +43,9 @@ export function optOutGate(deps: GateDeps & { db: Db }): MessageGate {
         eventId: input.eventId,
         conversationId: input.message.conversationId,
         on: way === "on",
+        // Every keyword after which the texting provider blocks the number is read here and
+        // nowhere else (isLinqOptOutKeyword), so this confirmation asks to pass the block.
+        overrideProviderBlock: true,
         now: deps.clock.now(),
         // The owner-role write keeps to the event's hold, as every scoped write does.
         claim: input.scope.claim,

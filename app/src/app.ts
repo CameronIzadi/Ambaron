@@ -9,7 +9,7 @@ import { OpenAIModel } from "./agent/models/openai.js";
 import { RETRY_COOLDOWN_SECONDS, RETRY_TOO_SOON, Runner } from "./agent/runner.js";
 import { optOutGate } from "./alerts/opt-out.js";
 import { Alerts } from "./alerts/runner.js";
-import { type ChatHealthRecorded, recordChatHealth } from "./alerts/store.js";
+import { type ChatHealthRecorded, recordChatHealth, unaskedTextsSwitch } from "./alerts/store.js";
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
@@ -703,6 +703,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       modelCalls: config.DEALER_MODEL_CALLS,
     },
     approvals,
+    // turn_off_texts's one way to the owner's write of the opt-out: it can only turn unasked
+    // texts off, and its confirmation never asks the provider to override a block.
+    unaskedTexts: unaskedTextsSwitch(db, outbox),
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
     listings,
     recalls,

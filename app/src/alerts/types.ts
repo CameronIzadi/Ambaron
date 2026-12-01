@@ -2,8 +2,9 @@
 // event to an AlertRunner and does nothing else with it. Only this file and the alert
 // runner itself know what an alert run does.
 
+import type { ActionRow } from "../actions/outbox.js";
 import type { RunSummary } from "../agent/runner.js";
-import type { Scope } from "../db/scope.js";
+import type { Claim, Scope } from "../db/scope.js";
 import type { SearchFound } from "../events/types.js";
 import type { PacingSettings } from "../timers/pacing.js";
 
@@ -61,6 +62,28 @@ export interface AlertRunInput {
     alert: AlertFacts;
     maxSteps?: number | undefined;
   }): Promise<RunSummary>;
+}
+
+/**
+ * What turn_off_texts is handed to reach the owner's write of `customers.unasked_off_at`
+ * (unaskedTextsSwitch in src/alerts/store.ts), since the run role cannot write the column and no
+ * tool is handed the database. It has one method, and it turns texts off: nothing a tool holds
+ * can turn them back on, which only the buyer's own START does.
+ */
+export interface UnaskedTextsSwitch {
+  /**
+   * Turns the buyer's unasked texts off and records code's one confirmation under the event's
+   * opt-out key, as the opt-out gate's `stop` does, but never asking the texting provider to
+   * override its block. "already_off" when they were off already: nothing is written or recorded.
+   * Throws ClaimLost, writing nothing, when the run no longer holds its event.
+   */
+  turnOff(input: {
+    customerId: string;
+    eventId: string;
+    conversationId: string;
+    now: Date;
+    claim: Claim | undefined;
+  }): Promise<{ turned: "off"; text: ActionRow } | { turned: "already_off" }>;
 }
 
 /** What a search.found event does. */
