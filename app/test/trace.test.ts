@@ -458,11 +458,13 @@ describe("what a run was for", () => {
 
   it("has a label for every tool a run can be offered, so a new one is not left as talk", () => {
     const names = toolsFor("customer", { payOnBehalf: true }).map((tool) => tool.name);
-    expect(names).toHaveLength(19);
+    expect(names).toHaveLength(21);
     expect(names).toContain("out_the_door");
     expect(names).toContain("compare_cars");
     expect(names).toContain("end_buying_pass");
     expect(names).toContain("explain_pass_refund");
+    expect(names).toContain("send_dealer_plan");
+    expect(names).toContain("show_quotes");
     expect(names).toContain("propose_payment");
     expect(names).toContain("upgrade_to_plus");
     for (const name of names) {
