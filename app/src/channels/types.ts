@@ -116,10 +116,25 @@ export class DefiniteFailure extends Error {
   override readonly name: string = "DefiniteFailure";
   /** Set only when the failure is the service's own, by the code that knows it is. */
   readonly failureCode: SendFailureCode | undefined;
+  /**
+   * True only when the provider refused for the whole account and not for one address or one
+   * request: sending paused, the account suspended, a sending identity or domain not verified,
+   * the sandbox's limits, credentials or permissions refused, a missing configuration set, the
+   * daily quota. Only the owner can fix that, so the outbox tells him (dealer_mail_refused in
+   * src/owner/faults.ts). Set by the adapter that reads the provider's own word for it.
+   */
+  readonly accountRefused: boolean;
 
-  constructor(message?: string, options: { failureCode?: SendFailureCode | undefined } = {}) {
+  constructor(
+    message?: string,
+    options: {
+      failureCode?: SendFailureCode | undefined;
+      accountRefused?: boolean | undefined;
+    } = {},
+  ) {
     super(message);
     this.failureCode = options.failureCode;
+    this.accountRefused = options.accountRefused === true;
   }
 }
 

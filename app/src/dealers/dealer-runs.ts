@@ -12,14 +12,22 @@ import {
   type DealerEmailClass,
   type DealerReply,
   dealerEmails,
+  dealers as dealerRows,
   dealerThreads,
   passes as passRows,
 } from "../db/schema/pass.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
-import { applyOptOutPhrase, recordDealerNo } from "./directory.js";
+import {
+  applyOptOutPhrase,
+  futureQuestionDue,
+  recordDealerNo,
+  recordThreadOptIn,
+} from "./directory.js";
+import { type DealerEmailRecord, recordDealerEmail } from "./outgoing.js";
 import type { DealerOutreach } from "./outreach.js";
 import { passes } from "./quote-facts.js";
 import { threadQuotes } from "./quote-store.js";
+import { type DealerReplyKind, dealerReplyText, type ReplyFacts } from "./reply-wording.js";
 import { isDealershipSender } from "./sender.js";
 
 /** Why a dealer's email started no model run, in fixed words stored on the email. */
@@ -52,6 +60,7 @@ export const RUN_CLASSES = [
   "car_gone",
   "wrong_car",
   "needs_free_text",
+  "asked_about_ambaron",
   "opt_out",
   "other",
 ] as const satisfies readonly DealerEmailClass[];
@@ -301,6 +310,92 @@ export class DealerRuns {
       await settleThreadReply(tx, input.customerId, thread.id);
       return { status: "recorded", ended: input.kind === "opt_out" };
     });
+  }
+
+  /**
+   * Records the run's one fixed reply (reply_to_dealer) as approved, when policy grants it, under
+   * the buyer's lock and the run's claim, as the owner: whether it also asks the dealer about future
+   * requests is code's, decided in the same step under the dealer's lock (futureQuestionDue), and
+   * the facts that decide it (another buyer's email to that dealer, the dealer's opt-ins and when it
+   * was asked) are ones the run role may not read. The text is code's (dealerReplyText), with the
+   * paragraph when it asks; everything else is recordDealerEmail's, as for any reply.
+   */
+  recordReply(input: {
+    customerId: string;
+    claim: Claim;
+    deps: Parameters<typeof recordDealerEmail>[1];
+    reply: {
+      runId?: string | undefined;
+      idempotencyKey: string;
+      threadId: string;
+      subject: string;
+      answers: string;
+      kind: DealerReplyKind;
+      facts: ReplyFacts;
+      unfit: string | undefined;
+    };
+  }): Promise<DealerEmailRecord> {
+    return systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, input.customerId);
+      await renewClaim(tx, input.claim);
+      const { reply } = input;
+      // Asked only of a reply that may go: one that does not fit its email is refused below.
+      const asksFuture =
+        reply.unfit === undefined &&
+        (await futureQuestionDue(tx, { customerId: input.customerId, threadId: reply.threadId }));
+      return recordDealerEmail(tx, input.deps, {
+        customerId: input.customerId,
+        runId: reply.runId,
+        idempotencyKey: reply.idempotencyKey,
+        threadId: reply.threadId,
+        subject: reply.subject,
+        text: dealerReplyText(reply.kind, reply.facts, asksFuture),
+        answers: reply.answers,
+        replyKind: reply.kind,
+        unfit: reply.unfit,
+        asksFuture,
+      });
+    });
+  }
+
+  /**
+   * The dealer's answer to the one question about future requests, as the run read it from its own
+   * email (record_future_answer). Code decides whether it counts, by piece 4's rule
+   * (recordThreadOptIn): only the run's own email, under its claim; a yes only from the
+   * dealership's own authenticated sender, after the question was asked in this thread, for the
+   * address the email came from and no other, once for that email; a no records nothing at all,
+   * neither an opt-in nor a suppression. A dealer that already has an agreed address is not
+   * recorded again: a yes said twice changes nothing. "recorded" only when a yes was recorded now.
+   */
+  async recordFutureAnswer(input: {
+    customerId: string;
+    claim: Claim;
+    emailId: string;
+    saidYes: boolean;
+  }): Promise<"recorded" | "not_recorded"> {
+    const open = await systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, input.customerId);
+      await renewClaim(tx, input.claim);
+      const found = await runEmail(tx, input.customerId, input.claim.eventId);
+      if (found?.email.id !== input.emailId || found.thread.dealerId === null) {
+        return false;
+      }
+      const [dealer] = await tx
+        .select({ agreedAddress: dealerRows.agreedAddress })
+        .from(dealerRows)
+        .where(eq(dealerRows.id, found.thread.dealerId))
+        .limit(1);
+      return dealer !== undefined && dealer.agreedAddress === null;
+    });
+    if (!open || !input.saidYes) {
+      return "not_recorded";
+    }
+    const outcome = await recordThreadOptIn(this.deps.db, {
+      customerId: input.customerId,
+      emailId: input.emailId,
+      saidYes: true,
+    });
+    return outcome.status === "confirmed" ? "recorded" : "not_recorded";
   }
 
   /**

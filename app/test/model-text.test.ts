@@ -38,10 +38,10 @@ describe("what the model is sent that does not vary", () => {
   it("has the rules of a dealer's run and its sentence, word for word", () => {
     // A dealer's run has rules of its own (src/agent/rules/dealer-run.ts), never the buyer's.
     expect(hash(DEALER_RUN_RULES)).toBe(
-      "cc06b68edd706fa26c40c415ee6b5323ce6330c970c236f275c93efc49f5bc9d",
+      "c6ece18dd19564c7e2caf7acc3f58d411ab23552bcfaf54ca00c23d418e6a6f1",
     );
     expect(hash(`${DEALER_RUN_RULES}\n\nThis run: ${TRUST_NOTE.dealer}`)).toBe(
-      "8b61d0c19f689b9adebc93be0a8b5b39af730c0a7cddfe309bcc8cb639d7fb65",
+      "70cecdc5e0dc8d377471f7a86d04a2b566c3331f7b0139751337dff0a7bdb8e6",
     );
     // Nothing in it that varies: no figure, no name of a dealer or a car.
     expect(DEALER_RUN_RULES).not.toMatch(/\d|\$/);
@@ -64,9 +64,9 @@ describe("what the model is sent that does not vary", () => {
     );
   });
 
-  it("offers a dealer's run its five tools alone, declared to the model the same way", () => {
+  it("offers a dealer's run its six tools alone, declared to the model the same way", () => {
     // A dealer's run has no rules yet and nothing starts one, so it is pinned apart from KINDS:
-    // its five tools, with the payment stand-in on and off, as the model is sent them: after
+    // its six tools, with the payment stand-in on and off, as the model is sent them: after
     // declareForStrictMode, which makes every argument required and the optional ones nullable.
     const declared = (payOnBehalf: boolean) =>
       toolsFor("dealer", { payOnBehalf }).map((tool) => ({
@@ -82,11 +82,12 @@ describe("what the model is sent that does not vary", () => {
       "record_dealer_reply",
       "reply_to_dealer",
       "note_for_buyer",
+      "record_future_answer",
       "finish",
     ]);
     // Unlike the other pins, which hash the registry's form, this hashes the tool as declared to the model (after the strict-mode step).
     expect(hash(JSON.stringify(offered))).toBe(
-      "5db87b42f375cffc5eb0bc8a00c92f1d67a1730c5950bbd6e9c575ad7335e581",
+      "e55fdbef682ba2e51e7c0100db2fb566e4d4126e2eba0baedfab5a006a121fb1",
     );
   });
 });

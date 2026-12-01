@@ -97,6 +97,25 @@ export const OWNER_FAULTS = {
     toDo: "Tell whoever maintains the code: the database should make this impossible.",
     about: "id",
   },
+  // Raised by the outbox (src/actions/outbox.ts, where it records why an email to a dealer failed)
+  // when the email provider refused for the whole account and not for one address: sending
+  // paused, the account suspended, a sending identity or domain not verified, the sandbox's
+  // limits, credentials or permissions refused, a missing configuration set, the daily quota
+  // (DefiniteFailure.accountRefused). Its day is the UTC day of the refusal, so once a day.
+  dealer_mail_refused: {
+    says: "The email provider is refusing dealer emails for the whole account. Emails that were refused are not sent again.",
+    toDo: "Read the provider's own notice, fix the account, and check the passes it touched with npm run dealers -- counts.",
+    about: "day",
+  },
+  // Raised by the Buying Pass's refunds (src/billing/pass-refund-store.ts, markRefund) when a read
+  // of the provider records a refund code cannot settle: mismatch, ambiguous_refunds,
+  // requires_action, or found_other_refunds (settleRefund). Never for stopped_by_hand, and never
+  // beside refund_refused for the same fact. Its id is the pass's, so once for a pass.
+  refund_needs_owner: {
+    says: "A Buying Pass refund cannot be settled by code. It is in the list of passes owed, with its reason.",
+    toDo: "Run npm run passes -- owed, read the reason beside the pass, and settle it at the payment provider.",
+    about: "id",
+  },
 } as const satisfies Record<string, OwnerFaultEntry>;
 
 /** A fault's name. A name that is not on the list does not compile. */

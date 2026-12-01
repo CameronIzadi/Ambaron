@@ -488,6 +488,7 @@ describe("the counts Cameron reads", () => {
           askedForCallOrText: 1,
           needsFreeText: 0,
           quoteInAttachment: 0,
+          askedAboutAmbaron: 0,
         },
         {
           siteMaker: "DealerOn",
@@ -499,6 +500,7 @@ describe("the counts Cameron reads", () => {
           askedForCallOrText: 0,
           needsFreeText: 0,
           quoteInAttachment: 0,
+          askedAboutAmbaron: 0,
         },
         {
           siteMaker: "unknown",
@@ -510,6 +512,7 @@ describe("the counts Cameron reads", () => {
           askedForCallOrText: 0,
           needsFreeText: 0,
           quoteInAttachment: 0,
+          askedAboutAmbaron: 0,
         },
       ]);
     } finally {

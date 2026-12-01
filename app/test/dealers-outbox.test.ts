@@ -16,12 +16,14 @@ import {
 } from "../src/agent/policy.js";
 import { idempotencyKey } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
+import { ownerFaults } from "../src/db/schema/live.js";
 import { dealerEmails, dealerThreads } from "../src/db/schema/pass.js";
 import { actions, events } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { FakeDealerEmail } from "../src/dealers/fake.js";
 import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing.js";
 import type { DealerOutreach } from "../src/dealers/outreach.js";
+import { OWNER_FAULTS } from "../src/owner/faults.js";
 import { boundThread } from "./dealer-list-fixtures.js";
 import { freshDatabase, type Harness, harness, newPhone, refusal, replyOnce } from "./helpers.js";
 
@@ -457,6 +459,54 @@ describe("an email to a dealer, sent by the outbox", () => {
     });
     expect(await storedEmails(s)).toEqual([]);
     expect(s.h.messaging.sent).toHaveLength(1);
+  });
+
+  it("tells the owner once a day when the provider refuses for the whole account, and never for one address", async () => {
+    const s = await setUp();
+    const faultsNow = () =>
+      systemRun(database.db, (tx) =>
+        tx.select().from(ownerFaults).where(eq(ownerFaults.fault, "dealer_mail_refused")),
+      );
+    const before = (await faultsNow()).length;
+    // A refusal of one request: provider_refused, and no fault.
+    s.fake.mode = "refuse";
+    const one = await recorded(s);
+    await s.h.ambaron.outbox.dispatch(s.scope, one.id);
+    expect((await actionOf(s, one.id))?.failureCode).toBe("provider_refused");
+    expect(await faultsNow()).toHaveLength(before);
+    // Two refusals of the account in one UTC day: each is provider_refused, and one fault.
+    s.fake.mode = "refuse_account";
+    for (let i = 0; i < 2; i += 1) {
+      const action = await recorded(s);
+      expect(await s.h.ambaron.outbox.dispatch(s.scope, action.id)).toMatchObject({
+        status: "failed",
+      });
+      expect((await actionOf(s, action.id))?.failureCode).toBe("provider_refused");
+    }
+    const day = s.h.clock.now().toISOString().slice(0, 10);
+    const stored = (await faultsNow()).slice(before);
+    expect(stored.map((row) => [row.fault, row.about, row.state])).toEqual([
+      ["dealer_mail_refused", day, "stored"],
+    ]);
+    // Nothing of the address, the thread, the buyer or the email leaves with it.
+    const leaving = JSON.stringify([stored, OWNER_FAULTS.dealer_mail_refused]);
+    for (const value of [
+      s.thread.theirAddress,
+      s.thread.ourAddress,
+      s.thread.id,
+      s.scope.customerId,
+      one.id,
+    ]) {
+      expect(leaving).not.toContain(value);
+    }
+    // The next UTC day, once more.
+    s.h.clock.advanceMinutes(24 * 60);
+    const later = await recorded(s);
+    await s.h.ambaron.outbox.dispatch(s.scope, later.id);
+    expect((await faultsNow()).slice(before).map((row) => row.about)).toEqual([
+      day,
+      s.h.clock.now().toISOString().slice(0, 10),
+    ]);
   });
 
   it("is held unsent when the Buying Pass no longer allows outreach at the moment of sending", async () => {

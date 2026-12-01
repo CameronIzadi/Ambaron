@@ -975,6 +975,107 @@ export async function markFutureQuestion(
 }
 
 /**
+ * Whether a reply about to be recorded in this thread asks its dealer the one question about
+ * future requests (FUTURE_REQUESTS_PARAGRAPH in src/dealers/reply-wording.ts), decided by code
+ * alone, as the owner, under the dealer's lock (taken here, after the buyer's, which the caller
+ * holds): the thread has a dealer on the list; that dealer has no agreed address and no opt-in
+ * waiting for its confirmation; it was never asked (dealers.asked_about_future_at, and no question
+ * marked in any thread); and no email that asks it is approved, being sent or sent in any thread
+ * of that dealer, whichever buyer's. A sent one counts until its mark is written, so a second
+ * buyer's run replying to the same dealer at once finds the first's and does not ask again. An
+ * email whose outcome was unknown, or that failed, does not count: after an unknown send a dealer
+ * may be asked a second time (a known limit).
+ */
+export async function futureQuestionDue(
+  tx: Tx,
+  input: { customerId: string; threadId: string },
+): Promise<boolean> {
+  const [thread] = await tx
+    .select({ dealerId: dealerThreads.dealerId, counterparty: dealerThreads.counterparty })
+    .from(dealerThreads)
+    .where(
+      and(eq(dealerThreads.id, input.threadId), eq(dealerThreads.customerId, input.customerId)),
+    )
+    .limit(1);
+  if (!thread?.dealerId || thread.counterparty !== "dealer") {
+    return false;
+  }
+  const dealerId = thread.dealerId;
+  await lockDealerKeys(tx, { dealerIds: [dealerId] });
+  const [dealer] = await tx
+    .select({ agreedAddress: dealers.agreedAddress, askedAt: dealers.askedAboutFutureAt })
+    .from(dealers)
+    .where(eq(dealers.id, dealerId))
+    .limit(1);
+  if (!dealer || dealer.agreedAddress !== null || dealer.askedAt !== null) {
+    return false;
+  }
+  const [waiting] = await tx
+    .select({ id: dealerOptins.id })
+    .from(dealerOptins)
+    .where(and(eq(dealerOptins.dealerId, dealerId), eq(dealerOptins.status, "unconfirmed")))
+    .limit(1);
+  if (waiting) {
+    return false;
+  }
+  const [marked] = await tx
+    .select({ id: dealerFutureQuestions.id })
+    .from(dealerFutureQuestions)
+    .where(eq(dealerFutureQuestions.dealerId, dealerId))
+    .limit(1);
+  if (marked) {
+    return false;
+  }
+  const [asking] = await tx
+    .select({ id: actions.id })
+    .from(actions)
+    .innerJoin(
+      dealerThreads,
+      and(
+        sql`${actions.payload} ->> 'threadId' = ${dealerThreads.id}::text`,
+        eq(dealerThreads.customerId, actions.customerId),
+      ),
+    )
+    .where(
+      and(
+        eq(actions.kind, "email.send"),
+        sql`${actions.payload} ->> 'asksFuture' = 'true'`,
+        inArray(actions.status, ["approved", "sending", "sent"]),
+        eq(dealerThreads.dealerId, dealerId),
+      ),
+    )
+    .limit(1);
+  return asking === undefined;
+}
+
+/**
+ * Marks the question about future requests as asked once the email that carries it is recorded as
+ * sent (the outbox calls it, as the owner, with the email's action): the stored outgoing email of
+ * that action is found and marked by markFutureQuestion. False when no such email is stored.
+ */
+export async function markFutureQuestionSent(
+  db: Db,
+  input: { customerId: string; actionId: string },
+): Promise<boolean> {
+  const [email] = await systemRun(db, (tx) =>
+    tx
+      .select({ id: dealerEmails.id })
+      .from(dealerEmails)
+      .where(
+        and(
+          eq(dealerEmails.actionId, input.actionId),
+          eq(dealerEmails.customerId, input.customerId),
+          eq(dealerEmails.direction, "out"),
+        ),
+      )
+      .limit(1),
+  );
+  return email
+    ? markFutureQuestion(db, { customerId: input.customerId, emailId: email.id })
+    : false;
+}
+
+/**
  * The third door: a dealer that answered a buyer was asked once, by the fixed question marked
  * with markFutureQuestion, and answered yes. Its caller decides whether the answer was a yes and
  * says so with `saidYes`, a boolean code passes; this helper reads no words for meaning. It takes
@@ -2112,6 +2213,8 @@ export interface ReachCounts {
     needsFreeText: number;
     /** Dealers with an email whose price was only in an attachment. */
     quoteInAttachment: number;
+    /** Dealers with an email that asked who Ambaron is, whether the buyer is real or who pays. */
+    askedAboutAmbaron: number;
   }[];
 }
 
@@ -2181,6 +2284,7 @@ export async function reachCounts(db: Db): Promise<ReachCounts> {
       asked: number;
       free_text: number;
       in_attachment: number;
+      about_ambaron: number;
     }>(
       tx,
       sql`select coalesce(d.site_maker, 'unknown') as site_maker,
@@ -2191,7 +2295,8 @@ export async function reachCounts(db: Db): Promise<ReachCounts> {
           count(distinct d.id) filter (where w.reply = 'no_reply')::int as no_reply,
           count(distinct d.id) filter (where w.reply in ('asked_for_phone_or_call', 'asked_to_text'))::int as asked,
           count(distinct d.id) filter (where ${classed("needs_free_text")})::int as free_text,
-          count(distinct d.id) filter (where ${classed("quote_in_attachment")})::int as in_attachment
+          count(distinct d.id) filter (where ${classed("quote_in_attachment")})::int as in_attachment,
+          count(distinct d.id) filter (where ${classed("asked_about_ambaron")})::int as about_ambaron
         from ${dealers} d
         left join ${latest} l on l.dealer_id = d.id
         left join ${written} w on w.dealer_id = d.id
@@ -2221,6 +2326,7 @@ export async function reachCounts(db: Db): Promise<ReachCounts> {
         askedForCallOrText: row.asked,
         needsFreeText: row.free_text,
         quoteInAttachment: row.in_attachment,
+        askedAboutAmbaron: row.about_ambaron,
       })),
     };
   });

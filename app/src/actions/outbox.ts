@@ -41,7 +41,11 @@ import {
   type Trust,
 } from "../db/schema.js";
 import { customerScope, type Scope, systemRun } from "../db/scope.js";
-import { settleEmailReceipt, startEmailReceipt } from "../dealers/directory.js";
+import {
+  markFutureQuestionSent,
+  settleEmailReceipt,
+  startEmailReceipt,
+} from "../dealers/directory.js";
 import { lockDealerKeys } from "../dealers/locks.js";
 import { DEALER_EMAILS_PER_DAY_DEFAULT, dealerEmailFor, emailsInDay } from "../dealers/outgoing.js";
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
@@ -57,6 +61,7 @@ import {
   nextListNumber,
 } from "../listings/store.js";
 import { cardText, goneCardText } from "../listings/wording.js";
+import { tellOwner } from "../owner/tell.js";
 import { activateReadBack, readBackNoLongerDue } from "../searches/store.js";
 import { safeErrorText } from "../secrets/redact.js";
 import { insertSecrets, type Vault } from "../secrets/vault.js";
@@ -498,7 +503,10 @@ async function atProvider<T>(secrets: string[], work: () => Promise<T>): Promise
     throw error instanceof RecipientOptedOut
       ? new RecipientOptedOut(text, error.status, error.code)
       : error instanceof DefiniteFailure
-        ? new DefiniteFailure(text, { failureCode: error.failureCode })
+        ? new DefiniteFailure(text, {
+            failureCode: error.failureCode,
+            accountRefused: error.accountRefused,
+          })
         : new Error(text);
   } finally {
     clearTimeout(timer);
@@ -752,8 +760,9 @@ export class Outbox {
       });
       if (status === "failed" && error instanceof DefiniteFailure && error.failureCode) {
         // The adapter's own word that the failure is ours, beside the words for an email to a
-        // dealer, written by the owner (docs/pass.md).
-        await this.recordFailureCode(claimed.id, error.failureCode);
+        // dealer, written by the owner (docs/pass.md); and, when the provider refused the whole
+        // account, the owner's fault in the same step (docs/owner.md).
+        await this.recordFailureCode(claimed.id, error.failureCode, error.accountRefused);
       }
       if (error instanceof RecipientOptedOut) {
         const confirmation =
@@ -824,6 +833,21 @@ export class Outbox {
       // fails, housekeeping applies it at its next pass.
       await this.deps.onDealerEmailSent(sent.providerRef).catch(() => {
         console.warn(`outbox: email ${claimed.id}: reports held for it are left to housekeeping`);
+      });
+    }
+    if (
+      claimed.kind === "email.send" &&
+      DealerEmailPayload.safeParse(claimed.payload).data?.asksFuture === true
+    ) {
+      // A reply that asked the dealer about future requests counts as asking only now that it is
+      // recorded as sent, as the owner; a failed or unknown send marks nothing (docs/dealers.md,
+      // "A dealer's run"). If this fails, the sent email itself keeps the dealer from being asked
+      // again (futureQuestionDue counts it), but a yes in its thread is not taken.
+      await markFutureQuestionSent(this.deps.db, {
+        customerId: claimed.customerId,
+        actionId: claimed.id,
+      }).catch(() => {
+        console.warn(`outbox: email ${claimed.id}: its question about future requests is unmarked`);
       });
     }
     // If this send does not happen now, housekeeping sends the recorded text later.
@@ -960,12 +984,22 @@ export class Outbox {
    * Writes why a failed email to a dealer is a failure of ours, and when, as the owner: what a
    * refund for a failure of ours rests on is never the run role's to write (docs/pass.md, Sol's
    * finding 6). Only on a failed email.send with no code yet; anything else is left as it is.
+   *
+   * With `accountRefused`, the provider refused for the whole account (DefiniteFailure), and the
+   * owner is told in the same transaction: dealer_mail_refused, about the UTC day, so once a day
+   * however many emails the refusal fails. Nothing of the email, its thread, its dealer or its
+   * buyer goes with it.
    */
-  private async recordFailureCode(actionId: string, code: OurFailureCode): Promise<void> {
-    await systemRun(this.deps.db, (tx) =>
-      tx
+  private async recordFailureCode(
+    actionId: string,
+    code: OurFailureCode,
+    accountRefused = false,
+  ): Promise<void> {
+    const now = this.deps.clock.now();
+    await systemRun(this.deps.db, async (tx) => {
+      const settled = await tx
         .update(actions)
-        .set({ failureCode: code, failureAt: this.deps.clock.now() })
+        .set({ failureCode: code, failureAt: now })
         .where(
           and(
             eq(actions.id, actionId),
@@ -973,8 +1007,15 @@ export class Outbox {
             eq(actions.status, "failed"),
             isNull(actions.failureCode),
           ),
-        ),
-    );
+        )
+        .returning({ id: actions.id });
+      if (accountRefused && settled.length > 0) {
+        await tellOwner(tx, {
+          fault: "dealer_mail_refused",
+          about: now.toISOString().slice(0, 10),
+        });
+      }
+    });
   }
 
   /**
