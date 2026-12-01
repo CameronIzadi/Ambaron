@@ -47,6 +47,14 @@ const refused = (error: string): ToolOutput => ({ ok: false, error });
 const NOT_HERE = refused(
   "no quote can be recorded in this run. Nothing was stored. Do not try again here.",
 );
+/**
+ * A quote in an attachment is not recorded in a dealer's run: no model is shown an attachment's
+ * contents in this build, so a quote "read" from one would be made up. The piece that shows the
+ * model an attachment removes this refusal.
+ */
+const ATTACHMENT_NOT_READ = refused(
+  "code cannot open attachments yet, so a quote is recorded only from the email's own words. Nothing was stored. Class the email quote_in_attachment and reply in_the_email.",
+);
 const NOTHING_GIVEN = refused(
   "a quote needs at least a line or a stated total. Nothing was stored.",
 );
@@ -135,6 +143,9 @@ async function recordQuote(ctx: ToolContext, args: Args): Promise<ToolOutput> {
   if (!quotes || !claim || ctx.trust !== "dealer") {
     return NOT_HERE;
   }
+  if (args.attachment !== undefined) {
+    return ATTACHMENT_NOT_READ;
+  }
   // Every amount is read by code first: one that cannot be read refuses the whole call.
   const lines: QuoteLine[] = [];
   for (const [at, line] of args.lines.entries()) {
@@ -184,7 +195,7 @@ export function dealerTools(_kit: ToolKit): ToolDef<any>[] {
   const recordQuoteTool: ToolDef<Args> = {
     name: "record_quote",
     description:
-      "Record a dealer's written quote from one of this thread's emails, line by line, as the dealer wrote it: each line's kind, the dealer's own words for it, and its amount copied exactly as printed, sign and all. Choose each line's kind; do not change any amount or sign. Code reads every amount, looks for them and for the car's VIN in the email's own words, checks whether the quote is itemised and whether its lines add up to the total, holds it against the tax and fees it expects, and stores it. Use it once for each quote the dealer sent. It sends nothing to anyone.",
+      "Record a dealer's written quote from one of this thread's emails, line by line, as the dealer wrote it: each line's kind, the dealer's own words for it, and its amount copied exactly as printed, sign and all. Choose each line's kind; do not change any amount or sign. Code reads every amount, looks for them and for the car's VIN in the email's own words, checks whether the quote is itemised and whether its lines add up to the total, holds it against the tax and fees it expects, and stores it. Use it once for each quote the dealer sent. Only a quote in the email's own words can be recorded: code cannot open attachments yet. It sends nothing to anyone.",
     args: z.strictObject({
       email_id: z
         .uuid()

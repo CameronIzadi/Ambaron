@@ -582,6 +582,18 @@ const Env = z.object({
   QUOTE_TAX_TOLERANCE_CENTS: wholeNumber(0, 10_000, 500),
   /** The most current quotes shown to the buyer side by side, for one search. */
   QUOTES_SIDE_BY_SIDE_MAX: wholeNumber(2, 10, 4),
+  /**
+   * The most model runs one dealer thread may start in the last 24 hours (docs/dealers.md, "A
+   * dealer's run"). A dealer's email past it is stored, with the reason, and starts none.
+   */
+  DEALER_RUNS_PER_THREAD_PER_DAY: wholeNumber(1, 50, 6),
+  /** The most times a dealer's run asks the model. */
+  DEALER_MODEL_CALLS: wholeNumber(1, 20, 6),
+  /**
+   * The most texts of news from dealers' runs a buyer gets on their calendar day, apart from the
+   * alerts' cap. News past it waits for the next day.
+   */
+  PASS_NEWS_PER_DAY: wholeNumber(1, 50, 6),
 
   // --- Long distance: shippers' quotes and the all-in number. ---
   /**

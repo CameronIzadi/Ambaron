@@ -169,6 +169,20 @@
       "when": 1796082024968,
       "tag": "0023_conversation_health",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796146581926,
+      "tag": "0024_dealer_run",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796146590157,
+      "tag": "0025_dealer_run_rights",
+      "breakpoints": true
     }
   ]
 }

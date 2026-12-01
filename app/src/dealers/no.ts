@@ -40,3 +40,40 @@ export function isOptOutReply(text: string): boolean {
   const line = firstLineOf(text);
   return line !== undefined && OPT_OUT_LINES.includes(line);
 }
+
+/**
+ * The whole phrases that are a dealer's no anywhere in its own words, read only in an email that
+ * starts no dealer's run (applyOptOutPhrase in src/dealers/directory.ts). Lower case, as the
+ * cleaned text has them. A refusal in other words is not among them, and is missed there.
+ */
+export const OPT_OUT_PHRASES: readonly string[] = [
+  "take us off",
+  "remove us",
+  "do not contact",
+  "don't contact",
+  "stop emailing",
+  "unsubscribe",
+];
+
+/**
+ * An email's own words as the phrases are compared with them: its lines that are not quoted
+ * history (a line starting with ">"), lower case, with a curly apostrophe made straight and every
+ * run of anything but letters, digits and apostrophes made one space, with a space at each end.
+ */
+export function phraseTextOf(text: string): string {
+  const own = text
+    .split(/\r\n|\r|\n/)
+    .filter((line) => !line.trim().startsWith(">"))
+    .join(" ")
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u02bc]/g, "'")
+    .replace(/[^\p{L}\p{N}']+/gu, " ")
+    .trim();
+  return ` ${own} `;
+}
+
+/** Whether an email's own words hold one of OPT_OUT_PHRASES as whole words. */
+export function holdsOptOutPhrase(text: string): boolean {
+  const own = phraseTextOf(text);
+  return OPT_OUT_PHRASES.some((phrase) => own.includes(` ${phrase} `));
+}

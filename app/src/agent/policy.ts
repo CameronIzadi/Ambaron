@@ -130,6 +130,30 @@ export function allowDealerEmail(facts: {
 }
 
 /**
+ * A dealer's run's reply to its dealer (docs/dealers.md, "A dealer's run"): allowed or denied,
+ * never sent for the buyer's tap in this build. The run chooses one of code's fixed replies and
+ * code writes every word of it (src/dealers/reply-wording.ts). Denied when code found the chosen
+ * reply does not fit the email it answers (replyFits: its stored class, what the buyer was told,
+ * a quote that passes), whose reason reaches here and nothing a model wrote; otherwise as any
+ * email to a dealer, by allowDealerEmail's facts, whose grant it carries.
+ */
+export function decideDealerReply(input: {
+  unfit: string | undefined;
+  facts: Parameters<typeof allowDealerEmail>[0];
+}): Exclude<Decision, { decision: "needs_approval" }> {
+  if (input.unfit !== undefined) {
+    return {
+      decision: "deny",
+      reason: "the chosen reply does not fit the email it answers",
+    };
+  }
+  const made = allowDealerEmail(input.facts);
+  return made
+    ? { decision: "allow", reason: made.reason, grant: made }
+    : { decision: "deny", reason: "the thread, the pass or the dealer's no does not allow it now" };
+}
+
+/**
  * What already happened with the same kind of action to the same payee.
  *  - in_flight: one is approved or being sent right now.
  *  - unknown_this_event: one could not be confirmed while handling this same event.

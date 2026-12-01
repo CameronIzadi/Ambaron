@@ -103,16 +103,16 @@ describe("record_quote, as the real model calls it", () => {
     expect(quote).toMatchObject({ listingId: buyer.listingId, statedTotalCents: 3_218_100 });
   });
 
-  it("stands a quote from an attachment as the model's reading, and says so", async () => {
+  it("records no quote from an attachment: no model is shown one in this build", async () => {
     const buyer = await newBuyer(database);
-    const answer = await recordQuote(buyer, { attachment: 2, vin: VIN });
-    expect(answer).toMatchObject({ ok: true, source_check: "not_checked", car_matched: true });
-    expect(String(answer.note)).toContain(
-      "It was read from an attachment code cannot read, so it stands as your reading.",
-    );
-    const [quote] = await storedQuotes(buyer);
-    // The reference is the stored email's own, taken by the number the model gave.
-    expect(quote?.attachmentRef).toBe("ses:abc:2");
+    for (const attachment of [1, 2, 3]) {
+      expect(await recordQuote(buyer, { attachment, vin: VIN })).toEqual({
+        ok: false,
+        error:
+          "code cannot open attachments yet, so a quote is recorded only from the email's own words. Nothing was stored. Class the email quote_in_attachment and reply in_the_email.",
+      });
+    }
+    expect(await storedQuotes(buyer)).toEqual([]);
   });
 
   it("tells the model a difference as an amount with the right word, and records a total alone", async () => {
@@ -120,9 +120,12 @@ describe("record_quote, as the real model calls it", () => {
     const off = await recordQuote(buyer, { stated_total: "32,181.01" });
     expect(off).toMatchObject({ adds_up: false, difference_cents: 1 });
     expect(String(off.note)).toContain("the total is $0.01 more than its lines");
-    const under = await recordQuote(buyer, { attachment: 1, stated_total: "32,080.00" });
+    const under = await recordQuote(await newBuyer(database), { stated_total: "32,080.00" });
     expect(String(under.note)).toContain("the total is $101 less than its lines");
-    const bare = await recordQuote(buyer, { attachment: 2, lines: [], stated_total: "31,000.00" });
+    const bare = await recordQuote(await newBuyer(database), {
+      lines: [],
+      stated_total: "31,000.00",
+    });
     expect(bare).toMatchObject({
       ok: true,
       itemised: false,
@@ -200,7 +203,7 @@ describe("record_quote refuses", () => {
     });
     expect(await recordQuote(buyer, { attachment: 3 })).toMatchObject({
       ok: false,
-      error: expect.stringContaining("that email lists no attachment with that number"),
+      error: expect.stringContaining("code cannot open attachments yet"),
     });
     const impostor = await newBuyer(database, { from: "sales@not-the-dealer.example" });
     expect(await recordQuote(impostor)).toEqual({
