@@ -47,6 +47,8 @@ PRIVATE_GETS.push(`/join/${"x".repeat(43)}`);
 // The plan's two GETs. Without a session the card page is an ordinary private answer (a redirect
 // to sign in): only the card page itself, behind a session, carries the card class's header.
 PRIVATE_GETS.push("/account/plus/done", "/account/card");
+// "Delete my data": without a session, a redirect to sign in, with the private class's headers.
+PRIVATE_GETS.push("/account/delete");
 
 /**
  * Every path that answers a form, each with the class its answer leaves with: all private, the
@@ -67,6 +69,8 @@ const PRIVATE_POSTS = [
   "/account/plan/resume",
   "/account/plus",
   "/account/card/done",
+  "/account/delete",
+  "/account/delete/sign-in",
 ];
 
 function form(fields: Record<string, string>): RequestInit {
@@ -414,6 +418,8 @@ describe("a form refused as from another site", () => {
     "/account/plan/resume": "/account",
     "/account/plus": "/account",
     "/account/card/done": "/account",
+    "/account/delete": "/account",
+    "/account/delete/sign-in": "/account",
     "/waitlist/state": "/",
     [`/join/${"x".repeat(43)}`]: "/",
     "/calculator": "/calculator",

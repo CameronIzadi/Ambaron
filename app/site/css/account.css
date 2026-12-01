@@ -521,6 +521,27 @@ button.kt-account__pill {
   margin-top: 12px;
 }
 
+/* Delete my data, the page before the button (src/account/delete-pages.ts): what happens as a
+   list in the card's own padding and type, and the form with its field, the solid red button and
+   "Keep my account" beside it */
+.kt-account__list {
+  display: grid;
+  gap: 8px;
+  padding: 16px 20px 16px 40px;
+  list-style: disc;
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.kt-account__delform {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+}
+.kt-account__delform .kt-account__acts {
+  gap: 8px 20px;
+}
+
 /* Phones: a row whose right side is longer than a short value stacks; the switch stays on the
    right, and the cars are one under another */
 @media (max-width: 639px) {
@@ -543,6 +564,12 @@ button.kt-account__pill {
     padding: 20px 16px;
   }
   .kt-account__fieldbox {
+    padding: 20px 16px;
+  }
+  .kt-account__list {
+    padding: 16px 16px 16px 36px;
+  }
+  .kt-account__delform {
     padding: 20px 16px;
   }
   .kt-account__none,

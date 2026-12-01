@@ -87,6 +87,13 @@ export const SIGNIN_TEXT = `Your Ambaron sign-in link: ${secretPlaceholder(SIGNI
 export const MANAGE_PLAN_TEXT = `You can change your card or cancel Plus on your account page. Sign in here: ${secretPlaceholder(SIGNIN_LINK)} The link works once and expires in ${LINK_LIFE_MINUTES} minutes.`;
 
 /**
+ * What asking for a fresh sign-in from the delete page came to (Account.deleteSignIn): a link was
+ * recorded and handed to the outbox, the chat's sign-in limits are reached for now, or the buyer is
+ * not one a link may go to (their deletion has closed the door).
+ */
+export type DeleteSignIn = "sent" | "limit" | "not_found";
+
+/**
  * Where a texted sign-in link points. A path of its own that no shop's address has, so
  * that the filter which removes a pasted sign-in link from the buyer's texts (src/secrets/redact.ts,
  * which spells this path out) can never take a shop's link for one.
@@ -113,6 +120,11 @@ export interface Session {
   customerId: string;
   /** What every form on a signed-in page must carry back. */
   formToken: string;
+  /**
+   * When the session was made. A session is made only by tapping a texted link, so this is when the
+   * buyer last proved they hold the phone: "Delete my data" asks for one made in the last minutes.
+   */
+  signedInAt: Date;
 }
 
 export type SignUpResult =
@@ -392,6 +404,57 @@ export class Account {
   }
 
   /**
+   * Texts a new sign-in link to a signed-in buyer whose session is too old to delete their data
+   * (`POST /account/delete/sign-in`). The customer id is the session's and nothing else's. The
+   * link is the form's in its words (SIGNIN_TEXT) and the chat's in its count (`via = "chat"`): it is
+   * counted with the links the buyer asks for themself, so someone who types the buyer's number into
+   * the public form cannot use up the links that let the buyer delete. It lands on /account, as
+   * every sign-in link does. The form's check that the last text reached the buyer is not made, as
+   * for the chat's: the buyer has just proved the session, and the page says only that a link is
+   * on its way.
+   */
+  async deleteSignIn(customerId: string): Promise<DeleteSignIn> {
+    const scope = customerScope(this.deps.db, customerId);
+    // The buyer's thread is found inside their own scope, as sendLink finds it; a buyer whose
+    // deletion has closed the door gets none (docs/deletion.md).
+    const conversationId = await scope.run(async (tx) =>
+      (await isClosing(tx, customerId)) ? undefined : ensureCustomerConversation(tx, customerId),
+    );
+    if (conversationId === undefined) {
+      return "not_found";
+    }
+    const now = this.deps.clock.now();
+    const answer = await systemRun(
+      this.deps.db,
+      async (tx): Promise<{ kind: "limit" | "not_found" } | { kind: "sent"; id: string }> => {
+        // The same lock every request for a link takes, so the limits cannot be raced.
+        await lockCustomer(tx, customerId);
+        if (await isClosing(tx, customerId)) {
+          return { kind: "not_found" };
+        }
+        if (!(await this.underLinkLimits(tx, customerId, "chat", now))) {
+          return { kind: "limit" };
+        }
+        const action = await this.recordLinkText(tx, {
+          customerId,
+          conversationId,
+          body: SIGNIN_TEXT,
+          now,
+          via: "chat",
+          grantFrom: "website",
+        });
+        return { kind: "sent", id: action.id };
+      },
+    );
+    if (answer.kind !== "sent") {
+      return answer.kind;
+    }
+    // If this send does not happen now, housekeeping finds the text too old and drops it.
+    await this.deps.outbox.dispatch(scope, answer.id);
+    return "sent";
+  }
+
+  /**
    * Whether another link may be made for the buyer now by this way (the form or the chat): at
    * most LINKS_PER_HOUR in an hour and LINKS_PER_DAY in a day of that way's own stored links. The
    * two ways are counted apart, so the form, which anyone can fill in with a buyer's number, cannot
@@ -443,6 +506,8 @@ export class Account {
       via: LinkVia;
       key?: string | undefined;
       runId?: string | undefined;
+      /** Who asked, for the grant's stored reason, when it is not what `via` says. */
+      grantFrom?: "website" | "chat" | undefined;
     },
   ): Promise<ActionRow> {
     const { now } = input;
@@ -476,7 +541,7 @@ export class Account {
         sendBy: new Date(now.getTime() + LINK_SEND_WITHIN_MS).toISOString(),
       },
       status: "approved",
-      grant: allowSignInLink(input.via === "form" ? "website" : "chat"),
+      grant: allowSignInLink(input.grantFrom ?? (input.via === "form" ? "website" : "chat")),
     });
     return action;
   }
@@ -553,6 +618,7 @@ export class Account {
           id: webSessions.id,
           customerId: webSessions.customerId,
           lastUsedAt: webSessions.lastUsedAt,
+          createdAt: webSessions.createdAt,
         })
         .from(webSessions)
         // A closing buyer's sessions were ended at the door; this holds one that a tap made at
@@ -573,7 +639,17 @@ export class Account {
       }
       return found;
     });
-    return row ? { customerId: row.customerId, formToken: formTokenFor(secret) } : undefined;
+    return row
+      ? { customerId: row.customerId, formToken: formTokenFor(secret), signedInAt: row.createdAt }
+      : undefined;
+  }
+
+  /**
+   * Whether the session was made no longer than `ms` ago, on the clock this service makes sessions
+   * by. "Delete my data" asks it at the page and again at the button (src/http/account.ts).
+   */
+  signedInWithin(session: Session, ms: number): boolean {
+    return this.deps.clock.now().getTime() - session.signedInAt.getTime() <= ms;
   }
 
   /** Whether a form carried the token of this session. Compared in constant time. */
