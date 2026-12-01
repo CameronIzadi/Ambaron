@@ -12,10 +12,11 @@ import { SIGNUPS_IN_ALL, SIGNUPS_PER_ADDRESS } from "../account/service.js";
 import { cleanSignUpEmail } from "../account/signups.js";
 import { isListedState } from "../account/waitlist.js";
 import type { Config } from "../config.js";
-import type { Db } from "../db/client.js";
-import { lockKey } from "../db/queries.js";
+import type { Db, Tx } from "../db/client.js";
+import { lockCustomer, lockKey } from "../db/queries.js";
 import { passWaitlist } from "../db/schema/pass.js";
 import { systemRun } from "../db/scope.js";
+import { standingOf } from "../deletion/closing.js";
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -23,9 +24,11 @@ const DAY_MS = 24 * 60 * 60_000;
 export const NOTIFIED_KEEP_DAYS = 30;
 
 /**
- * The waitlist's own lock, so the limits' count and the insert are one reading. Taken before any
- * row, and nothing else is waited on while it is held but this table's rows and the buyer's
- * customers row that a buyer's row points at.
+ * The waitlist's own lock, so the limits' count and the insert are one reading. The order of locks,
+ * the same in every function here: this lock first, when the function takes it (only a join does),
+ * then the buyer's lock (lockCustomer), for a signed-in buyer, then rows. A buyer's deletion takes
+ * the buyer's lock and never this one (src/deletion/door.ts, rows.ts), so the two cannot wait on
+ * each other in a cycle.
  */
 const PASS_WAITLIST_LOCK = "ambaron pass waitlist";
 
@@ -37,8 +40,21 @@ export type WaitlistPerson = { customerId: string } | { email: unknown };
  * row or it was there already, which the caller cannot tell apart. `open`: the pass is on sale in
  * that state now, so nothing was stored. `limit`: past the limits on sign-ups, nothing stored.
  * `invalid`: no listed state, or no address that cleanSignUpEmail keeps, nothing stored.
+ * `no_buyer`: the signed-in buyer's account is being deleted or is gone, so nothing was stored and
+ * the browser is sent to sign in, as it is with no session.
  */
-export type JoinAnswer = "joined" | "open" | "limit" | "invalid";
+export type JoinAnswer = "joined" | "open" | "limit" | "invalid" | "no_buyer";
+
+/**
+ * Takes the buyer's lock and reads whether their account still stands, in the caller's
+ * transaction. The session was read in an earlier transaction, so a buyer's deletion may have begun
+ * (closing_at) or ended (no row) since: a write that decides something for a buyer reads closing_at
+ * under the buyer's lock (docs/deletion.md).
+ */
+async function buyerStands(tx: Tx, customerId: string): Promise<boolean> {
+  await lockCustomer(tx, customerId);
+  return (await standingOf(tx, customerId)) === "open";
+}
 
 /** The settings a join reads. */
 export type PassWaitlistSettings = Pick<Config, "PASS_SALES">;
@@ -92,6 +108,9 @@ export async function joinPassWaitlist(
   }
   return systemRun(db, async (tx): Promise<JoinAnswer> => {
     await lockKey(tx, PASS_WAITLIST_LOCK);
+    if ("customerId" in person && !(await buyerStands(tx, person.customerId))) {
+      return "no_buyer";
+    }
     const since = new Date(now.getTime() - DAY_MS);
     const [all] = await tx
       .select({ total: count() })
@@ -124,35 +143,47 @@ export async function joinPassWaitlist(
 
 /**
  * Takes a person off the list for every state, as the owner role: every row of the buyer, or
- * every row of the address, found by its lower-case form. Answers nothing, so no caller can say
- * whether a row was there. An address cleanSignUpEmail does not keep finds nothing.
+ * every row of the address, found by its lower-case form. Answers `done` whatever was found, so no
+ * caller can say whether a row was there. An address cleanSignUpEmail does not keep finds nothing.
+ * `no_buyer`: the signed-in buyer's account is being deleted or is gone, so nothing was deleted
+ * here (the deletion removes the rows itself) and the browser is sent to sign in.
  */
-export async function leavePassWaitlist(db: Db, who: WaitlistPerson): Promise<void> {
+export async function leavePassWaitlist(db: Db, who: WaitlistPerson): Promise<"done" | "no_buyer"> {
   if ("customerId" in who) {
-    await systemRun(db, (tx) =>
-      tx.delete(passWaitlist).where(eq(passWaitlist.customerId, who.customerId)),
-    );
-    return;
+    return systemRun(db, async (tx) => {
+      if (!(await buyerStands(tx, who.customerId))) {
+        return "no_buyer";
+      }
+      await tx.delete(passWaitlist).where(eq(passWaitlist.customerId, who.customerId));
+      return "done";
+    });
   }
   const email = cleanSignUpEmail(who.email);
   if (email === undefined) {
-    return;
+    return "done";
   }
   await systemRun(db, (tx) =>
     tx.delete(passWaitlist).where(eq(passWaitlist.emailKey, email.toLowerCase())),
   );
+  return "done";
 }
 
-/** The states a signed-in buyer is listed for, in their two letters, in order: for their own page. */
-export async function passWaitlistOf(db: Db, customerId: string): Promise<string[]> {
-  const rows = await systemRun(db, (tx) =>
-    tx
+/**
+ * The states a signed-in buyer is listed for, in their two letters, in order: for their own page.
+ * Undefined when the buyer's account is being deleted or is gone, and the browser is sent to sign in.
+ */
+export async function passWaitlistOf(db: Db, customerId: string): Promise<string[] | undefined> {
+  return systemRun(db, async (tx) => {
+    if (!(await buyerStands(tx, customerId))) {
+      return undefined;
+    }
+    const rows = await tx
       .select({ state: passWaitlist.state })
       .from(passWaitlist)
       .where(eq(passWaitlist.customerId, customerId))
-      .orderBy(asc(passWaitlist.state)),
-  );
-  return rows.map((row) => row.state);
+      .orderBy(asc(passWaitlist.state));
+    return rows.map((row) => row.state);
+  });
 }
 
 /** What `npm run dealers -- counts` shows of the website's waitlist: counts only. */
