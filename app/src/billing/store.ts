@@ -276,6 +276,10 @@ export async function reconcileDue(
   );
 }
 
+/** Why no provider customer was bound: the buyer's deletion has closed the door. Fixed words. */
+export const BINDING_REFUSED_CLOSING =
+  "the buyer's account is being deleted, so no provider customer is bound to it";
+
 /** The name of the lock on one provider customer, so that binding it takes turns. */
 function providerCustomerKey(provider: string, providerCustomerId: string): string {
   return `billing-provider-customer:${provider}:${providerCustomerId}`;
@@ -391,6 +395,12 @@ export async function bindProviderCustomer(
     // Two buyers handed one provider customer would hold different buyers' locks, so they
     // take turns on it as well. Always taken after the buyer's, so two cannot wait on each other.
     await lockKey(tx, providerCustomerKey(provider, providerCustomerId));
+    // A buyer being deleted gets no binding after the door (docs/deletion.md): the deletion's
+    // provider step may already have found none, and the rows would then take the binding and leave
+    // the provider's customer. The door takes the same lock.
+    if (await isClosing(tx, customerId)) {
+      throw new PaymentsError(BINDING_REFUSED_CLOSING);
+    }
     const [own] = await tx
       .select({ provider: billingAccounts.provider, id: billingAccounts.providerCustomerId })
       .from(billingAccounts)

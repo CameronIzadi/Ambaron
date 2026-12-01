@@ -5,6 +5,7 @@
 
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BINDING_REFUSED_CLOSING } from "../src/billing/store.js";
 import { billingAccounts } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { waitingLine } from "../src/deletion/deletions.js";
@@ -211,6 +212,46 @@ describe("the payment provider's step", () => {
     expect((await deletionRow(h, answer.deletionId))?.stuckAt).toEqual(h.clock.now());
     expect(payments(h).deletedAsked).toEqual([]);
     expect(await customerRow(h, buyer.customerId)).toBeDefined();
+  });
+
+  it("binds no provider customer after the door, so the provider's step cannot be passed by one made later", async () => {
+    const h = deletionApp(database);
+    const buyer = await textedBuyer(h);
+    // An upgrade asks the provider for its customer, and is still waiting when the door closes.
+    const fake = payments(h);
+    const ensure = fake.ensureCustomer.bind(fake);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let inside = () => {};
+    const reached = new Promise<void>((resolve) => {
+      inside = resolve;
+    });
+    fake.ensureCustomer = async (input) => {
+      inside();
+      await held;
+      return ensure(input);
+    };
+    const upgrade = h.ambaron.billing.providerCustomerFor(buyer.customerId);
+    await reached;
+    // The door closes and the provider's step finds no customer on record; the job stops there.
+    const stopped = deletionsOf(h, {
+      afterStep: (step) => {
+        if (step === "provider") {
+          throw new Error("stopped after the provider's step");
+        }
+      },
+    });
+    await expect(stopped.deleteBuyer(buyer.customerId)).rejects.toThrow();
+    release();
+    await expect(upgrade).rejects.toThrow(BINDING_REFUSED_CLOSING);
+    const bound = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(billingAccounts).where(eq(billingAccounts.customerId, buyer.customerId)),
+    );
+    expect(bound).toEqual([]);
+    expect((await h.ambaron.deletions.continueAll()).finished).toBeGreaterThanOrEqual(1);
+    expect(await customerRow(h, buyer.customerId)).toBeUndefined();
   });
 
   it("asks nothing when the reading fails, and waits as provider_unreachable", async () => {
