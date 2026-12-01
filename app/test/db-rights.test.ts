@@ -1,6 +1,7 @@
 // What a migrated database itself holds to: the run role and its rights, the kinds of
 // action every part of the runtime records, and which column only the owner role may set.
 
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { desc, eq, type SQL, sql } from "drizzle-orm";
 import type { PgliteDatabase } from "drizzle-orm/pglite";
@@ -10,7 +11,7 @@ import { failureText } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { RunRoleRefused } from "../src/db/run-role.js";
-import { ownerFaults } from "../src/db/schema/live.js";
+import { deletions, ownerFaults } from "../src/db/schema/live.js";
 import { dealerEmails, dealerThreads, passes, passNotices } from "../src/db/schema/pass.js";
 import {
   type ActionKind,
@@ -2845,5 +2846,82 @@ describe("the owner's faults (docs/owner.md)", () => {
       settledAt: new Date(),
     });
     expect(await refusal(write({ about: "2026-12-07" }))).toContain("owner_faults_once");
+  });
+});
+
+describe("a buyer's deletion (docs/deletion.md)", () => {
+  it("is closed to the run role: it can neither read nor write a deletion, its own buyer's included", async () => {
+    const scope = await newScope();
+    await systemRun(database.db, (tx) =>
+      tx.insert(deletions).values({ customerId: scope.customerId, requestedAt: new Date() }),
+    );
+    const attempts = [
+      () => scope.run((tx) => tx.select().from(deletions)),
+      () =>
+        scope.run((tx) =>
+          tx.insert(deletions).values({ customerId: scope.customerId, requestedAt: new Date() }),
+        ),
+      () => scope.run((tx) => tx.update(deletions).set({ waitingReason: "x" })),
+      () => scope.run((tx) => tx.delete(deletions)),
+    ];
+    for (const attempt of attempts) {
+      expect(await refusal(attempt())).toContain("permission denied");
+    }
+    const rights = await rightsOf("ambaron_app");
+    expect(rights.filter((line) => line.includes("deletions"))).toEqual([]);
+    const [table] = await rowsOf<{ secured: boolean; policies: number }>(sql`
+      select c.relrowsecurity as secured,
+             (select count(*)::int from pg_policies p where p.tablename = 'deletions') as policies
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relname = 'deletions'`);
+    expect(table).toEqual({ secured: true, policies: 0 });
+  });
+
+  it("lets the run role read customers.closing_at and never write it", async () => {
+    const scope = await newScope();
+    expect(
+      await refusal(scope.run((tx) => tx.update(customers).set({ closingAt: new Date() }))),
+    ).toContain("permission denied");
+    const rights = await rightsOf("ambaron_app");
+    expect(rights.filter((line) => line.includes("closing_at"))).toEqual([]);
+    const [seen] = await scope.run((tx) =>
+      tx.select({ closingAt: customers.closingAt }).from(customers),
+    );
+    expect(seen).toEqual({ closingAt: null });
+  });
+
+  it("holds the row, even for the owner, to its steps, its buyer while unfinished, fixed words and a hash's shape", async () => {
+    const write = (values: Partial<typeof deletions.$inferInsert>) =>
+      systemRun(database.db, async (tx) => {
+        const [buyer] = await tx.insert(customers).values({}).returning({ id: customers.id });
+        await tx
+          .insert(deletions)
+          .values({ customerId: buyer?.id ?? null, requestedAt: new Date(), ...values });
+      });
+    const done = { step: "done" as const, customerId: null, doneAt: new Date() };
+    for (const values of [
+      { step: "gone" as never },
+      { customerId: null },
+      { doneAt: new Date() },
+      { ...done, customerId: randomUUID() },
+      { ...done, doneAt: null },
+      { ...done, waitingReason: "provider_unreachable" },
+      { waitingReason: "Stripe said: No such customer cus_123" },
+      { waitingReason: "" },
+      { phoneHash: "+15555550123" },
+      { phoneHash: "A".repeat(64) },
+    ]) {
+      expect(await refusal(write(values)), JSON.stringify(values)).toContain("deletions_check");
+    }
+    await write({ waitingReason: "provider_unreachable", phoneHash: "a".repeat(64) });
+    await write(done);
+    // At most one unfinished deletion for a buyer.
+    const scope = await newScope();
+    const open = () =>
+      systemRun(database.db, (tx) =>
+        tx.insert(deletions).values({ customerId: scope.customerId, requestedAt: new Date() }),
+      );
+    await open();
+    expect(await refusal(open())).toContain("deletions_one_open");
   });
 });

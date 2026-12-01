@@ -2,7 +2,8 @@
 // provider interface"). This is Ambaron being paid. It has nothing to do with PAY_ON_BEHALF
 // and propose_payment, where the agent would pay someone else for the buyer.
 //
-// The buyer pays on the provider's own page: card details never touch Ambaron.
+// The buyer pays on the provider's own page, and changes a card in the provider's own fields
+// on the card page, which talk to the provider and not to us: card details never touch Ambaron.
 
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Plan } from "../db/schema.js";
@@ -27,15 +28,77 @@ export interface PaymentsAdapter {
     customerRef: string;
     idempotencyKey: string;
     providerCustomerId: string;
-  }): Promise<{ url: string; sessionId: string }>;
-  /** The provider's own page for cancelling or changing the card. */
-  createPortal(input: { providerCustomerId: string }): Promise<{ url: string }>;
+    /**
+     * Where the provider sends the buyer back to, as paths on our own site joined to the
+     * adapter's return address (`checkReturnPath`). Left out, both are that address itself.
+     */
+    returnTo?: CheckoutReturn | undefined;
+  }): Promise<MadeCheckout>;
+  /**
+   * What the provider says of one checkout for Plus now (docs/billing.md, "Managing Plus on the
+   * account page"): open with its page, complete, or expired. Refused in fixed words, never
+   * answered, when it is not this customer's or not a subscription's.
+   */
+  readCheckout(input: { providerCustomerId: string; sessionId: string }): Promise<CheckoutPresent>;
   /**
    * What the provider says of this customer now: Plus if any of their subscriptions is in a
    * state that gives it. Deliveries arrive in no promised order and are retried for days, so
-   * a change of plan follows this answer, not the delivery that prompted it.
+   * a change of plan follows this answer, not the delivery that prompted it. With none that
+   * gives Plus, it names the newest whose payment is overdue and may still be collected
+   * (`past_due` or `unpaid`) ahead of ended ones, so the account page can cancel it.
    */
   presentState(input: { providerCustomerId: string }): Promise<PresentState>;
+  /**
+   * Sets whether one subscription of this customer's ends at the end of its paid period
+   * (docs/billing.md, "Managing Plus on the account page"). One request, with no idempotency
+   * key: it sets one flag to one value, so a second does nothing more, and a key would answer a
+   * later, different press with the first one's answer. Refused in fixed words when the
+   * provider's answer names another subscription or another customer.
+   */
+  setEndAtPeriodEnd(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    end: boolean;
+  }): Promise<{ endsAtPeriodEnd: boolean }>;
+  /**
+   * Cancels one subscription of this customer's at once (docs/billing.md, "Managing Plus on the
+   * account page"): used only for one whose payment is overdue, so the provider stops trying to
+   * collect it. One request, with no idempotency key: cancelling a cancelled subscription is
+   * refused and changes nothing. Refused in fixed words when the answer does not name that
+   * subscription and that customer, or does not say it is cancelled.
+   */
+  cancelNow(input: { providerCustomerId: string; providerSubscriptionId: string }): Promise<void>;
+  /**
+   * One subscription of this customer's as the provider says it is now: the card it charges (its
+   * own default, or null when it has none of its own) and the provider's word for its state (null
+   * when the answer has none). Refused in fixed words when the answer is not that subscription or
+   * not that customer's. A cancel at once is confirmed by this read of the subscription itself.
+   */
+  readSubscription(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+  }): Promise<{ paymentMethodId: string | null; status: string | null }>;
+  /**
+   * Starts a set-up of a card, by card only, for this customer at the provider, tagged as ours
+   * for Plus's card (`readCardSetup`'s `ours`). The client secret is what the provider's own
+   * fields need on the card page: it is never logged and never in an error.
+   */
+  createCardSetup(input: {
+    providerCustomerId: string;
+    customerRef: string;
+  }): Promise<{ setupId: string; clientSecret: string }>;
+  /** What the provider says of one card set-up now. Refuses an id not in `CARD_SETUP_ID`'s shape. */
+  readCardSetup(input: { setupId: string }): Promise<CardSetupState>;
+  /**
+   * Makes a card the one this subscription charges (its own default, which wins over the
+   * customer's). Refused in fixed words when the answer does not name that subscription, that
+   * customer and that card.
+   */
+  setSubscriptionCard(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    paymentMethodId: string;
+  }): Promise<void>;
   /**
    * A checkout page for one Buying Pass: a one-time payment of the pass's price, always for the
    * provider customer the buyer is bound to, with the provider's own field for a promotion code
@@ -62,6 +125,22 @@ export interface PaymentsAdapter {
    */
   presentPass(input: { providerCustomerId: string; sessionId: string }): Promise<PassPresent>;
   /**
+   * Deletes the provider's customer, which ends any running subscription at once. ONE request,
+   * never a second. Resolves only when the provider answered that this customer is deleted.
+   * Throws PaymentsError WITH a status when the provider refused with a reason, an id it does not
+   * know among them, and WITHOUT a status when the outcome is unknown (not reached, no answer in
+   * time, or an answer that settles nothing, such as a server error): the caller then reads
+   * customerPresence to find out (docs/billing.md, "Deleting the provider's customer").
+   */
+  deleteCustomer(input: { providerCustomerId: string }): Promise<void>;
+  /**
+   * Whether the provider still has the customer: "gone" only when the provider says this
+   * customer is deleted; "not_known" for an id the provider does not know, which is never taken
+   * for gone (a key for another account or mode answers every id so, while the real customer may
+   * still be charged). Throws PaymentsError when it could not be read.
+   */
+  customerPresence(input: { providerCustomerId: string }): Promise<CustomerPresence>;
+  /**
    * Refunds one payment, for the amount given, under our own key, so a repeat of the same key is
    * the same refund (docs/pass.md, rule 12). The amount is always given: a request without one
    * does not exist. Throws PaymentsRefused when the provider clearly refused and refunded
@@ -78,6 +157,18 @@ export interface PaymentsAdapter {
   /** Every refund the provider holds of one payment, newest first. */
   listRefunds(input: { providerPaymentId: string }): Promise<ProviderRefundRecord[]>;
 }
+
+/** What the provider says of one of its customers: see `customerPresence`. */
+export type CustomerPresence = "present" | "gone" | "not_known";
+
+/**
+ * How the stand-in answers `deleteCustomer` while a test has set it (`FakePayments.deleteOutcome`):
+ * - "refuse": throws with this status and code, and deletes nothing;
+ * - "unknown": throws with no status, and deletes the customer when `tookEffect` is true.
+ */
+export type FakeDeleteOutcome =
+  | { kind: "refuse"; status: number; code?: number | undefined }
+  | { kind: "unknown"; tookEffect: boolean };
 
 /**
  * A pass checkout as the provider made it: its page and id, and what the provider says the
@@ -132,14 +223,90 @@ export type PassPresent =
       capturedCents: number;
     };
 
+/** A checkout for Plus as the provider made it. */
+export interface MadeCheckout {
+  url: string;
+  sessionId: string;
+  /** When the provider says it stops being payable (Stripe's `expires_at`). */
+  expiresAt: Date;
+}
+
+/**
+ * A checkout for Plus as the provider gives it now.
+ * - "open": it can still be paid, at `url`.
+ * - "complete": the buyer finished it, so a subscription was made (its payment may still be
+ *   settling). It cannot be paid again.
+ * - "expired": it can no longer be paid, and was not.
+ */
+export type CheckoutPresent =
+  | { status: "open"; url: string }
+  | { status: "complete" }
+  | { status: "expired" };
+
 /** A provider customer's plan as the provider gives it now. */
 export interface PresentState {
   plan: Plan;
-  /** The subscription that gives Plus, or else the latest one; null when they have none. */
+  /**
+   * The subscription that gives Plus; or else the newest whose payment is overdue; or else the
+   * newest of the rest; null when they have none.
+   */
   providerSubscriptionId: string | null;
   /** The provider's word for that subscription's state, or "none". */
   status: string;
+  /** That subscription ends at the end of its paid period. False when there is none. */
+  endsAtPeriodEnd: boolean;
+  /** When that subscription's paid period ends, or null when there is none or it cannot be read. */
+  periodEndsAt: Date | null;
 }
+
+/** The stand-in's requests whose answer a test can make it lose (`FakePayments.loseNext`). */
+export type LosableCall = "setEndAtPeriodEnd" | "setSubscriptionCard" | "cancelNow";
+
+/** What a test tells the stand-in of a customer: the period's two facts may be left out. */
+export type StandInPresent = Omit<PresentState, "endsAtPeriodEnd" | "periodEndsAt"> &
+  Partial<Pick<PresentState, "endsAtPeriodEnd" | "periodEndsAt">>;
+
+/** Where a checkout sends the buyer back to: two paths on our own site. */
+export interface CheckoutReturn {
+  successPath: string;
+  cancelPath: string;
+}
+
+/**
+ * A path on our own site: one `/` and then printable characters, never `//` or `/\`, which a
+ * browser reads as another host. Anything else is refused in fixed words before a request is
+ * made, by the Stripe adapter and the stand-in alike.
+ */
+export function checkReturnPath(path: string): string {
+  if (!/^\/(?![/\\])[!-~]*$/.test(path) || path.includes("\\") || path.length > 200) {
+    throw new PaymentsError("a checkout's return path is not a path on our own site");
+  }
+  return path;
+}
+
+/**
+ * The shape of a card set-up's id, Stripe's (`seti_` and then letters, digits and
+ * underscores). The stand-in makes its ids in it too. An id from a form that is not in it is
+ * refused before anything is asked.
+ */
+export const CARD_SETUP_ID = /^seti_[A-Za-z0-9_]{1,195}$/;
+
+/** A card set-up as the provider gives it now. */
+export interface CardSetupState {
+  /** The provider customer the set-up is for, or null when it names none. */
+  providerCustomerId: string | null;
+  /** The provider's word for its state: "succeeded" once the card is taken. */
+  status: string;
+  /** The card it took, or null before it has one. */
+  paymentMethodId: string | null;
+  /** True only when it carries our own tag for Plus's card: one this code made. */
+  ours: boolean;
+  /** Our own id for the buyer it was made for, as its metadata says, or null when it says none. */
+  customerRef: string | null;
+}
+
+/** What the tag on a card set-up of ours says, under `ambaron_use`. */
+export const CARD_SETUP_USE = "plus_card";
 
 /**
  * What an adapter throws. Its message is fixed wording set in the adapter, and it carries the
@@ -208,19 +375,79 @@ export class FakePayments implements PaymentsAdapter {
     providerCustomerId: string;
     url: string;
     sessionId: string;
+    expiresAt: Date;
+    /** The return paths asked for, when any were. */
+    returnTo?: CheckoutReturn | undefined;
   }[] = [];
+  /**
+   * What the stand-in says of each checkout for Plus now, by its session id: open when made, and
+   * changed by a test to stand for one paid ("complete") or run out ("expired").
+   */
+  readonly checkoutStates = new Map<string, "open" | "complete" | "expired">();
+  /** Every checkout for Plus asked about, oldest first, by its session id. */
+  readonly checkoutsAsked: string[] = [];
+  /** How long a new checkout for Plus can be paid: Stripe's default of a day. */
+  checkoutLifeMinutes = 24 * 60;
+  /**
+   * The stand-in's clock, from which a new checkout's end is worked out. A test sets it to its
+   * own clock to make a checkout's stored time pass.
+   */
+  now: () => Date = () => new Date();
+  /** Every request to cancel a subscription at once, oldest first. */
+  readonly cancelRequests: { providerCustomerId: string; providerSubscriptionId: string }[] = [];
+  /**
+   * What the stand-in says of a subscription that is not a customer's present one, by its id: set
+   * by a cancel at once, and by a test to stand for a subscription the plan's lookup no longer
+   * names. A customer's present one is answered from `present`.
+   */
+  readonly subscriptionStates = new Map<string, { providerCustomerId: string; status: string }>();
   /** Every customer of the stand-in's asked for, oldest first, one entry for each ask. */
   readonly customersAsked: { customerRef: string; providerCustomerId: string }[] = [];
-  /** Every portal page made, oldest first. */
-  readonly portals: { providerCustomerId: string; url: string }[] = [];
   /** Set by a test to make the next calls fail as a provider that is down would. */
   failing = false;
   /**
    * What the stand-in says of each of its customers now, set by a test. A customer with none
    * set is one it cannot answer for, as a provider that is down: the plan stays as it is and
-   * housekeeping asks again.
+   * housekeeping asks again. The two facts about the period may be left out, and are then
+   * answered as a subscription that renews and whose end is not known.
    */
-  readonly present = new Map<string, PresentState>();
+  readonly present = new Map<string, StandInPresent>();
+  /** Every request to set whether a subscription ends at its period's end, oldest first. */
+  readonly endRequests: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    end: boolean;
+  }[] = [];
+  /**
+   * Every card set-up the stand-in made, by its id. A new one waits for a card
+   * (`requires_payment_method`); `finishCardSetup` gives it one, and a test may change any
+   * entry, to stand for a set-up something else made (`ours` false).
+   */
+  readonly cardSetups = new Map<
+    string,
+    {
+      providerCustomerId: string;
+      customerRef: string;
+      clientSecret: string;
+      status: string;
+      paymentMethodId: string | null;
+      ours: boolean;
+    }
+  >();
+  /** Every request to change a subscription's card, oldest first. */
+  readonly cardRequests: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    paymentMethodId: string;
+  }[] = [];
+  /** The card each subscription charges, by the subscription's id, as the requests left it. */
+  readonly subscriptionCards = new Map<string, string>();
+  /**
+   * Set by a test to make exactly the next call of that name fail as a request whose answer
+   * was lost: with no status, after making its change when `took`, before it otherwise. The
+   * outcome of such a request is unknown to its caller, which must find it out by asking.
+   */
+  loseNext: { call: LosableCall; took: boolean } | undefined;
   /** Every customer whose present state was asked for, oldest first. */
   readonly presentAsked: string[] = [];
   /** Every pass checkout made, oldest first. A second ask with the same key gets the first back. */
@@ -246,6 +473,28 @@ export class FakePayments implements PaymentsAdapter {
    */
   passPriceCents = 19_900;
   passCurrency = "usd";
+  /**
+   * The customers the stand-in has deleted. A test adds one to stand for a customer deleted
+   * earlier: Stripe answers it as deleted. Every id in neither this nor `unknownCustomers` is a
+   * customer the stand-in has.
+   */
+  readonly deletedCustomers = new Set<string>();
+  /**
+   * The ids the stand-in does not know, as Stripe answers every id under a key for another
+   * account or mode: their presence is "not_known", and a delete of one is refused with 404.
+   */
+  readonly unknownCustomers = new Set<string>();
+  /** Every customer asked to be deleted, oldest first, one entry for each ask. */
+  readonly deletedAsked: string[] = [];
+  /** Every customer whose presence was asked for, oldest first. */
+  readonly presenceAsked: string[] = [];
+  /**
+   * Set by a test to script every delete while it is set (FakeDeleteOutcome). Unset, a delete
+   * works, and one of a customer already deleted resolves too.
+   */
+  deleteOutcome: FakeDeleteOutcome | undefined = undefined;
+  /** Runs while a delete is still at the "provider", before it answers. For tests. */
+  whileDeleting: (() => Promise<void>) | undefined = undefined;
   /**
    * Every refund asked for, oldest first, with the refund it made when it made one: a repeat of
    * a key that answered is listed too, as a call Stripe received.
@@ -300,36 +549,290 @@ export class FakePayments implements PaymentsAdapter {
     customerRef: string;
     idempotencyKey: string;
     providerCustomerId: string;
-  }): Promise<{ url: string; sessionId: string }> {
+    returnTo?: CheckoutReturn | undefined;
+  }): Promise<MadeCheckout> {
+    if (input.returnTo) {
+      checkReturnPath(input.returnTo.successPath);
+      checkReturnPath(input.returnTo.cancelPath);
+    }
     if (this.failing) {
       throw new PaymentsError("the stand-in payment provider is set to fail", { status: 503 });
     }
     const earlier = this.checkouts.find((entry) => entry.idempotencyKey === input.idempotencyKey);
     if (earlier) {
-      return { url: earlier.url, sessionId: earlier.sessionId };
+      return { url: earlier.url, sessionId: earlier.sessionId, expiresAt: earlier.expiresAt };
     }
     const sessionId = `cs_test_${randomBytes(16).toString("hex")}`;
     const url = `https://${this.host}/checkout/${sessionId}`;
-    this.checkouts.push({ ...input, url, sessionId });
-    return { url, sessionId };
+    // Whole seconds, as Stripe's `expires_at` is.
+    const expiresAt = new Date(
+      Math.floor((this.now().getTime() + this.checkoutLifeMinutes * 60_000) / 1000) * 1000,
+    );
+    this.checkouts.push({ ...input, url, sessionId, expiresAt });
+    this.checkoutStates.set(sessionId, "open");
+    return { url, sessionId, expiresAt };
   }
 
-  async createPortal(input: { providerCustomerId: string }): Promise<{ url: string }> {
-    if (this.failing) {
-      throw new PaymentsError("the stand-in payment provider is set to fail", { status: 503 });
+  async readCheckout(input: {
+    providerCustomerId: string;
+    sessionId: string;
+  }): Promise<CheckoutPresent> {
+    this.checkoutsAsked.push(input.sessionId);
+    const made = this.checkouts.find((entry) => entry.sessionId === input.sessionId);
+    const state = this.checkoutStates.get(input.sessionId);
+    if (this.failing || !made || !state) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
     }
-    const url = `https://${this.host}/portal/${randomBytes(16).toString("hex")}`;
-    this.portals.push({ providerCustomerId: input.providerCustomerId, url });
-    return { url };
+    // As the Stripe adapter refuses a checkout whose customer is not the bound one.
+    if (made.providerCustomerId !== input.providerCustomerId) {
+      throw new PaymentsError("the checkout is not for the buyer's provider customer");
+    }
+    return state === "open" ? { status: "open", url: made.url } : { status: state };
   }
 
+  /**
+   * A deleted customer is answered as Stripe's list of subscriptions would answer it: Stripe's
+   * reference says deleting a customer cancels its active subscriptions at once, and that a
+   * canceled subscription is still listed, "including those belonging to deleted customers". So
+   * it is free, naming the subscription a test set for it as canceled, or none when it set none.
+   */
   async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
     this.presentAsked.push(input.providerCustomerId);
+    const state = this.present.get(input.providerCustomerId);
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    if (this.deletedCustomers.has(input.providerCustomerId)) {
+      const subscription = state?.providerSubscriptionId ?? null;
+      return {
+        plan: "free",
+        providerSubscriptionId: subscription,
+        status: subscription === null ? "none" : "canceled",
+        endsAtPeriodEnd: false,
+        periodEndsAt: null,
+      };
+    }
+    if (!state) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    return { endsAtPeriodEnd: false, periodEndsAt: null, ...state };
+  }
+
+  async setEndAtPeriodEnd(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    end: boolean;
+  }): Promise<{ endsAtPeriodEnd: boolean }> {
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider is set to fail");
+    }
+    this.endRequests.push({ ...input });
+    const lost = this.takeLost("setEndAtPeriodEnd");
+    if (lost && !lost.took) {
+      throw new PaymentsError("the stand-in payment provider lost the answer");
+    }
+    const state = this.present.get(input.providerCustomerId);
+    // As Stripe: a subscription that is not this customer's present one is not one to change.
+    if (!state || state.providerSubscriptionId !== input.providerSubscriptionId) {
+      throw new PaymentsError("Stripe refused the request", { status: 404, code: 4 });
+    }
+    this.present.set(input.providerCustomerId, { ...state, endsAtPeriodEnd: input.end });
+    if (lost) {
+      throw new PaymentsError("the stand-in payment provider lost the answer");
+    }
+    return { endsAtPeriodEnd: input.end };
+  }
+
+  async cancelNow(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+  }): Promise<void> {
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider is set to fail");
+    }
+    this.cancelRequests.push({ ...input });
+    const lost = this.takeLost("cancelNow");
+    if (lost && !lost.took) {
+      throw new PaymentsError("the stand-in payment provider lost the answer");
+    }
+    const state = this.present.get(input.providerCustomerId);
+    // As Stripe: only this customer's present subscription, and not one already cancelled.
+    if (
+      !state ||
+      state.providerSubscriptionId !== input.providerSubscriptionId ||
+      state.status === "canceled"
+    ) {
+      throw new PaymentsError("Stripe refused the request", { status: 400, code: 4 });
+    }
+    // Cancelled at once: no plan, and nothing left to end at a period's end.
+    this.present.set(input.providerCustomerId, {
+      ...state,
+      plan: "free",
+      status: "canceled",
+      endsAtPeriodEnd: false,
+    });
+    this.subscriptionStates.set(input.providerSubscriptionId, {
+      providerCustomerId: input.providerCustomerId,
+      status: "canceled",
+    });
+    if (lost) {
+      throw new PaymentsError("the stand-in payment provider lost the answer");
+    }
+  }
+
+  async readSubscription(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+  }): Promise<{ paymentMethodId: string | null; status: string | null }> {
     const state = this.present.get(input.providerCustomerId);
     if (this.failing || !state) {
       throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
     }
-    return { ...state };
+    const paymentMethodId = this.subscriptionCards.get(input.providerSubscriptionId) ?? null;
+    if (state.providerSubscriptionId === input.providerSubscriptionId) {
+      return { paymentMethodId, status: state.status };
+    }
+    const other = this.subscriptionStates.get(input.providerSubscriptionId);
+    // As Stripe: a subscription the stand-in does not know, or another customer's, is not found.
+    if (!other || other.providerCustomerId !== input.providerCustomerId) {
+      throw new PaymentsError("Stripe refused the request", { status: 404, code: 4 });
+    }
+    return { paymentMethodId, status: other.status };
+  }
+
+  async createCardSetup(input: {
+    providerCustomerId: string;
+    customerRef: string;
+  }): Promise<{ setupId: string; clientSecret: string }> {
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider is set to fail");
+    }
+    const setupId = `seti_standin${randomBytes(12).toString("hex")}`;
+    const clientSecret = `${setupId}_secret_${randomBytes(12).toString("hex")}`;
+    this.cardSetups.set(setupId, {
+      providerCustomerId: input.providerCustomerId,
+      customerRef: input.customerRef,
+      clientSecret,
+      status: "requires_payment_method",
+      paymentMethodId: null,
+      ours: true,
+    });
+    return { setupId, clientSecret };
+  }
+
+  /** As the buyer's card being taken on the provider's own fields: the set-up succeeds with it. */
+  finishCardSetup(setupId: string, paymentMethodId: string): void {
+    const setup = this.cardSetups.get(setupId);
+    if (!setup) {
+      throw new Error("the stand-in made no card set-up with that id");
+    }
+    this.cardSetups.set(setupId, { ...setup, status: "succeeded", paymentMethodId });
+  }
+
+  async readCardSetup(input: { setupId: string }): Promise<CardSetupState> {
+    if (!CARD_SETUP_ID.test(input.setupId)) {
+      throw new PaymentsError("the card set-up id is not in the provider's shape");
+    }
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider is set to fail");
+    }
+    const setup = this.cardSetups.get(input.setupId);
+    if (!setup) {
+      throw new PaymentsError("Stripe refused the request", { status: 404, code: 4 });
+    }
+    return {
+      providerCustomerId: setup.providerCustomerId,
+      status: setup.status,
+      paymentMethodId: setup.paymentMethodId,
+      ours: setup.ours,
+      customerRef: setup.customerRef,
+    };
+  }
+
+  async setSubscriptionCard(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    paymentMethodId: string;
+  }): Promise<void> {
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider is set to fail");
+    }
+    this.cardRequests.push({ ...input });
+    const lost = this.takeLost("setSubscriptionCard");
+    if (lost && !lost.took) {
+      throw new PaymentsError("the stand-in payment provider lost the answer");
+    }
+    const state = this.present.get(input.providerCustomerId);
+    // As Stripe: the subscription must be this customer's, and the card one it took for them.
+    const taken = [...this.cardSetups.values()].some(
+      (setup) =>
+        setup.providerCustomerId === input.providerCustomerId &&
+        setup.status === "succeeded" &&
+        setup.paymentMethodId === input.paymentMethodId,
+    );
+    if (!state || state.providerSubscriptionId !== input.providerSubscriptionId || !taken) {
+      throw new PaymentsError("Stripe refused the request", { status: 400, code: 4 });
+    }
+    this.subscriptionCards.set(input.providerSubscriptionId, input.paymentMethodId);
+    if (lost) {
+      throw new PaymentsError("the stand-in payment provider lost the answer");
+    }
+  }
+
+  /** The lost answer set for this call, used up by taking it. */
+  private takeLost(call: LosableCall) {
+    const lost = this.loseNext;
+    if (lost?.call !== call) {
+      return undefined;
+    }
+    this.loseNext = undefined;
+    return lost;
+  }
+
+  /**
+   * Deletes the stand-in's customer, as `deleteOutcome` scripts it. `failing` is a provider that
+   * is down: the outcome is unknown (no status) and nothing is deleted.
+   */
+  async deleteCustomer(input: { providerCustomerId: string }): Promise<void> {
+    this.deletedAsked.push(input.providerCustomerId);
+    if (this.whileDeleting) {
+      await this.whileDeleting();
+    }
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider did not answer");
+    }
+    if (this.unknownCustomers.has(input.providerCustomerId)) {
+      throw new PaymentsError("Stripe refused the request", { status: 404 });
+    }
+    const outcome = this.deleteOutcome;
+    if (outcome?.kind === "refuse") {
+      throw new PaymentsError("Stripe refused the request", {
+        status: outcome.status,
+        code: outcome.code,
+      });
+    }
+    if (outcome?.kind === "unknown") {
+      if (outcome.tookEffect) {
+        this.deletedCustomers.add(input.providerCustomerId);
+      }
+      throw new PaymentsError("the stand-in payment provider did not answer");
+    }
+    this.deletedCustomers.add(input.providerCustomerId);
+  }
+
+  /**
+   * "not_known" for a customer in `unknownCustomers`, "gone" for one in `deletedCustomers`, and
+   * "present" for any other.
+   */
+  async customerPresence(input: { providerCustomerId: string }): Promise<CustomerPresence> {
+    this.presenceAsked.push(input.providerCustomerId);
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    if (this.unknownCustomers.has(input.providerCustomerId)) {
+      return "not_known";
+    }
+    return this.deletedCustomers.has(input.providerCustomerId) ? "gone" : "present";
   }
 
   async createPassCheckout(input: {

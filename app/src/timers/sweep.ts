@@ -32,6 +32,7 @@ import {
   timers,
 } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
+import { isClosing } from "../deletion/closing.js";
 import type { IngestResult } from "../events/router.js";
 import type { InboundEvent } from "../events/types.js";
 import { StillLookingData } from "./handlers.js";
@@ -292,7 +293,8 @@ export class TimerSweep {
         })
         .from(searches)
         .innerJoin(customers, eq(customers.id, searches.customerId))
-        .where(eq(searches.status, "active"))
+        // A buyer being deleted is planned nothing (docs/deletion.md).
+        .where(and(eq(searches.status, "active"), isNull(customers.closingAt)))
         .groupBy(searches.customerId, customers.timezone, customers.unaskedOffAt)
         .having(
           sql`bool_or(${searches.idleAskedAt} is not null) or coalesce(${lastText}, min(${searches.createdAt})) <= ${quietSince.toISOString()}::timestamptz or bool_or(${inStretch})`,
@@ -321,6 +323,10 @@ export class TimerSweep {
     idle: IdleSettings,
   ): Promise<number> {
     await lockCustomer(tx, buyer.customerId);
+    // A door that closed since the pass found this buyer: nothing is planned (docs/deletion.md).
+    if (await isClosing(tx, buyer.customerId)) {
+      return 0;
+    }
     const running = await tx
       .select({ id: searches.id, idleAskedAt: searches.idleAskedAt, createdAt: searches.createdAt })
       .from(searches)
@@ -643,7 +649,8 @@ export class TimerSweep {
         .select({ customerId: timers.customerId, timezone: customers.timezone })
         .from(timers)
         .innerJoin(customers, eq(timers.customerId, customers.id))
-        .where(and(isNull(timers.raisedAt), lte(timers.dueAt, now)))
+        // A buyer being deleted is raised nothing (docs/deletion.md).
+        .where(and(isNull(timers.raisedAt), lte(timers.dueAt, now), isNull(customers.closingAt)))
         .groupBy(timers.customerId, customers.timezone)
         .orderBy(sql`min(${timers.dueAt})`, asc(timers.customerId))
         .limit(TIMER_LIMITS.customersPerPass);

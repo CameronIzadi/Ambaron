@@ -20,7 +20,8 @@
  * customer and the Plus price, and its page's address passed the check of Stripe's hosts
  * (`paymentPage`); the buyer paid on that page with Stripe's published test card;
  * `GET /v1/subscriptions` read the present state, and the plan became Plus; and
- * `POST /v1/billing_portal/sessions` made a portal page. About a dozen deliveries, forwarded by
+ * `POST /v1/billing_portal/sessions` made a portal page (a call removed on 2026-12-01, when Plus
+ * came to be managed on the account page). About a dozen deliveries, forwarded by
  * Stripe's command-line tool, version 1.55.15 (`stripe listen --all-snapshot --forward-to
  * localhost:3000/webhooks/stripe`) and signed with that listener's secret, passed
  * `verifyStripeSignature`; `readStripeEvent` took three as prompts to ask and the rest as
@@ -48,12 +49,45 @@
  * `presentPass` expands (`payment_intent.latest_charge`) and the reading of the deliveries about a
  * pass's payment, written the same day from "Create a refund", "The Charge object", "The
  * PaymentIntent object", "The Dispute object" and the guide "Refund and cancel payments".
+ *
+ * THE CALLS THAT MANAGE PLUS ON THE ACCOUNT PAGE HAVE MET NO LIVE SERVICE, in test mode or live:
+ * `setEndAtPeriodEnd`, `cancelNow`, `createCardSetup`, `readCardSetup`, `readSubscription`,
+ * `setSubscriptionCard`, `readCheckout`, the return paths and `expires_at` of `createCheckout`,
+ * the two facts about the period read by `presentState` (from the Plus price's item) and its
+ * choice of an overdue subscription, and `readCardSetupPrompt`. They were written on 2026-12-01
+ * from Stripe's pages as read that day on docs.stripe.com: "Cancel subscriptions"
+ * (`cancel_at_period_end` true, and false to undo it before the period ends; `DELETE
+ * /v1/subscriptions/{id}` to cancel at once, after which the subscription's open and draft
+ * invoices have `auto_advance` set to false, which pauses their automatic collection), "The
+ * Checkout Session object" (`status` open, complete or expired; `expires_at`; `url`, present
+ * only while the session is active), the Subscription object (`cancel_at_period_end`, and
+ * `default_payment_method`, which takes precedence over the customer's
+ * `invoice_settings.default_payment_method`), the changelog of `2025-03-31.basil` (the
+ * period's end moved from the subscription to each item, `items.data.current_period_end`),
+ * "Save and reuse payment methods" (a SetupIntent for a customer, confirmed by Stripe.js, which
+ * saves the card to the customer and does not make it the default), and "Idempotent requests".
+ * The name of the delivery `setup_intent.succeeded` was not on a page read that day. Only the
+ * tests' own fetch has answered them.
+ *
+ * DELETING THE CUSTOMER HAS MET NO LIVE SERVICE: `deleteCustomer` (`DELETE /v1/customers/{id}`)
+ * and `customerPresence` (`GET /v1/customers/{id}`) were written on 2026-12-01 from Stripe's API
+ * reference as read that day on docs.stripe.com: "Delete a customer", "Retrieve a customer",
+ * "Idempotent requests", "Errors", "Error codes", "Advanced error handling" and "List
+ * subscriptions" (docs/billing.md, "Deleting the provider's customer"). Only the tests' own
+ * fetch has answered them. A buyer's deletion calls them (src/deletion/deletions.ts).
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { PAYMENT_PAGE_HOSTS, redactInbound } from "../secrets/redact.js";
 import {
+  CARD_SETUP_ID,
+  CARD_SETUP_USE,
+  type CardSetupState,
+  type CheckoutPresent,
+  type CheckoutReturn,
+  checkReturnPath,
+  type MadeCheckout,
   type PassCheckout,
   type PassPresent,
   type PaymentsAdapter,
@@ -108,7 +142,10 @@ export interface StripePaymentsOptions {
   pricePlus: string;
   /** The id of the Buying Pass's one-time price. Left out, no pass checkout can be made. */
   pricePass?: string | undefined;
-  /** Where the buyer is sent back to after the checkout or the portal: the website. */
+  /**
+   * The website's address. The buyer is sent back to it after a checkout, or to a path on it
+   * when the checkout names one (`returnTo`).
+   */
   returnUrl: string;
   /** Defaults to https://api.stripe.com */
   baseUrl?: string;
@@ -146,10 +183,19 @@ export class StripePayments implements PaymentsAdapter {
     customerRef: string;
     idempotencyKey: string;
     providerCustomerId: string;
-  }): Promise<{ url: string; sessionId: string }> {
+    returnTo?: CheckoutReturn | undefined;
+  }): Promise<MadeCheckout> {
     if (!STRIPE_ID.test(input.providerCustomerId)) {
       throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
     }
+    // Paths on our own site only, joined to the website's address: a checkout never sends the
+    // buyer anywhere else.
+    const back = (path: string | undefined) =>
+      path === undefined
+        ? this.options.returnUrl
+        : `${this.options.returnUrl.replace(/\/$/, "")}${checkReturnPath(path)}`;
+    const successUrl = back(input.returnTo?.successPath);
+    const cancelUrl = back(input.returnTo?.cancelPath);
     const form = new URLSearchParams({
       mode: "subscription",
       // Always the buyer's own customer: without it Stripe makes a new customer for every
@@ -161,11 +207,13 @@ export class StripePayments implements PaymentsAdapter {
       // buyer a delivery is about is the stored binding's to say (docs/billing.md, rule 8).
       client_reference_id: input.customerRef,
       [`subscription_data[metadata][${CUSTOMER_METADATA_KEY}]`]: input.customerRef,
-      success_url: this.options.returnUrl,
-      cancel_url: this.options.returnUrl,
+      success_url: successUrl,
+      cancel_url: cancelUrl,
     });
     const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
-    const read = z.object({ id: z.string().regex(STRIPE_ID), url: z.string() }).safeParse(answer);
+    const read = z
+      .object({ id: z.string().regex(STRIPE_ID), url: z.string(), expires_at: z.unknown() })
+      .safeParse(answer);
     if (!read.success) {
       throw new PaymentsError("Stripe's checkout answer could not be read");
     }
@@ -173,43 +221,252 @@ export class StripePayments implements PaymentsAdapter {
     if (!url) {
       throw new PaymentsError("Stripe's checkout answer named a page not on its own hosts");
     }
-    return { url, sessionId: read.data.id };
+    // When it stops being payable: the billing code makes no second checkout before then.
+    const expiresAt = epochSeconds(read.data.expires_at);
+    if (!expiresAt) {
+      throw new PaymentsError("Stripe's checkout answer could not be read");
+    }
+    return { url, sessionId: read.data.id, expiresAt };
   }
 
-  async createPortal(input: { providerCustomerId: string }): Promise<{ url: string }> {
+  /**
+   * One checkout for Plus as Stripe says it is now (`GET /v1/checkout/sessions/{id}`): open, with
+   * its page (Stripe gives the page only while it is open, held to Stripe's hosts as a new one's
+   * is), complete or expired. The answer must be the session asked about, for the bound
+   * customer, and in `mode=subscription`, or it is refused in fixed words.
+   */
+  async readCheckout(input: {
+    providerCustomerId: string;
+    sessionId: string;
+  }): Promise<CheckoutPresent> {
+    checkIds(input);
+    const answer = await this.request("GET", `/v1/checkout/sessions/${input.sessionId}`);
+    const read = PlusSession.safeParse(answer);
+    if (!read.success || read.data.id !== input.sessionId) {
+      throw new PaymentsError("Stripe's checkout answer could not be read");
+    }
+    if (read.data.customer !== input.providerCustomerId) {
+      throw new PaymentsError("the checkout is not for the buyer's provider customer");
+    }
+    if (read.data.mode !== "subscription") {
+      throw new PaymentsError("the checkout is not a subscription");
+    }
+    if (read.data.status === "complete" || read.data.status === "expired") {
+      return { status: read.data.status };
+    }
+    const url =
+      read.data.status === "open" && read.data.url ? paymentPage(read.data.url) : undefined;
+    if (!url) {
+      throw new PaymentsError("Stripe's checkout answer could not be read");
+    }
+    return { status: "open", url };
+  }
+
+  /**
+   * Sets `cancel_at_period_end` on one subscription (`POST /v1/subscriptions/{id}`): true ends
+   * Plus at the end of the paid period, false undoes that before it ends. No idempotency key:
+   * the request sets one flag to one value, so a second does nothing more, and a key would make
+   * Stripe answer a later press the other way with the first press's saved answer. The answer
+   * must name the same subscription and customer, or it is refused, and what it says of the
+   * flag is returned.
+   */
+  async setEndAtPeriodEnd(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    end: boolean;
+  }): Promise<{ endsAtPeriodEnd: boolean }> {
+    checkSubscriptionIds(input);
+    const form = new URLSearchParams({ cancel_at_period_end: input.end ? "true" : "false" });
+    const answer = await this.post(`/v1/subscriptions/${input.providerSubscriptionId}`, form);
+    const read = UpdatedSubscription.safeParse(answer);
+    if (!read.success) {
+      throw new PaymentsError("Stripe's subscription answer could not be read");
+    }
+    if (
+      read.data.id !== input.providerSubscriptionId ||
+      read.data.customer !== input.providerCustomerId
+    ) {
+      throw new PaymentsError(
+        "Stripe's subscription answer named another subscription or customer",
+      );
+    }
+    return { endsAtPeriodEnd: read.data.cancel_at_period_end === true };
+  }
+
+  /**
+   * Cancels one subscription at once (`DELETE /v1/subscriptions/{id}`), for one whose payment is
+   * overdue. Stripe's guide to cancelling says its open invoices then stop being collected
+   * automatically. No idempotency key, for the reason `setEndAtPeriodEnd` gives: Stripe refuses
+   * to cancel a cancelled subscription. The answer must name the same subscription and customer
+   * and say `canceled`, or it is refused in fixed words.
+   */
+  async cancelNow(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+  }): Promise<void> {
+    checkSubscriptionIds(input);
+    const answer = await this.request(
+      "DELETE",
+      `/v1/subscriptions/${input.providerSubscriptionId}`,
+    );
+    const read = UpdatedSubscription.safeParse(answer);
+    if (!read.success) {
+      throw new PaymentsError("Stripe's subscription answer could not be read");
+    }
+    if (
+      read.data.id !== input.providerSubscriptionId ||
+      read.data.customer !== input.providerCustomerId
+    ) {
+      throw new PaymentsError(
+        "Stripe's subscription answer named another subscription or customer",
+      );
+    }
+    if (read.data.status !== "canceled") {
+      throw new PaymentsError("Stripe's subscription answer did not say it was cancelled");
+    }
+  }
+
+  /**
+   * One subscription as Stripe says it is now (`GET /v1/subscriptions/{id}`): the card it charges,
+   * its own `default_payment_method` (an id or an expanded object with one, or null when it has
+   * none of its own), and its `status`, or null when the answer has none. The answer must be that
+   * subscription, of that customer.
+   */
+  async readSubscription(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+  }): Promise<{ paymentMethodId: string | null; status: string | null }> {
+    checkSubscriptionIds(input);
+    const answer = await this.request("GET", `/v1/subscriptions/${input.providerSubscriptionId}`);
+    const read = UpdatedSubscription.safeParse(answer);
+    if (!read.success) {
+      throw new PaymentsError("Stripe's subscription answer could not be read");
+    }
+    if (
+      read.data.id !== input.providerSubscriptionId ||
+      read.data.customer !== input.providerCustomerId
+    ) {
+      throw new PaymentsError(
+        "Stripe's subscription answer named another subscription or customer",
+      );
+    }
+    return {
+      paymentMethodId: read.data.default_payment_method,
+      status: read.data.status ?? null,
+    };
+  }
+
+  /**
+   * Starts a card set-up for the customer (`POST /v1/setup_intents`), cards only, so Stripe's
+   * fields need no hosts beyond Stripe.js's own (no Link, no address lookups), for use when the
+   * buyer is not there (`usage=off_session`: a renewal), and tagged as ours for Plus's card.
+   * No idempotency key: each opening of the card page is its own set-up. The answer must be a
+   * set-up of this customer's, and its client secret a string that starts with its id; the
+   * secret is never logged and never in an error.
+   */
+  async createCardSetup(input: {
+    providerCustomerId: string;
+    customerRef: string;
+  }): Promise<{ setupId: string; clientSecret: string }> {
     if (!STRIPE_ID.test(input.providerCustomerId)) {
       throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
     }
     const form = new URLSearchParams({
       customer: input.providerCustomerId,
-      return_url: this.options.returnUrl,
+      "payment_method_types[0]": "card",
+      usage: "off_session",
+      // For a person reading Stripe's dashboard, and the tag that `readCardSetup` reads: a
+      // set-up made by anything else on the account is never given to a subscription.
+      [`metadata[${CUSTOMER_METADATA_KEY}]`]: input.customerRef,
+      [`metadata[${CARD_SETUP_USE_KEY}]`]: CARD_SETUP_USE,
     });
-    const answer = await this.post("/v1/billing_portal/sessions", form);
-    const read = z.object({ url: z.string() }).safeParse(answer);
+    const answer = await this.post("/v1/setup_intents", form);
+    const read = MadeCardSetup.safeParse(answer);
+    if (
+      !read.success ||
+      read.data.customer !== input.providerCustomerId ||
+      !read.data.client_secret.startsWith(read.data.id)
+    ) {
+      throw new PaymentsError("Stripe's card set-up answer could not be read");
+    }
+    return { setupId: read.data.id, clientSecret: read.data.client_secret };
+  }
+
+  /**
+   * One card set-up as Stripe says it is now (`GET /v1/setup_intents/{id}`): whose it is, its
+   * state, the card it took (an id, or an expanded object with one) and whether it carries our
+   * tag. Its client secret, which the answer carries, is not read.
+   */
+  async readCardSetup(input: { setupId: string }): Promise<CardSetupState> {
+    if (!CARD_SETUP_ID.test(input.setupId) || !STRIPE_ID.test(input.setupId)) {
+      throw new PaymentsError("the Stripe card set-up id is not in Stripe's shape");
+    }
+    const answer = await this.request("GET", `/v1/setup_intents/${input.setupId}`);
+    const read = CardSetupAnswer.safeParse(answer);
+    if (!read.success || read.data.id !== input.setupId) {
+      throw new PaymentsError("Stripe's card set-up answer could not be read");
+    }
+    const ref = read.data.metadata?.[CUSTOMER_METADATA_KEY];
+    return {
+      providerCustomerId: read.data.customer,
+      status: read.data.status,
+      paymentMethodId: read.data.payment_method,
+      ours: read.data.metadata?.[CARD_SETUP_USE_KEY] === CARD_SETUP_USE,
+      // Checked by the billing code against the buyer's own id: a set-up made for one buyer is
+      // never given to another, even when a provider customer has changed hands.
+      customerRef: typeof ref === "string" && ref.length <= 200 ? ref : null,
+    };
+  }
+
+  /**
+   * Makes a card the one the subscription charges (`POST /v1/subscriptions/{id}` with
+   * `default_payment_method`). Stripe documents that a subscription's own default wins over the
+   * customer's `invoice_settings.default_payment_method`, and Checkout may have set the
+   * subscription's, so the subscription's is the one set. No idempotency key, for the reason
+   * `setEndAtPeriodEnd` gives. The answer must name the same subscription, customer and card.
+   */
+  async setSubscriptionCard(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    paymentMethodId: string;
+  }): Promise<void> {
+    checkSubscriptionIds(input);
+    if (!STRIPE_ID.test(input.paymentMethodId)) {
+      throw new PaymentsError("the Stripe card id is not in Stripe's shape");
+    }
+    const form = new URLSearchParams({ default_payment_method: input.paymentMethodId });
+    const answer = await this.post(`/v1/subscriptions/${input.providerSubscriptionId}`, form);
+    const read = UpdatedSubscription.safeParse(answer);
     if (!read.success) {
-      throw new PaymentsError("Stripe's portal answer could not be read");
+      throw new PaymentsError("Stripe's subscription answer could not be read");
     }
-    const url = paymentPage(read.data.url);
-    if (!url) {
-      throw new PaymentsError("Stripe's portal answer named a page not on its own hosts");
+    if (
+      read.data.id !== input.providerSubscriptionId ||
+      read.data.customer !== input.providerCustomerId ||
+      read.data.default_payment_method !== input.paymentMethodId
+    ) {
+      throw new PaymentsError("Stripe's subscription answer did not name the card asked for");
     }
-    return { url };
   }
 
   /**
    * Lists this customer's subscriptions to the Plus price (`GET /v1/subscriptions` with
    * `customer`, `price` set to `STRIPE_PRICE_PLUS`, and `status=all`, which Stripe needs to
-   * include the ended ones), so a subscription to anything else is never in the answer and no
-   * item needs reading. Plus when any is `active` or `trialing`. When none on a page is and
-   * there are more, the next page is asked for (`starting_after` the last one's id), up to
-   * SUBSCRIPTION_PAGES pages; a customer with more than that is refused rather than answered
-   * Free on half a list, so the ask fails and is made again later.
+   * include the ended ones), so a subscription to anything else is never in the answer. Plus
+   * when any is `active` or `trialing`. When none on a page is and there are more, the next page
+   * is asked for (`starting_after` the last one's id), up to SUBSCRIPTION_PAGES pages; a
+   * customer with more than that is refused rather than answered Free on half a list, so the ask
+   * fails and is made again later. With none that gives Plus, the newest whose payment is
+   * overdue (`past_due` or `unpaid`) is named ahead of ended ones, so that the buyer can cancel
+   * it while Stripe can still collect it; then the newest of the rest. Of the subscription
+   * named, whether it ends at its period's end and when that period ends are read too
+   * (`periodFacts`).
    */
   async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
     if (!STRIPE_ID.test(input.providerCustomerId)) {
       throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
     }
-    const seen: { id: string; status: string; created: number }[] = [];
+    const seen: z.infer<typeof SubscriptionList>["data"] = [];
     let after: string | undefined;
     for (let page = 0; page < SUBSCRIPTION_PAGES; page += 1) {
       const query = new URLSearchParams({
@@ -230,15 +487,24 @@ export class StripePayments implements PaymentsAdapter {
         .sort((a, b) => b.created - a.created)
         .find((subscription) => PLUS_STATES.has(subscription.status));
       if (giving) {
-        return { plan: "plus", providerSubscriptionId: giving.id, status: giving.status };
+        return {
+          plan: "plus",
+          providerSubscriptionId: giving.id,
+          status: giving.status,
+          ...this.periodFacts(giving),
+        };
       }
       const last = read.data.data.at(-1);
       if (!read.data.has_more) {
-        const newest = [...seen].sort((a, b) => b.created - a.created)[0];
+        const newestFirst = [...seen].sort((a, b) => b.created - a.created);
+        const named =
+          newestFirst.find((subscription) => OVERDUE_STATES.has(subscription.status)) ??
+          newestFirst[0];
         return {
           plan: "free",
-          providerSubscriptionId: newest?.id ?? null,
-          status: newest?.status ?? "none",
+          providerSubscriptionId: named?.id ?? null,
+          status: named?.status ?? "none",
+          ...(named ? this.periodFacts(named) : { endsAtPeriodEnd: false, periodEndsAt: null }),
         };
       }
       if (!last) {
@@ -377,6 +643,103 @@ export class StripePayments implements PaymentsAdapter {
   }
 
   /**
+   * Whether a subscription ends at its period's end, and when that period ends. The period's end
+   * is on each item from API version `2025-03-31.basil` on, and on the subscription itself
+   * before that; our requests send no `Stripe-Version`, so the account's default decides which
+   * shape comes back, and both are read: the end of the item whose price is `STRIPE_PRICE_PLUS`
+   * (never simply the first item, which on a subscription with another product beside Plus may
+   * be that product's), then the subscription's own. A missing `cancel_at_period_end` is false.
+   */
+  private periodFacts(subscription: {
+    cancel_at_period_end?: unknown;
+    current_period_end?: unknown;
+    items?: unknown;
+  }): { endsAtPeriodEnd: boolean; periodEndsAt: Date | null } {
+    const items = ItemPeriods.safeParse(subscription.items);
+    const plusItem = items.success
+      ? items.data.data.find((item) => priceIdOf(item.price) === this.options.pricePlus)
+      : undefined;
+    const fromItem = plusItem ? epochSeconds(plusItem.current_period_end) : null;
+    return {
+      endsAtPeriodEnd: subscription.cancel_at_period_end === true,
+      periodEndsAt: fromItem ?? epochSeconds(subscription.current_period_end),
+    };
+  }
+
+  /**
+   * Deletes the buyer's Stripe customer (`DELETE /v1/customers/{id}`), which Stripe says also
+   * cancels any active subscription of the customer's at once (docs/billing.md, "Deleting the
+   * provider's customer"). One request, with no body and no idempotency key: Stripe's reference
+   * says a key on a DELETE has no effect, the request being idempotent by definition. Nothing is
+   * asked a second time here, whatever the answer.
+   *
+   * Resolves only on Stripe's answer that this customer is deleted (`deleted: true` for this id).
+   * Throws with a status for any answer of 4xx, a refusal with a reason, a 404 among them: an id
+   * Stripe does not know is not taken for a deleted customer, since a key for another account or
+   * mode answers every stored id so while the real customer may still be charged. Throws with no
+   * status when the outcome is not known: Stripe not reached or no answer in time, a 5xx (whose
+   * outcome Stripe's own guide calls indeterminate), and an answer that is not JSON or does not
+   * say this customer is deleted. The caller then asks `customerPresence`.
+   */
+  async deleteCustomer(input: { providerCustomerId: string }): Promise<void> {
+    if (!STRIPE_ID.test(input.providerCustomerId)) {
+      throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
+    }
+    const answer = await this.exchange("DELETE", `/v1/customers/${input.providerCustomerId}`);
+    if (answer.status >= 500) {
+      throw new PaymentsError(
+        "Stripe answered with a server error, so whether the customer was deleted is not known",
+      );
+    }
+    if (!answer.json) {
+      throw new PaymentsError(
+        "Stripe's answer was not JSON, so whether the customer was deleted is not known",
+      );
+    }
+    if (!answer.ok) {
+      throw refusal(answer);
+    }
+    const read = DeletedCustomer.safeParse(answer.body);
+    if (!read.success || read.data.id !== input.providerCustomerId) {
+      throw new PaymentsError(
+        "Stripe's answer did not say the customer was deleted, so whether it was is not known",
+      );
+    }
+  }
+
+  /**
+   * Whether Stripe still has the customer (`GET /v1/customers/{id}`). Stripe answers a deleted
+   * customer with a part of it that carries `deleted: true`: "gone", and only that. A customer
+   * that is this one and carries no `deleted` is "present". An id it does not know, a 404 whose
+   * error code is `resource_missing`, is "not_known": never taken for gone, since a key for
+   * another account or mode answers every stored id so. Anything else throws: an answer of 200
+   * that is not this customer or says `deleted` is anything but true, any other refusal, and no
+   * answer.
+   */
+  async customerPresence(input: {
+    providerCustomerId: string;
+  }): Promise<"present" | "gone" | "not_known"> {
+    if (!STRIPE_ID.test(input.providerCustomerId)) {
+      throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
+    }
+    const answer = await this.exchange("GET", `/v1/customers/${input.providerCustomerId}`);
+    if (!answer.json) {
+      throw new PaymentsError("Stripe's answer was not JSON", { status: answer.status });
+    }
+    if (answer.status === 404 && isResourceMissing(answer.body)) {
+      return "not_known";
+    }
+    if (!answer.ok) {
+      throw refusal(answer);
+    }
+    const read = CustomerOrDeleted.safeParse(answer.body);
+    if (!read.success || read.data.id !== input.providerCustomerId) {
+      throw new PaymentsError("Stripe's customer answer could not be read");
+    }
+    return read.data.deleted === true ? "gone" : "present";
+  }
+
+  /**
    * Refunds one payment in full (`POST /v1/refunds` with `payment_intent` and the whole captured
    * `amount`, always given), under our own Idempotency-Key, as "Create a refund" on
    * docs.stripe.com describes it (read 2026-11-29): a charge refunded in full cannot be refunded
@@ -462,11 +825,48 @@ export class StripePayments implements PaymentsAdapter {
   }
 
   private async request(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "DELETE",
     path: string,
     form?: URLSearchParams,
     idempotencyKey?: string,
   ): Promise<unknown> {
+    const answer = await this.exchange(method, path, form, idempotencyKey);
+    if (!answer.json) {
+      throw new PaymentsError("Stripe's answer was not JSON", { status: answer.status });
+    }
+    if (!answer.ok) {
+      const type = z
+        .object({
+          error: z.object({ type: z.string().max(60), code: z.string().max(80).optional() }),
+        })
+        .safeParse(answer.body);
+      const code = type.success ? ERROR_TYPE_CODES[type.data.error.type] : undefined;
+      const stripeCode =
+        type.success && type.data.error.code && /^[a-z_]{1,80}$/.test(type.data.error.code)
+          ? type.data.error.code
+          : undefined;
+      throw new PaymentsError("Stripe refused the request", {
+        status: answer.status,
+        code,
+        ...(stripeCode === undefined ? {} : { stripeCode }),
+        readable: type.success,
+      });
+    }
+    return answer.body;
+  }
+
+  /**
+   * One request to Stripe and its answer read as JSON, with nothing decided about it. Throws,
+   * with no status, only when Stripe was not reached or did not answer in time. An answer whose
+   * body could not be read as JSON, a body cut off by the time limit among them, comes back with
+   * `json` false.
+   */
+  private async exchange(
+    method: "GET" | "POST" | "DELETE",
+    path: string,
+    form?: URLSearchParams,
+    idempotencyKey?: string,
+  ): Promise<StripeAnswer> {
     const send = this.options.fetch ?? globalThis.fetch;
     const base = (this.options.baseUrl ?? STRIPE_DEFAULT_BASE_URL).replace(/\/$/, "");
     let response: Response;
@@ -487,33 +887,59 @@ export class StripePayments implements PaymentsAdapter {
       // The runtime's words can quote the address or the reason, so none of them is kept.
       throw new PaymentsError("Stripe could not be reached or did not answer in time");
     }
-    let body: unknown;
     try {
-      body = await response.json();
+      const body: unknown = await response.json();
+      return { status: response.status, ok: response.ok, json: true, body };
     } catch {
-      throw new PaymentsError("Stripe's answer was not JSON", { status: response.status });
+      return { status: response.status, ok: response.ok, json: false, body: undefined };
     }
-    if (!response.ok) {
-      const type = z
-        .object({
-          error: z.object({ type: z.string().max(60), code: z.string().max(80).optional() }),
-        })
-        .safeParse(body);
-      const code = type.success ? ERROR_TYPE_CODES[type.data.error.type] : undefined;
-      const stripeCode =
-        type.success && type.data.error.code && /^[a-z_]{1,80}$/.test(type.data.error.code)
-          ? type.data.error.code
-          : undefined;
-      throw new PaymentsError("Stripe refused the request", {
-        status: response.status,
-        code,
-        ...(stripeCode === undefined ? {} : { stripeCode }),
-        readable: type.success,
-      });
-    }
-    return body;
   }
 }
+
+/** One answer from Stripe, as `exchange` reads it. */
+interface StripeAnswer {
+  status: number;
+  /** A status of 200 to 299. */
+  ok: boolean;
+  /** Whether the body was read as JSON. */
+  json: boolean;
+  body: unknown;
+}
+
+/** Stripe's refusal, in fixed words with its status and our number for its error type. */
+function refusal(answer: StripeAnswer): PaymentsError {
+  const type = z.object({ error: z.object({ type: z.string() }) }).safeParse(answer.body);
+  const code = type.success ? ERROR_TYPE_CODES[type.data.error.type] : undefined;
+  return new PaymentsError("Stripe refused the request", { status: answer.status, code });
+}
+
+/**
+ * Whether an error answer's code is `resource_missing`, which Stripe's list of error codes
+ * gives as "The ID provided isn't valid. Either the resource doesn't exist, or an ID for a
+ * different resource has been provided." Only the code is read, never the message.
+ */
+function isResourceMissing(body: unknown): boolean {
+  return z.object({ error: z.object({ code: z.literal("resource_missing") }) }).safeParse(body)
+    .success;
+}
+
+/** Stripe's answer to deleting a customer: `{ id, object: "customer", deleted: true }`. */
+const DeletedCustomer = z.object({
+  id: z.string().regex(STRIPE_ID),
+  object: z.literal("customer"),
+  deleted: z.literal(true),
+});
+
+/**
+ * A customer as `GET /v1/customers/{id}` answers: the whole customer, which has no `deleted`
+ * field, or, for a deleted one, a part of it with `deleted` set to true. A `deleted` of any
+ * other value is not in Stripe's reference and is not read as either.
+ */
+const CustomerOrDeleted = z.object({
+  id: z.string().regex(STRIPE_ID),
+  object: z.literal("customer"),
+  deleted: z.literal(true).optional(),
+});
 
 /** What inbound redaction puts in the place of a payment link (src/secrets/redact.ts). */
 const PAYMENT_LINK_REMOVED = "[link removed]";
@@ -692,11 +1118,146 @@ const SubscriptionList = z.object({
         status: z.string().regex(/^[a-z_]{1,60}$/),
         /** Unix seconds. */
         created: z.number().int(),
+        // Read leniently by `periodFacts`: an odd value in one of these says nothing of the
+        // plan, so it never makes the whole answer unreadable.
+        cancel_at_period_end: z.unknown().optional(),
+        current_period_end: z.unknown().optional(),
+        items: z.unknown().optional(),
       }),
     )
     .max(SUBSCRIPTION_PAGE_SIZE),
   has_more: z.boolean(),
 });
+
+/** A subscription's items, as far as each one's price and period's end go. */
+const ItemPeriods = z.object({
+  data: z
+    .array(
+      z
+        .object({
+          price: z.unknown().optional(),
+          current_period_end: z.unknown().optional(),
+        })
+        .loose(),
+    )
+    .max(SUBSCRIPTION_PAGE_SIZE),
+});
+
+/** The id of an item's price: the price's id, or an expanded object with one; otherwise null. */
+function priceIdOf(value: unknown): string | null {
+  const id =
+    typeof value === "string"
+      ? value
+      : typeof value === "object" && value !== null && "id" in value
+        ? (value as { id: unknown }).id
+        : undefined;
+  return typeof id === "string" && STRIPE_ID.test(id) ? id : null;
+}
+
+/**
+ * The states of a subscription whose payment is overdue and that Stripe may still collect: named
+ * ahead of ended ones when none gives Plus, so the account page can cancel it.
+ */
+const OVERDUE_STATES = new Set(["past_due", "unpaid"]);
+
+/** The latest instant a period's end is taken to be: the last second of the year 9999. */
+const LATEST_EPOCH_SECONDS = 253_402_300_799;
+
+/** Seconds since the epoch as a time, when they are a positive whole number; otherwise null. */
+function epochSeconds(value: unknown): Date | null {
+  return typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value > 0 &&
+    value <= LATEST_EPOCH_SECONDS
+    ? new Date(value * 1000)
+    : null;
+}
+
+/** Where a card set-up of ours carries its tag, beside our id for the buyer. */
+const CARD_SETUP_USE_KEY = "ambaron_use";
+
+/** A subscription as Stripe answers an update of it: the fields checked against what was asked. */
+const UpdatedSubscription = z.object({
+  id: z.string().regex(STRIPE_ID),
+  customer: CustomerField,
+  cancel_at_period_end: z.boolean().optional(),
+  default_payment_method: IdOrObject,
+  status: z.string().max(60).optional(),
+});
+
+/** The fields of a Checkout Session for Plus that say whether it can still be paid, and no others. */
+const PlusSession = z.object({
+  id: z.string().regex(STRIPE_ID),
+  mode: z.string().max(40),
+  status: z.enum(["open", "complete", "expired"]).nullable(),
+  customer: CustomerField,
+  url: z.string().nullish(),
+});
+
+/** Stripe's answer to making a card set-up. */
+const MadeCardSetup = z.object({
+  id: z.string().regex(CARD_SETUP_ID).regex(STRIPE_ID),
+  customer: CustomerField,
+  // Written into the card page for Stripe's script, so held to a plain shape.
+  client_secret: z.string().regex(/^[A-Za-z0-9_]{1,500}$/),
+});
+
+/** A card set-up as Stripe answers a read of it: the fields `readCardSetup` gives, and no others. */
+const CardSetupAnswer = z.object({
+  id: z.string().regex(STRIPE_ID),
+  customer: CustomerField,
+  status: z.string().regex(/^[a-z_]{1,60}$/),
+  payment_method: IdOrObject,
+  metadata: z.record(z.string(), z.unknown()).nullish(),
+});
+
+/** Both ids go into a path or a form, so each must be in Stripe's shape before anything is sent. */
+function checkSubscriptionIds(input: {
+  providerCustomerId: string;
+  providerSubscriptionId: string;
+}): void {
+  if (!STRIPE_ID.test(input.providerCustomerId)) {
+    throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
+  }
+  if (!STRIPE_ID.test(input.providerSubscriptionId)) {
+    throw new PaymentsError("the Stripe subscription id is not in Stripe's shape");
+  }
+}
+
+/**
+ * What a verified delivery about a card set-up asks of us (docs/billing.md, "The webhook"):
+ * "setup" names the set-up and its provider customer; "nobody" is one whose customer is null
+ * or not in Stripe's shape, which names no buyer and is acknowledged; "unreadable" is an object
+ * with no `customer` field or an id not in a set-up's shape, answered 500 so Stripe sends it
+ * again.
+ */
+export type CardSetupPrompt =
+  | { kind: "setup"; setupId: string; providerCustomerId: string }
+  | { kind: "nobody" }
+  | { kind: "unreadable"; reason: string };
+
+/**
+ * The card set-up a verified `setup_intent.succeeded` is about, or undefined for any other
+ * delivery. Only the set-up's id and its customer are read: whether it succeeded, which card it
+ * took and whose tag it carries are asked of Stripe (`readCardSetup`), never taken from the
+ * delivery.
+ */
+export function readCardSetupPrompt(payload: unknown): CardSetupPrompt | undefined {
+  const envelope = Envelope.safeParse(payload);
+  if (!envelope.success || envelope.data.type !== "setup_intent.succeeded") {
+    return undefined;
+  }
+  const read = z
+    .object({ id: z.string().regex(CARD_SETUP_ID), customer: CustomerField })
+    .safeParse(envelope.data.data.object);
+  if (!read.success) {
+    return { kind: "unreadable", reason: "a card set-up could not be read" };
+  }
+  if (!read.data.customer) {
+    return { kind: "nobody" };
+  }
+  return { kind: "setup", setupId: read.data.id, providerCustomerId: read.data.customer };
+}
 
 /**
  * Which provider customer a verified delivery is a prompt to ask about (docs/billing.md, "The

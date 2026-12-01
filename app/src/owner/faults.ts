@@ -44,7 +44,7 @@ export const OWNER_FAULTS = {
     about: "day",
   },
   // For the deletion of a buyer's data, which raises it when a deletion has not finished after an
-  // hour. Nothing raises it yet: that piece calls tellOwner. Its id is the deletion's.
+  // hour (continueAll in src/deletion/deletions.ts, docs/deletion.md). Its id is the deletion's.
   deletion_stuck: {
     says: "A buyer's deletion has not finished after an hour.",
     toDo: "Run the deletions command to see the step it stopped at, and fix what that step names.",

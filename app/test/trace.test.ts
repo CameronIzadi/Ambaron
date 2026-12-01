@@ -654,6 +654,7 @@ describe("the development pages for reading conversations", () => {
         AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
         OPENAI_API_KEY: "unused",
         CLIENT_ADDRESS_HEADER: "true-client-ip",
+        SIGNUP_CAP: "20",
         PUBLIC_BASE_URL: "https://ambaron.test",
       } as NodeJS.ProcessEnv),
       {
@@ -667,8 +668,9 @@ describe("the development pages for reading conversations", () => {
       expect((await ambaron.http.request("/dev/conversations")).status).toBe(404);
       const page = await ambaron.http.request(`/dev/conversations/${id}`);
       expect(page.status).toBe(404);
-      // Hono's own "not found", not this file's page.
-      expect(page.headers.get("content-security-policy")).toBeNull();
+      // Hono's own "not found", not this file's page. It carries the headers every answer of
+      // the app gets (registerEveryAnswersHeaders), so it is told apart by its words.
+      expect(await page.text()).toBe("404 Not Found");
     }
   });
 });

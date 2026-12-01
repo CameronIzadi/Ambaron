@@ -312,8 +312,17 @@ const Env = z.object({
    * production, which refuses the stand-in.
    */
   PAYMENTS: z.enum(["stripe", "stand-in"]).optional(),
-  /** Stripe's secret key. The three STRIPE_ settings are given together, exactly when PAYMENTS is "stripe". */
+  /** Stripe's secret key. The four STRIPE_ settings are given together, exactly when PAYMENTS is "stripe". */
   STRIPE_SECRET_KEY: headerSafeKey().optional(),
+  /**
+   * Stripe's publishable key, for Stripe's own card fields on the account's card page
+   * (docs/billing.md, "Managing Plus on the account page"). Safe in a page, by Stripe's own
+   * statement, and of the same mode as the secret key: test with test, live with live.
+   */
+  STRIPE_PUBLISHABLE_KEY: z
+    .string()
+    .regex(/^pk_(test|live)_[A-Za-z0-9_]{1,250}$/)
+    .optional(),
   /** The signing secret of Stripe's webhook endpoint, which checks each delivery. */
   STRIPE_WEBHOOK_SECRET: headerSafeKey().optional(),
   /** The id of the Plus price in Stripe. */
@@ -425,6 +434,21 @@ const Env = z.object({
    */
   CHECK_LATE_HOURS: z.coerce.number().int().min(1).max(48).default(6),
   /**
+   * How many buyers can be signed up at once: customers who can text Ambaron, plus the places
+   * held by invitations from the waitlist (docs/waitlist.md). An ordinary sign-up holds none.
+   * Past it, the email field puts the address on the waitlist, and a first text with a live code
+   * that finds no free place is turned away and listed. A whole number from 0 to 1,000,000.
+   * Production refuses to start without it; elsewhere, unset means no cap. Written as digits
+   * only, so that a blank value is refused and never read as a cap of 0.
+   */
+  SIGNUP_CAP: z
+    .string()
+    .regex(/^(0|[1-9][0-9]{0,6})$/)
+    .transform(Number)
+    .optional(),
+  /** Days an invitation from the waitlist holds a place, 1 to 30. */
+  WAITLIST_INVITE_DAYS: z.coerce.number().int().min(1).max(30).default(3),
+  /**
    * How many minutes the server's scheduled work (housekeeping, run every minute, and the
    * queue's look at the database every five seconds) may go without moving on before GET
    * /health answers unhealthy, so that the host restarts the server and emails the owner
@@ -455,6 +479,13 @@ const Env = z.object({
    * spread included, is cut to this. A whole number, 1 to 3600.
    */
   RETRY_AFTER_MAX_SECONDS: wholeNumber(1, 3600, 600),
+  /**
+   * How many minutes a buyer's deletion may take, from the moment its door closed, before the owner
+   * is told once that it has not finished (docs/deletion.md, the fault deletion_stuck). The job is
+   * carried on at every housekeeping pass after that too: never deleted around and never given up
+   * on. A whole number, 10 to 1440.
+   */
+  DELETION_STUCK_MINUTES: wholeNumber(10, 1440, 60),
 
   // --- The Buying Pass and the dealer channel. ---
   /**
@@ -718,7 +749,16 @@ const STRIPE_TOGETHER = [
   "STRIPE_SECRET_KEY",
   "STRIPE_WEBHOOK_SECRET",
   "STRIPE_PRICE_PLUS",
+  "STRIPE_PUBLISHABLE_KEY",
 ] as const;
+
+/**
+ * The mode a Stripe key is of, from its start (`sk_test_`, `rk_live_`, `pk_test_` and so on, as
+ * Stripe's page on keys names them), or undefined for a key that does not say.
+ */
+function stripeKeyMode(key: string): "test" | "live" | undefined {
+  return /^(?:sk|rk|pk)_(test|live)_/.exec(key)?.[1] as "test" | "live" | undefined;
+}
 /** The settings as the rest of the code sees them. */
 export type Config = z.infer<typeof Env>;
 
@@ -930,6 +970,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (config.PAYMENTS !== "stripe" && stripeMissing.length === 0) {
     throw new SettingsError("the STRIPE_ settings are given, but PAYMENTS is not stripe");
   }
+  // A test publishable key beside a live secret key, or the reverse, would show Stripe's card
+  // fields for one mode and give the server set-ups of the other, which it could never read.
+  const secretMode = config.STRIPE_SECRET_KEY ? stripeKeyMode(config.STRIPE_SECRET_KEY) : undefined;
+  const publishableMode = config.STRIPE_PUBLISHABLE_KEY
+    ? stripeKeyMode(config.STRIPE_PUBLISHABLE_KEY)
+    : undefined;
+  if (secretMode && publishableMode && secretMode !== publishableMode) {
+    throw new SettingsError(
+      "STRIPE_SECRET_KEY and STRIPE_PUBLISHABLE_KEY are not of the same mode: both must be test keys or both live keys",
+    );
+  }
   if (config.AMBARON_ENV === "production") {
     if (config.LISTINGS === "stand-in") {
       // Made-up cars have no place in front of real buyers.
@@ -1050,7 +1101,23 @@ function checkLiveSettings(config: Config): void {
       "RETRY_THIRD_TRY_SECONDS must not be shorter than RETRY_SECOND_TRY_SECONDS",
     );
   }
+  // Seven digits pass the pattern, so the top of the range is said here, by name.
+  if (config.SIGNUP_CAP !== undefined && config.SIGNUP_CAP > SIGNUP_CAP_MAX) {
+    throw new SettingsError("SIGNUP_CAP must be a whole number from 0 to 1,000,000, or unset");
+  }
+  if (config.AMBARON_ENV === "production" && config.SIGNUP_CAP === undefined) {
+    // The texting line's own limit on contacts is real, so a setting missing from the host must
+    // not open the pilot to everyone. No limit is a large number set on purpose.
+    throw new SettingsError(SIGNUP_CAP_MISSING);
+  }
 }
+
+/** The loader's refusal of production without a sign-up cap. */
+export const SIGNUP_CAP_MISSING =
+  "production needs SIGNUP_CAP: the number of buyers who can be signed up at once. To run without a limit, set a large number on purpose";
+
+/** The largest SIGNUP_CAP the loader takes. */
+export const SIGNUP_CAP_MAX = 1_000_000;
 
 /** Amazon SES's settings that are given together (the events topic and the configuration set are optional). */
 const SES_TOGETHER = [

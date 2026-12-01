@@ -16,14 +16,14 @@ import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer, threadHasOurText } from "../db/queries.js";
 import { actions, customers, type Plan } from "../db/schema.js";
+import type { Scope } from "../db/scope.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import { entitlementsFor } from "./entitlements.js";
 import { monthStartOnClock, textsRunSince } from "./meter.js";
-import type { PlanLinks } from "./types.js";
+import type { AccountLinkAnswer, PlanLinks } from "./types.js";
 import {
   allowanceNoticeFree,
-  MANAGE_PLAN_TEXT,
-  NO_PLAN_TO_MANAGE_TEXT,
+  MANAGE_PLAN_LIMIT_TEXT,
   PAST_GRACE_FREE,
   PAST_GRACE_LINES,
   PAST_GRACE_NO_LINK,
@@ -155,9 +155,9 @@ export function allowanceGate(deps: AllowanceDeps): MessageGate {
 export const UPGRADE_WORDS = ["plus", "upgrade"] as const;
 
 /**
- * The whole messages that text a buyer the provider's own page for cancelling or changing
- * the card, at every point in the month. A bare "cancel" is not one: it is an
- * opt-out word (docs/alerts.md, rule 11) and turns unasked texts off.
+ * The whole messages that text a buyer a sign-in link to their account page, where Plus is
+ * cancelled, kept or given a new card, at every point in the month. A bare "cancel" is not one:
+ * it is an opt-out word (docs/alerts.md, rule 11) and turns unasked texts off.
  */
 export const MANAGE_PLAN_WORDS = [
   "manage plan",
@@ -170,13 +170,27 @@ export const MANAGE_PLAN_WORDS = [
 ] as const;
 
 /**
+ * The one key the account page's link is texted under for an event, whichever text that is (the
+ * link, the limit's line, or manage_plan's no-plan line), by the whole-message command and the
+ * manage_plan tool alike. A message such as "manage plan" can reach the model on one try (the
+ * buyer had no provider customer when the gate looked) and the command on the next (a checkout
+ * bound them meanwhile): either path finds the other's text by this key and only sends it, so no
+ * second link is made and no second slot of the sign-in limits is used.
+ */
+export function managePlanKey(eventId: string): string {
+  return idempotencyKey("manage_plan", eventId);
+}
+
+/**
  * Registers the plan's commands. "plus" and "upgrade": past the grace, either as a whole
- * message does what upgrade_to_plus does. A Plus buyer, or a buyer for whom no link can be
- * made, gets the past-the-grace line instead. "manage plan" and the rest of
- * MANAGE_PLAN_WORDS: at any point in the month, and whatever the stored plan, they text the
- * provider's own page to a buyer with a provider customer on record, and fixed words that
- * there is no paid plan to manage to one with none. While payments are off, or before the
- * thread has a text of ours that a link may follow, they are any other text.
+ * message does what upgrade_to_plus does. A Plus buyer, a buyer whose stored subscription's
+ * payment is overdue, or a buyer for whom no link can be made, gets the past-the-grace line
+ * instead. "manage plan" and the rest of
+ * MANAGE_PLAN_WORDS: at any point in the month, and whatever the stored plan, they text a
+ * buyer with a provider customer on record a sign-in link to their account page, where Plus is
+ * managed, once the provider has been asked for the plan. While payments are off, for a buyer
+ * with no provider customer on record, or before the thread has a text of ours that a link may
+ * follow, they are any other text.
  */
 export function registerPlanCommands(
   commands: WholeMessageCommands,
@@ -186,7 +200,10 @@ export function registerPlanCommands(
     if (!deps.plans.connected) {
       return "not_for_this_buyer";
     }
-    const key = idempotencyKey("manage-command", input.eventId);
+    // One key for the event, whichever text it sends (the link or the limit's words), and the same
+    // key the manage_plan tool uses: a second try of the event that takes the other path finds the
+    // first text and only sends it.
+    const key = managePlanKey(input.eventId);
     const earlier = await input.scope.run(async (tx) => ({
       action: await deps.outbox.findByKey(tx, key),
       linkable: await threadHasOurText(tx, input.message.conversationId),
@@ -195,11 +212,6 @@ export function registerPlanCommands(
       await deps.outbox.dispatch(input.scope, earlier.action.id);
       return "done";
     }
-    const sendFixed = async (body: string, sealed?: Record<string, string>) => {
-      const action = await input.scope.run((tx) => recordFixed(deps, tx, input, key, body, sealed));
-      await deps.outbox.dispatch(input.scope, action.id);
-      return "done" as const;
-    };
     // Whatever the stored plan says: were it wrongly free while the provider still charges,
     // the buyer must still reach the page that cancels (docs/billing.md, rule 11).
     if (!(await deps.plans.hasProviderCustomer(input.scope.customerId))) {
@@ -211,12 +223,17 @@ export function registerPlanCommands(
     if (!earlier.linkable) {
       return "not_for_this_buyer";
     }
-    // If the provider fails, this throws and the event is tried again, as for "plus".
-    const sealed = await deps.plans.sealedPortal(input.scope.customerId);
-    if (!sealed) {
-      return sendFixed(NO_PLAN_TO_MANAGE_TEXT);
-    }
-    return sendFixed(MANAGE_PLAN_TEXT, { [PLAN_LINK]: sealed });
+    await refreshOrGoOn(deps.plans, input.scope.customerId);
+    const link = await accountLinkHeld(deps.plans, input.scope, {
+      conversationId: input.message.conversationId,
+      key,
+    });
+    const action =
+      link.kind === "recorded"
+        ? link.action
+        : await input.scope.run((tx) => recordFixed(deps, tx, input, key, MANAGE_PLAN_LIMIT_TEXT));
+    await deps.outbox.dispatch(input.scope, action.id);
+    return "done";
   };
   for (const words of MANAGE_PLAN_WORDS) {
     commands.register(words, manage, { anyTime: true });
@@ -239,6 +256,12 @@ export function registerPlanCommands(
       // A link is never the first text of a thread: the texting provider refuses it.
       return "not_for_this_buyer";
     }
+    if (await deps.plans.overdue(input.scope.customerId)) {
+      // Stored Free while the provider still tries to collect a subscription for Plus: no
+      // second one is sold beside it (docs/billing.md, rule 11). The buyer gets the
+      // past-the-grace line, and "manage plan" reaches the page that changes the card.
+      return "not_for_this_buyer";
+    }
     // If the provider fails, this throws and the event is tried again, as any failed run is.
     const sealed = await deps.plans.sealedCheckout(input.scope.customerId, key);
     const action = await input.scope.run((tx) =>
@@ -250,6 +273,49 @@ export function registerPlanCommands(
   for (const words of UPGRADE_WORDS) {
     commands.register(words, upgrade);
   }
+}
+
+/**
+ * Asks the provider for the buyer's plan before the account page's link is texted, so that a
+ * buyer the stored plan has wrong (stored Free while the provider still charges) finds the
+ * truth on the page (docs/billing.md, rule 11). Its answer is not waited on beyond the
+ * adapter's own time limit, and a failure changes nothing here: the link goes out either way,
+ * and an ask the provider could not answer stays owed to housekeeping (rule 12). The manage_plan
+ * tool asks it too.
+ */
+export async function refreshOrGoOn(plans: PlanLinks, customerId: string): Promise<void> {
+  try {
+    await plans.refresh(customerId);
+  } catch (error) {
+    const kind = error instanceof Error ? error.constructor.name : typeof error;
+    console.warn(
+      `billing: the plan could not be asked for before the account page's link (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+    );
+  }
+}
+
+/**
+ * Asks for the account page's sign-in link for the scope's own buyer, once the provider has been
+ * asked. Asking the provider can take as long as the adapter's time limit, and the event may have
+ * been taken over by another worker meanwhile: so the hold is renewed through the buyer's scope
+ * first (a scoped transaction does that, and throws ClaimLost when the hold is gone, as before
+ * Billing.apply's owner write), and again inside the account service's own transaction, which is
+ * handed the claim, so a worker that lost its event makes no link and uses up no limit. The
+ * manage_plan tool asks through here too.
+ */
+export async function accountLinkHeld(
+  plans: PlanLinks,
+  scope: Scope,
+  input: { conversationId: string; key: string; runId?: string | undefined },
+): Promise<AccountLinkAnswer> {
+  await scope.run(async () => undefined);
+  return plans.accountLink({
+    customerId: scope.customerId,
+    conversationId: input.conversationId,
+    key: input.key,
+    runId: input.runId,
+    claim: scope.claim,
+  });
 }
 
 /** Writes down one fixed text for the buyer, approved by policy. Call under the buyer's lock. */
@@ -404,8 +470,10 @@ async function lookFor(
 
 /**
  * A sealed checkout link for the buyer, or undefined when none can be made: payments are off,
- * the thread has no text of ours yet (a link is never a thread's first text), or the provider
- * failed. A failure is logged in fixed words and the buyer's text is still dealt with.
+ * the buyer's stored subscription's payment is overdue (no second one is sold beside it), the
+ * thread has no text of ours yet (a link is never a thread's first text), the stored status
+ * could not be read, or the provider failed. A failure is logged in fixed words and the buyer's
+ * text is still dealt with.
  */
 async function sealedLinkOrNothing(
   deps: AllowanceDeps,
@@ -421,6 +489,11 @@ async function sealedLinkOrNothing(
     return undefined;
   }
   try {
+    // Inside the catch: a stored status that cannot be read is no link, as a provider that fails
+    // is, and the buyer's text is still dealt with.
+    if (await deps.plans.overdue(input.scope.customerId)) {
+      return undefined;
+    }
     return await deps.plans.sealedCheckout(
       input.scope.customerId,
       idempotencyKey("allowance-link", input.eventId),

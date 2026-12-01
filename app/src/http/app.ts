@@ -6,8 +6,10 @@ import { z } from "zod";
 import type { ChatHealthRecorded } from "../alerts/store.js";
 import { renderApprovalPage, renderResultPage } from "../approvals/page.js";
 import type { Approvals } from "../approvals/service.js";
+import type { CardApplied } from "../billing/plan-management.js";
 import {
   type PassPrompt,
+  readCardSetupPrompt,
   readPassPrompt,
   readStripeEvent,
   STRIPE_MAX_BODY_BYTES,
@@ -21,9 +23,13 @@ import { readSesNotice, type SendOutcome, type SesInboundOptions } from "../deal
 import { SNS_MAX_BODY_BYTES, type SnsVerifier } from "../dealers/sns.js";
 import type { Router } from "../events/router.js";
 import { InboundEvent, type PassChanged } from "../events/types.js";
+import { registerEveryAnswersHeaders } from "../site/policy.js";
 import { type AccountHttpDeps, registerAccount } from "./account.js";
+import { type DealerPagesDeps, registerDealerPages } from "./dealer-pages.js";
 import { registerDevViewer } from "./dev-viewer.js";
 import type { HealthCheck } from "./health.js";
+import { registerSite, type SiteHttpDeps } from "./site.js";
+import { registerWaitlist, type WaitlistHttpDeps } from "./waitlist.js";
 
 export interface HttpDeps {
   router: Router;
@@ -59,6 +65,18 @@ export interface HttpDeps {
          * webhook"). Left out, every checkout goes the way a plan's does.
          */
         passFor?: ((prompt: PassPrompt) => Promise<PassChanged | undefined>) | undefined;
+        /**
+         * What a delivery about a card set-up is handed to (docs/billing.md, "The webhook"): the
+         * buyer its provider customer is bound to, found without marking an ask owed, and the
+         * applying of the set-up's card, which asks the provider and never takes the delivery's
+         * word. Left out, such a delivery is ignored as any kind that is no prompt is.
+         */
+        cardSetups?:
+          | {
+              buyerOf: (providerCustomerId: string) => Promise<string | undefined>;
+              applyCard: (customerId: string, setupId: string) => Promise<CardApplied>;
+            }
+          | undefined;
       }
     | undefined;
   /**
@@ -84,10 +102,16 @@ export interface HttpDeps {
         onOutcome: (outcome: SendOutcome) => Promise<unknown>;
       }
     | undefined;
-  /** The website: the start page, signing up, signing in and the buyer's settings. */
+  /** The website: the home and pricing pages, signing up, signing in and the buyer's settings. */
   account?: AccountHttpDeps | undefined;
+  /** The waitlist's state form and invitation links (docs/waitlist.md). */
+  waitlist?: WaitlistHttpDeps | undefined;
+  /** The pages behind a dealer's invite and confirmation links (docs/dealers.md), bound to the app. */
+  dealerPages?: DealerPagesDeps | undefined;
   /** The app's clock. Defaults to the system's. */
   now?: (() => Date) | undefined;
+  /** The settings the pricing and policy pages state. Left out, they state the defaults. */
+  siteSettings?: SiteHttpDeps["settings"];
   /** Present only when Inngest is in use: its handler for /api/inngest. */
   inngestHandler?: Handler | undefined;
   /** Whether this process can reach its database, for GET /health (src/http/health.ts). */
@@ -112,6 +136,11 @@ const DevOutsideReport = z.object({
 
 export function createHttpApp(deps: HttpDeps): Hono {
   const app = new Hono();
+
+  // First, so it runs around every route, and around the error and not-found answers too: every
+  // answer but the webhooks' and the health check's leaves with the private class's headers
+  // unless its route set the public class's (src/site/policy.ts).
+  registerEveryAnswersHeaders(app);
 
   // One place for every failure in a handler. An error from the database carries the row
   // it was writing, which can be the buyer's text and number, and a path can hold an approval
@@ -322,6 +351,38 @@ export function createHttpApp(deps: HttpDeps): Hono {
             return c.json({ status: result.status === "dropped" ? "ignored" : "received" });
           }
         }
+        // A card set-up that succeeded: the backstop for a browser that closed after Stripe took
+        // the card and before the card page's form came back. Applied by code at once, with no
+        // event for the router and no run: what it is comes from asking Stripe, never from here.
+        const cardPrompt = stripe.cardSetups ? readCardSetupPrompt(payload) : undefined;
+        if (cardPrompt && stripe.cardSetups) {
+          if (cardPrompt.kind === "unreadable") {
+            console.error(`stripe: could not read an event: ${cardPrompt.reason}`);
+            return c.json({ error: "the event could not be read" }, 500);
+          }
+          if (cardPrompt.kind === "nobody") {
+            console.info("stripe: card set-up ignored: it names no provider customer");
+            return c.json({ status: "ignored" });
+          }
+          const buyer = await stripe.cardSetups.buyerOf(cardPrompt.providerCustomerId);
+          if (!buyer) {
+            // Fixed words and no ids, as for a plan's delivery about nobody.
+            console.info(
+              "stripe: card set-up ignored: no buyer of ours is bound to its provider customer",
+            );
+            return c.json({ status: "ignored" });
+          }
+          const applied = await stripe.cardSetups.applyCard(buyer, cardPrompt.setupId);
+          if (applied === "not_confirmed") {
+            // Stripe sends it again on an error answer, which is how it is asked again.
+            console.warn(
+              "stripe: a card set-up could not be applied now, so it is to be sent again",
+            );
+            return c.json({ error: "the card set-up could not be applied now" }, 500);
+          }
+          console.info(`stripe: card set-up ${applied}`);
+          return c.json({ status: applied === "changed" ? "received" : "ignored" });
+        }
         const read = readStripeEvent(payload, stripe.provider);
         if (read.kind === "ignored") {
           // Acknowledged, so that Stripe does not send it again. The reason is fixed words.
@@ -347,7 +408,7 @@ export function createHttpApp(deps: HttpDeps): Hono {
         // Our own code's event now, from a delivery whose signature was checked. If this
         // throws, onError answers 500 and Stripe retries; the router's dedupe key drops the
         // repeat if the first try was stored after all. A delivery that names no customer of
-        // ours is stored as dropped and changes nothing.
+        // ours, or one being deleted, is dropped with nothing stored and changes nothing.
         const result = await deps.router.ingest(found.event);
         console.info(
           `stripe: plan event ${result.status}${result.status === "dropped" ? `: ${result.reason}` : ""}`,
@@ -506,7 +567,19 @@ export function createHttpApp(deps: HttpDeps): Hono {
   }
 
   if (deps.account) {
+    // The public pages and the site's files, then the private pages, which share the stylesheets.
+    registerSite(app, {
+      baseUrl: deps.account.baseUrl,
+      now: deps.now,
+      settings: deps.siteSettings,
+    });
     registerAccount(app, deps.account);
+    if (deps.dealerPages) {
+      registerDealerPages(app, { ...deps.dealerPages, baseUrl: deps.account.baseUrl });
+    }
+  }
+  if (deps.waitlist) {
+    registerWaitlist(app, deps.waitlist);
   }
 
   return app;

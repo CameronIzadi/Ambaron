@@ -1,6 +1,6 @@
 {
-  "id": "77b373a0-c49a-4c14-b7c9-874636b0b673",
-  "prevId": "509b6ad8-9c76-4ac3-9a1d-33029a45675e",
+  "id": "49fe37a6-a5a8-4a4c-acce-704beabe7600",
+  "prevId": "d4a04dcd-a1cb-4b0d-9ed2-16bf4b9e30f4",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -113,8 +113,8 @@
           "primaryKey": false,
           "notNull": false,
           "generated": {
-            "as": "case when kind = 'refund.make' then (payload ->> 'passId')::uuid end",
-            "type": "stored"
+            "type": "stored",
+            "as": "case when kind = 'refund.make' then (payload ->> 'passId')::uuid end"
           }
         }
       },
@@ -130,9 +130,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "actions_customer_status": {
           "name": "actions_customer_status",
@@ -151,37 +151,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "actions_customer_id_customers_id_fk": {
           "name": "actions_customer_id_customers_id_fk",
           "tableFrom": "actions",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "actions_run_id_runs_id_fk": {
           "name": "actions_run_id_runs_id_fk",
           "tableFrom": "actions",
-          "tableTo": "runs",
           "columnsFrom": [
             "run_id"
           ],
+          "tableTo": "runs",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -263,9 +263,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "approvals_action": {
           "name": "approvals_action",
@@ -278,37 +278,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "approvals_customer_id_customers_id_fk": {
           "name": "approvals_customer_id_customers_id_fk",
           "tableFrom": "approvals",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "approvals_action_id_actions_id_fk": {
           "name": "approvals_action_id_actions_id_fk",
           "tableFrom": "approvals",
-          "tableTo": "actions",
           "columnsFrom": [
             "action_id"
           ],
+          "tableTo": "actions",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -390,10 +390,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"billing_accounts\".\"provider_customer_id\" IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"billing_accounts\".\"provider_customer_id\" IS NOT NULL",
+          "concurrently": false
         },
         "billing_accounts_provider_subscription": {
           "name": "billing_accounts_provider_subscription",
@@ -412,25 +412,25 @@
             }
           ],
           "isUnique": true,
-          "where": "\"billing_accounts\".\"provider_subscription_id\" IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"billing_accounts\".\"provider_subscription_id\" IS NOT NULL",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "billing_accounts_customer_id_customers_id_fk": {
           "name": "billing_accounts_customer_id_customers_id_fk",
           "tableFrom": "billing_accounts",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -512,24 +512,24 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "conversations_customer_id_customers_id_fk": {
           "name": "conversations_customer_id_customers_id_fk",
           "tableFrom": "conversations",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -568,15 +568,15 @@
         "customer_cards_customer_id_customers_id_fk": {
           "name": "customer_cards_customer_id_customers_id_fk",
           "tableFrom": "customer_cards",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -646,24 +646,24 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "customer_identities_customer_id_customers_id_fk": {
           "name": "customer_identities_customer_id_customers_id_fk",
           "tableFrom": "customer_identities",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -711,6 +711,12 @@
         },
         "unasked_off_at": {
           "name": "unasked_off_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "closing_at": {
+          "name": "closing_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -798,18 +804,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "retry_at": {
-          "name": "retry_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "failure_cause": {
-          "name": "failure_cause",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "error": {
           "name": "error",
           "type": "text",
@@ -829,15 +823,15 @@
           "primaryKey": false,
           "notNull": true,
           "identity": {
-            "type": "always",
             "name": "events_arrival_seq",
-            "schema": "public",
             "increment": "1",
-            "startWith": "1",
             "minValue": "1",
             "maxValue": "9223372036854775807",
+            "startWith": "1",
             "cache": "1",
-            "cycle": false
+            "cycle": false,
+            "schema": "public",
+            "type": "always"
           }
         },
         "processed_at": {
@@ -859,9 +853,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "events_customer_arrival": {
           "name": "events_customer_arrival",
@@ -880,9 +874,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "events_unfinished": {
           "name": "events_unfinished",
@@ -901,25 +895,25 @@
             }
           ],
           "isUnique": false,
-          "where": "\"events\".\"status\" in ('received', 'failed', 'processing')",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"events\".\"status\" in ('received', 'failed', 'processing')",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "events_customer_id_customers_id_fk": {
           "name": "events_customer_id_customers_id_fk",
           "tableFrom": "events",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -990,37 +984,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "listing_calls_customer_id_customers_id_fk": {
           "name": "listing_calls_customer_id_customers_id_fk",
           "tableFrom": "listing_calls",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "listing_calls_search_id_searches_id_fk": {
           "name": "listing_calls_search_id_searches_id_fk",
           "tableFrom": "listing_calls",
-          "tableTo": "searches",
           "columnsFrom": [
             "search_id"
           ],
+          "tableTo": "searches",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1346,9 +1340,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "listings_customer_status": {
           "name": "listings_customer_status",
@@ -1367,9 +1361,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "listings_expires": {
           "name": "listings_expires",
@@ -1382,37 +1376,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "listings_customer_id_customers_id_fk": {
           "name": "listings_customer_id_customers_id_fk",
           "tableFrom": "listings",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "listings_search_id_searches_id_fk": {
           "name": "listings_search_id_searches_id_fk",
           "tableFrom": "listings",
-          "tableTo": "searches",
           "columnsFrom": [
             "search_id"
           ],
+          "tableTo": "searches",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1438,15 +1432,15 @@
           "primaryKey": false,
           "notNull": true,
           "identity": {
-            "type": "always",
             "name": "messages_seq_seq",
-            "schema": "public",
             "increment": "1",
-            "startWith": "1",
             "minValue": "1",
             "maxValue": "9223372036854775807",
+            "startWith": "1",
             "cache": "1",
-            "cycle": false
+            "cycle": false,
+            "schema": "public",
+            "type": "always"
           }
         },
         "customer_id": {
@@ -1511,9 +1505,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "messages_customer_external": {
           "name": "messages_customer_external",
@@ -1532,37 +1526,37 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "messages_customer_id_customers_id_fk": {
           "name": "messages_customer_id_customers_id_fk",
           "tableFrom": "messages",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "messages_conversation_id_conversations_id_fk": {
           "name": "messages_conversation_id_conversations_id_fk",
           "tableFrom": "messages",
-          "tableTo": "conversations",
           "columnsFrom": [
             "conversation_id"
           ],
+          "tableTo": "conversations",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1626,24 +1620,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "observations_customer_id_customers_id_fk": {
           "name": "observations_customer_id_customers_id_fk",
           "tableFrom": "observations",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1725,9 +1719,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "run_steps_customer": {
           "name": "run_steps_customer",
@@ -1740,37 +1734,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "run_steps_customer_id_customers_id_fk": {
           "name": "run_steps_customer_id_customers_id_fk",
           "tableFrom": "run_steps",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "run_steps_run_id_runs_id_fk": {
           "name": "run_steps_run_id_runs_id_fk",
           "tableFrom": "run_steps",
-          "tableTo": "runs",
           "columnsFrom": [
             "run_id"
           ],
+          "tableTo": "runs",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1859,37 +1853,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "runs_customer_id_customers_id_fk": {
           "name": "runs_customer_id_customers_id_fk",
           "tableFrom": "runs",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "runs_event_id_events_id_fk": {
           "name": "runs_event_id_events_id_fk",
           "tableFrom": "runs",
-          "tableTo": "events",
           "columnsFrom": [
             "event_id"
           ],
+          "tableTo": "events",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2132,9 +2126,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "searches_due": {
           "name": "searches_due",
@@ -2153,50 +2147,50 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "searches_customer_id_customers_id_fk": {
           "name": "searches_customer_id_customers_id_fk",
           "tableFrom": "searches",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "searches_replaces_searches_id_fk": {
           "name": "searches_replaces_searches_id_fk",
           "tableFrom": "searches",
-          "tableTo": "searches",
           "columnsFrom": [
             "replaces"
           ],
+          "tableTo": "searches",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "searches_read_back_action_id_actions_id_fk": {
           "name": "searches_read_back_action_id_actions_id_fk",
           "tableFrom": "searches",
-          "tableTo": "actions",
           "columnsFrom": [
             "read_back_action_id"
           ],
+          "tableTo": "actions",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2260,9 +2254,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "signin_links_customer_created": {
           "name": "signin_links_customer_created",
@@ -2281,24 +2275,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "signin_links_customer_id_customers_id_fk": {
           "name": "signin_links_customer_id_customers_id_fk",
           "tableFrom": "signin_links",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2368,9 +2362,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "signups_created": {
           "name": "signups_created",
@@ -2383,9 +2377,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -2470,24 +2464,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "tasks_customer_id_customers_id_fk": {
           "name": "tasks_customer_id_customers_id_fk",
           "tableFrom": "tasks",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2582,9 +2576,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "timers_due": {
           "name": "timers_due",
@@ -2603,9 +2597,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "timers_customer_raised": {
           "name": "timers_customer_raised",
@@ -2624,24 +2618,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "timers_customer_id_customers_id_fk": {
           "name": "timers_customer_id_customers_id_fk",
           "tableFrom": "timers",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2711,9 +2705,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -2784,9 +2778,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "web_sessions_customer": {
           "name": "web_sessions_customer",
@@ -2799,26 +2793,142 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "web_sessions_customer_id_customers_id_fk": {
           "name": "web_sessions_customer_id_customers_id_fk",
           "tableFrom": "web_sessions",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.deletions": {
+      "name": "deletions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requested_at": {
+          "name": "requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "step": {
+          "name": "step",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'provider'"
+        },
+        "provider_asked_at": {
+          "name": "provider_asked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "waiting_reason": {
+          "name": "waiting_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stuck_at": {
+          "name": "stuck_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "done_at": {
+          "name": "done_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "phone_hash": {
+          "name": "phone_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "deletions_one_open": {
+          "name": "deletions_one_open",
+          "columns": [
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "\"deletions\".\"step\" <> 'done'",
+          "concurrently": false
+        },
+        "deletions_requested": {
+          "name": "deletions_requested",
+          "columns": [
+            {
+              "expression": "requested_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "deletions_done": {
+          "name": "deletions_done",
+          "columns": [
+            {
+              "expression": "done_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -2899,9 +3009,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "owner_faults_state": {
           "name": "owner_faults_state",
@@ -2920,9 +3030,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -3090,9 +3200,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_emails_event": {
           "name": "dealer_emails_event",
@@ -3105,9 +3215,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_emails_thread": {
           "name": "dealer_emails_thread",
@@ -3126,9 +3236,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_emails_provider_ref": {
           "name": "dealer_emails_provider_ref",
@@ -3141,63 +3251,63 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "dealer_emails_customer_id_customers_id_fk": {
           "name": "dealer_emails_customer_id_customers_id_fk",
           "tableFrom": "dealer_emails",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_emails_thread_id_dealer_threads_id_fk": {
           "name": "dealer_emails_thread_id_dealer_threads_id_fk",
           "tableFrom": "dealer_emails",
-          "tableTo": "dealer_threads",
           "columnsFrom": [
             "thread_id"
           ],
+          "tableTo": "dealer_threads",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_emails_action_id_actions_id_fk": {
           "name": "dealer_emails_action_id_actions_id_fk",
           "tableFrom": "dealer_emails",
-          "tableTo": "actions",
           "columnsFrom": [
             "action_id"
           ],
+          "tableTo": "actions",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_emails_event_id_events_id_fk": {
           "name": "dealer_emails_event_id_events_id_fk",
           "tableFrom": "dealer_emails",
-          "tableTo": "events",
           "columnsFrom": [
             "event_id"
           ],
+          "tableTo": "events",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3260,37 +3370,37 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "dealer_future_questions_customer_id_customers_id_fk": {
           "name": "dealer_future_questions_customer_id_customers_id_fk",
           "tableFrom": "dealer_future_questions",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_future_questions_dealer_id_dealers_id_fk": {
           "name": "dealer_future_questions_dealer_id_dealers_id_fk",
           "tableFrom": "dealer_future_questions",
-          "tableTo": "dealers",
           "columnsFrom": [
             "dealer_id"
           ],
+          "tableTo": "dealers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3366,9 +3476,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_invites_one_live": {
           "name": "dealer_invites_one_live",
@@ -3381,25 +3491,25 @@
             }
           ],
           "isUnique": true,
-          "where": "\"dealer_invites\".\"used_at\" is null and \"dealer_invites\".\"withdrawn_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"dealer_invites\".\"used_at\" is null and \"dealer_invites\".\"withdrawn_at\" is null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "dealer_invites_dealer_id_dealers_id_fk": {
           "name": "dealer_invites_dealer_id_dealers_id_fk",
           "tableFrom": "dealer_invites",
-          "tableTo": "dealers",
           "columnsFrom": [
             "dealer_id"
           ],
+          "tableTo": "dealers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3507,9 +3617,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_news_state": {
           "name": "dealer_news_state",
@@ -3528,76 +3638,76 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "dealer_news_customer_id_customers_id_fk": {
           "name": "dealer_news_customer_id_customers_id_fk",
           "tableFrom": "dealer_news",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "dealer_news_thread_id_dealer_threads_id_fk": {
           "name": "dealer_news_thread_id_dealer_threads_id_fk",
           "tableFrom": "dealer_news",
-          "tableTo": "dealer_threads",
           "columnsFrom": [
             "thread_id"
           ],
+          "tableTo": "dealer_threads",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_news_email_id_dealer_emails_id_fk": {
           "name": "dealer_news_email_id_dealer_emails_id_fk",
           "tableFrom": "dealer_news",
-          "tableTo": "dealer_emails",
           "columnsFrom": [
             "email_id"
           ],
+          "tableTo": "dealer_emails",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_news_quote_id_dealer_quotes_id_fk": {
           "name": "dealer_news_quote_id_dealer_quotes_id_fk",
           "tableFrom": "dealer_news",
-          "tableTo": "dealer_quotes",
           "columnsFrom": [
             "quote_id"
           ],
+          "tableTo": "dealer_quotes",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_news_action_id_actions_id_fk": {
           "name": "dealer_news_action_id_actions_id_fk",
           "tableFrom": "dealer_news",
-          "tableTo": "actions",
           "columnsFrom": [
             "action_id"
           ],
+          "tableTo": "actions",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3782,9 +3892,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_optins_confirm_token": {
           "name": "dealer_optins_confirm_token",
@@ -3797,9 +3907,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_optins_evidence_email": {
           "name": "dealer_optins_evidence_email",
@@ -3812,9 +3922,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_optins_confirmation": {
           "name": "dealer_optins_confirmation",
@@ -3827,50 +3937,50 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "dealer_optins_dealer_id_dealers_id_fk": {
           "name": "dealer_optins_dealer_id_dealers_id_fk",
           "tableFrom": "dealer_optins",
-          "tableTo": "dealers",
           "columnsFrom": [
             "dealer_id"
           ],
+          "tableTo": "dealers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_optins_invite_id_dealer_invites_id_fk": {
           "name": "dealer_optins_invite_id_dealer_invites_id_fk",
           "tableFrom": "dealer_optins",
-          "tableTo": "dealer_invites",
           "columnsFrom": [
             "invite_id"
           ],
+          "tableTo": "dealer_invites",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_optins_customer_id_customers_id_fk": {
           "name": "dealer_optins_customer_id_customers_id_fk",
           "tableFrom": "dealer_optins",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3984,9 +4094,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_pending_reports_due": {
           "name": "dealer_pending_reports_due",
@@ -3999,9 +4109,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_pending_reports_expires": {
           "name": "dealer_pending_reports_expires",
@@ -4014,9 +4124,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -4092,37 +4202,37 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "dealer_quote_lines_customer_id_customers_id_fk": {
           "name": "dealer_quote_lines_customer_id_customers_id_fk",
           "tableFrom": "dealer_quote_lines",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_quote_lines_quote_id_dealer_quotes_id_fk": {
           "name": "dealer_quote_lines_quote_id_dealer_quotes_id_fk",
           "tableFrom": "dealer_quote_lines",
-          "tableTo": "dealer_quotes",
           "columnsFrom": [
             "quote_id"
           ],
+          "tableTo": "dealer_quotes",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -4270,9 +4380,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_quotes_thread": {
           "name": "dealer_quotes_thread",
@@ -4291,9 +4401,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_quotes_email": {
           "name": "dealer_quotes_email",
@@ -4306,9 +4416,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_quotes_listing": {
           "name": "dealer_quotes_listing",
@@ -4321,63 +4431,63 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "dealer_quotes_customer_id_customers_id_fk": {
           "name": "dealer_quotes_customer_id_customers_id_fk",
           "tableFrom": "dealer_quotes",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_quotes_thread_id_dealer_threads_id_fk": {
           "name": "dealer_quotes_thread_id_dealer_threads_id_fk",
           "tableFrom": "dealer_quotes",
-          "tableTo": "dealer_threads",
           "columnsFrom": [
             "thread_id"
           ],
+          "tableTo": "dealer_threads",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_quotes_listing_id_listings_id_fk": {
           "name": "dealer_quotes_listing_id_listings_id_fk",
           "tableFrom": "dealer_quotes",
-          "tableTo": "listings",
           "columnsFrom": [
             "listing_id"
           ],
+          "tableTo": "listings",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "dealer_quotes_email_id_dealer_emails_id_fk": {
           "name": "dealer_quotes_email_id_dealer_emails_id_fk",
           "tableFrom": "dealer_quotes",
-          "tableTo": "dealer_emails",
           "columnsFrom": [
             "email_id"
           ],
+          "tableTo": "dealer_emails",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -4489,10 +4599,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"dealer_send_receipts\".\"provider_ref\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"dealer_send_receipts\".\"provider_ref\" is not null",
+          "concurrently": false
         },
         "dealer_send_receipts_action": {
           "name": "dealer_send_receipts_action",
@@ -4505,10 +4615,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"dealer_send_receipts\".\"action_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"dealer_send_receipts\".\"action_id\" is not null",
+          "concurrently": false
         },
         "dealer_send_receipts_optin": {
           "name": "dealer_send_receipts_optin",
@@ -4521,10 +4631,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"dealer_send_receipts\".\"optin_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"dealer_send_receipts\".\"optin_id\" is not null",
+          "concurrently": false
         },
         "dealer_send_receipts_recipient": {
           "name": "dealer_send_receipts_recipient",
@@ -4537,50 +4647,50 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "dealer_send_receipts_customer_id_customers_id_fk": {
           "name": "dealer_send_receipts_customer_id_customers_id_fk",
           "tableFrom": "dealer_send_receipts",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_send_receipts_optin_id_dealer_optins_id_fk": {
           "name": "dealer_send_receipts_optin_id_dealer_optins_id_fk",
           "tableFrom": "dealer_send_receipts",
-          "tableTo": "dealer_optins",
           "columnsFrom": [
             "optin_id"
           ],
+          "tableTo": "dealer_optins",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_send_receipts_dealer_id_dealers_id_fk": {
           "name": "dealer_send_receipts_dealer_id_dealers_id_fk",
           "tableFrom": "dealer_send_receipts",
-          "tableTo": "dealers",
           "columnsFrom": [
             "dealer_id"
           ],
+          "tableTo": "dealers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -4650,37 +4760,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "dealer_suppression_sources_suppression_id_dealer_suppressions_id_fk": {
           "name": "dealer_suppression_sources_suppression_id_dealer_suppressions_id_fk",
           "tableFrom": "dealer_suppression_sources",
-          "tableTo": "dealer_suppressions",
           "columnsFrom": [
             "suppression_id"
           ],
+          "tableTo": "dealer_suppressions",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_suppression_sources_customer_id_customers_id_fk": {
           "name": "dealer_suppression_sources_customer_id_customers_id_fk",
           "tableFrom": "dealer_suppression_sources",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -4744,10 +4854,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"dealer_suppressions\".\"scope\" = 'address'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"dealer_suppressions\".\"scope\" = 'address'",
+          "concurrently": false
         },
         "dealer_suppressions_dealer": {
           "name": "dealer_suppressions_dealer",
@@ -4760,25 +4870,25 @@
             }
           ],
           "isUnique": true,
-          "where": "\"dealer_suppressions\".\"scope\" = 'dealer'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"dealer_suppressions\".\"scope\" = 'dealer'",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "dealer_suppressions_dealer_id_dealers_id_fk": {
           "name": "dealer_suppressions_dealer_id_dealers_id_fk",
           "tableFrom": "dealer_suppressions",
-          "tableTo": "dealers",
           "columnsFrom": [
             "dealer_id"
           ],
+          "tableTo": "dealers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -4897,9 +5007,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_threads_customer": {
           "name": "dealer_threads_customer",
@@ -4912,9 +5022,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_threads_pass_dealer": {
           "name": "dealer_threads_pass_dealer",
@@ -4939,9 +5049,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "dealer_threads_dealer": {
           "name": "dealer_threads_dealer",
@@ -4954,37 +5064,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "dealer_threads_customer_id_customers_id_fk": {
           "name": "dealer_threads_customer_id_customers_id_fk",
           "tableFrom": "dealer_threads",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "dealer_threads_dealer_id_dealers_id_fk": {
           "name": "dealer_threads_dealer_id_dealers_id_fk",
           "tableFrom": "dealer_threads",
-          "tableTo": "dealers",
           "columnsFrom": [
             "dealer_id"
           ],
+          "tableTo": "dealers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -5194,9 +5304,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -5363,9 +5473,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "pass_asks_outcome_state": {
           "name": "pass_asks_outcome_state",
@@ -5384,24 +5494,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "pass_asks_customer_id_customers_id_fk": {
           "name": "pass_asks_customer_id_customers_id_fk",
           "tableFrom": "pass_asks",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -5512,10 +5622,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"pass_dealers\".\"pass_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"pass_dealers\".\"pass_id\" is not null",
+          "concurrently": false
         },
         "pass_dealers_search_dealer": {
           "name": "pass_dealers_search_dealer",
@@ -5540,10 +5650,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"pass_dealers\".\"pass_id\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"pass_dealers\".\"pass_id\" is null",
+          "concurrently": false
         },
         "pass_dealers_customer": {
           "name": "pass_dealers_customer",
@@ -5556,37 +5666,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "pass_dealers_customer_id_customers_id_fk": {
           "name": "pass_dealers_customer_id_customers_id_fk",
           "tableFrom": "pass_dealers",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "pass_dealers_dealer_id_dealers_id_fk": {
           "name": "pass_dealers_dealer_id_dealers_id_fk",
           "tableFrom": "pass_dealers",
-          "tableTo": "dealers",
           "columnsFrom": [
             "dealer_id"
           ],
+          "tableTo": "dealers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -5674,9 +5784,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "pass_notices_open": {
           "name": "pass_notices_open",
@@ -5689,25 +5799,25 @@
             }
           ],
           "isUnique": false,
-          "where": "\"pass_notices\".\"done_at\" is null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"pass_notices\".\"done_at\" is null",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "pass_notices_customer_id_customers_id_fk": {
           "name": "pass_notices_customer_id_customers_id_fk",
           "tableFrom": "pass_notices",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -5965,9 +6075,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "passes_one_live": {
           "name": "passes_one_live",
@@ -5980,10 +6090,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"passes\".\"status\" = 'live'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"passes\".\"status\" = 'live'",
+          "concurrently": false
         },
         "passes_one_offered": {
           "name": "passes_one_offered",
@@ -5996,10 +6106,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"passes\".\"status\" = 'offered'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"passes\".\"status\" = 'offered'",
+          "concurrently": false
         },
         "passes_reconcile_due": {
           "name": "passes_reconcile_due",
@@ -6012,9 +6122,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "passes_payment": {
           "name": "passes_payment",
@@ -6033,10 +6143,10 @@
             }
           ],
           "isUnique": true,
-          "where": "\"passes\".\"provider_payment_id\" is not null",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"passes\".\"provider_payment_id\" is not null",
+          "concurrently": false
         },
         "passes_live_ends": {
           "name": "passes_live_ends",
@@ -6049,25 +6159,25 @@
             }
           ],
           "isUnique": false,
-          "where": "\"passes\".\"status\" = 'live'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"passes\".\"status\" = 'live'",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "passes_customer_id_customers_id_fk": {
           "name": "passes_customer_id_customers_id_fk",
           "tableFrom": "passes",
-          "tableTo": "customers",
           "columnsFrom": [
             "customer_id"
           ],
+          "tableTo": "customers",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -6079,10 +6189,10 @@
   },
   "enums": {},
   "schemas": {},
+  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},
-  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},
