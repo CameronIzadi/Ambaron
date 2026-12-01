@@ -136,9 +136,10 @@ export class Deletions {
   }
 
   /**
-   * Housekeeping's pass (docs/deletion.md, "Carrying on"). Each unfinished deletion, those waiting
-   * for nothing first and then oldest first, at most CARRIED_PER_PASS, is carried on from its step; one that fails is logged in fixed
-   * words and the rest go on, so one buyer's waiting never holds up another's. Then every unfinished
+   * Housekeeping's pass (docs/deletion.md, "Carrying on"). Every unfinished deletion, oldest first,
+   * is carried on from its step, with housekeeping's sign of progress after each: no cap, so a
+   * deletion that could now finish is never left behind ones that wait. One that fails is logged
+   * in fixed words and the rest go on, so one buyer's waiting never holds up another's. Then every unfinished
    * deletion past DELETION_STUCK_MINUTES that the owner has not been told of is marked and told of,
    * once, in one transaction. Then a finished deletion's row, with its phone hash, is deleted thirty
    * days after it was done.
@@ -150,14 +151,7 @@ export class Deletions {
         .select({ id: deletions.id })
         .from(deletions)
         .where(ne(deletions.step, "done"))
-        // One that is not waiting for anything comes before every one that is, so deletions
-        // stuck on the provider cannot fill the pass and keep a fresh one behind them.
-        .orderBy(
-          sql`${deletions.waitingReason} is not null`,
-          asc(deletions.requestedAt),
-          asc(deletions.id),
-        )
-        .limit(CARRIED_PER_PASS),
+        .orderBy(asc(deletions.requestedAt), asc(deletions.id)),
     );
     for (const row of eachWithProgress(open, this.deps.onProgress)) {
       try {
@@ -509,13 +503,6 @@ export async function unfinishedDeletions(db: Db, limit = 200): Promise<Unfinish
 
 /** The steps after the door, in order. */
 const STEP_ORDER: readonly WaitingStep[] = ["provider", "last_text", "rows"];
-
-/**
- * How many unfinished deletions one housekeeping pass carries on: each may wait on the payment
- * provider, and the rest are carried on at the next pass, a minute later. The pilot has at most
- * twenty buyers.
- */
-export const CARRIED_PER_PASS = 10;
 
 /**
  * How long a recorded ask of the payment provider holds off another: longer than the adapter's own

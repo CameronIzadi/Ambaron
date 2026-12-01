@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ownerFaults } from "../src/db/schema/live.js";
 import { billingAccounts } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
-import { CARRIED_PER_PASS, carryFailedLine, type WaitingStep } from "../src/deletion/deletions.js";
+import { carryFailedLine, type WaitingStep } from "../src/deletion/deletions.js";
 import { LAST_TEXT } from "../src/deletion/wording.js";
 import {
   bindProviderCustomer,
@@ -122,31 +122,38 @@ describe("housekeeping's pass", () => {
     expect(await customerRow(h, waiting.customerId)).toBeDefined();
   });
 
-  it("carries a deletion waiting for nothing before a full pass of ones waiting on the provider", async () => {
+  it("carries on every unfinished deletion each pass: ten older ones waiting keep no eleventh behind them", async () => {
     const h = deletionApp(database);
-    payments(h).failing = true;
-    for (let at = 0; at < CARRIED_PER_PASS; at += 1) {
-      const stuck = await textedBuyer(h);
+    const fake = payments(h);
+    const ids: string[] = [];
+    const buyers = [];
+    for (let at = 0; at < 11; at += 1) {
+      const buyer = await textedBuyer(h);
+      const cus = `cus_waiting${at}`;
       await systemRun(h.ambaron.db, (tx) =>
         tx.insert(billingAccounts).values({
-          customerId: stuck.customerId,
-          provider: payments(h).name,
-          providerCustomerId: `cus_stuck${at}`,
+          customerId: buyer.customerId,
+          provider: fake.name,
+          providerCustomerId: cus,
           status: "none",
         }),
       );
-      await h.ambaron.deletions.deleteBuyer(stuck.customerId);
+      fake.unknownCustomers.add(cus);
+      expect(await h.ambaron.deletions.deleteBuyer(buyer.customerId)).toMatchObject({
+        waitingOn: "provider",
+      });
+      ids.push(cus);
+      buyers.push(buyer);
+      h.clock.advanceMinutes(1);
     }
-    h.clock.advanceMinutes(1);
-    const fresh = await textedBuyer(h);
-    const stopped = deletionsOf(h, {
-      afterStep: () => {
-        throw new Crash("stopped here");
-      },
-    });
-    expect((await stopped.deleteBuyer(fresh.customerId)).status).toBe("started");
-    expect((await h.ambaron.deletions.continueAll()).finished).toBe(1);
-    expect(await customerRow(h, fresh.customerId)).toBeUndefined();
+    // The newest one's provider customer is now gone.
+    const last = ids.at(-1) ?? "";
+    fake.unknownCustomers.delete(last);
+    fake.deletedCustomers.add(last);
+    const pass = await h.ambaron.deletions.continueAll();
+    expect(pass).toMatchObject({ carried: 11, finished: 1 });
+    expect(await customerRow(h, buyers.at(-1)?.customerId ?? "")).toBeUndefined();
+    expect(await customerRow(h, buyers[0]?.customerId ?? "")).toBeDefined();
   });
 
   it("gives a sign of progress after each deletion it carries on, for the health check", async () => {
