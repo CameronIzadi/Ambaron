@@ -498,7 +498,7 @@ export const signups = pgTable(
     expiresAt: ts("expires_at").notNull(),
     usedAt: ts("used_at"),
     /**
-     * True only for a sign-up made by taking an invitation from the waitlist (docs/waitlist.md):
+     * True only for a sign-up made by taking an invitation from the waitlist (docs/signup-cap.md):
      * the one kind that holds a place under SIGNUP_CAP, until it is used or its day is over. An
      * ordinary sign-up from the form holds none, so the form cannot be used to fill the pilot, and
      * the first to text gets a free place.
@@ -513,7 +513,7 @@ export const signups = pgTable(
 );
 
 /**
- * The waitlist (docs/waitlist.md): an email address that came to sign up while every place under
+ * The waitlist (docs/signup-cap.md): an email address that came to sign up while every place under
  * SIGNUP_CAP was taken. Nobody's yet, so no customer id, and never read or written by a run.
  *
  * One address may be here more than once: every submission that lands on the list is a row of its

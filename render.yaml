@@ -63,7 +63,7 @@ services:
       - key: SIGNUP_REQUIRED
         value: "on"
       # The pilot: at most 20 buyers, the contacts of the texting provider's free tier
-      # (app/docs/waitlist.md). Past it the email field puts the address on the waitlist.
+      # (app/docs/signup-cap.md). Past it the email field puts the address on the waitlist.
       - key: SIGNUP_CAP
         value: "20"
       # Asked for once, when the Blueprint is first created, and never stored in this file.

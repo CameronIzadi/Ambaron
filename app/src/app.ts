@@ -605,7 +605,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     baseUrl: config.PUBLIC_BASE_URL,
     ttlMinutes: config.APPROVAL_TTL_MINUTES,
   });
-  // With SIGNUP_CAP set, a full email field puts the address on the waitlist (docs/waitlist.md).
+  // With SIGNUP_CAP set, a full email field puts the address on the waitlist (docs/signup-cap.md).
   const account = new Account({
     db,
     clock,

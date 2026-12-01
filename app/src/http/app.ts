@@ -104,7 +104,7 @@ export interface HttpDeps {
     | undefined;
   /** The website: the home and pricing pages, signing up, signing in and the buyer's settings. */
   account?: AccountHttpDeps | undefined;
-  /** The waitlist's state form and invitation links (docs/waitlist.md). */
+  /** The waitlist's state form and invitation links (docs/signup-cap.md). */
   waitlist?: WaitlistHttpDeps | undefined;
   /** The pages behind a dealer's invite and confirmation links (docs/dealers.md), bound to the app. */
   dealerPages?: DealerPagesDeps | undefined;

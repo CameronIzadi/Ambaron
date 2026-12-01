@@ -1,4 +1,4 @@
-// The waitlist's routes (docs/waitlist.md): the state form on the waitlist page, and the link
+// The waitlist's routes (docs/signup-cap.md): the state form on the waitlist page, and the link
 // of an invitation from the list. The answer to a full sign-up is POST /signup's own, in
 // src/http/account.ts. Pages are from src/account/waitlist-pages.ts, and everything that touches
 // the database is in src/account/waitlist.ts.

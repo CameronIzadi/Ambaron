@@ -127,7 +127,7 @@ export async function claimSignUp(
 
 /**
  * claimSignUp, also handing back when the sign-up was made and whether it holds a place. The
- * router uses it under the cap's lock (docs/waitlist.md): a sign-up from an invitation is let in
+ * router uses it under the cap's lock (docs/signup-cap.md): a sign-up from an invitation is let in
  * on its own place, and a code that finds no place puts its address on the waitlist from when the
  * sign-up was made. The same rules and the same one update.
  */

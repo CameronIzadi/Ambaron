@@ -312,7 +312,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     );
     if (!result.ok) {
       if (result.reason === "full") {
-        // Every place under the cap is taken: the address is on the waitlist (docs/waitlist.md).
+        // Every place under the cap is taken: the address is on the waitlist (docs/signup-cap.md).
         return c.html(waitlistDocument(waitlistFullPage(result.stateToken)));
       }
       return result.reason === "email"
