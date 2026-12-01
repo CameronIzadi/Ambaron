@@ -17,6 +17,7 @@ import {
 } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import { comparedAddress } from "../dealers/threads.js";
+import { standingOf } from "../deletion/closing.js";
 import { redactInbound } from "../secrets/redact.js";
 import type { EventQueue } from "../workflows/queue.js";
 import { ExternalEvent, type InboundEvent } from "./types.js";
@@ -138,6 +139,11 @@ export const NOT_TAKEN_IN: ReadonlySet<InboundEvent["type"]> = new Set<InboundEv
 export const NOT_TAKEN_IN_REASON = "this kind of event is not taken in yet";
 /** What the router answers for a dealer's email to an address that is no thread's. */
 export const NO_THREAD_REASON = "no thread has this address";
+/**
+ * What the router answers for an event about a customer who does not exist or whose account is
+ * closing (docs/deletion.md): the same words for both, and nothing of it is stored.
+ */
+export const NO_CUSTOMER_REASON = "no customer matched this event";
 
 /**
  * The front door for every event. It stores the event once, works out which customer it
@@ -220,6 +226,16 @@ export class Router {
       const arrivalOf = texter ?? claimedCustomer(event);
       if (arrivalOf !== undefined) {
         await lockArrival(tx, arrivalOf);
+        // A buyer whose deletion has closed the door, or whose rows are gone, has nothing stored
+        // here (docs/deletion.md, rule 4): their text is turned away as a number's that has not
+        // signed up (it claimed no sign-up code, since the number still had its identity), and
+        // any other event leaves no row at all. Read after the arrival lock, waiting for a door
+        // that is closing now.
+        if ((await standingOf(tx, arrivalOf, { keyShare: true })) !== "open") {
+          return input.type === "message.received"
+            ? this.turnAway(tx, input, now)
+            : { status: "dropped", reason: NO_CUSTOMER_REASON };
+        }
       }
       const [stored] = await tx
         .insert(events)
@@ -238,7 +254,7 @@ export class Router {
       }
       const customerId = texter ?? (await this.resolveCustomer(tx, event));
       if (!customerId) {
-        const reason = "no customer matched this event";
+        const reason = NO_CUSTOMER_REASON;
         await tx
           .update(events)
           .set({ status: "dropped", error: reason, processedAt: now })

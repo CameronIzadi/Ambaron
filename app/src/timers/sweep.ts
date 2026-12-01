@@ -192,7 +192,8 @@ export class TimerSweep {
         })
         .from(searches)
         .innerJoin(customers, eq(customers.id, searches.customerId))
-        .where(eq(searches.status, "active"))
+        // A buyer being deleted is planned nothing (docs/deletion.md).
+        .where(and(eq(searches.status, "active"), isNull(customers.closingAt)))
         .groupBy(searches.customerId, customers.timezone, customers.unaskedOffAt)
         .having(
           sql`bool_or(${searches.idleAskedAt} is not null) or coalesce(${lastText}, min(${searches.createdAt})) <= ${quietSince.toISOString()}::timestamptz or bool_or(${inStretch})`,
@@ -543,7 +544,8 @@ export class TimerSweep {
         .select({ customerId: timers.customerId, timezone: customers.timezone })
         .from(timers)
         .innerJoin(customers, eq(timers.customerId, customers.id))
-        .where(and(isNull(timers.raisedAt), lte(timers.dueAt, now)))
+        // A buyer being deleted is raised nothing (docs/deletion.md).
+        .where(and(isNull(timers.raisedAt), lte(timers.dueAt, now), isNull(customers.closingAt)))
         .groupBy(timers.customerId, customers.timezone)
         .orderBy(sql`min(${timers.dueAt})`, asc(timers.customerId))
         .limit(TIMER_LIMITS.customersPerPass);

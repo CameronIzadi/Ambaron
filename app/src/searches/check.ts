@@ -462,6 +462,8 @@ export class SearchCheck {
             eq(searches.status, "active"),
             lte(searches.nextCheckAt, now),
             isNull(customers.unaskedOffAt),
+            // A buyer being deleted is checked for nothing (docs/deletion.md).
+            isNull(customers.closingAt),
           ),
         )
         .orderBy(asc(searches.nextCheckAt), asc(searches.id))
@@ -533,11 +535,13 @@ export class SearchCheck {
           plan: customers.plan,
           timezone: customers.timezone,
           unaskedOffAt: customers.unaskedOffAt,
+          closingAt: customers.closingAt,
         })
         .from(customers)
         .where(eq(customers.id, due.row.customerId))
         .limit(1);
-      if (!buyer) {
+      // A door closed since the pass found the search: no provider call (docs/deletion.md).
+      if (!buyer || buyer.closingAt) {
         return "lost";
       }
       const allowed = this.allowed(buyer.plan);

@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import {
   allowContactCard,
   allowMessageToCustomer,
@@ -42,6 +42,7 @@ import { DEALER_EMAILS_PER_DAY_DEFAULT, dealerEmailFor, emailsInDay } from "../d
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
 import { dealerById, isSuppressed, reachOfDealer } from "../dealers/reach.js";
 import { threadById } from "../dealers/threads.js";
+import { CLOSING_NOT_SENT, closingTextKey, isClosing } from "../deletion/closing.js";
 import { storedCarCardLines } from "../estimate/listing.js";
 import { type FlagSettings, flagsLine, redFlags } from "../listings/flags.js";
 import {
@@ -527,9 +528,17 @@ export class Outbox {
    * for the next check or timer.
    */
   async dispatch(scope: Scope, actionId: string): Promise<DispatchResult> {
+    // The one text a closing buyer may still be sent: their deletion's last text (docs/deletion.md).
+    // Read as the owner, since the run role has no right on deletions, and before the claim: the
+    // key exists only once the door has closed, and the claim reads whether it has.
+    const closingText = await systemRun(this.deps.db, (tx) => closingTextKey(tx, scope.customerId));
     const claim = await scope.run(async (tx) => {
       // Here, in the one step that claims an action, so that no path can send around it: a
       // direct send, the sweep of approved actions and a retry all come through.
+      const closing = await this.holdClosing(tx, scope.customerId, actionId, closingText);
+      if (closing) {
+        return { held: closing };
+      }
       const held = await this.holdUnasked(tx, scope.customerId, actionId);
       if (held) {
         return { held };
@@ -874,6 +883,34 @@ export class Outbox {
       }
     }
     return handled;
+  }
+
+  /**
+   * Ends an approved action of a buyer whose account is closing unsent, unless it is their
+   * deletion's own last text (docs/deletion.md, rule 3), and says why. Read in the buyer's scope:
+   * the run role may read customers.closing_at. Nothing is told: the buyer is being deleted.
+   */
+  private async holdClosing(
+    tx: Tx,
+    customerId: string,
+    actionId: string,
+    closingText: string | undefined,
+  ): Promise<string | undefined> {
+    if (!(await isClosing(tx, customerId))) {
+      return undefined;
+    }
+    const [ended] = await tx
+      .update(actions)
+      .set({ status: "failed", error: CLOSING_NOT_SENT, updatedAt: this.deps.clock.now() })
+      .where(
+        and(
+          eq(actions.id, actionId),
+          eq(actions.status, "approved"),
+          closingText === undefined ? undefined : ne(actions.idempotencyKey, closingText),
+        ),
+      )
+      .returning({ id: actions.id });
+    return ended ? CLOSING_NOT_SENT : undefined;
   }
 
   /**

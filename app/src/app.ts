@@ -55,6 +55,7 @@ import { S3MailStore, SesDealerEmail } from "./dealers/ses.js";
 import type { SesInboundOptions } from "./dealers/ses-inbound.js";
 import { agentNameFault, type DealerSiteReader } from "./dealers/site.js";
 import { SnsVerifier } from "./dealers/sns.js";
+import { Deletions } from "./deletion/deletions.js";
 import { Router } from "./events/router.js";
 import type { InboundEvent } from "./events/types.js";
 import { createHttpApp } from "./http/app.js";
@@ -183,6 +184,11 @@ export interface Ambaron {
   approvals: Approvals;
   /** Sign-ups, sign-in links and sessions for the website. Never reachable from a run. */
   account: Account;
+  /**
+   * A buyer's deletion (docs/deletion.md): the one function behind "Delete my data", for the page
+   * that takes the customer id from the signed-in session. Never reachable from a run.
+   */
+  deletions: Deletions;
   vault: Vault;
   /** What a search.found event does (docs/alerts.md). */
   alerts: AlertRunner;
@@ -589,6 +595,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     settings: config,
     onProgress: beat,
   });
+  const deletions = new Deletions({ db, clock, vault, outbox, payments });
   // The reader of dealers' sites: one for the app, which the reach shown before paying reads with.
   const siteReader = overrides.siteReader ?? siteReaderFrom(config);
   const passes = new Passes({
@@ -1003,6 +1010,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     outbox,
     approvals,
     account,
+    deletions,
     vault,
     alerts,
     billing,

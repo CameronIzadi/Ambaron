@@ -11,6 +11,7 @@ import type { Db, Tx } from "../db/client.js";
 import { lockCustomer, lockKey } from "../db/queries.js";
 import { billingAccounts, customers, type Plan } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
+import { isClosing, notClosing } from "../deletion/closing.js";
 import type { PlanSettings } from "./entitlements.js";
 import { PaymentsError, type PresentState } from "./payments.js";
 import type { BillingBuyer, ProviderChange } from "./types.js";
@@ -151,11 +152,16 @@ export async function applyPlanChange(
     // The binding is written under this lock too, so it cannot change while it is read here.
     await lockCustomer(tx, customerId);
     const [customer] = await tx
-      .select({ plan: customers.plan, planChangedAt: customers.planChangedAt })
+      .select({
+        plan: customers.plan,
+        planChangedAt: customers.planChangedAt,
+        closingAt: customers.closingAt,
+      })
       .from(customers)
       .where(eq(customers.id, customerId))
       .limit(1);
-    if (!customer) {
+    // A buyer whose deletion has closed the door: nothing is changed or texted (docs/deletion.md).
+    if (!customer || customer.closingAt) {
       return { applied: false, text: undefined };
     }
     const [account] = await tx
@@ -256,6 +262,8 @@ export async function reconcileDue(
           eq(billingAccounts.provider, input.provider),
           isNotNull(billingAccounts.providerCustomerId),
           lte(billingAccounts.reconcileDueAt, input.now),
+          // The provider is asked nothing about a buyer being deleted (docs/deletion.md).
+          notClosing(billingAccounts.customerId),
         ),
       )
       .orderBy(asc(billingAccounts.reconcileDueAt))
@@ -339,6 +347,14 @@ export async function buyerForChange(
       };
     }
     await lockCustomer(tx, holder.customerId);
+    // A buyer being deleted is answered as nobody, and nothing of the delivery is stored
+    // (docs/deletion.md). The door takes the same lock.
+    if (await isClosing(tx, holder.customerId)) {
+      return {
+        kind: "unknown",
+        reason: "an event for a provider customer that no buyer of ours is bound to",
+      };
+    }
     // Asked again under the lock, in the update itself: a binding replaced since the read
     // above is not this delivery's buyer.
     const [owed] = await tx

@@ -136,6 +136,7 @@ describe("boundaries in the code", () => {
       "src/dealers/news.ts", // news for the buyer from a dealer's run, and housekeeping's sending of what waited: the run role may write no news
       "src/dealers/open-thread.ts", // opening a pass's thread with a dealer, which only the owner may write after its checks: the run role may not insert a thread
       "src/dealers/quote-store.ts", // storing a dealer's written quote: the run role cannot write one, because the check stored with it must be code's, never a run's
+      "src/deletion/deletions.ts", // a buyer's deletion: it closes the door and removes the buyer's rows as the owner, and its own table has no right for the run role
       "src/events/router.ts", // matching an event to a customer
       "src/http/dev-viewer.ts", // reading conversations on the developer's machine: development only, never registered in production
       "src/listings/calls.ts", // what listings calls cost, which has no grant for the run role and caps spending across customers
@@ -145,6 +146,21 @@ describe("boundaries in the code", () => {
       "src/searches/check.ts", // the scheduled check of searches, which finds what is due across customers and writes what only the owner role may
       "src/timers/sweep.ts", // finding timers that are due, across customers
     ]);
+  });
+
+  it("reaches a buyer's deletion only from the app's wiring, and its closing question from anywhere", () => {
+    // docs/deletion.md: owner-role code, never reachable from a run. Other parts may ask whether a
+    // buyer is closing (src/deletion/closing.ts reads and writes nothing), and nothing else.
+    const outside = files.filter((file) => !file.name.startsWith("src/deletion/"));
+    const reachers = outside
+      .filter((file) => /from "\.\.?\/(\.\.\/)*deletion\/(?!closing\.js")/.test(file.text))
+      .map((file) => file.name);
+    expect(reachers.sort()).toEqual(["src/app.ts"]);
+    for (const file of files.filter((candidate) => candidate.name.startsWith("src/agent/"))) {
+      expect(file.text, file.name).not.toMatch(/deletion\//);
+    }
+    const closing = files.find((file) => file.name === "src/deletion/closing.ts");
+    expect(closing?.text).not.toMatch(/\.(insert|update|delete)\(/);
   });
 
   it("keeps tools and the context builder inside the customer's scope", () => {

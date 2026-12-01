@@ -12,7 +12,7 @@ import type { Outbox } from "../actions/outbox.js";
 import { allowSignInLink } from "../agent/policy.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey, newToken, sha256Hex } from "../core/ids.js";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import {
   customerPhone,
   ensureCustomerConversation,
@@ -30,6 +30,7 @@ import {
   webSessions,
 } from "../db/schema.js";
 import { customerScope, systemRun } from "../db/scope.js";
+import { isClosing } from "../deletion/closing.js";
 import type { Vault } from "../secrets/vault.js";
 import { secretPlaceholder } from "../secrets/vault.js";
 import { maskPhone } from "./phone.js";
@@ -88,6 +89,37 @@ export interface SettingsView {
   /** The address the buyer typed when they signed up. Never verified. */
   email: string | undefined;
   improvementOn: boolean;
+}
+
+/**
+ * Ends every web session of one customer and removes their sign-in links, in the caller's owner
+ * transaction: the deletion's door (docs/deletion.md, docs/account.md). The links go first, so a
+ * tap on one that is being redeemed at this moment has committed its session before the sessions
+ * are ended, and that session is ended too.
+ */
+export async function endEverySession(tx: Tx, customerId: string, now: Date): Promise<void> {
+  await tx.delete(signinLinks).where(eq(signinLinks.customerId, customerId));
+  await tx
+    .update(webSessions)
+    .set({ endedAt: now })
+    .where(and(eq(webSessions.customerId, customerId), isNull(webSessions.endedAt)));
+}
+
+/**
+ * Removes what the website holds of one customer, in the caller's owner transaction: the
+ * deletion's last step (docs/deletion.md). Their sign-in links and sessions, and every sign-up
+ * whose email is the one on their card, compared as signups stores it (cleaned when it was taken):
+ * a sign-up holds no customer id, so the address is how it is found.
+ */
+export async function removeAccountRows(
+  tx: Tx,
+  input: { customerId: string; email: string | undefined },
+): Promise<void> {
+  await tx.delete(signinLinks).where(eq(signinLinks.customerId, input.customerId));
+  await tx.delete(webSessions).where(eq(webSessions.customerId, input.customerId));
+  if (input.email !== undefined) {
+    await tx.delete(signups).where(eq(signups.email, input.email));
+  }
 }
 
 /** The token a signed-in form carries. Worked out from the session's secret, so nothing is stored. */
@@ -193,6 +225,11 @@ export class Account {
     const actionId = await systemRun(this.deps.db, async (tx) => {
       // Requests for one customer take turns, so the limits cannot be raced.
       await lockCustomer(tx, customerId);
+      // A buyer whose deletion has closed the door is sent nothing, as a number that is nobody's
+      // (docs/deletion.md). Read under the lock the door takes too.
+      if (await isClosing(tx, customerId)) {
+        return undefined;
+      }
       const [inDay] = await tx
         .select({ total: count() })
         .from(signinLinks)
@@ -344,9 +381,13 @@ export class Account {
           lastUsedAt: webSessions.lastUsedAt,
         })
         .from(webSessions)
+        // A closing buyer's sessions were ended at the door; this holds one that a tap made at
+        // the same moment to the same (docs/deletion.md).
+        .innerJoin(customers, eq(customers.id, webSessions.customerId))
         .where(
           and(
             eq(webSessions.secretHash, sha256Hex(secret)),
+            isNull(customers.closingAt),
             isNull(webSessions.endedAt),
             gt(webSessions.expiresAt, now),
             gt(webSessions.lastUsedAt, new Date(now.getTime() - SESSION_IDLE_MS)),
