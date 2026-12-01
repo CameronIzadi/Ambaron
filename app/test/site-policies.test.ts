@@ -17,6 +17,7 @@ import { signinLinks } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { FULL_NOT_A_QUOTE, TAX_ONLY_NOT_A_QUOTE } from "../src/estimate/wording.js";
 import { TURNED_AWAY_KEPT_MS } from "../src/events/router.js";
+import { DELETE_FRESH_MS } from "../src/http/account.js";
 import { CONSIDERED_LIFE_MS, ENDED_SEARCH_LIFE_MS, SHOWN_LIFE_MS } from "../src/listings/store.js";
 import { escapeHtml } from "../src/site/html.js";
 import { fillWords, POLICIES_DRAFT, policyNotice } from "../src/site/policies.js";
@@ -220,6 +221,8 @@ describe("the periods the privacy page states", () => {
       shown: SHOWN_LIFE_MS,
       "ended-search": ENDED_SEARCH_LIFE_MS,
       "google-cookie": GOOGLE_COOKIE_LIFE_MS,
+      // How recent a sign-in "Delete my data" asks for (docs/account.md, "Delete my data").
+      "delete-fresh": DELETE_FRESH_MS,
     };
     // The one period no constant names, a sign-in link's record, is held by the next test.
     expect([...found.keys()].sort()).toEqual([...Object.keys(inCode), "link-kept"].sort());
