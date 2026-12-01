@@ -7,6 +7,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ModelMessage, ModelRequest, ModelResponse } from "../src/agent/model.js";
 import { OpenAIModel } from "../src/agent/models/openai.js";
+import { call } from "../src/agent/models/scripted.js";
 import { type Ambaron, createAmbaron } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { ManualClock } from "../src/core/clock.js";
@@ -15,7 +16,7 @@ import { setImprovementUse } from "../src/db/queries.js";
 import { runSteps, runs } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { Vault } from "../src/secrets/vault.js";
-import { freshDatabase, newPhone } from "./helpers.js";
+import { freshDatabase, harness, newPhone } from "./helpers.js";
 
 // Made up for these tests. It is not a key.
 const DUMMY_KEY = "test-key-not-real";
@@ -247,6 +248,99 @@ describe("the OpenAI client hands an answer's reasoning back with its tool outpu
     expect(again[0]?.json.input).toEqual(rebuilt("call_1"));
   });
 
+  it("carries nothing, and sends what it sent before, for an answer with an item it has not checked", async () => {
+    const thought = reasoning("rs_1", "enc-one");
+    const answers: [string, Json[]][] = [
+      [
+        "an item of an unknown type",
+        [thought, { type: "web_search_call", id: "ws_1" }, functionCall("call_1")],
+      ],
+      ["a message with no role or content", [{ type: "message" }, functionCall("call_1")]],
+      [
+        "a message that is not the assistant's",
+        [{ ...messageItem("Hi."), role: undefined }, functionCall("call_1")],
+      ],
+      [
+        "a reasoning item whose summary is not a list",
+        [{ ...thought, summary: 42 }, functionCall("call_1")],
+      ],
+      ["a reasoning item with no id", [{ ...thought, id: undefined }, functionCall("call_1")]],
+      [
+        "a reasoning item whose id is not shaped like one",
+        [{ ...thought, id: "rs 1" }, functionCall("call_1")],
+      ],
+      ["two items under one id", [thought, { ...functionCall("call_1"), id: "rs_1" }]],
+      ["an item whose id is not a string", [thought, { ...functionCall("call_1"), id: 7 }]],
+    ];
+    for (const [what, output] of answers) {
+      const { response, sent } = await twoSteps(output);
+      expect(
+        response.toolCalls.map((call) => call.id),
+        what,
+      ).toEqual(["call_1"]);
+      expect("carry" in response, what).toBe(false);
+      expect(sent[1]?.json.input, what).toEqual(rebuilt("call_1"));
+    }
+  });
+
+  it("sends the rebuilt calls when a carry's calls are not exactly the message's own", async () => {
+    const { fn } = fakeFetch([
+      completed([reasoning("rs_1", "enc-one"), functionCall("call_1"), functionCall("call_2")]),
+    ]);
+    const response = await new OpenAIModel({ apiKey: DUMMY_KEY, fetch: fn }).respond(first);
+    expect(response.carry?.items).toHaveLength(3);
+    const calls = response.toolCalls;
+    const cases: [string, ModelResponse][] = [
+      [
+        "a carry for another call",
+        { ...response, toolCalls: [{ ...calls[0], id: "call_9" } as (typeof calls)[0]] },
+      ],
+      ["the calls in another order", { ...response, toolCalls: [...calls].reverse() }],
+      ["one call of the two", { ...response, toolCalls: calls.slice(0, 1) }],
+    ];
+    for (const [what, changed] of cases) {
+      const { fn: again, sent } = fakeFetch([completed([messageItem("Done.")])]);
+      await new OpenAIModel({ apiKey: DUMMY_KEY, fetch: again }).respond(nextRequest(changed));
+      const input = sent[0]?.json.input as Json[];
+      expect(JSON.stringify(input), what).not.toContain("enc-one");
+      expect(
+        input.filter((item) => item.type === "function_call"),
+        what,
+      ).toEqual(
+        changed.toolCalls.map((call) => ({
+          type: "function_call",
+          call_id: call.id,
+          name: call.name,
+          arguments: call.arguments,
+        })),
+      );
+    }
+  });
+
+  it("tags each answer with the model its own request named, with two requests in flight at once", async () => {
+    // Both requests are sent before either is answered, and the second is answered first.
+    const waiting: ((body: Json) => void)[] = [];
+    const asked: string[] = [];
+    const fn = (async (_input: unknown, init?: RequestInit) => {
+      const json = JSON.parse(String(init?.body)) as Json;
+      asked.push(String(json.model));
+      const body = await new Promise<Json>((resolve) => waiting.push(resolve));
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch;
+    const model = new OpenAIModel({ apiKey: DUMMY_KEY, fetch: fn });
+    const one = model.respond({ ...first, model: "gpt-6.1-terra" });
+    const two = model.respond({ ...first, model: "gpt-6.2-sol" });
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+    expect(asked).toEqual(["gpt-6.1-terra", "gpt-6.2-sol"]);
+    waiting[1]?.(completed([reasoning("rs_2", "enc-two"), functionCall("call_2")]));
+    waiting[0]?.(completed([reasoning("rs_1", "enc-one"), functionCall("call_1")]));
+    const [terra, sol] = await Promise.all([one, two]);
+    expect(terra.carry?.model).toBe("gpt-6.1-terra");
+    expect(JSON.stringify(terra.carry?.items)).toContain("enc-one");
+    expect(sol.carry?.model).toBe("gpt-6.2-sol");
+    expect(JSON.stringify(sol.carry?.items)).toContain("enc-two");
+  });
+
   it("carries nothing from an answer with no tool call, which has no outputs to go with", async () => {
     const { fn } = fakeFetch([completed([reasoning("rs_1", "enc-one"), messageItem("Hello.")])]);
     const response = await new OpenAIModel({ apiKey: DUMMY_KEY, fetch: fn }).respond(first);
@@ -314,6 +408,37 @@ const SOL = "gpt-6.2-sol";
 const KEPT = "enc-KEPT-MARK-7f3a";
 const SET_ASIDE = "enc-SETASIDE-MARK-91bc";
 const ACTOR = "enc-ACTOR-MARK-c2d8";
+/** Marks put in a reasoning item's summary and its content, which the API may also return. */
+const SUMMARY = "SUMMARY-MARK-4e1b";
+const CONTENT = "CONTENT-MARK-a09d";
+const EVERY_MARK = [KEPT, SET_ASIDE, ACTOR, SUMMARY, CONTENT];
+
+/** A reasoning item with a mark in each of its fields that hold words. */
+function planted(id: string, encrypted: string): Json {
+  return {
+    ...reasoning(id, encrypted),
+    summary: [{ type: "summary_text", text: `${SUMMARY} ${id}` }],
+    content: [{ type: "reasoning_text", text: `${CONTENT} ${id}` }],
+  };
+}
+
+/** Every line the app writes to the console while `work` runs, as one string. */
+async function linesLogged(work: () => Promise<void>): Promise<string> {
+  const said: unknown[][] = [];
+  const spies = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
+    vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+      said.push(args);
+    }),
+  );
+  try {
+    await work();
+  } finally {
+    for (const spy of spies) {
+      spy.mockRestore();
+    }
+  }
+  return JSON.stringify(said);
+}
 
 function appOn(fetchFn: typeof fetch): Ambaron {
   const config = loadConfig({
@@ -364,13 +489,13 @@ function payingWithReasoning(sent: Sent): Json {
   const answered = outputsIn(sent).length;
   if (model === TERRA && answered === 0) {
     return completed([
-      reasoning("rs_terra_1", KEPT),
+      planted("rs_terra_1", KEPT),
       functionCall("call_card", "update_card", { field: "nail salon", value: "Halo Nails" }),
     ]);
   }
   if (model === TERRA) {
     return completed([
-      reasoning("rs_terra_2", SET_ASIDE),
+      planted("rs_terra_2", SET_ASIDE),
       functionCall("call_pay_terra", "propose_payment", {
         amount_cents: 4500,
         payee: "Halo Nails",
@@ -380,7 +505,7 @@ function payingWithReasoning(sent: Sent): Json {
   }
   if (answered === 1) {
     return completed([
-      reasoning("rs_sol_1", ACTOR),
+      planted("rs_sol_1", ACTOR),
       functionCall("call_pay_sol", "propose_payment", {
         amount_cents: 4500,
         payee: "Halo Nails",
@@ -420,11 +545,15 @@ describe("the runner keeps an answer's reasoning in the run's memory only", () =
   it("hands it back to the model that gave it, drops a set-aside answer's, and stores none", async () => {
     const { fn, sent } = fakeFetch(payingWithReasoning);
     const ambaron = appOn(fn);
-    const customerId = await text(
-      ambaron,
-      newPhone(),
-      "Can you pay Halo Nails $45 for my gel mani?",
-    );
+    let customerId = "";
+    const logged = await linesLogged(async () => {
+      customerId = await text(ambaron, newPhone(), "Can you pay Halo Nails $45 for my gel mani?");
+      await ambaron.housekeeping();
+    });
+    // Nothing of a reasoning item was written to the console.
+    for (const mark of EVERY_MARK) {
+      expect(logged).not.toContain(mark);
+    }
 
     expect(sent.map((one) => one.json.model)).toEqual([TERRA, TERRA, SOL, SOL]);
     const inputs = sent.map((one) => JSON.stringify(one.json.input));
@@ -450,7 +579,7 @@ describe("the runner keeps an answer's reasoning in the run's memory only", () =
         name: "update_card",
         arguments: JSON.stringify({ field: "nail salon", value: "Halo Nails" }),
       },
-      reasoning("rs_sol_1", ACTOR),
+      planted("rs_sol_1", ACTOR),
       functionCall("call_pay_sol", "propose_payment", {
         amount_cents: 4500,
         payee: "Halo Nails",
@@ -460,11 +589,12 @@ describe("the runner keeps an answer's reasoning in the run's memory only", () =
 
     // None of it is in any table: not a step, a message, a run, an event or an action.
     const stored = await everythingStored();
-    for (const mark of [KEPT, SET_ASIDE, ACTOR, "rs_terra_1", "rs_sol_1", "thinking rs_"]) {
+    for (const mark of [...EVERY_MARK, "rs_terra_1", "rs_sol_1", "thinking rs_"]) {
       expect(stored).not.toContain(mark);
     }
 
-    // The trace says how many reasoning items went back with each answer, and nothing more.
+    // The trace says how many reasoning items came back with each answer and were held for the
+    // run's next step, only when there were any, and nothing more.
     const steps = await systemRun(database.db, (tx) =>
       tx
         .select({ kind: runSteps.kind, content: runSteps.content })
@@ -476,7 +606,7 @@ describe("the runner keeps an answer's reasoning in the run's memory only", () =
       (step) => step.kind === "model" || step.kind === "model_set_aside",
     );
     expect(
-      answers.map((step) => [step.kind, step.content.model, step.content.reasoningCarried]),
+      answers.map((step) => [step.kind, step.content.model, step.content.reasoningHeld]),
     ).toEqual([
       ["model", TERRA, "1"],
       ["model_set_aside", TERRA, undefined],
@@ -510,8 +640,31 @@ describe("the runner keeps an answer's reasoning in the run's memory only", () =
     expect(await count(runs)).toBe(runsBefore + 1);
     expect(await count(runSteps)).toBe(stepsBefore);
     const stored = await everythingStored();
-    for (const mark of [KEPT, SET_ASIDE, ACTOR]) {
+    for (const mark of EVERY_MARK) {
       expect(stored).not.toContain(mark);
+    }
+  });
+
+  it("marks no step when an answer carries no reasoning to hold", async () => {
+    const h = harness(database, {
+      script: (request) =>
+        request.messages.some((message) => message.role === "tool")
+          ? { toolCalls: [] }
+          : {
+              toolCalls: [call("update_card", { field: "shoe size", value: "8" }, "call_size")],
+              carry: { provider: "test", model: request.model, items: [], reasoningItems: 0 },
+            },
+    });
+    const phone = newPhone();
+    await h.text(phone, "my shoe size is 8");
+    const scope = await h.scopeFor(phone);
+    const steps = await scope.run((tx) =>
+      tx.select({ kind: runSteps.kind, content: runSteps.content }).from(runSteps),
+    );
+    const answers = steps.filter((step) => step.kind === "model");
+    expect(answers.length).toBeGreaterThan(0);
+    for (const step of answers) {
+      expect("reasoningHeld" in step.content).toBe(false);
     }
   });
 });

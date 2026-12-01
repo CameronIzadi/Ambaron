@@ -120,10 +120,13 @@ const KNOWN_STATUSES = ["completed", "failed", "in_progress", "cancelled", "queu
  * passed back with tool call outputs"), the reasoning guide (without storage reasoning items carry
  * `encrypted_content` by default; the `include` value is still accepted but not required; keep
  * the items "in their original order"), and the conversation-state guide (without storage,
- * "preserve every item in the response's `output` array"). Two guards are this code's own and
- * rest on no page: an answer with a reasoning item that has no encrypted content carries nothing,
- * and a carry goes back only to the model that gave it, so after an answer set aside for the
- * acting model the request is built as before. Not known from any page read: whether the API
+ * "preserve every item in the response's `output` array"). The guards are this code's own and
+ * rest on no page: an answer carries its items only when every one is a reasoning item with an
+ * id, non-empty encrypted content and a summary that is absent or a list, an assistant message
+ * with a content list, or a function call that passed the checks below, and no two share an id
+ * (otherwise it carries nothing and the next request is built as before); a carry goes back only
+ * to the model that gave it, so after an answer set aside for the acting model the request is
+ * built as before, and only in place of exactly its own calls, in order. Not known from any page read: whether the API
  * wants an item's `id` or `status` kept when nothing is stored (the guides' examples send the
  * items unchanged, and so does this), what it answers to reasoning sent without its call, and how
  * large `encrypted_content` is. Nothing of a reasoning item is stored, logged or traced.
@@ -131,12 +134,6 @@ const KNOWN_STATUSES = ["completed", "failed", "in_progress", "cancelled", "queu
 export class OpenAIModel implements ModelClient {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
-  /**
-   * The model each answer was asked of, noted when its request is sent and read when the answer
-   * is, so that what the answer carries names it. Keyed by the answer itself: one client serves
-   * many runs at once.
-   */
-  private readonly askedOf = new WeakMap<Response, string>();
 
   constructor(private readonly options: OpenAIModelOptions) {
     this.baseUrl = (options.baseUrl ?? "https://api.openai.com/v1").replace(/\/$/, "");
@@ -161,7 +158,7 @@ export class OpenAIModel implements ModelClient {
     if (!response.ok) {
       throw new Error(`the model request failed with status ${response.status}`);
     }
-    return this.read(response);
+    return this.read(response, request.model);
   }
 
   /** The request. Undefined when it could not be completed, whatever the reason. */
@@ -177,12 +174,8 @@ export class OpenAIModel implements ModelClient {
     }
   }
 
-  private async send(
-    send: typeof fetch,
-    signal: AbortSignal,
-    request: ModelRequest,
-  ): Promise<Response> {
-    const response = await send(`${this.baseUrl}/responses`, {
+  private send(send: typeof fetch, signal: AbortSignal, request: ModelRequest): Promise<Response> {
+    return send(`${this.baseUrl}/responses`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${this.options.apiKey}`,
@@ -202,9 +195,11 @@ export class OpenAIModel implements ModelClient {
           // allows it and its best effort otherwise, and this form reads the same in both.
           parameters: declareForStrictMode(tool.parameters),
         })),
-        // Conversations are kept in our own database, word for word. Nothing is stored upstream.
+        // Conversations are kept in our own database, word for word, and the provider keeps no
+        // response as conversation state for a later request to point at. That is why an answer's
+        // reasoning has to be sent back in full. It says nothing of the provider's own logs.
         store: false,
-        // With nothing stored upstream, a reasoning item can be handed back on the next step only
+        // With no response kept as state, a reasoning item can be handed back on the next step only
         // with its encrypted content. The reasoning guide says that comes by default without
         // storage and that this value is still accepted; it is asked for so that no answer
         // comes back with reasoning that could not be handed back.
@@ -218,11 +213,10 @@ export class OpenAIModel implements ModelClient {
       }),
       signal,
     });
-    this.askedOf.set(response, request.model);
-    return response;
   }
 
-  private async read(response: Response): Promise<ModelResponse> {
+  /** `model` is the model the request named: what the answer carries goes back only to it. */
+  private async read(response: Response, model: string): Promise<ModelResponse> {
     // A parser's error quotes the text it could not read, so it is not passed on either.
     const parsed: unknown = await response.json().catch(() => undefined);
     if (typeof parsed !== "object" || parsed === null) {
@@ -268,23 +262,33 @@ export class OpenAIModel implements ModelClient {
 
     // Every item is checked before anything is handed back, so one bad item means no tool
     // call from this response runs. An item of a kind not read here (reasoning, and
-    // whatever comes later) is skipped untouched, and goes back whole with the carry.
+    // whatever comes later) is skipped untouched.
     const toolCalls: ToolCall[] = [];
     const texts: string[] = [];
     const seen = new Set<string>();
     let reasoningItems = 0;
-    // Without storage upstream a reasoning item is handed back by its encrypted content alone:
-    // its id names nothing the provider kept. One without that content cannot be handed back.
-    let reasoningWhole = true;
+    // Whether the answer's items may go back as they came on the next step. Only what this code
+    // has checked goes back, so that an answer it reads can never make the next request fail;
+    // anything else is sent as the rebuilt calls, as before reasoning was handed back.
+    let replayable = true;
+    const itemIds = new Set<string>();
     for (const item of data.output as unknown[]) {
       if (!isRecord(item) || typeof item.type !== "string") {
         throw new Error(MALFORMED_ITEM);
       }
+      if (!replayableItem(item)) {
+        replayable = false;
+      }
+      if (item.id !== undefined) {
+        // Two items under one id could not be told apart by the API when they go back.
+        if (typeof item.id !== "string" || !CALL_ID.test(item.id) || itemIds.has(item.id)) {
+          replayable = false;
+        } else {
+          itemIds.add(item.id);
+        }
+      }
       if (item.type === "reasoning") {
         reasoningItems += 1;
-        if (typeof item.encrypted_content !== "string" || item.encrypted_content === "") {
-          reasoningWhole = false;
-        }
       } else if (item.type === "function_call") {
         // The whole response can be completed while one call in it is marked unfinished.
         const finished = item.status === undefined || item.status === "completed";
@@ -333,11 +337,10 @@ export class OpenAIModel implements ModelClient {
     const usage = readUsage(data.usage);
     // OpenAI's guides: the items of an answer with tool calls go back with the tools' outputs,
     // all of them, unchanged and in order. Only an answer that will be followed by tool outputs
-    // carries them, and only when every reasoning item in it can be handed back; otherwise the
-    // next request is built as it was before this was added.
-    const model = this.askedOf.get(response);
+    // carries them, and only when every item passed the checks above; otherwise the next request
+    // is built as it was before this was added.
     const carry: ProviderCarry | undefined =
-      toolCalls.length > 0 && reasoningWhole && model !== undefined
+      toolCalls.length > 0 && replayable
         ? { provider: PROVIDER, model, items: data.output as unknown[], reasoningItems }
         : undefined;
     return {
@@ -364,6 +367,31 @@ const MAX_TOKEN_COUNT = 1_000_000_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Whether an output item may go back to the API as it came. Without storage upstream a reasoning
+ * item is handed back by its encrypted content alone (its id names nothing the provider kept),
+ * so one without that content cannot be. Only the three kinds this code reads are ever sent
+ * back; a function call has passed the checks in `read` by the time this matters.
+ */
+function replayableItem(item: Record<string, unknown>): boolean {
+  switch (item.type) {
+    case "reasoning":
+      return (
+        typeof item.id === "string" &&
+        CALL_ID.test(item.id) &&
+        typeof item.encrypted_content === "string" &&
+        item.encrypted_content !== "" &&
+        (item.summary === undefined || Array.isArray(item.summary))
+      );
+    case "message":
+      return item.role === "assistant" && Array.isArray(item.content);
+    case "function_call":
+      return true;
+    default:
+      return false;
+  }
 }
 
 /**
@@ -435,6 +463,18 @@ function count(value: unknown): number {
 }
 
 /**
+ * Whether the carried items' function calls are exactly the message's own calls, by id and in
+ * order. The outputs that follow are keyed to the message's calls, so a carry for any other
+ * calls would hand the API outputs for calls it was never shown.
+ */
+function carriesTheseCalls(items: readonly unknown[], calls: readonly ToolCall[]): boolean {
+  const carried = items.flatMap((item) =>
+    isRecord(item) && item.type === "function_call" ? [item.call_id] : [],
+  );
+  return carried.length === calls.length && carried.every((id, at) => id === calls[at]?.id);
+}
+
+/**
  * A message as the request's input items. `model` is the model the request names: an answer's
  * carried items go back only to the model that gave them, so the step after an answer was set
  * aside for the acting model is sent the rebuilt calls, as before.
@@ -449,7 +489,11 @@ function toInputItems(message: ModelMessage, model: string): InputItem[] {
       // Code's note for the run, never the buyer's message: a developer message, as a plain string.
       return [{ role: "developer", content: message.content }];
     case "assistant_tool_calls":
-      if (message.carry?.provider === PROVIDER && message.carry.model === model) {
+      if (
+        message.carry?.provider === PROVIDER &&
+        message.carry.model === model &&
+        carriesTheseCalls(message.carry.items, message.calls)
+      ) {
         // The answer's own items, reasoning and calls together, exactly as they came.
         return message.carry.items as InputItem[];
       }

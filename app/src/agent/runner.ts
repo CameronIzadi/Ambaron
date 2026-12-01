@@ -1011,9 +1011,11 @@ export class Runner {
         undefined,
         {
           model: answering.model,
-          // How many reasoning items go back with this answer's tool outputs: a count, and
-          // nothing of what they hold.
-          ...(response.carry ? { reasoningCarried: String(response.carry.reasoningItems) } : {}),
+          // How many reasoning items came back with this answer and are held for the run's next
+          // step: a count, and nothing of what they hold. Held, not sent: the run may end first.
+          ...(response.carry && response.carry.reasoningItems > 0
+            ? { reasoningHeld: String(response.carry.reasoningItems) }
+            : {}),
         },
       );
       if (response.toolCalls.length === 0) {

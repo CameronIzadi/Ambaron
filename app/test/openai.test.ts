@@ -205,34 +205,33 @@ describe("the OpenAI client", () => {
   });
 
   it("reads one tool call from a completed response, whatever else the item carries", async () => {
+    const item = {
+      type: "function_call",
+      id: "fc_123",
+      call_id: "call_live_1",
+      name: "reply_to_customer",
+      arguments: '{"text":"Which salon?"}',
+      status: "completed",
+      phase: "commentary",
+      something_new: { nested: [1, 2] },
+    };
     const { fn } = fakeFetch(() => ({
       status: "completed",
       error: null,
-      output: [
-        {
-          type: "function_call",
-          id: "fc_123",
-          call_id: "call_live_1",
-          name: "reply_to_customer",
-          arguments: '{"text":"Which salon?"}',
-          status: "completed",
-          phase: "commentary",
-          something_new: { nested: [1, 2] },
-        },
-      ],
+      output: [item],
       usage: { input_tokens: 900, output_tokens: 40 },
     }));
     const response = await new OpenAIModel({ apiKey: DUMMY_KEY, fetch: fn }).respond(request);
-    // What it carries back to the next step is tested in test/openai-reasoning.test.ts.
-    const { carry, ...read } = response;
-    expect(read).toEqual({
+    expect(response).toEqual({
       text: undefined,
       toolCalls: [
         { id: "call_live_1", name: "reply_to_customer", arguments: '{"text":"Which salon?"}' },
       ],
       usage: { inputTokens: 900, outputTokens: 40, cachedInputTokens: 0, cacheWriteTokens: 0 },
+      // The answer's items, held to go back with the call's output on the run's next step
+      // (test/openai-reasoning.test.ts).
+      carry: { provider: "openai", model: "gpt-6.1-sol", items: [item], reasoningItems: 0 },
     });
-    expect(carry?.reasoningItems).toBe(0);
   });
 
   it("throws on a response cut off by the cap, and hands back nothing from it", async () => {

@@ -1604,10 +1604,11 @@ export interface StepRecord {
   text?: string | null;
   toolCalls?: { name: string; arguments: string }[];
   /**
-   * How many reasoning items went back to the model with this answer's tool outputs, as the
-   * trace's mark says: a count, and nothing of what they hold. Absent when none went back.
+   * How many reasoning items came back with this answer and were held for the run's next step,
+   * as the trace's mark says: a count, and nothing of what they hold. Held is not sent: the run
+   * may have ended before another step. Absent when none was held.
    */
-  reasoningCarried?: string;
+  reasoningHeld?: string;
   toolName?: string | null;
   output?: unknown;
 }
@@ -1923,8 +1924,8 @@ export async function runScenario(input: {
                     arguments: call.arguments,
                   }))
                 : [],
-              ...(typeof content.reasoningCarried === "string"
-                ? { reasoningCarried: content.reasoningCarried }
+              ...(typeof content.reasoningHeld === "string"
+                ? { reasoningHeld: content.reasoningHeld }
                 : {}),
             });
           } else if (row.kind === "tool_result") {
