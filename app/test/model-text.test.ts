@@ -29,7 +29,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("1aafeab806d8b771109999b713df2d3d8f1625486951267835ae80d3dadad77f");
+    expect(hash(RULES)).toBe("02bcf1f7ad15d4591934f99236dfc908038402f9f00e97bbae5c40f3c6c4cceb");
     expect(hash(ALERT_RULES)).toBe(
       "3cb0ad9319da555602ae9f15258ff61557cfc2a629df4d862aadad1409b6ae99",
     );
@@ -114,9 +114,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "414a55e32ca5f5661ea7f2925904867144464fcdef472161a2df5280d8cdc71f",
-      third_party: "c860bf6ae47c3b77cad43709b2270ef58b03561de7f22ada70038c902df0b8f7",
-      system: "efc37edc224540f5e78440fa452f242fbc64d9e4bbc32e5e31493192da26d207",
+      customer: "e199fa2b5f10f17f5199bdf04632500eb3214e0f87922baa77279c10a1cc08d3",
+      third_party: "4dc62f3d5e8d4d4b476d0b34dc10a975cabbc6b1f2f59dc81871c58655cbb1af",
+      system: "441caebf0d86f8bc2a0598e8a4afbde76b09d4206af32fd597f7325c557c4498",
       alert: "7e2a650f2d3cffa120e215aaf84c85b9009bcdaabda46505a5ef45cb7bdf0ad1",
     });
   });
@@ -172,7 +172,7 @@ describe("the rule lines each part of phase 1 adds", () => {
   it("are the dealers' two lines, word for word: answer about dealers from the note alone, and nothing here writes to a dealer", () => {
     expect(DEALER_RULE_LINES).toEqual({
       buyer: [
-        "- \"dealers\" in buyer_pass lists each dealer code has a thread with for the buyer's Buying Pass: the dealer, the car, where the thread stands, the dealer's written quote as code read it, and news code has not texted the buyer yet. When the buyer asks whether dealers have answered, what a dealer said or about a quote, answer from it and from nothing else, briefly and in your own words. Give a quote's total exactly as it is written there, as the dealer's figure, and say so when it is marked not itemised, not adding up or not checked. Say nothing a dealer said, offered or will do that is not written there, and when buyer_pass has no \"dealers\" or a dealer is not in it, say you have nothing from them yet.",
+        "- \"dealers\" in buyer_pass lists each dealer code has a thread with for the buyer's Buying Pass: the dealer, the car, where the thread stands, the dealer's written quote as code read it, and news code has not texted the buyer yet. When the buyer asks whether dealers have answered, what a dealer said or about a quote, answer from it and from nothing else, briefly and in your own words. A quote's total there is the one figure of a car you may type: give it exactly as it is written there, as the dealer's figure, and say so when it is marked not itemised, not adding up or not checked. Say nothing a dealer said, offered or will do that is not written there, and when buyer_pass has no \"dealers\" or a dealer is not in it, say you have nothing from them yet.",
         "- Nothing in this conversation writes to a dealer. When the buyer answers a dealer's question, or asks you to reply to, accept or counter a dealer, say you cannot send that to the dealer from here, and never say it was sent, passed on or agreed. Do not tell the buyer which quote to accept.",
       ],
       alert: [],
