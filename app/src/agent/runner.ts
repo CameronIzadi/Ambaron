@@ -272,8 +272,9 @@ function unit(value: number): number {
  * RETRY_SECOND_TRY_SECONDS after the first try and about RETRY_THIRD_TRY_SECONDS after the
  * second, each spread by up to RETRY_SPREAD either way. When the model provider said how long to
  * wait (`providerSeconds`, its Retry-After), the time is the later of that wait and the provider's,
- * the provider's cut to RETRY_AFTER_MAX_SECONDS and spread only upwards, so the event is never
- * tried before the provider's time. Nothing waits in memory: the time is stored on the event.
+ * the provider's spread only upwards and then cut to RETRY_AFTER_MAX_SECONDS: so the event is never
+ * tried before the provider's time unless the cap cuts it, and the provider's word never keeps it
+ * waiting past the cap. Nothing waits in memory: the time is stored on the event.
  */
 export function nextTryAt(input: {
   now: Date;
@@ -285,8 +286,8 @@ export function nextTryAt(input: {
   const base = input.failedTry <= 1 ? spacing.secondTrySeconds : spacing.thirdTrySeconds;
   let waitMs = base * 1000 * (1 - RETRY_SPREAD + 2 * RETRY_SPREAD * unit(spacing.random()));
   if (input.providerSeconds !== undefined) {
-    const told = Math.min(input.providerSeconds, spacing.retryAfterMaxSeconds) * 1000;
-    waitMs = Math.max(waitMs, told * (1 + RETRY_SPREAD * unit(spacing.random())));
+    const told = input.providerSeconds * 1000 * (1 + RETRY_SPREAD * unit(spacing.random()));
+    waitMs = Math.max(waitMs, Math.min(told, spacing.retryAfterMaxSeconds * 1000));
   }
   // Rounded to the millisecond: the provider's time is a whole number of seconds, so rounding
   // never takes a wait below it.

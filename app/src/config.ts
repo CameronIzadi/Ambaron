@@ -451,8 +451,8 @@ const Env = z.object({
   RETRY_THIRD_TRY_SECONDS: wholeNumber(1, 3600, 240),
   /**
    * The longest wait, in seconds, that the model provider's own Retry-After is obeyed for: a
-   * failed event is not tried again before the provider's time, and a longer time is cut to this.
-   * A whole number, 1 to 3600.
+   * failed event is not tried again before the provider's time, and a longer time, its random
+   * spread included, is cut to this. A whole number, 1 to 3600.
    */
   RETRY_AFTER_MAX_SECONDS: wholeNumber(1, 3600, 600),
 

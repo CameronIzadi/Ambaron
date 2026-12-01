@@ -88,11 +88,18 @@ describe("the time of the next try", () => {
     expect(waitOf({ failedTry: 2, providerSeconds: 60, spacing: spacing(() => 0.5) })).toBe(240);
   });
 
-  it("obeys the provider for RETRY_AFTER_MAX_SECONDS at most", () => {
-    const capped = spacing(() => 0, { retryAfterMaxSeconds: 600 });
+  it("obeys the provider for RETRY_AFTER_MAX_SECONDS at most, its spread included", () => {
+    // A draw near the top of the spread: 590 seconds would become about 708 without the cap.
+    const high = () => 0.999999;
+    const capped = spacing(high, { retryAfterMaxSeconds: 600 });
+    expect(waitOf({ failedTry: 1, providerSeconds: 590, spacing: capped })).toBe(600);
+    expect(waitOf({ failedTry: 1, providerSeconds: 600, spacing: capped })).toBe(600);
     expect(waitOf({ failedTry: 1, providerSeconds: 86_400, spacing: capped })).toBe(600);
-    const tight = spacing(() => 0, { retryAfterMaxSeconds: 45 });
+    const tight = spacing(high, { retryAfterMaxSeconds: 45 });
+    expect(waitOf({ failedTry: 1, providerSeconds: 40, spacing: tight })).toBe(45);
     expect(waitOf({ failedTry: 1, providerSeconds: 3_600, spacing: tight })).toBe(45);
+    // Under the cap the provider's time still stands, spread upwards.
+    expect(waitOf({ failedTry: 1, providerSeconds: 100, spacing: capped })).toBeCloseTo(120, 3);
   });
 });
 
@@ -292,9 +299,10 @@ describe("a failed event's tries", () => {
       () =>
         new ModelRequestFailed("the model request failed with status 429", "rate_limited", 86_400),
     );
+    // A draw that spreads the provider's time upwards: the cap still holds.
     const h = harness(database, {
       script,
-      retrySpread: () => 0,
+      retrySpread: () => 0.9,
       settings: { RETRY_AFTER_MAX_SECONDS: "120" },
     });
     const first = accepted(await h.text(newPhone(), "hello"));
@@ -323,15 +331,34 @@ describe("a failed event's tries", () => {
   });
 
   it("clears the stored time when the event is claimed again", async () => {
-    const { state, script } = failingModel(() => new Error("the model is down"));
-    const h = harness(database, { script });
+    let eventId = "";
+    let calls = 0;
+    const seenWhileRunning: { status: string; retryAt: Date | null }[] = [];
+    const reply = replyOnce("ok");
+    const h = harness(database, {
+      script: async (request, turn) => {
+        calls += 1;
+        if (calls === 1) {
+          throw new Error("the model is down");
+        }
+        // The second try, mid-run: the row as its claim left it.
+        const row = await stored(h, eventId);
+        seenWhileRunning.push({ status: row.status, retryAt: row.retryAt });
+        if (typeof reply !== "function") {
+          throw new Error("replyOnce is a function");
+        }
+        return reply(request, turn);
+      },
+      queueMode: "manual",
+    });
     const first = accepted(await h.text(newPhone(), "hello"));
-    state.down = false;
+    h.ambaron.inlineQueue?.pending.splice(0);
+    eventId = first.eventId;
+    await expect(h.ambaron.runner.processEvent(eventId)).rejects.toThrow("the model is down");
+    expect((await stored(h, eventId)).retryAt).not.toBeNull();
     seconds(h, 30);
-    expect(await h.ambaron.runner.processWaiting(first.customerId)).toEqual({ ran: 1 });
-    const done = await stored(h, first.eventId);
-    expect(done.status).toBe("done");
-    expect(done.retryAt).toBeNull();
+    expect((await h.ambaron.runner.processEvent(eventId)).status).toBe("done");
+    expect(seenWhileRunning[0]).toEqual({ status: "processing", retryAt: null });
   });
 
   it("tries a failed row with no stored time by the old cooldown from its claim", async () => {
@@ -395,20 +422,37 @@ describe("the poll and housekeeping with a failed event", () => {
     }
   });
 
-  it("hands back a buyer whose oldest event a stop let go of at once", async () => {
+  it("hands back at once a buyer whose oldest event a stop let go of, though an earlier try had set a time", async () => {
     const own = await freshDatabase();
     try {
-      const h = harness(own, { queueMode: "manual", script: replyOnce("ok") });
+      let eventId = "";
+      let calls = 0;
+      let released = -1;
+      const h = harness(own, {
+        queueMode: "manual",
+        script: async () => {
+          calls += 1;
+          if (calls === 1) {
+            throw new Error("the model is down");
+          }
+          // The second try is running when the server stops and its grace runs out.
+          released = await h.ambaron.runner.releaseHeld();
+          throw new Error("cut off by the stop");
+        },
+      });
       const first = accepted(await h.text(newPhone(), "one"));
       h.ambaron.inlineQueue?.pending.splice(0);
-      seconds(h, 6);
-      // A run had it and a stop put it back: not a failure, and nothing to wait for.
-      await systemRun(h.ambaron.db, (tx) =>
-        tx
-          .update(events)
-          .set({ status: "received", attempts: 1, claimedAt: h.clock.now(), retryAt: null })
-          .where(eq(events.id, first.eventId)),
-      );
+      eventId = first.eventId;
+      await expect(h.ambaron.runner.processEvent(eventId)).rejects.toThrow("the model is down");
+      const failed = await stored(h, eventId);
+      expect(failed.retryAt?.getTime()).toBe(h.clock.now().getTime() + 30_000);
+      seconds(h, 30);
+      // The run that was let go of finds its claim gone, and writes nothing more.
+      expect((await h.ambaron.runner.processEvent(eventId)).status).toBe("skipped");
+      expect(released).toBe(1);
+      const row = await stored(h, eventId);
+      expect(row).toMatchObject({ status: "received", attempts: 2, retryAt: null });
+      // Not a failure, and nothing to wait for: the poll finds the buyer at once.
       expect(await h.ambaron.router.waitingCustomers(RETRY_COOLDOWN_SECONDS)).toEqual([
         first.customerId,
       ]);
