@@ -162,7 +162,8 @@ describe("a pass at its end", () => {
   });
 
   it("does not block a new pass: a buyer whose pass ran out a minute ago, before housekeeping has run, is offered a new one", async () => {
-    const h = harness(database, { script: passScript });
+    // Whatever the reach: this is about the run-out pass, not how many dealers can be emailed.
+    const h = harness(database, { script: passScript, settings: { PASS_REACH_MIN: "0" } });
     const { phone, customerId } = await buyer(h);
     const passId = await livePass(h, customerId, "-1 minute");
     await h.text(phone, ASK);
