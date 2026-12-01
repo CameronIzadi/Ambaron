@@ -52,6 +52,21 @@ async function twoCustomers() {
 }
 
 describe("per-customer isolation, enforced by the database", () => {
+  it("finds a buyer's own conversation in an owner-role transaction, where row security does not apply", async () => {
+    // B texted last, on both channels' default, so a lookup that leaned on row security alone
+    // would hand A's caller B's conversation.
+    const { a, b } = await twoCustomers();
+    const own = await a.run((tx) => ensureCustomerConversation(tx, a.customerId));
+    const theirs = await b.run((tx) => ensureCustomerConversation(tx, b.customerId));
+    expect(own).not.toBe(theirs);
+    const asOwner = await systemRun(database.db, async (tx) => ({
+      a: await ensureCustomerConversation(tx, a.customerId),
+      aByChannel: await ensureCustomerConversation(tx, a.customerId, "imessage"),
+      b: await ensureCustomerConversation(tx, b.customerId),
+    }));
+    expect(asOwner).toEqual({ a: own, aByChannel: own, b: theirs });
+  });
+
   it("shows a scope only its own customer's rows, with no WHERE clause", async () => {
     const { a, b } = await twoCustomers();
     const seenByA = await a.run((tx) => tx.select().from(tasks));

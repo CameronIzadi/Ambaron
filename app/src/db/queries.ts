@@ -81,6 +81,11 @@ export async function threadHasOurText(tx: Tx, conversationId: string): Promise<
 /**
  * The thread between Ambaron and the customer on one channel. Created on first use.
  * With no channel given, the thread the buyer used most recently, or iMessage for a new customer.
+ *
+ * Every lookup names the customer, though in a run's scope row security already holds it to
+ * them: owner-role code calls this too (the Buying Pass's notices, the outbox's notices, a
+ * run's give-up), and row security does not apply to the owner, so without the customer in the
+ * query it would find whichever buyer texted last.
  */
 export async function ensureCustomerConversation(
   tx: Tx,
@@ -91,7 +96,7 @@ export async function ensureCustomerConversation(
     const [latest] = await tx
       .select({ conversationId: messages.conversationId })
       .from(messages)
-      .where(eq(messages.direction, "in"))
+      .where(and(eq(messages.customerId, customerId), eq(messages.direction, "in")))
       .orderBy(desc(messages.seq))
       .limit(1);
     if (latest) {
@@ -102,7 +107,7 @@ export async function ensureCustomerConversation(
   const [existing] = await tx
     .select({ id: conversations.id })
     .from(conversations)
-    .where(eq(conversations.channel, wanted))
+    .where(and(eq(conversations.customerId, customerId), eq(conversations.channel, wanted)))
     .limit(1);
   if (existing) {
     return existing.id;
@@ -118,7 +123,7 @@ export async function ensureCustomerConversation(
   const [raced] = await tx
     .select({ id: conversations.id })
     .from(conversations)
-    .where(eq(conversations.channel, wanted))
+    .where(and(eq(conversations.customerId, customerId), eq(conversations.channel, wanted)))
     .limit(1);
   if (!raced) {
     throw new Error("could not create the customer conversation");
