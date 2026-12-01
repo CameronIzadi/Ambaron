@@ -107,9 +107,11 @@ export async function endEverySession(tx: Tx, customerId: string, now: Date): Pr
 
 /**
  * Removes what the website holds of one customer, in the caller's owner transaction: the
- * deletion's last step (docs/deletion.md). Their sign-in links and sessions, and every sign-up
+ * deletion's last step (docs/deletion.md). Their sign-in links and sessions, and every USED sign-up
  * whose email is the one on their card, compared as signups stores it (cleaned when it was taken):
- * a sign-up holds no customer id, so the address is how it is found.
+ * a sign-up holds no customer id, so the address is how it is found. An unused one may be another
+ * person's who typed the same address, and its code still works for them: it is left to go by its
+ * own expiry within a day.
  */
 export async function removeAccountRows(
   tx: Tx,
@@ -118,7 +120,7 @@ export async function removeAccountRows(
   await tx.delete(signinLinks).where(eq(signinLinks.customerId, input.customerId));
   await tx.delete(webSessions).where(eq(webSessions.customerId, input.customerId));
   if (input.email !== undefined) {
-    await tx.delete(signups).where(eq(signups.email, input.email));
+    await tx.delete(signups).where(and(eq(signups.email, input.email), isNotNull(signups.usedAt)));
   }
 }
 

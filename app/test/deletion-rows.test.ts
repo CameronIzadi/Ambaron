@@ -57,8 +57,6 @@ async function everyKindOfRow(h: Harness, phone: string, email: string): Promise
   if (!signUp.ok) {
     throw new Error("the sign-up was refused");
   }
-  // A second sign-up with the same address, never used.
-  await h.ambaron.account.signUp(email, undefined);
   const first = await h.text(phone, `hi ${signUp.code}`, { chatId: randomUUID() });
   expect(first.status, JSON.stringify(first)).toBe("accepted");
   await h.ambaron.inlineQueue?.drain();
@@ -320,5 +318,28 @@ describe("a buyer with every kind of row", () => {
     expect(row?.providerAskedAt).toBeInstanceOf(Date);
     // And a second request finds nobody.
     expect(await h.ambaron.deletions.deleteBuyer(gone.customerId)).toEqual({ status: "not_found" });
+  });
+
+  it("leaves a neighbour's unused sign-up with the same email, whose code still works", async () => {
+    const h = deletionApp(database, { signUpRequired: true });
+    const email = "shared.address@example.org";
+    const own = await h.ambaron.account.signUp(email, undefined);
+    // Another person asks for a code with the same address, and has not texted it yet.
+    const theirs = await h.ambaron.account.signUp(email, undefined);
+    if (!own.ok || !theirs.ok) {
+      throw new Error("a sign-up was refused");
+    }
+    const phone = "+15550006666";
+    await h.text(phone, own.code);
+    await h.ambaron.inlineQueue?.drain();
+    const customerId = (await h.scopeFor(phone)).customerId;
+    expect(await h.ambaron.deletions.deleteBuyer(customerId)).toMatchObject({ status: "deleted" });
+    const left = await ask<{ used: boolean }>(
+      h,
+      sql`select used_at is not null as used from signups where email = ${email}`,
+    );
+    expect(left).toEqual([{ used: false }]);
+    // Their code still makes them a customer.
+    expect(await h.text("+15550007777", theirs.code)).toMatchObject({ status: "accepted" });
   });
 });
