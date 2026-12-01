@@ -273,6 +273,44 @@ describe("with no cap set, the owner's decision of 2026-12-01", () => {
     expect(await listRows(h)).toEqual([]);
     expect(await systemRun(h.ambaron.db, (tx) => tx.$count(signups))).toBe(0);
   });
+
+  it("answers both paths the same with rows and a live invitation left from a time a cap was set", async () => {
+    // A cap of one, one customer, and two addresses listed by the form; one is invited.
+    const database = await newDatabase();
+    const before = capped(database, 1);
+    await customerWith(before, "phone");
+    const kept = await fullAnswer(before, "kept@example.com");
+    const stateToken = stateTokenOf(kept.page);
+    await fullAnswer(before, "invited@example.com");
+    const [invite] = await inviteNext(database.db, settingsWith(2), {
+      count: 1,
+      now: before.clock.now(),
+    });
+    expect(invite?.email).toBe("kept@example.com");
+    const live = invite?.token ?? "";
+    expect(await invitationIsLive(database.db, live, before.clock.now())).toBe(true);
+    const rowsBefore = await listRows(before);
+    const signUpsBefore = await systemRun(database.db, (tx) => tx.$count(signups));
+
+    // The same database, after SIGNUP_CAP was deleted on the host.
+    const h = capped(database, undefined);
+    const posted = await h.ambaron.http.request(
+      WAITLIST_STATE_PATH,
+      form({ token: stateToken, state: "FL" }),
+    );
+    expect(posted.status).toBe(400);
+    expect(await posted.text()).toContain('<h1 class="kt-signin__boxh1">Nothing was saved</h1>');
+    for (const init of [undefined, { method: "POST" }]) {
+      const answer = await h.ambaron.http.request(`${JOIN_PATH}/${live}`, init);
+      expect(answer.status).toBe(404);
+      expect(await answer.text()).toContain(
+        '<h1 class="kt-signin__boxh1">This link does not work.</h1>',
+      );
+    }
+    // Nothing was saved, nothing was used, and no sign-up was made.
+    expect(await listRows(h)).toEqual(rowsBefore);
+    expect(await systemRun(database.db, (tx) => tx.$count(signups))).toBe(signUpsBefore);
+  });
 });
 
 describe("the form when every place is taken", () => {
