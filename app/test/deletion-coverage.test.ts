@@ -89,6 +89,42 @@ describe("the tables a buyer's deletion covers", () => {
     expect(newsThread).toEqual([{ nullable: "NO" }]);
   });
 
+  it("follows links one step further: a table that points at a covered table is itself covered, cascades, or is named", async () => {
+    // So a new table such as x(message_id references messages), with no customer_id of its own,
+    // cannot pass unseen: its rows would hold a buyer's link, and the delete of messages would fail
+    // on its key or leave it behind.
+    const keys = await ask<{ child: string; parent: string; action: string }>(sql`
+      select c.conrelid::regclass::text as child, c.confrelid::regclass::text as parent,
+             c.confdeltype::text as action
+        from pg_constraint c
+       where c.contype = 'f'`);
+    const toCustomers = keys.filter((key) => key.parent === "customers");
+    const covered = new Set([
+      ...DELETION_ORDER.map((entry) => entry.table),
+      ...REFUSED_NOT_DELETED,
+      ...toCustomers.filter((key) => key.action === "c").map((key) => key.child),
+      THE_DELETIONS_OWN,
+    ]);
+    // Named: none yet. A table put here needs its reason beside it.
+    const named: string[] = [];
+    const unseen = keys.filter(
+      (key) =>
+        covered.has(key.parent) &&
+        key.child !== key.parent &&
+        !covered.has(key.child) &&
+        key.action !== "c" &&
+        !named.includes(key.child),
+    );
+    expect(unseen).toEqual([]);
+    // The rule sees such a table: one made here, pointing at messages, is unseen until named.
+    const made = keys.concat({ child: "x", parent: "messages", action: "a" });
+    expect(
+      made.filter(
+        (key) => covered.has(key.parent) && !covered.has(key.child) && key.action !== "c",
+      ),
+    ).toEqual([{ child: "x", parent: "messages", action: "a" }]);
+  });
+
   it("names only real tables, each once, ending with customers", async () => {
     const real = new Set(
       (
