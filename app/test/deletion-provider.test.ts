@@ -294,7 +294,10 @@ describe("the payment provider's step", () => {
         }
       },
     });
-    await expect(stopped.deleteBuyer(buyer.customerId)).rejects.toThrow();
+    expect(await stopped.deleteBuyer(buyer.customerId)).toMatchObject({
+      status: "started",
+      waitingOn: "last_text",
+    });
     release();
     await expect(upgrade).rejects.toThrow(BINDING_REFUSED_CLOSING);
     const bound = await systemRun(h.ambaron.db, (tx) =>

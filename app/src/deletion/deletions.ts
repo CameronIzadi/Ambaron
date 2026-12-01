@@ -73,6 +73,12 @@ export class Deletions {
    * Deletes one buyer. Closes the door, then carries the job as far as it goes in this call, so
    * for an ordinary buyer the answer is `deleted`. Called again for a buyer whose deletion is
    * under way, it carries that same job on and answers where it stands; it never starts a second.
+   *
+   * A failure AT the door throws, with nothing changed: its one transaction rolled back (a lock
+   * cycle with the buyer's own text or sign-in being handled at that moment is one way), and the
+   * page says to try again. Once the door has committed it never throws: a failure of a later step
+   * is logged as its class and answered as `started` at the step the job stands at, and
+   * housekeeping carries it on.
    */
   async deleteBuyer(customerId: string): Promise<DeletionAnswer> {
     if (!UUID.test(customerId)) {
@@ -87,7 +93,22 @@ export class Deletions {
     if (door.kind === "refused") {
       return { status: "refused", reason: "has_pass_rows" };
     }
-    return this.carryOn(door.deletionId);
+    const deletionId = door.deletionId;
+    try {
+      return await this.carryOn(deletionId);
+    } catch (error) {
+      this.log(carryFailedLine(deletionId, error));
+      const row = await this.read(deletionId).catch(() => undefined);
+      if (row?.step === "done") {
+        return { status: "deleted", deletionId };
+      }
+      const step = row?.step ?? door.step;
+      return {
+        status: "started",
+        deletionId,
+        waitingOn: step === "done" ? "rows" : step,
+      };
+    }
   }
 
   /**

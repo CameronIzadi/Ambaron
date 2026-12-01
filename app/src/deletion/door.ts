@@ -7,7 +7,7 @@ import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { endEverySession } from "../account/service.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { deletions } from "../db/schema/live.js";
+import { type DeletionStep, deletions } from "../db/schema/live.js";
 import { actions, approvals, customerIdentities, customers, events } from "../db/schema.js";
 import type { Vault } from "../secrets/vault.js";
 import { CLOSING_NOT_RUN, CLOSING_NOT_SENT } from "./closing.js";
@@ -49,7 +49,7 @@ export async function hasPassRows(tx: Tx, customerId: string): Promise<boolean> 
 }
 
 export type DoorAnswer =
-  | { kind: "closed"; deletionId: string; step: string }
+  | { kind: "closed"; deletionId: string; step: DeletionStep }
   | { kind: "refused" }
   | { kind: "not_found" };
 

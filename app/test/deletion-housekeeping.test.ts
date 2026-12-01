@@ -58,7 +58,9 @@ describe("a deletion stopped after a step", () => {
           }
         },
       });
-      await expect(crashing.deleteBuyer(buyer.customerId)).rejects.toThrow(Crash);
+      expect(["started", "deleted"]).toContain(
+        (await crashing.deleteBuyer(buyer.customerId)).status,
+      );
       const passes = [];
       for (let pass = 0; pass < 3; pass += 1) {
         passes.push(await h.ambaron.deletions.continueAll());
@@ -87,7 +89,9 @@ describe("a deletion stopped after a step", () => {
       }
       return dispatch(scope, actionId);
     };
-    await expect(h.ambaron.deletions.deleteBuyer(buyer.customerId)).rejects.toThrow(Crash);
+    expect(["started", "deleted"]).toContain(
+      (await h.ambaron.deletions.deleteBuyer(buyer.customerId)).status,
+    );
     expect(h.messaging.bodies(buyer.phone).slice(before)).toEqual([]);
     expect((await h.ambaron.deletions.continueAll()).finished).toBe(1);
     expect(h.messaging.bodies(buyer.phone).slice(before)).toEqual([LAST_TEXT]);
@@ -111,7 +115,7 @@ describe("housekeeping's pass", () => {
         throw new Crash("stopped here");
       },
     });
-    await expect(stopping.deleteBuyer(after.customerId)).rejects.toThrow(Crash);
+    expect(["started", "deleted"]).toContain((await stopping.deleteBuyer(after.customerId)).status);
     const pass = await h.ambaron.deletions.continueAll();
     expect(pass).toEqual({ carried: 2, finished: 1, stuck: 0, removed: 0 });
     expect(await customerRow(h, after.customerId)).toBeUndefined();
@@ -135,13 +139,12 @@ describe("housekeeping's pass", () => {
     }
     h.clock.advanceMinutes(1);
     const fresh = await textedBuyer(h);
-    await expect(
-      deletionsOf(h, {
-        afterStep: () => {
-          throw new Crash("stopped here");
-        },
-      }).deleteBuyer(fresh.customerId),
-    ).rejects.toThrow(Crash);
+    const stopped = deletionsOf(h, {
+      afterStep: () => {
+        throw new Crash("stopped here");
+      },
+    });
+    expect((await stopped.deleteBuyer(fresh.customerId)).status).toBe("started");
     expect((await h.ambaron.deletions.continueAll()).finished).toBe(1);
     expect(await customerRow(h, fresh.customerId)).toBeUndefined();
   });
@@ -175,10 +178,14 @@ describe("housekeeping's pass", () => {
           throw new Crash("stopped here");
         },
       });
-    await expect(stopOnce().deleteBuyer(first.customerId)).rejects.toThrow(Crash);
+    expect(["started", "deleted"]).toContain(
+      (await stopOnce().deleteBuyer(first.customerId)).status,
+    );
     const [broken] = await deletionRows(h);
     h.clock.advanceMinutes(1);
-    await expect(stopOnce().deleteBuyer(second.customerId)).rejects.toThrow(Crash);
+    expect(["started", "deleted"]).toContain(
+      (await stopOnce().deleteBuyer(second.customerId)).status,
+    );
     // The first one's job fails each time it is carried on; the second still finishes.
     const pass = await deletionsOf(h, {
       log: (line) => lines.push(line),

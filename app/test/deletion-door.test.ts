@@ -23,13 +23,17 @@ import {
 } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { CLOSING_NOT_RUN, CLOSING_NOT_SENT } from "../src/deletion/closing.js";
+import { carryFailedLine } from "../src/deletion/deletions.js";
 import { DELETED_NUMBER_PURPOSE } from "../src/deletion/door.js";
 import { NO_CUSTOMER_REASON, TURNED_AWAY_TEXT } from "../src/events/router.js";
 import type { InboundEvent } from "../src/events/types.js";
+import type { Vault } from "../src/secrets/vault.js";
 import {
   type Buyer,
+  customerRow,
   deletionApp,
   deletionRows,
+  deletionsOf,
   holdAtProvider,
   payments,
   textedBuyer,
@@ -266,6 +270,47 @@ describe("the door", () => {
       allowed: false,
       reason: "not_found",
     });
+  });
+});
+
+describe("what deleteBuyer throws", () => {
+  it("throws for a failure at the door, with nothing changed, so the page says try again", async () => {
+    const h = deletionApp(database);
+    const buyer = await textedBuyer(h);
+    const broken = deletionsOf(h, {
+      vault: {
+        keyedHash: () => {
+          throw new Error("the vault failed");
+        },
+      } as unknown as Vault,
+    });
+    await expect(broken.deleteBuyer(buyer.customerId)).rejects.toThrow("the vault failed");
+    expect((await customerRow(h, buyer.customerId))?.closingAt).toBeNull();
+    expect(await deletionRows(h)).toEqual([]);
+    expect(await h.ambaron.deletions.check(buyer.customerId)).toMatchObject({ allowed: true });
+  });
+
+  it("never throws once the door has committed: a later step's failure is logged as its class and answered as started", async () => {
+    const lines: string[] = [];
+    const h = deletionApp(database);
+    const buyer = await textedBuyer(h);
+    const failing = deletionsOf(h, {
+      log: (line) => lines.push(line),
+      afterStep: (step) => {
+        if (step === "provider") {
+          throw new TypeError("a later step failed with the buyer's number +15550000000");
+        }
+      },
+    });
+    const answer = await failing.deleteBuyer(buyer.customerId);
+    expect(answer).toMatchObject({ status: "started", waitingOn: "last_text" });
+    if (answer.status !== "started") {
+      throw new Error("expected the deletion to be started");
+    }
+    expect(lines).toEqual([carryFailedLine(answer.deletionId, new TypeError("x"))]);
+    expect(lines[0]).toContain("(TypeError)");
+    expect(lines.join("\n")).not.toContain("+1555");
+    expect((await h.ambaron.deletions.continueAll()).finished).toBe(1);
   });
 });
 
