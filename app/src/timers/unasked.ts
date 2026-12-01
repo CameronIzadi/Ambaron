@@ -49,7 +49,36 @@ export async function unaskedTextsToday(
         eq(actions.kind, "message.send"),
         inArray(actions.status, [...COUNTED]),
         sql`(${actions.payload}->>'unasked') = 'true'`,
+        // News from a dealer's run has a cap of its own (PASS_NEWS_PER_DAY, src/dealers/news.ts).
+        sql`(${actions.payload}->>'passNews') is distinct from 'true'`,
         gte(sql`coalesce(${actions.sentAt}, ${actions.createdAt})`, since),
+      ),
+    );
+  return row?.count ?? 0;
+}
+
+/**
+ * The buyer's texts of news from dealers' runs (marked `passNews`) on the current calendar day of
+ * their own clock, counted as unaskedTextsToday counts, against PASS_NEWS_PER_DAY. `except` leaves
+ * out the text being claimed, so the outbox's claim asks whether this one still has room on the
+ * day it is actually sent. Read it under the buyer's lock.
+ */
+export async function passNewsToday(
+  tx: Tx,
+  input: { customerId: string; timezone: string; now: Date; except?: string | undefined },
+): Promise<number> {
+  const since = dayStartOnClock(input.now, input.timezone);
+  const [row] = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.customerId, input.customerId),
+        eq(actions.kind, "message.send"),
+        inArray(actions.status, [...COUNTED]),
+        sql`(${actions.payload}->>'passNews') = 'true'`,
+        gte(sql`coalesce(${actions.sentAt}, ${actions.createdAt})`, since),
+        ...(input.except ? [sql`${actions.id} <> ${input.except}`] : []),
       ),
     );
   return row?.count ?? 0;

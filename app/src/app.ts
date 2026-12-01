@@ -34,6 +34,7 @@ import {
 import { type Clock, systemClock } from "./core/clock.js";
 import { tellProgress } from "./core/progress.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
+import { DealerRuns } from "./dealers/dealer-runs.js";
 import {
   acceptDealerInvite,
   applyDeliveryReport,
@@ -46,6 +47,7 @@ import {
 } from "./dealers/directory.js";
 import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
 import { FakeSiteReader } from "./dealers/fake-site.js";
+import { DealerNewsDesk } from "./dealers/news.js";
 import type { DealerOutreach } from "./dealers/outreach.js";
 import { OwnSiteReader } from "./dealers/own-site.js";
 import { QuoteStore } from "./dealers/quote-store.js";
@@ -494,6 +496,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     contactCard: config.CONTACT_CARD === "on",
     // An unasked text is checked against quiet hours again when it is sent.
     quietHours: timerSettings,
+    // News from a dealer's run is held at its claim once the day of its send has had its cap.
+    passNewsPerDay: config.PASS_NEWS_PER_DAY,
     photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
     // A Plus buyer's cards end their facts with the line of red flags.
     planSettings: config,
@@ -620,6 +624,21 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     ...(overrides.welcome === false ? [] : [welcomeGate(gateDeps)]),
     allowanceGate({ ...gateDeps, plans: billing, commands }),
   ];
+  // A dealer's run (docs/dealers.md, "A dealer's run"): the owner's gate and class desk, and the
+  // buyer's news from it, which housekeeping sends when it waited.
+  const dealerRunDesk = new DealerRuns({
+    db,
+    outreach: dealerOutreach,
+    runsPerDay: config.DEALER_RUNS_PER_THREAD_PER_DAY,
+  });
+  const dealerNews = new DealerNewsDesk({
+    db,
+    clock,
+    outbox,
+    timerSettings,
+    newsPerDay: config.PASS_NEWS_PER_DAY,
+    pacing: pacingSettings,
+  });
   const runner = new Runner({
     db,
     model,
@@ -640,6 +659,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     outbox,
     // A dealer's no, read from its reply's first line (docs/dealers.md).
     dealerReply: (input) => applyOptOutReply(db, input),
+    dealerRuns: {
+      desk: dealerRunDesk,
+      news: dealerNews,
+      channelOn: config.DEALER_EMAIL !== "off",
+      outreach: dealerOutreach,
+      emailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,
+      modelCalls: config.DEALER_MODEL_CALLS,
+    },
     approvals,
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
     listings,
@@ -689,6 +716,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     ...(overrides.checkPace ? { pace: new RequestPace(overrides.checkPace) } : {}),
   });
   const housekeeping = async () => {
+    // News from dealers' runs that waited for the morning, the cap or a pass of its own: sent
+    // first, oldest first, so the sweeps below see its texts. Never to a buyer who said STOP.
+    await dealerNewsPass();
     const done = {
       // First, so that a text a timer wrote down in this pass is seen by the sweeps below.
       timers: await timerSweep.run().finally(beat),
@@ -732,6 +762,15 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         "dealers: the reports held back could not be reconciled, and the next housekeeping tries again",
       );
       return 0;
+    }
+  };
+  const dealerNewsPass = async () => {
+    try {
+      await dealerNews.sendWaiting();
+    } catch {
+      console.error(
+        "dealers: the news that waited could not be sent, and the next housekeeping tries again",
+      );
     }
   };
   const dealerListPass = async () => {

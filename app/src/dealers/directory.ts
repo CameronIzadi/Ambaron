@@ -47,7 +47,7 @@ import { cleanListingAddress, websiteHost } from "../listings/desk.js";
 import { tellOwner } from "../owner/tell.js";
 import { cleanMailText } from "./clean-mail.js";
 import { lockDealerKeys } from "./locks.js";
-import { isOptOutReply } from "./no.js";
+import { holdsOptOutPhrase, isOptOutReply } from "./no.js";
 import { type DealerRecord, isSuppressed } from "./reach.js";
 import { domainOf, isDealershipSender } from "./sender.js";
 import type { SendOutcome } from "./ses-inbound.js";
@@ -1603,37 +1603,117 @@ export async function applyOptOutReply(
         .where(and(eq(dealerThreads.id, thread.id), eq(dealerThreads.status, "open")));
       return "unverified" as const;
     }
-    await lockDealerKeys(tx, {
-      dealerIds: [thread.dealerId],
-      addresses: [sender, thread.theirAddress],
+    await recordDealerNo(tx, {
+      customerId: input.customerId,
+      eventId: input.eventId,
+      thread,
+      sender,
     });
-    const [email] = await tx
-      .select({ id: dealerEmails.id })
-      .from(dealerEmails)
+    return "suppressed" as const;
+  });
+}
+
+/**
+ * A dealer's no from its own authenticated sender, by the one rule of applyOptOutReply, in the
+ * caller's transaction as the owner: the sender's address, the thread's own address and the
+ * thread's dealer are suppressed, its opt-ins withdrawn and its agreed address cleared, every open
+ * thread with that dealer or to those addresses closed, for every buyer, with the reason, and the
+ * thread it came in marked with the reply. Takes the dealer's locks itself, after the buyer's when
+ * the caller holds it (the one order, src/dealers/locks.ts). The caller has held the sender to the
+ * dealership (isDealershipSender): nothing here asks again.
+ */
+export async function recordDealerNo(
+  tx: Tx,
+  input: {
+    customerId: string;
+    eventId: string;
+    thread: { id: string; dealerId: string | null; theirAddress: string };
+    sender: string;
+  },
+): Promise<void> {
+  const { thread, sender } = input;
+  await lockDealerKeys(tx, {
+    dealerIds: [thread.dealerId],
+    addresses: [sender, thread.theirAddress],
+  });
+  const [email] = await tx
+    .select({ id: dealerEmails.id })
+    .from(dealerEmails)
+    .where(
+      and(eq(dealerEmails.eventId, input.eventId), eq(dealerEmails.customerId, input.customerId)),
+    )
+    .limit(1);
+  const source = email
+    ? { customerId: input.customerId, emailId: email.id }
+    : { note: "a dealer's stop, read from its stored event" };
+  await suppress(tx, { scope: "address", address: sender }, "opt_out", source);
+  if (thread.theirAddress !== sender) {
+    await suppress(tx, { scope: "address", address: thread.theirAddress }, "opt_out", source);
+  }
+  if (thread.dealerId) {
+    await suppress(tx, { scope: "dealer", dealerId: thread.dealerId }, "opt_out", source);
+    await withdrawOptIns(tx, thread.dealerId, "opt_out");
+  }
+  await closeThreads(
+    tx,
+    { dealerId: thread.dealerId, addresses: [sender, thread.theirAddress] },
+    "opt_out",
+  );
+  await tx
+    .update(dealerThreads)
+    .set({ reply: "opt_out" })
+    .where(and(eq(dealerThreads.id, thread.id), isNull(dealerThreads.reply)));
+}
+
+/**
+ * A dealer's no in plain words, in an email from its own authenticated sender that starts no run
+ * (its thread is closed, its pass has ended, or the thread's runs for the day are used up): the
+ * same stored event as applyOptOutReply reads, held to a short fixed list of whole phrases over its
+ * own words (holdsOptOutPhrase in src/dealers/no.ts). A match records the no by the same rule
+ * (recordDealerNo). From any other sender it does nothing: a phrase is weaker evidence than a first
+ * line of "stop", so it never closes a thread on an unauthenticated word. A no in other words is
+ * missed here; a dealer's run reads those when one starts. Safe to run again for the event.
+ */
+export async function applyOptOutPhrase(
+  db: Db,
+  input: { customerId: string; eventId: string },
+): Promise<"none" | "suppressed"> {
+  return systemRun(db, async (tx) => {
+    const event = await storedEvent(tx, input.customerId, input.eventId);
+    if (!event || !holdsOptOutPhrase(event.text)) {
+      return "none" as const;
+    }
+    const [thread] = await tx
+      .select({
+        id: dealerThreads.id,
+        dealerId: dealerThreads.dealerId,
+        theirAddress: dealerThreads.theirAddress,
+      })
+      .from(dealerThreads)
       .where(
-        and(eq(dealerEmails.eventId, input.eventId), eq(dealerEmails.customerId, input.customerId)),
+        and(
+          eq(dealerThreads.customerId, input.customerId),
+          eq(dealerThreads.ourAddress, event.to.trim().toLowerCase()),
+        ),
       )
       .limit(1);
-    const source = email
-      ? { customerId: input.customerId, emailId: email.id }
-      : { note: "a dealer's stop, read from its stored event" };
-    await suppress(tx, { scope: "address", address: sender }, "opt_out", source);
-    if (thread.theirAddress !== sender) {
-      await suppress(tx, { scope: "address", address: thread.theirAddress }, "opt_out", source);
+    const sender = listAddress(event.from);
+    if (
+      !thread ||
+      sender === undefined ||
+      !isDealershipSender(
+        { direction: "in", fromAddress: sender, verdicts: event.verdicts ?? null },
+        thread,
+      )
+    ) {
+      return "none" as const;
     }
-    if (thread.dealerId) {
-      await suppress(tx, { scope: "dealer", dealerId: thread.dealerId }, "opt_out", source);
-      await withdrawOptIns(tx, thread.dealerId, "opt_out");
-    }
-    await closeThreads(
-      tx,
-      { dealerId: thread.dealerId, addresses: [sender, thread.theirAddress] },
-      "opt_out",
-    );
-    await tx
-      .update(dealerThreads)
-      .set({ reply: "opt_out" })
-      .where(and(eq(dealerThreads.id, thread.id), isNull(dealerThreads.reply)));
+    await recordDealerNo(tx, {
+      customerId: input.customerId,
+      eventId: input.eventId,
+      thread,
+      sender,
+    });
     return "suppressed" as const;
   });
 }
@@ -2004,6 +2084,12 @@ export interface ReachCounts {
    * unknown): by what came back, once a later piece classifies it.
    */
   writtenTo: { dealers: number; byReply: { reply: string; dealers: number }[] };
+  /**
+   * The dealers' emails a dealer's run classed, by class: among them "needs_free_text", an email
+   * none of the fixed replies answers (the evidence for whether free text to a dealer is needed),
+   * and "quote_in_attachment", a price only in an attachment.
+   */
+  emailsByClass: { class: string; emails: number }[];
   /** Stops that closed one thread only, because their sender was not the dealership's. */
   unverifiedStops: number;
   /** The same, by the maker of the dealer's site (unknown when no reading named one). */
@@ -2015,6 +2101,10 @@ export interface ReachCounts {
     writtenTo: number;
     noReply: number;
     askedForCallOrText: number;
+    /** Dealers with an email none of the fixed replies answers. */
+    needsFreeText: number;
+    /** Dealers with an email whose price was only in an attachment. */
+    quoteInAttachment: number;
   }[];
 }
 
@@ -2061,6 +2151,15 @@ export async function reachCounts(db: Db): Promise<ReachCounts> {
       tx,
       sql`select w.reply, count(*)::int as dealers from ${written} w group by w.reply order by w.reply`,
     );
+    const emailsByClass = await rows<{ class: string; emails: number }>(
+      tx,
+      sql`select reply_class as class, count(*)::int as emails from ${dealerEmails}
+        where direction = 'in' and reply_class is not null group by reply_class order by reply_class`,
+    );
+    // Each dealer with an inbound email of a class, whoever's thread it came in.
+    const classed = (name: string) => sql`exists (select 1 from ${dealerEmails} e
+      join ${dealerThreads} t on t.id = e.thread_id
+      where t.dealer_id = d.id and e.direction = 'in' and e.reply_class = ${name})`;
     const [stops] = await rows<{ stops: number }>(
       tx,
       sql`select count(*)::int as stops from ${dealerThreads} where close_reason = 'stop_unverified'`,
@@ -2073,6 +2172,8 @@ export async function reachCounts(db: Db): Promise<ReachCounts> {
       written_to: number;
       no_reply: number;
       asked: number;
+      free_text: number;
+      in_attachment: number;
     }>(
       tx,
       sql`select coalesce(d.site_maker, 'unknown') as site_maker,
@@ -2081,7 +2182,9 @@ export async function reachCounts(db: Db): Promise<ReachCounts> {
           count(distinct d.id) filter (where l.reach = 'not_reachable' and l.has_form = 'yes')::int as with_form,
           count(distinct d.id) filter (where w.dealer_id is not null)::int as written_to,
           count(distinct d.id) filter (where w.reply = 'no_reply')::int as no_reply,
-          count(distinct d.id) filter (where w.reply in ('asked_for_phone_or_call', 'asked_to_text'))::int as asked
+          count(distinct d.id) filter (where w.reply in ('asked_for_phone_or_call', 'asked_to_text'))::int as asked,
+          count(distinct d.id) filter (where ${classed("needs_free_text")})::int as free_text,
+          count(distinct d.id) filter (where ${classed("quote_in_attachment")})::int as in_attachment
         from ${dealers} d
         left join ${latest} l on l.dealer_id = d.id
         left join ${written} w on w.dealer_id = d.id
@@ -2099,6 +2202,7 @@ export async function reachCounts(db: Db): Promise<ReachCounts> {
         dealers: byReply.reduce((total, row) => total + row.dealers, 0),
         byReply,
       },
+      emailsByClass,
       unverifiedStops: stops?.stops ?? 0,
       bySiteMaker: bySiteMaker.map((row) => ({
         siteMaker: row.site_maker,
@@ -2108,6 +2212,8 @@ export async function reachCounts(db: Db): Promise<ReachCounts> {
         writtenTo: row.written_to,
         noReply: row.no_reply,
         askedForCallOrText: row.asked,
+        needsFreeText: row.free_text,
+        quoteInAttachment: row.in_attachment,
       })),
     };
   });

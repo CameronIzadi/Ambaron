@@ -153,6 +153,7 @@ const SCOPED_TABLES = [
   "customers",
   "dealer_emails",
   "dealer_future_questions",
+  "dealer_news",
   "dealer_optins",
   "dealer_quote_lines",
   "dealer_quotes",

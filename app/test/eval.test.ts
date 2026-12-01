@@ -1048,6 +1048,21 @@ describe("the eval's dry run", () => {
             turn.texts.map((text) => text.by),
             scenario.id,
           ).toEqual(step.pass_payment === "paid" ? ["code"] : []);
+        } else if ("dealer_email" in step) {
+          kinds.add("dealer_email");
+          expect(turn.note, scenario.id).toMatch(/^a dealer's email came in \(accepted\)/);
+          // A stranger's mail starts no run; the dealer's starts one dealer's run, which writes
+          // to nobody with the stand-in.
+          if (step.dealer_email.from === "stranger") {
+            expect(turn.runs, scenario.id).toEqual([]);
+            expect(turn.note, scenario.id).toContain("no run started");
+          } else {
+            expect(
+              turn.runs.map((run) => run.trust),
+              scenario.id,
+            ).toEqual(["dealer"]);
+          }
+          expect(turn.note, scenario.id).toContain("nothing went to the dealer");
         } else {
           kinds.add("payment");
           expect(turn.note, scenario.id).toMatch(/the route answered 200$/);
@@ -1063,6 +1078,7 @@ describe("the eval's dry run", () => {
         "buyer",
         "chat_health",
         "check",
+        "dealer_email",
         "outside_report",
         "pass_payment",
         "payment",
