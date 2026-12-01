@@ -52,6 +52,7 @@ export const RUN_CLASSES = [
   "car_gone",
   "wrong_car",
   "needs_free_text",
+  "asked_about_ambaron",
   "opt_out",
   "other",
 ] as const satisfies readonly DealerEmailClass[];

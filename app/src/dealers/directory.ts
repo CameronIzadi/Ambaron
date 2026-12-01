@@ -2105,6 +2105,8 @@ export interface ReachCounts {
     needsFreeText: number;
     /** Dealers with an email whose price was only in an attachment. */
     quoteInAttachment: number;
+    /** Dealers with an email that asked who Ambaron is, whether the buyer is real or who pays. */
+    askedAboutAmbaron: number;
   }[];
 }
 
@@ -2174,6 +2176,7 @@ export async function reachCounts(db: Db): Promise<ReachCounts> {
       asked: number;
       free_text: number;
       in_attachment: number;
+      about_ambaron: number;
     }>(
       tx,
       sql`select coalesce(d.site_maker, 'unknown') as site_maker,
@@ -2184,7 +2187,8 @@ export async function reachCounts(db: Db): Promise<ReachCounts> {
           count(distinct d.id) filter (where w.reply = 'no_reply')::int as no_reply,
           count(distinct d.id) filter (where w.reply in ('asked_for_phone_or_call', 'asked_to_text'))::int as asked,
           count(distinct d.id) filter (where ${classed("needs_free_text")})::int as free_text,
-          count(distinct d.id) filter (where ${classed("quote_in_attachment")})::int as in_attachment
+          count(distinct d.id) filter (where ${classed("quote_in_attachment")})::int as in_attachment,
+          count(distinct d.id) filter (where ${classed("asked_about_ambaron")})::int as about_ambaron
         from ${dealers} d
         left join ${latest} l on l.dealer_id = d.id
         left join ${written} w on w.dealer_id = d.id
@@ -2214,6 +2218,7 @@ export async function reachCounts(db: Db): Promise<ReachCounts> {
         askedForCallOrText: row.asked,
         needsFreeText: row.free_text,
         quoteInAttachment: row.in_attachment,
+        askedAboutAmbaron: row.about_ambaron,
       })),
     };
   });

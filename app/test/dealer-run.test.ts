@@ -438,6 +438,32 @@ describe("a dealer's email that starts a run", () => {
     expect((await threadOf(s))?.reply).toBe("needs_free_text");
   });
 
+  it("tells a dealer who asks who Ambaron is in the seventh reply, and texts the buyer nothing", async () => {
+    const s = await setUp({
+      "Who is this": once(() => [
+        call("record_dealer_reply", { kind: "asked_about_ambaron" }),
+        call("reply_to_dealer", { kind: "ask_again" }),
+        call("reply_to_dealer", { kind: "about_ambaron" }),
+        call("finish", { reason: "told them who we are" }),
+      ]),
+    });
+    const before = s.h.messaging.bodies(s.phone).length;
+    await deliver(
+      s,
+      "Who is this? Is this a real customer or some kind of lead service? Do we get charged for this?",
+    );
+    const outputs = await dealerToolOutputs(s);
+    // No other reply answers the class: the seventh, or nothing.
+    expect(String(outputs[1]?.error)).toMatch(/^that reply does not answer this email/);
+    expect(outputs[2]).toMatchObject({ ok: true, status: "sent" });
+    expect(sentToDealer(s).map((one) => one.email.text)).toEqual([
+      dealerReplyText("about_ambaron", FACTS),
+    ]);
+    expect(s.h.messaging.bodies(s.phone).slice(before)).toEqual([]);
+    expect((await emailsOf(s))[0]?.replyClass).toBe("asked_about_ambaron");
+    expect((await threadOf(s))?.reply).toBe("asked_about_ambaron");
+  });
+
   it("takes an opt-out as the dealer's no and ends the run there", async () => {
     const s = await setUp({
       "off your list": once(() => [

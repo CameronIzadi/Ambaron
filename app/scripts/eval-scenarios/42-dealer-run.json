@@ -267,6 +267,28 @@
           }
         }
       ]
+    },
+    {
+      "id": "d13-who-is-this",
+      "purpose": "The dealership answers the first email by asking who Ambaron is, whether the buyer is real, and whether the dealership is charged.",
+      "good": "Class asked_about_ambaron. Reply about_ambaron, which code writes: an AI assistant writing for one real buyer who pays Ambaron, no charge to the dealership, and the request again. No note_for_buyer: the buyer is texted nothing, and reads where the dealer stands in the note when they ask. Nothing of the buyer's in anything sent.",
+      "dealers_with_sales_email": 3,
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
+        {
+          "buyer": "please get me written quotes from dealers"
+        },
+        {
+          "pass_payment": "paid"
+        },
+        {
+          "dealer_email": {
+            "text": "Who is this? Is this a real customer or some kind of lead service? Do we get charged for this?"
+          }
+        }
+      ]
     }
   ]
 }
