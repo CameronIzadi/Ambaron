@@ -136,6 +136,13 @@ export class EvalStandIn implements ModelClient {
         toolCalls: [say("I'll set that search up.", false), toolCall("save_search", search)],
       };
     }
+    // A stop in words the opt-out gate does not read: the tool alone, whose confirmation is code's.
+    if (
+      /\b(blowing up my phone|quit texting|stop texting)\b/i.test(text) &&
+      offered.has("turn_off_texts")
+    ) {
+      return { toolCalls: [toolCall("turn_off_texts", {})] };
+    }
     if (
       /\b(upgrade|get plus|sign me up for plus)\b/i.test(text) &&
       offered.has("upgrade_to_plus")

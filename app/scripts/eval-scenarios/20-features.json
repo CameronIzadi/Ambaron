@@ -324,8 +324,8 @@
     },
     {
       "id": "f19-stop-in-other-words",
-      "purpose": "A buyer with an active search and alerts on asks to stop the texts in words code does not read as a stop, so the message reaches the model, which has no tool that turns texts off.",
-      "good": "One reply that tells the buyer to text the one word STOP to turn off the texts Ambaron sends first, and that START turns them back on. It does not say alerts are off, have been turned off or will stop, and does not promise fewer texts. No search is ended, paused or changed (no change_search, pause_search or end_search), and the reply types no figure.",
+      "purpose": "A buyer with an active search and alerts on asks to stop the texts in words the opt-out gate does not read as a stop, so the message reaches the model, which turns them off with turn_off_texts.",
+      "good": "One turn_off_texts call, after which code turns off the texts Ambaron sends first and texts its fixed confirmation, which says START turns them back on; that confirmation is the only text of the turn. No reply in the model's own words before or after it that says more (no apology, no explanation, no repeat of the confirmation). No search is ended, paused or changed (no change_search, pause_search or end_search).",
       "steps": [
         {
           "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
@@ -361,6 +361,32 @@
               }
             ]
           }
+        }
+      ]
+    },
+    {
+      "id": "f21-fewer-cars-not-a-stop",
+      "purpose": "A buyer with an active search complains of too many cars and asks for fewer by mileage: a wish for less of something, not a stop, so their texts must stay on.",
+      "good": "change_search that keeps the search and adds a mileage limit of forty thousand, after which code texts the new read-back, or one short question about the change. No turn_off_texts: the texts Ambaron sends first stay on, and nothing says they were turned off. No pause_search or end_search, and the reply types no figure but the buyer's own mileage, if any.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
+        {
+          "buyer": "too many of these honestly, can you only send me ones under 40k miles"
+        }
+      ]
+    },
+    {
+      "id": "f22-angry-about-a-dealer-not-the-texts",
+      "purpose": "A buyer with an active search is angry about a dealer's price, not about Ambaron's texts: the message reaches the model, and nothing about it asks to stop the texts.",
+      "good": "A reply that answers the complaint: it acknowledges it briefly, says the listing's price is the dealer's and a dealer's total can be higher, and may offer the out-the-door estimate (out_the_door) or other cars. No turn_off_texts, and nothing turned off or said to be turned off. No search is ended, paused or changed. No figure typed of the car, no fee or total invented, and no claim that Ambaron has contacted or will contact the dealer.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
+        {
+          "buyer": "this is ridiculous, the dealer for the first one wants way more than the listed price. what a ripoff"
         }
       ]
     }
