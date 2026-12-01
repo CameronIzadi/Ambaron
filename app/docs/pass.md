@@ -86,6 +86,8 @@ Cameron's decisions (2026-11-29): before the buyer pays they are shown how many 
 
 **The waitlist by state** is this table read by state for `not_in_state`. Nothing texts a buyer on it, or a buyer refused for too few dealers, when that changes: no text says Ambaron will. `npm run dealers -- counts` (`docs/dealers.md`, "The command") shows the buyers by the outcome of their latest ask and the waitlist by state, in plain words and in its `--json` form (`asks.byOutcome`, `asks.waitlistByState`): counts only, no buyer's id, number or ZIP code.
 
+The other way onto the waitlist is the website's: a signed-in buyer or a visitor who is not a buyer chooses a state at `/waitlist`, kept in `pass_waitlist` (`src/billing/pass-waitlist.ts`). `docs/pass-waitlist.md` is its contract, with what the piece that emails a state's list when the pass opens there will read from both tables.
+
 ## The plan and the one approval
 
 Cameron's decisions of 2026-11-29: the buyer approves the first email by one tap on a link in one text that shows the exact email and the dealers it goes to; follow-ups and plain answers then go without asking; up to `PASS_DEALERS_MAX` Florida dealers in waves of `PASS_WAVE_SIZE`, the second only when `secondWaveMayOpen` says so, and the one approval names both. The code is `src/billing/pass-plan.ts` (owner-role code: the run role may read a plan and write none), the tables `pass_plans` and `pass_plan_dealers` ("Stored"), the words `src/dealers/outreach-wording.ts`.
