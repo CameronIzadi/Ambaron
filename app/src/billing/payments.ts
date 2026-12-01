@@ -63,20 +63,24 @@ export interface PaymentsAdapter {
   presentPass(input: { providerCustomerId: string; sessionId: string }): Promise<PassPresent>;
   /**
    * Deletes the provider's customer, which ends any running subscription at once. ONE request,
-   * never a second. Resolves when the provider answered that the customer is deleted, or that no
-   * such customer exists (already gone is done). Throws PaymentsError WITH a status when the
-   * provider refused with a reason, and WITHOUT a status when the outcome is unknown (not
-   * reached, no answer in time, or an answer that settles nothing, such as a server error): the
-   * caller then reads customerPresence to find out (docs/billing.md, "Deleting the provider's
-   * customer").
+   * never a second. Resolves only when the provider answered that this customer is deleted.
+   * Throws PaymentsError WITH a status when the provider refused with a reason, an id it does not
+   * know among them, and WITHOUT a status when the outcome is unknown (not reached, no answer in
+   * time, or an answer that settles nothing, such as a server error): the caller then reads
+   * customerPresence to find out (docs/billing.md, "Deleting the provider's customer").
    */
   deleteCustomer(input: { providerCustomerId: string }): Promise<void>;
   /**
-   * Whether the provider still has the customer. "gone" for a deleted customer and for an id
-   * the provider does not know. Throws PaymentsError when it could not be read.
+   * Whether the provider still has the customer: "gone" only when the provider says this
+   * customer is deleted; "not_known" for an id the provider does not know, which is never taken
+   * for gone (a key for another account or mode answers every id so, while the real customer may
+   * still be charged). Throws PaymentsError when it could not be read.
    */
-  customerPresence(input: { providerCustomerId: string }): Promise<"present" | "gone">;
+  customerPresence(input: { providerCustomerId: string }): Promise<CustomerPresence>;
 }
+
+/** What the provider says of one of its customers: see `customerPresence`. */
+export type CustomerPresence = "present" | "gone" | "not_known";
 
 /**
  * How the stand-in answers `deleteCustomer` while a test has set it (`FakePayments.deleteOutcome`):
@@ -212,18 +216,22 @@ export class FakePayments implements PaymentsAdapter {
   passCurrency = "usd";
   /**
    * The customers the stand-in has deleted. A test adds one to stand for a customer deleted
-   * earlier, or one Stripe never had: Stripe answers both as gone. Every other id is a customer
-   * the stand-in has.
+   * earlier: Stripe answers it as deleted. Every id in neither this nor `unknownCustomers` is a
+   * customer the stand-in has.
    */
   readonly deletedCustomers = new Set<string>();
+  /**
+   * The ids the stand-in does not know, as Stripe answers every id under a key for another
+   * account or mode: their presence is "not_known", and a delete of one is refused with 404.
+   */
+  readonly unknownCustomers = new Set<string>();
   /** Every customer asked to be deleted, oldest first, one entry for each ask. */
   readonly deletedAsked: string[] = [];
   /** Every customer whose presence was asked for, oldest first. */
   readonly presenceAsked: string[] = [];
   /**
    * Set by a test to script every delete while it is set (FakeDeleteOutcome). Unset, a delete
-   * works, and one of a customer already deleted resolves too, as Stripe's 404 for a customer it
-   * does not know is taken as done.
+   * works, and one of a customer already deleted resolves too.
    */
   deleteOutcome: FakeDeleteOutcome | undefined = undefined;
 
@@ -312,6 +320,9 @@ export class FakePayments implements PaymentsAdapter {
     if (this.failing) {
       throw new PaymentsError("the stand-in payment provider did not answer");
     }
+    if (this.unknownCustomers.has(input.providerCustomerId)) {
+      throw new PaymentsError("Stripe refused the request", { status: 404 });
+    }
     const outcome = this.deleteOutcome;
     if (outcome?.kind === "refuse") {
       throw new PaymentsError("Stripe refused the request", {
@@ -328,11 +339,17 @@ export class FakePayments implements PaymentsAdapter {
     this.deletedCustomers.add(input.providerCustomerId);
   }
 
-  /** "gone" for a customer in `deletedCustomers`, "present" for any other. */
-  async customerPresence(input: { providerCustomerId: string }): Promise<"present" | "gone"> {
+  /**
+   * "not_known" for a customer in `unknownCustomers`, "gone" for one in `deletedCustomers`, and
+   * "present" for any other.
+   */
+  async customerPresence(input: { providerCustomerId: string }): Promise<CustomerPresence> {
     this.presenceAsked.push(input.providerCustomerId);
     if (this.failing) {
       throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    if (this.unknownCustomers.has(input.providerCustomerId)) {
+      return "not_known";
     }
     return this.deletedCustomers.has(input.providerCustomerId) ? "gone" : "present";
   }

@@ -51,7 +51,7 @@
  * reference as read that day on docs.stripe.com: "Delete a customer", "Retrieve a customer",
  * "Idempotent requests", "Errors", "Error codes", "Advanced error handling" and "List
  * subscriptions" (docs/billing.md, "Deleting the provider's customer"). Only the tests' own
- * fetch has answered them, and nothing in the app calls them yet.
+ * fetch has answered them. A buyer's deletion calls them (src/deletion/deletions.ts).
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -373,12 +373,13 @@ export class StripePayments implements PaymentsAdapter {
    * says a key on a DELETE has no effect, the request being idempotent by definition. Nothing is
    * asked a second time here, whatever the answer.
    *
-   * Resolves on Stripe's answer that this customer is deleted, and on a 404 whose error code is
-   * `resource_missing`: a customer Stripe does not know is already gone. Throws with a status
-   * for any other answer of 4xx, a refusal with a reason. Throws with no status when the outcome
-   * is not known: Stripe not reached or no answer in time, a 5xx (whose outcome Stripe's own
-   * guide calls indeterminate), and an answer that is not JSON or does not say this customer is
-   * deleted. The caller then asks `customerPresence`.
+   * Resolves only on Stripe's answer that this customer is deleted (`deleted: true` for this id).
+   * Throws with a status for any answer of 4xx, a refusal with a reason, a 404 among them: an id
+   * Stripe does not know is not taken for a deleted customer, since a key for another account or
+   * mode answers every stored id so while the real customer may still be charged. Throws with no
+   * status when the outcome is not known: Stripe not reached or no answer in time, a 5xx (whose
+   * outcome Stripe's own guide calls indeterminate), and an answer that is not JSON or does not
+   * say this customer is deleted. The caller then asks `customerPresence`.
    */
   async deleteCustomer(input: { providerCustomerId: string }): Promise<void> {
     if (!STRIPE_ID.test(input.providerCustomerId)) {
@@ -395,9 +396,6 @@ export class StripePayments implements PaymentsAdapter {
         "Stripe's answer was not JSON, so whether the customer was deleted is not known",
       );
     }
-    if (answer.status === 404 && isResourceMissing(answer.body)) {
-      return;
-    }
     if (!answer.ok) {
       throw refusal(answer);
     }
@@ -411,12 +409,16 @@ export class StripePayments implements PaymentsAdapter {
 
   /**
    * Whether Stripe still has the customer (`GET /v1/customers/{id}`). Stripe answers a deleted
-   * customer with a part of it that carries `deleted: true`, and an id it does not know with a
-   * 404 whose error code is `resource_missing`: both are "gone". A customer that is this one and
-   * carries no `deleted` is "present". Anything else throws: an answer of 200 that is not this
-   * customer or says `deleted` is anything but true, any other refusal, and no answer.
+   * customer with a part of it that carries `deleted: true`: "gone", and only that. A customer
+   * that is this one and carries no `deleted` is "present". An id it does not know, a 404 whose
+   * error code is `resource_missing`, is "not_known": never taken for gone, since a key for
+   * another account or mode answers every stored id so. Anything else throws: an answer of 200
+   * that is not this customer or says `deleted` is anything but true, any other refusal, and no
+   * answer.
    */
-  async customerPresence(input: { providerCustomerId: string }): Promise<"present" | "gone"> {
+  async customerPresence(input: {
+    providerCustomerId: string;
+  }): Promise<"present" | "gone" | "not_known"> {
     if (!STRIPE_ID.test(input.providerCustomerId)) {
       throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
     }
@@ -425,7 +427,7 @@ export class StripePayments implements PaymentsAdapter {
       throw new PaymentsError("Stripe's answer was not JSON", { status: answer.status });
     }
     if (answer.status === 404 && isResourceMissing(answer.body)) {
-      return "gone";
+      return "not_known";
     }
     if (!answer.ok) {
       throw refusal(answer);

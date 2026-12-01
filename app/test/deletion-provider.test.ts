@@ -189,6 +189,30 @@ describe("the payment provider's step", () => {
     heldToOneRequestAfterAReading(order);
   });
 
+  it("takes an id the provider does not know for no deletion: it asks nothing, deletes nothing, and tells the owner after the hour", async () => {
+    const h = deletionApp(database);
+    const { buyer, cus } = await boundBuyer(h);
+    // As every stored id answers under a key for another account or mode.
+    payments(h).unknownCustomers.add(cus);
+    const order = watch(h);
+    const answer = await carry(h, buyer, order);
+    expect(answer).toMatchObject({ status: "started", waitingOn: "provider" });
+    if (answer.status !== "started") {
+      throw new Error("expected the deletion to wait");
+    }
+    expect((await deletionRow(h, answer.deletionId))?.waitingReason).toBe(
+      "provider_customer_unknown",
+    );
+    await carry(h, buyer, order);
+    expect(order).toEqual(["carry", "read", "carry", "read"]);
+    expect(await customerRow(h, buyer.customerId)).toBeDefined();
+    h.clock.advanceMinutes(61);
+    await h.ambaron.deletions.continueAll();
+    expect((await deletionRow(h, answer.deletionId))?.stuckAt).toEqual(h.clock.now());
+    expect(payments(h).deletedAsked).toEqual([]);
+    expect(await customerRow(h, buyer.customerId)).toBeDefined();
+  });
+
   it("asks nothing when the reading fails, and waits as provider_unreachable", async () => {
     const h = deletionApp(database);
     const { buyer } = await boundBuyer(h);

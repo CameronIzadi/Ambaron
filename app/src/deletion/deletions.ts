@@ -9,7 +9,7 @@
 import { and, asc, eq, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
-import { type PaymentsAdapter, PaymentsError } from "../billing/payments.js";
+import { type CustomerPresence, type PaymentsAdapter, PaymentsError } from "../billing/payments.js";
 import { failureText } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import { eachWithProgress } from "../core/progress.js";
@@ -290,7 +290,7 @@ export class Deletions {
       const [at] = rowsOf<{ at: string }>(await tx.execute(sql`select now()::text as at`));
       return at?.at ?? "";
     });
-    let presence: "present" | "gone";
+    let presence: CustomerPresence;
     try {
       presence = await payments.customerPresence({ providerCustomerId });
     } catch {
@@ -298,6 +298,12 @@ export class Deletions {
     }
     if (presence === "gone") {
       return this.advance(row, "last_text");
+    }
+    // An id the provider does not know is not a deleted customer: under a key for another account
+    // or mode every id answers so, while the real customer may still be charged. Nothing is asked
+    // and nothing deleted; the hour's fault tells the owner.
+    if (presence === "not_known") {
+      return this.wait(row, "provider_customer_unknown");
     }
     const asked = await systemRun(this.deps.db, (tx) =>
       tx
@@ -525,6 +531,7 @@ export const WAITING_REASONS = [
   "provider_rate_limited",
   "provider_refused",
   "provider_outcome_unknown",
+  "provider_customer_unknown",
   "last_text_sending",
   "pass_rows",
 ] as const;

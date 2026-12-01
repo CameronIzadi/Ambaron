@@ -533,11 +533,16 @@ describe("the Stripe adapter", () => {
       askedOnce(sent, "DELETE");
     });
 
-    it("takes a 404 resource_missing as already gone, and a 404 for anything else as a refusal", async () => {
+    it("takes a 404, resource_missing or any other, as a refusal and never as gone", async () => {
+      // Under a key for another account or mode every stored id answers so, while the real
+      // customer may still be charged: only Stripe's own `deleted: true` is done.
       const sent: Sent[] = [];
-      await expect(
+      const missingError = await failure(
         adapter(answering(404, missing, sent)).deleteCustomer({ providerCustomerId: CUS }),
-      ).resolves.toBeUndefined();
+      );
+      expect(missingError?.message).toBe("Stripe refused the request");
+      expect(missingError?.details).toEqual({ status: 404, code: 4 });
+      expect(String(missingError)).not.toContain("No such customer");
       askedOnce(sent, "DELETE");
 
       const other: Sent[] = [];
@@ -631,7 +636,7 @@ describe("the Stripe adapter", () => {
       }
     });
 
-    it("reads a customer as present, a deleted one and an unknown id as gone, with one GET", async () => {
+    it("reads a customer as present, a deleted one as gone and an unknown id as not known, with one GET", async () => {
       const presence = async (status: number, body: unknown) => {
         const sent: Sent[] = [];
         const answer = await adapter(answering(status, body, sent)).customerPresence({
@@ -642,7 +647,7 @@ describe("the Stripe adapter", () => {
       };
       expect(await presence(200, { id: CUS, object: "customer", email: null })).toBe("present");
       expect(await presence(200, { id: CUS, object: "customer", deleted: true })).toBe("gone");
-      expect(await presence(404, missing)).toBe("gone");
+      expect(await presence(404, missing)).toBe("not_known");
     });
 
     it("throws when presence cannot be read, and keeps the meaning of each failure", async () => {
@@ -884,7 +889,8 @@ describe("the stand-in's deletion of a customer, as a test scripts it", () => {
       providerSubscriptionId: "sub_1",
       status: "canceled",
     });
-    // A second delete of a gone customer resolves, as Stripe's resource_missing is taken as done.
+    // A second delete of a deleted customer resolves at the stand-in. The job never makes one: it
+    // reads first, and a deleted customer is done.
     await fake.deleteCustomer({ providerCustomerId: CUS });
     expect(fake.deletedAsked).toEqual([CUS, CUS]);
     expect(fake.presenceAsked).toEqual([CUS, CUS]);
@@ -895,6 +901,15 @@ describe("the stand-in's deletion of a customer, as a test scripts it", () => {
       providerSubscriptionId: null,
       status: "none",
     });
+  });
+
+  it("answers an id it does not know as not known, and refuses its delete with 404", async () => {
+    const fake = new FakePayments();
+    fake.unknownCustomers.add(CUS);
+    expect(await fake.customerPresence({ providerCustomerId: CUS })).toBe("not_known");
+    const error = await failure(fake.deleteCustomer({ providerCustomerId: CUS }));
+    expect(error?.details).toEqual({ status: 404 });
+    expect(fake.deletedCustomers.has(CUS)).toBe(false);
   });
 
   it("refuses with a status and deletes nothing, when scripted to", async () => {

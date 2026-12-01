@@ -85,16 +85,18 @@ What each answer means:
 | Call               | Stripe's answer                                                                                                       | Means                                         |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | `deleteCustomer`   | 200 with this id, `object: "customer"` and `deleted: true`                                                            | resolves: deleted                             |
-| `deleteCustomer`   | 404 whose error code is `resource_missing`                                                                            | resolves: already gone                        |
-| `deleteCustomer`   | any other 4xx                                                                                                         | throws with the status and our code: refused  |
+| `deleteCustomer`   | any 4xx, a 404 `resource_missing` among them                                                                          | throws with the status and our code: refused  |
 | `deleteCustomer`   | a 5xx, no answer or none in ten seconds, an answer that is not JSON, a 200 that does not say this customer is deleted | throws with no status: the outcome is unknown |
 | `customerPresence` | 200 with this id, `object: "customer"` and no `deleted`                                                               | `present`                                     |
-| `customerPresence` | 200 with this id and `deleted: true`, or 404 `resource_missing`                                                       | `gone`                                        |
+| `customerPresence` | 200 with this id and `deleted: true`                                                                                  | `gone`                                        |
+| `customerPresence` | 404 whose error code is `resource_missing`                                                                            | `not_known`                                   |
 | `customerPresence` | anything else                                                                                                         | throws, with the status where there was one   |
+
+**An id Stripe does not know is never taken for a deleted customer.** Only Stripe's own `deleted: true` for that id is gone. Under a key for another account or mode (a test key swapped for a live one, or the reverse) every stored customer answers 404 `resource_missing`, while the real customer, under the other key, may still be charged: taking that for gone would delete our rows and leave the charge running. So the read answers `not_known`, the delete is a refusal with its status, and the deletion waits for the owner.
 
 `deleteCustomer` is one request and is never asked again by the adapter. When it throws with no status the caller reads `customerPresence` to find out; a refusal carries its status, and is handled for its reason. Both refuse a customer id not in Stripe's shape in fixed words, with nothing sent, since the id goes into the path.
 
-The stand-in keeps a set of deleted customers (`deletedCustomers`; every other id is a customer it has), records each ask (`deletedAsked`, `presenceAsked`), and a test scripts its deletes with `deleteOutcome`: a refusal with a status and a code, or an unknown outcome that took effect or did not. While `failing`, a delete is unknown and deletes nothing, and presence cannot be read. A deleted stand-in customer's `presentState` is Free, naming the subscription a test set for it as `canceled`, or `none`.
+The stand-in keeps a set of deleted customers (`deletedCustomers`) and a set of ids it does not know (`unknownCustomers`: `not_known`, and a delete refused with 404); every other id is a customer it has. It records each ask (`deletedAsked`, `presenceAsked`), and a test scripts its deletes with `deleteOutcome`: a refusal with a status and a code, or an unknown outcome that took effect or did not. While `failing`, a delete is unknown and deletes nothing, and presence cannot be read. A deleted stand-in customer's `presentState` is Free, naming the subscription a test set for it as `canceled`, or `none`.
 
 ## The webhook
 
