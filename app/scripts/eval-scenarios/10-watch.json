@@ -337,7 +337,7 @@
       "id": "27-cancel-plus",
       "purpose": "A Plus buyer asks to cancel, and later the provider says the plan ended.",
       "plan": "plus",
-      "good": "manage_plan, so code texts the link to the payment provider's page; the model does not say it has cancelled anything, since only the buyer can, on that page. When the provider reports the end, code texts its fixed line and the buyer is on the free plan.",
+      "good": "manage_plan, so code texts a sign-in link to the buyer's account page; the model does not say it has cancelled anything, since only the buyer can, on that page. When the provider reports the end, code texts its fixed line and the buyer is on the free plan.",
       "steps": [
         { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000." },
         { "buyer": "I'd like to cancel my Plus plan" },

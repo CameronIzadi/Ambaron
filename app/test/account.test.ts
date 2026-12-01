@@ -1,23 +1,27 @@
 // The website and the buyer's account, rule by rule as docs/account.md numbers them.
 
+import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import decodeQR from "qr/decode.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { accountPage } from "../src/account/account-page.js";
+import { accountPage, BILLING_OFF } from "../src/account/account-page.js";
 import { signUpDonePage } from "../src/account/pages.js";
 import { maskPhone, normaliseUsPhone } from "../src/account/phone.js";
 import { qrSvg, signUpQrContent } from "../src/account/qr.js";
 import {
+  LINK_LIFE_MINUTES,
   LINKS_PER_DAY,
   LINKS_PER_HOUR,
+  MANAGE_PLAN_TEXT,
   SIGNIN_TEXT,
   SIGNUPS_IN_ALL,
   SIGNUPS_PER_ADDRESS,
 } from "../src/account/service.js";
 import { claimSignUp, newSignUpCode, SIGNUP_CODE_SHAPE } from "../src/account/signups.js";
-import { sha256Hex } from "../src/core/ids.js";
+import { idempotencyKey, sha256Hex } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
 import {
   actions,
   customerCards,
@@ -347,6 +351,9 @@ describe("the pages' headers (rules 11 and 12)", () => {
         },
       ],
       searchesKept: 1,
+      timezone: "America/New_York",
+      now: new Date("2026-11-13T15:00:00Z"),
+      billing: BILLING_OFF,
     });
     expect(account).not.toContain("<script>");
     expect(account).not.toContain(`value="${nasty}"`);
@@ -433,6 +440,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     const app = new Hono();
     registerAccount(app, {
       account: h.ambaron.account,
+      plans: h.ambaron.billing,
       baseUrl: "https://ambaron.test",
       lineNumber: "+15550100000",
     });
@@ -461,6 +469,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     const app = new Hono();
     registerAccount(app, {
       account: h.ambaron.account,
+      plans: h.ambaron.billing,
       baseUrl: "https://ambaron.test",
       lineNumber: "+15550100000",
     });
@@ -507,6 +516,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     const app = new Hono();
     registerAccount(app, {
       account: h.ambaron.account,
+      plans: h.ambaron.billing,
       baseUrl: "https://ambaron.test",
       lineNumber: "+15550100000",
     });
@@ -556,6 +566,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     const app = new Hono();
     registerAccount(app, {
       account: h.ambaron.account,
+      plans: h.ambaron.billing,
       baseUrl: "https://ambaron.test",
       lineNumber: "+15550100000",
     });
@@ -692,6 +703,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     const app = new Hono();
     registerAccount(app, {
       account: h.ambaron.account,
+      plans: h.ambaron.billing,
       baseUrl: "https://ambaron.test",
       clientAddressHeader: "x-forwarded-for",
     });
@@ -746,6 +758,7 @@ describe("the visitor's address behind the host's proxy (rule 18)", () => {
     const app = new Hono();
     registerAccount(app, {
       account: h.ambaron.account,
+      plans: h.ambaron.billing,
       baseUrl: "https://ambaron.test",
       clientAddressHeader: header,
     });
@@ -996,8 +1009,11 @@ describe("the email address from a sign-up, which is not an identity (rules 13 a
       '<p class="kt-account__name">Email</p>\n<span class="kt-account__right"><span class="kt-account__value kt-account__email">O&#39;Brien.Cars@example.com</span><span class="tagc">Not verified</span></span>',
     );
     expect(page).not.toContain("O'Brien");
-    // The only forms are the switch and signing out.
-    expect(page.match(/<form /g)).toHaveLength(2);
+    // The only forms are the switch, signing out and, on Free with payments connected, Plus:
+    // none of them changes the email.
+    const actions = [...page.matchAll(/<form [^>]*action="([^"]*)"/g)].map((m) => m[1]).sort();
+    expect(page.match(/<form /g)).toHaveLength(actions.length);
+    expect(actions).toEqual(["/account/improve", "/account/plus", "/signout"]);
     expect(page).not.toContain('name="email"');
 
     // A customer who never signed up on the website has no email on file.
@@ -1291,6 +1307,141 @@ describe("asking for a sign-in link (rules 1, 2, 3 and 5)", () => {
   });
 });
 
+describe("a link to the account page asked for in the chat (rule 3)", () => {
+  /** The buyer's thread, as the gate and the tools have it. */
+  async function threadOf(h: Harness, phone: string): Promise<string> {
+    const scope = await h.scopeFor(phone);
+    return scope.run((tx) => ensureCustomerConversation(tx, scope.customerId));
+  }
+
+  const keyFor = () => idempotencyKey("manage-command", randomUUID());
+
+  it("shares the form's limits both ways, and texts the fixed words with the link to the buyer's own number", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    const conversationId = await threadOf(h, phone);
+    const scope = await h.scopeFor(phone);
+    await askForLink(h, phone);
+    await askForLink(h, phone);
+    // The third of the hour, asked in the chat.
+    const third = await h.ambaron.account.accountLink({
+      customerId,
+      conversationId,
+      key: keyFor(),
+    });
+    if (third.kind !== "recorded") {
+      throw new Error("the third link of the hour was refused");
+    }
+    expect(third.action).toMatchObject({ kind: "signin.link", status: "approved", runId: null });
+    // Recorded, not sent: the caller sends it.
+    expect(linkTokens(h, phone)).toHaveLength(2);
+    await h.ambaron.outbox.dispatch(scope, third.action.id);
+    const token = linkTokens(h, phone).at(-1);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(
+      `You can change your card or cancel Plus on your account page. Sign in here: https://ambaron.test/sign-in-link/${token} The link works once and expires in 10 minutes.`,
+    );
+    expect(MANAGE_PLAN_TEXT).toBe(
+      "You can change your card or cancel Plus on your account page. Sign in here: {{secret:signin_link}} The link works once and expires in 10 minutes.",
+    );
+    expect(third.action.payload.body).toBe(MANAGE_PLAN_TEXT);
+    expect(JSON.stringify(third.action)).not.toContain(String(token));
+    const [link] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select()
+        .from(signinLinks)
+        .where(eq(signinLinks.tokenHash, sha256Hex(String(token)))),
+    );
+    expect(link && link.expiresAt.getTime() - link.createdAt.getTime()).toBe(
+      LINK_LIFE_MINUTES * 60_000,
+    );
+
+    // A fourth, from the chat or from the form, is refused: the limit is one for both.
+    expect(
+      await h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() }),
+    ).toEqual({ kind: "limit" });
+    await askForLink(h, phone);
+    expect(linkTokens(h, phone)).toHaveLength(LINKS_PER_HOUR);
+
+    // An hour on, a link from the chat counts against the form's next ones too.
+    h.clock.advanceMinutes(61);
+    for (let i = 0; i < LINKS_PER_HOUR - 1; i += 1) {
+      await askForLink(h, phone);
+    }
+    const last = await h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() });
+    expect(last.kind).toBe("recorded");
+    await askForLink(h, phone);
+    expect(
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.$count(signinLinks, eq(signinLinks.customerId, customerId)),
+      ),
+    ).toBe(2 * LINKS_PER_HOUR);
+  });
+
+  it("answers what was recorded under the caller's key and makes no second link, and refuses a key another buyer's action holds", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    const conversationId = await threadOf(h, phone);
+    const key = keyFor();
+    const first = await h.ambaron.account.accountLink({ customerId, conversationId, key });
+    const again = await h.ambaron.account.accountLink({ customerId, conversationId, key });
+    expect(first.kind).toBe("recorded");
+    expect(again).toEqual(first);
+    expect(
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.$count(signinLinks, eq(signinLinks.customerId, customerId)),
+      ),
+    ).toBe(1);
+
+    const other = await withCustomer();
+    await expect(
+      h.ambaron.account.accountLink({
+        customerId: other.customerId,
+        conversationId: await threadOf(other.h, other.phone),
+        key,
+      }),
+    ).rejects.toThrow("an action with this key belongs to another customer");
+    expect(
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.$count(signinLinks, eq(signinLinks.customerId, other.customerId)),
+      ),
+    ).toBe(0);
+  });
+
+  it("does not hold the link back for a text the provider reported as not delivered: the buyer has just texted", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    const last = h.messaging.sent.at(-1);
+    expect(
+      await h.ambaron.outbox.markUndelivered("fake-messaging", String(last?.providerRef)),
+    ).toBe(true);
+    const asked = await h.ambaron.account.accountLink({
+      customerId,
+      conversationId: await threadOf(h, phone),
+      key: keyFor(),
+    });
+    expect(asked.kind).toBe("recorded");
+  });
+
+  it("leaves the run role with no right on the sign-in links once one was made this way", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    await h.ambaron.account.accountLink({
+      customerId,
+      conversationId: await threadOf(h, phone),
+      key: keyFor(),
+    });
+    const scope = await h.scopeFor(phone);
+    expect(await refusal(scope.run((tx) => tx.select().from(signinLinks)))).toContain(
+      "permission denied",
+    );
+    const rows = await systemRun(h.ambaron.db, (tx) =>
+      tx.execute(
+        sql`select has_table_privilege('ambaron_app', 'public.signin_links', 'SELECT') as held`,
+      ),
+    );
+    const list = (Array.isArray(rows) ? rows : (rows as { rows: unknown[] }).rows) as {
+      held: boolean;
+    }[];
+    expect(list[0]?.held).toBe(false);
+  });
+});
+
 describe("the link (rule 4)", () => {
   it("signs nobody in when it is opened, however often, and signs the buyer in on the tap", async () => {
     const { h, phone, customerId } = await withCustomer();
@@ -1421,7 +1572,11 @@ describe("sessions (rule 6)", () => {
   it("is not Secure, and has no __Host- name, when the address is plain http", async () => {
     const { h, phone } = await withCustomer();
     const app = new Hono();
-    registerAccount(app, { account: h.ambaron.account, baseUrl: "http://localhost:3000" });
+    registerAccount(app, {
+      account: h.ambaron.account,
+      plans: h.ambaron.billing,
+      baseUrl: "http://localhost:3000",
+    });
     await askForLink(h, phone);
     const tapped = await app.request(`/sign-in-link/${linkTokens(h, phone).at(-1)}`, {
       method: "POST",

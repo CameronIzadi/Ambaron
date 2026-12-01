@@ -2,8 +2,9 @@
 // "The tools"), and how payments are wired at start (rule 10).
 
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { and, eq } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { LINKS_PER_HOUR } from "../src/account/service.js";
 import { call } from "../src/agent/models/scripted.js";
 import {
   executeTool,
@@ -15,12 +16,17 @@ import {
 import { createAmbaron } from "../src/app.js";
 import { type FakePayments, PaymentsError } from "../src/billing/payments.js";
 import { LINK_REPLY_FIRST } from "../src/billing/tools.js";
-import { MANAGE_PLAN_TEXT, NO_PLAN_TO_MANAGE_TEXT, upgradeText } from "../src/billing/wording.js";
+import {
+  MANAGE_PLAN_LIMIT_TEXT,
+  MANAGE_PLAN_TEXT,
+  NO_PLAN_TO_MANAGE_TEXT,
+  upgradeText,
+} from "../src/billing/wording.js";
 import { FakeMessaging } from "../src/channels/fake.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { customers, messages, runSteps, runs } from "../src/db/schema.js";
+import { actions, customers, messages, runSteps, runs, signinLinks } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { secretPlaceholder } from "../src/secrets/vault.js";
 import {
@@ -38,6 +44,9 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await database.close();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 const LINK = secretPlaceholder("plan_link");
@@ -150,7 +159,7 @@ describe("upgrade_to_plus", () => {
       clock: h.clock,
       outbox: h.ambaron.outbox,
       approvals: h.ambaron.approvals,
-      plans: h.ambaron.billing,
+      plans: h.ambaron.plans,
       planSettings: h.ambaron.config,
       buyerWords: [],
       nextKey: keyMaker(run.eventId),
@@ -212,10 +221,40 @@ describe("upgrade_to_plus", () => {
 });
 
 describe("manage_plan", () => {
-  it("texts a Plus buyer the provider's own page for the customer on record", async () => {
-    const h = harness(database, { script: planScript });
-    const phone = newPhone();
-    await h.text(phone, "hello");
+  const SIGNIN_LINK = secretPlaceholder("signin_link");
+  const LINK_SENT = {
+    ok: true,
+    status: "sent",
+    note: "Code has texted the buyer the link. Do not write a web address or repeat the text.",
+  };
+
+  /** The tokens of the sign-in links texted to one number, oldest first. */
+  function linkTokens(h: Harness, phone: string): string[] {
+    return h.messaging
+      .bodies(phone)
+      .flatMap((body) => [
+        ...body.matchAll(/https:\/\/ambaron\.test\/sign-in-link\/([A-Za-z0-9_-]+)/g),
+      ])
+      .map((match) => String(match[1]));
+  }
+
+  /** The account page's text as the buyer receives it, with the latest sign-in link in it. */
+  function withSignInLink(h: Harness, phone: string): string {
+    const token = linkTokens(h, phone).at(-1);
+    if (!token) {
+      throw new Error("no sign-in link was texted");
+    }
+    return MANAGE_PLAN_TEXT.replace(SIGNIN_LINK, `https://ambaron.test/sign-in-link/${token}`);
+  }
+
+  async function linksMadeFor(h: Harness, customerId: string): Promise<number> {
+    return systemRun(h.ambaron.db, (tx) =>
+      tx.$count(signinLinks, eq(signinLinks.customerId, customerId)),
+    );
+  }
+
+  /** A Plus buyer with a provider customer on record, as a verified delivery leaves them. */
+  async function plusOnRecord(h: Harness, phone: string): Promise<void> {
     const { customerId } = await h.scopeFor(phone);
     // Bound as before a checkout link, and Plus by the provider's present word.
     const providerCustomerId = await h.ambaron.billing.providerCustomerFor(customerId);
@@ -233,29 +272,159 @@ describe("manage_plan", () => {
       providerCustomerId,
       providerSubscriptionId: "sub_Fake1",
     });
-    await h.text(phone, "please cancel Plus for me");
-    expect(fake(h).portals).toHaveLength(1);
-    expect(fake(h).portals[0]?.providerCustomerId).toBe(providerCustomerId);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(
-      MANAGE_PLAN_TEXT.replace(LINK, fake(h).portals[0]?.url ?? ""),
+  }
+
+  /**
+   * A tool context for the buyer's first run. Each call is one try of one event: give the same
+   * event to try it again, or another to stand for the buyer's next text.
+   */
+  async function contextFor(
+    h: Harness,
+    phone: string,
+    options: { eventId?: string; channel?: "sms" } = {},
+  ): Promise<ToolContext> {
+    const scope = await h.scopeFor(phone);
+    const [run] = await scope.run((tx) => tx.select().from(runs).limit(1));
+    if (!run) {
+      throw new Error("no run was kept");
+    }
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId, options.channel),
     );
-    expect(everythingTheModelSaw(h.model)).not.toContain(fake(h).host);
+    const eventId = options.eventId ?? run.eventId;
+    return {
+      scope,
+      trust: "customer",
+      runId: run.id,
+      eventId,
+      conversationId,
+      clock: h.clock,
+      outbox: h.ambaron.outbox,
+      approvals: h.ambaron.approvals,
+      plans: h.ambaron.plans,
+      planSettings: h.ambaron.config,
+      buyerWords: [],
+      nextKey: keyMaker(eventId),
+      replied: false,
+      textsTried: 0,
+      textUnconfirmed: false,
+      approvalsAsked: 0,
+      toolErrors: [],
+    };
+  }
+
+  it("texts a Plus buyer a sign-in link to their account page, once the provider has been asked for the plan, and the link reaches no output, step or model", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    await plusOnRecord(h, phone);
+    const { customerId } = await h.scopeFor(phone);
+    const refresh = vi.spyOn(h.ambaron.plans, "refresh");
+    const accountLink = vi.spyOn(h.ambaron.plans, "accountLink");
+    await h.text(phone, "please cancel Plus for me");
+
+    expect(h.messaging.bodies(phone).at(-1)).toBe(withSignInLink(h, phone));
+    expect(planOutputs(h)).toContainEqual(LINK_SENT);
+    expect(refresh.mock.calls).toEqual([[customerId]]);
+    expect(refresh.mock.invocationCallOrder[0]).toBeLessThan(
+      accountLink.mock.invocationCallOrder[0] ?? 0,
+    );
+    // The text is a sign-in text, recorded for the run that asked for it.
+    const scope = await h.scopeFor(phone);
+    const texted = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ kind: actions.kind, runId: actions.runId, body: actions.payload })
+        .from(actions)
+        .where(and(eq(actions.customerId, customerId), eq(actions.kind, "signin.link"))),
+    );
+    expect(texted).toHaveLength(1);
+    const token = linkTokens(h, phone).at(-1) ?? "";
+    const steps = await scope.run((tx) => tx.select().from(runSteps));
+    const asking = steps.find((step) => step.toolName === "manage_plan");
+    expect(asking).toBeDefined();
+    expect(texted[0]?.runId).toBe(asking?.runId);
+    for (const seen of [
+      JSON.stringify(steps),
+      JSON.stringify(texted),
+      JSON.stringify(planOutputs(h)),
+      everythingTheModelSaw(h.model),
+    ]) {
+      expect(seen).not.toContain(token);
+      expect(seen).not.toContain("ambaron.test/sign-in-link");
+    }
   });
 
-  it("texts the page to a buyer stored as free who has a provider customer on record", async () => {
+  it("texts the link to a buyer stored as free who has a provider customer on record", async () => {
     const h = harness(database, { script: planScript });
     const phone = newPhone();
     await h.text(phone, "hello");
     const { customerId } = await h.scopeFor(phone);
     // As when the stored plan is wrongly free while the provider still charges.
-    const providerCustomerId = await h.ambaron.billing.providerCustomerFor(customerId);
+    await h.ambaron.billing.providerCustomerFor(customerId);
+    const refresh = vi.spyOn(h.ambaron.plans, "refresh");
     await h.text(phone, "please cancel Plus for me");
-    expect(fake(h).portals.map((portal) => portal.providerCustomerId)).toEqual([
-      providerCustomerId,
-    ]);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(
-      MANAGE_PLAN_TEXT.replace(LINK, fake(h).portals[0]?.url ?? ""),
-    );
+    expect(refresh.mock.calls).toEqual([[customerId]]);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(withSignInLink(h, phone));
+    expect(await linksMadeFor(h, customerId)).toBe(1);
+  });
+
+  it("still texts the link when the provider cannot be asked for the plan", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const { customerId } = await h.scopeFor(phone);
+    await h.ambaron.billing.providerCustomerFor(customerId);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(h.ambaron.plans, "refresh").mockRejectedValue(new Error("the provider is down"));
+    await h.text(phone, "please cancel Plus for me");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(withSignInLink(h, phone));
+    expect(planOutputs(h)).toContainEqual(LINK_SENT);
+  });
+
+  it("makes one link and sends one text when the event is run again, and counts the text against the run", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const { customerId } = await h.scopeFor(phone);
+    await h.ambaron.billing.providerCustomerFor(customerId);
+    const eventId = randomUUID();
+    const first = await contextFor(h, phone, { eventId });
+    expect(await executeTool(first, "manage_plan", "{}")).toEqual(LINK_SENT);
+    expect(first.textsTried).toBe(1);
+    expect(first.replied).toBe(true);
+    const again = await contextFor(h, phone, { eventId });
+    expect(await executeTool(again, "manage_plan", "{}")).toEqual(LINK_SENT);
+    expect(again.textsTried).toBe(1);
+    expect(await linksMadeFor(h, customerId)).toBe(1);
+    expect(linkTokens(h, phone)).toHaveLength(1);
+  });
+
+  it("texts the limit's words once, makes no link and tells the model not to repeat them, at the fourth ask in an hour", async () => {
+    const h = harness(database, { script: planScript });
+    const phone = newPhone();
+    await h.text(phone, "hello");
+    const { customerId } = await h.scopeFor(phone);
+    await h.ambaron.billing.providerCustomerFor(customerId);
+    for (let ask = 0; ask < LINKS_PER_HOUR; ask += 1) {
+      const context = await contextFor(h, phone, { eventId: randomUUID() });
+      expect(await executeTool(context, "manage_plan", "{}")).toEqual(LINK_SENT);
+    }
+    const sent = h.messaging.bodies(phone).length;
+    const fourth = randomUUID();
+    const told = {
+      ok: true,
+      status: "sent",
+      note: "Code has texted the buyer that they have been sent as many sign-in links as allowed for now, and to use the newest one or ask again later. Do not repeat it, and do not call manage_plan again in this run.",
+    };
+    expect(
+      await executeTool(await contextFor(h, phone, { eventId: fourth }), "manage_plan", "{}"),
+    ).toEqual(told);
+    // A second try of that event sends nothing more.
+    expect(
+      await executeTool(await contextFor(h, phone, { eventId: fourth }), "manage_plan", "{}"),
+    ).toEqual(told);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual([MANAGE_PLAN_LIMIT_TEXT]);
+    expect(await linksMadeFor(h, customerId)).toBe(LINKS_PER_HOUR);
   });
 
   it("refuses a link as the first text of a thread, in words that say it is not a failure", async () => {
@@ -264,36 +433,15 @@ describe("manage_plan", () => {
     await h.text(phone, "hello");
     const scope = await h.scopeFor(phone);
     await h.ambaron.billing.providerCustomerFor(scope.customerId);
-    const [run] = await scope.run((tx) => tx.select().from(runs).limit(1));
-    if (!run) {
-      throw new Error("no run was kept");
-    }
     // A thread on the other channel, where Ambaron has not texted yet.
-    const thread = await scope.run((tx) => ensureCustomerConversation(tx, scope.customerId, "sms"));
-    const context: ToolContext = {
-      scope,
-      trust: "customer",
-      runId: run.id,
-      eventId: run.eventId,
-      conversationId: thread,
-      clock: h.clock,
-      outbox: h.ambaron.outbox,
-      approvals: h.ambaron.approvals,
-      plans: h.ambaron.billing,
-      planSettings: h.ambaron.config,
-      buyerWords: [],
-      nextKey: keyMaker(run.eventId),
-      replied: false,
-      textsTried: 0,
-      textUnconfirmed: false,
-      approvalsAsked: 0,
-      toolErrors: [],
-    };
+    const context = await contextFor(h, phone, { channel: "sms" });
+    const refresh = vi.spyOn(h.ambaron.plans, "refresh");
     expect(await executeTool(context, "manage_plan", "{}")).toEqual(LINK_REPLY_FIRST);
     expect(LINK_REPLY_FIRST.error).toMatch(
       /\. This is not a failure, and it is not something to tell the buyer\.$/,
     );
-    expect(fake(h).portals).toEqual([]);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(await linksMadeFor(h, scope.customerId)).toBe(0);
     expect(h.messaging.bodies(phone)).toEqual(["hi"]);
   });
 
@@ -311,7 +459,7 @@ describe("manage_plan", () => {
     await setPlan(h, phone, "plus");
     await h.text(phone, "please cancel Plus for me");
     expect(planOutputs(h).filter((output) => output.note === told.note)).toHaveLength(2);
-    expect(fake(h).portals).toEqual([]);
+    expect(await linksMadeFor(h, (await h.scopeFor(phone)).customerId)).toBe(0);
     expect(h.messaging.bodies(phone)).toEqual([
       "hi",
       NO_PLAN_TO_MANAGE_TEXT,
@@ -407,6 +555,7 @@ describe("payments at start", () => {
         STRIPE_SECRET_KEY: "sk_test_abcdefghijklmnop",
         STRIPE_WEBHOOK_SECRET: "whsec_abcdefghijklmnop",
         STRIPE_PRICE_PLUS: "price_Plus1",
+        STRIPE_PUBLISHABLE_KEY: "pk_test_abcdefghijklmnop",
       }),
       {
         database,

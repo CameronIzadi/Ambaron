@@ -4,16 +4,20 @@
 // has a grant for the run role, so every query here runs as the owner, through
 // systemRun, and a link or a session is found by its hash before any customer is known.
 // That is why this file is on the short list in test/architecture.test.ts. Nothing here is
-// handed to a tool, and no tool can ask for a link.
+// handed to a tool. One method, accountLink, is reached from the chat, through billing's
+// PlanLinks: a fixed command or a plan tool can ask code to text the buyer a link to their
+// account page, and the link is made here, sealed here and put into the text by the outbox, so
+// no model run ever holds it (docs/account.md, rule 3).
 
 import { timingSafeEqual } from "node:crypto";
 import { and, count, desc, eq, gt, isNotNull, isNull, lt, or } from "drizzle-orm";
-import type { Outbox } from "../actions/outbox.js";
+import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { allowSignInLink } from "../agent/policy.js";
 import type { PlanSettings } from "../billing/entitlements.js";
+import type { AccountLinkAnswer } from "../billing/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey, newToken, sha256Hex } from "../core/ids.js";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import {
   ensureCustomerConversation,
   lockCustomer,
@@ -52,8 +56,21 @@ const SESSION_TOUCH_MS = 5 * MINUTE_MS;
 export const SIGNUPS_PER_ADDRESS = 10;
 export const SIGNUPS_IN_ALL = 2000;
 
+/** The name of the sealed value a sign-in link is kept under in a text's payload. */
+const SIGNIN_LINK = "signin_link";
+
 /** The words of the text that carries the link. Fixed, with the link put in at send time. */
-export const SIGNIN_TEXT = `Your Ambaron sign-in link: ${secretPlaceholder("signin_link")} It works once and expires in ${LINK_LIFE_MINUTES} minutes. If you did not ask for it, ignore this text.`;
+export const SIGNIN_TEXT = `Your Ambaron sign-in link: ${secretPlaceholder(SIGNIN_LINK)} It works once and expires in ${LINK_LIFE_MINUTES} minutes. If you did not ask for it, ignore this text.`;
+
+/**
+ * The text that carries a sign-in link to the account page when the buyer asks in the chat to
+ * cancel Plus or change their card (docs/billing.md, rule 11). Billing's texts are in
+ * src/billing/wording.ts, which exports this one too. It is written here, beside SIGNIN_TEXT,
+ * because it is a sign-in text like that one, with the same placeholder and the same minutes:
+ * this file uses it, so were it written there, each file would import the other, and the
+ * minutes could be read before they were set.
+ */
+export const MANAGE_PLAN_TEXT = `You can change your card or cancel Plus on your account page. Sign in here: ${secretPlaceholder(SIGNIN_LINK)} The link works once and expires in ${LINK_LIFE_MINUTES} minutes.`;
 
 /**
  * Where a texted sign-in link points. A path of its own that no shop's address has, so
@@ -217,25 +234,7 @@ export class Account {
     const actionId = await systemRun(this.deps.db, async (tx) => {
       // Requests for one customer take turns, so the limits cannot be raced.
       await lockCustomer(tx, customerId);
-      const [inDay] = await tx
-        .select({ total: count() })
-        .from(signinLinks)
-        .where(
-          and(
-            eq(signinLinks.customerId, customerId),
-            gt(signinLinks.createdAt, new Date(now.getTime() - DAY_MS)),
-          ),
-        );
-      const [inHour] = await tx
-        .select({ total: count() })
-        .from(signinLinks)
-        .where(
-          and(
-            eq(signinLinks.customerId, customerId),
-            gt(signinLinks.createdAt, new Date(now.getTime() - 60 * MINUTE_MS)),
-          ),
-        );
-      if ((inDay?.total ?? 0) >= LINKS_PER_DAY || (inHour?.total ?? 0) >= LINKS_PER_HOUR) {
+      if (!(await this.underLinkLimits(tx, customerId, now))) {
         return undefined;
       }
       // The provider said the buyer's last text did not reach them. This one would not either.
@@ -254,37 +253,11 @@ export class Account {
       if (last?.undeliveredAt) {
         return undefined;
       }
-      const token = newToken();
-      const [link] = await tx
-        .insert(signinLinks)
-        .values({
-          customerId,
-          tokenHash: sha256Hex(token),
-          expiresAt: new Date(now.getTime() + LINK_LIFE_MINUTES * MINUTE_MS),
-          createdAt: now,
-        })
-        .returning({ id: signinLinks.id });
-      if (!link) {
-        throw new Error("could not store the sign-in link");
-      }
-      // The link and the text that carries it are written in one step, and the text is
-      // on record before anything is sent. Only the sealed link is stored.
-      const { action } = await this.deps.outbox.record(tx, {
+      const action = await this.recordLinkText(tx, {
         customerId,
-        kind: "signin.link",
-        idempotencyKey: idempotencyKey("signin-link", link.id),
-        payload: {
-          conversationId,
-          body: SIGNIN_TEXT,
-          sealed: {
-            signin_link: this.deps.vault.seal(
-              `${this.deps.baseUrl.replace(/\/$/, "")}${SIGNIN_LINK_PATH}/${token}`,
-            ),
-          },
-          sendBy: new Date(now.getTime() + LINK_SEND_WITHIN_MS).toISOString(),
-        },
-        status: "approved",
-        grant: allowSignInLink(),
+        conversationId,
+        body: SIGNIN_TEXT,
+        now,
       });
       return action.id;
     });
@@ -292,6 +265,137 @@ export class Account {
       // If this send does not happen now, housekeeping finds the text too old and drops it.
       await this.deps.outbox.dispatch(scope, actionId);
     }
+  }
+
+  /**
+   * Makes a sign-in link to the buyer's account page and writes down the text that carries it,
+   * when the buyer asked in the chat to cancel Plus or change their card (docs/billing.md, rule
+   * 11). It is the form's link in all but its words: the same limits, counted from the same rows
+   * and shared with the form, the same ten minutes, the same deadline for the text, and an
+   * action of the same kind, with the link sealed and put in by the outbox. It sends nothing:
+   * the caller dispatches the action it answers, as it does every text.
+   *
+   * The customer id is the run's or the gate's own scope's, never one a model gave, and the
+   * text goes to the buyer's own verified number, which the outbox reads when it sends. The key
+   * is the caller's, made from the event, and is looked up under the buyer's lock before
+   * anything is made: a second try of the event finds the first text, and makes no second link.
+   * Whatever was recorded under the key is answered, a fixed text of the caller's among them,
+   * since the caller keys its other texts for the event the same way.
+   *
+   * The form's check that the buyer's last text reached them is not made here: that check is
+   * for a number typed into a form, which may be out of reach. Here the buyer has just texted
+   * from it, and this text answers theirs.
+   */
+  async accountLink(input: {
+    customerId: string;
+    conversationId: string;
+    key: string;
+    runId?: string | undefined;
+  }): Promise<AccountLinkAnswer> {
+    const now = this.deps.clock.now();
+    return systemRun(this.deps.db, async (tx): Promise<AccountLinkAnswer> => {
+      await lockCustomer(tx, input.customerId);
+      const earlier = await this.deps.outbox.findByKey(tx, input.key);
+      if (earlier) {
+        // Asked as the owner, so across customers: a key is made from one buyer's event, and
+        // one found on another buyer's action is a fault, never something to send.
+        if (earlier.customerId !== input.customerId) {
+          throw new Error("an action with this key belongs to another customer");
+        }
+        return { kind: "recorded", action: earlier };
+      }
+      if (!(await this.underLinkLimits(tx, input.customerId, now))) {
+        return { kind: "limit" };
+      }
+      const action = await this.recordLinkText(tx, {
+        customerId: input.customerId,
+        conversationId: input.conversationId,
+        body: MANAGE_PLAN_TEXT,
+        now,
+        key: input.key,
+        runId: input.runId,
+      });
+      return { kind: "recorded", action };
+    });
+  }
+
+  /**
+   * Whether another link may be made for the buyer now: at most LINKS_PER_HOUR in an hour and
+   * LINKS_PER_DAY in a day, counted from the stored links, whichever way each was asked for.
+   * Call under the buyer's lock, so that two requests cannot both slip under a limit.
+   */
+  private async underLinkLimits(tx: Tx, customerId: string, now: Date): Promise<boolean> {
+    const [inDay] = await tx
+      .select({ total: count() })
+      .from(signinLinks)
+      .where(
+        and(
+          eq(signinLinks.customerId, customerId),
+          gt(signinLinks.createdAt, new Date(now.getTime() - DAY_MS)),
+        ),
+      );
+    const [inHour] = await tx
+      .select({ total: count() })
+      .from(signinLinks)
+      .where(
+        and(
+          eq(signinLinks.customerId, customerId),
+          gt(signinLinks.createdAt, new Date(now.getTime() - 60 * MINUTE_MS)),
+        ),
+      );
+    return (inDay?.total ?? 0) < LINKS_PER_DAY && (inHour?.total ?? 0) < LINKS_PER_HOUR;
+  }
+
+  /**
+   * Stores a new link, by its hash, and writes down the text that carries it, in one step, as
+   * the owner. The text is on record before anything is sent, and only the sealed link is in it.
+   * With no key given, the key is made from the link's own id.
+   */
+  private async recordLinkText(
+    tx: Tx,
+    input: {
+      customerId: string;
+      conversationId: string;
+      body: string;
+      now: Date;
+      key?: string | undefined;
+      runId?: string | undefined;
+    },
+  ): Promise<ActionRow> {
+    const { now } = input;
+    const token = newToken();
+    const [link] = await tx
+      .insert(signinLinks)
+      .values({
+        customerId: input.customerId,
+        tokenHash: sha256Hex(token),
+        expiresAt: new Date(now.getTime() + LINK_LIFE_MINUTES * MINUTE_MS),
+        createdAt: now,
+      })
+      .returning({ id: signinLinks.id });
+    if (!link) {
+      throw new Error("could not store the sign-in link");
+    }
+    const { action } = await this.deps.outbox.record(tx, {
+      customerId: input.customerId,
+      ...(input.runId ? { runId: input.runId } : {}),
+      kind: "signin.link",
+      idempotencyKey: input.key ?? idempotencyKey("signin-link", link.id),
+      payload: {
+        conversationId: input.conversationId,
+        body: input.body,
+        sealed: {
+          [SIGNIN_LINK]: this.deps.vault.seal(
+            `${this.deps.baseUrl.replace(/\/$/, "")}${SIGNIN_LINK_PATH}/${token}`,
+          ),
+        },
+        sendBy: new Date(now.getTime() + LINK_SEND_WITHIN_MS).toISOString(),
+      },
+      status: "approved",
+      // A key from the caller means the chat asked (accountLink); the form gives none.
+      grant: allowSignInLink(input.key === undefined ? "website" : "chat"),
+    });
+    return action;
   }
 
   /** Whether a link could still be used. Changes nothing: a preview may fetch the page. */

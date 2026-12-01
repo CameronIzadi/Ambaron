@@ -22,8 +22,7 @@ import { monthStartOnClock, textsRunSince } from "./meter.js";
 import type { PlanLinks } from "./types.js";
 import {
   allowanceNoticeFree,
-  MANAGE_PLAN_TEXT,
-  NO_PLAN_TO_MANAGE_TEXT,
+  MANAGE_PLAN_LIMIT_TEXT,
   PAST_GRACE_FREE,
   PAST_GRACE_LINES,
   PAST_GRACE_NO_LINK,
@@ -155,9 +154,9 @@ export function allowanceGate(deps: AllowanceDeps): MessageGate {
 export const UPGRADE_WORDS = ["plus", "upgrade"] as const;
 
 /**
- * The whole messages that text a buyer the provider's own page for cancelling or changing
- * the card, at every point in the month. A bare "cancel" is not one: it is an
- * opt-out word (docs/alerts.md, rule 11) and turns unasked texts off.
+ * The whole messages that text a buyer a sign-in link to their account page, where Plus is
+ * cancelled, kept or given a new card, at every point in the month. A bare "cancel" is not one:
+ * it is an opt-out word (docs/alerts.md, rule 11) and turns unasked texts off.
  */
 export const MANAGE_PLAN_WORDS = [
   "manage plan",
@@ -173,10 +172,11 @@ export const MANAGE_PLAN_WORDS = [
  * Registers the plan's commands. "plus" and "upgrade": past the grace, either as a whole
  * message does what upgrade_to_plus does. A Plus buyer, or a buyer for whom no link can be
  * made, gets the past-the-grace line instead. "manage plan" and the rest of
- * MANAGE_PLAN_WORDS: at any point in the month, and whatever the stored plan, they text the
- * provider's own page to a buyer with a provider customer on record, and fixed words that
- * there is no paid plan to manage to one with none. While payments are off, or before the
- * thread has a text of ours that a link may follow, they are any other text.
+ * MANAGE_PLAN_WORDS: at any point in the month, and whatever the stored plan, they text a
+ * buyer with a provider customer on record a sign-in link to their account page, where Plus is
+ * managed, once the provider has been asked for the plan. While payments are off, for a buyer
+ * with no provider customer on record, or before the thread has a text of ours that a link may
+ * follow, they are any other text.
  */
 export function registerPlanCommands(
   commands: WholeMessageCommands,
@@ -186,6 +186,7 @@ export function registerPlanCommands(
     if (!deps.plans.connected) {
       return "not_for_this_buyer";
     }
+    // One key for the event, whichever text it sends: the link or the limit's words.
     const key = idempotencyKey("manage-command", input.eventId);
     const earlier = await input.scope.run(async (tx) => ({
       action: await deps.outbox.findByKey(tx, key),
@@ -195,11 +196,6 @@ export function registerPlanCommands(
       await deps.outbox.dispatch(input.scope, earlier.action.id);
       return "done";
     }
-    const sendFixed = async (body: string, sealed?: Record<string, string>) => {
-      const action = await input.scope.run((tx) => recordFixed(deps, tx, input, key, body, sealed));
-      await deps.outbox.dispatch(input.scope, action.id);
-      return "done" as const;
-    };
     // Whatever the stored plan says: were it wrongly free while the provider still charges,
     // the buyer must still reach the page that cancels (docs/billing.md, rule 11).
     if (!(await deps.plans.hasProviderCustomer(input.scope.customerId))) {
@@ -211,12 +207,18 @@ export function registerPlanCommands(
     if (!earlier.linkable) {
       return "not_for_this_buyer";
     }
-    // If the provider fails, this throws and the event is tried again, as for "plus".
-    const sealed = await deps.plans.sealedPortal(input.scope.customerId);
-    if (!sealed) {
-      return sendFixed(NO_PLAN_TO_MANAGE_TEXT);
-    }
-    return sendFixed(MANAGE_PLAN_TEXT, { [PLAN_LINK]: sealed });
+    await refreshOrGoOn(deps.plans, input.scope.customerId);
+    const link = await deps.plans.accountLink({
+      customerId: input.scope.customerId,
+      conversationId: input.message.conversationId,
+      key,
+    });
+    const action =
+      link.kind === "recorded"
+        ? link.action
+        : await input.scope.run((tx) => recordFixed(deps, tx, input, key, MANAGE_PLAN_LIMIT_TEXT));
+    await deps.outbox.dispatch(input.scope, action.id);
+    return "done";
   };
   for (const words of MANAGE_PLAN_WORDS) {
     commands.register(words, manage, { anyTime: true });
@@ -249,6 +251,25 @@ export function registerPlanCommands(
   };
   for (const words of UPGRADE_WORDS) {
     commands.register(words, upgrade);
+  }
+}
+
+/**
+ * Asks the provider for the buyer's plan before the account page's link is texted, so that a
+ * buyer the stored plan has wrong (stored Free while the provider still charges) finds the
+ * truth on the page (docs/billing.md, rule 11). Its answer is not waited on beyond the
+ * adapter's own time limit, and a failure changes nothing here: the link goes out either way,
+ * and an ask the provider could not answer stays owed to housekeeping (rule 12). The manage_plan
+ * tool asks it too.
+ */
+export async function refreshOrGoOn(plans: PlanLinks, customerId: string): Promise<void> {
+  try {
+    await plans.refresh(customerId);
+  } catch (error) {
+    const kind = error instanceof Error ? error.constructor.name : typeof error;
+    console.warn(
+      `billing: the plan could not be asked for before the account page's link (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+    );
   }
 }
 

@@ -2,7 +2,8 @@
 
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { LINKS_PER_HOUR } from "../src/account/service.js";
 import type { MessageGate } from "../src/agent/gates.js";
 import type { ModelRequest, ModelResponse } from "../src/agent/model.js";
 import { call } from "../src/agent/models/scripted.js";
@@ -18,6 +19,7 @@ import type { FakePayments } from "../src/billing/payments.js";
 import type { PlanLinks } from "../src/billing/types.js";
 import {
   allowanceNoticeFree,
+  MANAGE_PLAN_LIMIT_TEXT,
   MANAGE_PLAN_TEXT,
   NO_PLAN_TO_MANAGE_TEXT,
   PAST_GRACE_FREE,
@@ -26,7 +28,15 @@ import {
   upgradeText,
 } from "../src/billing/wording.js";
 import type { Database } from "../src/db/client.js";
-import { customers, events, messages, runSteps, runs, searches } from "../src/db/schema.js";
+import {
+  customers,
+  events,
+  messages,
+  runSteps,
+  runs,
+  searches,
+  signinLinks,
+} from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import {
   NO_SEARCH_TO_END,
@@ -87,8 +97,39 @@ beforeAll(async () => {
 afterAll(async () => {
   await database.close();
 });
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const LINK = secretPlaceholder("plan_link");
+const SIGNIN_LINK = secretPlaceholder("signin_link");
+
+/** The tokens of the sign-in links texted to one number, oldest first. */
+function linkTokens(h: Harness, phone: string): string[] {
+  return h.messaging
+    .bodies(phone)
+    .flatMap((body) => [
+      ...body.matchAll(/https:\/\/ambaron\.test\/sign-in-link\/([A-Za-z0-9_-]+)/g),
+    ])
+    .map((match) => String(match[1]));
+}
+
+/** The account page's text as the buyer receives it, with the latest sign-in link in it. */
+function withSignInLink(h: Harness, phone: string): string {
+  const token = linkTokens(h, phone).at(-1);
+  if (!token) {
+    throw new Error("no sign-in link was texted");
+  }
+  return MANAGE_PLAN_TEXT.replace(SIGNIN_LINK, `https://ambaron.test/sign-in-link/${token}`);
+}
+
+/** How many sign-in links are stored for the buyer, as the owner sees them. */
+async function linksMadeFor(h: Harness, phone: string): Promise<number> {
+  const { customerId } = await h.scopeFor(phone);
+  return systemRun(h.ambaron.db, (tx) =>
+    tx.$count(signinLinks, eq(signinLinks.customerId, customerId)),
+  );
+}
 /** Three texts a month and two of grace, so that a test does not need thirty-five texts. */
 const SMALL = { TEXTS_PER_MONTH_FREE: "3", TEXTS_GRACE_FREE: "2" };
 const DAY_MINUTES = 24 * 60;
@@ -410,7 +451,7 @@ describe("the allowance, its grace and past it", () => {
           outbox: h.ambaron.outbox,
           clock: h.clock,
           config: h.ambaron.config,
-          plans: h.ambaron.billing,
+          plans: h.ambaron.plans,
           commands: h.ambaron.commands,
         });
         await gate.check(input);
@@ -463,8 +504,9 @@ describe("the allowance, its grace and past it", () => {
         throw new Error("payments are off");
       },
       hasProviderCustomer: async () => false,
-      sealedPortal: async () => {
-        throw new Error("payments are off");
+      refresh: async () => false,
+      accountLink: async () => {
+        throw new Error("payments are off, so no link is asked for");
       },
     };
     let h: Harness | undefined;
@@ -496,6 +538,11 @@ describe("the allowance, its grace and past it", () => {
     h.clock.advanceMinutes(DAY_MINUTES + 1);
     await texts(h, phone, ["plus"]);
     expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_NO_LINK);
+    // "manage plan" is any other text while payments are off: inside the 24 hours, nothing.
+    const sent = h.messaging.bodies(phone).length;
+    await texts(h, phone, ["manage plan"]);
+    expect(h.messaging.bodies(phone)).toHaveLength(sent);
+    expect(await linksMadeFor(h, phone)).toBe(0);
   });
 });
 
@@ -522,15 +569,37 @@ describe("the way to the page that cancels Plus", () => {
     });
   }
 
-  function withPortal(h: Harness): string {
-    const url = fake(h).portals.at(-1)?.url;
-    if (!url) {
-      throw new Error("no portal page was made");
-    }
-    return MANAGE_PLAN_TEXT.replace(LINK, url);
+  /** The allowance gate, asked twice for each event, as a retried event asks it again. */
+  function askedTwice(get: () => Harness | undefined): MessageGate {
+    return {
+      name: "allowance, asked twice",
+      async check(input) {
+        const h = get();
+        if (!h) {
+          throw new Error("no app yet");
+        }
+        const gate = allowanceGate({
+          outbox: h.ambaron.outbox,
+          clock: h.clock,
+          config: h.ambaron.config,
+          plans: h.ambaron.plans,
+          commands: h.ambaron.commands,
+        });
+        await gate.check(input);
+        return gate.check(input);
+      },
+    };
   }
 
-  it("is texted to a Plus buyer at any point in the month, inside the allowance and past the grace, with no model run", async () => {
+  /** Watches the plan links the app hands the gate: which was asked, in what order. */
+  function watch(h: Harness) {
+    return {
+      refresh: vi.spyOn(h.ambaron.plans, "refresh"),
+      accountLink: vi.spyOn(h.ambaron.plans, "accountLink"),
+    };
+  }
+
+  it("is texted to a Plus buyer at any point in the month, inside the allowance and past the grace, with no model run, once the provider has been asked for the plan", async () => {
     const h = harness(database, {
       script: replyOnce("ok"),
       settings: { TEXTS_PER_MONTH_PLUS: "2", TEXTS_GRACE_PLUS: "1" },
@@ -538,16 +607,24 @@ describe("the way to the page that cancels Plus", () => {
     const phone = newPhone();
     await texts(h, phone, ["hello"]);
     await plusOnRecord(h, phone);
+    const { customerId } = await h.scopeFor(phone);
     const asked = h.model.requests.length;
     const sent = h.messaging.bodies(phone).length;
+    const seen = watch(h);
 
     await texts(h, phone, [" Cancel my subscription"]);
-    expect(h.messaging.bodies(phone).slice(sent)).toEqual([withPortal(h)]);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual([withSignInLink(h, phone)]);
     expect(h.model.requests).toHaveLength(asked);
+    // The provider was asked for the buyer's plan, by our own id for them, before the link.
+    expect(seen.refresh.mock.calls).toEqual([[customerId]]);
+    expect(seen.refresh.mock.invocationCallOrder[0]).toBeLessThan(
+      seen.accountLink.mock.invocationCallOrder[0] ?? 0,
+    );
     // Past the grace: the line names the words, and the words still work.
     await texts(h, phone, ["text 3", "text 4", "text 5"]);
     expect(h.messaging.bodies(phone).at(-1)).toBe(PAST_GRACE_PLUS);
     expect(PAST_GRACE_PLUS).toContain('To change or cancel Plus, text "manage plan".');
+    const askedBefore = h.model.requests.length;
     for (const words of [
       "MANAGE PLAN",
       "cancel plus",
@@ -556,10 +633,15 @@ describe("the way to the page that cancels Plus", () => {
       "cancel my plan",
       "billing",
     ]) {
+      // Apart enough that the sign-in links' hourly limit, which these share, is never met.
+      h.clock.advanceMinutes(21);
       await texts(h, phone, [words]);
-      expect(h.messaging.bodies(phone).at(-1), words).toBe(withPortal(h));
+      expect(h.messaging.bodies(phone).at(-1), words).toBe(withSignInLink(h, phone));
     }
-    expect(fake(h).portals).toHaveLength(7);
+    expect(linkTokens(h, phone)).toHaveLength(7);
+    expect(new Set(linkTokens(h, phone)).size).toBe(7);
+    expect(await linksMadeFor(h, phone)).toBe(7);
+    expect(h.model.requests).toHaveLength(askedBefore);
   });
 
   it("is texted to a buyer stored as free who has a provider customer on record, as when the stored plan is wrong while the provider still charges", async () => {
@@ -569,12 +651,47 @@ describe("the way to the page that cancels Plus", () => {
     const { customerId } = await h.scopeFor(phone);
     const providerCustomerId = await h.ambaron.billing.providerCustomerFor(customerId);
     const asked = h.model.requests.length;
+    const seen = watch(h);
     await texts(h, phone, ["cancel my plus"]);
-    expect(h.messaging.bodies(phone)).toEqual(["ok", withPortal(h)]);
-    expect(fake(h).portals.map((portal) => portal.providerCustomerId)).toEqual([
-      providerCustomerId,
-    ]);
+    expect(h.messaging.bodies(phone)).toEqual(["ok", withSignInLink(h, phone)]);
+    expect(seen.refresh.mock.calls).toEqual([[customerId]]);
     expect(h.model.requests).toHaveLength(asked);
+
+    // The provider still charges: the ask before the link puts the stored plan right, so the
+    // page the link opens shows Plus.
+    fake(h).present.set(providerCustomerId, {
+      plan: "plus",
+      providerSubscriptionId: `sub_${randomUUID().replaceAll("-", "").slice(0, 16)}`,
+      status: "active",
+    });
+    const asks = fake(h).presentAsked.length;
+    await texts(h, phone, ["billing"]);
+    expect(fake(h).presentAsked.slice(asks)).toEqual([providerCustomerId]);
+    const [stored] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select({ plan: customers.plan }).from(customers).where(eq(customers.id, customerId)),
+    );
+    expect(stored?.plan).toBe("plus");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(withSignInLink(h, phone));
+  });
+
+  it("still sends the link when the provider cannot be asked for the plan", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const phone = newPhone();
+    await texts(h, phone, ["hello"]);
+    await h.ambaron.billing.providerCustomerFor((await h.scopeFor(phone)).customerId);
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refresh = vi.spyOn(h.ambaron.plans, "refresh");
+    // The ask answers that it could not be made, and then throws: the link goes out each time.
+    refresh.mockResolvedValueOnce(false);
+    await texts(h, phone, ["manage plan"]);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(withSignInLink(h, phone));
+    refresh.mockRejectedValueOnce(new Error("the provider is down"));
+    await texts(h, phone, ["billing"]);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(withSignInLink(h, phone));
+    expect(linkTokens(h, phone)).toHaveLength(2);
+    expect(warned.mock.calls).toEqual([
+      ["billing: the plan could not be asked for before the account page's link (Error)"],
+    ]);
   });
 
   it("lets the words of a buyer with no provider customer on record, free or Plus, through to the model: they are a command only for a buyer who has paid", async () => {
@@ -582,6 +699,7 @@ describe("the way to the page that cancels Plus", () => {
     const free = newPhone();
     await texts(h, free, ["hello"]);
     const asked = h.model.requests.length;
+    const seen = watch(h);
     await texts(h, free, ["billing"]);
     expect(h.messaging.bodies(free)).toEqual(["ok", "ok"]);
     expect(h.model.requests).toHaveLength(asked + 1);
@@ -591,41 +709,104 @@ describe("the way to the page that cancels Plus", () => {
     await texts(h, unrecorded, ["manage plan"]);
     expect(h.messaging.bodies(unrecorded)).toEqual(["ok", "ok"]);
     expect(h.model.requests).toHaveLength(asked + 3);
-    expect(fake(h).portals).toEqual([]);
     // A bare "cancel" is still the opt-out word, not the way to the page.
     await texts(h, unrecorded, ["cancel"]);
     expect(h.messaging.bodies(unrecorded).at(-1)).not.toBe(NO_PLAN_TO_MANAGE_TEXT);
-    expect(fake(h).portals).toEqual([]);
+    expect(seen.refresh).not.toHaveBeenCalled();
+    expect(seen.accountLink).not.toHaveBeenCalled();
+    expect(await linksMadeFor(h, free)).toBe(0);
+    expect(await linksMadeFor(h, unrecorded)).toBe(0);
   });
 
-  it("is sent once when the gate is asked again for the same event", async () => {
+  it("is any other text in a thread that has no text of ours yet: a link is never a chat's first text", async () => {
+    const h = harness(database, { script: replyOnce("ok"), settings: SMALL });
+    const phone = newPhone();
+    await texts(h, phone, ["hello"]);
+    await plusOnRecord(h, phone);
+    const asked = h.model.requests.length;
+    // The buyer's first text on SMS, where Ambaron has not texted yet.
+    const result = await h.text(phone, "manage plan", { channel: "sms" });
+    expect(result.status).toBe("accepted");
+    expect(h.model.requests).toHaveLength(asked + 1);
+    expect(linkTokens(h, phone)).toEqual([]);
+    expect(await linksMadeFor(h, phone)).toBe(0);
+  });
+
+  it("is sent once, with one link, when the gate is asked again for the same event", async () => {
     let h: Harness | undefined;
-    const twice: MessageGate = {
-      name: "allowance, asked twice",
-      async check(input) {
-        if (!h) {
-          throw new Error("no app yet");
-        }
-        const gate = allowanceGate({
-          outbox: h.ambaron.outbox,
-          clock: h.clock,
-          config: h.ambaron.config,
-          plans: h.ambaron.billing,
-          commands: h.ambaron.commands,
-        });
-        await gate.check(input);
-        return gate.check(input);
-      },
-    };
-    h = harness(database, { script: replyOnce("ok"), gates: [twice] });
+    h = harness(database, { script: replyOnce("ok"), gates: [askedTwice(() => h)] });
     const phone = newPhone();
     await texts(h, phone, ["hello"]);
     await plusOnRecord(h, phone);
     await texts(h, phone, ["manage plan"]);
-    expect(fake(h).portals).toHaveLength(1);
+    expect(linkTokens(h, phone)).toHaveLength(1);
+    expect(await linksMadeFor(h, phone)).toBe(1);
     expect(
-      h.messaging.bodies(phone).filter((body) => body === withPortal(h as Harness)),
+      h.messaging.bodies(phone).filter((body) => body === withSignInLink(h as Harness, phone)),
     ).toHaveLength(1);
+  });
+
+  it("texts the limit's words once, and makes no link, when the buyer asks a fourth time in an hour", async () => {
+    let h: Harness | undefined;
+    h = harness(database, { script: replyOnce("ok"), gates: [askedTwice(() => h)] });
+    const phone = newPhone();
+    await texts(h, phone, ["hello"]);
+    await plusOnRecord(h, phone);
+    for (const words of ["manage plan", "billing", "cancel plus"]) {
+      await texts(h, phone, [words]);
+    }
+    expect(linkTokens(h, phone)).toHaveLength(LINKS_PER_HOUR);
+    const sent = h.messaging.bodies(phone).length;
+    await texts(h, phone, ["manage plan"]);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual([MANAGE_PLAN_LIMIT_TEXT]);
+    expect(await linksMadeFor(h, phone)).toBe(LINKS_PER_HOUR);
+    // An hour after the first, the buyer can ask again.
+    h.clock.advanceMinutes(61);
+    await texts(h, phone, ["manage plan"]);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(withSignInLink(h, phone));
+  });
+
+  it("opens the account page when tapped, once, and the link is in no stored message, step or model context", async () => {
+    const h = harness(database, { script: replyOnce("ok") });
+    const phone = newPhone();
+    await texts(h, phone, ["hello"]);
+    await plusOnRecord(h, phone);
+    const { customerId } = await h.scopeFor(phone);
+    await texts(h, phone, ["manage plan"]);
+    const token = linkTokens(h, phone).at(-1) ?? "";
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+    // Stored as a sign-in text: the fixed words with the placeholder, never the link.
+    const scope = await h.scopeFor(phone);
+    const out = await scope.run((tx) =>
+      tx.select({ body: messages.body }).from(messages).where(eq(messages.direction, "out")),
+    );
+    expect(out.map((row) => row.body)).toContain(MANAGE_PLAN_TEXT);
+    // A later run is never shown it, and a link pasted back is removed before it is stored.
+    await texts(h, phone, [`is this the right page? https://ambaron.test/sign-in-link/${token}`]);
+    const steps = await scope.run((tx) => tx.select().from(runSteps));
+    expect(steps.length).toBeGreaterThan(0);
+    const stored = await scope.run((tx) => tx.select({ body: messages.body }).from(messages));
+    for (const seen of [
+      JSON.stringify(stored),
+      JSON.stringify(steps),
+      everythingTheModelSaw(h.model),
+    ]) {
+      expect(seen).not.toContain(token);
+    }
+    expect(JSON.stringify(stored)).toContain("/sign-in-link/[link removed]");
+
+    // The tap signs the buyer in and lands on the account page; the link works once.
+    const tapped = await h.ambaron.http.request(`/sign-in-link/${token}`, { method: "POST" });
+    expect(tapped.status).toBe(303);
+    expect(tapped.headers.get("location")).toBe("/account");
+    const secret = /__Host-ambaron_session=([^;]+)/.exec(
+      tapped.headers.get("set-cookie") ?? "",
+    )?.[1];
+    expect((await h.ambaron.account.session(secret))?.customerId).toBe(customerId);
+    const again = await h.ambaron.http.request(`/sign-in-link/${token}`, { method: "POST" });
+    expect(again.status).toBe(404);
+    expect(again.headers.get("set-cookie")).toBe(null);
   });
 });
 

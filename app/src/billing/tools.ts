@@ -2,17 +2,26 @@
 // contract.
 //
 // Both are for a run the buyer's own message started (trust ["customer"]), and neither is
-// marked `acts`: each texts the buyer a link and reaches nobody else. The link is made by code
-// and sealed before this file sees it, and the outbox puts it into the text at send time, so
-// the address never reaches a tool's output, the trace or the model (rule 5). Nothing here
-// imports the code of src/agent/tools.ts, only its types.
+// marked `acts`: each texts the buyer a link and reaches nobody else. upgrade_to_plus's link
+// is a checkout, made by code and sealed before this file sees it; manage_plan's is a sign-in
+// link to the buyer's account page, made, sealed and written into its text by the account
+// service (src/account/service.ts) before this file sees the text. The outbox puts either into
+// the text at send time, so the address never reaches a tool's output, the trace or the model
+// (rule 5). Nothing here imports the code of src/agent/tools.ts, only its types.
 
 import { z } from "zod";
+import type { ActionRow } from "../actions/outbox.js";
 import type { TextStatus, ToolContext, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
 import type { Tx } from "../db/client.js";
 import { threadHasOurText } from "../db/queries.js";
 import { customers, type Plan } from "../db/schema.js";
-import { MANAGE_PLAN_TEXT, NO_PLAN_TO_MANAGE_TEXT, PLAN_LINK, upgradeText } from "./wording.js";
+import { refreshOrGoOn } from "./allowance.js";
+import {
+  MANAGE_PLAN_LIMIT_TEXT,
+  NO_PLAN_TO_MANAGE_TEXT,
+  PLAN_LINK,
+  upgradeText,
+} from "./wording.js";
 
 async function planOf(tx: Tx): Promise<Plan> {
   const [customer] = await tx.select({ plan: customers.plan }).from(customers).limit(1);
@@ -119,6 +128,55 @@ async function textNoPlan(ctx: ToolContext, kit: ToolKit, key: string): Promise<
     : said;
 }
 
+/**
+ * Texts the buyer a sign-in link to their account page, where Plus is managed, once the
+ * provider has been asked for the plan. The account service makes the link and records its
+ * text under this key; a second try of the event finds that text, or the limit's words
+ * recorded under the same key, and only sends it, so no second link is made. The text counts
+ * against the run's texts as any other does.
+ */
+async function textAccountLink(ctx: ToolContext, kit: ToolKit, key: string): Promise<ToolOutput> {
+  const plans = ctx.plans;
+  if (!plans) {
+    // whyNoLink has already refused a run with no plans; this only satisfies the types.
+    return { ok: false, error: "payments are not connected. Tell the buyer." };
+  }
+  const earlier = await ctx.scope.run((tx) => ctx.outbox.findByKey(tx, key));
+  if (earlier) {
+    return reportAccountLink(earlier, await kit.dispatchText(ctx, earlier));
+  }
+  await refreshOrGoOn(plans, ctx.scope.customerId);
+  const link = await plans.accountLink({
+    customerId: ctx.scope.customerId,
+    conversationId: ctx.conversationId,
+    key,
+    runId: ctx.runId,
+  });
+  const action =
+    link.kind === "recorded"
+      ? link.action
+      : (await ctx.scope.run((tx) => kit.recordText(ctx, tx, key, MANAGE_PLAN_LIMIT_TEXT))).action;
+  return reportAccountLink(action, await kit.dispatchText(ctx, action));
+}
+
+/**
+ * What the model is told after manage_plan's text: the link's report, or, when the text was
+ * the limit's words, that code has told the buyer, so that it does not say it again.
+ */
+function reportAccountLink(action: ActionRow, status: TextStatus): ToolOutput {
+  if (action.kind === "signin.link") {
+    return reportSent(status);
+  }
+  const said = reportSent(status);
+  return said.ok && said.status === "sent"
+    ? {
+        ok: true,
+        status: "sent",
+        note: "Code has texted the buyer that they have been sent as many sign-in links as allowed for now, and to use the newest one or ask again later. Do not repeat it, and do not call manage_plan again in this run.",
+      }
+    : said;
+}
+
 /** The tools for the buyer's plan. */
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds tools with different argument types.
 export function billingTools(kit: ToolKit): ToolDef<any>[] {
@@ -167,7 +225,7 @@ export function billingTools(kit: ToolKit): ToolDef<any>[] {
   const managePlan: ToolDef<Record<string, never>> = {
     name: "manage_plan",
     description:
-      "Text the buyer the link to the payment provider's own page, where they can cancel Plus or change their card. Use when the buyer asks to cancel Plus, to change their card or about their bill.",
+      "Text the buyer a sign-in link to their account page on the Ambaron website, where they can cancel Plus, keep it after cancelling, or change their card. Use when the buyer asks to cancel Plus, to change their card or about their bill.",
     args: z.strictObject({}),
     trust: ["customer"],
     label: "plan",
@@ -179,16 +237,14 @@ export function billingTools(kit: ToolKit): ToolDef<any>[] {
       const plans = ctx.plans;
       // Whatever the stored plan says: were it wrongly free while the provider still charges,
       // the buyer must still reach the page that cancels (docs/billing.md, rule 11).
-      if (!(await plans?.hasProviderCustomer(ctx.scope.customerId))) {
+      if (!plans || !(await plans.hasProviderCustomer(ctx.scope.customerId))) {
         return textNoPlan(ctx, kit, ctx.nextKey("manage_plan"));
       }
       const linkable = await ctx.scope.run((tx) => threadHasOurText(tx, ctx.conversationId));
       if (!linkable) {
         return LINK_REPLY_FIRST;
       }
-      return textLink(ctx, kit, ctx.nextKey("manage_plan"), MANAGE_PLAN_TEXT, async () =>
-        plans?.sealedPortal(ctx.scope.customerId),
-      );
+      return textAccountLink(ctx, kit, ctx.nextKey("manage_plan"));
     },
   };
 
