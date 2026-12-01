@@ -1362,6 +1362,52 @@ describe("the settings of pacing", () => {
   });
 });
 
+describe("the settings of a failed event's tries", () => {
+  const RANGES = [
+    ["RETRY_SECOND_TRY_SECONDS", 30],
+    ["RETRY_THIRD_TRY_SECONDS", 240],
+    ["RETRY_AFTER_MAX_SECONDS", 600],
+  ] as const;
+
+  it("has its defaults, and names each in .env.example", () => {
+    const config = loadConfig(env({}));
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    for (const [name, fallback] of RANGES) {
+      expect(config[name], name).toBe(fallback);
+      expect(SETTING_NAMES, name).toContain(name);
+      expect(example, name).toContain(`# ${name}=${fallback}`);
+    }
+  });
+
+  it("takes each as whole seconds from 1 to 3600 and refuses the rest, by name and never by value", () => {
+    for (const [name] of RANGES) {
+      // The third try's wait is never shorter than the second's: each bound is tried with the
+      // other at a value that keeps that true.
+      const other: Record<string, string> =
+        name === "RETRY_SECOND_TRY_SECONDS"
+          ? { RETRY_THIRD_TRY_SECONDS: "3600" }
+          : name === "RETRY_THIRD_TRY_SECONDS"
+            ? { RETRY_SECOND_TRY_SECONDS: "1" }
+            : {};
+      expect(loadConfig(env({ ...other, [name]: "1" }))[name], name).toBe(1);
+      expect(loadConfig(env({ ...other, [name]: "3600" }))[name], name).toBe(3600);
+      for (const value of ["0", "3601", "1.5", "-30", "abc", LOOKS_SECRET]) {
+        const said = whatItSays(() => loadConfig(env({ ...other, [name]: value })));
+        expect(said, `${name}=${value}`).toContain(`these settings are not valid: ${name}`);
+        expect(said).not.toContain(LOOKS_SECRET);
+      }
+    }
+  });
+
+  it("refuses a third try's wait shorter than the second's", () => {
+    expect(() =>
+      loadConfig(env({ RETRY_SECOND_TRY_SECONDS: "60", RETRY_THIRD_TRY_SECONDS: "59" })),
+    ).toThrow("RETRY_THIRD_TRY_SECONDS must not be shorter than RETRY_SECOND_TRY_SECONDS");
+    const same = loadConfig(env({ RETRY_SECOND_TRY_SECONDS: "60", RETRY_THIRD_TRY_SECONDS: "60" }));
+    expect(same.RETRY_THIRD_TRY_SECONDS).toBe(60);
+  });
+});
+
 describe("the settings of the red flags", () => {
   const RANGES = [
     ["FLAG_PRICE_UNDER_PERCENT", 20, 5, 90],

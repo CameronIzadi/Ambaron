@@ -502,8 +502,9 @@ describe("the welcome to the buyer's first text", () => {
   it("gives the event up with the fixed apology when the welcome is still being sent on the third try", async () => {
     const { h, phone, scope, eventId } = await welcomeInFlight("sending");
     await h.ambaron.inlineQueue?.drain().catch(() => undefined);
+    // Each try at its time: about 30 seconds, then about four minutes, after the one before.
     for (let again = 0; again < 2; again += 1) {
-      h.clock.advanceMinutes(1);
+      h.clock.advanceMinutes(5);
       await h.ambaron.runner.processEvent(eventId).catch(() => undefined);
     }
     // The known limit as it behaves: three failed tries, then the apology, once.

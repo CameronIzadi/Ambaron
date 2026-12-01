@@ -150,6 +150,11 @@ export interface Overrides {
    */
   dealerOutreach?: DealerOutreach;
   /**
+   * The random numbers that spread a failed event's next try (nextTryAt in
+   * src/agent/runner.ts), from 0 up to 1, in place of Math.random. For tests, which fix it.
+   */
+  retrySpread?: () => number;
+  /**
    * A made-up publishable key, so the stand-in's account page offers its card page. For the
    * script that takes pictures of the pages and for tests; nothing else may pass it, and it is
    * ignored with Stripe, whose key is STRIPE_PUBLISHABLE_KEY.
@@ -798,6 +803,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     passes,
     gates,
     clock,
+    // The three tries of a failed event, spaced (rule 7).
+    retries: {
+      secondTrySeconds: config.RETRY_SECOND_TRY_SECONDS,
+      thirdTrySeconds: config.RETRY_THIRD_TRY_SECONDS,
+      retryAfterMaxSeconds: config.RETRY_AFTER_MAX_SECONDS,
+      random: overrides.retrySpread ?? Math.random,
+    },
     ...(overrides.nothingSaidLine === false ? { nothingSaidLine: false } : {}),
   });
 
@@ -1006,8 +1018,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         try {
           await runner.processWaiting(customerId);
         } catch (error) {
-          // Not a failure: the buyer's oldest event failed a moment ago and is left alone
-          // for its cooldown, and the poll comes back to it. Inngest needs the throw, to
+          // Not a failure: the buyer's oldest event failed and its next try is not due yet,
+          // and the poll comes back to it. Inngest needs the throw, to
           // delay its own retry; here it would only fill the log.
           if (!(error instanceof Error && error.message === RETRY_TOO_SOON)) {
             throw error;
