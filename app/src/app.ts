@@ -15,7 +15,7 @@ import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
 import { heldNoticesGate, passEndGate } from "./billing/pass-end-gate.js";
 import { passOutreach } from "./billing/pass-outreach.js";
-import { PassPlans, releasePlan } from "./billing/pass-plan.js";
+import { finishReleases, PassPlans, releasePlan } from "./billing/pass-plan.js";
 import { PassReach } from "./billing/pass-reach.js";
 import { PassRefunder } from "./billing/pass-refunds.js";
 import { PassSending } from "./billing/pass-send.js";
@@ -720,6 +720,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     outreach: dealerOutreach,
     domain: config.DEALER_EMAIL_DOMAIN ?? STAND_IN_DOMAIN,
     news: dealerNews,
+    // A plan whose tap was taken and whose release a crash cut short is released first, by the
+    // same function the tap's own action calls (docs/pass.md, "The plan and the one approval").
+    finishReleases: async () => {
+      await finishReleases(db);
+    },
     onProgress: beat,
   });
   const runner = new Runner({
