@@ -11,6 +11,11 @@ ALTER TABLE pass_waitlist ENABLE ROW LEVEL SECURITY;
 --> statement-breakpoint
 REVOKE ALL ON pass_waitlist FROM ambaron_app;
 --> statement-breakpoint
+-- And from PUBLIC, which every role is in: a database whose default privileges grant something on
+-- new tables to everyone would otherwise give a run that right here (found by the review of
+-- 2026-12-01, which truncated the table as the run role on such a database).
+REVOKE ALL ON pass_waitlist FROM PUBLIC;
+--> statement-breakpoint
 -- A row is a buyer's (customer_id) or a visitor's address (email), never both and never neither.
 -- email_key is the whole address in lower case, set with it and only with it, so code cannot store
 -- a key that splits one address in two. A state is two capital letters.
