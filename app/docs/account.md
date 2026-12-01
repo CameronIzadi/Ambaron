@@ -483,6 +483,8 @@ When no text of Ambaron's is stored as sent in the thread the HELP came in (`thr
 
 > Ambaron here, the AI advocate for car buyers. Text me the car you want and I'll watch the listings and text you matches. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts.
 
+**Known limit** (the review of 2026-12-01): the short form is chosen by whether the stored thread holds a text of ours, not by whether the texting provider's chat is new. A new chat at the provider that reuses a stored thread with a text of ours (an existing buyer texting HELP after the sending number was changed, say) gets the long form, web addresses and support address included, and the provider may refuse it. This was so for the two web addresses before the support address was added, and the support address follows the same rule. Accepted: it needs a new chat at the provider on a thread already stored, which a change of the sending number (the owner's own step, done rarely) is the known way to make, and a refused answer is a refused text like any other, with nothing sent.
+
 ## How the code differs from this file, and what it chose
 
 Written by the implementer of the pages (rules 1 to 14, 16 and 18), 2026-11-15. The texting side (rules 15, 17 and 19 to 21) was built the same day, and its differences are at the end of this list.

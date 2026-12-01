@@ -58,7 +58,7 @@ Set on the server's Environment page in Render. The first seven are asked for wh
 
 Every other setting has a default that suits launch. `app/.env.example` lists them all with what each does. One of them is a promise to buyers: `TRACE_KEPT_DAYS` (30 unless set) is how many days after it was written a step of a run's trace becomes due to be deleted, and the privacy policy must state the same number. Housekeeping deletes at most 5,000 due steps a pass, oldest first, so after a long stop the oldest go first and the rest follow in the next passes, a minute apart.
 
-**`HSTS_MAX_AGE_SECONDS`** is how many seconds a browser that has seen the site goes only to its `https://` address: every answer carries it as `Strict-Transport-Security` while `PUBLIC_BASE_URL` is https, a year unless set (`docs/site.md`). An owner who wants to ramp it up, as OWASP's guide to the header describes, sets it lower for the first days (`86400`, a day, then `604800`, a week) and then removes the setting for the year.
+**`HSTS_MAX_AGE_SECONDS`** is how many seconds a browser that has seen the site goes only to its `https://` address: every answer of the app's router carries it as `Strict-Transport-Security` while `PUBLIC_BASE_URL` is https (an answer the Node adapter gives before the router runs carries none), a year unless set (`docs/site.md`). An owner who wants to ramp it up, as OWASP's guide to the header describes, sets it lower for the first days (`86400`, a day, then `604800`, a week) and then removes the setting for the year.
 
 **The check for settings, by name.** In the server's Shell page on Render, run:
 
