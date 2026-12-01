@@ -38,17 +38,19 @@ const DEALER_RUN_TOOLS = [
   "reply_to_dealer",
   "record_dealer_reply",
   "note_for_buyer",
+  "record_future_answer",
   "finish",
 ];
 
 describe("a run a dealer's email starts", () => {
-  it("is offered its own five tools alone, with or without the payment stand-in", () => {
+  it("is offered its own six tools alone, with or without the payment stand-in", () => {
     for (const payOnBehalf of [false, true]) {
       expect(toolsFor("dealer", { payOnBehalf }).map((tool) => tool.name)).toEqual([
         "record_quote",
         "record_dealer_reply",
         "reply_to_dealer",
         "note_for_buyer",
+        "record_future_answer",
         "finish",
       ]);
     }

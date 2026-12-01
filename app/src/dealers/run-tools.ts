@@ -13,6 +13,8 @@
 //   dealer once about future requests is code's alone, decided in that same step.
 // - note_for_buyer chooses a kind of news, and for a question only the buyer can answer a topic;
 //   code writes the text (src/dealers/news-wording.ts).
+// - record_future_answer passes on the dealer's yes or no to the one question about future
+//   requests; code decides whether it counts and which address a yes is for (recordThreadOptIn).
 // - finish ends the run with nothing more.
 //
 // Nothing here speaks of financing, a contract, or pickup or delivery: those wait until after
@@ -51,8 +53,10 @@ export interface DealerRunState {
   replied: boolean;
   /** The email's class once this run recorded it, or found it recorded: null until then. */
   classed: DealerEmailClass | null;
+  /** Set once this run called record_future_answer: one answer a run. */
+  futureAnswered?: boolean;
   deps: {
-    runs: Pick<DealerRuns, "recordClass" | "recordReply">;
+    runs: Pick<DealerRuns, "recordClass" | "recordReply" | "recordFutureAnswer">;
     news: Pick<DealerNewsDesk, "record" | "recordAfterRun" | "settle">;
     /** Whether the dealer channel is on (DEALER_EMAIL is not off). */
     channelOn: boolean;
@@ -174,6 +178,7 @@ type NoteArgs = {
   kind: (typeof NEWS_KINDS)[number];
   topic?: DealerNewsTopic | undefined;
 };
+type FutureArgs = { answer: "yes" | "no" };
 type FinishArgs = { reason: string };
 
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds tools with different argument types.
@@ -406,6 +411,50 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
     },
   };
 
+  const recordFutureAnswer: ToolDef<FutureArgs> = {
+    name: "record_future_answer",
+    description:
+      "Record the dealer's answer, in this email, to Ambaron's earlier question whether out-the-door price requests from Ambaron's other buyers may be sent to this address: yes or no. Code decides whether it counts (the question was asked earlier in this thread, and this email is from the dealership's own address) and which address a yes is for. It changes nothing else the run does. Only after record_dealer_reply, at most once a run.",
+    args: z.strictObject({
+      answer: z.enum(["yes", "no"]).describe("The dealer's answer to that question."),
+    }),
+    trust: ["dealer"],
+    label: "shopping",
+    async run(ctx, args) {
+      const state = ctx.dealerRun;
+      const claim = ctx.scope.claim;
+      if (!state || !claim || ctx.trust !== "dealer") {
+        return NOT_HERE;
+      }
+      if (state.classed === null) {
+        return CLASS_FIRST;
+      }
+      if (state.futureAnswered) {
+        return refused(
+          "the dealer's answer was already recorded in this run. Nothing more was done.",
+        );
+      }
+      state.futureAnswered = true;
+      const outcome = await state.deps.runs.recordFutureAnswer({
+        customerId: ctx.scope.customerId,
+        claim,
+        emailId: state.emailId,
+        saidYes: args.answer === "yes",
+      });
+      return outcome === "recorded"
+        ? {
+            ok: true,
+            status: "recorded",
+            note: "Code recorded the dealer's yes for the address this email came from. Nothing else changes.",
+          }
+        : {
+            ok: true,
+            status: "not_recorded",
+            note: "Code recorded nothing from this answer. Nothing else changes.",
+          };
+    },
+  };
+
   const finish: ToolDef<FinishArgs> = {
     name: "finish",
     description:
@@ -428,5 +477,5 @@ export function dealerRunTools(kit: ToolKit): ToolDef<any>[] {
     },
   };
 
-  return [recordDealerReply, replyToDealer, noteForBuyer, finish];
+  return [recordDealerReply, replyToDealer, noteForBuyer, recordFutureAnswer, finish];
 }

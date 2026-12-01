@@ -12,11 +12,17 @@ import {
   type DealerEmailClass,
   type DealerReply,
   dealerEmails,
+  dealers as dealerRows,
   dealerThreads,
   passes as passRows,
 } from "../db/schema/pass.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
-import { applyOptOutPhrase, futureQuestionDue, recordDealerNo } from "./directory.js";
+import {
+  applyOptOutPhrase,
+  futureQuestionDue,
+  recordDealerNo,
+  recordThreadOptIn,
+} from "./directory.js";
 import { type DealerEmailRecord, recordDealerEmail } from "./outgoing.js";
 import type { DealerOutreach } from "./outreach.js";
 import { passes } from "./quote-facts.js";
@@ -350,6 +356,46 @@ export class DealerRuns {
         asksFuture,
       });
     });
+  }
+
+  /**
+   * The dealer's answer to the one question about future requests, as the run read it from its own
+   * email (record_future_answer). Code decides whether it counts, by piece 4's rule
+   * (recordThreadOptIn): only the run's own email, under its claim; a yes only from the
+   * dealership's own authenticated sender, after the question was asked in this thread, for the
+   * address the email came from and no other, once for that email; a no records nothing at all,
+   * neither an opt-in nor a suppression. A dealer that already has an agreed address is not
+   * recorded again: a yes said twice changes nothing. "recorded" only when a yes was recorded now.
+   */
+  async recordFutureAnswer(input: {
+    customerId: string;
+    claim: Claim;
+    emailId: string;
+    saidYes: boolean;
+  }): Promise<"recorded" | "not_recorded"> {
+    const open = await systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, input.customerId);
+      await renewClaim(tx, input.claim);
+      const found = await runEmail(tx, input.customerId, input.claim.eventId);
+      if (found?.email.id !== input.emailId || found.thread.dealerId === null) {
+        return false;
+      }
+      const [dealer] = await tx
+        .select({ agreedAddress: dealerRows.agreedAddress })
+        .from(dealerRows)
+        .where(eq(dealerRows.id, found.thread.dealerId))
+        .limit(1);
+      return dealer !== undefined && dealer.agreedAddress === null;
+    });
+    if (!open || !input.saidYes) {
+      return "not_recorded";
+    }
+    const outcome = await recordThreadOptIn(this.deps.db, {
+      customerId: input.customerId,
+      emailId: input.emailId,
+      saidYes: true,
+    });
+    return outcome.status === "confirmed" ? "recorded" : "not_recorded";
   }
 
   /**

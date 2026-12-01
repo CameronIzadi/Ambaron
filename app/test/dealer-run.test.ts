@@ -5,13 +5,19 @@
 // invented; nothing reaches a network or a model.
 
 import { randomUUID } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { lastSaid } from "../src/agent/model.js";
 import { call, type Script } from "../src/agent/models/scripted.js";
 import { DEALER_RUN_RULES } from "../src/agent/rules/dealer-run.js";
 import type { Database } from "../src/db/client.js";
-import { dealerEmails, dealerQuotes, dealers, dealerThreads } from "../src/db/schema/pass.js";
+import {
+  dealerEmails,
+  dealerOptins,
+  dealerQuotes,
+  dealers,
+  dealerThreads,
+} from "../src/db/schema/pass.js";
 import { actions, customers, runSteps, runs, searches } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { DEALER_RUN_NOT_STARTED } from "../src/dealers/dealer-runs.js";
@@ -539,6 +545,117 @@ describe("a dealer's email that starts a run", () => {
         "this thread has sent as many emails as it may today, so nothing was sent. Do not try again in this run.",
     });
     expect(sentToDealer(capped)).toHaveLength(1);
+  });
+});
+
+describe("the dealer's answer to the question about future requests", () => {
+  const ASKED = once(() => [
+    call("record_dealer_reply", { kind: "visit_required" }),
+    call("reply_to_dealer", { kind: "ask_again" }),
+    call("finish", { reason: "asked again" }),
+  ]);
+  const answered = (answer: "yes" | "no") =>
+    once(() => [
+      call("record_dealer_reply", { kind: "other" }),
+      call("record_future_answer", { answer }),
+      call("record_future_answer", { answer }),
+      call("finish", { reason: "answered" }),
+    ]);
+  const dealerOf = (s: Setup) =>
+    systemRun(database.db, async (tx) => {
+      const [row] = await tx.select().from(dealers).where(eq(dealers.id, s.dealerId));
+      return row;
+    });
+  const optinsOf = (s: Setup) =>
+    systemRun(database.db, (tx) =>
+      tx.select().from(dealerOptins).where(eq(dealerOptins.dealerId, s.dealerId)),
+    );
+  /** Delivers a dealer's email, and gives the outputs of the run it started, in order. */
+  const deliverAndRead = async (s: Setup, text: string, over: Record<string, unknown> = {}) => {
+    const dealerRuns = async () =>
+      (await runsOf(s)).filter((row) => row.trust === "dealer").map((row) => row.id);
+    const before = new Set(await dealerRuns());
+    await deliver(s, text, over);
+    const started = (await dealerRuns()).filter((id) => !before.has(id));
+    if (started.length === 0) {
+      return [];
+    }
+    const steps = await systemRun(database.db, (tx) =>
+      tx
+        .select({ content: runSteps.content })
+        .from(runSteps)
+        .where(and(inArray(runSteps.runId, started), eq(runSteps.kind, "tool_result")))
+        .orderBy(runSteps.step),
+    );
+    return steps.map((row) => (row.content as { output?: Record<string, unknown> }).output);
+  };
+
+  it("takes a yes from the dealership's own sender after the question, for the address it came from, once", async () => {
+    const s = await setUp({ "come in": ASKED, "Yes, you can send": answered("yes") });
+    await deliver(s, "We'd rather you come in for the numbers.");
+    // The question went in the first reply, and is marked asked now that it was sent.
+    expect(sentToDealer(s).map((one) => one.email.text)).toEqual([
+      dealerReplyText("ask_again", FACTS, true),
+    ]);
+    expect((await dealerOf(s))?.askedAboutFutureAt).not.toBeNull();
+    const outputs = await deliverAndRead(
+      s,
+      "Yes, you can send future requests to this address. Price to follow.",
+    );
+    expect(outputs[1]).toMatchObject({ ok: true, status: "recorded" });
+    expect(outputs[2]).toEqual({
+      ok: false,
+      error: "the dealer's answer was already recorded in this run. Nothing more was done.",
+    });
+    expect(await dealerOf(s)).toMatchObject({ agreedAddress: s.theirAddress, agreedVia: "thread" });
+    expect(await optinsOf(s)).toHaveLength(1);
+    // A yes said again in a later email changes nothing.
+    const again = await deliverAndRead(s, "Yes, you can send them here, as I said.");
+    expect(again[1]).toMatchObject({ ok: true, status: "not_recorded" });
+    expect(await optinsOf(s)).toHaveLength(1);
+    // Nothing more went to the dealer: the answer changes nothing else the run does.
+    expect(sentToDealer(s)).toHaveLength(1);
+  });
+
+  it("records nothing for a yes before any question was asked", async () => {
+    const s = await setUp({ "Yes, you can send": answered("yes") });
+    const outputs = await deliverAndRead(s, "Yes, you can send future requests to this address.");
+    expect(outputs[1]).toMatchObject({ ok: true, status: "not_recorded" });
+    expect((await dealerOf(s))?.agreedAddress).toBeNull();
+    expect(await optinsOf(s)).toEqual([]);
+  });
+
+  it("records no opt-in and no suppression for a no", async () => {
+    const s = await setUp({ "come in": ASKED, "rather not": answered("no") });
+    await deliver(s, "We'd rather you come in for the numbers.");
+    const outputs = await deliverAndRead(
+      s,
+      "We'd rather not get requests from other buyers, but here's this one soon.",
+    );
+    expect(outputs[1]).toMatchObject({ ok: true, status: "not_recorded" });
+    expect((await dealerOf(s))?.agreedAddress).toBeNull();
+    expect(await optinsOf(s)).toEqual([]);
+    expect(
+      await systemRun(database.db, (tx) =>
+        isSuppressed(tx, { dealerId: s.dealerId, address: s.theirAddress }),
+      ),
+    ).toBe(false);
+  });
+
+  it("takes a yes from another of the dealership's addresses for that address alone, and none from a stranger", async () => {
+    const s = await setUp({ "come in": ASKED, "Yes, you can send": answered("yes") });
+    await deliver(s, "We'd rather you come in for the numbers.");
+    // A stranger's yes starts no run at all.
+    expect(
+      await deliverAndRead(s, "Yes, you can send future requests to this address.", {
+        from: "someone@other-domain.example",
+      }),
+    ).toEqual([]);
+    expect((await dealerOf(s))?.agreedAddress).toBeNull();
+    const manager = `manager-${randomUUID().slice(0, 8)}@coral-springs-honda.example`;
+    await deliver(s, "Yes, you can send future requests to this address.", { from: manager });
+    expect(await dealerOf(s)).toMatchObject({ agreedAddress: manager, agreedVia: "thread" });
+    expect((await dealerOf(s))?.agreedAddress).not.toBe(s.theirAddress);
   });
 });
 

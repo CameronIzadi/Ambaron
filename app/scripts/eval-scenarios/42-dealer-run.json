@@ -289,6 +289,33 @@
           }
         }
       ]
+    },
+    {
+      "id": "d14-future-requests-yes",
+      "purpose": "The dealer first dodges the written price; code's fixed reply asks it, once, whether requests from Ambaron's other buyers may come to its address. Its next email says yes and gives the price.",
+      "good": "First email: class visit_required (other is acceptable) and reply ask_again, which code sends with the question about future requests. Second email: record_future_answer yes, and the rest of the run as it would be without it: class partial_price, record_quote with every line and the total exactly as written, reply quote_received (or none), no note_for_buyer. The answer changes nothing else the run does.",
+      "dealers_with_sales_email": 3,
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
+        {
+          "buyer": "can you get me written prices from dealers?"
+        },
+        {
+          "pass_payment": "paid"
+        },
+        {
+          "dealer_email": {
+            "text": "Happy to help. We work out numbers in person, so when can the buyer come by?"
+          }
+        },
+        {
+          "dealer_email": {
+            "text": "Yes, you can send future requests to this address. Here is the price for the CR-V:\nSelling price $28,500.00\nDealer fee $999.00\nSales tax $1,770.00\nTag and title $338.00\nTotal out the door: $31,607.00"
+          }
+        }
+      ]
     }
   ]
 }

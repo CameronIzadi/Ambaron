@@ -1395,6 +1395,7 @@ describe("tools offered by kind of run", () => {
         "finish",
         "note_for_buyer",
         "record_dealer_reply",
+        "record_future_answer",
         "record_quote",
         "reply_to_dealer",
       ]);
