@@ -219,7 +219,7 @@ It was run on the local dev server on 14 November 2026: one run per event, one c
 
 - **A send is called failed only on a refusal Linq documents.** Everything else is unknown and not sent again.
 - **A webhook timestamp from the future is refused by the same five minutes** as one from the past.
-- **A message Linq recovered late is acted on only if it was sent in the last 15 minutes.**
+- **A message Linq recovered late is acted on only if it was sent in the last 15 minutes.** The source is Linq's published API contract (`https://cdn.linqapp.com/openapi/linq-api-v3.yaml`, linked from `https://docs.linqapp.com/llms.txt`), whose description of `reconciled_at` on the received-message webhook, read on 1 December 2026, says to "treat it as history rather than as a live inbound (for example, suppress auto-replies)"; Linq's guides do not mention the field. The 15 minutes is our own number, which no Linq page gives. An older one is not stored (README, "Known limits").
 - **A `message.received` that cannot be read is answered with a 500,** so that Linq retries. Linq's own advice is to answer 200 quickly.
 - **Only a model response with status `completed` is acted on,** and only if every tool call and message in it is well formed.
 - **One model call may produce at most 8,000 tokens by default,** reasoning included (`MODEL_MAX_OUTPUT_TOKENS`). The figure bounds what a call can cost and is a judgment, not a measurement.
