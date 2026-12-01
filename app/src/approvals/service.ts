@@ -13,6 +13,14 @@ export interface ApprovalSummary {
   title: string;
   lines: string[];
   amountCents?: number;
+  /**
+   * Text the page shows as it is, with its line breaks, after the lines: the plan of first
+   * emails' email, word for word (approvalSummary in src/dealers/outreach-wording.ts). A payment
+   * has none.
+   */
+  preformatted?: string | undefined;
+  /** Lines the page shows under the preformatted text. A payment has none. */
+  linesAfter?: string[] | undefined;
 }
 
 export interface ApprovalView {
