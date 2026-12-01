@@ -226,9 +226,11 @@ async function recordSend(
 
 /**
  * The owner's fault (docs/owner.md) for a refund that has become the company's to act on, by its
- * reason. A reason with none here is in the owner's list and its log line alone: a mismatch, more
- * than one refund that could be ours, a refund that needs an action, one stopped by hand, and
- * refunds made by someone else that do not cover it.
+ * reason. A reason with none here is in the owner's list and its log line alone: a refund stopped
+ * by hand, which the owner did himself. found_other_refunds is raised here only as a read records
+ * it (settleRefund); the same reason recorded by recordRefundRefused for a charge already refunded
+ * raises refund_refused there instead, and settleRefund does not record it again while it stands,
+ * so one fact is one fault.
  */
 const FAULT_OF_REASON: Partial<Record<RefundReason, OwnerFault>> = {
   returned: "refund_returned_by_bank",
@@ -237,6 +239,13 @@ const FAULT_OF_REASON: Partial<Record<RefundReason, OwnerFault>> = {
   unknown_after_a_day: "refund_unknown_after_a_day",
   // The one replay was not known either: the same question for Stripe's support as a day's end.
   unknown_after_replay: "refund_unknown_after_a_day",
+  // What code cannot settle: the payment named or captured is not the one recorded, more than one
+  // refund could be ours, ours needs an action at the provider, or refunds someone else made do
+  // not cover the payment.
+  mismatch: "refund_needs_owner",
+  ambiguous_refunds: "refund_needs_owner",
+  requires_action: "refund_needs_owner",
+  found_other_refunds: "refund_needs_owner",
 };
 
 /**

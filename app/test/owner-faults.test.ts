@@ -61,6 +61,7 @@ describe("the closed list", () => {
       "payment_disputed",
       "payment_missing_at_provider",
       "dealer_mail_refused",
+      "refund_needs_owner",
     ]);
     for (const name of OWNER_FAULT_NAMES) {
       const entry = OWNER_FAULTS[name];
