@@ -1077,6 +1077,12 @@ describe("the settings of listings, searches and plans", () => {
       "DEALER_RUNS_PER_THREAD_PER_DAY",
       "DEALER_MODEL_CALLS",
       "PASS_NEWS_PER_DAY",
+      "PASS_APPROVAL_HOURS",
+      "DEALER_SEND_DAYS",
+      "DEALER_SEND_HOURS",
+      "DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS",
+      "DEALER_FOLLOW_UPS_MAX",
+      "PASS_CLOSING_NOTE_HOURS",
       "DEALER_EMAIL_DOMAIN",
       "DEALER_EMAIL_FROM_NAME",
       "SES_REGION",
@@ -1213,6 +1219,78 @@ describe("the settings of the Buying Pass", () => {
       expect(whatItSays(() => loadConfig(env({ ...stripe, [name]: value })))).toContain(
         `these settings are not valid: ${name}`,
       );
+    }
+  });
+
+  it("asks dealers Monday to Saturday from 8:00 to 18:00, follows up once after two business days, unless set", () => {
+    const config = loadConfig(env({}));
+    expect(config.PASS_APPROVAL_HOURS).toBe(24);
+    expect([...config.DEALER_SEND_DAYS]).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(config.DEALER_SEND_HOURS).toEqual({ start: 8, end: 18 });
+    expect([config.DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS, config.DEALER_FOLLOW_UPS_MAX]).toEqual([
+      2, 1,
+    ]);
+    expect(config.PASS_CLOSING_NOTE_HOURS).toBe(24);
+    for (const name of [
+      "PASS_APPROVAL_HOURS",
+      "DEALER_SEND_DAYS",
+      "DEALER_SEND_HOURS",
+      "DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS",
+      "DEALER_FOLLOW_UPS_MAX",
+      "PASS_CLOSING_NOTE_HOURS",
+    ]) {
+      expect(SETTING_NAMES, name).toContain(name);
+    }
+  });
+
+  it("reads the send days as a set of ISO weekdays and the hours as a start and an end, once at start", () => {
+    const days = (value: string) => [
+      ...loadConfig(env({ DEALER_SEND_DAYS: value })).DEALER_SEND_DAYS,
+    ];
+    expect(days("1-5")).toEqual([1, 2, 3, 4, 5]);
+    expect(days("1,3,5")).toEqual([1, 3, 5]);
+    expect(days("6-7, 1-2")).toEqual([1, 2, 6, 7]);
+    expect(days("7")).toEqual([7]);
+    expect(days("1-7")).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    const hours = (value: string) =>
+      loadConfig(env({ DEALER_SEND_HOURS: value })).DEALER_SEND_HOURS;
+    expect(hours("9-17")).toEqual({ start: 9, end: 17 });
+    expect(hours("0-24")).toEqual({ start: 0, end: 24 });
+    expect(hours("08-18")).toEqual({ start: 8, end: 18 });
+    expect(loadConfig(env({ DEALER_FOLLOW_UPS_MAX: "0" })).DEALER_FOLLOW_UPS_MAX).toBe(0);
+  });
+
+  it("refuses send days, send hours and the new counts out of their bounds, by name", () => {
+    for (const [name, value] of [
+      ["DEALER_SEND_DAYS", ""],
+      ["DEALER_SEND_DAYS", "0"],
+      ["DEALER_SEND_DAYS", "8"],
+      ["DEALER_SEND_DAYS", "6-1"],
+      ["DEALER_SEND_DAYS", "1-5,5"],
+      ["DEALER_SEND_DAYS", "1-3-5"],
+      ["DEALER_SEND_DAYS", "mon-fri"],
+      ["DEALER_SEND_DAYS", "1,,2"],
+      ["DEALER_SEND_HOURS", "18-8"],
+      ["DEALER_SEND_HOURS", "8-8"],
+      ["DEALER_SEND_HOURS", "8-25"],
+      ["DEALER_SEND_HOURS", "8"],
+      ["DEALER_SEND_HOURS", "8:00-18:00"],
+      ["DEALER_SEND_HOURS", "-1-18"],
+      ["DEALER_SEND_HOURS", "8-18,20-22"],
+      ["PASS_APPROVAL_HOURS", "0"],
+      ["PASS_APPROVAL_HOURS", "73"],
+      ["DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS", "0"],
+      ["DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS", "11"],
+      ["DEALER_FOLLOW_UPS_MAX", "-1"],
+      ["DEALER_FOLLOW_UPS_MAX", "4"],
+      ["PASS_CLOSING_NOTE_HOURS", "0"],
+      ["PASS_CLOSING_NOTE_HOURS", "73"],
+      ["PASS_CLOSING_NOTE_HOURS", "1.5"],
+    ] as const) {
+      expect(
+        whatItSays(() => loadConfig(env({ [name]: value }))),
+        `${name}=${value}`,
+      ).toContain(`these settings are not valid: ${name}`);
     }
   });
 });
