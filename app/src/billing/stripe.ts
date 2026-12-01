@@ -44,7 +44,10 @@
  * /v1/checkout/sessions/{id}/expire`, for an open session only, and an error otherwise), "The
  * Promotion Code object" (`code`: letters, digits and dashes) and "Expanding responses" (at most
  * four levels deep, which is why a code's words are asked for in a second request). Only the
- * tests' own fetch has answered them.
+ * tests' own fetch has answered them. Nor have `refundPass`, the payment's charge that
+ * `presentPass` expands (`payment_intent.latest_charge`) and the reading of the deliveries about a
+ * pass's payment, written the same day from "Create a refund", "The Charge object", "The
+ * PaymentIntent object", "The Dispute object" and the guide "Refund and cancel payments".
  *
  * DELETING THE CUSTOMER HAS MET NO LIVE SERVICE: `deleteCustomer` (`DELETE /v1/customers/{id}`)
  * and `customerPresence` (`GET /v1/customers/{id}`) were written on 2026-12-01 from Stripe's API
@@ -61,8 +64,11 @@ import {
   type PassCheckout,
   type PassPresent,
   type PaymentsAdapter,
+  PaymentsAlreadyRefunded,
   PaymentsError,
+  PaymentsRefused,
   type PresentState,
+  type ProviderRefundRecord,
 } from "./payments.js";
 import type { ProviderChange } from "./types.js";
 
@@ -89,6 +95,13 @@ const STRIPE_ID = /^[A-Za-z0-9_]{1,200}$/;
  * Our own numbers for the kinds of error Stripe names in an error answer. An error carries
  * the number and never Stripe's words, which can repeat what was sent.
  */
+/**
+ * The HTTP statuses of an error answer that are a refusal with nothing done: a request Stripe
+ * would not take (400), a card error (402) and an object it does not know (404). A 409 (a key
+ * still in use), a 429 and every 5xx are not: the request may yet go through.
+ */
+const REFUSED = new Set([400, 402, 404]);
+
 const ERROR_TYPE_CODES: Record<string, number> = {
   api_error: 1,
   card_error: 2,
@@ -341,7 +354,11 @@ export class StripePayments implements PaymentsAdapter {
     sessionId: string;
   }): Promise<PassPresent> {
     checkIds(input);
-    const query = new URLSearchParams({ "expand[]": "total_details.breakdown" });
+    // The payment's charge too, two levels down, so its refunds and a dispute come back with it.
+    const query = new URLSearchParams([
+      ["expand[]", "total_details.breakdown"],
+      ["expand[]", "payment_intent.latest_charge"],
+    ]);
     const answer = await this.request(
       "GET",
       `/v1/checkout/sessions/${input.sessionId}?${query.toString()}`,
@@ -439,6 +456,87 @@ export class StripePayments implements PaymentsAdapter {
     return read.data.deleted === true ? "gone" : "present";
   }
 
+  /**
+   * Refunds one payment in full (`POST /v1/refunds` with `payment_intent` and the whole captured
+   * `amount`, always given), under our own Idempotency-Key, as "Create a refund" on
+   * docs.stripe.com describes it (read 2026-11-29): a charge refunded in full cannot be refunded
+   * again, and that, an unknown id and an amount above what is left are refused with an error. Stripe's guide "Refund and cancel payments" (the same day) says a
+   * refund to a card can stay pending and later fail (`refund.failed`), which the pass learns
+   * from the payment's charge when it next asks. A 400, 402 or 404 answer, and a refund Stripe
+   * answers as failed or canceled, are refusals that refunded nothing (PaymentsRefused); any
+   * other error is an outcome not known.
+   */
+  async refundPass(input: {
+    providerPaymentId: string;
+    idempotencyKey: string;
+    passId: string;
+    amountCents: number;
+  }): Promise<ProviderRefundRecord> {
+    if (!STRIPE_ID.test(input.providerPaymentId)) {
+      throw new PaymentsRefused("the Stripe payment id is not in Stripe's shape");
+    }
+    if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) {
+      throw new PaymentsRefused("the refund's amount is not a whole number of cents above zero");
+    }
+    const form = new URLSearchParams({ payment_intent: input.providerPaymentId });
+    // Our pass in the refund's metadata, so a refund read back from Stripe is known as ours
+    // ("Advanced error handling": include a local identifier in the object's metadata).
+    form.set(`metadata[${PASS_METADATA_KEY}]`, input.passId);
+    // Always explicit: the whole captured amount, as stored before the request (docs/pass.md,
+    // rule 12). A request without an amount does not exist.
+    form.set("amount", String(input.amountCents));
+    let answer: unknown;
+    try {
+      answer = await this.post("/v1/refunds", form, input.idempotencyKey);
+    } catch (error) {
+      // A refusal only when Stripe said so in an error of its own shape: an unreadable body
+      // under the same status is an outcome not known (Sol's review, finding 15).
+      if (
+        error instanceof PaymentsError &&
+        error.details.readable === true &&
+        REFUSED.has(error.details.status ?? 0)
+      ) {
+        if (error.details.stripeCode === "charge_already_refunded") {
+          throw new PaymentsAlreadyRefunded(
+            "Stripe says the payment is already refunded",
+            error.details,
+          );
+        }
+        throw new PaymentsRefused("Stripe refused the refund", error.details);
+      }
+      throw error;
+    }
+    const read = RefundRecord.safeParse(answer);
+    if (!read.success || read.data.payment_intent !== input.providerPaymentId) {
+      throw new PaymentsError("Stripe's refund answer could not be read");
+    }
+    return refundRecordOf(read.data);
+  }
+
+  /**
+   * Every refund Stripe holds of one payment (`GET /v1/refunds?payment_intent=...`, "List all
+   * refunds" on docs.stripe.com, read 2026-11-30: newest first, up to 100 a page). A pass's
+   * payment has a handful at most, so a list that says it has more is refused, never read in
+   * part.
+   */
+  async listRefunds(input: { providerPaymentId: string }): Promise<ProviderRefundRecord[]> {
+    if (!STRIPE_ID.test(input.providerPaymentId)) {
+      throw new PaymentsError("the Stripe payment id is not in Stripe's shape");
+    }
+    const query = new URLSearchParams({ payment_intent: input.providerPaymentId, limit: "100" });
+    const answer = await this.request("GET", `/v1/refunds?${query.toString()}`);
+    const read = z
+      .object({ data: z.array(RefundRecord).max(100), has_more: z.literal(false) })
+      .safeParse(answer);
+    if (
+      !read.success ||
+      read.data.data.some((row) => row.payment_intent !== input.providerPaymentId)
+    ) {
+      throw new PaymentsError("Stripe's list of refunds could not be read");
+    }
+    return read.data.data.map(refundRecordOf);
+  }
+
   private post(path: string, form: URLSearchParams, idempotencyKey?: string): Promise<unknown> {
     return this.request("POST", path, form, idempotencyKey);
   }
@@ -454,7 +552,22 @@ export class StripePayments implements PaymentsAdapter {
       throw new PaymentsError("Stripe's answer was not JSON", { status: answer.status });
     }
     if (!answer.ok) {
-      throw refusal(answer);
+      const type = z
+        .object({
+          error: z.object({ type: z.string().max(60), code: z.string().max(80).optional() }),
+        })
+        .safeParse(answer.body);
+      const code = type.success ? ERROR_TYPE_CODES[type.data.error.type] : undefined;
+      const stripeCode =
+        type.success && type.data.error.code && /^[a-z_]{1,80}$/.test(type.data.error.code)
+          ? type.data.error.code
+          : undefined;
+      throw new PaymentsError("Stripe refused the request", {
+        status: answer.status,
+        code,
+        ...(stripeCode === undefined ? {} : { stripeCode }),
+        readable: type.success,
+      });
     }
     return answer.body;
   }
@@ -809,6 +922,68 @@ function checkIds(input: { providerCustomerId: string; sessionId: string }): voi
   }
 }
 
+/**
+ * The fields of a pass's payment's charge that say whether it was refunded or disputed, read
+ * from "The Charge object" on docs.stripe.com, 2026-11-29: `amount_refunded`, the amount
+ * refunded, which can be less than `amount` after a partial refund; `refunded`, true only when
+ * the charge is refunded in full; and `disputed`. The PaymentIntent names it as `latest_charge`
+ * ("The PaymentIntent object", the same day), expanded from the session two levels down.
+ */
+const PassCharge = z.object({
+  id: z.string().regex(STRIPE_ID),
+  amount: z.number().int().nonnegative(),
+  amount_captured: z.number().int().nonnegative(),
+  amount_refunded: z.number().int().nonnegative(),
+  refunded: z.boolean(),
+  disputed: z.boolean(),
+});
+
+/** A session's payment, expanded with its latest charge, or only its id when not expanded. */
+const PassPayment = z
+  .union([
+    z.string().regex(STRIPE_ID),
+    z.object({ id: z.string().regex(STRIPE_ID), latest_charge: PassCharge.nullable() }).loose(),
+  ])
+  .nullish();
+
+/**
+ * A refund as Stripe's Refund object gives it ("The Refund object", read 2026-11-30): its id, the
+ * payment it refunds, its amount and its status, which is pending, requires_action, succeeded,
+ * failed or canceled.
+ */
+const RefundRecord = z.object({
+  id: z.string().regex(STRIPE_ID),
+  payment_intent: IdOrObject,
+  amount: z.number().int().positive(),
+  status: z.enum(["pending", "requires_action", "succeeded", "failed", "canceled"]),
+  metadata: z.record(z.string(), z.string()).nullish(),
+  pending_reason: z.string().max(60).nullish(),
+  failure_reason: z.string().max(60).nullish(),
+  /** Unix seconds. */
+  created: z.number().int().positive(),
+});
+
+/** The metadata key a refund of ours carries our pass under. */
+export const PASS_METADATA_KEY = "ambaron_pass";
+
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CODE_SHAPE = /^[a-z_]{1,60}$/;
+
+function refundRecordOf(row: z.infer<typeof RefundRecord>): ProviderRefundRecord {
+  const pass = row.metadata?.[PASS_METADATA_KEY];
+  return {
+    id: row.id,
+    amountCents: row.amount,
+    status: row.status,
+    passId: pass && UUID_SHAPE.test(pass) ? pass : null,
+    pendingReason:
+      row.pending_reason && CODE_SHAPE.test(row.pending_reason) ? row.pending_reason : null,
+    failureReason:
+      row.failure_reason && CODE_SHAPE.test(row.failure_reason) ? row.failure_reason : null,
+    createdAt: new Date(row.created * 1000),
+  };
+}
+
 /** The fields of a Checkout Session that say what became of a pass's checkout, and no others. */
 const PassSession = z.object({
   id: z.string().regex(STRIPE_ID),
@@ -816,7 +991,7 @@ const PassSession = z.object({
   status: z.enum(["open", "complete", "expired"]).nullable(),
   payment_status: z.string().max(40),
   customer: CustomerField,
-  payment_intent: IdOrObject,
+  payment_intent: PassPayment,
   amount_total: z.number().int().nonnegative().nullable(),
   total_details: z
     .object({
@@ -882,11 +1057,28 @@ function readPassSession(
   const codes = (session.total_details?.breakdown?.discounts ?? []).flatMap((entry) =>
     entry.discount.promotion_code ? [entry.discount.promotion_code] : [],
   );
+  const payment = session.payment_intent;
+  const paymentId = typeof payment === "string" ? payment : (payment?.id ?? null);
+  // A payment that took money has a charge, and what it says of refunds and disputes must be
+  // read: a paid answer that could not say so would read as a payment still whole.
+  const charge = typeof payment === "object" && payment !== null ? payment.latest_charge : null;
+  if (session.amount_total > 0 && !charge) {
+    throw new PaymentsError("Stripe's checkout answer could not be read");
+  }
   return {
     kind: "paid",
-    providerPaymentId: session.payment_intent,
+    providerPaymentId: paymentId,
     amountPaidCents: session.amount_total,
     promotionCode: codes[0] ?? null,
+    // Refunded in full is the charge's own word, so a refund of the whole charge counts as
+    // full even if Stripe's total and the charge's amount were ever to differ.
+    refundedCents: charge
+      ? charge.refunded
+        ? Math.max(charge.amount_refunded, session.amount_total)
+        : Math.min(charge.amount_refunded, Math.max(session.amount_total - 1, 0))
+      : 0,
+    disputed: charge?.disputed ?? false,
+    capturedCents: charge?.amount_captured ?? 0,
   };
 }
 
@@ -903,20 +1095,48 @@ const PASS_PROMPTS = new Set([
 ]);
 
 /**
- * The provider's id for its event and the checkout a verified delivery is about, when it is one
- * of the four kinds a pass may be prompted by; undefined otherwise. Nothing else in the delivery
- * is read: not whether it was paid, not its customer, its metadata or its client reference. What
- * the pass is comes from asking Stripe (`presentPass`).
+ * The deliveries about a payment that may be a pass's (docs/pass.md, rule 13), read from Stripe's
+ * guide "Refund and cancel payments" and the Dispute and Refund
+ * objects on docs.stripe.com (2026-11-29): `charge.refunded` carries the charge,
+ * `charge.dispute.created` and `charge.dispute.closed` a dispute, and `refund.created`,
+ * `refund.updated` and `refund.failed` a refund. Each names the payment as `payment_intent`.
  */
-export function readPassPrompt(
-  payload: unknown,
-): { eventId: string; sessionId: string } | undefined {
+const PASS_PAYMENT_PROMPTS = new Set([
+  "charge.refunded",
+  "charge.dispute.created",
+  "charge.dispute.closed",
+  "refund.created",
+  "refund.updated",
+  "refund.failed",
+]);
+
+/** What a verified delivery may be a prompt to ask about for a pass: its checkout, or its payment. */
+export type PassPrompt =
+  | { eventId: string; sessionId: string; paymentId?: undefined }
+  | { eventId: string; paymentId: string; sessionId?: undefined };
+
+/**
+ * The provider's id for its event and the checkout or the payment a verified delivery is about,
+ * when it is one of the kinds a pass may be prompted by; undefined otherwise. Of a checkout only
+ * its id is read, and of a charge, a dispute or a refund only the payment it names: not whether
+ * it was paid or refunded, not its customer, its metadata or its client reference. What the pass
+ * is comes from asking Stripe (`presentPass`).
+ */
+export function readPassPrompt(payload: unknown): PassPrompt | undefined {
   const envelope = Envelope.safeParse(payload);
-  if (!envelope.success || !PASS_PROMPTS.has(envelope.data.type)) {
+  if (!envelope.success) {
     return undefined;
   }
-  const session = z
-    .object({ id: z.string().regex(STRIPE_ID) })
-    .safeParse(envelope.data.data.object);
-  return session.success ? { eventId: envelope.data.id, sessionId: session.data.id } : undefined;
+  const { id: eventId, type, data } = envelope.data;
+  if (PASS_PROMPTS.has(type)) {
+    const session = z.object({ id: z.string().regex(STRIPE_ID) }).safeParse(data.object);
+    return session.success ? { eventId, sessionId: session.data.id } : undefined;
+  }
+  if (PASS_PAYMENT_PROMPTS.has(type)) {
+    const payment = z.object({ payment_intent: IdOrObject }).safeParse(data.object);
+    return payment.success && payment.data.payment_intent
+      ? { eventId, paymentId: payment.data.payment_intent }
+      : undefined;
+  }
+  return undefined;
 }

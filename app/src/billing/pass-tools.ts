@@ -1,4 +1,6 @@
-// The tool that sells the Buying Pass: start_buying_pass. docs/pass.md is the contract.
+// The tools of the Buying Pass: start_buying_pass, which sells it, and end_buying_pass and
+// explain_pass_refund, which ask before it ends and text its refund rule. docs/pass.md is the
+// contract.
 //
 // For a run the buyer's own message started (trust ["customer"]), and not marked `acts`: it texts
 // the buyer and reaches nobody else. Its one argument chooses which of the buyer's own searches
@@ -28,9 +30,11 @@ import { isFloridaZip, passZipOf } from "./pass-florida.js";
 import type { PassLinks } from "./pass-service.js";
 import { readBuyerPass } from "./pass-store.js";
 import {
+  type EndAsk,
   passEndDate,
   passNotInStateText,
   passNotOnSaleText,
+  passRefundRuleText,
   passTooFewText,
 } from "./pass-wording.js";
 import { LINK_REPLY_FIRST, reportSent } from "./tools.js";
@@ -78,6 +82,49 @@ function alreadyLive(until: string | undefined): ToolOutput {
       ? `the buyer already has a live Buying Pass, until ${until}. Do not offer another.`
       : "the buyer already has a live Buying Pass. Do not offer another.",
   };
+}
+
+/** What the model is told when the buyer has no live pass to end. */
+export const PASS_NONE_TO_END: ToolOutput = {
+  ok: false,
+  error:
+    "the buyer has no live Buying Pass, so there is nothing to end. Tell the buyer, and do not say anything about a refund.",
+};
+
+/** What the model is told once the question is on its way: the buyer's own YES decides. */
+const QUESTION_SENT: ToolOutput = {
+  ok: true,
+  status: "sent",
+  note: "Code has texted the buyer one question that says what ending the pass would mean. Nothing has changed yet: the pass ends only if they reply YES. Do not repeat the question or say the pass is ended.",
+};
+
+/**
+ * What end_buying_pass and explain_pass_refund answer when their own fixed text was not sent by
+ * this call and had not been sent before (Sol's finding 19): still in an earlier try's hands,
+ * not known, or failed. Never ok, so the run does not end on a text that may never arrive and
+ * the model can still answer the buyer.
+ */
+function passTextNotSent(status: TextStatus): ToolOutput {
+  switch (status) {
+    case "in_progress":
+      return {
+        ok: false,
+        status: "in_progress",
+        note: "Code's text about the Buying Pass is still being sent by an earlier try of this message. Do not repeat it or say what it says; answer anything else the buyer asked, briefly.",
+      };
+    case "unknown":
+      return {
+        ok: false,
+        status: "unknown",
+        note: "Code's text about the Buying Pass could not be confirmed. Do not send it again or say what it says.",
+      };
+    default:
+      return {
+        ok: false,
+        status: "not_sent",
+        note: "Code's text about the Buying Pass did not go out. Tell the buyer briefly that you could not send it just now, and do not state the pass's terms in your own words.",
+      };
+  }
 }
 
 /** What the model is told when the search it named is not one of the buyer's live searches. */
@@ -172,7 +219,7 @@ function decisionOf(action: ActionRow): PassDecision | undefined {
     : undefined;
 }
 
-/** The tools of the Buying Pass's purchase. */
+/** The tools of the Buying Pass. */
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds tools with different argument types.
 export function passTools(kit: ToolKit): ToolDef<any>[] {
   /** Sends (when it may) a decision's text and says what it told the buyer, in its own words. */
@@ -278,6 +325,9 @@ export function passTools(kit: ToolKit): ToolDef<any>[] {
         return PASS_NOT_ON_SALE;
       }
       const customerId = ctx.scope.customerId;
+      // A pass that has run out is ended first, so the buyer is offered a new one and is not
+      // told the old one is live.
+      await passes.endIfOver(customerId);
       const key = passDecisionKey(ctx.eventId);
       // Read in the buyer's own scope: the run role may read what the pass is, the buyer's
       // searches, their clock and their own texts.
@@ -404,5 +454,82 @@ export function passTools(kit: ToolKit): ToolDef<any>[] {
     },
   };
 
-  return [startBuyingPass];
+  const endBuyingPass: ToolDef<{ reason: EndAsk }> = {
+    name: "end_buying_pass",
+    description:
+      "Text the buyer one question, in words code writes, that says what ending their Buying Pass now would mean, and asks them to reply YES. It changes nothing by itself: the pass ends only on their YES. Use with reason cancel when the buyer asks to cancel or end their pass or to stop dealer contact, and with reason bought_a_car when the buyer says they bought a car.",
+    args: z.strictObject({
+      reason: z
+        .enum(["cancel", "bought_a_car"])
+        .describe(
+          "cancel when the buyer asks to cancel or end the pass; bought_a_car when they say they bought a car.",
+        ),
+    }),
+    trust: ["customer"],
+    label: "plan",
+    // The question must be the buyer's latest text from Ambaron for their YES to count, so the run
+    // says nothing after it.
+    endsRun: true,
+    async run(ctx, args) {
+      const passes = ctx.passes;
+      if (!passes) {
+        return PASS_NONE_TO_END;
+      }
+      if (!kit.mayText(ctx)) {
+        return { ok: false, error: "no more texts can go to the buyer in this run. Stop here." };
+      }
+      const asked = await passes.askToEnd({
+        customerId: ctx.scope.customerId,
+        reason: args.reason,
+        textKey: ctx.nextKey("end_buying_pass"),
+        runId: ctx.runId,
+        conversationId: ctx.conversationId,
+      });
+      if ("refused" in asked) {
+        return PASS_NONE_TO_END;
+      }
+      const status = await kit.dispatchText(ctx, asked.action);
+      return status === "sent" || status === "already_sent"
+        ? QUESTION_SENT
+        : passTextNotSent(status);
+    },
+  };
+
+  const explainPassRefund: ToolDef<Record<string, never>> = {
+    name: "explain_pass_refund",
+    description:
+      "Text the buyer how refunds of the Buying Pass work, in words code writes, and, when they have a live pass, which case they are in now. Use when the buyer asks about a refund, a guarantee or getting their money back for the Buying Pass.",
+    args: z.strictObject({}),
+    trust: ["customer"],
+    label: "plan",
+    // The rule is code's words: the run adds none of its own after them.
+    endsRun: true,
+    async run(ctx) {
+      const passes = ctx.passes;
+      if (!passes) {
+        return PASS_NOT_ON_SALE;
+      }
+      if (!kit.mayText(ctx)) {
+        return { ok: false, error: "no more texts can go to the buyer in this run. Stop here." };
+      }
+      const key = ctx.nextKey("explain_pass_refund");
+      const earlier = await ctx.scope.run((tx) => ctx.outbox.findByKey(tx, key));
+      // Read before the text's transaction: the case is the owner's to read, in its own.
+      const body = earlier
+        ? undefined
+        : passRefundRuleText(passes.settings, await passes.refundNow(ctx.scope.customerId));
+      const text =
+        earlier ?? (await ctx.scope.run((tx) => kit.recordText(ctx, tx, key, body ?? ""))).action;
+      const status = await kit.dispatchText(ctx, text);
+      return status === "sent" || status === "already_sent"
+        ? {
+            ok: true,
+            status: "sent",
+            note: "Code has texted the buyer how refunds of the Buying Pass work. Do not repeat it or add to it.",
+          }
+        : passTextNotSent(status);
+    },
+  };
+
+  return [startBuyingPass, endBuyingPass, explainPassRefund];
 }

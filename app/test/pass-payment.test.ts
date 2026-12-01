@@ -15,6 +15,7 @@ import { OFFER_ASK_AGAIN_MINUTES, Passes, type PassesDeps } from "../src/billing
 import {
   applyPassAnswer,
   buyerPassOf,
+  PAID_ASK_AGAIN_MINUTES,
   passLiveKey,
   readBuyerPass,
   startPassLookup,
@@ -31,6 +32,10 @@ import { ClaimLost, type Scope, systemRun } from "../src/db/scope.js";
 import { secretPlaceholder } from "../src/secrets/vault.js";
 import { listedDealer } from "./dealer-list-fixtures.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
+
+/** When a pass that went live now is asked about once more (PAID_ASK_AGAIN_MINUTES on). */
+const askedAgain = (h: Harness) =>
+  new Date(h.clock.now().getTime() + PAID_ASK_AGAIN_MINUTES * 60_000);
 
 let database: Database;
 beforeEach(async () => {
@@ -134,6 +139,9 @@ const paid = (
   providerPaymentId: over.payment === undefined ? "pi_Paid1" : over.payment,
   amountPaidCents: over.amount ?? 19_900,
   promotionCode: over.code === undefined ? null : over.code,
+  refundedCents: 0,
+  disputed: false,
+  capturedCents: over.amount ?? 19_900,
 });
 
 /**
@@ -470,7 +478,8 @@ describe("a verified delivery about a pass's checkout", () => {
       amountPaidCents: 19_900,
       // Cleaned as any label from someone else's system is.
       promotionCode: "FRIEND-50 script",
-      reconcileDueAt: null,
+      // Asked once more a little later, for a delivery that came before the payment was stored.
+      reconcileDueAt: askedAgain(h),
     });
     const starts = pass.startsAt as Date;
     expect(pass.boughtAt).toEqual(starts);
@@ -491,7 +500,7 @@ describe("a verified delivery about a pass's checkout", () => {
     const event = checkoutEvent("checkout.session.completed", checkout.sessionId, bound);
     await deliver(h, event);
     const live = await onlyPass(h, customerId);
-    expect(live).toMatchObject({ status: "live", reconcileDueAt: null });
+    expect(live).toMatchObject({ status: "live", reconcileDueAt: askedAgain(h) });
     const texts = h.messaging.bodies(phone).length;
     h.clock.advanceMinutes(1);
     expect(await (await deliver(h, event)).json()).toEqual({ status: "received" });
@@ -572,7 +581,7 @@ describe("a verified delivery about a pass's checkout", () => {
     h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
     expect((await h.ambaron.housekeeping()).passes).toEqual({ asked: 1, applied: 1, postponed: 0 });
     const pass = await onlyPass(h, customerId);
-    expect(pass).toMatchObject({ status: "live", reconcileDueAt: null });
+    expect(pass).toMatchObject({ status: "live", reconcileDueAt: askedAgain(h) });
     expect(h.messaging.bodies(phone).at(-1)).toBe(
       passLiveText(pass.endsAt as Date, await timezoneOf(h, customerId), h.ambaron.config),
     );
@@ -720,13 +729,28 @@ describe("a pass through the Stripe adapter, with a fetch of the test's own", ()
           sessionAnswer({
             status: "complete",
             payment_status: "paid",
-            payment_intent: "pi_Flow1",
+            // Expanded with its charge, as the adapter asks.
+            payment_intent: {
+              id: "pi_Flow1",
+              latest_charge: {
+                id: "ch_Flow1",
+                amount: 14_900,
+                amount_captured: 14_900,
+                amount_refunded: 0,
+                refunded: false,
+                disputed: false,
+              },
+            },
             amount_total: 14_900,
             total_details: {
               breakdown: { discounts: [{ discount: { promotion_code: "promo_Flow1" } }] },
             },
           }),
         );
+      }
+      if (address.includes("/v1/refunds?payment_intent=pi_Flow1")) {
+        // The payment's refunds, read beside its state: none.
+        return json({ object: "list", data: [], has_more: false });
       }
       if (address.includes("/v1/promotion_codes/")) {
         promotionAsks.push(address);
@@ -783,7 +807,8 @@ describe("a pass through the Stripe adapter, with a fetch of the test's own", ()
       amountPaidCents: 14_900,
       // Stripe's id for the code, cleaned as every label is, so the sale can be attributed by hand.
       promotionCode: "promo Flow1",
-      reconcileDueAt: null,
+      // This app runs on the real clock: asked once more, later.
+      reconcileDueAt: expect.any(Date),
     });
     expect(promotionAsks).toHaveLength(1);
     // Another delivery about the same payment changes nothing and texts nothing more.
@@ -823,6 +848,9 @@ describe("the latest ask about a pass", () => {
         lookupSeq,
         conversationId,
         settings: h.ambaron.config,
+        refunds: [],
+        readBegunAt: new Date(),
+        refundMarginMinutes: 60,
         again: due,
         now: h.clock.now(),
       });
@@ -846,6 +874,9 @@ describe("the latest ask about a pass", () => {
         lookupSeq: again ?? -1,
         conversationId,
         settings: h.ambaron.config,
+        refunds: [],
+        readBegunAt: new Date(),
+        refundMarginMinutes: 60,
         again: due,
         now: h.clock.now(),
       }),
@@ -874,6 +905,9 @@ describe("the latest ask about a pass", () => {
         lookupSeq: older ?? -1,
         conversationId,
         settings: h.ambaron.config,
+        refunds: [],
+        readBegunAt: new Date(),
+        refundMarginMinutes: 60,
         again: due,
         now: h.clock.now(),
       }),
@@ -908,6 +942,9 @@ describe("the latest ask about a pass", () => {
         lookupSeq: lookupSeq ?? -1,
         conversationId,
         settings: h.ambaron.config,
+        refunds: [],
+        readBegunAt: new Date(),
+        refundMarginMinutes: 60,
         again: due,
         now: h.clock.now(),
         ...over,
@@ -952,7 +989,10 @@ describe("the latest ask about a pass", () => {
     fake(h).failing = false;
     h.clock.advanceMinutes(RECONCILE_AGAIN_MINUTES + 1);
     expect((await h.ambaron.housekeeping()).passes).toEqual({ asked: 1, applied: 1, postponed: 0 });
-    expect(await onlyPass(h, customerId)).toMatchObject({ status: "live", reconcileDueAt: null });
+    expect(await onlyPass(h, customerId)).toMatchObject({
+      status: "live",
+      reconcileDueAt: askedAgain(h),
+    });
     await h.ambaron.housekeeping();
     expect(h.messaging.bodies(phone)).toHaveLength(texts + 1);
   });
@@ -1029,7 +1069,9 @@ describe("the one place that says whether a buyer has a pass", () => {
       expect(entitlementsFor("free", settings, pass).outreach).toBe("pass");
       expect(entitlementsFor("plus", settings, pass).outreach).toBe("pass");
     }
-    // Read at its very end: the end set to the transaction's own now(), and read in it.
+    // Read at its very end: the end set to the transaction's own start, and read in it. The
+    // clock is read at the statement (clock_timestamp()), not at the transaction's start, so a
+    // transaction that began before the end and read after it sees the pass over.
     const atEnd = await systemRun(h.ambaron.db, async (tx) => {
       await tx
         .update(passes)
@@ -1038,7 +1080,7 @@ describe("the one place that says whether a buyer has a pass", () => {
       return readBuyerPass(tx, customerId);
     });
     expect(atEnd.kind).toBe("live");
-    expect(atEnd.kind === "live" && atEnd.asOf.getTime() === atEnd.endsAt.getTime()).toBe(true);
+    expect(atEnd.kind === "live" && atEnd.asOf.getTime() >= atEnd.endsAt.getTime()).toBe(true);
     expect(entitlementsFor("free", settings, atEnd).outreach).toBe("none");
     // And after it, in a later transaction.
     expect(

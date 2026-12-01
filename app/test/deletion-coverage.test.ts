@@ -20,10 +20,12 @@ afterAll(async () => {
 });
 
 /**
- * The one exception, written out by name: the Buying Pass's ten older tables. They hang off
+ * The one exception, written out by name: the Buying Pass's ten older tables. Most hang off
  * customers with no cascade and a stored quote refuses a delete by every role, so a buyer with a
- * row in any of them is refused before anything changes. The Buying Pass stream lifts this, by a
- * cascade of its own, before a pass is sold.
+ * row in any of them is refused before anything changes. passes now cascades from customers (the
+ * pass's end, 0028_pass_end.sql) and is still named here: ending a live pass and its refund are
+ * the Buying Pass stream's part of a deletion, not built here, so its buyer is refused all the
+ * same. The Buying Pass stream lifts this before a pass is sold.
  */
 const REFUSED_NOT_DELETED = [
   "passes",
@@ -78,15 +80,21 @@ describe("the tables a buyer's deletion covers", () => {
       { table: "pass_asks", action: "c" },
     ]);
     expect(listed.has("pass_asks")).toBe(false);
-    // Two tables go by their cascade and no other: any other cascade would delete rows the list
-    // does not name. dealer_news (the Buying Pass's news of a dealer's run) is the second: each
-    // of its rows names a dealer thread, which is not null, so a buyer who has one has a row in
-    // dealer_threads and is refused at the door before anything changes.
-    expect([...cascading].sort()).toEqual(["dealer_news", "pass_asks"]);
+    // Four tables cascade from customers and no other: any other cascade would delete rows the
+    // list does not name. pass_asks goes by its cascade. passes cascades and is refused at the door
+    // all the same (REFUSED_NOT_DELETED above). dealer_news (the Buying Pass's news of a dealer's
+    // run) and pass_notices (the pass's notices kept for the catch-up) never decide a deletion:
+    // each of their rows names a dealer thread or a pass, which is not null, so a buyer who has
+    // one has a row in dealer_threads or passes and is refused at the door before anything changes.
+    expect([...cascading].sort()).toEqual(["dealer_news", "pass_asks", "pass_notices", "passes"]);
     const newsThread = await ask<{ nullable: string }>(sql`
       select is_nullable as nullable from information_schema.columns
        where table_schema = 'public' and table_name = 'dealer_news' and column_name = 'thread_id'`);
     expect(newsThread).toEqual([{ nullable: "NO" }]);
+    const noticePass = await ask<{ nullable: string }>(sql`
+      select is_nullable as nullable from information_schema.columns
+       where table_schema = 'public' and table_name = 'pass_notices' and column_name = 'pass_id'`);
+    expect(noticePass).toEqual([{ nullable: "NO" }]);
   });
 
   it("follows links one step further: a table that points at a covered table is itself covered, cascades, or is named", async () => {

@@ -12,7 +12,7 @@ import { createDatabase, type Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { RunRoleRefused } from "../src/db/run-role.js";
 import { deletions, ownerFaults } from "../src/db/schema/live.js";
-import { dealerEmails, dealerThreads, passes } from "../src/db/schema/pass.js";
+import { dealerEmails, dealerThreads, passes, passNotices } from "../src/db/schema/pass.js";
 import {
   type ActionKind,
   type ActionStatus,
@@ -48,6 +48,25 @@ let counter = 0;
 function unique(prefix: string): string {
   counter += 1;
   return `${prefix}-${counter}`;
+}
+
+/** An ended pass of the buyer's, as the owner stores one, for a refund to name. */
+async function addPass(scope: Scope): Promise<string> {
+  const [row] = await systemRun(database.db, (tx) =>
+    tx
+      .insert(passes)
+      .values({
+        customerId: scope.customerId,
+        provider: "stand-in",
+        providerSessionId: unique("cs_pass"),
+        offeredAt: new Date(),
+        status: "ended",
+        endReason: "checkout_expired",
+        endedAt: new Date(),
+      })
+      .returning({ id: passes.id }),
+  );
+  return row?.id ?? "";
 }
 
 async function newScope(): Promise<Scope> {
@@ -100,6 +119,26 @@ describe("the kinds of action a migrated database accepts", () => {
       );
       expect(kept?.kind).toBe(kind);
     }
+    // A refund of a Buying Pass is a kind the database takes, and only the owner records one
+    // (pass_end_rights's trigger): a run that tried would be paying the buyer back on its own word.
+    const passId = await addPass(scope);
+    expect(
+      await refusal(addAction(scope, "refund.make", { passId, case: "our_failure" }, "approved")),
+    ).toContain("only the owner records a refund");
+    const [refund] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(actions)
+        .values({
+          customerId: scope.customerId,
+          kind: "refund.make",
+          idempotencyKey: unique("key"),
+          payload: { passId, case: "our_failure" },
+          status: "failed",
+          policyReason: "for a test",
+        })
+        .returning({ kind: actions.kind }),
+    );
+    expect(refund?.kind).toBe("refund.make");
     for (const kind of ["call.place", "booking.make", "booking.cancel", "booking.move"]) {
       expect(await refusal(addAction(scope, kind as ActionKind)), kind).toMatch(
         /actions_kind_check/,
@@ -168,6 +207,7 @@ const SCOPED_TABLES = [
   "observations",
   "pass_asks",
   "pass_dealers",
+  "pass_notices",
   "passes",
   "run_steps",
   "runs",
@@ -670,19 +710,54 @@ describe("what the run role may do in effect, not only what is granted to it by 
       database_temporary: true,
     });
     // A function that runs with its owner's rights would let a run step outside its scope.
-    // One is: the trigger that holds a run's dealer email to the number the sequence gave it,
-    // which reads currval with its owner's right, since the run role has none on the sequence.
+    // One is: the trigger that gives a dealer's email its place in the order from the sequence,
+    // for every role, with its owner's right, since the run role has none on the sequence.
     // It is a trigger function, which nothing can call but its trigger, with a fixed search
     // path, owned by the user that migrated, and executable by nobody else (its test is below).
     // The second gives a written quote its place in the order from the sequence, for every role
     // (the written quotes' rights migration; its test is in test/dealers-quote-store.test.ts).
-    const definers = await rowsOf<{ name: string }>(sql`
-      select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'public' and p.prosecdef order by 1`);
+    // Looked for in every schema but the server's own (the catalog, the information schema, and
+    // the schemas of TOAST tables and of each session's temporary tables), matched by literal
+    // prefixes: in LIKE an unescaped underscore is a wildcard, and would skip a user schema.
+    const definers = await rowsOf<{ schema: string; name: string }>(sql`
+      select n.nspname as schema, p.proname as name
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where p.prosecdef
+         and n.nspname not in ('pg_catalog', 'information_schema')
+         and left(n.nspname, 8) <> 'pg_toast'
+         and left(n.nspname, 8) <> 'pg_temp_'
+       order by 1, 2`);
     expect(definers).toEqual([
-      { name: "dealer_emails_seq_given" },
-      { name: "dealer_quotes_seq_given" },
+      { schema: "public", name: "dealer_emails_seq_given" },
+      { schema: "public", name: "dealer_quotes_seq_given" },
     ]);
+    // And the listing would catch one more: a definer function outside public, in the schema the
+    // migrator keeps its journal in (the owner may write there, and may make no schema of its own
+    // on a hosted server), made inside a transaction that is then undone.
+    const caught = await refusal(
+      systemRun(database.db, async (tx) => {
+        await tx.execute(
+          sql.raw(
+            "create function drizzle.borrowed() returns int language sql security definer as 'select 1'",
+          ),
+        );
+        const listed = (await tx.execute(sql`
+          select n.nspname as schema, p.proname as name
+            from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where p.prosecdef
+             and n.nspname not in ('pg_catalog', 'information_schema')
+             and left(n.nspname, 8) <> 'pg_toast'
+             and left(n.nspname, 8) <> 'pg_temp_'`)) as unknown;
+        const rows = (Array.isArray(listed) ? listed : (listed as { rows: unknown[] }).rows) as {
+          schema: string;
+          name: string;
+        }[];
+        throw new Error(
+          `undone: ${rows.some((row) => row.schema === "drizzle" && row.name === "borrowed")}`,
+        );
+      }),
+    );
+    expect(caught).toContain("undone: true");
     const sequences = await rowsOf<{
       name: string;
       usage: boolean;
@@ -1461,7 +1536,20 @@ describe("the run role's rights on what listings, searches and plans need", () =
         .filter((line) => line.startsWith("table passes ") || line.startsWith("column passes."))
         .sort(),
     ).toEqual(
-      ["customer_id", "end_reason", "ended_at", "ends_at", "id", "starts_at", "status"]
+      [
+        "customer_id",
+        "end_asked_at",
+        "end_asked_reason",
+        "end_reason",
+        "ended_at",
+        "ends_at",
+        "id",
+        "refund_case",
+        "refund_reason",
+        "refund_state",
+        "starts_at",
+        "status",
+      ]
         .map((column) => `column passes.${column} SELECT`)
         .sort(),
     );
@@ -1473,7 +1561,7 @@ describe("the run role's rights on what listings, searches and plans need", () =
       customerId,
       provider: "stand-in",
       providerSessionId: unique("cs_test"),
-      providerPaymentId: "pi_test_1",
+      providerPaymentId: unique("pi_test"),
       offeredAt: new Date(),
       status: "live" as const,
       boughtAt: new Date(),
@@ -1507,6 +1595,13 @@ describe("the run role's rights on what listings, searches and plans need", () =
       () => scope.run((tx) => tx.select({ code: passes.promotionCode }).from(passes)),
       () => scope.run((tx) => tx.select({ paid: passes.amountPaidCents }).from(passes)),
       () => scope.run((tx) => tx.select({ due: passes.reconcileDueAt }).from(passes)),
+      () => scope.run((tx) => tx.select({ key: passes.endQuestionKey }).from(passes)),
+      () => scope.run((tx) => tx.select({ made: passes.refundMadeAt }).from(passes)),
+      () => scope.run((tx) => tx.select({ cents: passes.refundedCents }).from(passes)),
+      () => scope.run((tx) => tx.select({ cents: passes.refundAmountCents }).from(passes)),
+      () => scope.run((tx) => tx.select({ id: passes.providerRefundId }).from(passes)),
+      () => scope.run((tx) => tx.select({ disputed: passes.disputedAt }).from(passes)),
+      () => scope.run((tx) => tx.update(passes).set({ endAskedReason: null, endAskedAt: null })),
       () => scope.run((tx) => tx.insert(passes).values(passFor(scope.customerId))),
       () => scope.run((tx) => tx.update(passes).set({ status: "ended" })),
       () => scope.run((tx) => tx.update(passes).set({ endsAt: new Date(Date.now() + 1e12) })),
@@ -1531,6 +1626,20 @@ describe("the run role's rights on what listings, searches and plans need", () =
       boughtAt: new Date(),
       startsAt: new Date(),
       endsAt: new Date(Date.now() + 86_400_000),
+      providerPaymentId: unique("pi_test"),
+      amountPaidCents: 19_900,
+    });
+    /** A pass ended for a cancel, with the refund of ours decided, in this state. */
+    const refunded = (over: Record<string, unknown>) => ({
+      ...live(),
+      status: "ended" as const,
+      endReason: "refunded",
+      endedAt: new Date(),
+      refundCase: "cancel_before_outreach",
+      refundDecidedAt: new Date(),
+      refundState: "requested",
+      refundAmountCents: 19_900,
+      ...over,
     });
     const insert = (row: Record<string, unknown>) =>
       systemRun(database.db, (tx) => tx.insert(passes).values(row as typeof passes.$inferInsert));
@@ -1557,6 +1666,76 @@ describe("the run role's rights on what listings, searches and plans need", () =
       [{ ...base(), amountPaidCents: -1 }, "passes_amount_check"],
       [{ ...base(), promotionCode: "" }, "passes_promotion_code_check"],
       [{ ...base(), promotionCode: "x".repeat(61) }, "passes_promotion_code_check"],
+      // A request to end a pass: one of its words, its time and its question's key together,
+      // and only on a live pass.
+      [
+        { ...live(), endAskedReason: "refund", endAskedAt: new Date(), endQuestionKey: "k" },
+        "passes_end_asked_check",
+      ],
+      [{ ...live(), endAskedReason: "cancel", endQuestionKey: "k" }, "passes_end_asked_check"],
+      [{ ...live(), endAskedReason: "cancel", endAskedAt: new Date() }, "passes_end_asked_check"],
+      [{ ...live(), endAskedAt: new Date(), endQuestionKey: "k" }, "passes_end_asked_check"],
+      [
+        { ...base(), endAskedReason: "cancel", endAskedAt: new Date(), endQuestionKey: "k" },
+        "passes_end_asked_check",
+      ],
+      // A refund's case: one of its words, with the time it was decided, on a pass that ended.
+      [
+        {
+          ...base(),
+          status: "ended",
+          endReason: "refunded",
+          endedAt: new Date(),
+          refundCase: "goodwill",
+          refundDecidedAt: new Date(),
+        },
+        "passes_refund_check",
+      ],
+      [
+        {
+          ...base(),
+          status: "ended",
+          endReason: "refunded",
+          endedAt: new Date(),
+          refundCase: "our_failure",
+        },
+        "passes_refund_check",
+      ],
+      [
+        { ...live(), refundCase: "our_failure", refundDecidedAt: new Date() },
+        "passes_refund_check",
+      ],
+      [{ ...live(), refundMadeAt: new Date() }, "passes_refund_check"],
+      [{ ...live(), refundState: "owed", refundAmountCents: 1 }, "passes_refund_state_check"],
+      [
+        { ...live(), boughtAt: new Date(), amountPaidCents: 100, providerPaymentId: null },
+        "passes_bought_has_payment",
+      ],
+      // An explicit zero: a bought pass with no payment and no amount is refused too.
+      [{ ...live(), amountPaidCents: null, providerPaymentId: null }, "passes_bought_has_payment"],
+      // A reason belongs to its state, the amount is never above what was paid, a detail is only
+      // the owner's, and a replay only follows a first request.
+      [refunded({ refundReason: "returned" }), "passes_refund_state_check"],
+      [refunded({ refundState: "stopped", refundReason: "returned" }), "passes_refund_state_check"],
+      [
+        refunded({ refundState: "needs_owner", refundReason: "disputed" }),
+        "passes_refund_state_check",
+      ],
+      [refunded({ refundState: "needs_owner" }), "passes_refund_state_check"],
+      [refunded({ refundAmountCents: 19_901 }), "passes_refund_state_check"],
+      [refunded({ refundDetail: "x" }), "passes_refund_state_check"],
+      [refunded({ refundReplayedAt: new Date() }), "passes_refund_state_check"],
+      [{ ...live(), refundedCents: -1 }, "passes_refund_check"],
+      // Paid another way: who, how and when together, and only with that reason.
+      [
+        {
+          ...live(),
+          paidAnotherWayBy: "Cameron",
+          paidAnotherWayHow: "Zelle",
+          paidAnotherWayAt: new Date(),
+        },
+        "passes_paid_another_way_check",
+      ],
     ];
     for (const [row, check] of refused) {
       expect(await refusal(insert(row)), check).toContain(check);
@@ -1570,10 +1749,229 @@ describe("the run role's rights on what listings, searches and plans need", () =
     expect(
       await refusal(insert({ ...session, customerId: (await newScope()).customerId })),
     ).toContain("passes_provider_session");
-    // Every reason the next piece writes is one the database takes.
-    for (const reason of ["expired", "purchased", "refunded", "disputed", "checkout_expired"]) {
+    // A refund moves only forward, for the owner too, and its amount never changes once set.
+    const elsewhere = (await newScope()).customerId;
+    const [kept] = await systemRun(database.db, (tx) =>
+      tx
+        .insert(passes)
+        .values({
+          ...(refunded({
+            refundState: "needs_owner",
+            refundReason: "returned",
+          }) as typeof passes.$inferInsert),
+          customerId: elsewhere,
+        })
+        .returning({ id: passes.id }),
+    );
+    const move = (set: Partial<typeof passes.$inferInsert>) =>
+      systemRun(database.db, (tx) =>
+        tx
+          .update(passes)
+          .set(set)
+          .where(eq(passes.id, kept?.id ?? "")),
+      );
+    expect(await refusal(move({ refundState: "requested", refundReason: null }))).toContain(
+      "a refund moves only forward",
+    );
+    expect(await refusal(move({ refundAmountCents: 100 }))).toContain(
+      "a refund's amount does not change once it is set",
+    );
+    await move({
+      refundState: "stopped",
+      refundReason: "paid_another_way",
+      paidAnotherWayBy: "C",
+      paidAnotherWayHow: "Zelle",
+      paidAnotherWayAt: new Date(),
+    });
+    expect(
+      await refusal(
+        move({
+          refundState: "needs_owner",
+          refundReason: "returned",
+          paidAnotherWayBy: null,
+          paidAnotherWayHow: null,
+          paidAnotherWayAt: null,
+        }),
+      ),
+    ).toContain("a refund moves only forward");
+    // Every reason a pass ends for is one the database takes.
+    for (const reason of [
+      "expired",
+      "purchased",
+      "cancelled",
+      "refunded",
+      "disputed",
+      "checkout_expired",
+    ]) {
       await insert({ ...base(), status: "ended", endReason: reason, endedAt: new Date() });
     }
+  });
+
+  it("keeps a failure code to a failed email to a dealer, in one of its four words", async () => {
+    const scope = await newScope();
+    const insert = (values: Partial<typeof actions.$inferInsert>) =>
+      systemRun(database.db, (tx) =>
+        tx.insert(actions).values({
+          customerId: scope.customerId,
+          kind: "email.send",
+          idempotencyKey: unique("email"),
+          payload: {},
+          status: "failed",
+          policyReason: "for a test",
+          ...values,
+        }),
+      );
+    await insert({ failureCode: "provider_refused", failureAt: new Date() });
+    await insert({ failureCode: null });
+    for (const values of [
+      { failureCode: "the dealer's fault" as never, failureAt: new Date() },
+      { failureCode: "channel_off" as const, failureAt: new Date(), status: "sent" as const },
+      {
+        failureCode: "waited_too_long" as const,
+        failureAt: new Date(),
+        kind: "message.send" as const,
+      },
+      // The code and its time together.
+      { failureCode: "provider_refused" as const },
+      { failureAt: new Date() },
+    ]) {
+      expect(await refusal(insert(values)), JSON.stringify(values)).toContain(
+        "actions_failure_code_check",
+      );
+    }
+    // Neither is the run role's to write: a refund for a failure of ours rests on them.
+    for (const set of [{ failureCode: "provider_refused" as const }, { failureAt: new Date() }]) {
+      expect(
+        await refusal(
+          scope.run((tx) =>
+            tx.update(actions).set(set).where(eq(actions.customerId, scope.customerId)),
+          ),
+        ),
+      ).toContain("permission denied");
+    }
+  });
+
+  it("gives the run role no right at all on the notices a catch-up tells from", async () => {
+    const scope = await newScope();
+    const rights = await rightsOf("ambaron_app");
+    expect(
+      rights.filter(
+        (line) => line.startsWith("table pass_notices ") || line.startsWith("column pass_notices."),
+      ),
+    ).toEqual([]);
+    for (const attempt of [
+      () => scope.run((tx) => tx.select().from(passNotices)),
+      () =>
+        scope.run((tx) =>
+          tx.insert(passNotices).values({
+            customerId: scope.customerId,
+            passId: "00000000-0000-4000-8000-000000000001",
+            kind: "refund_gone_through",
+          }),
+        ),
+      () => scope.run((tx) => tx.update(passNotices).set({ doneAt: new Date() })),
+    ]) {
+      expect(await refusal(attempt())).toContain("permission denied");
+    }
+  });
+
+  it("lets only the owner record a refund, any other role move one only forward, and one be on its way for a pass at a time", async () => {
+    const scope = await newScope();
+    const passId = await addPass(scope);
+    const otherPass = await addPass(scope);
+    const someoneElses = await addPass(await newScope());
+    const record = (status: ActionStatus, id: string | null = passId) =>
+      systemRun(database.db, async (tx) => {
+        const [row] = await tx
+          .insert(actions)
+          .values({
+            customerId: scope.customerId,
+            kind: "refund.make",
+            idempotencyKey: unique("refund"),
+            payload: { ...(id ? { passId: id } : {}), case: "cancel_before_outreach" },
+            status,
+            policyReason: "for a test",
+          })
+          .returning({ id: actions.id });
+        return row?.id ?? "";
+      });
+    const move = (actionId: string, status: ActionStatus) =>
+      scope.run((tx) => tx.update(actions).set({ status }).where(eq(actions.id, actionId)));
+    // A refund names a pass, and only one of the buyer's own.
+    expect(await refusal(record("approved", null))).toContain("actions_refund_names_pass");
+    expect(await refusal(record("approved", someoneElses))).toContain(
+      "actions_refund_pass_same_customer",
+    );
+    const first = await record("approved");
+    // One on its way for a pass: a second, approved or being sent, is refused.
+    expect(await refusal(record("approved"))).toContain("actions_one_refund_in_flight");
+    // Another pass's refund is its own.
+    await record("approved", otherPass);
+    await move(first, "sending");
+    expect(await refusal(record("approved"))).toContain("actions_one_refund_in_flight");
+    expect(await refusal(move(first, "approved"))).toContain("a refund moves only forward");
+    await move(first, "unknown");
+    // Ended unknown: never sent again, and a run cannot put it back.
+    expect(await refusal(move(first, "approved"))).toContain("a finished refund is not changed");
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx.update(actions).set({ idempotencyKey: "other" }).where(eq(actions.id, first)),
+        ),
+      ),
+    ).toMatch(/permission denied|a refund keeps its kind/);
+    // A role nobody thought of, with every right on the table and a policy that lets it write
+    // any row, is held as the run role is: it records no refund and moves none back.
+    const probe = `ambaron_refund_probe_${Math.random().toString(36).slice(2, 10)}`;
+    await systemRun(database.db, async (tx) => {
+      await tx.execute(sql.raw(`create role ${probe} nologin`));
+      await tx.execute(sql.raw(`grant ${probe} to current_user with set true, inherit false`));
+      await tx.execute(sql.raw(`grant select, insert, update on actions to ${probe}`));
+      await tx.execute(
+        sql.raw(
+          `create policy refund_probe on actions for all to ${probe} using (true) with check (true)`,
+        ),
+      );
+    });
+    try {
+      const asProbe = (statement: SQL) =>
+        systemRun(database.db, async (tx) => {
+          await tx.execute(sql.raw(`set local role ${probe}`));
+          await tx.execute(statement);
+        });
+      const payload = JSON.stringify({ passId, case: "our_failure" });
+      expect(
+        await refusal(
+          asProbe(sql`insert into actions (customer_id, kind, idempotency_key, payload, status,
+            policy_reason) values (${scope.customerId}, 'refund.make', ${unique("probe")},
+            ${payload}::jsonb, 'approved', 'x')`),
+        ),
+      ).toContain("only the owner records a refund");
+      expect(
+        await refusal(asProbe(sql`update actions set status = 'approved' where id = ${first}`)),
+      ).toContain("a finished refund is not changed");
+    } finally {
+      await systemRun(database.db, async (tx) => {
+        await tx.execute(sql.raw("drop policy refund_probe on actions"));
+        await tx.execute(sql.raw(`revoke all on actions from ${probe}`));
+        await tx.execute(sql.raw(`drop role ${probe}`));
+      });
+    }
+    // Once none is on its way, the owner may record a new one for the same pass.
+    await record("approved");
+  });
+
+  it("takes the three kinds of timer and no other", async () => {
+    const scope = await newScope();
+    const add = (kind: string) =>
+      systemRun(database.db, (tx) =>
+        tx.execute(sql`insert into timers (customer_id, kind, due_at, dedupe_key)
+          values (${scope.customerId}, ${kind}, now(), ${unique("timer")})`),
+      );
+    for (const kind of ["still_looking", "pass_ending", "pass_ended"]) {
+      await add(kind);
+    }
+    expect(await refusal(add("pass_renewal"))).toContain("timers_kind_check");
   });
 
   it("holds a search's values and a car's addresses to what the code relies on", async () => {
@@ -1903,18 +2301,8 @@ describe("the dealer channel's tables", () => {
       );
     }
     await outgoing(await addAction(scope, "email.send", { threadId: thread.id }));
-    // A seq of its own, even with the override, is not the run's to give: neither another
-    // number nor the one the sequence gave last.
-    const insertWithSeq = async (seq: number) => {
-      const right = await addDealerEvent(scope, thread.ourAddress);
-      return scope.run((tx) =>
-        tx.execute(sql`insert into dealer_emails (seq, customer_id, thread_id, direction,
-          from_address, to_address, subject, text, event_id, verdicts, sender_matches,
-          after_close) overriding system value values (${seq}, ${scope.customerId},
-          ${thread.id}, 'in', 'a@b.example', ${thread.ourAddress}, 's', 't', ${right}, '{}',
-          true, false)`),
-      );
-    };
+    // A seq the run names is not the run's to give: the database puts its own in its place,
+    // past every number it gave before, whether the run named a number far off or one it had.
     const [last] = await scope.run((tx) =>
       tx
         .select({ seq: dealerEmails.seq })
@@ -1922,15 +2310,111 @@ describe("the dealer channel's tables", () => {
         .orderBy(desc(dealerEmails.seq))
         .limit(1),
     );
-    for (const seq of [999_999, last?.seq ?? 1]) {
-      expect(await refusal(insertWithSeq(seq)), String(seq)).toMatch(
-        /database's to give|dealer_emails_seq_unique/,
+    for (const named of [999_999, last?.seq ?? 1]) {
+      const right = await addDealerEvent(scope, thread.ourAddress);
+      await scope.run((tx) =>
+        tx.execute(sql`insert into dealer_emails (seq, customer_id, thread_id, direction,
+          from_address, to_address, subject, text, event_id, verdicts, sender_matches,
+          after_close) values (${named}, ${scope.customerId}, ${thread.id}, 'in', 'a@b.example',
+          ${thread.ourAddress}, 's', 't', ${right}, '{}', true, false)`),
       );
+      const [stored] = await systemRun(database.db, (tx) =>
+        tx
+          .select({ seq: dealerEmails.seq })
+          .from(dealerEmails)
+          .where(eq(dealerEmails.eventId, right)),
+      );
+      expect(stored?.seq, String(named)).not.toBe(named);
+      expect(stored?.seq ?? 0, String(named)).toBeGreaterThan(last?.seq ?? 0);
+    }
+  });
+
+  it("holds every role to the order the database gives an email: the owner's and one nobody thought of as well as the run's", async () => {
+    const scope = await newScope();
+    const thread = await addThread(scope);
+    const inbound = (seq: number | null, eventId: string) =>
+      seq === null
+        ? sql`insert into dealer_emails (customer_id, thread_id, direction, from_address,
+            to_address, subject, text, event_id, verdicts, sender_matches, after_close)
+            values (${scope.customerId}, ${thread.id}, 'in', 'a@b.example', ${thread.ourAddress},
+            's', 't', ${eventId}, '{}', true, false)`
+        : sql`insert into dealer_emails (seq, customer_id, thread_id, direction, from_address,
+            to_address, subject, text, event_id, verdicts, sender_matches, after_close)
+            values (${seq}, ${scope.customerId}, ${thread.id}, 'in',
+            'a@b.example', ${thread.ourAddress}, 's', 't', ${eventId}, '{}', true, false)`;
+    const seqOf = async (eventId: string) => {
+      const [row] = await systemRun(database.db, (tx) =>
+        tx
+          .select({ seq: dealerEmails.seq })
+          .from(dealerEmails)
+          .where(eq(dealerEmails.eventId, eventId)),
+      );
+      return row?.seq ?? Number.NaN;
+    };
+    const highest = async () => {
+      const [row] = await systemRun(database.db, (tx) =>
+        tx
+          .select({ seq: dealerEmails.seq })
+          .from(dealerEmails)
+          .orderBy(desc(dealerEmails.seq))
+          .limit(1),
+      );
+      return row?.seq ?? 0;
+    };
+    // The owner, naming a number of its own: one far off, and one already given. The database
+    // puts the sequence's next number in its place.
+    for (const named of [999_999_999, 1]) {
+      const before = await highest();
+      const eventId = await addDealerEvent(scope, thread.ourAddress);
+      await systemRun(database.db, (tx) => tx.execute(inbound(named, eventId)));
+      const given = await seqOf(eventId);
+      expect(given, String(named)).not.toBe(named);
+      expect(given, String(named)).toBeGreaterThan(before);
+    }
+    // The owner naming none is given the next, in order.
+    const owned: number[] = [];
+    for (let at = 0; at < 2; at += 1) {
+      const eventId = await addDealerEvent(scope, thread.ourAddress);
+      await systemRun(database.db, (tx) => tx.execute(inbound(null, eventId)));
+      owned.push(await seqOf(eventId));
+    }
+    expect(owned[1]).toBeGreaterThan(owned[0] ?? Number.NaN);
+    // A third role, made for this test and given INSERT on the table and a policy that lets
+    // it insert any row, so only the trigger stands in its way, is given the database's number
+    // in place of its own as well. The server is shared by every test file, so the role is
+    // dropped again whatever happens.
+    const other = `ambaron_seq_probe_${Math.random().toString(36).slice(2, 10)}`;
+    await systemRun(database.db, async (tx) => {
+      await tx.execute(sql.raw(`create role ${other} nologin`));
+      await tx.execute(sql.raw(`grant ${other} to current_user with set true, inherit false`));
+      await tx.execute(sql.raw(`grant insert on dealer_emails to ${other}`));
+      await tx.execute(
+        sql.raw(
+          `create policy seq_probe on dealer_emails for insert to ${other} with check (true)`,
+        ),
+      );
+    });
+    try {
+      const before = await highest();
+      const eventId = await addDealerEvent(scope, thread.ourAddress);
+      await systemRun(database.db, async (tx) => {
+        await tx.execute(sql.raw(`set local role ${other}`));
+        await tx.execute(inbound(999_999_998, eventId));
+      });
+      const given = await seqOf(eventId);
+      expect(given).not.toBe(999_999_998);
+      expect(given).toBeGreaterThan(before);
+    } finally {
+      await systemRun(database.db, async (tx) => {
+        await tx.execute(sql.raw("drop policy seq_probe on dealer_emails"));
+        await tx.execute(sql.raw(`revoke all on dealer_emails from ${other}`));
+        await tx.execute(sql.raw(`drop role ${other}`));
+      });
     }
   });
 
   it("checks an email's place in the order with its owner's right, which a run can borrow for nothing else", async () => {
-    // The run role has no right on the sequence, so the trigger reads currval as its owner.
+    // The run role has no right on the sequence, so the trigger takes its number as its owner.
     const [fn] = await rowsOf<{
       definer: boolean;
       config: string[] | null;
@@ -1972,9 +2456,8 @@ describe("the dealer channel's tables", () => {
         scope.run((tx) => tx.execute(sql`select last_value from dealer_emails_seq_seq`)),
       ),
     ).toContain("permission denied");
-    // And currval, read with the owner's right inside the trigger, is this session's own: the
-    // number the identity just gave each insert, so two emails stored one after the other in one
-    // run's transaction are both taken, in order.
+    // And the number the trigger takes with the owner's right is the sequence's next, so two
+    // emails stored one after the other in one run's transaction are both taken, in order.
     const thread = await addThread(scope);
     const first = await addDealerEvent(scope, thread.ourAddress);
     const second = await addDealerEvent(scope, thread.ourAddress);

@@ -42,7 +42,7 @@ export const TimerFired = z.object({
   source: z.literal("schedule"),
   externalId: z.string().min(1).max(200),
   customerId: z.uuid(),
-  kind: z.enum(["still_looking"]),
+  kind: z.enum(["still_looking", "pass_ending", "pass_ended"]),
   data: z.record(z.string(), z.unknown()),
 });
 

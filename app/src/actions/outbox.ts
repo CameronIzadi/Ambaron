@@ -1,11 +1,14 @@
-import { and, eq, gt, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import {
   allowContactCard,
   allowMessageToCustomer,
   type Grant,
   isDealerEmailGrant,
+  isPassRefundGrant,
 } from "../agent/policy.js";
 import { entitlementsFor, type PlanSettings } from "../billing/entitlements.js";
+import { passNoticeStillTrue } from "../billing/pass-notice-truth.js";
+import type { PassRefunds } from "../billing/pass-refunds.js";
 import { sendablePhoto } from "../channels/pictures.js";
 import {
   type Adapters,
@@ -32,6 +35,7 @@ import {
   conversations,
   customers,
   messages,
+  type OurFailureCode,
   searches,
   type Trust,
 } from "../db/schema.js";
@@ -64,6 +68,7 @@ import {
   DealerEmailPayload,
   MessagePayload,
   PaymentPayload,
+  RefundPayload,
   SignInPayload,
 } from "./payloads.js";
 
@@ -135,6 +140,26 @@ export interface OutboxDeps {
    */
   dealerOutreach?: DealerOutreach | undefined;
   /**
+   * What refunds a Buying Pass's payment when a refund.make action is sent
+   * (src/billing/pass-refunds.ts). Left out, every refund fails before anything is asked.
+   */
+  refunds?: PassRefunds | undefined;
+  /**
+   * PASS_NOTICES_AFTER_STOP: true lets the money notices go to a buyer who said STOP. Off unless
+   * set, and nothing turns it on: it waits on counsel's answer about what a STOP revokes.
+   */
+  moneyNoticesAfterStop?: boolean | undefined;
+  /**
+   * Whether pacing holds a notice about money of a Buying Pass's now (docs/pass.md, rule 14),
+   * asked under the buyer's lock in the claim. The app hands it newsWaitsOnPacing
+   * (src/dealers/news.ts), the one place that decides it for dealers' news and the pass's texts
+   * alike; it is handed in, not imported, because that file imports this one. Left out, pacing
+   * holds no such notice.
+   */
+  passTextsWaitOnPacing?:
+    | ((tx: Tx, input: { customerId: string; timezone: string; now: Date }) => Promise<boolean>)
+    | undefined;
+  /**
    * DEALER_EMAILS_PER_THREAD_PER_DAY, asked again when an email to a dealer is claimed.
    * DEALER_EMAILS_PER_DAY_DEFAULT when left out.
    */
@@ -199,6 +224,27 @@ export const DEALER_EMAIL_HELD = {
   unbound:
     "the email's thread is no longer bound to the buyer's live Buying Pass and its dealer's address, so the email was not sent",
 } as const;
+
+/**
+ * Why a money notice was not sent: the buyer had said STOP. It is kept, as this failed action,
+ * and told at their next text (docs/pass.md, rule 14).
+ */
+export const MONEY_NOTICE_HELD = "kept for a buyer who turned unasked texts off";
+
+/**
+ * Why a money notice was not sent: pacing held it (the texting provider marked the buyer's chat
+ * critical or opted out). It is kept, as for STOP, and told at their next text (docs/pass.md, rule
+ * 14).
+ */
+export const MONEY_NOTICE_PACED =
+  "kept because the texting provider marked the buyer's chat critical or opted out";
+
+/** Why a text about a pass was not sent: what it said was no longer true when it was to go. */
+export const PASS_NOTICE_UNTRUE =
+  "what it said of the Buying Pass was no longer true when it was to be sent";
+
+/** Why a pass's timer text was not sent when its turn came: its pass or its moment had gone. */
+export const PASS_TIMER_HELD = "the Buying Pass's text was no longer due when it was to be sent";
 
 /**
  * Why a text that needs a plan's feature (MessagePayload.needs) was not sent: the buyer's plan
@@ -417,15 +463,28 @@ async function atProvider<T>(secrets: string[], work: () => Promise<T>): Promise
     return await Promise.race([work(), tooLong]);
   } catch (error) {
     const text = safeErrorText(error, secrets);
-    // A refusal because the recipient opted out keeps its kind, so the outbox can tell it apart.
+    // A refusal because the recipient opted out keeps its kind, so the outbox can tell it apart,
+    // and a definite failure keeps the adapter's word that it was ours.
     throw error instanceof RecipientOptedOut
       ? new RecipientOptedOut(text, error.status, error.code)
       : error instanceof DefiniteFailure
-        ? new DefiniteFailure(text)
+        ? new DefiniteFailure(text, { failureCode: error.failureCode })
         : new Error(text);
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * The condition a refund's outcome is written under: the action is still `sending` under the
+ * claim this worker made (its claim time unchanged), so a worker that was too late, whose action
+ * the sweep of stuck sends has already settled, writes nothing (docs/pass.md, rule 12). Every other
+ * kind of action is written as before.
+ */
+function stillClaimed(claimed: ActionRow) {
+  return claimed.kind === "refund.make"
+    ? and(eq(actions.status, "sending"), eq(actions.updatedAt, claimed.updatedAt))
+    : undefined;
 }
 
 /** An approved action that has waited this long without being sent is too old to send. */
@@ -469,6 +528,15 @@ export class Outbox {
     ) {
       throw new Error(
         "an email to a dealer is recorded as approved only with its own grant, and that grant only for one",
+      );
+    }
+    // And a refund of a pass only with the grant made for one (docs/pass.md, rule 12).
+    if (
+      input.status === "approved" &&
+      (input.kind === "refund.make") !== isPassRefundGrant(input.grant)
+    ) {
+      throw new Error(
+        "a refund is recorded as approved only with its own grant, and that grant only for one",
       );
     }
     const now = this.deps.clock.now();
@@ -559,6 +627,17 @@ export class Outbox {
       if (held) {
         return { held };
       }
+      const timerHeld = await this.holdPassTimer(tx, actionId);
+      if (timerHeld) {
+        return { held: timerHeld };
+      }
+      const money = await this.holdPassNotice(tx, scope.customerId, actionId);
+      if (money === "wait") {
+        return { waiting: true as const };
+      }
+      if (money) {
+        return { held: money };
+      }
       const heldEmail = await this.holdDealerEmail(tx, scope.customerId, actionId);
       if (heldEmail) {
         return { held: heldEmail };
@@ -574,7 +653,9 @@ export class Outbox {
           and(
             eq(actions.id, actionId),
             eq(actions.status, "approved"),
-            gt(actions.updatedAt, tooOld),
+            // A money notice is never dropped for its wait (docs/pass.md, rule 14): it is held
+            // through quiet hours however long they, or an outage, last.
+            or(gt(actions.updatedAt, tooOld), sql`${actions.payload} ? 'passNotice'`),
           ),
         )
         .returning();
@@ -602,10 +683,21 @@ export class Outbox {
       const key = await systemRun(this.deps.db, (tx) => closingTextKey(tx, scope.customerId));
       return this.dispatchKnowing(scope, actionId, { key });
     }
+    if ("waiting" in claim) {
+      // A billing notice in the buyer's quiet hours: left approved for the sweep to send later.
+      return { status: "skipped" };
+    }
     if (claim.held !== undefined) {
+      if (claim.held === DEALER_EMAIL_HELD.off) {
+        // The channel being off is ours; every other hold is the pass's, the thread's or the
+        // dealer's, and carries no code (docs/pass.md).
+        await this.recordFailureCode(actionId, "channel_off");
+      }
       return { status: "failed", error: claim.held };
     }
     if ("expired" in claim) {
+      // For an email to a dealer, a failure of ours: it waited unsent (docs/pass.md).
+      await this.recordFailureCode(actionId, "waited_too_long");
       const told = claim.notice ? await this.dispatch(scope, claim.notice.id) : undefined;
       return { status: "failed", error: STALE_REASON, ...(told ? { notice: told.status } : {}) };
     }
@@ -631,7 +723,7 @@ export class Outbox {
         await tx
           .update(actions)
           .set({ status, error: message, updatedAt: this.deps.clock.now() })
-          .where(eq(actions.id, claimed.id));
+          .where(and(eq(actions.id, claimed.id), stillClaimed(claimed)));
         // Read only for the log line below, under the same lock.
         const [buyer] =
           error instanceof RecipientOptedOut
@@ -646,6 +738,11 @@ export class Outbox {
           offHere: Boolean(buyer?.offAt),
         };
       });
+      if (status === "failed" && error instanceof DefiniteFailure && error.failureCode) {
+        // The adapter's own word that the failure is ours, beside the words for an email to a
+        // dealer, written by the owner (docs/pass.md).
+        await this.recordFailureCode(claimed.id, error.failureCode);
+      }
       if (error instanceof RecipientOptedOut) {
         const confirmation =
           MessagePayload.safeParse(claimed.payload).data?.confirmsOptOut === true;
@@ -684,7 +781,7 @@ export class Outbox {
           updatedAt: this.deps.clock.now(),
           ...(sent.note ? { error: sent.note } : {}),
         })
-        .where(eq(actions.id, claimed.id));
+        .where(and(eq(actions.id, claimed.id), stillClaimed(claimed)));
       return sent.finalize?.(tx);
     });
     if (sent.note) {
@@ -848,6 +945,27 @@ export class Outbox {
   }
 
   /**
+   * Writes why a failed email to a dealer is a failure of ours, and when, as the owner: what a
+   * refund for a failure of ours rests on is never the run role's to write (docs/pass.md, Sol's
+   * finding 6). Only on a failed email.send with no code yet; anything else is left as it is.
+   */
+  private async recordFailureCode(actionId: string, code: OurFailureCode): Promise<void> {
+    await systemRun(this.deps.db, (tx) =>
+      tx
+        .update(actions)
+        .set({ failureCode: code, failureAt: this.deps.clock.now() })
+        .where(
+          and(
+            eq(actions.id, actionId),
+            eq(actions.kind, "email.send"),
+            eq(actions.status, "failed"),
+            isNull(actions.failureCode),
+          ),
+        ),
+    );
+  }
+
+  /**
    * Finds actions left in "sending" by a crash and marks them unknown. They are not sent
    * again. Each customer is told. Runs across customers, so the search uses the system scope.
    */
@@ -988,6 +1106,115 @@ export class Outbox {
       .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
       .returning({ id: actions.id });
     return ended ? reason : undefined;
+  }
+
+  /**
+   * Ends an approved text a pass's timer wrote unsent when its moment has gone (docs/pass.md,
+   * rule 9): a notice before the end for a pass that is no longer live or whose last moment has
+   * passed, and the text after the end past its window. Read in the claim's own transaction.
+   */
+  private async holdPassTimer(tx: Tx, actionId: string): Promise<string | undefined> {
+    const [row] = await tx
+      .select({ kind: actions.kind, payload: actions.payload })
+      .from(actions)
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .limit(1);
+    const carried =
+      row?.kind === "message.send" ? MessagePayload.safeParse(row.payload) : undefined;
+    const timer = carried?.success ? carried.data.passTimer : undefined;
+    if (!timer) {
+      return undefined;
+    }
+    const now = this.deps.clock.now();
+    // On the database's clock, read now, as the pass's own times were written.
+    const [pass] = await tx
+      .select({
+        status: passes.status,
+        late: sql<boolean>`clock_timestamp() > ${timer.until}::timestamptz`,
+      })
+      .from(passes)
+      .where(eq(passes.id, timer.passId))
+      .limit(1);
+    const gone =
+      !pass || (timer.kind === "pass_ending" ? pass.status !== "live" : pass.status !== "ended");
+    if (!pass?.late && !gone) {
+      return undefined;
+    }
+    const [ended] = await tx
+      .update(actions)
+      .set({ status: "failed", error: PASS_TIMER_HELD, updatedAt: now })
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .returning({ id: actions.id });
+    return ended ? PASS_TIMER_HELD : undefined;
+  }
+
+  /**
+   * What an approved text about a pass the buyer did not ask for may do now (docs/pass.md, rule
+   * 14), read under the buyer's lock on the clock read now. One no longer true of the pass (a
+   * "gone through" notice for a refund since sent back, the live text for a pass that has since
+   * ended) is ended with PASS_NOTICE_UNTRUE and never sent. To a buyer who said STOP it is not
+   * sent: it is ended with MONEY_NOTICE_HELD and kept for their next text (unless
+   * PASS_NOTICES_AFTER_STOP is on, which waits on counsel); and when pacing holds it
+   * (passTextsWaitOnPacing) it is kept the same way, ended with MONEY_NOTICE_PACED. In their quiet hours it waits: left
+   * approved and sent by the sweep of approved actions once they are over. It is never dropped for
+   * its wait: the six hours an approved action may wait do not apply to it.
+   */
+  private async holdPassNotice(
+    tx: Tx,
+    customerId: string,
+    actionId: string,
+  ): Promise<"wait" | string | undefined> {
+    const [row] = await tx
+      .select({ kind: actions.kind, payload: actions.payload })
+      .from(actions)
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .limit(1);
+    const carried =
+      row?.kind === "message.send" ? MessagePayload.safeParse(row.payload) : undefined;
+    const about = carried?.success ? carried.data.passNotice : undefined;
+    if (!about) {
+      return undefined;
+    }
+    await lockCustomer(tx, customerId);
+    const [buyer] = await tx
+      .select({ timezone: customers.timezone, unaskedOffAt: customers.unaskedOffAt })
+      .from(customers)
+      .where(eq(customers.id, customerId))
+      .limit(1);
+    const [pass] = await tx
+      .select({
+        status: passes.status,
+        endReason: passes.endReason,
+        endsAt: passes.endsAt,
+        refundCase: passes.refundCase,
+        refundState: passes.refundState,
+        refundReason: passes.refundReason,
+        asOf: sql<Date>`clock_timestamp()`.mapWith(passes.endsAt),
+      })
+      .from(passes)
+      .where(eq(passes.id, about.passId))
+      .limit(1);
+    const now = this.deps.clock.now();
+    const end = async (reason: string) => {
+      const [ended] = await tx
+        .update(actions)
+        .set({ status: "failed", error: reason, updatedAt: now })
+        .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+        .returning({ id: actions.id });
+      return ended ? reason : undefined;
+    };
+    if (!pass || !passNoticeStillTrue(about.kind, pass, pass.asOf)) {
+      return end(PASS_NOTICE_UNTRUE);
+    }
+    if (buyer?.unaskedOffAt && !this.deps.moneyNoticesAfterStop) {
+      return end(MONEY_NOTICE_HELD);
+    }
+    const timezone = buyer?.timezone ?? DEFAULT_TIMEZONE;
+    // Pacing, as newsWaitsOnPacing says, and kept exactly as for STOP.
+    if (await this.deps.passTextsWaitOnPacing?.(tx, { customerId, timezone, now })) {
+      return end(MONEY_NOTICE_PACED);
+    }
+    return isQuiet(now, timezone, this.deps.quietHours) ? "wait" : undefined;
   }
 
   /**
@@ -1149,7 +1376,34 @@ export class Outbox {
         return this.sendContactCard(scope, action);
       case "email.send":
         return this.sendDealerEmail(scope, action);
+      case "refund.make":
+        return this.sendRefund(action);
     }
+  }
+
+  /**
+   * Refunds a Buying Pass's payment in full. The payload names the pass and nothing else: what is
+   * refunded is read from the stored pass by the refunder, never from the payload. One request,
+   * under the action's own key; an unknown outcome is never sent again (rule 3), and the
+   * provider's later answer about the payment settles it (docs/pass.md, rule 12).
+   */
+  private async sendRefund(action: ActionRow): Promise<Sent> {
+    const refunds = this.deps.refunds;
+    if (!refunds) {
+      throw new DefiniteFailure("refunds are not connected");
+    }
+    const payload = await beforeSending(async () => RefundPayload.parse(action.payload));
+    const made = await atProvider([], () =>
+      refunds.refund({
+        customerId: action.customerId,
+        passId: payload.passId,
+        // The door checks the claim is still this worker's, by the time the claim set.
+        actionId: action.id,
+        claimedAt: action.updatedAt,
+        idempotencyKey: action.idempotencyKey,
+      }),
+    );
+    return { providerRef: made.providerRef };
   }
 
   /**
@@ -1161,7 +1415,7 @@ export class Outbox {
   private async sendDealerEmail(scope: Scope, action: ActionRow): Promise<Sent> {
     const adapter = this.deps.adapters.dealerEmail;
     if (!adapter) {
-      throw new DefiniteFailure(DEALER_EMAIL_HELD.off);
+      throw new DefiniteFailure(DEALER_EMAIL_HELD.off, { failureCode: "channel_off" });
     }
     const payload = await beforeSending(async () => DealerEmailPayload.parse(action.payload));
     const { email, thread } = await beforeSending(() =>
@@ -1515,6 +1769,11 @@ export class Outbox {
     // An email to a dealer that failed or could not be confirmed raises no text either: it is
     // left on the action's record for the run that owns its thread to see (docs/dealers.md).
     if (action.kind === "email.send") {
+      return undefined;
+    }
+    // A refund that failed or could not be confirmed raises no text: the buyer was told one is
+    // on its way when it was decided, and the provider's own word settles it (docs/pass.md).
+    if (action.kind === "refund.make") {
       return undefined;
     }
     // A payment is the one action left that raises a notice. Its payee was cleaned when

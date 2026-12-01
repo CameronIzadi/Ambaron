@@ -50,6 +50,53 @@ export const OWNER_FAULTS = {
     toDo: "Run the deletions command to see the step it stopped at, and fix what that step names.",
     about: "id",
   },
+  // Raised by the Buying Pass's refunds (src/billing/pass-refund-store.ts, markRefund) when a
+  // refund of ours failed after it was made or after 45 days of a short balance (returned,
+  // balance_gave_up), and by the pass's reading of the provider (src/billing/pass-store.ts,
+  // followProvider) when a refund made at the provider later failed. Its id is the pass's.
+  refund_returned_by_bank: {
+    says: "A buyer's refund was sent back by their bank. It has to be paid another way.",
+    toDo: "Run npm run passes -- owed, pay the buyer another way, then record it with npm run passes -- paid-another-way.",
+    about: "id",
+  },
+  // Raised by the Buying Pass's refunds when a refund's outcome is still unknown as its key's day
+  // runs out (src/billing/pass-store.ts, refundDeadlines; markRefund for unknown_after_a_day and
+  // unknown_after_replay). Its id is the pass's.
+  refund_unknown_after_a_day: {
+    says: "A refund's outcome is still unknown after a day. Ask the payment provider's support before anything is tried again.",
+    toDo: "Ask the payment provider's support what became of it. npm run passes -- owed lists it, and no command records their answer.",
+    about: "id",
+  },
+  // Raised by the Buying Pass's refunds (markRefund) when the provider holds a refund pending for
+  // a short balance (balance_short). Its id is the pass's.
+  provider_balance_short: {
+    says: "A refund is waiting because the balance at the payment provider is too low.",
+    toDo: "Add funds at the payment provider, which then completes the refund itself.",
+    about: "id",
+  },
+  // Raised by the Buying Pass's refunds (src/billing/pass-store.ts, recordRefundRefused) when
+  // the provider refused a refund's request, already-refunded included, for any code but a
+  // payment it cannot find. Its id is the pass's.
+  refund_refused: {
+    says: "The payment provider refused a refund and gave a reason. It is in the list of passes owed.",
+    toDo: "Run npm run passes -- owed, read the code beside the pass and act on it.",
+    about: "id",
+  },
+  // Raised by the Buying Pass's reading of the provider (src/billing/pass-store.ts,
+  // applyPassAnswer) when a pass's payment is first recorded as disputed. Its id is the pass's.
+  payment_disputed: {
+    says: "A Buying Pass payment was disputed with the buyer's bank. The answer is due at the payment provider.",
+    toDo: "Answer or accept the dispute at the payment provider before its deadline.",
+    about: "id",
+  },
+  // Raised by the Buying Pass's refunds (recordRefundRefused) when the provider refused a refund
+  // because the payment the pass was paid with does not exist there (resource_missing). Its id is
+  // the pass's.
+  payment_missing_at_provider: {
+    says: "A pass's payment was not found at the payment provider. This is a fault in the code.",
+    toDo: "Tell whoever maintains the code: the database should make this impossible.",
+    about: "id",
+  },
 } as const satisfies Record<string, OwnerFaultEntry>;
 
 /** A fault's name. A name that is not on the list does not compile. */

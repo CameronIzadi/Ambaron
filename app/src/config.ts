@@ -609,6 +609,30 @@ const Env = z.object({
     .regex(/^[a-z0-9](?:[a-z0-9.-]{0,38}[a-z0-9])?$/)
     .default("dealers"),
   /**
+   * How many days before a Buying Pass ends the buyer is texted that it is ending, once
+   * (docs/pass.md, rule 9). Fewer than PASS_DAYS.
+   */
+  PASS_ENDING_NOTICE_DAYS: wholeNumber(1, 60, 7),
+  /**
+   * Whether the money notices about a pass (a refund gone through, a dispute, a failure of ours)
+   * go to a buyer who said STOP (docs/pass.md, rule 14). Off unless set, and nothing turns it on:
+   * it waits on counsel's answer about what a STOP revokes. Off, they are kept and told at the
+   * buyer's next text.
+   */
+  PASS_NOTICES_AFTER_STOP: z.enum(["off", "on"]).default("off"),
+  /**
+   * How many days after the first failure of ours to reach a dealer, with no dealer email gone
+   * out since, a live pass is cancelled and refunded in full (docs/pass.md, "When a failure of
+   * ours prevents outreach").
+   */
+  PASS_OUTREACH_FAILURE_DAYS: wholeNumber(1, 30, 3),
+  /**
+   * How far inside Stripe's 24 hours for an idempotency key the one replay of a refund request
+   * must leave, and after which a refund whose outcome is still not known goes to the owner
+   * (docs/pass.md, rule 12). In minutes.
+   */
+  PASS_REFUND_REPLAY_MARGIN_MINUTES: wholeNumber(10, 360, 60),
+  /**
    * How far a dealer's written tax may be from the tax the estimator expects on the quote's own
    * figures, either way, and still read as expected: for a dealer's own rounding (docs/dealers.md,
    * "The written quote"). In cents: 500 is $5.
@@ -1053,6 +1077,10 @@ function checkPassSettings(config: Config): void {
     if (config.PAYMENTS === "stripe" && !config.STRIPE_PRICE_PASS) {
       throw new SettingsError("PASS_SALES=on with PAYMENTS=stripe needs STRIPE_PRICE_PASS");
     }
+  }
+  // A notice due before the pass has begun would go out the moment it is bought.
+  if (config.PASS_ENDING_NOTICE_DAYS >= config.PASS_DAYS) {
+    throw new SettingsError("PASS_ENDING_NOTICE_DAYS must be fewer than PASS_DAYS");
   }
   const domain = config.DEALER_EMAIL_DOMAIN;
   if (domain !== undefined && (domain === "ambaron.com" || domain.endsWith(".ambaron.com"))) {
