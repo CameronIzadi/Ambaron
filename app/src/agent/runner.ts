@@ -49,7 +49,9 @@ import type { TimerHandlers } from "../timers/handlers.js";
 import { buildContext } from "./context.js";
 import type { MessageGate, StoredMessage } from "./gates.js";
 import {
+  isOwnersCause,
   type ModelClient,
+  type ModelFailureCause,
   type ModelMessage,
   ModelRequestFailed,
   type ModelResponse,
@@ -291,6 +293,33 @@ export function nextTryAt(input: {
   return new Date(input.now.getTime() + Math.round(waitMs));
 }
 
+/** What a failed try's model request said of why, for the event's row and the owner's fault. */
+interface TryFailure {
+  /** The adapter's cause, from the closed list, or null when the failure was not a model request's. */
+  cause: ModelFailureCause | null;
+  /**
+   * True when this try and the try before it both failed for a cause that is the company's own
+   * (isOwnersCause): two in a row, about RETRY_SECOND_TRY_SECONDS apart, so one odd answer raises
+   * nothing.
+   */
+  refusingTwice: boolean;
+}
+
+const NO_CAUSE: TryFailure = { cause: null, refusingTwice: false };
+
+/**
+ * Why this try failed, and whether the try before it failed for one of the owner's causes too.
+ * `event` is the row as this try's claim returned it, whose failure_cause is the try before's when
+ * that try failed (the claim keeps it only then).
+ */
+function failureOf(error: unknown, event: EventRow): TryFailure {
+  if (!(error instanceof ModelRequestFailed)) {
+    return NO_CAUSE;
+  }
+  const cause = error.failure;
+  return { cause, refusingTwice: isOwnersCause(cause) && isOwnersCause(event.failureCause) };
+}
+
 /**
  * Whether a failed event may be tried now: at its stored time, or, for a row with none, once
  * RETRY_COOLDOWN_SECONDS have passed since its claim.
@@ -471,11 +500,15 @@ export class Runner {
       tx
         .update(events)
         // The time a failed try set for this one has done its work once the event is claimed.
+        // The cause of that failed try is kept for the try it starts, so the next failure can
+        // tell two in a row (model_provider_refusing); after a stop's release or a run that
+        // died, the try before this one did not fail with a cause, and none is kept.
         .set({
           status: "processing",
           claimedAt: now,
           attempts: sql`${events.attempts} + 1`,
           retryAt: null,
+          failureCause: sql`case when ${events.status} = 'failed' then ${events.failureCause} else null end`,
         })
         .where(
           and(
@@ -525,10 +558,17 @@ export class Runner {
       }
       try {
         const summary = await this.handle(scope, event);
-        await scope.run((tx) =>
+        // The owner's write, fenced by the claim as the scope's is: a try that succeeds clears the
+        // cause of an earlier failed one, a column the run role may not write.
+        await this.settleTry(scope, (tx) =>
           tx
             .update(events)
-            .set({ status: "done", processedAt: this.deps.clock.now(), error: null })
+            .set({
+              status: "done",
+              processedAt: this.deps.clock.now(),
+              error: null,
+              failureCause: null,
+            })
             .where(eq(events.id, event.id)),
         );
         return summary;
@@ -537,10 +577,11 @@ export class Runner {
           throw error;
         }
         const message = safeErrorText(error);
+        const failure = failureOf(error, event);
         if (event.attempts >= MAX_ATTEMPTS) {
-          await this.giveUp(scope, event, message);
+          await this.giveUp(scope, event, message, failure);
         } else {
-          await this.recordFailedTry(scope, event, message, error);
+          await this.recordFailedTry(scope, event, message, error, failure);
         }
         throw error;
       }
@@ -588,6 +629,7 @@ export class Runner {
     event: EventRow,
     message: string,
     error: unknown,
+    failure: TryFailure,
   ): Promise<void> {
     const now = this.deps.clock.now();
     const retryAt = nextTryAt({
@@ -596,12 +638,24 @@ export class Runner {
       providerSeconds: error instanceof ModelRequestFailed ? error.retryAfterSeconds : undefined,
       spacing: this.deps.retries,
     });
-    await this.settleTry(scope, (tx) =>
-      tx
+    await this.settleTry(scope, async (tx) => {
+      await tx
         .update(events)
-        .set({ status: "failed", error: message, retryAt })
-        .where(eq(events.id, event.id)),
-    );
+        .set({ status: "failed", error: message, retryAt, failureCause: failure.cause })
+        .where(eq(events.id, event.id));
+      await this.tellIfRefusing(tx, failure);
+    });
+  }
+
+  /**
+   * Stores model_provider_refusing, once a UTC day, in the transaction that records the second
+   * failed try in a row whose cause was the company's own (the key, the quota, a model's name).
+   */
+  private async tellIfRefusing(tx: Tx, failure: TryFailure): Promise<void> {
+    if (failure.refusingTwice) {
+      const day = this.deps.clock.now().toISOString().slice(0, 10);
+      await tellOwner(tx, { fault: "model_provider_refusing", about: day });
+    }
   }
 
   /** Whether a text that a run of this event recorded is recorded as sent. */
@@ -628,7 +682,12 @@ export class Runner {
    * outside about them, so neither is lost in silence, and the owner is told of every give-up
    * (event_given_up, src/owner/faults.ts). The text is fixed, not model-written.
    */
-  private async giveUp(scope: Scope, event: EventRow, reason: string): Promise<void> {
+  private async giveUp(
+    scope: Scope,
+    event: EventRow,
+    reason: string,
+    failure: TryFailure = NO_CAUSE,
+  ): Promise<void> {
     const body = GIVE_UP_TEXT[event.type];
     // One step: drop the event, tell the owner, and write down the text that tells the buyer,
     // all or none. A crash cannot leave the event dropped with nothing on record to send, nor
@@ -637,11 +696,17 @@ export class Runner {
     const notice = await this.settleTry(scope, async (tx) => {
       await tx
         .update(events)
-        .set({ status: "dropped", error: reason, processedAt: this.deps.clock.now() })
+        .set({
+          status: "dropped",
+          error: reason,
+          processedAt: this.deps.clock.now(),
+          failureCause: failure.cause,
+        })
         .where(eq(events.id, event.id));
       // Every give-up, whatever the event's kind: an alert or a timer dropped in silence on
       // purpose is still a failure the owner must see (docs/owner.md).
       await tellOwner(tx, { fault: "event_given_up", about: event.id });
+      await this.tellIfRefusing(tx, failure);
       if (!body) {
         return undefined;
       }

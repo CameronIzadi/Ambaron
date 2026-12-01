@@ -105,6 +105,15 @@ export const OWNER_FAULTS = {
     toDo: "Run npm run faults -- event with this id to see its kind and the stored reason, then fix what the reason names.",
     about: "id",
   },
+  // Raised by the runner (src/agent/runner.ts) in the transaction that records an event's failed
+  // try, or its give-up, when that try and the one before it both failed because the model
+  // provider refused us for a cause that is ours: the key, the quota or a model's name. Its day is
+  // the UTC day of the second refusal, so it is stored once a day at most.
+  model_provider_refusing: {
+    says: "The model provider is refusing Ambaron's requests for a cause on our side: the key, the account's quota or a model's name. Buyers' texts are going unanswered.",
+    toDo: "Check the key, the billing and the model settings at the model provider. A text given up on meanwhile got the apology and is not answered again.",
+    about: "day",
+  },
 } as const satisfies Record<string, OwnerFaultEntry>;
 
 /** A fault's name. A name that is not on the list does not compile. */

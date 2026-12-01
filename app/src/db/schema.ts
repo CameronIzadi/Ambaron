@@ -222,6 +222,15 @@ export const events = pgTable(
      * claim as before.
      */
     retryAt: ts("retry_at"),
+    /**
+     * Why the latest failed try's model request failed, when the model adapter said
+     * (ModelRequestFailed in src/agent/model.ts; the CHECK holds it to that closed list), so that
+     * the next failed try can tell whether the provider refused us twice in a row for a cause of
+     * ours (docs/owner.md, model_provider_refusing). Written only by the owner role; kept by a
+     * claim of a failed event for the try it starts, cleared by a claim of any other and by a try
+     * that succeeds.
+     */
+    failureCause: text("failure_cause"),
     error: text("error"),
     receivedAt: ts("received_at").notNull().defaultNow(),
     /**
