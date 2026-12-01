@@ -77,6 +77,8 @@ async function livePass(s: Setup): Promise<string> {
         boughtAt: sql`now()`,
         startsAt: sql`now()`,
         endsAt: sql`now() + interval '1 day'`,
+        // A pass bought has its payment's id unless a code made it free (passes_bought_has_payment).
+        amountPaidCents: 0,
       })
       .where(and(eq(passes.customerId, s.scope.customerId), eq(passes.status, "offered")))
       .returning({ id: passes.id }),

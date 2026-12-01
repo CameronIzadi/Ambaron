@@ -51,13 +51,17 @@ export type Channel = "imessage" | "sms";
  * conversations.provider_health names these four.
  */
 export type ProviderHealth = "healthy" | "at_risk" | "critical" | "opted_out";
-/** "email.send" is an email to a dealer or a shipper in one of the buyer's threads (docs/dealers.md). */
+/**
+ * "email.send" is an email to a dealer or a shipper in one of the buyer's threads (docs/dealers.md).
+ * "refund.make" is a refund of a Buying Pass's payment, in full (docs/pass.md, rule 12).
+ */
 export type ActionKind =
   | "message.send"
   | "payment.make"
   | "signin.link"
   | "contact.share"
-  | "email.send";
+  | "email.send"
+  | "refund.make";
 export type ActionStatus =
   | "awaiting_approval"
   | "approved"
@@ -66,6 +70,19 @@ export type ActionStatus =
   | "unknown"
   | "failed"
   | "cancelled";
+/**
+ * Why an email to a dealer failed, when the failure is the service's own (docs/pass.md, "When a
+ * failure of ours prevents outreach"): the provider refused the request for a reason of ours, code
+ * wrote an email the adapter would not offer, the dealer channel was off, or the email waited past
+ * six hours unsent. Written beside the fixed words of `error`, and only on a failed email.send.
+ */
+export type OurFailureCode = "provider_refused" | "email_fault" | "channel_off" | "waited_too_long";
+export const OUR_FAILURE_CODES: readonly OurFailureCode[] = [
+  "provider_refused",
+  "email_fault",
+  "channel_off",
+  "waited_too_long",
+];
 export type EventStatus = "received" | "processing" | "done" | "failed" | "dropped";
 export type BasisRef = { type: "message" | "action" | "event"; id: string };
 
@@ -350,6 +367,13 @@ export const actions = pgTable(
     policyReason: text("policy_reason").notNull(),
     providerRef: text("provider_ref"),
     error: text("error"),
+    /**
+     * The structured reason beside `error` when a failed email to a dealer is ours
+     * (OurFailureCode), and when it was found: both written by owner code alone, since they are
+     * what a refund for a failure of ours rests on (docs/pass.md).
+     */
+    failureCode: text("failure_code").$type<OurFailureCode>(),
+    failureAt: ts("failure_at"),
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
     sentAt: ts("sent_at"),
@@ -360,6 +384,15 @@ export const actions = pgTable(
      * an action that exists: the run role's right to update does not name this column.
      */
     undeliveredAt: ts("undelivered_at"),
+    /**
+     * The Buying Pass a refund.make action refunds, read by the database from its payload, so
+     * that a foreign key paired with the customer id, and the index that lets one refund of a
+     * pass be on its way at a time, hold on a typed column (docs/pass.md, rule 12). Null for
+     * every other kind; a refund.make without one is refused by a CHECK.
+     */
+    refundPassId: uuid("refund_pass_id").generatedAlwaysAs(
+      sql`case when kind = 'refund.make' then (payload ->> 'passId')::uuid end`,
+    ),
   },
   (t) => [
     uniqueIndex("actions_idempotency_key").on(t.idempotencyKey),
@@ -394,7 +427,11 @@ export const approvals = pgTable(
   ],
 );
 
-export type TimerKind = "still_looking";
+/**
+ * still_looking: the idle question (docs/searches.md). pass_ending: the notice before a Buying
+ * Pass ends, and pass_ended: the text once it has ended at its time (docs/pass.md).
+ */
+export type TimerKind = "still_looking" | "pass_ending" | "pass_ended";
 
 /**
  * Something to tell one customer at or after a time. Written only by the owner role in the

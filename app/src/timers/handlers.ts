@@ -40,7 +40,16 @@ export interface TimerHandlersDeps extends TimerSendDeps {
 }
 
 /** What the check of the stored rows decided: the words to send, or why nothing is sent. */
-export type TimerVerdict = { body: string } | { skip: string };
+export type TimerVerdict =
+  | {
+      body: string;
+      /**
+       * What a pass's timer text carries for the outbox to check again at its claim: its pass,
+       * its kind and the last moment it may still go (docs/pass.md, rule 9).
+       */
+      passTimer?: { passId: string; kind: "pass_ending" | "pass_ended"; until: string };
+    }
+  | { skip: string };
 
 /**
  * Why a timer handled now may not text the buyer, if it may not. The limits are checked here,
@@ -108,6 +117,7 @@ export async function sendTimerText(
         // The buyer did not ask for it: the outbox checks the limits again when it sends,
         // and the day's cap counts it.
         unasked: true,
+        ...(verdict.passTimer ? { passTimer: verdict.passTimer } : {}),
       },
       status: "approved",
       grant: allowMessageToCustomer(`a reminder from timer ${timer.id}`),

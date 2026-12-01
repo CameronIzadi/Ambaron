@@ -54,6 +54,12 @@ describe("the closed list", () => {
       "dealer_confirmation_not_sent",
       "listings_budget_reached",
       "deletion_stuck",
+      "refund_returned_by_bank",
+      "refund_unknown_after_a_day",
+      "provider_balance_short",
+      "refund_refused",
+      "payment_disputed",
+      "payment_missing_at_provider",
     ]);
     for (const name of OWNER_FAULT_NAMES) {
       const entry = OWNER_FAULTS[name];

@@ -32,6 +32,44 @@ export function isDealerEmailGrant(given: Grant): boolean {
   return DEALER_EMAIL_GRANTS.has(given);
 }
 
+/**
+ * The grants allowPassRefund made, and no other object: a refund is stored as approved only with
+ * one of these, checked at run time by the action record (Outbox.record), as an email to a
+ * dealer is.
+ */
+const PASS_REFUND_GRANTS = new WeakSet<Grant>();
+
+/** Whether this grant was made by allowPassRefund, for a refund of a pass and nothing else. */
+export function isPassRefundGrant(given: Grant): boolean {
+  return PASS_REFUND_GRANTS.has(given);
+}
+
+/**
+ * The grant for one refund of a Buying Pass's payment, in full (docs/pass.md, rule 12). Code
+ * refunds in exactly two cases, decided from stored rows before this is asked: the buyer
+ * cancelled before any dealer email went out, or a failure of ours kept outreach from starting.
+ * It grants only when that case is recorded on a pass that has ended, the refund is still owed
+ * (not gone through, stopped or the owner's), and no send of it is on its way. No model's word
+ * is among the facts, and no amount: what is refunded is the amount fixed when it was decided.
+ */
+export function allowPassRefund(facts: {
+  refundCase: "cancel_before_outreach" | "our_failure" | undefined;
+  passEnded: boolean;
+  refundOwed: boolean;
+  refundInFlight: boolean;
+}): Grant | undefined {
+  if (!facts.refundCase || !facts.passEnded || !facts.refundOwed || facts.refundInFlight) {
+    return undefined;
+  }
+  const made = grant(
+    facts.refundCase === "cancel_before_outreach"
+      ? "a full refund of a Buying Pass the buyer cancelled before any dealer was emailed"
+      : "a full refund of a Buying Pass whose outreach a failure of ours prevented",
+  );
+  PASS_REFUND_GRANTS.add(made);
+  return made;
+}
+
 export type Decision =
   | { decision: "allow"; reason: string; grant: Grant }
   | { decision: "needs_approval"; reason: string }

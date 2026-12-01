@@ -134,10 +134,12 @@ export class FakeDealerEmail implements DealerEmailAdapter {
     const fault = emailFault(email);
     if (fault) {
       // Nothing was offered to a provider, so nothing went out.
-      throw new DefiniteFailure(`the email was not sent: ${fault}`);
+      throw new DefiniteFailure(`the email was not sent: ${fault}`, { failureCode: "email_fault" });
     }
     if (this.mode === "refuse") {
-      throw new DefiniteFailure("the provider refused the email");
+      throw new DefiniteFailure("the provider refused the email", {
+        failureCode: "provider_refused",
+      });
     }
     if (this.mode === "unknown") {
       throw new Error("the request timed out");

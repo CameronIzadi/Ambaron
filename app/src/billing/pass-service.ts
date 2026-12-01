@@ -15,28 +15,41 @@ import { lockDealerKeys } from "../dealers/locks.js";
 import type { PassChanged } from "../events/types.js";
 import type { SearchRow } from "../searches/fields.js";
 import type { Vault } from "../secrets/vault.js";
+import type { PacingSettings } from "../timers/pacing.js";
 import { eventArrival, type ReachCounts, recordPassAskIn, type StoredReach } from "./pass-asks.js";
 import { recordPassDecision } from "./pass-decide.js";
 import { countMembers, type PassReach, type ReachResult } from "./pass-reach.js";
 import {
   applyPassAnswer,
+  askToEndPass,
   claimPassLookup,
+  databaseNow,
+  type EndAskRefused,
+  endExpiredFor,
+  endExpiredPasses,
   type OfferRefused,
   openPasses,
   passesDue,
   passesOwed,
+  passesWithFailedEmails,
+  passForPayment,
   passForSession,
+  type RefundNow,
+  refundDeadlines,
+  refundForOurFailure,
+  refundNow,
   type StoredPass,
   sessionStored,
   startPassLookup,
   storeOffer,
 } from "./pass-store.js";
-import { type PassSettings, passOfferText } from "./pass-wording.js";
+import { type EndAsk, type PassSettings, passOfferText } from "./pass-wording.js";
 import {
   type PassCheckout,
   type PassPresent,
   type PaymentsAdapter,
   PaymentsError,
+  type ProviderRefundRecord,
 } from "./payments.js";
 import {
   RECONCILE_AGAIN_MINUTES,
@@ -45,6 +58,7 @@ import {
   type ReconcilePass,
 } from "./service.js";
 import { providerCustomerOf } from "./store.js";
+import type { PassPrompt } from "./stripe.js";
 
 /**
  * When an offered pass is asked about again if nothing has been heard of it: a day and an hour,
@@ -129,6 +143,28 @@ export interface PassLinks {
    */
   settleEarlier(customerId: string): Promise<EarlierCheckout>;
   /**
+   * Ends the buyer's live pass if the database's clock has reached its end, as housekeeping
+   * would, so a pass that ran out before housekeeping came round neither blocks a new one nor is
+   * reported as live.
+   */
+  endIfOver(customerId: string): Promise<void>;
+  /**
+   * Where the buyer stands under the refund rule now: which case a live pass is in, or where the
+   * latest ended pass's refund stands.
+   */
+  refundNow(customerId: string): Promise<RefundNow | undefined>;
+  /**
+   * Records the one question that says what ending the buyer's live pass now would mean, and the
+   * request it answers (docs/pass.md, "Ending on the buyer's word"). Changes nothing else.
+   */
+  askToEnd(input: {
+    customerId: string;
+    reason: EndAsk;
+    textKey: string;
+    runId: string;
+    conversationId: string;
+  }): Promise<{ action: ActionRow } | { refused: EndAskRefused }>;
+  /**
    * Makes a pass checkout for the buyer and stores it as an offered pass, with the text that
    * offers it and the buyer's ask, in one transaction (docs/pass.md, rule 2, and "One decision an
    * event"). Refused before the provider is asked when the reach is below PASS_REACH_MIN, and in
@@ -176,12 +212,21 @@ export interface PassesDeps {
   payments?: PaymentsAdapter | undefined;
   /** The one place a buyer is bound to a provider customer (docs/billing.md, rule 8). */
   billing: { providerCustomerFor(customerId: string): Promise<string> };
-  settings: PassSettings & { PASS_SALES: "on" | "off" };
+  settings: PassSettings & {
+    PASS_SALES: "on" | "off";
+    PASS_OUTREACH_FAILURE_DAYS: number;
+    PASS_REFUND_REPLAY_MARGIN_MINUTES: number;
+  };
   /** The reach shown before paying. Left out, every reach "failed" and nothing is offered. */
   reach?: PassReach | undefined;
   /** PASS_REACH_MIN. Left out, 2, the setting's default. */
   reachMin?: number | undefined;
-  /** Told after each pass reconcile asked about, that housekeeping has moved on. */
+  /** The ladder of pacing, for the live text (newsWaitsOnPacing). Left out, the provider's. */
+  pacing?: PacingSettings | undefined;
+  /**
+   * Told after each pass reconcile asked about, and after each pass refundOurFailures looked at,
+   * that housekeeping has moved on.
+   */
   onProgress?: (() => void) | undefined;
 }
 
@@ -247,11 +292,7 @@ export class Passes implements PassEvents, PassLinks {
         continue;
       }
       const done = await this.askAndApply(payments, pass, lookupSeq, conversationId);
-      if (done.text) {
-        // If this send does not happen now, the outbox's sweep sends the recorded text.
-        const sent = await this.deps.outbox.dispatch(scope, done.text.id);
-        replied ||= sent.status === "sent";
-      }
+      replied = (await this.sendWhatWasRecorded(scope, done)) || replied;
     }
     return { replied };
   }
@@ -301,10 +342,7 @@ export class Passes implements PassEvents, PassLinks {
         if (result.applied) {
           done.applied += 1;
         }
-        if (result.text) {
-          // If this send does not happen now, the outbox's sweep sends the recorded text.
-          await this.deps.outbox.dispatch(scope, result.text.id);
-        }
+        await this.sendWhatWasRecorded(scope, result);
       } catch {
         // Claiming the ask has put it off already, so a later pass tries again.
         done.postponed += 1;
@@ -316,22 +354,162 @@ export class Passes implements PassEvents, PassLinks {
     return done;
   }
 
-  /** The pass event a verified delivery about this checkout is a prompt for, if a pass names it. */
-  passFor(prompt: { eventId: string; sessionId: string }): Promise<PassChanged | undefined> {
+  askToEnd(input: {
+    customerId: string;
+    reason: EndAsk;
+    textKey: string;
+    runId: string;
+    conversationId: string;
+  }): Promise<{ action: ActionRow } | { refused: EndAskRefused }> {
+    return askToEndPass(this.deps.db, this.deps.outbox, { ...input, now: this.deps.clock.now() });
+  }
+
+  refundNow(customerId: string): Promise<RefundNow | undefined> {
+    return refundNow(this.deps.db, customerId);
+  }
+
+  async endIfOver(customerId: string): Promise<void> {
+    await endExpiredFor(this.deps.db, customerId);
+  }
+
+  /**
+   * Housekeeping's hand-over to the owner of every refund whose outcome is still not known as the
+   * key's 24 hours run out, less the margin (docs/pass.md, rule 12): no provider call, so it is
+   * reached whether or not the provider can be read.
+   */
+  refundDeadlines(): Promise<number> {
+    return refundDeadlines(this.deps.db, this.deps.settings.PASS_REFUND_REPLAY_MARGIN_MINUTES);
+  }
+
+  /**
+   * Housekeeping's end of the passes that have run out (docs/pass.md, rule 7):
+   * before the timer pass, so the text that tells the buyer is planned in the same housekeeping.
+   */
+  endExpired(): Promise<number> {
+    return endExpiredPasses(this.deps.db);
+  }
+
+  /**
+   * Housekeeping's case (b) of the two refunds (docs/pass.md, "When a failure of ours prevents
+   * outreach"): every live pass whose buyer has a failed email to a dealer is looked at, and one
+   * that a failure of ours has kept from any dealer for PASS_OUTREACH_FAILURE_DAYS is cancelled and
+   * refunded, with one apology, outside the buyer's quiet hours. Returns how many it ended.
+   */
+  async refundOurFailures(): Promise<number> {
+    let ended = 0;
+    const due = {
+      now: this.deps.clock.now(),
+      days: this.deps.settings.PASS_OUTREACH_FAILURE_DAYS,
+    };
+    // Each pass waits on the texting and payment providers, so housekeeping gives its sign after
+    // each one (src/core/progress.ts).
+    for (const pass of eachWithProgress(
+      await passesWithFailedEmails(this.deps.db, due),
+      this.deps.onProgress,
+    )) {
+      const send = await refundForOurFailure(this.deps.db, this.deps.outbox, {
+        ...pass,
+        days: this.deps.settings.PASS_OUTREACH_FAILURE_DAYS,
+        now: this.deps.clock.now(),
+      });
+      if (send.length === 0) {
+        continue;
+      }
+      ended += 1;
+      const scope = customerScope(this.deps.db, pass.customerId);
+      for (const action of send) {
+        // The apology is a money notice: the outbox holds it through the night and keeps it for a
+        // buyer who said STOP. If a send does not happen now, the outbox's sweep sends it.
+        await this.deps.outbox.dispatch(scope, action.id);
+      }
+      // The refund it opened is worked now, once the payment's present state is read.
+      await this.workOwed(pass.customerId);
+    }
+    return ended;
+  }
+
+  /**
+   * Asks the provider about every pass of the buyer's that is owed an ask, at most five, and
+   * sends what the answers record: a refund's one request, money notices, a live text. The pass's
+   * gate calls it after a YES opens a refund, so the refund need not wait for housekeeping.
+   */
+  async workOwed(customerId: string): Promise<void> {
+    const payments = this.deps.payments;
+    if (!payments) {
+      return;
+    }
+    const scope = customerScope(this.deps.db, customerId);
+    const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
+    const owed = await passesOwed(this.deps.db, {
+      customerId,
+      provider: payments.name,
+      limit: PASSES_PER_EVENT,
+    });
+    for (const pass of owed) {
+      const lookupSeq = await startPassLookup(this.deps.db, {
+        passId: pass.id,
+        customerId,
+        due: minutesFrom(this.deps.clock.now(), RECONCILE_FIRST_MINUTES),
+      });
+      if (lookupSeq === undefined) {
+        continue;
+      }
+      const done = await this.askAndApply(payments, pass, lookupSeq, conversationId);
+      await this.sendWhatWasRecorded(scope, done);
+    }
+  }
+
+  /** Sends what applying an answer recorded: the refund's request first, then the texts. */
+  private async sendWhatWasRecorded(
+    scope: Scope,
+    done: {
+      refund?: ActionRow | undefined;
+      text?: ActionRow | undefined;
+      texts?: ActionRow[] | undefined;
+    },
+  ): Promise<boolean> {
+    let replied = false;
+    if (done.refund) {
+      await this.deps.outbox.dispatch(scope, done.refund.id);
+    }
+    for (const text of [...(done.texts ?? []), ...(done.text ? [done.text] : [])]) {
+      // If this send does not happen now, the outbox's sweep sends the recorded text.
+      const sent = await this.deps.outbox.dispatch(scope, text.id);
+      replied ||= sent.status === "sent";
+    }
+    return replied;
+  }
+
+  /**
+   * The pass event a verified delivery about this checkout, or this payment, is a prompt for, if
+   * a stored pass names it.
+   */
+  passFor(prompt: PassPrompt): Promise<PassChanged | undefined> {
     const payments = this.deps.payments;
     if (!payments) {
       return Promise.resolve(undefined);
+    }
+    const owedBy = minutesFrom(this.deps.clock.now(), RECONCILE_FIRST_MINUTES);
+    if (prompt.paymentId !== undefined) {
+      return passForPayment(this.deps.db, {
+        provider: payments.name,
+        paymentId: prompt.paymentId,
+        eventId: prompt.eventId,
+        owedBy,
+      });
     }
     return passForSession(this.deps.db, {
       provider: payments.name,
       sessionId: prompt.sessionId,
       eventId: prompt.eventId,
-      owedBy: minutesFrom(this.deps.clock.now(), RECONCILE_FIRST_MINUTES),
+      owedBy,
     });
   }
 
   async settleEarlier(customerId: string): Promise<EarlierCheckout> {
     const payments = this.needPayments();
+    // A live pass whose end has passed is ended first, so it does not stand in for a live one.
+    await this.endIfOver(customerId);
     const open = await openPasses(this.deps.db, customerId);
     if (open.some((pass) => pass.status === "live")) {
       return { kind: "live" };
@@ -473,6 +651,8 @@ export class Passes implements PassEvents, PassLinks {
     status?: StoredPass["status"] | undefined;
     present?: PassPresent;
     text?: ActionRow | undefined;
+    refund?: ActionRow | undefined;
+    texts?: ActionRow[] | undefined;
   }> {
     const binding = await providerCustomerOf(this.deps.db, pass.customerId);
     // A pass's checkout is the bound customer's; ids of another provider mean nothing here.
@@ -486,11 +666,24 @@ export class Passes implements PassEvents, PassLinks {
       providerCustomerId: binding.providerCustomerId,
       sessionId: pass.providerSessionId,
     };
+    // The database's clock as this ask begins, before the provider is read: a refund's replay is
+    // allowed only by a read begun after the wait (docs/pass.md, rule 12).
+    const readBegunAt = await databaseNow(this.deps.db);
     let present: PassPresent;
+    let refunds: ProviderRefundRecord[] | undefined;
     try {
       present = await payments.presentPass(ask);
       if (options.expireOpen && present.kind === "open") {
         present = await payments.expireCheckout(ask);
+      }
+      // The payment's refunds, read beside its state: a refund of ours is settled by Stripe's own
+      // record of it (docs/pass.md, rule 12). Unreadable, nothing about a refund is decided.
+      const paymentId =
+        present.kind === "paid" ? (present.providerPaymentId ?? pass.providerPaymentId) : null;
+      if (paymentId) {
+        refunds = await payments
+          .listRefunds({ providerPaymentId: paymentId })
+          .catch(() => undefined);
       }
     } catch {
       // The error's words are not kept: they can quote an address or a key.
@@ -506,11 +699,15 @@ export class Passes implements PassEvents, PassLinks {
       provider: payments.name,
       providerCustomerId: binding.providerCustomerId,
       present,
+      refunds,
+      readBegunAt,
+      refundMarginMinutes: this.deps.settings.PASS_REFUND_REPLAY_MARGIN_MINUTES,
       lookupSeq,
       conversationId,
       settings: this.deps.settings,
       again: minutesFrom(this.deps.clock.now(), OFFER_ASK_AGAIN_MINUTES),
       now: this.deps.clock.now(),
+      pacing: this.deps.pacing,
     });
     return { asked: true, ...result, present };
   }

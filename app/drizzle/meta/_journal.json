@@ -201,15 +201,15 @@
     {
       "idx": 28,
       "version": "7",
-      "when": 1796154183223,
-      "tag": "0028_website_and_plan",
+      "when": 1796152825581,
+      "tag": "0028_pass_end",
       "breakpoints": true
     },
     {
       "idx": 29,
       "version": "7",
-      "when": 1796154188604,
-      "tag": "0029_waitlist_rights",
+      "when": 1796152829138,
+      "tag": "0029_pass_end_rights",
       "breakpoints": true
     }
   ]

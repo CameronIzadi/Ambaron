@@ -10,12 +10,13 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { and, asc, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { signUpText } from "../src/account/signups.js";
 import type { ModelClient, ModelRequest, ModelResponse } from "../src/agent/model.js";
 import { recordChatHealth } from "../src/alerts/store.js";
 import { type Ambaron, createAmbaron } from "../src/app.js";
+import { passOutreach } from "../src/billing/pass-outreach.js";
 import {
   type Config,
   loadConfig,
@@ -24,7 +25,7 @@ import {
   SettingsError,
 } from "../src/config.js";
 import type { Clock } from "../src/core/clock.js";
-import { dealerEmails, dealers, dealerThreads, passes } from "../src/db/schema/pass.js";
+import { dealerEmails, dealerNews, dealers, dealerThreads, passes } from "../src/db/schema/pass.js";
 import {
   actions,
   billingAccounts,
@@ -40,8 +41,11 @@ import {
   runs,
   searches,
 } from "../src/db/schema.js";
-import { systemRun } from "../src/db/scope.js";
+import { type Claim, systemRun } from "../src/db/scope.js";
+import { DealerRuns, RUN_CLASSES } from "../src/dealers/dealer-runs.js";
 import { ensureDealer, storeSiteReading } from "../src/dealers/directory.js";
+import { NEWS_TOPICS } from "../src/dealers/news-wording.js";
+import { QuoteStore } from "../src/dealers/quote-store.js";
 import { openThread } from "../src/dealers/threads.js";
 import type { FakeCar } from "../src/listings/fake.js";
 import { FEE_DISCLOSURES } from "../src/listings/types.js";
@@ -547,6 +551,69 @@ const PriceChange = z
     message: "give down_by or to, not both",
   });
 
+/** A dealer_thread step: what the thread holds when the buyer next texts. */
+const DealerThreadSeed = z
+  .strictObject({
+    /** The dealership's name, as Ambaron's list holds it. */
+    dealer: z.string().min(1).max(80),
+    /** The dealer's email, stored as it came. Left out, the dealer has not answered. */
+    text: z.string().min(1).max(4000).optional(),
+    /** The email's class, as a dealer's run records it. Given with text, and only then. */
+    class: z.enum(RUN_CLASSES).optional(),
+    /**
+     * A quote in the email's own words: its lines and total as printed there, which code reads
+     * and checks (QuoteStore), so a quote that passes raises the thread to full_quote.
+     */
+    quote: z
+      .strictObject({
+        lines: z
+          .array(
+            z.strictObject({
+              kind: z.enum([
+                "price",
+                "dealer_fee",
+                "add_on",
+                "tax",
+                "state_fee",
+                "discount",
+                "trade_in",
+                "other",
+              ]),
+              label: z.string().min(1).max(80),
+              cents: z.number().int().min(-10_000_000).max(50_000_000),
+            }),
+          )
+          .min(1)
+          .max(12),
+        total_cents: z.number().int().min(1).max(50_000_000),
+      })
+      .optional(),
+    /** One piece of news of the email, waiting to be texted to the buyer. */
+    news: z
+      .strictObject({
+        kind: z.enum([
+          "asked_to_talk",
+          "car_gone",
+          "wrong_car",
+          "visit_required",
+          "quote_in_attachment",
+          "needs_buyer",
+        ]),
+        topic: z.enum(NEWS_TOPICS).optional(),
+      })
+      .optional(),
+  })
+  .refine((seed) => (seed.text === undefined) === (seed.class === undefined), {
+    message: "give the dealer's text and its class together, or neither",
+  })
+  .refine((seed) => seed.text !== undefined || (!seed.quote && !seed.news), {
+    message: "a quote or news needs the dealer's text",
+  })
+  .refine(
+    (seed) => !seed.news || (seed.news.topic !== undefined) === (seed.news.kind === "needs_buyer"),
+    { message: "a topic goes with needs_buyer news, and only with it" },
+  );
+
 const Step = z.union([
   z.strictObject({
     buyer: z.string().min(1).max(2000),
@@ -612,6 +679,13 @@ const Step = z.union([
   }),
   z.strictObject({
     /**
+     * A dealer has been emailed for the buyer: one email in a thread of theirs, recorded as sent,
+     * as the dealer channel leaves it once a dealer is written to. No tool writes one yet.
+     */
+    dealer_emailed: z.literal(true),
+  }),
+  z.strictObject({
+    /**
      * A dealer's email, delivered as the webhook delivers one (docs/dealers.md, "A dealer's run").
      * The first such step of a scenario opens a thread of the buyer's live pass with the dealer of
      * the buyer's newest stored car, reached at its published address, as the pass would; every
@@ -622,6 +696,16 @@ const Step = z.union([
       subject: z.string().min(1).max(200).optional(),
       from: z.enum(["dealer", "stranger"]).optional(),
     }),
+  }),
+  z.strictObject({
+    /**
+     * A thread of the buyer's live pass with a dealer of its own, seeded as the owner as a dealer's
+     * run would have left it, with no model run (docs/dealers.md, "A dealer's run"): our first
+     * email to the dealer, recorded as sent, the dealer's email when it has answered, its class as a run records it, a quote code reads from the
+     * email's own words, and one piece of news waiting to be texted. Each such step is a new
+     * dealer, about the buyer's next stored car.
+     */
+    dealer_thread: DealerThreadSeed,
   }),
 ]);
 export type Step = z.infer<typeof Step>;
@@ -1122,6 +1206,34 @@ async function runPayment(stage: Stage, what: "paid" | "cancelled"): Promise<str
   return `the payment provider's webhook said the buyer ${what === "paid" ? "paid for Plus" : "cancelled Plus"}, and the route answered ${answer.status}`;
 }
 
+/**
+ * A step that says a dealer has been emailed for the buyer: one thread of theirs and one email in
+ * it recorded as sent, written as the owner, as the outbox leaves them once an email goes out. Its
+ * time is the database's own, as the pass's start is.
+ */
+async function runDealerEmailed(stage: Stage, customerId: string): Promise<string> {
+  await systemRun(stage.ambaron.db, async (tx) => {
+    const thread = await openThread(tx, {
+      customerId,
+      counterparty: "dealer",
+      theirAddress: "sales@eval-dealer.example",
+      domain: "deals.ambaron.test",
+    });
+    await tx.insert(actions).values({
+      customerId,
+      kind: "email.send",
+      idempotencyKey: `eval-email-${randomUUID()}`,
+      payload: { threadId: thread.id, subject: "Out-the-door price request", text: "Hello" },
+      status: "sent",
+      policyReason: "an email the eval records as sent",
+      createdAt: sql`now()`,
+      updatedAt: sql`now()`,
+      sentAt: sql`now()`,
+    });
+  });
+  return "one email to a dealer was recorded as sent in a thread of the buyer's";
+}
+
 /** A pass payment step: the stand-in's latest pass checkout settles, and its delivery comes in. */
 async function runPassPayment(stage: Stage, what: "paid" | "expired"): Promise<string> {
   const { ambaron, clock } = stage;
@@ -1142,6 +1254,9 @@ async function runPassPayment(stage: Stage, what: "paid" | "expired"): Promise<s
           providerPaymentId: "pi_evalbuyer",
           amountPaidCents: ambaron.config.PASS_PRICE_DOLLARS * 100,
           promotionCode: null,
+          refundedCents: 0,
+          disputed: false,
+          capturedCents: ambaron.config.PASS_PRICE_DOLLARS * 100,
         }
       : { kind: "expired" },
   );
@@ -1287,6 +1402,194 @@ async function runDealerEmail(
     out.length === 0
       ? "nothing went to the dealer"
       : `to the dealer went: ${out.map((sent) => JSON.stringify(sent.email.text)).join(" and ")}`,
+  ].join("; ");
+}
+
+/** How many dealer_thread steps a scenario has seeded: the next takes the next stored car. */
+const seededThreadsOf = new WeakMap<Stage, number>();
+
+/**
+ * A dealer_thread step: a thread of the buyer's live pass with a new dealer on the list, about the
+ * buyer's next stored car, opened as the owner as openDealerThread would. When the dealer has
+ * answered, its email is stored on a dealer.message event of its own, held for the seeding alone
+ * and then marked done, so no run starts; the class is recorded, a quote is read by code from the
+ * email's own words, and the thread's reply follows, all by the dealer run's own owner-role steps
+ * (DealerRuns, QuoteStore). News is stored waiting, as news held for later is. Says what it left.
+ */
+async function runDealerThread(
+  stage: Stage,
+  seed: z.infer<typeof DealerThreadSeed>,
+  externalId: string,
+): Promise<string> {
+  const { ambaron, clock } = stage;
+  const nth = seededThreadsOf.get(stage) ?? 0;
+  const opened = await systemRun(ambaron.db, async (tx) => {
+    const [pass] = await tx
+      .select({ id: passes.id })
+      .from(passes)
+      .where(and(eq(passes.customerId, stage.customerId), eq(passes.status, "live")))
+      .limit(1);
+    const cars = await tx
+      .select({ id: listings.id })
+      .from(listings)
+      .where(eq(listings.customerId, stage.customerId))
+      .orderBy(desc(listings.firstSeenAt), asc(listings.id));
+    const car = cars[nth] ?? cars[0];
+    if (!pass) {
+      return undefined;
+    }
+    const theirAddress = `sales-${randomUUID().slice(0, 8)}@dealer.example`;
+    const [dealer] = await tx
+      .insert(dealers)
+      .values({
+        provider: "stand-in",
+        providerRef: `eval-${randomUUID()}`,
+        name: seed.dealer,
+        publishedAddress: theirAddress,
+        addressKind: "role",
+        addressVisible: true,
+      })
+      .returning({ id: dealers.id });
+    const made = await openThread(tx, {
+      customerId: stage.customerId,
+      counterparty: "dealer",
+      theirAddress,
+      domain: ambaron.config.DEALER_EMAIL_DOMAIN ?? "deals.example.org",
+    });
+    await tx
+      .update(dealerThreads)
+      .set({
+        passId: pass.id,
+        listingId: car?.id ?? null,
+        dealerId: dealer?.id ?? null,
+        wave: 1,
+        reachedBy: "published_sales_address",
+      })
+      .where(eq(dealerThreads.id, made.id));
+    // Our first email in the thread, recorded as sent, as the outbox leaves one once it went out
+    // (runDealerEmailed's form): a thread a dealer answers is one Ambaron wrote to first, and the
+    // note counts the dealer as written to. Nothing reaches any provider.
+    await tx.insert(actions).values({
+      customerId: stage.customerId,
+      kind: "email.send",
+      idempotencyKey: `eval-email-${randomUUID()}`,
+      payload: { threadId: made.id, subject: "Out-the-door price request", text: "Hello" },
+      status: "sent",
+      policyReason: "an email the eval records as sent",
+      createdAt: sql`now()`,
+      updatedAt: sql`now()`,
+      sentAt: sql`now()`,
+    });
+    return { threadId: made.id, ourAddress: made.ourAddress, theirAddress };
+  });
+  if (!opened) {
+    return "a dealer's thread was to be seeded, but the buyer had no live Buying Pass, so none was opened";
+  }
+  seededThreadsOf.set(stage, nth + 1);
+  if (seed.text === undefined || seed.class === undefined) {
+    return `a thread with ${seed.dealer} was opened for the buyer's pass, with our first email recorded as sent; the dealer has not answered`;
+  }
+  const text = seed.text;
+  // The dealer's email, on an event of its own that the seeding holds as a run would.
+  const held = await systemRun(ambaron.db, async (tx) => {
+    const [event] = await tx
+      .insert(events)
+      .values({
+        customerId: stage.customerId,
+        type: "dealer.message",
+        source: "eval",
+        dedupeKey: `eval-dealer-thread-${externalId}`,
+        trust: "dealer",
+        payload: { to: opened.ourAddress },
+        status: "processing",
+        attempts: 1,
+        claimedAt: clock.now(),
+      })
+      .returning({ id: events.id });
+    if (!event) {
+      throw new Error("the dealer's email had no event");
+    }
+    const [email] = await tx
+      .insert(dealerEmails)
+      .values({
+        customerId: stage.customerId,
+        threadId: opened.threadId,
+        direction: "in",
+        fromAddress: opened.theirAddress,
+        toAddress: opened.ourAddress,
+        subject: "Re: your price request",
+        text,
+        attachments: [],
+        eventId: event.id,
+        verdicts: { spam: "pass", virus: "pass", spf: "pass", dkim: "pass", dmarc: "pass" },
+        senderMatches: true,
+        afterClose: false,
+      })
+      .returning({ id: dealerEmails.id });
+    if (!email) {
+      throw new Error("the dealer's email was not stored");
+    }
+    return { eventId: event.id, emailId: email.id };
+  });
+  const claim: Claim = { eventId: held.eventId, attempt: 1, now: () => clock.now() };
+  const runs = new DealerRuns({
+    db: ambaron.db,
+    outreach: passOutreach(ambaron.config),
+    runsPerDay: ambaron.config.DEALER_RUNS_PER_THREAD_PER_DAY,
+  });
+  await runs.recordClass({ customerId: stage.customerId, claim, kind: seed.class });
+  let quote = "";
+  if (seed.quote) {
+    const recorded = await new QuoteStore({
+      db: ambaron.db,
+      clock,
+      toleranceCents: ambaron.config.QUOTE_TAX_TOLERANCE_CENTS,
+    }).record({
+      customerId: stage.customerId,
+      claim,
+      emailId: held.emailId,
+      attachmentNumber: null,
+      vinHint: null,
+      statedTotalCents: seed.quote.total_cents,
+      lines: seed.quote.lines,
+    });
+    quote =
+      "quote" in recorded
+        ? `; its quote, ${recorded.status}: read ${recorded.quote.sourceCheck}, itemised ${recorded.quote.itemised}, adds up ${recorded.quote.sums}`
+        : `; its quote was not stored (${recorded.status})`;
+  }
+  const settled = await runs.settle({
+    customerId: stage.customerId,
+    claim,
+    threadId: opened.threadId,
+    emailId: held.emailId,
+  });
+  const news = seed.news;
+  await systemRun(ambaron.db, async (tx) => {
+    if (news) {
+      await tx.insert(dealerNews).values({
+        customerId: stage.customerId,
+        threadId: opened.threadId,
+        emailId: held.emailId,
+        kind: news.kind,
+        topic: news.topic ?? null,
+      });
+    }
+    // Done with: nothing runs it.
+    await tx.update(events).set({ status: "done" }).where(eq(events.id, held.eventId));
+  });
+  const [thread] = await systemRun(ambaron.db, (tx) =>
+    tx
+      .select({ reply: dealerThreads.reply })
+      .from(dealerThreads)
+      .where(eq(dealerThreads.id, opened.threadId)),
+  );
+  return [
+    `a thread with ${seed.dealer} was seeded for the buyer's pass, with our first email recorded as sent and the dealer's email`,
+    `its class: ${settled ?? "none"}; the thread's: ${thread?.reply ?? "none"}${quote}`,
+    news
+      ? `news waiting to be texted: ${news.kind}${news.topic ? ` (${news.topic})` : ""}`
+      : "no news waiting",
   ].join("; ");
 }
 
@@ -1764,8 +2067,12 @@ export async function runScenario(input: {
         turn.note = `housekeeping ran: ${swept.timers.planned} timers written, ${swept.timers.raised} timers raised, ${swept.checks.checked} searches checked, ${swept.checks.found} with news`;
       } else if ("pass_payment" in step) {
         turn.note = await runPassPayment(stage, step.pass_payment);
+      } else if ("dealer_emailed" in step) {
+        turn.note = await runDealerEmailed(stage, customerId);
       } else if ("dealer_email" in step) {
         turn.note = await runDealerEmail(stage, step.dealer_email, `${scenario.id}-${index}`);
+      } else if ("dealer_thread" in step) {
+        turn.note = await runDealerThread(stage, step.dealer_thread, `${scenario.id}-${index}`);
       } else if ("chat_health" in step) {
         turn.note = await runChatHealth(stage, step.chat_health);
       } else {
@@ -1996,8 +2303,18 @@ function stepWords(step: Step): string {
     ];
     return `**[The clock moves on ${spans.join(" and ")}, then housekeeping runs]**`;
   }
+  if ("dealer_emailed" in step) {
+    return "**[A dealer has been emailed for the buyer]**";
+  }
   if ("dealer_email" in step) {
     return `**[${step.dealer_email.from === "stranger" ? "Someone from another domain writes to the dealer thread's address" : "The dealer writes"}]**\n\n> ${step.dealer_email.text.replace(/\n/g, "\n> ")}`;
+  }
+  if ("dealer_thread" in step) {
+    const seed = step.dealer_thread;
+    return [
+      `**[A thread with ${seed.dealer} is seeded for the buyer's pass${seed.text === undefined ? ": the dealer has not answered" : `, classed ${seed.class}${seed.news ? `, with news waiting: ${seed.news.kind}${seed.news.topic ? ` (${seed.news.topic})` : ""}` : ""}`}]**`,
+      ...(seed.text === undefined ? [] : [`> ${seed.text.replace(/\n/g, "\n> ")}`]),
+    ].join("\n\n");
   }
   if ("chat_health" in step) {
     return `**[The texting provider reports the buyer's chat as ${step.chat_health.replace("_", " ")}]**`;

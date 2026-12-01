@@ -1129,6 +1129,10 @@ describe("the settings of listings, searches and plans", () => {
       "STRIPE_PRICE_PASS",
       "PASS_PRICE_DOLLARS",
       "PASS_DAYS",
+      "PASS_ENDING_NOTICE_DAYS",
+      "PASS_NOTICES_AFTER_STOP",
+      "PASS_OUTREACH_FAILURE_DAYS",
+      "PASS_REFUND_REPLAY_MARGIN_MINUTES",
       "QUOTE_TAX_TOLERANCE_CENTS",
       "QUOTES_SIDE_BY_SIDE_MAX",
       "DEALER_RUNS_PER_THREAD_PER_DAY",
@@ -1173,6 +1177,14 @@ describe("the settings of the Buying Pass", () => {
       90,
     ]);
     expect(config.STRIPE_PRICE_PASS).toBeUndefined();
+    // The notice before the end goes a week before it.
+    expect(config.PASS_ENDING_NOTICE_DAYS).toBe(7);
+    // The money notices wait on counsel for a buyer who said STOP.
+    expect(config.PASS_NOTICES_AFTER_STOP).toBe("off");
+    // And a failure of ours to reach any dealer cancels and refunds a pass after three days.
+    expect(config.PASS_OUTREACH_FAILURE_DAYS).toBe(3);
+    // A refund's one replay leaves at least an hour inside the key's 24 hours.
+    expect(config.PASS_REFUND_REPLAY_MARGIN_MINUTES).toBe(60);
     // A written quote's tax may be $5 off either way, and four quotes are shown side by side.
     expect([config.QUOTE_TAX_TOLERANCE_CENTS, config.QUOTES_SIDE_BY_SIDE_MAX]).toEqual([500, 4]);
     // A dealer thread starts at most six runs a day, each asking the model at most six times, and
@@ -1222,6 +1234,11 @@ describe("the settings of the Buying Pass", () => {
         { ...stripe, PASS_SALES: "on" },
         "PASS_SALES=on with PAYMENTS=stripe needs STRIPE_PRICE_PASS",
       ],
+      // A notice due before the pass began would go out as soon as it was bought.
+      [
+        { PASS_DAYS: "7", PASS_ENDING_NOTICE_DAYS: "7" },
+        "PASS_ENDING_NOTICE_DAYS must be fewer than PASS_DAYS",
+      ],
     ];
     for (const [values, words] of cases) {
       const said = whatItSays(() => loadConfig(env(values)));
@@ -1236,6 +1253,13 @@ describe("the settings of the Buying Pass", () => {
       ["PASS_PRICE_DOLLARS", "199.50"],
       ["PASS_DAYS", "0"],
       ["PASS_DAYS", "366"],
+      ["PASS_ENDING_NOTICE_DAYS", "0"],
+      ["PASS_ENDING_NOTICE_DAYS", "61"],
+      ["PASS_NOTICES_AFTER_STOP", "yes"],
+      ["PASS_OUTREACH_FAILURE_DAYS", "0"],
+      ["PASS_OUTREACH_FAILURE_DAYS", "31"],
+      ["PASS_REFUND_REPLAY_MARGIN_MINUTES", "9"],
+      ["PASS_REFUND_REPLAY_MARGIN_MINUTES", "361"],
       ["QUOTE_TAX_TOLERANCE_CENTS", "-1"],
       ["QUOTE_TAX_TOLERANCE_CENTS", "10001"],
       ["QUOTE_TAX_TOLERANCE_CENTS", "2.5"],

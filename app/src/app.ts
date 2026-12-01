@@ -14,11 +14,15 @@ import { type ChatHealthRecorded, recordChatHealth } from "./alerts/store.js";
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
+import { heldNoticesGate, passEndGate } from "./billing/pass-end-gate.js";
 import { passOutreach } from "./billing/pass-outreach.js";
 import { PassReach } from "./billing/pass-reach.js";
+import { PassRefunder } from "./billing/pass-refunds.js";
 import { Passes } from "./billing/pass-service.js";
+import { passTimerHandlers } from "./billing/pass-timers.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
+import type { PassPrompt } from "./billing/stripe.js";
 import { StripePayments } from "./billing/stripe.js";
 import type { PlanLinks, ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
@@ -48,7 +52,7 @@ import {
 } from "./dealers/directory.js";
 import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
 import { FakeSiteReader } from "./dealers/fake-site.js";
-import { DealerNewsDesk } from "./dealers/news.js";
+import { DealerNewsDesk, newsWaitsOnPacing } from "./dealers/news.js";
 import type { DealerOutreach } from "./dealers/outreach.js";
 import { OwnSiteReader } from "./dealers/own-site.js";
 import { QuoteStore } from "./dealers/quote-store.js";
@@ -268,6 +272,11 @@ export interface Ambaron {
    * are handed to the router.
    */
   housekeeping(): Promise<{
+    /** How many Buying Passes that had run out were ended (docs/pass.md). */
+    passEnds: number;
+    /** How many live passes a failure of ours kept from every dealer were refunded. */
+    passFailures: number;
+    refundDeadlines: number;
     timers: { planned: number; raised: number };
     /** The scheduled check of buyers' searches (docs/searches.md). */
     checks: CheckPass;
@@ -460,6 +469,29 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   const listingSweep = new ListingSweep({ db, clock });
 
+  // How Ambaron is paid for Plus and the Buying Pass, and how a pass is refunded. Built before the
+  // outbox, which sends a pass's refund through the refunder. Not PAY_ON_BEHALF, which is the
+  // agent paying for the buyer.
+  const paymentsMode = paymentsFrom(config);
+  const fakePayments = paymentsMode === "stand-in" ? new FakePayments() : undefined;
+  let payments: PaymentsAdapter | undefined = fakePayments;
+  if (paymentsMode === "stripe") {
+    // loadConfig lets PAYMENTS=stripe through only with all four Stripe settings.
+    if (!config.STRIPE_SECRET_KEY || !config.STRIPE_PRICE_PLUS || !config.STRIPE_WEBHOOK_SECRET) {
+      throw new SettingsError("PAYMENTS=stripe needs all of the STRIPE_ settings");
+    }
+    payments = new StripePayments({
+      secretKey: config.STRIPE_SECRET_KEY,
+      pricePlus: config.STRIPE_PRICE_PLUS,
+      pricePass: config.STRIPE_PRICE_PASS,
+      returnUrl: config.PUBLIC_BASE_URL,
+      ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+    });
+  }
+  // A made-up checkout would take a buyer's word for a payment that never happened.
+  if (fakePayments && config.AMBARON_ENV === "production") {
+    throw new SettingsError("production needs PAYMENTS to be stripe or unset");
+  }
   // Safety recalls, in the manner of listings: NHTSA when RECALLS says so, the stand-in's
   // made-up answers outside production, and nothing in production unless NHTSA is named.
   // loadConfig refuses RECALLS=stand-in in production, and this refuses it again here.
@@ -518,6 +550,17 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The dealer channel asks the Buying Pass this when an email to a dealer is claimed for
     // sending: yes only while the buyer's pass is live, read on the database's clock.
     dealerOutreach,
+    // A Buying Pass's refund is sent by reading the pass's own payment (docs/pass.md).
+    refunds: new PassRefunder({
+      db,
+      clock,
+      payments,
+      marginMinutes: config.PASS_REFUND_REPLAY_MARGIN_MINUTES,
+    }),
+    // Waits on counsel: off unless set, and nothing turns it on (docs/pass.md, rule 14).
+    moneyNoticesAfterStop: config.PASS_NOTICES_AFTER_STOP === "on",
+    // Pacing holds a notice about money as it holds dealers' news: the one function decides both.
+    passTextsWaitOnPacing: (tx, input) => newsWaitsOnPacing(tx, input, pacingSettings),
     // The dealer list (docs/dealers.md): the day's cap asked again at the claim, and a bounce or
     // a complaint that came before an email's row applied once the row is stored.
     dealerEmailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,
@@ -581,27 +624,6 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     flags: config,
   });
 
-  // How Ambaron is paid for Plus. Not PAY_ON_BEHALF, which is the agent paying for the buyer.
-  const paymentsMode = paymentsFrom(config);
-  const fakePayments = paymentsMode === "stand-in" ? new FakePayments() : undefined;
-  let payments: PaymentsAdapter | undefined = fakePayments;
-  if (paymentsMode === "stripe") {
-    // loadConfig lets PAYMENTS=stripe through only with all four Stripe settings.
-    if (!config.STRIPE_SECRET_KEY || !config.STRIPE_PRICE_PLUS || !config.STRIPE_WEBHOOK_SECRET) {
-      throw new SettingsError("PAYMENTS=stripe needs all of the STRIPE_ settings");
-    }
-    payments = new StripePayments({
-      secretKey: config.STRIPE_SECRET_KEY,
-      pricePlus: config.STRIPE_PRICE_PLUS,
-      pricePass: config.STRIPE_PRICE_PASS,
-      returnUrl: config.PUBLIC_BASE_URL,
-      ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
-    });
-  }
-  // A made-up checkout would take a buyer's word for a payment that never happened.
-  if (fakePayments && config.AMBARON_ENV === "production") {
-    throw new SettingsError("production needs PAYMENTS to be stripe or unset");
-  }
   const billing = new Billing({
     db,
     outbox,
@@ -643,6 +665,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     billing,
     settings: config,
     reachMin: config.PASS_REACH_MIN,
+    // The live text is held by pacing only as newsWaitsOnPacing says.
+    pacing: pacingSettings,
     reach: new PassReach({
       db,
       desk: listings,
@@ -662,9 +686,20 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // The welcome comes after the opt-out words, so "stop" as a first text is not welcomed, and
   // before the allowance, so the first text is welcomed whatever the month's count says.
   const gates: readonly MessageGate[] = overrides.gates ?? [
+    // First of all, on every message but an opt-out word: the buyer is told what about their
+    // Buying Pass they were not told while Ambaron was silent or asleep (docs/pass.md, rule 14).
+    heldNoticesGate({ ...gateDeps, db, settings: config }),
     optOutGate({ ...gateDeps, db }),
     ...(overrides.welcome === false ? [] : [welcomeGate(gateDeps)]),
     helpGate(gateDeps),
+    // The buyer's YES or NO to the question before a Buying Pass ends: before the allowance, so a
+    // buyer past their month's messages can still end a pass (docs/pass.md).
+    passEndGate({
+      ...gateDeps,
+      db,
+      settings: config,
+      afterEnd: (customerId) => passes.workOwed(customerId),
+    }),
     allowanceGate({ ...gateDeps, plans, commands }),
   ];
   // A dealer's run (docs/dealers.md, "A dealer's run"): the owner's gate and class desk, and the
@@ -722,7 +757,21 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     recallLookupsAtSave: config.RECALL_LOOKUPS_AT_SAVE,
     flags: config,
     longDistance: config,
-    timers: new TimerHandlers({ outbox, clock, settings: timerSettings, pacing: pacingSettings }),
+    timers: new TimerHandlers({
+      outbox,
+      clock,
+      settings: timerSettings,
+      // The notice before a Buying Pass ends and the text once it has (docs/pass.md).
+      pacing: pacingSettings,
+      more: passTimerHandlers({
+        outbox,
+        clock,
+        settings: timerSettings,
+        pass: config,
+        db,
+        pacing: pacingSettings,
+      }),
+    }),
     alerts,
     billing,
     plans,
@@ -746,6 +795,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     settings: timerSettings,
     ingest,
     idle: { askDays: config.IDLE_ASK_DAYS, pauseDays: config.IDLE_PAUSE_DAYS },
+    passTimers: { noticeDays: config.PASS_ENDING_NOTICE_DAYS },
     pacing: pacingSettings,
   });
   const searchCheck = new SearchCheck({
@@ -763,7 +813,22 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // first, oldest first, so the sweeps below see its texts. Never to a buyer who said STOP.
     await dealerNewsPass();
     const done = {
-      // First, so that a text a timer wrote down in this pass is seen by the sweeps below.
+      // Before the timer pass, so the text that tells the buyer their pass has ended is planned
+      // in this same housekeeping (docs/pass.md, rule 7).
+      passEnds: await passStep("ending the passes that have run out", () =>
+        passes.endExpired(),
+      ).finally(beat),
+      // Passes a failure of ours kept from every dealer are cancelled and refunded (docs/pass.md).
+      passFailures: await passStep("refunding the passes a failure of ours kept from dealers", () =>
+        passes.refundOurFailures(),
+      ).finally(beat),
+      // Refunds whose outcome is still not known as the key's day runs out go to the owner,
+      // with no provider call (docs/pass.md, rule 12).
+      refundDeadlines: await passStep("handing unknown refunds to the owner at the deadline", () =>
+        passes.refundDeadlines(),
+      ).finally(beat),
+      // First of the rest, so that a text a timer wrote down in this pass is seen by the sweeps
+      // below.
       timers: await timerSweep.run().finally(beat),
       // Beside the timer pass: a check of a search is code alone, and may raise an event.
       checks: await searchCheck.run().finally(beat),
@@ -794,6 +859,20 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       plans: await reconcileAsks("plans", () => billing.reconcile()).finally(beat),
       passes: await reconcileAsks("passes", () => passes.reconcile()).finally(beat),
     };
+  };
+  // A failure of one of the Buying Pass's steps is logged and leaves the rest of housekeeping
+  // to run, as the scheduled pass runs every few minutes: each step is keyed and under the
+  // buyer's lock, so the next housekeeping does what this one could not.
+  const passStep = async (what: string, run: () => Promise<number>): Promise<number> => {
+    try {
+      return await run();
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `pass: ${what} failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+      return 0;
+    }
   };
   // A failure is logged in fixed words and leaves the rest of housekeeping to go on: each step
   // here is safe to run again at the next pass.
@@ -1008,7 +1087,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
             webhookSecret,
             provider: payments.name,
             buyerFor: (change: ProviderChange) => billing.buyerFor(change),
-            passFor: (prompt: { eventId: string; sessionId: string }) => passes.passFor(prompt),
+            passFor: (prompt: PassPrompt) => passes.passFor(prompt),
             cardSetups: {
               buyerOf: (providerCustomerId: string) =>
                 billing.buyerOfProviderCustomer(providerCustomerId),
