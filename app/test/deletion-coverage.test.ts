@@ -1,0 +1,128 @@
+// Every table that holds a customer's id is covered by a buyer's deletion (docs/deletion.md, "The
+// rows"), asked of the migrated database itself and not of a list written by hand: a new table
+// with a customer id, or a new foreign key to customers, fails here until it is in the deletion's
+// declared list or is named below as an exception with its reason.
+
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { systemRun } from "../src/db/scope.js";
+import { PASS_TABLES } from "../src/deletion/door.js";
+import { DELETION_ORDER } from "../src/deletion/rows.js";
+import { rowsOf } from "./deletion-fixtures.js";
+import { freshDatabase, type TestDatabase } from "./helpers.js";
+
+let database: TestDatabase;
+beforeAll(async () => {
+  database = await freshDatabase();
+});
+afterAll(async () => {
+  await database.close();
+});
+
+/**
+ * The one exception, written out by name: the Buying Pass's ten older tables. They hang off
+ * customers with no cascade and a stored quote refuses a delete by every role, so a buyer with a
+ * row in any of them is refused before anything changes. The Buying Pass stream lifts this, by a
+ * cascade of its own, before a pass is sold.
+ */
+const REFUSED_NOT_DELETED = [
+  "passes",
+  "dealer_threads",
+  "dealer_emails",
+  "dealer_quotes",
+  "dealer_quote_lines",
+  "pass_dealers",
+  "dealer_send_receipts",
+  "dealer_future_questions",
+  "dealer_optins",
+  "dealer_suppression_sources",
+];
+
+/** The deletion's own row: its customer_id has no foreign key and is set to null when it is done. */
+const THE_DELETIONS_OWN = "deletions";
+
+async function ask<Row>(query: ReturnType<typeof sql>): Promise<Row[]> {
+  return rowsOf<Row>(await systemRun(database.db, (tx) => tx.execute(query)));
+}
+
+describe("the tables a buyer's deletion covers", () => {
+  it("takes every table with a customer id or a key to customers from the database, and covers each", async () => {
+    const withColumn = await ask<{ table: string }>(sql`
+      select table_name as table from information_schema.columns
+       where table_schema = 'public' and column_name = 'customer_id'`);
+    const keys = await ask<{ table: string; action: string }>(sql`
+      select c.conrelid::regclass::text as table, c.confdeltype::text as action
+        from pg_constraint c
+       where c.contype = 'f' and c.confrelid = 'public.customers'::regclass`);
+    const tables = new Set([
+      ...withColumn.map((row) => row.table),
+      ...keys.map((row) => row.table),
+    ]);
+    // The list is long enough to mean something.
+    expect(tables.size).toBeGreaterThan(25);
+    const listed = new Set(DELETION_ORDER.map((entry) => entry.table));
+    const cascading = new Set(keys.filter((key) => key.action === "c").map((key) => key.table));
+    const uncovered = [...tables].filter(
+      (table) =>
+        !listed.has(table) &&
+        !REFUSED_NOT_DELETED.includes(table) &&
+        !cascading.has(table) &&
+        table !== THE_DELETIONS_OWN,
+    );
+    expect(uncovered).toEqual([]);
+    // The exception is the door's own list, and no table is both refused and deleted.
+    expect([...PASS_TABLES].sort()).toEqual([...REFUSED_NOT_DELETED].sort());
+    expect(REFUSED_NOT_DELETED.filter((table) => listed.has(table))).toEqual([]);
+    // pass_asks goes by its cascade, as the database says, and is not in the list.
+    expect(keys.filter((key) => key.table === "pass_asks")).toEqual([
+      { table: "pass_asks", action: "c" },
+    ]);
+    expect(listed.has("pass_asks")).toBe(false);
+    // Only pass_asks cascades: any other cascade would delete rows the list does not name.
+    expect([...cascading]).toEqual(["pass_asks"]);
+  });
+
+  it("names only real tables, each once, ending with customers", async () => {
+    const real = new Set(
+      (
+        await ask<{ table: string }>(sql`
+          select table_name as table from information_schema.tables
+           where table_schema = 'public' and table_type = 'BASE TABLE'`)
+      ).map((row) => row.table),
+    );
+    const names = DELETION_ORDER.map((entry) => entry.table);
+    expect(names.filter((name) => !real.has(name))).toEqual([]);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.at(-1)).toBe("customers");
+    expect(DELETION_ORDER.at(-1)?.found).toBe("id");
+    // Only listing_calls is kept, with both of its ids taken off.
+    expect(DELETION_ORDER.filter((entry) => entry.does !== "delete")).toEqual([
+      {
+        table: "listing_calls",
+        found: "customer_id",
+        does: { unlink: ["customer_id", "search_id"] },
+      },
+    ]);
+  });
+
+  it("deletes each table before every table its foreign keys point at, as the database's keys say", async () => {
+    const keys = await ask<{ child: string; parent: string }>(sql`
+      select c.conrelid::regclass::text as child, c.confrelid::regclass::text as parent
+        from pg_constraint c
+       where c.contype = 'f'`);
+    const position = new Map(DELETION_ORDER.map((entry, at) => [entry.table, at]));
+    const deleted = new Set(
+      DELETION_ORDER.filter((entry) => entry.does === "delete").map((entry) => entry.table),
+    );
+    const wrong = keys.filter((key) => {
+      const [child, parent] = [position.get(key.child), position.get(key.parent)];
+      // A table that points at itself (a replaced search) is deleted in one statement.
+      if (child === undefined || parent === undefined || key.child === key.parent) {
+        return false;
+      }
+      // A kept row must have let go of its parent before the parent is deleted.
+      return deleted.has(key.parent) && child > parent;
+    });
+    expect(wrong).toEqual([]);
+  });
+});

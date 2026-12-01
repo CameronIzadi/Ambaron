@@ -10,6 +10,7 @@ import { ensureCustomerConversation } from "../src/db/queries.js";
 import { actions, customers } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { lastTextKey } from "../src/deletion/closing.js";
+import { Deletions } from "../src/deletion/deletions.js";
 import { LAST_TEXT } from "../src/deletion/wording.js";
 import {
   type Buyer,
@@ -39,14 +40,28 @@ async function lastText(h: Harness, deletionId: string) {
   return row;
 }
 
-/** The deletion's id, from a deletion held after its last text by the step that follows it. */
-async function deleted(h: Harness, buyer: Buyer): Promise<string> {
-  const answer = await h.ambaron.deletions.deleteBuyer(buyer.customerId);
-  if (answer.status === "refused" || answer.status === "not_found") {
-    throw new Error(`expected a deletion, got ${answer.status}`);
-  }
-  expect(answer).not.toMatchObject({ waitingOn: "last_text" });
-  return answer.deletionId;
+/**
+ * Deletes the buyer, and answers the last text's stored state as the step left it, read just after
+ * that step moved the job on and before the rows went: "none" when nothing was recorded.
+ */
+async function deleted(h: Harness, buyer: Buyer): Promise<string | undefined> {
+  let state: string | undefined;
+  const deletions = new Deletions({
+    db: h.ambaron.db,
+    clock: h.clock,
+    vault: h.ambaron.vault,
+    outbox: h.ambaron.outbox,
+    payments: h.ambaron.fakePayments,
+    log: () => {},
+    afterStep: async (step, deletionId) => {
+      if (step === "last_text") {
+        state = (await lastText(h, deletionId))?.status ?? "none";
+      }
+    },
+  });
+  const answer = await deletions.deleteBuyer(buyer.customerId);
+  expect(answer).toMatchObject({ status: "deleted" });
+  return state;
 }
 
 describe("the last text", () => {
@@ -54,17 +69,18 @@ describe("the last text", () => {
     const h = deletionApp(database);
     const buyer = await textedBuyer(h);
     const before = h.messaging.bodies(buyer.phone).length;
-    const id = await deleted(h, buyer);
+    expect(await deleted(h, buyer)).toBe("sent");
     expect(h.messaging.bodies(buyer.phone).slice(before)).toEqual([LAST_TEXT]);
     expect(LAST_TEXT).toBe(
       "Your Ambaron data is deleted and your account is closed. Thanks for trying Ambaron.",
     );
-    await h.ambaron.deletions.deleteBuyer(buyer.customerId);
+    expect(await h.ambaron.deletions.deleteBuyer(buyer.customerId)).toEqual({
+      status: "not_found",
+    });
     h.clock.advanceMinutes(10);
     await h.ambaron.outbox.sweepApproved();
     await h.ambaron.outbox.sweepStuck();
     expect(h.messaging.bodies(buyer.phone).slice(before)).toEqual([LAST_TEXT]);
-    expect(id).toBeTruthy();
   });
 
   it("is not recorded for a buyer who said STOP", async () => {
@@ -77,8 +93,7 @@ describe("the last text", () => {
         .where(eq(customers.id, buyer.customerId)),
     );
     const sent = h.messaging.sent.length;
-    const id = await deleted(h, buyer);
-    expect(await lastText(h, id)).toBeUndefined();
+    expect(await deleted(h, buyer)).toBe("none");
     expect(h.messaging.sent.length).toBe(sent);
   });
 
@@ -88,8 +103,7 @@ describe("the last text", () => {
       const buyer = await textedBuyer(h);
       h.messaging.mode = mode;
       const attempts = h.messaging.attempts;
-      const id = await deleted(h, buyer);
-      expect((await lastText(h, id))?.status).toBe(mode === "refuse" ? "failed" : "unknown");
+      expect(await deleted(h, buyer)).toBe(mode === "refuse" ? "failed" : "unknown");
       expect(h.messaging.attempts).toBe(attempts + 1);
       h.messaging.mode = "ok";
       await h.ambaron.deletions.deleteBuyer(buyer.customerId);

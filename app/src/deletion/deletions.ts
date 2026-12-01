@@ -19,6 +19,7 @@ import { customerScope, systemRun } from "../db/scope.js";
 import type { Vault } from "../secrets/vault.js";
 import { lastTextKey, standingOf } from "./closing.js";
 import { closeDoor, hasPassRows } from "./door.js";
+import { deleteRows } from "./rows.js";
 import { LAST_TEXT } from "./wording.js";
 
 /** A step of the job a deletion may wait at. */
@@ -47,8 +48,13 @@ export interface DeletionsDeps {
   outbox: Outbox;
   /** The payment provider's adapter, or undefined when payments are off. */
   payments: PaymentsAdapter | undefined;
-  /** Where the job's fixed lines go. console.warn when left out. */
+  /** Where the job's fixed lines go. console.info when left out. */
   log?: ((line: string) => void) | undefined;
+  /**
+   * Told after each step has moved the job on and its transaction has committed. For tests of a
+   * crash between steps, which throw from it. Nothing else may pass it.
+   */
+  afterStep?: ((step: WaitingStep, deletionId: string) => void | Promise<void>) | undefined;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -120,6 +126,7 @@ export class Deletions {
       if (!moved) {
         return { status: "started", deletionId, waitingOn: row.step };
       }
+      await this.deps.afterStep?.(row.step, deletionId);
     }
     // Not reached: the last step moves the job to done.
     return { status: "started", deletionId, waitingOn: "rows" };
@@ -132,10 +139,31 @@ export class Deletions {
         return this.providerStep(row);
       case "last_text":
         return this.lastTextStep(row);
+      case "rows":
+        return this.rowsStep(row);
       default:
-        // The rows come in the next commit.
         return false;
     }
+  }
+
+  /**
+   * The rows (docs/deletion.md, "The rows"): every row of the buyer's in one owner transaction, and
+   * the deletion marked done in it. A Buying Pass row, which the closed door cannot let in, leaves
+   * everything as it was and the step waiting.
+   */
+  private async rowsStep(row: DeletionRow): Promise<boolean> {
+    const answer = await systemRun(this.deps.db, (tx) =>
+      deleteRows(tx, {
+        customerId: row.customerId,
+        deletionId: row.id,
+        now: this.deps.clock.now(),
+      }),
+    );
+    if (answer === "pass_rows") {
+      return this.wait(row, "pass_rows");
+    }
+    this.log(doneLine(row.id));
+    return true;
   }
 
   /**
@@ -328,7 +356,7 @@ export class Deletions {
   }
 
   private log(line: string): void {
-    (this.deps.log ?? console.warn)(line);
+    (this.deps.log ?? console.info)(line);
   }
 }
 
@@ -356,6 +384,7 @@ export const WAITING_REASONS = [
   "provider_refused",
   "provider_outcome_unknown",
   "last_text_sending",
+  "pass_rows",
 ] as const;
 
 export type WaitingReason = (typeof WAITING_REASONS)[number];
@@ -378,6 +407,11 @@ function refusalWord(error: unknown): WaitingReason {
 /** The one line logged when a step comes to wait for a new reason. */
 export function waitingLine(deletionId: string, step: DeletionStep, reason: string): string {
   return `deletion ${deletionId}: waits at the ${step} step: ${reason}`;
+}
+
+/** The one line logged when a deletion's rows are gone. */
+export function doneLine(deletionId: string): string {
+  return `deletion ${deletionId}: done, every row of the buyer's is gone`;
 }
 
 /** The plain rows of a query, whichever driver ran it. */
