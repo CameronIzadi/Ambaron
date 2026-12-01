@@ -1,5 +1,7 @@
-// The waitlist's routes (docs/signup-cap.md): the state form on the waitlist page, and the link
-// of an invitation from the list. The answer to a full sign-up is POST /signup's own, in
+// The sign-up cap's routes (docs/signup-cap.md): the state form on the page for a full sign-up,
+// at /pilot/state and not under /waitlist, which is the Buying Pass's waitlist's, and the link of
+// an invitation from the cap's list. With no cap set no row exists, so both answer as a link that
+// does not work. The answer to a full sign-up is POST /signup's own, in
 // src/http/account.ts. Pages are from src/account/waitlist-pages.ts, and everything that touches
 // the database is in src/account/waitlist.ts.
 
