@@ -41,27 +41,29 @@ const SENT_ID = /^[A-Za-z0-9-]{10,100}$/;
  * The error types taken as a definite refusal with nothing sent, each with the HTTP status SES
  * documents for it and our own word. SendEmail's own seven, and the common error types that say
  * the request was turned down for its input, its credentials or the account, as the dealer
- * adapter takes them.
+ * adapter takes them. The numeric codes are the dealer adapter's own for the same types
+ * (src/dealers/ses.ts), so one number means one refusal across both.
  */
-const REFUSALS: Readonly<Record<string, { status: number; word: OwnerMailRefusal }>> = {
-  BadRequestException: { status: 400, word: "bad_request" },
-  MessageRejected: { status: 400, word: "message_rejected" },
-  MailFromDomainNotVerifiedException: { status: 400, word: "mail_from_not_verified" },
-  AccountSuspendedException: { status: 400, word: "account_suspended" },
-  SendingPausedException: { status: 400, word: "sending_paused" },
-  LimitExceededException: { status: 400, word: "limit_exceeded" },
-  NotFoundException: { status: 404, word: "not_found" },
-  ValidationError: { status: 400, word: "validation_error" },
-  MalformedHttpRequestException: { status: 400, word: "malformed_request" },
-  UnknownOperationException: { status: 404, word: "unknown_operation" },
-  NotAuthorized: { status: 401, word: "not_authorized" },
-  AccessDeniedException: { status: 403, word: "access_denied" },
-  ExpiredTokenException: { status: 403, word: "expired_token" },
-  IncompleteSignature: { status: 403, word: "incomplete_signature" },
-  UnrecognizedClientException: { status: 403, word: "unrecognized_client" },
-  OptInRequired: { status: 403, word: "opt_in_required" },
-  RequestEntityTooLargeException: { status: 413, word: "too_large" },
-};
+const REFUSALS: Readonly<Record<string, { status: number; word: OwnerMailRefusal; code: number }>> =
+  {
+    BadRequestException: { status: 400, word: "bad_request", code: 1 },
+    MessageRejected: { status: 400, word: "message_rejected", code: 2 },
+    MailFromDomainNotVerifiedException: { status: 400, word: "mail_from_not_verified", code: 3 },
+    AccountSuspendedException: { status: 400, word: "account_suspended", code: 4 },
+    SendingPausedException: { status: 400, word: "sending_paused", code: 5 },
+    LimitExceededException: { status: 400, word: "limit_exceeded", code: 6 },
+    NotFoundException: { status: 404, word: "not_found", code: 9 },
+    ValidationError: { status: 400, word: "validation_error", code: 7 },
+    MalformedHttpRequestException: { status: 400, word: "malformed_request", code: 8 },
+    UnknownOperationException: { status: 404, word: "unknown_operation", code: 10 },
+    NotAuthorized: { status: 401, word: "not_authorized", code: 11 },
+    AccessDeniedException: { status: 403, word: "access_denied", code: 12 },
+    ExpiredTokenException: { status: 403, word: "expired_token", code: 13 },
+    IncompleteSignature: { status: 403, word: "incomplete_signature", code: 14 },
+    UnrecognizedClientException: { status: 403, word: "unrecognized_client", code: 15 },
+    OptInRequired: { status: 403, word: "opt_in_required", code: 16 },
+    RequestEntityTooLargeException: { status: 413, word: "too_large", code: 17 },
+  };
 
 /** The fields of an answer that name an error. A success names none of them. */
 const ERROR_FIELDS = ["__type", "Error", "error", "code", "Code", "message"] as const;
@@ -82,7 +84,10 @@ export function readSesAnswer(
   status: number,
   errorHeader: string | null,
   body: unknown,
-): { kind: "sent" } | { kind: "refused"; word: OwnerMailRefusal } | { kind: "unknown" } {
+):
+  | { kind: "sent" }
+  | { kind: "refused"; word: OwnerMailRefusal; status: number; code: number }
+  | { kind: "unknown" } {
   if (status === 200) {
     const id = isRecord(body) ? body.MessageId : undefined;
     const namesError = isRecord(body) && ERROR_FIELDS.some((field) => Object.hasOwn(body, field));
@@ -105,7 +110,7 @@ export function readSesAnswer(
   }
   const refusal = Object.hasOwn(REFUSALS, type) ? REFUSALS[type] : undefined;
   if (refusal && refusal.status === status && isRecord(body) && !Object.hasOwn(body, "MessageId")) {
-    return { kind: "refused", word: refusal.word };
+    return { kind: "refused", word: refusal.word, status, code: refusal.code };
   }
   return { kind: "unknown" };
 }
@@ -183,7 +188,7 @@ export class SesOwnerMail implements OwnerMail {
       return;
     }
     if (read.kind === "refused") {
-      throw new OwnerMailRefused(read.word);
+      throw new OwnerMailRefused(read.word, { status: read.status, code: read.code });
     }
     throw new Error(
       `HTTP ${status} is not a clear answer from SES, so it is not known whether the owner's email went out`,

@@ -23,7 +23,8 @@ export class FakeOwnerMail implements OwnerMail {
   async send(email: OwnerEmail): Promise<void> {
     this.asked.push({ ...email });
     if (this.answer.kind === "refuse") {
-      throw new OwnerMailRefused(this.answer.word);
+      // The stand-in's refusal: HTTP 400, and code 0, which no real provider's refusal has.
+      throw new OwnerMailRefused(this.answer.word, { status: 400, code: 0 });
     }
     if (this.answer.kind === "unknown") {
       throw new Error("the stand-in does not say whether the owner's email went out");

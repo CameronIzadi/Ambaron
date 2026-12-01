@@ -63,12 +63,23 @@ export type OwnerMailRefusal =
 
 /**
  * A refusal the provider documents as one, with nothing sent. Any other error from `send` means
- * the outcome is unknown, and the email is never sent again.
+ * the outcome is unknown, and the email is never sent again. As every adapter's error, it carries
+ * fixed wording, the HTTP status and our own numeric code (AGENTS.md, "Settings"), beside our
+ * word for it, which is all that is stored or logged.
  */
 export class OwnerMailRefused extends DefiniteFailure {
   override readonly name: string = "OwnerMailRefused";
-  constructor(readonly reason: OwnerMailRefusal) {
-    super(`the mail provider refused the owner's email and nothing went out (${reason})`);
+  readonly status: number;
+  readonly code: number;
+  constructor(
+    readonly reason: OwnerMailRefusal,
+    details: { status: number; code: number },
+  ) {
+    super(
+      `the mail provider refused the owner's email and nothing went out: HTTP ${details.status}, code ${details.code}`,
+    );
+    this.status = details.status;
+    this.code = details.code;
   }
 }
 

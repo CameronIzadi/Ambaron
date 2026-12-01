@@ -156,19 +156,20 @@ describe("the owner's email through SES", () => {
   });
 
   it("reads each documented refusal as a definite failure with our word, and nothing of SES's own", async () => {
-    const cases: [string, number, string][] = [
-      ["AccountSuspendedException", 400, "account_suspended"],
-      ["BadRequestException", 400, "bad_request"],
-      ["LimitExceededException", 400, "limit_exceeded"],
-      ["MailFromDomainNotVerifiedException", 400, "mail_from_not_verified"],
-      ["MessageRejected", 400, "message_rejected"],
-      ["NotFoundException", 404, "not_found"],
-      ["SendingPausedException", 400, "sending_paused"],
-      ["AccessDeniedException", 403, "access_denied"],
-      ["UnrecognizedClientException", 403, "unrecognized_client"],
-      ["ValidationError", 400, "validation_error"],
+    // The type, its status, our word and our numeric code (the dealer adapter's, for one type).
+    const cases: [string, number, string, number][] = [
+      ["AccountSuspendedException", 400, "account_suspended", 4],
+      ["BadRequestException", 400, "bad_request", 1],
+      ["LimitExceededException", 400, "limit_exceeded", 6],
+      ["MailFromDomainNotVerifiedException", 400, "mail_from_not_verified", 3],
+      ["MessageRejected", 400, "message_rejected", 2],
+      ["NotFoundException", 404, "not_found", 9],
+      ["SendingPausedException", 400, "sending_paused", 5],
+      ["AccessDeniedException", 403, "access_denied", 12],
+      ["UnrecognizedClientException", 403, "unrecognized_client", 15],
+      ["ValidationError", 400, "validation_error", 7],
     ];
-    for (const [type, status, word] of cases) {
+    for (const [type, status, word, code] of cases) {
       const said = "Email address is not verified: owner@example.org (secret-detail)";
       for (const where of ["header", "body"] as const) {
         const { calls, fetch } = stubFetch({
@@ -184,6 +185,12 @@ describe("the owner's email through SES", () => {
         expect(error, `${type} ${where}`).toBeInstanceOf(OwnerMailRefused);
         expect(error).toBeInstanceOf(DefiniteFailure);
         expect((error as OwnerMailRefused).reason).toBe(word);
+        // As the adapter rule asks: fixed wording, the status and our numeric code.
+        expect((error as OwnerMailRefused).status).toBe(status);
+        expect((error as OwnerMailRefused).code).toBe(code);
+        expect((error as Error).message).toBe(
+          `the mail provider refused the owner's email and nothing went out: HTTP ${status}, code ${code}`,
+        );
         expect(String((error as Error).message)).not.toContain("secret-detail");
         expect(calls).toHaveLength(1);
       }
