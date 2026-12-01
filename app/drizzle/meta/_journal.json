@@ -183,6 +183,20 @@
       "when": 1796146590157,
       "tag": "0025_dealer_run_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796148407118,
+      "tag": "0026_pass_end",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796148413506,
+      "tag": "0027_pass_end_rights",
+      "breakpoints": true
     }
   ]
 }
