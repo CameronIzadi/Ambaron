@@ -162,9 +162,9 @@ export function createHttpApp(deps: HttpDeps): Hono {
     }
     if (!result.ok) {
       const status = result.reason === "not_found" ? 404 : 409;
-      return c.html(renderResultPage(result.reason), status);
+      return c.html(renderResultPage(result.reason, result.kind), status);
     }
-    return c.html(renderResultPage("approved"));
+    return c.html(renderResultPage("approved", result.kind));
   });
 
   if (deps.inngestHandler) {

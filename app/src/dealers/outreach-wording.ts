@@ -173,8 +173,21 @@ export const OUTREACH_APPROVAL_RESULT = {
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
 
-/** The plan's dealers and the email, in the words the text and the page share. */
-function planParts(input: ApprovalInput) {
+/**
+ * The line that stands for the dealers of a group a text could not list within the texting
+ * provider's limit on one text (`listedAtMost`): "and 3 more, listed on the page". The page lists
+ * every dealer.
+ */
+export function moreOnThePage(count: number): string {
+  return `and ${count} more, listed on the page`;
+}
+
+/**
+ * The plan's dealers and the email, in the words the text and the page share. With
+ * `listedAtMost`, the text lists at most that many dealers, the first group first, and says how
+ * many more each group has (moreOnThePage); the counts in the heads stay the whole plan's.
+ */
+function planParts(input: ApprovalInput, listedAtMost?: number) {
   const named = input.dealers.map((dealer) => ({
     name: cleanLabel(dealer.name, 80) || "A dealer",
     car: cleanLabel(dealer.car, 120) || "the car it has",
@@ -185,8 +198,17 @@ function planParts(input: ApprovalInput) {
   const only = named.length === 1;
   const line = (dealer: (typeof named)[number], position: number) =>
     only ? `${dealer.name}: ${dealer.car}` : `${position}. ${dealer.name}: ${dealer.car}`;
-  const firstLines = first.map((dealer, index) => line(dealer, index + 1));
-  const thenLines = then.map((dealer, index) => line(dealer, first.length + index + 1));
+  const budget = listedAtMost ?? named.length;
+  const firstShown = Math.min(first.length, Math.max(0, budget));
+  const thenShown = Math.min(then.length, Math.max(0, budget - firstShown));
+  const firstLines = [
+    ...first.slice(0, firstShown).map((dealer, index) => line(dealer, index + 1)),
+    ...(first.length > firstShown ? [moreOnThePage(first.length - firstShown)] : []),
+  ];
+  const thenLines = [
+    ...then.slice(0, thenShown).map((dealer, index) => line(dealer, first.length + index + 1)),
+    ...(then.length > thenShown ? [moreOnThePage(then.length - thenShown)] : []),
+  ];
 
   const firstHead = only
     ? "I'll email this dealer about the car it has:"
@@ -250,9 +272,12 @@ function planParts(input: ApprovalInput) {
  * wave, the first email word for word, what follows without asking, the refund while nothing has
  * gone out (left out for a pass a code made free), and the link with its hours. The link is a
  * placeholder the outbox fills at send time (secretPlaceholder), never in the stored text.
+ *
+ * `listedAtMost` lists at most that many dealers and says how many more there are (moreOnThePage),
+ * for a plan too long for one text: the code that makes a plan sets it only then.
  */
-export function approvalText(input: ApprovalInput): string {
-  const parts = planParts(input);
+export function approvalText(input: ApprovalInput, listedAtMost?: number): string {
+  const parts = planParts(input, listedAtMost);
   const hours = input.settings.PASS_APPROVAL_HOURS;
   const cancel =
     input.amountPaidCents > 0
