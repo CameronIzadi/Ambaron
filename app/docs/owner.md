@@ -1,0 +1,117 @@
+# The owner's faults: the contract
+
+How Ambaron tells its owner of something he must act on himself. The code is in `src/owner/`, the table is `owner_faults`, and the command is `npm run faults`. It costs nothing new: the email goes through Amazon SES, the mail provider the app already uses for dealers, and with no provider set the stored list and one log line are all there is.
+
+**What has met a live service.** Nothing. `src/owner/ses-mail.ts` has never met AWS: it was written from AWS's SESv2 API reference for SendEmail and the SES developer guide's pages on the sandbox and on verified identities, read on 1 December 2026, and its tests pass their own `fetch`. No email has been sent to the owner by this code. Keep this paragraph and the notice at the top of `src/owner/ses-mail.ts` true as more is run.
+
+## Rules
+
+1. **A fault is something the owner must act on himself, that code cannot settle.** Not a count, not news, and not something code handles by itself. Each fault is an entry of the closed list in `src/owner/faults.ts`: the fixed sentence he reads, the fixed sentence of what he does, and the kind of its one id. `OwnerFault` is derived from the list, so a name that is not on it does not compile, and `tellOwner` refuses one at run time too.
+2. **What leaves the server for a fault is its name, its two fixed sentences and one internal id.** The id is of one of two kinds, declared by the fault: `id`, the uuid of one of our own rows, or `day`, a calendar day as `YYYY-MM-DD`. Never a phone number, an address, a name, a word a buyer or a dealer wrote, an amount tied to a person, or a provider's id for a person or a payment. `tellOwner` checks the id against its kind and refuses anything else in fixed words, and the table's CHECK refuses any `about` that is not a uuid's shape or a day's shape, even from the owner role. The email is built by `ownerFaultEmail` from the name and the id and nothing else.
+3. **A fault is stored before it is sent, in the same transaction as the fact that makes it a fault.** `tellOwner(tx, { fault, about })` takes the caller's own owner-role transaction, so the two are stored together or not at all. It logs nothing, since that transaction may still roll back. `tellOwnerNow(db, ...)` is for a fault with no transaction of its own to join.
+4. **Once for its name and its id.** The table is unique on (`fault`, `about`), and `tellOwner` inserts with `ON CONFLICT DO NOTHING`: raising the same fault again changes nothing, and that fault's email is never sent a second time.
+5. **One request, and never again after an unknown outcome.** The sender's pass (`src/owner/send.ts`, a step of housekeeping, as the owner role) claims the oldest stored fault in its own transaction, makes the one request after that commits, and records the outcome on that claim. A claim older than five minutes is a send a crash cut off: it becomes `unknown`, with one fixed log line, and is never sent. Nothing here tries anything again a number of times: SendEmail documents no idempotency token, so an unknown outcome is final, and each failure is recorded for its cause.
+6. **At most one email a pass.** Housekeeping runs once a minute, and the SES sandbox allows one message a second, so our own pace is never the reason for a throttle.
+7. **A refusal is stored with the fault that says so, and that one is never emailed.** When the provider refuses an email with nothing sent, the row becomes `refused` with our fixed word for why, and in the same transaction `owner_alerts_refused` is stored about that row's id, as `listed`: the channel is what failed, so it is in the list only.
+8. **The owner's email never goes the way a dealer's goes.** Not through `DealerEmailAdapter`, not through the outbox, not as an `actions` row, and nothing of it in a buyer's thread. `src/owner/ses-mail.ts` is a file of its own and shares nothing with `src/dealers/ses.ts` but the provider.
+9. **With no mail provider set, the list is all there is.** Every stored fault becomes `listed` at the next pass, with one fixed log line that holds its name and nothing else, so a provider set later does not email old faults.
+10. **No run can read or write a fault.** `owner_faults` has no customer id and no link to any table, so a fault outlives the row it is about, a deleted buyer's included. It is closed to the run role as `signups` is: row security on, no policy, `REVOKE ALL` (`test/architecture.test.ts`, `test/db-rights.test.ts`).
+11. **Every log line is fixed words,** with at most the fault's name or our own word for a refusal.
+
+## The list as built
+
+| Fault                          | Its id                               | Raised by                                                                                                                                                                                                                   | What the owner reads                                                                              | What he does                                                                                      |
+| ------------------------------ | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `owner_alerts_refused`         | the refused fault's own row          | the sender's pass, when the provider refused an alert email. Never emailed                                                                                                                                                  | An alert email was refused. Faults are in the list until it is fixed.                             | Check the mail provider's settings and the owner's address, then run npm run faults.              |
+| `dealer_confirmation_not_sent` | the `dealer_optins` row              | `sendDealerConfirmations` in `src/dealers/directory.ts`, in the same transaction as each update that makes a dealer's confirmation `failed` or `unknown`: a claim a crash cut off, six hours unsent, and the send's outcome | A dealership's confirmation email did not go out, or may not have. It needs a new invite.         | Run npm run dealers -- list to see which store and why, and make it a new invite.                 |
+| `listings_budget_reached`      | the UTC day the listings desk counts | the listings desk (`onBudgetReached`, wired in `src/app.ts`), where it logs that the day's cap is reached, once a process a day; the unique key makes it once a day across processes                                        | The day's budget for car listings is used up. Searches and checks are refused until midnight UTC. | Raise LISTINGS_DAILY_BUDGET_CENTS if the spending is expected, or read the log for what spent it. |
+| `deletion_stuck`               | the deletion's                       | nothing yet: the deletion of a buyer's data raises it when it lands                                                                                                                                                         | A buyer's deletion has not finished after an hour.                                                | Run the deletions command to see the step it stopped at, and fix what that step names.            |
+
+Not raised for a dealer's confirmation: one held for Cameron by design (`DEALER_CONFIRM_OTHER_DOMAIN=hold`, or a logged reply held by its own rule), which `npm run dealers -- list` already shows him; and one skipped because the dealer said no, or because the address is on our own mail domain, which a new invite would not fix.
+
+The words are drafts, the owner's to approve.
+
+## How a later piece raises a fault
+
+1. Add its entry to `OWNER_FAULTS` in `src/owner/faults.ts`: its name (lower-case letters and underscores, at most 60), the sentence the owner reads, the sentence of what he does, and the kind of its id. The tests of the email (`test/owner-mail.test.ts`) hold it to its exact text by a loop over the list, with no new test.
+2. Call `tellOwner(tx, { fault, about })` in the owner-role transaction that stores the fact that makes it a fault. Where there is no such transaction, call `tellOwnerNow(db, ...)`.
+3. Add a row to the table above and a test that the fault is stored, once.
+
+No migration is needed: the table holds the name's shape, and the list is code's.
+
+## The states
+
+| State     | Means                                                                                              |
+| --------- | -------------------------------------------------------------------------------------------------- |
+| `stored`  | written, waiting for its email                                                                     |
+| `sending` | claimed by one server's pass, its one request in flight                                            |
+| `sent`    | the provider took it                                                                               |
+| `refused` | the provider refused it with nothing sent, for our word in `refusal`                               |
+| `unknown` | it is not known whether it went out (the outcome, or a crash mid-send), and it is never sent again |
+| `listed`  | in the list only: no mail provider was set at the pass, or it is `owner_alerts_refused`            |
+
+The CHECK holds `refusal` to the `refused` state, `claimed_at` to a claim, and `settled_at` to every final state.
+
+## The email
+
+Subject: `Ambaron fault: <name>`. A plain-text body, written whole by `ownerFaultEmail`:
+
+```
+<the sentence he reads>
+<what he does>
+
+Fault: <name>
+Id: <uuid>            (or "Day: <YYYY-MM-DD>" for a fault about a day)
+
+Every stored fault is listed by npm run faults.
+```
+
+It goes from `OWNER_ALERTS_FROM` to `OWNER_ALERTS_TO`, one address, through one SESv2 SendEmail request (`POST /v2/email/outbound-emails` to `email.<region>.amazonaws.com`, signed for the service `ses`), with no configuration set and no custom header. A 200 with a message id is `sent` (AWS's page says SES can accept a message without sending it, which nothing here can see). SendEmail's documented refusals and the common error types the dealer adapter reads become our words: `account_suspended`, `bad_request`, `limit_exceeded`, `mail_from_not_verified`, `message_rejected`, `not_found`, `sending_paused`, `validation_error`, `malformed_request`, `unknown_operation`, `not_authorized`, `access_denied`, `expired_token`, `incomplete_signature`, `unrecognized_client`, `opt_in_required` and `too_large`; any other `DefiniteFailure` is `refused`. A throttle (`TooManyRequestsException`, 429), a 5xx, a 200 without a message id, a timeout and anything unreadable are unknown.
+
+## Settings
+
+A section of its own, "The owner's alerts", in `src/config.ts` and `.env.example`, checked by `checkOwnerSettings` at the end of `loadConfig`.
+
+- `OWNER_ALERTS`: `off` (the default), `stand-in` (sends nothing; never in production) or `ses`.
+- `OWNER_ALERTS_TO`, the owner's own address, and `OWNER_ALERTS_FROM`, an address that is a verified identity at SES (it may be the same). Each one plain address; both needed with `ses`; refused when the alerts are off; the from address never on `ambaron.com` or a name under it.
+- With `ses`: `SES_REGION`, `SES_ACCESS_KEY_ID` and `SES_SECRET_ACCESS_KEY`. The pilot runs with `DEALER_EMAIL` off, so with `OWNER_ALERTS=ses` and the dealer channel off those three may be given alone; the receiving ones (`SES_INBOUND_BUCKET`, `SES_INBOUND_TOPIC_ARN`, `SES_EVENTS_TOPIC_ARN`, `SES_CONFIGURATION_SET`) are still refused without `DEALER_EMAIL=ses`, and `DEALER_EMAIL=ses` still needs all it needed. With both on, the owner's alerts and the dealer channel sign with the same key, each through its own adapter.
+
+The runbook is `docs/deploy.md`, "The owner's alerts by email".
+
+## The command
+
+`npm run faults`, run by hand from a checkout of the repository, against the database `DATABASE_URL` names (`scripts/faults.ts`, `scripts/faults-lib.ts`). It follows `npm run dealers`: its own smaller settings check (the database's address is all it needs, and production needs `DATABASE_URL`), `--settings <file>` for a file of its own, a first line naming the environment it reads in names only, `runEntryPoint` so no error leaves with its own words, and it never migrates. It prints the stored list, newest first, at most 200:
+
+```
+Reading the owner's faults in production: the database DATABASE_URL names.
+2026-12-01 09:00 UTC  dealer_confirmation_not_sent  (refused)
+  A dealership's confirmation email did not go out, or may not have. It needs a new invite.
+  What to do: Run npm run dealers -- list to see which store and why, and make it a new invite.
+  Id: 3f6c2b1a-9d8e-4f7a-8b6c-5d4e3f2a1b0c
+  Refused by the mail provider: message_rejected
+```
+
+With nothing stored it prints `No fault is stored.` A name a later version took off the list is printed with `This name is not on this version's list of faults.` and its `About:`.
+
+## Tests this contract needs
+
+The list and `tellOwner` (`test/owner-faults.test.ts`): the list's names and sentences; a name not on it fails to compile (`@ts-expect-error`) and is refused at run time; a phone number, an email address, free text, `cus_` and `pi_` ids, a uuid for a day's fault and a day for an id's refused, and the same refused by the database's CHECK past the function; a fault and a transaction that throws after it leave nothing; once for a name and its id. The email and SES (`test/owner-mail.test.ts`): the whole text for every fault on the list, by a loop; the builder's signature; the request's host, path, signature header and exact JSON; each documented refusal as a definite failure with our word, from the header and from the body; a throttle, a 5xx, a 200 without a message id, a timeout and a refusal with the wrong status as unknown. The sender (`test/owner-send.test.ts`): at most one email a pass, the oldest first; once over many passes and repeated raises; never again after an unknown outcome; a crash mid-send made unknown and never sent; a refusal stored with `owner_alerts_refused` as listed and never emailed; the list alone with no provider, and nothing sent later for it; two passes side by side; the wiring in housekeeping, the stand-in, SES with the dealer channel off, and the stand-in refused in production. The raise sites: `test/dealers-list.test.ts` and `test/listings-desk.test.ts`. The settings: `test/config.test.ts`. The command: `test/faults-command.test.ts`. The rights: `test/db-rights.test.ts`, `test/architecture.test.ts`.
+
+## Choices made here that Cameron should confirm
+
+- **The words of every fault**, and the email's frame. The draft for `dealer_confirmation_not_sent` was "did not go out"; it says "did not go out, or may not have", because it is raised for an unknown outcome too.
+- **A throttle is unknown, not a refusal,** as the dealer adapter reads it: no AWS page says in words that a throttled request sent nothing. So a throttled alert is never sent again and stays in the list.
+- **The common error types** (a wrong key, an expired token, access denied) are refusals, as the dealer adapter reads them, so a wrong key stores `owner_alerts_refused`.
+- **The database holds an `about` to a uuid's or a day's shape, not to its fault's kind:** the list is code's, and a CHECK on the kind would need a migration for every new fault.
+- **An address given while the alerts are off is refused,** as a key with nothing to use it is.
+- **A confirmation skipped because the dealer said no, or because the address is on our own domain,** raises no fault.
+- **Five minutes** before a claim is taken for a send a crash cut off.
+
+## Known limits
+
+- Nothing of it has met AWS. The IAM permission's exact name for sending (expected `ses:SendEmail`) was not found on the pages read.
+- A 200 from SES is taken as sent, though AWS says SES can accept a message without sending it.
+- A fault in the stored list is never emailed later: a provider set after a fault was listed, or fixed after a refusal or an unknown outcome, sends nothing for it. The owner reads it with `npm run faults`.
+- At most one email a pass: a burst of faults reaches the owner one a minute.
+- Two servers' passes side by side were run only interleaved on PGlite's one connection; the claim's `SKIP LOCKED` and its conditional update need the real PostgreSQL run to be proved under real concurrency.
+- A desk whose callback failed does not tell the owner again that day in that process.

@@ -30,7 +30,7 @@ Free and Plus go live first. The Buying Pass, dealer email and dealer invites co
 | Linq (exists)              | texting. The free tier carries 20 contacts, which is the size of the pilot; a paid line is $260 a month | free for the pilot                                                                                                                             |
 | Visor (exists)             | car listings                                                                                            | by use, capped each day by `LISTINGS_DAILY_BUDGET_CENTS`                                                                                       |
 | Stripe (exists, test mode) | Plus, and later the Buying Pass                                                                         | Stripe's fees on each payment                                                                                                                  |
-| Amazon Web Services        | dealer email, later                                                                                     | by use; see `docs/dealers.md`                                                                                                                  |
+| Amazon Web Services        | the owner's alerts by email (step 12), and dealer email later                                           | by use; see `docs/dealers.md`                                                                                                                  |
 
 About $27 to $29 a month for the server and the database at launch.
 
@@ -237,6 +237,21 @@ Live mode is the same three settings from Stripe's live side and a second endpoi
 - **The Buying Pass's sales** (`PASS_SALES`). Production refuses to start with it on until dealer outreach is built.
 - **A second Linq line.** One line carries the pilot's 20 contacts free, and about 2,800 buyers when paid for. Nothing in the code shares buyers across lines.
 
+### 12. The owner's alerts by email
+
+Some things only Cameron can fix: a dealer's confirmation email that did not go out, the day's budget for car listings used up, a buyer's deletion that is stuck. The server keeps each in a list, and with this step it also sends him one email for each, through Amazon SES, the mail provider already planned for dealers. It costs nothing new. `docs/owner.md` says what a fault is and what the email holds: the fault's name, two fixed sentences and one id of ours, never anything about a buyer or a dealer.
+
+**This does not wait for dealer email, the domain or Amazon's approval.** From AWS's own pages, read on 1 December 2026: a new SES account is in the "sandbox", where it "can only send mail to verified email addresses and domains", at most 200 messages in 24 hours and one a second; and the address an email comes from has to be verified too. A single email address is verified by clicking the link in the email SES sends to it, with no DNS record. So Cameron verifies his own address and the alerts go from it to it. Sending needs no receiving set-up (SendEmail's page names none), so it works with `DEALER_EMAIL` off.
+
+1. In the AWS console, open Amazon SES in the region the server will use (`us-east-1`, beside the server and the database). Under Configuration, Identities, choose Create identity, then Email address, and enter his own address. SES emails that address a link: click it within 24 hours. The identity then shows as Verified. SES treats the part before the `@` as case-sensitive, so type the address exactly as it will be set.
+2. In IAM, make a user for the server with an access key that is allowed to send email with SES, and nothing more. The permission's exact name was not found on the pages read (it is expected to be `ses:SendEmail`): check it on IAM's own page. The access key id and its secret are shown once. Paste them only into Render.
+3. On the service's Environment page add: `OWNER_ALERTS` with the value `ses`; `SES_REGION` (`us-east-1`); `SES_ACCESS_KEY_ID`; `SES_SECRET_ACCESS_KEY`; `OWNER_ALERTS_TO` and `OWNER_ALERTS_FROM`, both his verified address. Leave the other `SES_` settings out while `DEALER_EMAIL` is `off`: the server refuses them then. Saving starts a deploy.
+4. Later, once `ambaron.ai` is verified in SES as a domain (the dealer email steps), `OWNER_ALERTS_FROM` may become an address on it, such as `alerts@ambaron.ai`, and `OWNER_ALERTS_TO` stays his own. Never an address on `ambaron.com`, which belongs to someone else: the server refuses one.
+
+Check: the settings check lists the six names and passes. Then, from a checkout on his own machine, with a settings file holding `AMBARON_ENV` (`production`) and `DATABASE_URL`, run `npm run faults -- --settings <that file>`. Its first line says which database it reads. Each fault shows its state: `sent` when SES took the email, `refused` with a word when SES turned it down (which word a wrong key or an unverified address gives was not stated on the pages read), `unknown` when it is not known, and `listed` for a fault stored while `OWNER_ALERTS` was off, which is never emailed afterwards. A refused or unknown email is never sent again, so after fixing a setting, read the list rather than wait for a second email. With nothing stored it prints `No fault is stored.`
+
+**Nothing of this has met AWS.** The code was written from AWS's pages and has sent no email.
+
 ## Deploying a new version
 
 `render.yaml` sets `autoDeployTrigger` to `off`: a merge into `main` deploys nothing by itself. Before a deploy, start the checks on GitHub by hand as step 8 says and read their result: deploy only from a commit whose run is green. Then open the service in Render and start a manual deploy of the latest commit. The label of that button was not checked when this was written.
@@ -291,6 +306,7 @@ Everything in this file past the laptop. In particular:
 - **Linq's command for the webhook.** What `linq webhooks create` prints, and whether Linq needs the address to answer when the webhook is made, were not seen. The steps are ordered so that the address answers first.
 - **Render's plan against these steps.** That the 512 MB service gets the step before a deploy and the Shell page was read on Render's pages, not seen.
 - **Node 26.13.1 on Render.** It is the version every test here ran on. If Render cannot install it, the build fails at once and says so: set `NODE_VERSION` in `render.yaml` and the line in `app/.node-version` to Render's own default (24.22.1 on 2026-11-29), and run the tests on that version before deploying.
+- **The owner's alerts through SES** (step 12). No email has been sent to the owner, no address verified for it, and the IAM permission's name is not confirmed.
 - **Whether a setting added by hand survives a later sync of the Blueprint.** Steps 9 and 10 add settings on the Environment page that `render.yaml` does not list. After the next deploy, look that they are still there.
 
 ## Choices made here that Cameron should confirm
