@@ -1878,9 +1878,15 @@ describe("the opt-out words", () => {
       )
     )[0]?.unaskedOffAt;
     expect(kept).toEqual(first);
-    expect(await gate.check({ ...input, message: { ...input.message, body: "hello" } })).toBe(
-      "go_on",
-    );
+    // An ordinary message of another event goes on. (This event's own confirmation is stored, so
+    // the gate would settle any message of it: an event's message never changes.)
+    expect(
+      await gate.check({
+        ...input,
+        eventId: randomUUID(),
+        message: { ...input.message, body: "hello" },
+      }),
+    ).toBe("go_on");
   });
 
   /** The gate's input for one event of this buyer whose whole message is `body`. */

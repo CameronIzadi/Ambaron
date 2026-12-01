@@ -1,7 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { welcomeKey } from "../account/welcome.js";
 import type { Outbox } from "../actions/outbox.js";
-import { optOutTextKey } from "../alerts/store.js";
 import type { AlertFacts, AlertRunner, UnaskedTextsSwitch } from "../alerts/types.js";
 import type { Approvals } from "../approvals/service.js";
 import type { PlanSettings } from "../billing/entitlements.js";
@@ -1205,12 +1204,6 @@ export class Runner {
         .where(and(eq(runs.eventId, ctx.eventId), eq(actions.kind, "message.send")))
         .limit(1);
       if (texts.length > 0) {
-        return undefined;
-      }
-      // turn_off_texts's confirmation is recorded by the owner with no run, so the query above
-      // does not find it: a retry of an event whose earlier try turned texts off, and whose model
-      // this time says nothing, owes the buyer no line either.
-      if (await this.deps.outbox.findByKey(tx, optOutTextKey(ctx.eventId))) {
         return undefined;
       }
       // One key for the event, so a re-run cannot send the line twice.

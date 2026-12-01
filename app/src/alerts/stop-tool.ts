@@ -20,6 +20,14 @@
 
 import { z } from "zod";
 import type { TextStatus, ToolDef, ToolKit, ToolOutput } from "../agent/tools.js";
+import { ClaimLost } from "../db/scope.js";
+
+/**
+ * What the run's record keeps when the confirmation's send threw after the switch was turned off.
+ * Fixed words: no error text, which could hold a provider's or the database's own words.
+ */
+export const CONFIRMATION_DISPATCH_FAILED =
+  "turn_off_texts: the confirmation's send threw after texts were turned off; it is left written down for housekeeping to send";
 
 /**
  * What the model is told when no switch is wired (a test, or an app that hands none): nothing was
@@ -41,18 +49,25 @@ export const TEXTS_ALREADY_OFF: ToolOutput = {
 /**
  * What the model is told once the switch is off, by what became of code's confirmation. Always
  * ok: the switch is off whatever became of the text, as the gate answers `handled` in each case,
- * and a confirmation that failed or could not be confirmed raises no second text. A send in
- * another worker's hands is taken as sent, as reply_to_customer takes it.
+ * and a confirmation that failed or could not be confirmed raises no second text. A send still
+ * in another worker's hands, or left written down for housekeeping, may yet fail, so it is not
+ * called sent.
  */
 export function textsTurnedOff(status: TextStatus): ToolOutput {
   switch (status) {
     case "sent":
     case "already_sent":
-    case "in_progress":
       return {
         ok: true,
         status: "turned_off",
         note: "Code has turned off every text Ambaron sends the buyer first and texted them its own confirmation, which says START turns them back on. The run is over: add nothing to it.",
+      };
+    case "in_progress":
+      return {
+        ok: true,
+        status: "turned_off",
+        text: "being_sent",
+        note: "Code has turned off every text Ambaron sends the buyer first, and its confirmation is being sent. The run is over: add nothing.",
       };
     case "unknown":
       return {
@@ -99,17 +114,30 @@ export function stopTools(kit: ToolKit): ToolDef<any>[] {
         now: ctx.clock.now(),
         claim: ctx.scope.claim,
       });
+      // From here the switch is off and its confirmation, if any, is written down: whatever
+      // happens next, this run owes the buyer nothing more and must not go on to the model.
+      ctx.owedNoLine = true;
       if (done.turned === "already_off") {
         // Answered in silence, as the gate answers a second STOP: the buyer was told once.
-        ctx.owedNoLine = true;
         return TEXTS_ALREADY_OFF;
       }
       // Through the kit, so the run's own bookkeeping of texts is kept as for any text. A second
       // call for the same event (a retry of the event, or a call after one that failed) finds
       // the first text by its key and sends nothing twice.
-      const status = await kit.dispatchText(ctx, done.text);
-      ctx.owedNoLine = true;
-      return textsTurnedOff(status);
+      try {
+        return textsTurnedOff(await kit.dispatchText(ctx, done.text));
+      } catch (error) {
+        if (error instanceof ClaimLost) {
+          // Another run owns the event now: the whole run stops, as executeTool lets it.
+          throw error;
+        }
+        // A throw here (the database failing while the send is marked) would otherwise reach
+        // executeTool as a tool failure, and the model would be asked again after texts were
+        // turned off. The confirmation is written down as approved, and housekeeping sends what
+        // was written down and not sent, so the run answers as for a send still on its way.
+        ctx.toolErrors.push(CONFIRMATION_DISPATCH_FAILED);
+        return textsTurnedOff("in_progress");
+      }
     },
   };
   return [turnOffTexts];

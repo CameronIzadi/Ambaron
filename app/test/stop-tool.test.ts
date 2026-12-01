@@ -6,7 +6,7 @@
 
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { call } from "../src/agent/models/scripted.js";
 import { DONE_TEXT, NOTHING_SAID_TEXT } from "../src/agent/runner.js";
 import {
@@ -18,7 +18,9 @@ import {
   toolMarks,
   toolsFor,
 } from "../src/agent/tools.js";
+import { OPT_OUT_TEXT_IN_FLIGHT, optOutGate } from "../src/alerts/opt-out.js";
 import {
+  CONFIRMATION_DISPATCH_FAILED,
   TEXTS_ALREADY_OFF,
   TEXTS_NOT_TURNED_OFF,
   textsTurnedOff,
@@ -27,7 +29,7 @@ import { optOutTextKey, unaskedTextsSwitch } from "../src/alerts/store.js";
 import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "../src/alerts/wording.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
-import { actions, customers, events, searches } from "../src/db/schema.js";
+import { actions, customers, events, runs, searches } from "../src/db/schema.js";
 import { ClaimLost, customerScope, type Scope, systemRun } from "../src/db/scope.js";
 import { freshDatabase, type Harness, harness, newPhone } from "./helpers.js";
 import {
@@ -46,6 +48,7 @@ beforeEach(async () => {
   database = await freshDatabase();
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await database.close();
 });
 
@@ -311,14 +314,19 @@ describe("turn_off_texts", () => {
     ).toHaveLength(1);
   });
 
-  it("owes no fixed line on a retry whose earlier try turned texts off, though this try's model says nothing", async () => {
+  /**
+   * A buyer and one stored, unrun event of theirs whose earlier try turned texts off through the
+   * tool and then failed: the switch is off and the confirmation is recorded under the event's
+   * key, sent or not as `sent` says. The event's message is one the model would answer with
+   * nothing, so a model run would show as a request and a never-silent line.
+   */
+  async function earlierTryTurnedOff(sent: boolean) {
     const h = harness(database, { script, nothingSaidLine: true, queueMode: "manual" });
     const phone = newPhone();
     await h.text(phone, "hi");
     await h.ambaron.inlineQueue?.drain();
     const scope = await h.scopeFor(phone);
     const eventId = await eventOf(await h.text(phone, SAYS_NOTHING));
-    // The earlier try: it turned texts off and its confirmation went out, and then it failed.
     const conversationId = await scope.run((tx) =>
       ensureCustomerConversation(tx, scope.customerId),
     );
@@ -332,14 +340,99 @@ describe("turn_off_texts", () => {
     if (done.turned !== "off") {
       throw new Error("the switch should have turned texts off");
     }
-    await h.ambaron.outbox.dispatch(scope, done.text.id);
-    const sent = h.messaging.sent.length;
+    if (sent) {
+      await h.ambaron.outbox.dispatch(scope, done.text.id);
+    }
+    return { h, phone, scope, eventId, conversationId };
+  }
+
+  it("settles a retry whose earlier try turned texts off and sent the confirmation in the gate: no model, nothing sent", async () => {
+    const { h, scope, eventId } = await earlierTryTurnedOff(true);
+    const asked = h.model.requests.length;
+    const sent = h.messaging.attempts;
     await h.ambaron.inlineQueue?.drain();
     expect(await h.eventStatus(eventId)).toBe("done");
-    expect(h.messaging.sent).toHaveLength(sent);
+    expect(h.model.requests).toHaveLength(asked);
+    expect(h.messaging.attempts).toBe(sent);
     const bodies = (await textsOf(h, scope)).map((text) => text.payload.body);
     expect(bodies).not.toContain(DONE_TEXT);
     expect(bodies).not.toContain(NOTHING_SAID_TEXT);
+    expect(bodies.filter((body) => body === ALERTS_OFF_TEXT)).toHaveLength(1);
+  });
+
+  it("sends, once, the confirmation an earlier try recorded and did not send, asking no model", async () => {
+    const { h, phone, scope, eventId } = await earlierTryTurnedOff(false);
+    const asked = h.model.requests.length;
+    const sent = h.messaging.sent.length;
+    await h.ambaron.inlineQueue?.drain();
+    expect(await h.eventStatus(eventId)).toBe("done");
+    expect(h.model.requests).toHaveLength(asked);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual([ALERTS_OFF_TEXT]);
+    expect(h.messaging.sent.at(-1)?.message).not.toHaveProperty("confirmsOptOut");
+    const [confirmation] = (await textsOf(h, scope)).filter(
+      (text) => text.idempotencyKey === optOutTextKey(eventId),
+    );
+    expect(confirmation?.status).toBe("sent");
+  });
+
+  it("fails the try while another worker holds that confirmation's send, then answers handled once it has settled", async () => {
+    const { h, scope, eventId, conversationId } = await earlierTryTurnedOff(false);
+    const gate = optOutGate({
+      outbox: h.ambaron.outbox,
+      clock: h.clock,
+      config: h.ambaron.config,
+      db: h.ambaron.db,
+    });
+    const input = {
+      scope,
+      eventId,
+      message: {
+        id: randomUUID(),
+        conversationId,
+        channel: "imessage" as const,
+        body: SAYS_NOTHING,
+        createdAt: h.clock.now(),
+      },
+    };
+    let second: unknown;
+    h.messaging.whileSending = async () => {
+      h.messaging.whileSending = undefined;
+      // A second worker with the same event, while the first is still at the provider.
+      second = await gate.check(input).then(
+        (answer) => answer,
+        (error: unknown) => error,
+      );
+    };
+    expect(await gate.check(input)).toBe("handled");
+    expect(second).toBeInstanceOf(Error);
+    expect((second as Error).message).toBe(OPT_OUT_TEXT_IN_FLIGHT);
+    expect(await gate.check(input)).toBe("handled");
+    expect(h.messaging.bodies().filter((body) => body === ALERTS_OFF_TEXT)).toHaveLength(1);
+  });
+
+  it("lets an ordinary message with no such text go on to the model as before", async () => {
+    const { h, phone, scope } = await setup();
+    const conversationId = await scope.run((tx) =>
+      ensureCustomerConversation(tx, scope.customerId),
+    );
+    const gate = optOutGate({
+      outbox: h.ambaron.outbox,
+      clock: h.clock,
+      config: h.ambaron.config,
+      db: h.ambaron.db,
+    });
+    const message = {
+      id: randomUUID(),
+      conversationId,
+      channel: "imessage" as const,
+      body: SAYS_NOTHING,
+      createdAt: h.clock.now(),
+    };
+    expect(await gate.check({ scope, eventId: randomUUID(), message })).toBe("go_on");
+    const asked = h.model.requests.length;
+    await h.text(phone, "hi");
+    expect(h.model.requests.length).toBeGreaterThan(asked);
+    expect(await offAt(h, scope)).toBeNull();
   });
 
   it("writes nothing from a run whose claim was taken", async () => {
@@ -432,6 +525,62 @@ describe("turn_off_texts", () => {
       expect(JSON.stringify(answer), status).not.toMatch(/\d/);
     }
     expect(TEXTS_ALREADY_OFF.note).toMatch(/nothing was sent/);
+    // A send in another worker's hands may yet fail, so it is not called sent.
+    expect(textsTurnedOff("in_progress")).toEqual({
+      ok: true,
+      status: "turned_off",
+      text: "being_sent",
+      note: "Code has turned off every text Ambaron sends the buyer first, and its confirmation is being sent. The run is over: add nothing.",
+    });
+  });
+
+  it("ends the run when the confirmation's send throws after texts were turned off, and leaves the text for housekeeping", async () => {
+    const { h, phone, scope } = await setup({ nothingSaidLine: true });
+    const dispatch = vi.spyOn(h.ambaron.outbox, "dispatch");
+    dispatch.mockRejectedValueOnce(new Error("the database went away"));
+    const asked = h.model.requests.length;
+    const sent = h.messaging.sent.length;
+    const eventId = await eventOf(await h.text(phone, BLOWING_UP));
+    // The model is not asked again, and no line of the runner's goes out.
+    expect(h.model.requests).toHaveLength(asked + 1);
+    expect(await h.eventStatus(eventId)).toBe("done");
+    expect(await offAt(h, scope)).toEqual(h.clock.now());
+    expect(h.messaging.sent).toHaveLength(sent);
+    const ours = (await textsOf(h, scope)).filter(
+      (text) => text.idempotencyKey === optOutTextKey(eventId),
+    );
+    expect(ours.map((text) => text.status)).toEqual(["approved"]);
+    const bodies = (await textsOf(h, scope)).map((text) => text.payload.body);
+    expect(bodies).not.toContain(DONE_TEXT);
+    expect(bodies).not.toContain(NOTHING_SAID_TEXT);
+    const [run] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select({ outcome: runs.outcome }).from(runs).where(eq(runs.eventId, eventId)),
+    );
+    expect(run?.outcome).toContain(CONFIRMATION_DISPATCH_FAILED);
+    expect(run?.outcome).not.toContain("the database went away");
+    // Housekeeping sends what was written down and not sent, once.
+    h.clock.advanceMinutes(1);
+    await h.ambaron.outbox.sweepApproved(0);
+    expect(h.messaging.bodies(phone).slice(sent)).toEqual([ALERTS_OFF_TEXT]);
+  });
+
+  it("answers as for a send on its way when the dispatch throws, and lets ClaimLost go up", async () => {
+    const { h, scope } = await setup();
+    const dispatch = vi.spyOn(h.ambaron.outbox, "dispatch");
+    dispatch.mockRejectedValueOnce(new Error("the database went away"));
+    const ctx = await contextFor(h, scope);
+    expect(await executeTool(ctx, "turn_off_texts", "{}")).toEqual(textsTurnedOff("in_progress"));
+    expect(ctx.owedNoLine).toBe(true);
+    expect(ctx.toolErrors).toEqual([CONFIRMATION_DISPATCH_FAILED]);
+
+    dispatch.mockRejectedValueOnce(new ClaimLost("another run holds the event"));
+    const other = await contextFor(h, scope);
+    // Texts are off already, so turn them on again for a second write to dispatch.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.update(customers).set({ unaskedOffAt: null }).where(eq(customers.id, scope.customerId)),
+    );
+    await expect(executeTool(other, "turn_off_texts", "{}")).rejects.toBeInstanceOf(ClaimLost);
+    expect(other.toolErrors).toEqual([]);
   });
 
   it("leaves the gate's own words to the gate, with no model run and the override as before", async () => {

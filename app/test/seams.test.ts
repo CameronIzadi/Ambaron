@@ -472,19 +472,25 @@ describe("the gates before a buyer's text starts a model run", () => {
     const config = loadConfig({} as NodeJS.ProcessEnv);
     const h = harness(database, { script: replyOnce("hi") });
     const deps = { outbox: h.ambaron.outbox, clock: h.clock, config, db: h.ambaron.db };
-    const input = { message: { body: "is the CR-V still there?" } } as GateInput;
     expect(optOutGate(deps).name).toBe("opt-out");
     expect(
       allowanceGate({ ...deps, plans: h.ambaron.billing, commands: new WholeMessageCommands() })
         .name,
     ).toBe("allowance");
-    expect(await optOutGate(deps).check(input)).toBe("go_on");
     // With the app's own gates, an ordinary text is answered by the model as before, and
     // "stop" is settled by the opt-out gate with no model asked. The gate's own tests are in
     // test/alerts.test.ts, and the allowance gate's in test/billing-allowance.test.ts.
     const phone = newPhone();
     await h.text(phone, "hello");
     expect(h.messaging.bodies(phone)).toEqual(["hi"]);
+    // An ordinary message of an event with no confirmation of its own stored goes on. The gate
+    // looks that up in the buyer's scope (a retry after turn_off_texts, test/stop-tool.test.ts).
+    const input = {
+      scope: await h.scopeFor(phone),
+      eventId: randomUUID(),
+      message: { body: "is the CR-V still there?" },
+    } as GateInput;
+    expect(await optOutGate(deps).check(input)).toBe("go_on");
     const asked = h.model.requests.length;
     await h.text(phone, "stop");
     expect(h.messaging.bodies(phone)).toEqual(["hi", ALERTS_OFF_TEXT]);

@@ -7,13 +7,17 @@
 // the write and the text are keyed from the event's id, so a retry changes nothing twice. A
 // second opt-out word while they are already off records no text (setUnaskedTexts).
 //
+// It also settles a retry of an event whose earlier try turned texts off through turn_off_texts,
+// from that try's confirmation stored under the same key (settleToolStop), so no model is asked
+// again for it.
+//
 // It does not pause the buyer's searches: the check and the idle question already skip a buyer
 // whose unasked texts are off, so "start" has nothing to restore.
 
 import type { GateDeps, MessageGate } from "../agent/gates.js";
 import { wholeMessage } from "../billing/allowance.js";
 import type { Db } from "../db/client.js";
-import { setUnaskedTexts } from "./store.js";
+import { optOutTextKey, setUnaskedTexts } from "./store.js";
 import { OPT_IN_WORDS, OPT_OUT_PHRASES, OPT_OUT_WORDS, plainMessage } from "./wording.js";
 
 /**
@@ -36,7 +40,7 @@ export function optOutGate(deps: GateDeps & { db: Db }): MessageGate {
     async check(input) {
       const way = readOptOut(input.message.body);
       if (!way) {
-        return "go_on";
+        return settleToolStop(deps, input);
       }
       const text = await setUnaskedTexts(deps.db, deps.outbox, {
         customerId: input.scope.customerId,
@@ -63,6 +67,33 @@ export function optOutGate(deps: GateDeps & { db: Db }): MessageGate {
       return "handled";
     },
   };
+}
+
+/**
+ * A message the gate does not read may still be one an earlier try of this same event turned
+ * texts off for, through turn_off_texts, before that try failed. A gate must give the same answer
+ * for the same event, from the stored outcome of a text keyed from the event's id (AGENTS.md,
+ * "Gates"), and the tool keys its confirmation exactly as the gate keys its own (optOutTextKey).
+ * So the retry is settled here as the gate settles a retry of its own words: the text is sent if
+ * it is still waiting (one already sent is skipped), the try fails while another worker holds the
+ * send, and the event is handled. It asks no model, sends nothing new, owes no never-silent line
+ * and shares no contact card. With no such text the message goes on, as before.
+ */
+async function settleToolStop(
+  deps: GateDeps,
+  input: Parameters<MessageGate["check"]>[0],
+): Promise<"handled" | "go_on"> {
+  const key = optOutTextKey(input.eventId);
+  const earlier = await input.scope.run((tx) => deps.outbox.findByKey(tx, key));
+  if (!earlier) {
+    return "go_on";
+  }
+  await deps.outbox.dispatch(input.scope, earlier.id);
+  const after = await input.scope.run((tx) => deps.outbox.findByKey(tx, key));
+  if (after?.status === "approved" || after?.status === "sending") {
+    throw new Error(OPT_OUT_TEXT_IN_FLIGHT);
+  }
+  return "handled";
 }
 
 /** Why a try of the opt-out gate failed: its confirmation is still being sent elsewhere. */
