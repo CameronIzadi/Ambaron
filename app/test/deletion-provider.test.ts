@@ -7,13 +7,14 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { billingAccounts } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
-import { Deletions, waitingLine } from "../src/deletion/deletions.js";
+import { waitingLine } from "../src/deletion/deletions.js";
 import {
   type Buyer,
   bindProviderCustomer,
   customerRow,
   deletionApp,
   deletionRow,
+  deletionsOf,
   payments,
   textedBuyer,
 } from "./deletion-fixtures.js";
@@ -111,14 +112,7 @@ describe("the payment provider's step", () => {
       const lines: string[] = [];
       const h = deletionApp(database);
       const { buyer, cus } = await boundBuyer(h);
-      const deletions = new Deletions({
-        db: h.ambaron.db,
-        clock: h.clock,
-        vault: h.ambaron.vault,
-        outbox: h.ambaron.outbox,
-        payments: h.ambaron.fakePayments,
-        log: (line) => lines.push(line),
-      });
+      const deletions = deletionsOf(h, { log: (line) => lines.push(line) });
       payments(h).deleteOutcome = { kind: "refuse", status, code: 7 };
       const order = watch(h);
       order.push("carry");
@@ -221,14 +215,7 @@ describe("the payment provider's step", () => {
   it("waits with payments off for a buyer with a provider customer on record, and deletes nothing around the provider", async () => {
     const h = deletionApp(database);
     const { buyer } = await boundBuyer(h);
-    const off = new Deletions({
-      db: h.ambaron.db,
-      clock: h.clock,
-      vault: h.ambaron.vault,
-      outbox: h.ambaron.outbox,
-      payments: undefined,
-      log: () => {},
-    });
+    const off = deletionsOf(h, { payments: undefined });
     const answer = await off.deleteBuyer(buyer.customerId);
     expect(answer).toMatchObject({ status: "started", waitingOn: "provider" });
     if (answer.status === "started") {

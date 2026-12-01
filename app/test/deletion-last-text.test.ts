@@ -10,12 +10,12 @@ import { ensureCustomerConversation } from "../src/db/queries.js";
 import { actions, customers } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { lastTextKey } from "../src/deletion/closing.js";
-import { Deletions } from "../src/deletion/deletions.js";
 import { LAST_TEXT } from "../src/deletion/wording.js";
 import {
   type Buyer,
   deletionApp,
   deletionRow,
+  deletionsOf,
   payments,
   textedBuyer,
 } from "./deletion-fixtures.js";
@@ -46,13 +46,7 @@ async function lastText(h: Harness, deletionId: string) {
  */
 async function deleted(h: Harness, buyer: Buyer): Promise<string | undefined> {
   let state: string | undefined;
-  const deletions = new Deletions({
-    db: h.ambaron.db,
-    clock: h.clock,
-    vault: h.ambaron.vault,
-    outbox: h.ambaron.outbox,
-    payments: h.ambaron.fakePayments,
-    log: () => {},
+  const deletions = deletionsOf(h, {
     afterStep: async (step, deletionId) => {
       if (step === "last_text") {
         state = (await lastText(h, deletionId))?.status ?? "none";

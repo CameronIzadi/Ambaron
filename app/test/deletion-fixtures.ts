@@ -10,6 +10,7 @@ import type { Database } from "../src/db/client.js";
 import { deletions } from "../src/db/schema/live.js";
 import { customers } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
+import { Deletions, type DeletionsDeps } from "../src/deletion/deletions.js";
 import { type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 
 /** An app whose model answers each text once, with the stand-in providers. */
@@ -59,6 +60,23 @@ export async function holdAtProvider(h: Harness, buyer: Buyer): Promise<string> 
   const cus = await bindProviderCustomer(h, buyer);
   payments(h).failing = true;
   return cus;
+}
+
+/**
+ * A deletion job of the harness's own pieces, built as the app builds it, with what a test changes:
+ * its log, the payments adapter, or the hook a crash test throws from.
+ */
+export function deletionsOf(h: Harness, over: Partial<DeletionsDeps> = {}): Deletions {
+  return new Deletions({
+    db: h.ambaron.db,
+    clock: h.clock,
+    vault: h.ambaron.vault,
+    outbox: h.ambaron.outbox,
+    payments: h.ambaron.fakePayments,
+    stuckMinutes: h.ambaron.config.DELETION_STUCK_MINUTES,
+    log: () => {},
+    ...over,
+  });
 }
 
 /** The deletion rows, as the owner reads them. */

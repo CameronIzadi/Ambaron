@@ -6,16 +6,19 @@
 // This file is among those allowed systemRun (test/architecture.test.ts): the deletion reads and
 // writes across the buyer's tables as the owner, and its own table has no right for the run role.
 
-import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { type PaymentsAdapter, PaymentsError } from "../billing/payments.js";
+import { failureText } from "../config.js";
 import type { Clock } from "../core/clock.js";
+import { eachWithProgress } from "../core/progress.js";
 import type { Db } from "../db/client.js";
 import { ensureCustomerConversation, lockCustomer } from "../db/queries.js";
 import { type DeletionStep, deletions } from "../db/schema/live.js";
 import { actions, billingAccounts, customers } from "../db/schema.js";
 import { customerScope, systemRun } from "../db/scope.js";
+import { tellOwner } from "../owner/tell.js";
 import type { Vault } from "../secrets/vault.js";
 import { lastTextKey, standingOf } from "./closing.js";
 import { closeDoor, hasPassRows } from "./door.js";
@@ -48,6 +51,10 @@ export interface DeletionsDeps {
   outbox: Outbox;
   /** The payment provider's adapter, or undefined when payments are off. */
   payments: PaymentsAdapter | undefined;
+  /** DELETION_STUCK_MINUTES: how long a deletion may take before the owner is told, once. */
+  stuckMinutes: number;
+  /** Told after each deletion a housekeeping pass carries on, that housekeeping has moved on. */
+  onProgress?: (() => void) | undefined;
   /** Where the job's fixed lines go. console.info when left out. */
   log?: ((line: string) => void) | undefined;
   /**
@@ -105,6 +112,80 @@ export class Deletions {
         .limit(1);
       return buyer ? { allowed: true, plan: buyer.plan } : { allowed: false, reason: "not_found" };
     });
+  }
+
+  /**
+   * Housekeeping's pass (docs/deletion.md, "Carrying on"). Each unfinished deletion, oldest first
+   * and at most CARRIED_PER_PASS, is carried on from its step; one that fails is logged in fixed
+   * words and the rest go on, so one buyer's waiting never holds up another's. Then every unfinished
+   * deletion past DELETION_STUCK_MINUTES that the owner has not been told of is marked and told of,
+   * once, in one transaction. Then a finished deletion's row, with its phone hash, is deleted thirty
+   * days after it was done.
+   */
+  async continueAll(): Promise<DeletionPass> {
+    const done: DeletionPass = { carried: 0, finished: 0, stuck: 0, removed: 0 };
+    const open = await systemRun(this.deps.db, (tx) =>
+      tx
+        .select({ id: deletions.id })
+        .from(deletions)
+        .where(ne(deletions.step, "done"))
+        .orderBy(asc(deletions.requestedAt), asc(deletions.id))
+        .limit(CARRIED_PER_PASS),
+    );
+    for (const row of eachWithProgress(open, this.deps.onProgress)) {
+      try {
+        const answer = await this.carryOn(row.id);
+        done.carried += 1;
+        if (answer.status === "deleted") {
+          done.finished += 1;
+        }
+      } catch (error) {
+        this.log(carryFailedLine(row.id, error));
+      }
+    }
+    done.stuck = await this.tellStuck();
+    done.removed = await this.removeFinished();
+    return done;
+  }
+
+  /**
+   * Marks every unfinished deletion asked more than DELETION_STUCK_MINUTES ago, and not yet marked,
+   * and tells the owner of each in the same transaction: the fault and the fact that makes it one
+   * are stored together or not at all (docs/owner.md). Once: a marked deletion is never told of
+   * again, and it is still carried on at every pass.
+   */
+  private async tellStuck(): Promise<number> {
+    const now = this.deps.clock.now();
+    const before = new Date(now.getTime() - this.deps.stuckMinutes * 60_000);
+    return systemRun(this.deps.db, async (tx) => {
+      const marked = await tx
+        .update(deletions)
+        .set({ stuckAt: now })
+        .where(
+          and(
+            ne(deletions.step, "done"),
+            isNull(deletions.stuckAt),
+            lt(deletions.requestedAt, before),
+          ),
+        )
+        .returning({ id: deletions.id });
+      for (const row of marked) {
+        await tellOwner(tx, { fault: "deletion_stuck", about: row.id });
+      }
+      return marked.length;
+    });
+  }
+
+  /** Deletes each finished deletion's row, with its phone hash, thirty days after it was done. */
+  private async removeFinished(): Promise<number> {
+    const until = new Date(this.deps.clock.now().getTime() - KEPT_AFTER_DONE_MS);
+    const removed = await systemRun(this.deps.db, (tx) =>
+      tx
+        .delete(deletions)
+        .where(and(eq(deletions.step, "done"), lte(deletions.doneAt, until)))
+        .returning({ id: deletions.id }),
+    );
+    return removed.length;
   }
 
   /**
@@ -370,6 +451,32 @@ interface DeletionRow {
 
 /** The steps after the door, in order. */
 const STEP_ORDER: readonly WaitingStep[] = ["provider", "last_text", "rows"];
+
+/**
+ * How many unfinished deletions one housekeeping pass carries on: each may wait on the payment
+ * provider, and the rest are carried on at the next pass, a minute later.
+ */
+export const CARRIED_PER_PASS = 5;
+
+/** How long a finished deletion's row, and the keyed hash of the number in it, is kept. */
+export const KEPT_AFTER_DONE_MS = 30 * 24 * 60 * 60_000;
+
+/** What one pass of continueAll did. */
+export interface DeletionPass {
+  /** Deletions carried on. */
+  carried: number;
+  /** Of those, the ones that finished. */
+  finished: number;
+  /** Deletions the owner was told of this pass. */
+  stuck: number;
+  /** Finished deletions' rows deleted after thirty days. */
+  removed: number;
+}
+
+/** The one line logged when a deletion could not be carried on: its id, fixed words, the error's class. */
+export function carryFailedLine(deletionId: string, error: unknown): string {
+  return `deletion ${deletionId}: could not be carried on, and the next housekeeping carries it on (${failureText(error)})`;
+}
 
 /**
  * Our fixed words for why a step waits (docs/deletion.md, "Why a step waits"). Never a provider's

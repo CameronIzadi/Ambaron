@@ -55,7 +55,7 @@ import { S3MailStore, SesDealerEmail } from "./dealers/ses.js";
 import type { SesInboundOptions } from "./dealers/ses-inbound.js";
 import { agentNameFault, type DealerSiteReader } from "./dealers/site.js";
 import { SnsVerifier } from "./dealers/sns.js";
-import { Deletions } from "./deletion/deletions.js";
+import { type DeletionPass, Deletions } from "./deletion/deletions.js";
 import { Router } from "./events/router.js";
 import type { InboundEvent } from "./events/types.js";
 import { createHttpApp } from "./http/app.js";
@@ -268,6 +268,8 @@ export interface Ambaron {
     plans: ReconcilePass;
     /** The same for the Buying Pass's checkouts (docs/pass.md). */
     passes: ReconcilePass;
+    /** Buyers' deletions carried on, the owner told of, and removed (docs/deletion.md). */
+    deletions: DeletionPass;
     stuck: number;
     /** How many held reports of bounces and complaints were applied (docs/dealers.md). */
     reports: number;
@@ -595,7 +597,15 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     settings: config,
     onProgress: beat,
   });
-  const deletions = new Deletions({ db, clock, vault, outbox, payments });
+  const deletions = new Deletions({
+    db,
+    clock,
+    vault,
+    outbox,
+    payments,
+    stuckMinutes: config.DELETION_STUCK_MINUTES,
+    onProgress: beat,
+  });
   // The reader of dealers' sites: one for the app, which the reach shown before paying reads with.
   const siteReader = overrides.siteReader ?? siteReaderFrom(config);
   const passes = new Passes({
@@ -747,6 +757,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The dealer list (docs/dealers.md): the confirmation emails recorded and not sent, which
     // wait while the channel is off.
     await dealerListPass().finally(beat);
+    // Buyers' deletions (docs/deletion.md): each unfinished one carried on, the owner told of one
+    // that has not finished in time, and a finished one's row removed after thirty days. Before the
+    // owner's faults, so a fault it stores is emailed in this same pass.
+    const deleting = await deletionPass().finally(beat);
     // The owner's faults (docs/owner.md): at most one email a pass, or the stored list alone.
     await ownerFaultsPass().finally(beat);
     // Last: the asks of the payment provider that are owed (docs/billing.md, rule 12). Each may
@@ -755,6 +769,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The Buying Pass's checkouts are asked about in the same step and by the same rules.
     return {
       ...done,
+      deletions: deleting,
       plans: await reconcileAsks("plans", () => billing.reconcile()).finally(beat),
       passes: await reconcileAsks("passes", () => passes.reconcile()).finally(beat),
     };
@@ -797,6 +812,17 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       console.error(
         `dealers: the dealer list's step of housekeeping failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
       );
+    }
+  };
+  const deletionPass = async (): Promise<DeletionPass> => {
+    try {
+      return await deletions.continueAll();
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `deletion: the step of housekeeping that carries deletions on failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+      return { carried: 0, finished: 0, stuck: 0, removed: 0 };
     }
   };
   const ownerFaultsPass = async () => {
