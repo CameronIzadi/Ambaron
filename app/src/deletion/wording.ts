@@ -2,6 +2,13 @@
 // approve: nothing here is model output.
 
 /**
+ * The one text a deleted buyer is sent, before their rows go, unless they said STOP. Fixed, and
+ * sent once whatever becomes of it.
+ */
+export const LAST_TEXT =
+  "Your Ambaron data is deleted and your account is closed. Thanks for trying Ambaron.";
+
+/**
  * What the account page may show when `deleteBuyer` or `check` answers `has_pass_rows`: the buyer
  * has a row in one of the Buying Pass's tables, which this build cannot delete.
  */

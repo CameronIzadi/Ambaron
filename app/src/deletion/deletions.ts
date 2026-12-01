@@ -8,15 +8,18 @@
 
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { Outbox } from "../actions/outbox.js";
+import { allowMessageToCustomer } from "../agent/policy.js";
 import { type PaymentsAdapter, PaymentsError } from "../billing/payments.js";
 import type { Clock } from "../core/clock.js";
 import type { Db } from "../db/client.js";
+import { ensureCustomerConversation, lockCustomer } from "../db/queries.js";
 import { type DeletionStep, deletions } from "../db/schema/live.js";
-import { billingAccounts, customers } from "../db/schema.js";
-import { systemRun } from "../db/scope.js";
+import { actions, billingAccounts, customers } from "../db/schema.js";
+import { customerScope, systemRun } from "../db/scope.js";
 import type { Vault } from "../secrets/vault.js";
-import { standingOf } from "./closing.js";
+import { lastTextKey, standingOf } from "./closing.js";
 import { closeDoor, hasPassRows } from "./door.js";
+import { LAST_TEXT } from "./wording.js";
 
 /** A step of the job a deletion may wait at. */
 export type WaitingStep = Exclude<DeletionStep, "done">;
@@ -127,8 +130,10 @@ export class Deletions {
     switch (row.step) {
       case "provider":
         return this.providerStep(row);
+      case "last_text":
+        return this.lastTextStep(row);
       default:
-        // The steps after the provider's come in the next commits.
+        // The rows come in the next commit.
         return false;
     }
   }
@@ -205,6 +210,70 @@ export class Deletions {
       return this.wait(row, refusalWord(error));
     }
     return this.advance(row, "last_text");
+  }
+
+  /**
+   * The last text (docs/deletion.md, "The last text"). None for a buyer who said STOP: the texting
+   * provider would refuse it, and our own answer to STOP promised no more texts. Otherwise one fixed
+   * text, recorded once under a key made from the deletion's id and sent at once; whatever becomes
+   * of it, the step is done and it is never sent again. While another worker is sending it, the
+   * step waits. It is the one text the outbox lets through for a closing buyer.
+   */
+  private async lastTextStep(row: DeletionRow): Promise<boolean> {
+    const key = lastTextKey(row.id);
+    const found = await systemRun(this.deps.db, async (tx) => {
+      const [buyer] = await tx
+        .select({ unaskedOffAt: customers.unaskedOffAt })
+        .from(customers)
+        .where(eq(customers.id, row.customerId))
+        .limit(1);
+      const [text] = await tx
+        .select({ id: actions.id, status: actions.status })
+        .from(actions)
+        .where(eq(actions.idempotencyKey, key))
+        .limit(1);
+      return { saidStop: !buyer || buyer.unaskedOffAt !== null, text };
+    });
+    if (!found.text && found.saidStop) {
+      return this.advance(row, "rows");
+    }
+    const scope = customerScope(this.deps.db, row.customerId);
+    let text = found.text;
+    if (!text) {
+      // The buyer's thread is found in their own scope: as the owner, the same question would look
+      // across every customer's messages.
+      const conversationId = await scope.run((tx) =>
+        ensureCustomerConversation(tx, row.customerId),
+      );
+      text = await systemRun(this.deps.db, async (tx) => {
+        await lockCustomer(tx, row.customerId);
+        const { action } = await this.deps.outbox.record(tx, {
+          customerId: row.customerId,
+          kind: "message.send",
+          idempotencyKey: key,
+          payload: { conversationId, body: LAST_TEXT, notice: true },
+          status: "approved",
+          grant: allowMessageToCustomer("the fixed last text of a buyer's deletion"),
+        });
+        return { id: action.id, status: action.status };
+      });
+    }
+    if (text.status === "approved") {
+      await this.deps.outbox.dispatch(scope, text.id);
+      const textId = text.id;
+      const [now] = await systemRun(this.deps.db, (tx) =>
+        tx
+          .select({ id: actions.id, status: actions.status })
+          .from(actions)
+          .where(eq(actions.id, textId))
+          .limit(1),
+      );
+      text = now ?? text;
+    }
+    if (text.status === "approved" || text.status === "sending") {
+      return this.wait(row, "last_text_sending");
+    }
+    return this.advance(row, "rows");
   }
 
   private async read(deletionId: string): Promise<DeletionRow | undefined> {
@@ -286,6 +355,7 @@ export const WAITING_REASONS = [
   "provider_rate_limited",
   "provider_refused",
   "provider_outcome_unknown",
+  "last_text_sending",
 ] as const;
 
 export type WaitingReason = (typeof WAITING_REASONS)[number];
