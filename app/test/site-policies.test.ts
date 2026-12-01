@@ -263,7 +263,9 @@ describe("what the two pages say of the Buying Pass's waitlist", () => {
     const privacy = await page("/privacy");
     expect(privacy).toContain("<strong>An entry on the Buying Pass waitlist</strong>");
     // The harness runs with the loader's default, 730 days.
-    expect(privacy).toContain("or after two years at the latest");
+    // Said as the other periods are: housekeeping deletes it at its next pass after that age.
+    expect(privacy).toContain("or two years after you joined.");
+    expect(privacy).not.toContain("two years at the latest");
     expect(privacy).toContain(`It is deleted ${NOTIFIED_KEEP_DAYS} days after that email`);
     expect(privacy).toContain('<a class="kt-link" href="/waitlist">waitlist page</a>');
     expect(await page("/terms")).toContain('<a class="kt-link" href="/waitlist">waitlist</a>');
