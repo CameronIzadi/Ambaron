@@ -587,6 +587,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     billing,
     settings: config,
     reachMin: config.PASS_REACH_MIN,
+    // The live text is held by pacing only as newsWaitsOnPacing says.
+    pacing: pacingSettings,
     reach: new PassReach({
       db,
       desk: listings,
@@ -682,7 +684,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       settings: timerSettings,
       // The notice before a Buying Pass ends and the text once it has (docs/pass.md).
       pacing: pacingSettings,
-      more: passTimerHandlers({ outbox, clock, settings: timerSettings, pass: config, db }),
+      more: passTimerHandlers({
+        outbox,
+        clock,
+        settings: timerSettings,
+        pass: config,
+        db,
+        pacing: pacingSettings,
+      }),
     }),
     alerts,
     billing,

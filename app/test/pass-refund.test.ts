@@ -21,6 +21,7 @@ import {
   PASS_DISPUTED_TEXT,
   PASS_REFUNDED_AT_PROVIDER_TEXT,
   passLiveCatchUpText,
+  passLiveText,
   refundGoneThroughText,
 } from "../src/billing/pass-wording.js";
 import {
@@ -31,10 +32,11 @@ import {
 } from "../src/billing/payments.js";
 import { StripePayments } from "../src/billing/stripe.js";
 import type { Database } from "../src/db/client.js";
-import { lockCustomer } from "../src/db/queries.js";
+import { ensureCustomerConversation, lockCustomer } from "../src/db/queries.js";
 import { passes, passNotices } from "../src/db/schema/pass.js";
-import { actions, customers } from "../src/db/schema.js";
+import { actions, conversations, customers, type ProviderHealth } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
+import { pacingNow } from "../src/timers/pacing.js";
 import { byBuyerText, freshDatabase, type Harness, harness } from "./helpers.js";
 import { type Buyer, bought, deliver, eventId, fake, passRow } from "./pass-helpers.js";
 
@@ -838,6 +840,113 @@ describe("texts about a pass the buyer did not ask for, and STOP", () => {
       "hi",
     ]);
     expect(refused()).toHaveLength(1);
+  });
+
+  describe("and pacing by the texting provider's word, as newsWaitsOnPacing says", () => {
+    /** The provider's word on the buyer's chat as stored, and a stretch of pacing from `since`. */
+    const setHealth = (
+      h: Harness,
+      customerId: string,
+      status: ProviderHealth,
+      since: Date | null,
+    ) =>
+      systemRun(h.ambaron.db, (tx) =>
+        tx
+          .update(conversations)
+          .set({ providerHealth: status, providerHealthAt: h.clock.now(), pacedSince: since })
+          .where(eq(conversations.customerId, customerId)),
+      );
+
+    /** A stretch that began now, with one alert since it began: the ladder says wait. */
+    async function stretchOnWait(h: Harness, customerId: string, status: ProviderHealth) {
+      h.clock.advanceMinutes(10);
+      const began = h.clock.now();
+      h.clock.advanceMinutes(10);
+      await systemRun(h.ambaron.db, async (tx) => {
+        const conversationId = await ensureCustomerConversation(tx, customerId);
+        const at = new Date(began.getTime() + 60_000);
+        await tx.insert(actions).values({
+          customerId,
+          kind: "message.send",
+          idempotencyKey: `alert-${Math.random()}`,
+          payload: { conversationId, body: "An alert.", notice: true, unasked: true },
+          status: "sent",
+          sentAt: at,
+          createdAt: at,
+          policyReason: allowMessageToCustomer().reason,
+        });
+      });
+      await setHealth(h, customerId, status, began);
+      expect((await ladder(h, customerId)).state, status).toBe("wait");
+    }
+
+    const ladder = (h: Harness, customerId: string) =>
+      systemRun(h.ambaron.db, (tx) =>
+        pacingNow(tx, { customerId, timezone: "America/New_York", now: h.clock.now() }),
+      );
+
+    const liveText = async (h: Harness, who: Bought) =>
+      passLiveText((await passRow(h, who.passId)).endsAt ?? new Date(0), "America/New_York", {
+        PASS_PRICE_DOLLARS: 199,
+        PASS_DAYS: 90,
+      });
+
+    const liveCatchUp = async (h: Harness, who: Bought) =>
+      passLiveCatchUpText(
+        (await passRow(h, who.passId)).endsAt ?? new Date(0),
+        "America/New_York",
+        {
+          PASS_PRICE_DOLLARS: 199,
+          PASS_DAYS: 90,
+        },
+      );
+
+    it("sends the live text on a healthy or an at-risk status in the middle of a stretch, and the ladder counts it", async () => {
+      for (const status of ["healthy", "at_risk"] as const) {
+        const h = harness(database, { script });
+        let from = 0;
+        const who = await bought(h, {}, async (buyer) => {
+          await stretchOnWait(h, buyer.customerId, status);
+          from = h.messaging.bodies(buyer.phone).length;
+        });
+        expect(h.messaging.bodies(who.phone).slice(from).at(-1), status).toBe(
+          await liveText(h, who),
+        );
+        // Two unasked texts since the stretch began: the alert and the live text.
+        expect((await ladder(h, who.customerId)).state, status).toBe("question");
+      }
+    });
+
+    it("keeps the live text unrecorded on a stored critical or opted_out status, and tells it once at the buyer's next text", async () => {
+      for (const status of ["critical", "opted_out"] as const) {
+        const h = harness(database, { script });
+        let from = 0;
+        const who = await bought(h, {}, async (buyer) => {
+          await setHealth(h, buyer.customerId, status, null);
+          from = h.messaging.bodies(buyer.phone).length;
+        });
+        // The offer is the buyer's answer and goes; the live text is kept, not recorded.
+        const offered = h.messaging.bodies(who.phone).slice(from);
+        expect(offered, status).toHaveLength(1);
+        const [kept] = await systemRun(h.ambaron.db, (tx) =>
+          tx
+            .select({ actionId: passNotices.actionId, done: passNotices.done })
+            .from(passNotices)
+            .where(and(eq(passNotices.passId, who.passId), eq(passNotices.kind, "pass_live"))),
+        );
+        expect(kept, status).toEqual({ actionId: null, done: null });
+        await later(h, 60);
+        expect(h.messaging.bodies(who.phone).slice(from), status).toEqual(offered);
+        await h.text(who.phone, "is it on?");
+        await h.text(who.phone, "ok");
+        expect(h.messaging.bodies(who.phone).slice(from), status).toEqual([
+          ...offered,
+          `${HELD_NOTICES_OPENING}\n${await liveCatchUp(h, who)}`,
+          "hi",
+          "hi",
+        ]);
+      }
+    });
   });
 
   it("words the failure-of-ours apology for a STOP buyer with no promise of a later text", () => {

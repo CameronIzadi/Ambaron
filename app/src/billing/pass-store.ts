@@ -39,7 +39,10 @@ import {
 } from "../db/schema/pass.js";
 import { actions, billingAccounts, customers, events, OUR_FAILURE_CODES } from "../db/schema.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
+import { newsWaitsOnPacing } from "../dealers/news.js";
 import type { PassChanged } from "../events/types.js";
+import { DEFAULT_PACING, type PacingSettings } from "../timers/pacing.js";
+import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import type { BuyerPass } from "./entitlements.js";
 import { type PassNoticeFacts, passNoticeStillTrue } from "./pass-notice-truth.js";
 import {
@@ -1648,6 +1651,31 @@ export async function keepNoticeIfStopped(
 }
 
 /**
+ * For the two timers about a pass's end: a text pacing holds (newsWaitsOnPacing, asked where it
+ * would be recorded, or the outbox's claim for a stored critical or opted_out) is kept for the
+ * buyer's catch-up, as for a buyer who said STOP, and the timer is not planned again (docs/pass.md,
+ * rule 9). As the owner under the buyer's lock. Says whether it kept it.
+ */
+export async function keepPassTextForCatchUp(
+  db: Db,
+  input: { customerId: string; passId: string; kind: "pass_ending" | "pass_ended" },
+): Promise<boolean> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const [pass] = await tx
+      .select({ id: passes.id })
+      .from(passes)
+      .where(and(eq(passes.id, input.passId), eq(passes.customerId, input.customerId)))
+      .limit(1);
+    if (!pass) {
+      return false;
+    }
+    await keepPassNotice(tx, input);
+    return true;
+  });
+}
+
+/**
  * For the two timers about a pass's end: a text the texting provider refused, because the buyer
  * opted out there (RecipientOptedOut) or for any other definite reason, is kept for the buyer's
  * catch-up and never offered again by itself, as a notice about money is (docs/pass.md, rule 14)
@@ -2166,6 +2194,8 @@ export async function applyPassAnswer(
     /** When to ask again after an answer that the checkout is still open or processing. */
     again: Date;
     now: Date;
+    /** The ladder of pacing, for newsWaitsOnPacing. Left out, the provider's documented one. */
+    pacing?: PacingSettings | undefined;
   },
 ): Promise<PassApplied> {
   const { present } = input;
@@ -2395,6 +2425,27 @@ export async function applyPassAnswer(
       .from(customers)
       .where(eq(customers.id, input.customerId))
       .limit(1);
+    // Pacing holds it only as newsWaitsOnPacing says, the one place that decides it for dealers'
+    // news and the pass's texts alike: held, it is kept for the catch-up and not recorded, as the
+    // timers' texts are for a buyer who said STOP (docs/pass.md, rule 14).
+    if (
+      await newsWaitsOnPacing(
+        tx,
+        {
+          customerId: input.customerId,
+          timezone: buyer?.timezone ?? DEFAULT_TIMEZONE,
+          now: input.now,
+        },
+        input.pacing ?? DEFAULT_PACING,
+      )
+    ) {
+      await keepPassNotice(tx, {
+        customerId: input.customerId,
+        passId: input.passId,
+        kind: "pass_live",
+      });
+      return { applied: true, status: "live" };
+    }
     // It comes from the provider's delivery, not from the buyer's message: a text the buyer did
     // not ask for, held for STOP and the night and kept for the catch-up (docs/pass.md, rule 14).
     const action = await recordPassNotice(tx, outbox, {

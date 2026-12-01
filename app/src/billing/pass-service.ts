@@ -14,6 +14,7 @@ import { lockDealerKeys } from "../dealers/locks.js";
 import type { PassChanged } from "../events/types.js";
 import type { SearchRow } from "../searches/fields.js";
 import type { Vault } from "../secrets/vault.js";
+import type { PacingSettings } from "../timers/pacing.js";
 import { eventArrival, type ReachCounts, recordPassAskIn, type StoredReach } from "./pass-asks.js";
 import { recordPassDecision } from "./pass-decide.js";
 import { countMembers, type PassReach, type ReachResult } from "./pass-reach.js";
@@ -219,6 +220,8 @@ export interface PassesDeps {
   reach?: PassReach | undefined;
   /** PASS_REACH_MIN. Left out, 2, the setting's default. */
   reachMin?: number | undefined;
+  /** The ladder of pacing, for the live text (newsWaitsOnPacing). Left out, the provider's. */
+  pacing?: PacingSettings | undefined;
 }
 
 export class Passes implements PassEvents, PassLinks {
@@ -693,6 +696,7 @@ export class Passes implements PassEvents, PassLinks {
       settings: this.deps.settings,
       again: minutesFrom(this.deps.clock.now(), OFFER_ASK_AGAIN_MINUTES),
       now: this.deps.clock.now(),
+      pacing: this.deps.pacing,
     });
     return { asked: true, ...result, present };
   }

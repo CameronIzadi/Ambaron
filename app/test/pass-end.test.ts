@@ -5,11 +5,12 @@
 
 import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PASS_TIMER_HELD } from "../src/actions/outbox.js";
+import { PASS_TIMER_HELD, UNASKED_HELD } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { passOutreach } from "../src/billing/pass-outreach.js";
 import { passNoticesOwed, readBuyerPass } from "../src/billing/pass-store.js";
+import { KEPT_FOR_CATCH_UP } from "../src/billing/pass-timers.js";
 import {
   HELD_NOTICES_OPENING,
   PASS_ENDED_TEXT,
@@ -18,9 +19,17 @@ import {
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { dealerThreads, passes } from "../src/db/schema/pass.js";
-import { actions, customers, searches, timers } from "../src/db/schema.js";
+import {
+  actions,
+  conversations,
+  customers,
+  type ProviderHealth,
+  searches,
+  timers,
+} from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { openThread } from "../src/dealers/threads.js";
+import { pacingNow } from "../src/timers/pacing.js";
 import { byBuyerText, freshDatabase, type Harness, harness, newPhone } from "./helpers.js";
 
 let database: Database;
@@ -443,6 +452,158 @@ describe("the texts about a pass's end", () => {
     const due = await waiting(soon, "pass_ended");
     expect((await h.ambaron.outbox.dispatch(scope, due)).status).toBe("sent");
     expect(h.messaging.bodies(phone).slice(before)).toEqual(["a pass's timer text"]);
+  });
+
+  describe("and pacing by the texting provider's word, as newsWaitsOnPacing says", () => {
+    /** The provider's word on the buyer's chat as stored, and a stretch of pacing from `since`. */
+    const setHealth = (
+      h: Harness,
+      customerId: string,
+      status: ProviderHealth,
+      since: Date | null,
+    ) =>
+      systemRun(h.ambaron.db, (tx) =>
+        tx
+          .update(conversations)
+          .set({ providerHealth: status, providerHealthAt: h.clock.now(), pacedSince: since })
+          .where(eq(conversations.customerId, customerId)),
+      );
+
+    /** An alert of the buyer's, sent at this moment: the ladder counts it. */
+    const alertSent = (h: Harness, customerId: string, at: Date) =>
+      systemRun(h.ambaron.db, async (tx) => {
+        const conversationId = await ensureCustomerConversation(tx, customerId);
+        await tx.insert(actions).values({
+          customerId,
+          kind: "message.send",
+          idempotencyKey: `alert-${Math.random()}`,
+          payload: { conversationId, body: "An alert.", notice: true, unasked: true },
+          status: "sent",
+          sentAt: at,
+          createdAt: at,
+          policyReason: allowMessageToCustomer().reason,
+        });
+      });
+
+    const ladder = (h: Harness, customerId: string) =>
+      systemRun(h.ambaron.db, (tx) =>
+        pacingNow(tx, { customerId, timezone: "America/New_York", now: h.clock.now() }),
+      );
+
+    const outcomeOf = async (h: Harness, customerId: string, kind: "pass_ending" | "pass_ended") =>
+      (
+        await systemRun(h.ambaron.db, (tx) =>
+          tx
+            .select({ outcome: timers.outcome })
+            .from(timers)
+            .where(and(eq(timers.customerId, customerId), eq(timers.kind, kind))),
+        )
+      ).map((row) => row.outcome);
+
+    it("sends both texts on a healthy or an at-risk status in the middle of a stretch, and the ladder counts them", async () => {
+      for (const status of ["healthy", "at_risk"] as const) {
+        for (const kind of ["pass_ending", "pass_ended"] as const) {
+          const h = harness(database, { script: passScript });
+          const { phone, customerId } = await buyer(h);
+          const passId = await livePass(
+            h,
+            customerId,
+            kind === "pass_ending" ? "5 days" : "-1 minute",
+          );
+          // A stretch that began after the buyer's text, with one alert since: the ladder says wait.
+          h.clock.advanceMinutes(10);
+          const began = h.clock.now();
+          h.clock.advanceMinutes(10);
+          await alertSent(h, customerId, new Date(began.getTime() + 60_000));
+          await setHealth(h, customerId, status, began);
+          expect((await ladder(h, customerId)).state, `${status} ${kind}`).toBe("wait");
+          const before = h.messaging.bodies(phone).length;
+          await h.ambaron.housekeeping();
+          const text =
+            kind === "pass_ending"
+              ? passEndingText(await endsAt(h, passId), "America/New_York", settings)
+              : PASS_ENDED_TEXT;
+          expect(h.messaging.bodies(phone).slice(before), `${status} ${kind}`).toEqual([text]);
+          expect(await outcomeOf(h, customerId, kind), `${status} ${kind}`).toEqual(["sent"]);
+          // Counted by the ladder among the buyer's unasked texts: two since the stretch began.
+          expect((await ladder(h, customerId)).state, `${status} ${kind} after`).toBe("question");
+        }
+      }
+    });
+
+    it("keeps both texts on a stored critical or opted_out status, sends neither, plans neither again, and tells each once at the buyer's next text", async () => {
+      for (const status of ["critical", "opted_out"] as const) {
+        for (const kind of ["pass_ending", "pass_ended"] as const) {
+          const h = harness(database, { script: passScript });
+          const { phone, customerId } = await buyer(h);
+          const passId = await livePass(
+            h,
+            customerId,
+            kind === "pass_ending" ? "5 days" : "-1 minute",
+          );
+          h.clock.advanceMinutes(10);
+          await setHealth(h, customerId, status, null);
+          const before = h.messaging.bodies(phone).length;
+          await h.ambaron.housekeeping();
+          expect(await outcomeOf(h, customerId, kind), `${status} ${kind}`).toEqual([
+            KEPT_FOR_CATCH_UP,
+          ]);
+          // Nothing recorded for it, and no timer planned again, however long the window stays open.
+          for (const hours of [24, 48]) {
+            h.clock.advanceMinutes(hours * 60);
+            await h.ambaron.housekeeping();
+          }
+          expect(await outcomeOf(h, customerId, kind), `${status} ${kind}`).toEqual([
+            KEPT_FOR_CATCH_UP,
+          ]);
+          expect(h.messaging.bodies(phone).length, `${status} ${kind}`).toBe(before);
+          const text =
+            kind === "pass_ending"
+              ? passEndingText(await endsAt(h, passId), "America/New_York", settings)
+              : PASS_ENDED_TEXT;
+          // The buyer's text: the catch-up answers it first, whatever the status, and once.
+          await h.text(phone, "anything new?");
+          await h.text(phone, "ok");
+          expect(h.messaging.bodies(phone).slice(before), `${status} ${kind}`).toEqual([
+            `${HELD_NOTICES_OPENING}\n${text}`,
+            "hi",
+            "hi",
+          ]);
+        }
+      }
+    });
+
+    it("keeps a text the outbox held at its claim for a status that turned critical, and does not plan it again", async () => {
+      const h = harness(database, { script: passScript });
+      const { phone, customerId } = await buyer(h);
+      const passId = await livePass(h, customerId, "5 days");
+      h.clock.advanceMinutes(10);
+      // Healthy when it is recorded; critical by the time the outbox claims it.
+      const dispatch = h.ambaron.outbox.dispatch.bind(h.ambaron.outbox);
+      vi.spyOn(h.ambaron.outbox, "dispatch").mockImplementationOnce(async (scope, id) => {
+        await setHealth(h, customerId, "critical", null);
+        return dispatch(scope, id);
+      });
+      const before = h.messaging.bodies(phone).length;
+      await h.ambaron.housekeeping();
+      expect(await outcomeOf(h, customerId, "pass_ending")).toEqual([KEPT_FOR_CATCH_UP]);
+      const [held] = await systemRun(h.ambaron.db, (tx) =>
+        tx
+          .select({ status: actions.status, error: actions.error })
+          .from(actions)
+          .where(and(eq(actions.customerId, customerId), sql`${actions.payload} ? 'passTimer'`)),
+      );
+      expect(held).toEqual({ status: "failed", error: UNASKED_HELD.paced });
+      h.clock.advanceMinutes(24 * 60);
+      await h.ambaron.housekeeping();
+      expect(await outcomeOf(h, customerId, "pass_ending")).toEqual([KEPT_FOR_CATCH_UP]);
+      expect(h.messaging.bodies(phone).length).toBe(before);
+      await h.text(phone, "anything new?");
+      expect(h.messaging.bodies(phone).slice(before)).toEqual([
+        `${HELD_NOTICES_OPENING}\n${passEndingText(await endsAt(h, passId), "America/New_York", settings)}`,
+        "hi",
+      ]);
+    });
   });
 
   it("chooses the passes still owed a text before it limits them, so ones already planned crowd out none", async () => {

@@ -3,6 +3,8 @@
 // Both are unasked texts, sent the way docs/timers.md sends one: no model is asked; the handler
 // reads the pass again in the buyer's scope, under the buyer's lock, and sends fixed words through
 // sendTimerText, which holds them to quiet hours and the day's cap, and the outbox to the opt-out.
+// Pacing holds them only as newsWaitsOnPacing (src/dealers/news.ts) says, when they would be
+// recorded, and as the outbox's claim does; a text it holds is kept for the buyer's catch-up.
 // The timer pass plans them (src/timers/sweep.ts); nothing here writes a timer.
 
 import { eq, sql } from "drizzle-orm";
@@ -10,10 +12,13 @@ import { PASS_TIMER_HELD, STALE_REASON, UNASKED_HELD } from "../actions/outbox.j
 import type { Db, Tx } from "../db/client.js";
 import { passes } from "../db/schema/pass.js";
 import { customers, type TimerKind } from "../db/schema.js";
+import { newsWaitsOnPacing } from "../dealers/news.js";
 import { type KindHandler, sendTimerText, type TimerSendDeps } from "../timers/handlers.js";
+import { DEFAULT_PACING, type PacingSettings } from "../timers/pacing.js";
+import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import { PASS_ENDED_TEXT_DAYS, PASS_NOTICE_LAST_HOURS } from "../timers/sweep.js";
 import { timerTextKey } from "../timers/unasked.js";
-import { keepNoticeIfStopped, keepRefusedPassText } from "./pass-store.js";
+import { keepNoticeIfStopped, keepPassTextForCatchUp, keepRefusedPassText } from "./pass-store.js";
 import { PASS_ENDED_TEXT, type PassSettings, passEndingText } from "./pass-wording.js";
 
 const HOUR_MS = 3_600_000;
@@ -56,13 +61,32 @@ async function passNow(tx: Tx, passId: string) {
 
 /** The handlers of the two pass timers, for TimerHandlers' `more`. */
 export function passTimerHandlers(
-  deps: TimerSendDeps & { pass: PassSettings; db: Db },
+  deps: TimerSendDeps & {
+    pass: PassSettings;
+    db: Db;
+    /** The ladder of pacing, for newsWaitsOnPacing. Left out, the provider's documented one. */
+    pacing?: PacingSettings | undefined;
+  },
 ): Partial<Record<TimerKind, KindHandler>> {
+  /**
+   * Whether pacing holds the text now, asked of newsWaitsOnPacing (src/dealers/news.ts), the one
+   * place that decides it for news from dealers and for the pass's texts alike, under the buyer's
+   * lock where the text would be recorded.
+   */
+  const paced = (tx: Tx, customerId: string, timezone: string | null) =>
+    newsWaitsOnPacing(
+      tx,
+      { customerId, timezone: timezone ?? DEFAULT_TIMEZONE, now: deps.clock.now() },
+      deps.pacing ?? DEFAULT_PACING,
+    );
   /**
    * For a buyer who said STOP, the text is kept for their catch-up and not written (docs/pass.md,
    * rule 14); one the outbox held at its claim for a STOP since is kept the same way, and so is
    * one the texting provider refused (because the buyer opted out there, or for any other definite
-   * reason), which is never offered again by itself. Nothing of it is dropped.
+   * reason), which is never offered again by itself. Nothing of it is dropped. The same for pacing:
+   * a text newsWaitsOnPacing holds when it would be recorded, and one the outbox held at its claim
+   * for a stored critical or opted_out (UNASKED_HELD.paced), is kept and not planned again: such a
+   * status lifts only after the buyer texts, and the catch-up is what their next text brings.
    */
   const keptOr =
     (kind: "pass_ending" | "pass_ended", send: KindHandler): KindHandler =>
@@ -77,6 +101,13 @@ export function passTimerHandlers(
       }
       const outcome = await send(scope, timer);
       if (outcome === "skipped: unasked texts are off" && (await keep())) {
+        return KEPT_FOR_CATCH_UP;
+      }
+      if (
+        (outcome === `skipped: ${PACED_WHEN_RECORDED}` || outcome === "skipped: paced") &&
+        passId &&
+        (await keepPassTextForCatchUp(deps.db, { customerId: scope.customerId, passId, kind }))
+      ) {
         return KEPT_FOR_CATCH_UP;
       }
       if (
@@ -113,6 +144,9 @@ export function passTimerHandlers(
         if (pass.endsAt.getTime() - pass.asOf.getTime() <= PASS_NOTICE_LAST_HOURS * HOUR_MS) {
           return { skip: "too late: the pass ends within a day" };
         }
+        if (await paced(tx, scope.customerId, pass.buyer.timezone)) {
+          return { skip: PACED_WHEN_RECORDED };
+        }
         return {
           body: passEndingText(pass.endsAt, pass.buyer.timezone, deps.pass),
           // The outbox drops it at its claim once the pass is not live or the last day has come
@@ -138,6 +172,9 @@ export function passTimerHandlers(
         if (pass.asOf.getTime() - pass.endedAt.getTime() > PASS_ENDED_TEXT_DAYS * 24 * HOUR_MS) {
           return { skip: "too late: the pass ended days ago" };
         }
+        if (await paced(tx, scope.customerId, pass.buyer.timezone)) {
+          return { skip: PACED_WHEN_RECORDED };
+        }
         return {
           body: PASS_ENDED_TEXT,
           passTimer: {
@@ -153,5 +190,11 @@ export function passTimerHandlers(
   };
 }
 
-/** How a timer about a pass's end ends for a buyer who said STOP: kept for their catch-up. */
+/**
+ * How a timer about a pass's end ends for a buyer who said STOP, or whose text pacing holds: kept
+ * for their catch-up, and not planned again.
+ */
 export const KEPT_FOR_CATCH_UP = "kept for the catch-up";
+
+/** Why the check held a pass's timer text when it would have been recorded: newsWaitsOnPacing. */
+export const PACED_WHEN_RECORDED = "pacing holds it when it would be recorded";
