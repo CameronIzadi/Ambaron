@@ -1,4 +1,5 @@
 import type { Handler, Hono } from "hono";
+import { registerDeleteCommands } from "./account/delete-command.js";
 import { helpGate } from "./account/help.js";
 import { Account } from "./account/service.js";
 import { welcomeGate } from "./account/welcome.js";
@@ -696,6 +697,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
   const commands = new WholeMessageCommands();
   registerPlanCommands(commands, { outbox, plans, config });
+  // "delete my data": a sign-in link to the account page, where deleting is done (docs/account.md).
+  registerDeleteCommands(commands, { outbox, plans });
   // "pause", "resume" and "end my search" past the allowance (docs/billing.md, rule 4).
   registerSearchCommands(commands, { outbox, clock, config });
   // In this order: a buyer must always be able to stop, so the opt-out words are read before

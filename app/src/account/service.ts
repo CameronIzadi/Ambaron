@@ -87,6 +87,16 @@ export const SIGNIN_TEXT = `Your Ambaron sign-in link: ${secretPlaceholder(SIGNI
 export const MANAGE_PLAN_TEXT = `You can change your card or cancel Plus on your account page. Sign in here: ${secretPlaceholder(SIGNIN_LINK)} The link works once and expires in ${LINK_LIFE_MINUTES} minutes.`;
 
 /**
+ * The text that carries a sign-in link to the account page when the buyer texts "delete my data"
+ * (src/account/delete-command.ts; docs/account.md, rule 3). Nothing is deleted in the chat: the
+ * buyer deletes on the page, after a fresh sign-in, which this link is.
+ */
+export const DELETE_DATA_TEXT = `You can delete your data on your account page. Sign in here: ${secretPlaceholder(SIGNIN_LINK)} The link works once and expires in ${LINK_LIFE_MINUTES} minutes.`;
+
+/** Which of the chat's two sign-in texts `accountLink` records: managing Plus, or deleting. */
+export type AccountLinkText = "plan" | "delete";
+
+/**
  * What asking for a fresh sign-in from the delete page came to (Account.deleteSignIn): a link was
  * recorded and handed to the outbox, the chat's sign-in limits are reached for now, or the buyer is
  * not one a link may go to (their deletion has closed the door).
@@ -371,6 +381,8 @@ export class Account {
     key: string;
     runId?: string | undefined;
     claim?: Claim | undefined;
+    /** Which text carries the link: managing Plus (the default), or "delete my data". */
+    text?: AccountLinkText | undefined;
   }): Promise<AccountLinkAnswer> {
     const now = this.deps.clock.now();
     return systemRun(this.deps.db, async (tx): Promise<AccountLinkAnswer> => {
@@ -393,7 +405,7 @@ export class Account {
       const action = await this.recordLinkText(tx, {
         customerId: input.customerId,
         conversationId: input.conversationId,
-        body: MANAGE_PLAN_TEXT,
+        body: input.text === "delete" ? DELETE_DATA_TEXT : MANAGE_PLAN_TEXT,
         now,
         via: "chat",
         key: input.key,
