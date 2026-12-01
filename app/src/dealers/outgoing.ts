@@ -6,13 +6,22 @@
 import { and, asc, eq, gt, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { DealerEmailPayload } from "../actions/payloads.js";
-import { decideDealerReply } from "../agent/policy.js";
+import {
+  allowClosingNote,
+  type allowDealerEmail,
+  allowDealerFollowUp,
+  allowFirstDealerEmail,
+  decideDealerReply,
+} from "../agent/policy.js";
 import { DefiniteFailure } from "../channels/types.js";
+import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
 import { dealerEmails, type dealerThreads } from "../db/schema/pass.js";
-import { actions } from "../db/schema.js";
+import { actions, listings } from "../db/schema.js";
+import { carName } from "../listings/wording.js";
 import type { DealerOutreach } from "./outreach.js";
+import type { OutreachCar } from "./outreach-wording.js";
 import { isSuppressed } from "./reach.js";
 import type { DealerReplyKind } from "./reply-wording.js";
 import { threadById } from "./threads.js";
@@ -241,4 +250,198 @@ export async function dealerEmailFor(
       ...(references.length > 0 ? { references } : {}),
     },
   };
+}
+
+// Code's own emails (docs/dealers.md, "Sending the first emails", "Following up and no reply" and
+// "The closing note"): the first email of a plan the buyer approved, a follow-up, and the closing
+// note when a pass ends. Each is written in code's fixed words (src/dealers/outreach-wording.ts),
+// carries its codeKind, and is recorded as approved only with the grant of its own kind, from the
+// facts the caller found under the buyer's lock. Nothing a model wrote is among them.
+
+type ThreadRow = typeof dealerThreads.$inferSelect;
+
+/** The six facts every email to a dealer in an open thread of a live pass rests on. */
+export type OpenThreadFacts = Parameters<typeof allowDealerEmail>[0];
+
+/**
+ * The six facts of an email in one of the buyer's threads, as recordDealerEmail finds them: the
+ * channel is on, the thread is the buyer's own dealer thread and open, the pass allows outreach now,
+ * neither the dealer nor its address said no, and the thread is under the day's cap (the same key
+ * asked again not counted against itself). Call it under the buyer's lock.
+ */
+export async function openThreadFacts(
+  tx: Tx,
+  deps: {
+    outbox: Outbox;
+    channelOn: boolean;
+    outreach: DealerOutreach;
+    emailsPerDay?: number | undefined;
+    now: Date;
+  },
+  input: { customerId: string; thread: ThreadRow | undefined; idempotencyKey: string },
+): Promise<OpenThreadFacts> {
+  const thread = input.thread;
+  const ownThread =
+    thread !== undefined &&
+    thread.customerId === input.customerId &&
+    thread.counterparty === "dealer";
+  const outreachAllowed = ownThread && (await deps.outreach.mayContact(tx, input.customerId));
+  const notSuppressed =
+    ownThread &&
+    !(await isSuppressed(tx, { dealerId: thread.dealerId, address: thread.theirAddress }));
+  const again = await deps.outbox.findByKey(tx, input.idempotencyKey);
+  const underDailyCap =
+    ownThread &&
+    (await emailsInDay(tx, {
+      threadId: thread.id,
+      now: deps.now,
+      approved: true,
+      except: again?.id,
+    })) < (deps.emailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT);
+  return {
+    channelOn: deps.channelOn,
+    ownThread,
+    threadOpen: ownThread && thread.status === "open",
+    outreachAllowed,
+    notSuppressed,
+    underDailyCap,
+  };
+}
+
+/** One of code's own emails, with the facts its kind's grant is decided from. */
+export type CodeEmail =
+  | {
+      codeKind: "first";
+      /** The row of the buyer's approved plan it is recorded for (pass_plan_dealers). */
+      planDealerId: string;
+      facts: Parameters<typeof allowFirstDealerEmail>[0];
+    }
+  | { codeKind: "follow_up"; facts: Parameters<typeof allowDealerFollowUp>[0] }
+  | { codeKind: "closing"; facts: Parameters<typeof allowClosingNote>[0] };
+
+export type CodeEmailRecord =
+  | { status: "recorded"; action: ActionRow; created: boolean }
+  | { status: "refused"; reason: "denied" | "shape" };
+
+/**
+ * Records one of code's own emails in one of the buyer's threads, as approved, only with the grant
+ * of its kind: allowFirstDealerEmail, allowDealerFollowUp or allowClosingNote, each decided from
+ * the facts given. The subject and text are code's fixed words, held to DealerEmailPayload. The
+ * same key records one action. Call it in the transaction that found the facts, which holds the
+ * buyer's lock; it writes only the action.
+ */
+export async function recordCodeEmail(
+  tx: Tx,
+  outbox: Outbox,
+  input: {
+    customerId: string;
+    idempotencyKey: string;
+    threadId: string;
+    subject: string;
+    text: string;
+  } & CodeEmail,
+): Promise<CodeEmailRecord> {
+  const grant =
+    input.codeKind === "first"
+      ? allowFirstDealerEmail(input.facts)
+      : input.codeKind === "follow_up"
+        ? allowDealerFollowUp(input.facts)
+        : allowClosingNote(input.facts);
+  if (!grant) {
+    return { status: "refused", reason: "denied" };
+  }
+  const payload = DealerEmailPayload.safeParse({
+    threadId: input.threadId,
+    subject: input.subject,
+    text: input.text,
+    codeKind: input.codeKind,
+    ...(input.codeKind === "first" ? { planDealerId: input.planDealerId } : {}),
+  });
+  if (!payload.success) {
+    return { status: "refused", reason: "shape" };
+  }
+  const { action, created } = await outbox.record(tx, {
+    customerId: input.customerId,
+    kind: "email.send",
+    idempotencyKey: input.idempotencyKey,
+    payload: payload.data,
+    status: "approved",
+    grant,
+  });
+  return { status: "recorded", action, created };
+}
+
+/** The key of the first email to one dealer of a plan: one for the plan's row, ever. */
+export function firstEmailKey(planDealerId: string): string {
+  return idempotencyKey("pass-first-email", planDealerId);
+}
+
+/** The key of a thread's follow-up, by its number from 1. */
+export function followUpKey(threadId: string, number: number): string {
+  return idempotencyKey("pass-follow-up", threadId, number);
+}
+
+/**
+ * The car an email code writes names, from the buyer's stored row: carName's words, the stock
+ * number and the VIN, and whether it is for sale as the check reads one (isForSale in
+ * src/searches/check.ts) and not marked gone. Undefined when the row is gone or not the buyer's.
+ */
+export async function outreachCarOf(
+  tx: Tx,
+  customerId: string,
+  listingId: string | null,
+): Promise<(OutreachCar & { forSale: boolean }) | undefined> {
+  if (!listingId) {
+    return undefined;
+  }
+  const [row] = await tx
+    .select({
+      year: listings.year,
+      make: listings.make,
+      model: listings.model,
+      trim: listings.trim,
+      stockNumber: listings.stockNumber,
+      vin: listings.vin,
+      status: listings.status,
+      inventoryStatus: listings.inventoryStatus,
+    })
+    .from(listings)
+    .where(and(eq(listings.id, listingId), eq(listings.customerId, customerId)))
+    .limit(1);
+  if (!row) {
+    return undefined;
+  }
+  const inventory = row.inventoryStatus?.toLowerCase();
+  return {
+    car: carName(row),
+    stockNumber: row.stockNumber,
+    vin: row.vin,
+    forSale: row.status !== "gone" && (inventory === undefined || inventory === "active"),
+  };
+}
+
+/**
+ * The subject of a thread's first email, as code recorded it from the approved plan, or "" when the
+ * thread has none (replySubject then writes the request's own words with the car).
+ */
+export async function firstSubjectOf(
+  tx: Tx,
+  customerId: string,
+  threadId: string,
+): Promise<string> {
+  const [first] = await tx
+    .select({ payload: actions.payload })
+    .from(actions)
+    .where(
+      and(
+        eq(actions.customerId, customerId),
+        eq(actions.kind, "email.send"),
+        sql`${actions.payload} ->> 'threadId' = ${threadId}`,
+        sql`${actions.payload} ->> 'codeKind' = 'first'`,
+      ),
+    )
+    .orderBy(asc(actions.createdAt))
+    .limit(1);
+  const subject = (first?.payload as { subject?: unknown } | undefined)?.subject;
+  return typeof subject === "string" ? subject : "";
 }

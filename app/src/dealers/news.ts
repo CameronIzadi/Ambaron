@@ -419,7 +419,8 @@ export class DealerNewsDesk {
       conversationId: string;
       runId?: string | undefined;
       threadId: string;
-      emailId: string;
+      /** The inbound email it is about; null for the second wave's, which is about none. */
+      emailId: string | null;
       kind: DealerNewsKind;
       topic?: DealerNewsTopic | undefined;
       quoteId?: string | undefined;
@@ -428,7 +429,14 @@ export class DealerNewsDesk {
     const [earlier] = await tx
       .select({ state: dealerNews.state })
       .from(dealerNews)
-      .where(and(eq(dealerNews.emailId, input.emailId), eq(dealerNews.kind, input.kind)))
+      .where(
+        and(
+          input.emailId === null
+            ? eq(dealerNews.threadId, input.threadId)
+            : eq(dealerNews.emailId, input.emailId),
+          eq(dealerNews.kind, input.kind),
+        ),
+      )
       .limit(1);
     if (earlier) {
       return { status: "already", state: earlier.state };
@@ -553,6 +561,60 @@ export class DealerNewsDesk {
       }
       return texts;
     });
+  }
+
+  /**
+   * Code's news that the second group of dealers the buyer approved is now being emailed
+   * (docs/dealers.md, "Sending the first emails"), recorded with the pass's first thread of the
+   * second wave, once for the pass, in the caller's owner-role transaction under the buyer's lock
+   * (the one that records that thread's first email). It is news like any other: tagged unasked and
+   * passNews, under the opt-out, quiet hours, pacing and the day's cap, and kept to send when it may.
+   * Returns the text recorded to go now, for the caller to send once it has committed.
+   */
+  async recordSecondWave(
+    tx: Tx,
+    input: { customerId: string; passId: string; threadId: string },
+  ): Promise<ActionRow | undefined> {
+    const [told] = await tx
+      .select({ id: dealerNews.id })
+      .from(dealerNews)
+      .innerJoin(
+        dealerThreads,
+        and(
+          eq(dealerThreads.id, dealerNews.threadId),
+          eq(dealerThreads.customerId, dealerNews.customerId),
+        ),
+      )
+      .where(
+        and(
+          eq(dealerNews.customerId, input.customerId),
+          eq(dealerNews.kind, "second_wave"),
+          eq(dealerThreads.passId, input.passId),
+        ),
+      )
+      .limit(1);
+    if (told) {
+      return undefined;
+    }
+    const conversationId = await buyerConversation(tx, input.customerId);
+    if (!conversationId) {
+      // Kept waiting; housekeeping offers it once the buyer has a thread with Ambaron.
+      await tx.insert(dealerNews).values({
+        customerId: input.customerId,
+        threadId: input.threadId,
+        emailId: null,
+        kind: "second_wave",
+      });
+      return undefined;
+    }
+    const answer = await this.store(tx, {
+      customerId: input.customerId,
+      conversationId,
+      threadId: input.threadId,
+      emailId: null,
+      kind: "second_wave",
+    });
+    return answer.status === "texted" ? answer.action : undefined;
   }
 
   /** Moves the buyer's news whose text has an outcome to where it stands (settleQueuedNews). */

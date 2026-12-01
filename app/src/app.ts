@@ -17,6 +17,7 @@ import { heldNoticesGate, passEndGate } from "./billing/pass-end-gate.js";
 import { passOutreach } from "./billing/pass-outreach.js";
 import { PassReach } from "./billing/pass-reach.js";
 import { PassRefunder } from "./billing/pass-refunds.js";
+import { PassSending } from "./billing/pass-send.js";
 import { Passes } from "./billing/pass-service.js";
 import { passTimerHandlers } from "./billing/pass-timers.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
@@ -264,6 +265,8 @@ export interface Ambaron {
     /** How many live passes a failure of ours kept from every dealer were refunded. */
     passFailures: number;
     refundDeadlines: number;
+    /** How many first emails and follow-ups to dealers were recorded and sent (docs/dealers.md). */
+    dealerEmails: number;
     timers: { planned: number; raised: number };
     /** The scheduled check of buyers' searches (docs/searches.md). */
     checks: CheckPass;
@@ -279,6 +282,8 @@ export interface Ambaron {
   }>;
   /** The timer pass of housekeeping, by itself. For tests. */
   timerSweep: TimerSweep;
+  /** The Buying Pass's sending step of housekeeping, by itself. For tests. */
+  passSending: PassSending;
   /**
    * What the texting provider's webhook route does with the chat's health a verified delivery
    * carried: recordChatHealth, on this app's database and clock. The test harness records a
@@ -675,6 +680,18 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     secondWaveMinQuotes: config.PASS_SECOND_WAVE_MIN_QUOTES,
     pacing: pacingSettings,
   });
+  // Housekeeping's sending of the passes' first emails and follow-ups, and "no reply".
+  const passSending = new PassSending({
+    db,
+    outbox,
+    clock,
+    settings: config,
+    channelOn: config.DEALER_EMAIL !== "off",
+    outreach: dealerOutreach,
+    domain: config.DEALER_EMAIL_DOMAIN ?? STAND_IN_DOMAIN,
+    news: dealerNews,
+    onProgress: beat,
+  });
   const runner = new Runner({
     db,
     model,
@@ -785,6 +802,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       refundDeadlines: await passStep("handing unknown refunds to the owner at the deadline", () =>
         passes.refundDeadlines(),
       ).finally(beat),
+      // After the pass's other steps, so a pass that ended above sends nothing, and before the
+      // timer pass: the first emails of the plans the buyer approved, the follow-ups and "no
+      // reply" (docs/dealers.md, "Sending the first emails").
+      dealerEmails: await passStep("sending the passes' emails to dealers", async () => {
+        const sent = await passSending.sendDealerEmails();
+        return sent.first + sent.followUps;
+      }).finally(beat),
       // First of the rest, so that a text a timer wrote down in this pass is seen by the sweeps
       // below.
       timers: await timerSweep.run().finally(beat),
@@ -1115,6 +1139,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     siteReader,
     housekeeping,
     timerSweep,
+    passSending,
     recordChatHealth: chatHealthFromWebhook,
     searchCheck,
     start,

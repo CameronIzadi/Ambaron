@@ -35,9 +35,18 @@ import {
   type PassStatus,
   passes,
   passNotices,
+  passPlanDealers,
+  passPlans,
   type RefundReason,
 } from "../db/schema/pass.js";
-import { actions, billingAccounts, customers, events, OUR_FAILURE_CODES } from "../db/schema.js";
+import {
+  actions,
+  approvals,
+  billingAccounts,
+  customers,
+  events,
+  OUR_FAILURE_CODES,
+} from "../db/schema.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
 import { newsWaitsOnPacing } from "../dealers/news.js";
 import type { PassChanged } from "../events/types.js";
@@ -141,6 +150,62 @@ export async function recordClosingNotes(
 }
 
 /**
+ * Ends the plan of first emails of a pass that stops being live, in the same transaction (docs/
+ * pass.md, "Asking dealers"): a plan waiting for the tap or released becomes void, every dealer of
+ * it not yet decided is not asked (pass_ended), and a waiting outreach.start action is cancelled
+ * with its links ended, so nothing can release it. A first email already recorded is held at its
+ * claim, which asks whether outreach is allowed.
+ */
+async function voidPlans(tx: Tx, customerId: string, passId: string): Promise<void> {
+  const voided = await tx
+    .update(passPlans)
+    .set({ state: "void", endedAt: sql`now()` })
+    .where(
+      and(
+        eq(passPlans.customerId, customerId),
+        eq(passPlans.passId, passId),
+        inArray(passPlans.state, ["waiting", "released"]),
+      ),
+    )
+    .returning({ id: passPlans.id, actionId: passPlans.actionId });
+  for (const plan of voided) {
+    await tx
+      .update(passPlanDealers)
+      .set({ state: "not_asked", reason: "pass_ended", decidedAt: sql`now()` })
+      .where(
+        and(
+          eq(passPlanDealers.customerId, customerId),
+          eq(passPlanDealers.planId, plan.id),
+          eq(passPlanDealers.state, "planned"),
+        ),
+      );
+    const [cancelled] = await tx
+      .update(actions)
+      .set({
+        status: "cancelled",
+        error: "the Buying Pass ended before the plan was approved",
+        updatedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(actions.id, plan.actionId),
+          eq(actions.customerId, customerId),
+          eq(actions.status, "awaiting_approval"),
+        ),
+      )
+      .returning({ id: actions.id });
+    if (cancelled) {
+      // Its links end on the database's clock; a tap on one is refused all the same, since the
+      // action no longer waits (Approvals.redeem).
+      await tx
+        .update(approvals)
+        .set({ expiresAt: sql`least(${approvals.expiresAt}, now())` })
+        .where(and(eq(approvals.actionId, cancelled.id), isNull(approvals.usedAt)));
+    }
+  }
+}
+
+/**
  * Closes every open dealer thread of the buyer's, as the owner role: status and closed_at, and
  * nothing else. Mail that arrives later for a closed thread is still stored and marked as after
  * the close (docs/dealers.md), and nothing answers it. Returns the threads it closed.
@@ -195,6 +260,7 @@ export async function endLivePass(
   if (!ended) {
     return false;
   }
+  await voidPlans(tx, input.customerId, input.passId);
   const threadIds = await closeOpenThreads(tx, input.customerId);
   await recordClosingNotes(tx, { customerId: input.customerId, passId: input.passId, threadIds });
   return true;

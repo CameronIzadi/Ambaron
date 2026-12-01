@@ -84,6 +84,14 @@ type ThreadRow = typeof dealerThreads.$inferSelect;
 export type FullQuote = (tx: Tx, thread: ThreadRow) => Promise<boolean>;
 export const NO_FULL_QUOTES: FullQuote = async () => false;
 
+/**
+ * A thread holds a full written quote when its reply is "full_quote": code's class alone, set only
+ * from a quote that passes checkQuote, read from the email's own words (settleThreadReply in
+ * src/dealers/dealer-runs.ts). What the Buying Pass's sending step asks (docs/dealers.md, "Sending
+ * the first emails").
+ */
+export const FULL_QUOTE_BY_REPLY: FullQuote = async (_tx, thread) => thread.reply === "full_quote";
+
 /** Florida's clock for business days. Florida's panhandle west of the Apalachicola keeps Central time. */
 export const FLORIDA_TIMEZONE = "America/New_York";
 
