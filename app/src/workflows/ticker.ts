@@ -12,6 +12,11 @@ export interface TickerOptions {
    */
   failure: string;
   log?: (line: string) => void;
+  /**
+   * Milliseconds on a clock that only moves forward, for how long the schedule has been
+   * silent. Defaults to performance.now, which a change to the wall clock does not move.
+   */
+  now?: () => number;
 }
 
 /**
@@ -27,14 +32,38 @@ export class Ticker {
   skipped = 0;
   /** Passes that have ended, whether they worked or failed. */
   passes = 0;
+  private readonly now: () => number;
+  /** When start() began the schedule, on `now`'s clock. */
+  private startedAt: number | undefined;
+  /** When the last pass ended, worked or failed, on `now`'s clock. */
+  private lastEndedAt: number | undefined;
 
-  constructor(private readonly options: TickerOptions) {}
+  constructor(private readonly options: TickerOptions) {
+    this.now = options.now ?? (() => performance.now());
+  }
+
+  /**
+   * How long, in milliseconds, the schedule has gone without a pass ending: since the later of
+   * its start and the end of its last pass. A pass that failed has ended, so a database that is
+   * down, which fails each pass at once, does not make the schedule silent (the health check
+   * says that by its own query). Undefined when the schedule was never started or has been
+   * stopped: then nobody is owed a pass. Counting from the start gives a new process a grace
+   * as long as whatever limit the reader holds this to.
+   */
+  silentMs(): number | undefined {
+    if (this.startedAt === undefined || this.ended) {
+      return undefined;
+    }
+    const since = Math.max(this.startedAt, this.lastEndedAt ?? this.startedAt);
+    return Math.max(0, this.now() - since);
+  }
 
   /** Starts the schedule with a pass at once. A second call, or a call after stop, does nothing. */
   start(): void {
     if (this.timer || this.ended) {
       return;
     }
+    this.startedAt = this.now();
     this.timer = setInterval(() => {
       void this.tick();
     }, this.options.everyMs);
@@ -88,6 +117,7 @@ export class Ticker {
       (this.options.log ?? console.error)(`${this.options.failure}: ${failureText(error)}`);
     } finally {
       this.passes += 1;
+      this.lastEndedAt = this.now();
     }
   }
 }

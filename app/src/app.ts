@@ -143,6 +143,8 @@ export interface BackgroundTimings {
   housekeepingEveryMs?: number;
   /** Where the pool's and housekeeping's fixed failure lines go. */
   log?: (line: string) => void;
+  /** The clock the health check reads their silence on, in place of performance.now. */
+  now?: () => number;
 }
 
 /** How often the server runs housekeeping when nothing else schedules it (QUEUE=inline). */
@@ -775,6 +777,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         router ? router.waitingCustomers(RETRY_COOLDOWN_SECONDS) : Promise.resolve([]),
       ...(background.pollEveryMs !== undefined ? { pollEveryMs: background.pollEveryMs } : {}),
       ...(background.log ? { log: background.log } : {}),
+      ...(background.now ? { now: background.now } : {}),
     });
     queue = pool;
   } else {
@@ -800,6 +803,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         // number or an approval link's sealed text, so the ticker prints only its class.
         failure: "housekeeping failed",
         ...(background.log ? { log: background.log } : {}),
+        ...(background.now ? { now: background.now } : {}),
       })
     : undefined;
   let started = false;
@@ -887,7 +891,23 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     now: () => clock.now(),
     inngestHandler,
     // Unhealthy from the moment a stop begins, so the host sends this instance nothing more.
-    health: databaseHealth(db, { stopping: () => stopped !== undefined }),
+    // Unhealthy too once the scheduled work has finished no pass for HOUSEKEEPING_SILENT_MINUTES,
+    // so the host restarts the server and emails the owner (docs/deploy.md). Only the server's
+    // own schedule is watched, once started: without `background`, and with Inngest, none is.
+    health: databaseHealth(db, {
+      stopping: () => stopped !== undefined,
+      scheduledWork: [housekeepingTicker, pool].flatMap((work) =>
+        work
+          ? [
+              {
+                silentMs: () => work.silentMs(),
+                limitMs: config.HOUSEKEEPING_SILENT_MINUTES * 60_000,
+              },
+            ]
+          : [],
+      ),
+      ...(background.now ? { now: background.now } : {}),
+    }),
   });
 
   return {

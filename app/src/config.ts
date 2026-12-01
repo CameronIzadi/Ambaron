@@ -411,6 +411,17 @@ const Env = z.object({
    * run sends nothing either, and the next check offers its cars again. A whole number, 1 to 48.
    */
   CHECK_LATE_HOURS: z.coerce.number().int().min(1).max(48).default(6),
+  /**
+   * How many minutes the server's scheduled work (housekeeping, run every minute, and the
+   * queue's look at the database every five seconds) may go without finishing a pass before
+   * GET /health answers unhealthy, so that the host restarts the server and emails the owner
+   * (src/http/health.ts, docs/deploy.md). A new server has this long after its start before
+   * its first pass must have finished, so a server whose scheduled work hangs at every start is
+   * restarted about once in this many minutes plus one, never faster. Keep it well above the
+   * longest honest housekeeping pass. A whole number, 5 to 1440. Only with QUEUE=inline: with
+   * Inngest the server runs no schedule of its own.
+   */
+  HOUSEKEEPING_SILENT_MINUTES: wholeNumber(5, 1440, 15),
 
   // --- The Buying Pass and the dealer channel. ---
   /**

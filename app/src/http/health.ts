@@ -1,8 +1,13 @@
-// The health check the host calls every few seconds. It says one thing: this process can
-// reach its database. Render, the chosen host, counts an answer of 2xx or 3xx within five
-// seconds as healthy, stops routing to an instance after 15 seconds of failures, restarts it
-// after 60, and lets a new version take traffic only once it answers healthy. So nothing
-// else about the system is told here: no version, no counts, no provider's state, no error.
+// The health check the host calls every few seconds. It answers yes or no on two things: this
+// process can reach its database, and its scheduled work (housekeeping and the queue's look
+// at the database) has ended a pass within its limit. Render, the chosen host, counts an
+// answer of 2xx or 3xx within five seconds as healthy, stops routing to an instance after 15
+// seconds of failures, restarts it after 60 and emails the owner, and lets a new version take
+// traffic only once it answers healthy. So scheduled work that has stopped while the server
+// still answers is noticed and restarted by the host, with nothing outside. The answer stays
+// one yes or no: which of the two failed is in the log, in fixed words, and never in the
+// answer, and nothing else about the system is told here: no version, no counts, no
+// provider's state, no error.
 
 import { sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
@@ -26,12 +31,41 @@ export const HEALTH_STUCK_MS = 10_000;
 /** While the database stays unreachable, a failure is logged at most this often. */
 export const HEALTH_LOG_EVERY_MS = 60_000;
 
-/** Whether this process can reach its database now. Never throws. */
+/** Logged, at most once every HEALTH_LOG_EVERY_MS, while scheduled work is past its limit. */
+export const SCHEDULE_SILENT_LINE =
+  "health: the scheduled work has not finished a pass within its limit, so this server answers unhealthy";
+
+/** Logged once when scheduled work that was past its limit has finished a pass again. */
+export const SCHEDULE_BACK_LINE = "health: the scheduled work finishes its passes again";
+
+/** Whether this process can reach its database and its scheduled work is running. Never throws. */
 export type HealthCheck = () => Promise<boolean>;
+
+/**
+ * One piece of scheduled work the check holds to a limit: housekeeping's schedule, or the
+ * queue's look at the database (Ticker.silentMs, WorkerPool.silentMs).
+ */
+export interface ScheduledWork {
+  /**
+   * Milliseconds since the work last finished a pass, or since its start when none has yet;
+   * undefined when it was never started or has been stopped, which never makes the check
+   * unhealthy by this reason.
+   */
+  silentMs: () => number | undefined;
+  /** Silent longer than this, the check answers unhealthy. */
+  limitMs: number;
+}
 
 export interface HealthOptions {
   /** True while the server is stopping. The check then answers unhealthy, asking nothing. */
   stopping?: (() => boolean) | undefined;
+  /**
+   * The scheduled work of this process. When any of it has been silent past its limit the
+   * check answers unhealthy, asking the database nothing, so that the host restarts the server
+   * and tells the owner. Left out, as in tests, the demo, the eval and with Inngest, nothing is
+   * held to a limit.
+   */
+  scheduledWork?: readonly ScheduledWork[] | undefined;
   /**
    * Milliseconds on a clock that only moves forward, for the kept answer and the log's
    * interval. Defaults to performance.now, which a change to the wall clock does not move.
@@ -112,8 +146,42 @@ export function databaseHealth(db: Pick<Db, "execute">, options: HealthOptions =
     return failed(`health: the database check failed (${classOf(outcome.error)})`);
   };
 
+  // When the scheduled work's silence was last logged, while no pass has finished since.
+  let silentLoggedAt: number | undefined;
+  // Read at every call and never kept: it reads two numbers and asks nothing.
+  const scheduleSilent = (): boolean => {
+    let silent = false;
+    for (const work of options.scheduledWork ?? []) {
+      let reading: number | undefined;
+      try {
+        reading = work.silentMs();
+      } catch {
+        reading = undefined;
+      }
+      if (reading !== undefined && reading > work.limitMs) {
+        silent = true;
+      }
+    }
+    const at = now();
+    if (silent) {
+      if (silentLoggedAt === undefined || at - silentLoggedAt >= HEALTH_LOG_EVERY_MS) {
+        console.error(SCHEDULE_SILENT_LINE);
+        silentLoggedAt = at;
+      }
+    } else if (silentLoggedAt !== undefined) {
+      console.info(SCHEDULE_BACK_LINE);
+      silentLoggedAt = undefined;
+    }
+    return silent;
+  };
+
   return async () => {
     if (options.stopping?.()) {
+      return false;
+    }
+    // Before the database and its kept answer: a server whose scheduled work has stopped is
+    // to be restarted whatever its database says.
+    if (scheduleSilent()) {
       return false;
     }
     if (kept && now() - kept.at < HEALTH_KEEP_MS) {
