@@ -3,6 +3,7 @@
 // form token behind a session, the limits, and no typed address in a log line or an answer.
 // Every number and address here is invented.
 
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,7 @@ import { SIGNUPS_PER_ADDRESS } from "../src/account/service.js";
 import { US_STATES } from "../src/account/waitlist.js";
 import type { Database } from "../src/db/client.js";
 import { passWaitlist } from "../src/db/schema/pass.js";
+import { customers } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { sessionCookieName } from "../src/http/account.js";
 import { registerPassWaitlist } from "../src/http/pass-waitlist.js";
@@ -309,6 +311,63 @@ describe("a signed-in buyer", () => {
       "To buy it, ask Ambaron in a text to contact dealers about a car you are watching.",
     );
     expect(await rowsOfBuyer(buyer.customerId)).toEqual([]);
+  });
+});
+
+describe("a signed-in buyer whose account is being deleted or is gone", () => {
+  /**
+   * The waitlist's routes with a session that was read before the deletion began: the account
+   * service's own lookup refuses a closing buyer's session, so this stands for the request whose
+   * lookup committed just before the deletion's door closed.
+   */
+  function siteWithSession(session: { customerId: string; formToken: string }): Hono {
+    const account: typeof h.ambaron.account = Object.create(h.ambaron.account);
+    account.session = async () => session;
+    const app = new Hono();
+    registerEveryAnswersHeaders(app);
+    registerPassWaitlist(app, {
+      db: h.ambaron.db,
+      now: () => h.clock.now(),
+      settings: { PASS_SALES: "off" },
+      vault: h.ambaron.vault,
+      site: { account, baseUrl: "https://ambaron.test", clientAddressHeader: undefined },
+    });
+    return app;
+  }
+
+  async function expectSentToSignIn(app: Hono, customerId: string, token: string): Promise<void> {
+    const answers = [
+      await page("/waitlist", undefined, app),
+      await page("/waitlist", form({ state: "GA", form: token }), app),
+      await page("/waitlist/leave", form({ form: token }), app),
+    ];
+    for (const answer of answers) {
+      expect(answer.status).toBe(303);
+      expect(answer.response.headers.get("location")).toBe("/signin");
+      expectPrivate(answer.response, "sent to sign in");
+    }
+    expect(await rowsOfBuyer(customerId)).toEqual([]);
+  }
+
+  it("is sent to the sign-in page and stores nothing when the account is closing", async () => {
+    const buyer = await signedInBuyer();
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(customers)
+        .set({ closingAt: h.clock.now() })
+        .where(eq(customers.id, buyer.customerId)),
+    );
+    await expectSentToSignIn(
+      siteWithSession({ customerId: buyer.customerId, formToken: buyer.token }),
+      buyer.customerId,
+      buyer.token,
+    );
+  });
+
+  it("is sent to the sign-in page and stores nothing when the customers row is gone", async () => {
+    const gone = randomUUID();
+    const token = "a".repeat(64);
+    await expectSentToSignIn(siteWithSession({ customerId: gone, formToken: token }), gone, token);
   });
 });
 

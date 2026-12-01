@@ -332,7 +332,7 @@ describe("leaving", () => {
     await join({ email: other }, "GA");
     await join({ customerId }, "GA");
     expect(await leavePassWaitlist(database.db, { email: ` ${email.toUpperCase()} ` })).toBe(
-      undefined,
+      "done",
     );
     expect(await rowsFor({ emailKey: email.toLowerCase() })).toEqual([]);
     expect(await rowsFor({ emailKey: other })).toHaveLength(1);
@@ -345,17 +345,52 @@ describe("leaving", () => {
     await join({ customerId }, "GA");
     await join({ customerId }, "OR");
     await join({ email }, "OR");
-    expect(await leavePassWaitlist(database.db, { customerId })).toBe(undefined);
+    expect(await leavePassWaitlist(database.db, { customerId })).toBe("done");
     expect(await rowsFor({ customerId })).toEqual([]);
     expect(await rowsFor({ emailKey: email })).toHaveLength(1);
   });
 
   it("answers the same when nothing was there, and for an address that is not one", async () => {
-    expect(await leavePassWaitlist(database.db, { email: address("never") })).toBe(undefined);
-    expect(await leavePassWaitlist(database.db, { email: "not an address" })).toBe(undefined);
-    expect(await leavePassWaitlist(database.db, { customerId: await newCustomer() })).toBe(
-      undefined,
+    expect(await leavePassWaitlist(database.db, { email: address("never") })).toBe("done");
+    expect(await leavePassWaitlist(database.db, { email: "not an address" })).toBe("done");
+    expect(await leavePassWaitlist(database.db, { customerId: await newCustomer() })).toBe("done");
+  });
+});
+
+describe("a signed-in buyer whose account is being deleted or is gone", () => {
+  // The session was read in an earlier transaction; by the time the store takes the buyer's lock,
+  // the deletion's door may have closed (closing_at) or its last step removed the customers row.
+  async function closingCustomer(): Promise<string> {
+    const customerId = await newCustomer();
+    await systemRun(database.db, (tx) =>
+      tx.update(customers).set({ closingAt: new Date() }).where(eq(customers.id, customerId)),
     );
+    return customerId;
+  }
+
+  it("writes nothing for a buyer whose account is closing, and answers no_buyer to a join, a leave and a read", async () => {
+    const customerId = await newCustomer();
+    expect(await join({ customerId }, "GA")).toBe("joined");
+    await systemRun(database.db, (tx) =>
+      tx.update(customers).set({ closingAt: new Date() }).where(eq(customers.id, customerId)),
+    );
+    expect(await join({ customerId }, "OH")).toBe("no_buyer");
+    expect(await passWaitlistOf(database.db, customerId)).toBeUndefined();
+    // The leave deletes nothing here: the deletion removes the buyer's rows itself.
+    expect(await leavePassWaitlist(database.db, { customerId })).toBe("no_buyer");
+    expect((await rowsFor({ customerId })).map((row) => row.state)).toEqual(["GA"]);
+    const fresh = await closingCustomer();
+    expect(await join({ customerId: fresh }, "TX")).toBe("no_buyer");
+    expect(await rowsFor({ customerId: fresh })).toEqual([]);
+  });
+
+  it("writes nothing for a buyer whose customers row is gone", async () => {
+    const customerId = await newCustomer();
+    await systemRun(database.db, (tx) => tx.delete(customers).where(eq(customers.id, customerId)));
+    expect(await join({ customerId }, "GA")).toBe("no_buyer");
+    expect(await passWaitlistOf(database.db, customerId)).toBeUndefined();
+    expect(await leavePassWaitlist(database.db, { customerId })).toBe("no_buyer");
+    expect(await rowsFor({ customerId })).toEqual([]);
   });
 });
 

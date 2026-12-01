@@ -4,7 +4,8 @@
 // touches the database is in src/billing/pass-waitlist.ts.
 //
 // An address typed here is handed on and never logged, never put into an address (URL) and never
-// written into an answer. Every path is a private page (src/site/policy.ts).
+// written into an answer. Every path is a private page (src/site/policy.ts). The one redirect is
+// to the sign-in page, for a signed-in buyer whose account the store found being deleted or gone.
 
 import type { Context, Hono } from "hono";
 import { refusedPage, signUpLimitPage } from "../account/pages.js";
@@ -53,6 +54,13 @@ function field(body: Record<string, unknown>, name: string): string | undefined 
   return typeof value === "string" ? value : undefined;
 }
 
+/**
+ * Where a signed-in buyer's request goes when the store finds the account being deleted or gone,
+ * as every page behind a session sends a request with no session (src/http/account.ts). The
+ * address carries nothing of the person.
+ */
+const SIGN_IN_PATH = "/signin";
+
 async function formOf(c: Context): Promise<Record<string, unknown>> {
   return c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
 }
@@ -83,11 +91,13 @@ export function registerPassWaitlist(
     if (!session) {
       return c.html(passWaitlistForm({ viewer: { kind: "visitor" } }));
     }
+    const listed = await passWaitlistOf(deps.db, session.customerId);
+    if (listed === undefined) {
+      // The account was being deleted or was gone by the time the store looked under its lock.
+      return c.redirect(SIGN_IN_PATH, 303);
+    }
     return c.html(
-      passWaitlistForm({
-        viewer: { kind: "buyer", formToken: session.formToken },
-        listed: await passWaitlistOf(deps.db, session.customerId),
-      }),
+      passWaitlistForm({ viewer: { kind: "buyer", formToken: session.formToken }, listed }),
     );
   });
 
@@ -126,6 +136,8 @@ export function registerPassWaitlist(
         return c.html(signUpLimitPage(), 429);
       case "invalid":
         return c.html(passWaitlistForm({ viewer, problem: "both", chosen: state }), 400);
+      case "no_buyer":
+        return c.redirect(SIGN_IN_PATH, 303);
     }
   });
 
@@ -145,7 +157,9 @@ export function registerPassWaitlist(
       if (!site.account.formTokenMatches(session, field(body, "form"))) {
         return c.html(refusedPage(PASS_WAITLIST_LEAVE_PATH), 403);
       }
-      await leavePassWaitlist(deps.db, { customerId: session.customerId });
+      if ((await leavePassWaitlist(deps.db, { customerId: session.customerId })) === "no_buyer") {
+        return c.redirect(SIGN_IN_PATH, 303);
+      }
       return c.html(passWaitlistLeftPage({ kind: "buyer", formToken: session.formToken }));
     }
     const typed = field(body, "email");
