@@ -2,6 +2,7 @@
 // How a table is added here is said at the top of pass.ts in this folder, and holds for every
 // file of it.
 
+import { sql } from "drizzle-orm";
 import { index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
@@ -47,5 +48,47 @@ export const ownerFaults = pgTable(
     uniqueIndex("owner_faults_once").on(table.fault, table.about),
     // The sender's pass looks for the oldest stored row.
     index("owner_faults_state").on(table.state, table.storedAt),
+  ],
+);
+
+/**
+ * Where a buyer's deletion stands (docs/deletion.md): the step it is to carry on from, in order
+ * "provider", "last_text", "rows", then "done". A CHECK in the deletions' rights migration holds
+ * the column to these words.
+ */
+export type DeletionStep = "provider" | "last_text" | "rows" | "done";
+
+/**
+ * One row for each buyer's deletion (docs/deletion.md): a small stored job, so that a crash or a
+ * deploy in the middle neither leaves a buyer half deleted nor loses the request. It holds no
+ * link to any table: customer_id is a plain uuid with no foreign key, set to null when the
+ * buyer's rows are gone, and the row itself is deleted thirty days after that. Only owner-role
+ * code in src/deletion/ reaches it; the run role has no right on it at all.
+ */
+export const deletions = pgTable(
+  "deletions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** The buyer while the job runs; null once their rows are gone. */
+    customerId: uuid("customer_id"),
+    /** When the door was closed. The hour before the owner is told counts from here. */
+    requestedAt: ts("requested_at").notNull(),
+    step: text("step").$type<DeletionStep>().notNull().default("provider"),
+    /** When the one delete request to the payment provider of this carrying-on was made. */
+    providerAskedAt: ts("provider_asked_at"),
+    /** A fixed word of ours for why the step waits, or null. Never a provider's words or id. */
+    waitingReason: text("waiting_reason"),
+    /** When the owner was told that the deletion had not finished in time. */
+    stuckAt: ts("stuck_at"),
+    doneAt: ts("done_at"),
+    /** The vault's keyed hash of the buyer's number, cleared thirty days after done_at. */
+    phoneHash: text("phone_hash"),
+  },
+  (table) => [
+    // At most one unfinished deletion for a buyer: a second request carries the first on.
+    uniqueIndex("deletions_one_open").on(table.customerId).where(sql`${table.step} <> 'done'`),
+    // Housekeeping reads the unfinished ones oldest first, and the finished ones by their end.
+    index("deletions_requested").on(table.requestedAt),
+    index("deletions_done").on(table.doneAt),
   ],
 );
