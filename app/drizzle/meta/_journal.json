@@ -197,6 +197,20 @@
       "when": 1796150401781,
       "tag": "0027_owner_faults_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796152183496,
+      "tag": "0028_deletions",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796152184444,
+      "tag": "0029_deletions_rights",
+      "breakpoints": true
     }
   ]
 }

@@ -91,6 +91,13 @@ export const customers = pgTable("customers", {
    * The run role has no right to write it.
    */
   unaskedOffAt: ts("unasked_off_at"),
+  /**
+   * When the buyer's deletion closed the door on them (docs/deletion.md): from then on nothing
+   * of theirs is stored, run, checked or sent but the deletion's own last text, and the job
+   * removes their rows. Null for every other customer. Written only by the owner role in
+   * src/deletion/; the run role may read it and never write it.
+   */
+  closingAt: ts("closing_at"),
   createdAt: createdAt(),
 });
 

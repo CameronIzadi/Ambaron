@@ -234,6 +234,12 @@ describe("boundaries in the code", () => {
       "dealer_pending_reports",
       "owner_faults",
     ];
+    // deletions (a buyer's deletion, docs/deletion.md) is closed the same way, and is the one
+    // closed table that names a customer: its customer_id is a plain uuid with no foreign key,
+    // held while the job runs and set to null once the buyer's rows are gone. A policy on it
+    // would hand a run its own buyer's deletion, so it has none; only owner-role code in
+    // src/deletion/ reaches it.
+    const closedNamingCustomer = ["deletions"];
     // listing_calls (what the listings provider cost) and billing_accounts (the payment
     // provider's ids for a buyer) hold a customer id too, and only owner-role code reads or
     // writes either. So do dealer_optins and dealer_suppression_sources (the evidence of a
@@ -242,6 +248,7 @@ describe("boundaries in the code", () => {
     // against) and dealer_future_questions (the email that asked a dealer about future requests).
     const noGrant = [
       ...closed,
+      ...closedNamingCustomer,
       "signin_links",
       "web_sessions",
       "listing_calls",
@@ -269,6 +276,19 @@ describe("boundaries in the code", () => {
       expect(migrations, table).not.toMatch(new RegExp(`GRANT[^;]* ON "?${table}"?(?!\\w)`));
     }
     for (const [, table, body] of created) {
+      if (table !== undefined && closedNamingCustomer.includes(table)) {
+        // A customer id with no foreign key: the row outlives the buyer's.
+        expect(body, table).toContain('"customer_id" uuid,');
+        expect(migrations, table).not.toMatch(
+          new RegExp(`ALTER TABLE "${table}" ADD CONSTRAINT [^;]* FOREIGN KEY`),
+        );
+        expect(migrations, table).toContain(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;`);
+        expect(migrations, table).toContain(`REVOKE ALL ON ${table} FROM ambaron_app;`);
+        expect(migrations, table).not.toMatch(
+          new RegExp(`CREATE POLICY [a-z_]+ ON ${table}(?!\\w)`),
+        );
+        continue;
+      }
       if (table !== undefined && closed.includes(table)) {
         expect(body, table).not.toContain('"customer_id"');
         expect(migrations, table).toContain(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;`);
