@@ -6,13 +6,13 @@
 // This file is among those allowed systemRun (test/architecture.test.ts): the deletion reads and
 // writes across the buyer's tables as the owner, and its own table has no right for the run role.
 
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { Outbox } from "../actions/outbox.js";
-import type { PaymentsAdapter } from "../billing/payments.js";
+import { type PaymentsAdapter, PaymentsError } from "../billing/payments.js";
 import type { Clock } from "../core/clock.js";
 import type { Db } from "../db/client.js";
 import { type DeletionStep, deletions } from "../db/schema/live.js";
-import { customers } from "../db/schema.js";
+import { billingAccounts, customers } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import type { Vault } from "../secrets/vault.js";
 import { standingOf } from "./closing.js";
@@ -44,6 +44,8 @@ export interface DeletionsDeps {
   outbox: Outbox;
   /** The payment provider's adapter, or undefined when payments are off. */
   payments: PaymentsAdapter | undefined;
+  /** Where the job's fixed lines go. console.warn when left out. */
+  log?: ((line: string) => void) | undefined;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -98,22 +100,217 @@ export class Deletions {
 
   /**
    * Carries one deletion on from the step it stands at, as far as it goes now, and answers where
-   * it stands. The steps after the door are added one at a time: for now the job waits where the
-   * door left it.
+   * it stands. Each step either moves the job on, in a transaction that names the step it moves
+   * from (so two carryings-on never both move it), or leaves it waiting with a fixed word.
    */
   private async carryOn(deletionId: string): Promise<DeletionAnswer> {
+    // One pass through the steps at most: each moves the job on once or stops.
+    for (let steps = 0; steps <= STEP_ORDER.length; steps += 1) {
+      const row = await this.read(deletionId);
+      if (!row) {
+        return { status: "not_found" };
+      }
+      if (row.step === "done") {
+        return { status: "deleted", deletionId };
+      }
+      const moved = await this.carryStep(row);
+      if (!moved) {
+        return { status: "started", deletionId, waitingOn: row.step };
+      }
+    }
+    // Not reached: the last step moves the job to done.
+    return { status: "started", deletionId, waitingOn: "rows" };
+  }
+
+  /** Carries one step. True when the job moved on from it. */
+  private async carryStep(row: DeletionRow): Promise<boolean> {
+    switch (row.step) {
+      case "provider":
+        return this.providerStep(row);
+      default:
+        // The steps after the provider's come in the next commits.
+        return false;
+    }
+  }
+
+  /**
+   * The payment provider (docs/deletion.md, "The payment provider"). Skipped when the buyer has no
+   * provider customer on record. Otherwise it reads first, every time: gone is done; a read that
+   * fails waits and asks nothing else. Present, and only then, it records when it asks, in its own
+   * committed transaction, and makes the ONE delete request of this carrying-on. Nothing counts
+   * attempts, and nothing of the buyer's is deleted here before the provider's customer is gone.
+   */
+  private async providerStep(row: DeletionRow): Promise<boolean> {
+    const [binding] = await systemRun(this.deps.db, (tx) =>
+      tx
+        .select({
+          provider: billingAccounts.provider,
+          providerCustomerId: billingAccounts.providerCustomerId,
+        })
+        .from(billingAccounts)
+        .where(eq(billingAccounts.customerId, row.customerId))
+        .limit(1),
+    );
+    const providerCustomerId = binding?.providerCustomerId;
+    if (!binding || !providerCustomerId) {
+      return this.advance(row, "last_text");
+    }
+    const payments = this.deps.payments;
+    // A buyer with a provider customer on record and no adapter to reach it: never deleted around
+    // the provider. It cannot happen in a right configuration.
+    if (!payments) {
+      return this.wait(row, "payments_off");
+    }
+    if (binding.provider !== payments.name) {
+      return this.wait(row, "other_provider");
+    }
+    // When this reading begins, on the database's clock: a request is made only on a reading that
+    // began after the last request was recorded, so two carryings-on at once make one request.
+    const readFrom = await systemRun(this.deps.db, async (tx) => {
+      const [at] = rowsOf<{ at: string }>(await tx.execute(sql`select now()::text as at`));
+      return at?.at ?? "";
+    });
+    let presence: "present" | "gone";
+    try {
+      presence = await payments.customerPresence({ providerCustomerId });
+    } catch {
+      return this.wait(row, "provider_unreachable");
+    }
+    if (presence === "gone") {
+      return this.advance(row, "last_text");
+    }
+    const asked = await systemRun(this.deps.db, (tx) =>
+      tx
+        .update(deletions)
+        .set({ providerAskedAt: sql`now()` })
+        .where(
+          and(
+            eq(deletions.id, row.id),
+            eq(deletions.step, "provider"),
+            or(
+              isNull(deletions.providerAskedAt),
+              lt(deletions.providerAskedAt, sql`${readFrom}::timestamptz`),
+            ),
+          ),
+        )
+        .returning({ id: deletions.id }),
+    );
+    if (asked.length === 0) {
+      // Another carrying-on asked after this reading began: its outcome is its own to record.
+      return false;
+    }
+    try {
+      await payments.deleteCustomer({ providerCustomerId });
+    } catch (error) {
+      return this.wait(row, refusalWord(error));
+    }
+    return this.advance(row, "last_text");
+  }
+
+  private async read(deletionId: string): Promise<DeletionRow | undefined> {
     const [row] = await systemRun(this.deps.db, (tx) =>
       tx
-        .select({ step: deletions.step })
+        .select({
+          id: deletions.id,
+          customerId: deletions.customerId,
+          step: deletions.step,
+          waitingReason: deletions.waitingReason,
+        })
         .from(deletions)
         .where(eq(deletions.id, deletionId))
         .limit(1),
     );
     if (!row) {
-      return { status: "not_found" };
+      return undefined;
     }
-    return row.step === "done"
-      ? { status: "deleted", deletionId }
-      : { status: "started", deletionId, waitingOn: row.step };
+    if (row.step === "done" || !row.customerId) {
+      return { ...row, step: "done", customerId: "" };
+    }
+    return { ...row, step: row.step, customerId: row.customerId };
   }
+
+  /** Moves the job on from the row's step, only while it still stands there. Always true. */
+  private async advance(row: DeletionRow, to: WaitingStep): Promise<boolean> {
+    await systemRun(this.deps.db, (tx) =>
+      tx
+        .update(deletions)
+        .set({ step: to, waitingReason: null })
+        .where(and(eq(deletions.id, row.id), eq(deletions.step, row.step))),
+    );
+    return true;
+  }
+
+  /**
+   * Leaves the job waiting at the row's step, for a fixed word of ours. Logged when the word is new
+   * for the step, with the deletion's id and nothing of the buyer's. Always false.
+   */
+  private async wait(row: DeletionRow, reason: WaitingReason): Promise<boolean> {
+    if (row.waitingReason === reason) {
+      return false;
+    }
+    await systemRun(this.deps.db, (tx) =>
+      tx
+        .update(deletions)
+        .set({ waitingReason: reason })
+        .where(and(eq(deletions.id, row.id), eq(deletions.step, row.step))),
+    );
+    this.log(waitingLine(row.id, row.step, reason));
+    return false;
+  }
+
+  private log(line: string): void {
+    (this.deps.log ?? console.warn)(line);
+  }
+}
+
+/** A deletion as the job reads it: an unfinished one names its buyer. */
+interface DeletionRow {
+  id: string;
+  customerId: string;
+  step: DeletionStep;
+  waitingReason: string | null;
+}
+
+/** The steps after the door, in order. */
+const STEP_ORDER: readonly WaitingStep[] = ["provider", "last_text", "rows"];
+
+/**
+ * Our fixed words for why a step waits (docs/deletion.md, "Why a step waits"). Never a provider's
+ * words or id. The CHECK on deletions.waiting_reason holds the column to such words.
+ */
+export const WAITING_REASONS = [
+  "payments_off",
+  "other_provider",
+  "provider_unreachable",
+  "provider_key_refused",
+  "provider_rate_limited",
+  "provider_refused",
+  "provider_outcome_unknown",
+] as const;
+
+export type WaitingReason = (typeof WAITING_REASONS)[number];
+
+/**
+ * The word for a delete request that did not end in done: a refusal with a reason, by its class
+ * (the key refused, the provider limiting requests, anything else refused), or an unknown outcome.
+ */
+function refusalWord(error: unknown): WaitingReason {
+  const status = error instanceof PaymentsError ? error.details.status : undefined;
+  if (status === undefined) {
+    return "provider_outcome_unknown";
+  }
+  if (status === 401 || status === 403) {
+    return "provider_key_refused";
+  }
+  return status === 429 ? "provider_rate_limited" : "provider_refused";
+}
+
+/** The one line logged when a step comes to wait for a new reason. */
+export function waitingLine(deletionId: string, step: DeletionStep, reason: string): string {
+  return `deletion ${deletionId}: waits at the ${step} step: ${reason}`;
+}
+
+/** The plain rows of a query, whichever driver ran it. */
+function rowsOf<Row>(result: unknown): Row[] {
+  return (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as Row[];
 }
