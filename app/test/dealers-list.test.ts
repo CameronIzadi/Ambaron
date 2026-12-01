@@ -6,6 +6,7 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/db/client.js";
+import { ownerFaults } from "../src/db/schema/live.js";
 import {
   dealerEmails,
   dealerInvites,
@@ -81,6 +82,16 @@ async function dealerNow(id: string) {
 async function optinsOf(dealerId: string) {
   return systemRun(database.db, (tx) =>
     tx.select().from(dealerOptins).where(eq(dealerOptins.dealerId, dealerId)),
+  );
+}
+
+/** The owner's faults stored about one row (docs/owner.md). */
+async function ownerFaultsAbout(about: string) {
+  return systemRun(database.db, (tx) =>
+    tx
+      .select({ fault: ownerFaults.fault, state: ownerFaults.state })
+      .from(ownerFaults)
+      .where(eq(ownerFaults.about, about)),
   );
 }
 
@@ -665,6 +676,47 @@ describe("the confirmation email", () => {
         "its confirmation email failed or was not sent in time: make a new invite, or confirm it by hand",
       );
     }
+    // And the owner is told of each, once, by the opt-in's id (docs/owner.md).
+    for (const made of [unknown, refused, stale]) {
+      const optin = (await optinsOf(made.dealer.id))[0]?.id ?? "";
+      expect(await ownerFaultsAbout(optin), made.address).toEqual([
+        { fault: "dealer_confirmation_not_sent", state: "stored" },
+      ]);
+    }
+    await sendDealerConfirmations(database.db, deps(fake));
+    const optin = (await optinsOf(unknown.dealer.id))[0]?.id ?? "";
+    expect(await ownerFaultsAbout(optin)).toHaveLength(1);
+  });
+
+  it("tells the owner of a send a crash cut off, once, in the step that makes it unknown, and of no sent one", async () => {
+    const cutOff = await accepted();
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(dealerOptins)
+        .set({ confirmation: "sending", confirmationClaimedAt: sql`now() - interval '16 minutes'` })
+        .where(eq(dealerOptins.dealerId, cutOff.dealer.id)),
+    );
+    const fake = new FakeDealerEmail();
+    await sendDealerConfirmations(database.db, deps(fake));
+    const [row] = await optinsOf(cutOff.dealer.id);
+    expect(row?.confirmation).toBe("unknown");
+    expect(sentTo(fake, cutOff.address)).toEqual([]);
+    expect(await ownerFaultsAbout(row?.id ?? "")).toEqual([
+      { fault: "dealer_confirmation_not_sent", state: "stored" },
+    ]);
+    await sendDealerConfirmations(database.db, deps(fake));
+    expect(await ownerFaultsAbout(row?.id ?? "")).toHaveLength(1);
+    // A confirmation that went out raises nothing; nor does one held for Cameron by design.
+    const sent = await accepted();
+    await sendDealerConfirmations(database.db, deps(fake));
+    const [sentRow] = await optinsOf(sent.dealer.id);
+    expect(sentRow?.confirmation).toBe("sent");
+    expect(await ownerFaultsAbout(sentRow?.id ?? "")).toEqual([]);
+    const held = await accepted();
+    await sendDealerConfirmations(database.db, deps(new FakeDealerEmail(), "hold"));
+    const [heldRow] = await optinsOf(held.dealer.id);
+    expect(heldRow?.confirmation).toBe("held");
+    expect(await ownerFaultsAbout(heldRow?.id ?? "")).toEqual([]);
   });
 
   it("waits, pending, while the dealer channel is off, through housekeeping's own entry", async () => {

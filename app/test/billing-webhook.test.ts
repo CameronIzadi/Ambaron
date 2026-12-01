@@ -4,9 +4,11 @@
 
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { FakePayments } from "../src/billing/payments.js";
 import {
+  Billing,
+  type BillingDeps,
   RECONCILE_AGAIN_MINUTES,
   RECONCILE_BATCH,
   RECONCILE_FIRST_MINUTES,
@@ -453,6 +455,48 @@ describe("when the provider cannot be asked", () => {
     expect(await h.ambaron.billing.reconcile()).toEqual({ asked: 0, applied: 0, postponed: 0 });
     await deliver(h, subscriptionEvent(customerId, "customer.subscription.updated", "active", ids));
     expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+  });
+
+  it("tells onProgress once for each buyer it asks about, answered or not, and a sign that throws changes nothing", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const deps = (h.ambaron.billing as unknown as { deps: BillingDeps }).deps;
+    const onProgress = vi.fn(() => {
+      throw new Error("a sign that fails");
+    });
+    const billing = new Billing({ ...deps, onProgress });
+    const quiet = [
+      vi.spyOn(console, "warn").mockImplementation(() => {}),
+      vi.spyOn(console, "info").mockImplementation(() => {}),
+    ];
+    onTestFinished(() => {
+      for (const spy of quiet) {
+        spy.mockRestore();
+      }
+    });
+    const buyers = [await buyer(h), await buyer(h)];
+    const bound = [];
+    for (const { customerId } of buyers) {
+      const ids = await boundIds(h, customerId);
+      fake(h).present.set(ids.cus, plus(ids.sub));
+      bound.push({ customerId, ids });
+    }
+    fake(h).failing = true;
+    for (const { customerId, ids } of bound) {
+      await deliver(h, paidCheckout(customerId, ids));
+    }
+    h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
+    // Still down: both are asked about and put off.
+    expect(await billing.reconcile()).toEqual({ asked: 2, applied: 0, postponed: 2 });
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    // Back: both are applied.
+    fake(h).failing = false;
+    h.clock.advanceMinutes(RECONCILE_AGAIN_MINUTES);
+    expect(await billing.reconcile()).toEqual({ asked: 2, applied: 2, postponed: 0 });
+    expect(onProgress).toHaveBeenCalledTimes(4);
+    for (const { phone, customerId } of buyers) {
+      expect((await account(h, customerId)).plan).toBe("plus");
+      expect(h.messaging.bodies(phone).at(-1)).toBe(NOW_PLUS_TEXT);
+    }
   });
 
   it("puts the ask off by a fixed interval while the provider stays down, and changes nothing", async () => {

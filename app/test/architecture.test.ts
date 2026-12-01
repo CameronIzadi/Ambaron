@@ -132,13 +132,17 @@ describe("boundaries in the code", () => {
       "src/billing/pass-store.ts", // writing a Buying Pass and reading the provider's ids for it: the run role cannot write the pass, nor read its provider ids
       "src/billing/store.ts", // changing a buyer's plan and reading their provider ids: the run role can write neither the plan nor billing_accounts
       "src/db/scope.ts", // where it is defined
+      "src/dealers/dealer-runs.ts", // whether a dealer's email starts a run, and an email's and a thread's class: the run role may change no email and no thread
       "src/dealers/directory.ts", // Ambaron's own list of dealers and their no: shared tables the run role may only read, and the invites and opt-ins it has no right on (docs/dealers.md, "The dealer list")
+      "src/dealers/news.ts", // news for the buyer from a dealer's run, and housekeeping's sending of what waited: the run role may write no news
       "src/dealers/open-thread.ts", // opening a pass's thread with a dealer, which only the owner may write after its checks: the run role may not insert a thread
       "src/dealers/quote-store.ts", // storing a dealer's written quote: the run role cannot write one, because the check stored with it must be code's, never a run's
       "src/events/router.ts", // matching an event to a customer
       "src/http/dev-viewer.ts", // reading conversations on the developer's machine: development only, never registered in production
       "src/listings/calls.ts", // what listings calls cost, which has no grant for the run role and caps spending across customers
       "src/listings/sweep.ts", // deleting stored cars whose time is up, across customers
+      "src/owner/send.ts", // claiming and settling the owner's faults across all of them, in housekeeping: the run role has no right on the table
+      "src/owner/tell.ts", // storing an owner's fault that has no transaction of its own to join, and reading the stored list for the command: the run role has no right on the table
       "src/searches/check.ts", // the scheduled check of searches, which finds what is due across customers and writes what only the owner role may
       "src/timers/sweep.ts", // finding timers that are due, across customers
     ]);
@@ -224,12 +228,15 @@ describe("boundaries in the code", () => {
     // dealer_invites (an invite link Cameron makes for one dealer, by its token's hash) and
     // dealer_pending_reports (a provider's report that matched no stored email yet) belong to
     // no customer, and only owner-role code in src/dealers/directory.ts reaches them.
+    // owner_faults (a fault the owner must act on himself, docs/owner.md) belongs to no customer
+    // either, and only owner-role code in src/owner/ reaches it.
     const closed = [
       "signups",
       "turned_away",
       "waitlist",
       "dealer_invites",
       "dealer_pending_reports",
+      "owner_faults",
     ];
     // listing_calls (what the listings provider cost) and billing_accounts (the payment
     // provider's ids for a buyer) hold a customer id too, and only owner-role code reads or
@@ -354,7 +361,9 @@ describe("boundaries in the code", () => {
     expect(declared.map((tool) => tool.name).sort()).toEqual(marks.map((tool) => tool.name).sort());
     // No tool acts without reaching `propose`. One that ever does must be named here, so
     // that it does not join unseen, and must call mustBeActing itself.
-    const actWithoutProposing: string[] = [];
+    // reply_to_dealer writes to a dealer through recordDealerEmail and the outbox, decided by
+    // decideDealerReply, and calls mustBeActing itself (src/dealers/run-tools.ts).
+    const actWithoutProposing: string[] = ["reply_to_dealer"];
     for (const tool of declared) {
       const acts = tool.proposes || actWithoutProposing.includes(tool.name);
       expect(tool.marked, `${tool.name} is marked as acting`).toBe(acts);

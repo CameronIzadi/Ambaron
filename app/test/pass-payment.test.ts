@@ -11,7 +11,7 @@ import { createAmbaron } from "../src/app.js";
 import { entitlementsFor } from "../src/billing/entitlements.js";
 import type { StoredReach } from "../src/billing/pass-asks.js";
 import { countMembers } from "../src/billing/pass-reach.js";
-import { OFFER_ASK_AGAIN_MINUTES } from "../src/billing/pass-service.js";
+import { OFFER_ASK_AGAIN_MINUTES, Passes, type PassesDeps } from "../src/billing/pass-service.js";
 import {
   applyPassAnswer,
   buyerPassOf,
@@ -966,6 +966,25 @@ describe("the latest ask about a pass", () => {
     expect((await h.ambaron.housekeeping()).passes.asked).toBe(0);
     h.clock.advanceMinutes(2);
     expect((await h.ambaron.housekeeping()).passes).toEqual({ asked: 1, applied: 1, postponed: 0 });
+    const pass = await onlyPass(h, customerId);
+    expect(pass.status).toBe("live");
+    expect(h.messaging.bodies(phone).at(-1)).toBe(
+      passLiveText(pass.endsAt as Date, await timezoneOf(h, customerId), h.ambaron.config),
+    );
+  });
+
+  it("tells onProgress once for each pass it asks about, and a sign that throws changes nothing", async () => {
+    const h = harness(database, { script: passScript });
+    const { phone, customerId, checkout } = await offered(h);
+    fake(h).passPresent.set(checkout.sessionId, paid());
+    const deps = (h.ambaron.passes as unknown as { deps: PassesDeps }).deps;
+    const onProgress = vi.fn(() => {
+      throw new Error("a sign that fails");
+    });
+    const own = new Passes({ ...deps, onProgress });
+    h.clock.advanceMinutes(OFFER_ASK_AGAIN_MINUTES + 1);
+    expect(await own.reconcile()).toEqual({ asked: 1, applied: 1, postponed: 0 });
+    expect(onProgress).toHaveBeenCalledTimes(1);
     const pass = await onlyPass(h, customerId);
     expect(pass.status).toBe("live");
     expect(h.messaging.bodies(phone).at(-1)).toBe(

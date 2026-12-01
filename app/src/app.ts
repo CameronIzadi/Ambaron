@@ -10,6 +10,7 @@ import { OpenAIModel } from "./agent/models/openai.js";
 import { RETRY_COOLDOWN_SECONDS, RETRY_TOO_SOON, Runner } from "./agent/runner.js";
 import { optOutGate } from "./alerts/opt-out.js";
 import { Alerts } from "./alerts/runner.js";
+import { type ChatHealthRecorded, recordChatHealth } from "./alerts/store.js";
 import type { AlertRunner } from "./alerts/types.js";
 import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
@@ -21,7 +22,7 @@ import { Billing, type ReconcilePass } from "./billing/service.js";
 import { StripePayments } from "./billing/stripe.js";
 import type { PlanLinks, ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
-import { LinqMessaging } from "./channels/linq.js";
+import { type LinqHealthReading, LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
 import {
   type Config,
@@ -32,7 +33,9 @@ import {
   SettingsError,
 } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
+import { tellProgress } from "./core/progress.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
+import { DealerRuns } from "./dealers/dealer-runs.js";
 import {
   acceptDealerInvite,
   applyDeliveryReport,
@@ -45,6 +48,7 @@ import {
 } from "./dealers/directory.js";
 import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
 import { FakeSiteReader } from "./dealers/fake-site.js";
+import { DealerNewsDesk } from "./dealers/news.js";
 import type { DealerOutreach } from "./dealers/outreach.js";
 import { OwnSiteReader } from "./dealers/own-site.js";
 import { QuoteStore } from "./dealers/quote-store.js";
@@ -62,6 +66,11 @@ import { FakeListings } from "./listings/fake.js";
 import { ListingSweep } from "./listings/sweep.js";
 import type { ListingProvider } from "./listings/types.js";
 import { VisorListings } from "./listings/visor.js";
+import { FakeOwnerMail } from "./owner/fake-mail.js";
+import type { OwnerMail } from "./owner/mail.js";
+import { sendOwnerFaults } from "./owner/send.js";
+import { SesOwnerMail } from "./owner/ses-mail.js";
+import { tellOwnerNow } from "./owner/tell.js";
 import { RecallDesk } from "./recalls/desk.js";
 import { FakeRecalls } from "./recalls/fake.js";
 import { NhtsaRecalls } from "./recalls/nhtsa.js";
@@ -70,6 +79,7 @@ import { type CheckPass, type PaceClock, RequestPace, SearchCheck } from "./sear
 import { registerSearchCommands } from "./searches/commands.js";
 import { Vault } from "./secrets/vault.js";
 import { TimerHandlers } from "./timers/handlers.js";
+import { pacingSettingsFrom } from "./timers/pacing.js";
 import { timerSettingsFrom } from "./timers/settings.js";
 import { TimerSweep } from "./timers/sweep.js";
 import { createWorkflows } from "./workflows/inngest.js";
@@ -148,6 +158,8 @@ export interface BackgroundTimings {
   housekeepingEveryMs?: number;
   /** Where the pool's and housekeeping's fixed failure lines go. */
   log?: (line: string) => void;
+  /** The clock the health check reads their silence on, in place of performance.now. */
+  now?: () => number;
 }
 
 /** How often the server runs housekeeping when nothing else schedules it (QUEUE=inline). */
@@ -242,6 +254,8 @@ export interface Ambaron {
   fakes: { messaging: FakeMessaging } | undefined;
   /** The dealer channel's stand-in, when DEALER_EMAIL is "stand-in". Never in production. */
   fakeDealerEmail: FakeDealerEmail | undefined;
+  /** The owner's alerts' stand-in, when OWNER_ALERTS is "stand-in". Never in production. */
+  fakeOwnerMail: FakeOwnerMail | undefined;
   /**
    * The reader of a dealer's own site, when DEALER_SITE_READER names one (docs/dealers.md,
    * "Reading a dealer's own site"). The reach shown before paying reads dealers' sites with it.
@@ -269,6 +283,12 @@ export interface Ambaron {
   }>;
   /** The timer pass of housekeeping, by itself. For tests. */
   timerSweep: TimerSweep;
+  /**
+   * What the texting provider's webhook route does with the chat's health a verified delivery
+   * carried: recordChatHealth, on this app's database and clock. The test harness records a
+   * reading through it, as the route would.
+   */
+  recordChatHealth: (reading: LinqHealthReading) => Promise<ChatHealthRecorded>;
   /** The check of buyers' searches, by itself. For tests. */
   searchCheck: SearchCheck;
   /**
@@ -355,6 +375,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       ? sesFrom(config, overrides, threadsOf)
       : undefined;
   const dealerAdapter = ses?.adapter ?? fakeDealerEmail;
+  // The owner's alerts (docs/owner.md): their own mail adapter, never the dealer channel's.
+  const fakeOwnerMail = config.OWNER_ALERTS === "stand-in" ? new FakeOwnerMail() : undefined;
+  if (fakeOwnerMail && config.AMBARON_ENV === "production") {
+    throw new SettingsError("production needs OWNER_ALERTS to be off or ses");
+  }
+  const ownerMail: OwnerMail | undefined =
+    config.OWNER_ALERTS === "ses" ? ownerSesFrom(config, overrides) : fakeOwnerMail;
   const adapters: Adapters = dealerAdapter ? { ...texting, dealerEmail: dealerAdapter } : texting;
   // How the dealer channel's webhook checks and reads a delivery: SNS's check through the network
   // for SES, and through the stand-in's own fetch, with its own certificate, for the stand-in.
@@ -428,6 +455,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     dailyBudgetCents: config.LISTINGS_DAILY_BUDGET_CENTS,
     photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
     ...(overrides.listingsLog ? { log: overrides.listingsLog } : {}),
+    // The owner is told once a day, across processes by the fault's key (docs/owner.md).
+    onBudgetReached: (day) => tellOwnerNow(db, { fault: "listings_budget_reached", about: day }),
   });
   const listingSweep = new ListingSweep({ db, clock });
 
@@ -460,10 +489,19 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   });
 
   const timerSettings = timerSettingsFrom(config);
+  // The ladder of unasked texts while the provider marks a chat as one-sided (docs/alerts.md,
+  // rule 13), read by the alert runner and its tool, the check and the timers.
+  const pacingSettings = pacingSettingsFrom(config);
   // Whether the Buying Pass allows dealer outreach for a buyer now (src/billing/pass-outreach.ts).
   // A test may pass its own. noOutreach stays the default of anything not wired to the pass.
   const dealerOutreach: DealerOutreach = overrides.dealerOutreach ?? passOutreach(config);
+  // Housekeeping's sign that its pass has moved on, for the health check (Ticker.beat). Its
+  // ticker is built below; until then, and with no ticker at all, a sign does nothing. It is
+  // given after each step of a pass and after each item of a step that waits on a provider once
+  // an item, and it never throws into the work.
+  const beat = () => tellProgress(() => housekeepingTicker?.beat());
   const outbox = new Outbox({
+    onProgress: beat,
     db,
     adapters,
     vault,
@@ -471,6 +509,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     contactCard: config.CONTACT_CARD === "on",
     // An unasked text is checked against quiet hours again when it is sent.
     quietHours: timerSettings,
+    // News from a dealer's run is held at its claim once the day of its send has had its cap.
+    passNewsPerDay: config.PASS_NEWS_PER_DAY,
     photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
     // A Plus buyer's cards end their facts with the line of red flags.
     planSettings: config,
@@ -489,7 +529,24 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       });
     },
     shippingFromMiles: config.SHIPPING_FROM_MILES,
+    // The chat's health a send's answer carried, recorded against the thread the text was for
+    // (docs/alerts.md, "Pacing").
+    onChatHealth: ({ customerId, conversationId, health }) =>
+      recordChatHealth(db, {
+        where: { customerId, conversationId },
+        status: health.status,
+        updatedAt: health.updatedAt,
+        now: clock.now(),
+      }),
   });
+  // The same for a verified webhook, which names the chat by the provider's id alone.
+  const chatHealthFromWebhook = (reading: LinqHealthReading) =>
+    recordChatHealth(db, {
+      where: { chatId: reading.chatId },
+      status: reading.status,
+      updatedAt: reading.updatedAt,
+      now: clock.now(),
+    });
   const approvals = new Approvals({
     db,
     clock,
@@ -516,6 +573,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       ...timerSettings,
       PRICE_DROP_MIN_DOLLARS: config.PRICE_DROP_MIN_DOLLARS,
       PRICE_DROP_MIN_PERCENT: config.PRICE_DROP_MIN_PERCENT,
+      pacing: pacingSettings,
     },
     lateHours: config.CHECK_LATE_HOURS,
     // A Plus buyer's alert run is shown each car's red flags, so that it can weigh them.
@@ -551,6 +609,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     clock,
     payments,
     settings: config,
+    onProgress: beat,
     // Stripe's own. The stand-in has none unless the picture script or a test gives it one.
     publishableKey:
       paymentsMode === "stripe"
@@ -575,6 +634,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // The reader of dealers' sites: one for the app, which the reach shown before paying reads with.
   const siteReader = overrides.siteReader ?? siteReaderFrom(config);
   const passes = new Passes({
+    onProgress: beat,
     db,
     outbox,
     vault,
@@ -607,6 +667,21 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     helpGate(gateDeps),
     allowanceGate({ ...gateDeps, plans, commands }),
   ];
+  // A dealer's run (docs/dealers.md, "A dealer's run"): the owner's gate and class desk, and the
+  // buyer's news from it, which housekeeping sends when it waited.
+  const dealerRunDesk = new DealerRuns({
+    db,
+    outreach: dealerOutreach,
+    runsPerDay: config.DEALER_RUNS_PER_THREAD_PER_DAY,
+  });
+  const dealerNews = new DealerNewsDesk({
+    db,
+    clock,
+    outbox,
+    timerSettings,
+    newsPerDay: config.PASS_NEWS_PER_DAY,
+    pacing: pacingSettings,
+  });
   const runner = new Runner({
     db,
     model,
@@ -627,6 +702,14 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     outbox,
     // A dealer's no, read from its reply's first line (docs/dealers.md).
     dealerReply: (input) => applyOptOutReply(db, input),
+    dealerRuns: {
+      desk: dealerRunDesk,
+      news: dealerNews,
+      channelOn: config.DEALER_EMAIL !== "off",
+      outreach: dealerOutreach,
+      emailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,
+      modelCalls: config.DEALER_MODEL_CALLS,
+    },
     approvals,
     payOnBehalf: config.PAY_ON_BEHALF === "stand-in",
     listings,
@@ -639,7 +722,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     recallLookupsAtSave: config.RECALL_LOOKUPS_AT_SAVE,
     flags: config,
     longDistance: config,
-    timers: new TimerHandlers({ outbox, clock, settings: timerSettings }),
+    timers: new TimerHandlers({ outbox, clock, settings: timerSettings, pacing: pacingSettings }),
     alerts,
     billing,
     plans,
@@ -663,8 +746,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     settings: timerSettings,
     ingest,
     idle: { askDays: config.IDLE_ASK_DAYS, pauseDays: config.IDLE_PAUSE_DAYS },
+    pacing: pacingSettings,
   });
   const searchCheck = new SearchCheck({
+    onProgress: beat,
     db,
     clock,
     listings,
@@ -674,35 +759,40 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     ...(overrides.checkPace ? { pace: new RequestPace(overrides.checkPace) } : {}),
   });
   const housekeeping = async () => {
+    // News from dealers' runs that waited for the morning, the cap or a pass of its own: sent
+    // first, oldest first, so the sweeps below see its texts. Never to a buyer who said STOP.
+    await dealerNewsPass();
     const done = {
       // First, so that a text a timer wrote down in this pass is seen by the sweeps below.
-      timers: await timerSweep.run(),
+      timers: await timerSweep.run().finally(beat),
       // Beside the timer pass: a check of a search is code alone, and may raise an event.
-      checks: await searchCheck.run(),
-      stuck: await outbox.sweepStuck(),
+      checks: await searchCheck.run().finally(beat),
+      stuck: await outbox.sweepStuck().finally(beat),
       // Reports of bounces and complaints held back are reconciled before approved mail is
       // released, so an email to an address that bounced is not sent first (docs/dealers.md).
-      reports: await dealerReports(),
-      released: await outbox.sweepApproved(),
-      requeued: router ? await router.requeueStale() : 0,
+      reports: await dealerReports().finally(beat),
+      released: await outbox.sweepApproved().finally(beat),
+      requeued: router ? await router.requeueStale().finally(beat) : 0,
     };
     // Old sign-ups, links and ended sessions are removed. Nothing waits on this.
-    await account.sweep();
+    await account.sweep().finally(beat);
     // So is what was kept about numbers that were turned away a month ago.
-    await router?.sweepTurnedAway();
+    await router?.sweepTurnedAway().finally(beat);
     // And the stored cars whose time is up (docs/listings.md, rule 4).
-    await listingSweep.run();
+    await listingSweep.run().finally(beat);
     // The dealer list (docs/dealers.md): the confirmation emails recorded and not sent, which
     // wait while the channel is off.
-    await dealerListPass();
+    await dealerListPass().finally(beat);
+    // The owner's faults (docs/owner.md): at most one email a pass, or the stored list alone.
+    await ownerFaultsPass().finally(beat);
     // Last: the asks of the payment provider that are owed (docs/billing.md, rule 12). Each may
     // wait on the provider for its ten seconds, so nothing above waits on them. A text it
     // writes and cannot send now is sent by the outbox's sweep of the next pass.
     // The Buying Pass's checkouts are asked about in the same step and by the same rules.
     return {
       ...done,
-      plans: await reconcileAsks("plans", () => billing.reconcile()),
-      passes: await reconcileAsks("passes", () => passes.reconcile()),
+      plans: await reconcileAsks("plans", () => billing.reconcile()).finally(beat),
+      passes: await reconcileAsks("passes", () => passes.reconcile()).finally(beat),
     };
   };
   // A failure is logged in fixed words and leaves the rest of housekeeping to go on: each step
@@ -715,6 +805,15 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         "dealers: the reports held back could not be reconciled, and the next housekeeping tries again",
       );
       return 0;
+    }
+  };
+  const dealerNewsPass = async () => {
+    try {
+      await dealerNews.sendWaiting();
+    } catch {
+      console.error(
+        "dealers: the news that waited could not be sent, and the next housekeeping tries again",
+      );
     }
   };
   const dealerListPass = async () => {
@@ -733,6 +832,16 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       const kind = error instanceof Error ? error.constructor.name : typeof error;
       console.error(
         `dealers: the dealer list's step of housekeeping failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
+      );
+    }
+  };
+  const ownerFaultsPass = async () => {
+    try {
+      await sendOwnerFaults({ db, mail: ownerMail });
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error;
+      console.error(
+        `owner: the step of housekeeping that sends the owner's faults failed, and the next housekeeping runs it again (${/^\w{1,60}$/.test(kind) ? kind : "Error"})`,
       );
     }
   };
@@ -795,6 +904,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         router ? router.waitingCustomers(RETRY_COOLDOWN_SECONDS) : Promise.resolve([]),
       ...(background.pollEveryMs !== undefined ? { pollEveryMs: background.pollEveryMs } : {}),
       ...(background.log ? { log: background.log } : {}),
+      ...(background.now ? { now: background.now } : {}),
     });
     queue = pool;
   } else {
@@ -822,6 +932,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
         // number or an approval link's sealed text, so the ticker prints only its class.
         failure: "housekeeping failed",
         ...(background.log ? { log: background.log } : {}),
+        ...(background.now ? { now: background.now } : {}),
       })
     : undefined;
   let started = false;
@@ -925,6 +1036,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     },
     dealerPages: dealerInvitePage,
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
+    onChatHealth: chatHealthFromWebhook,
     // A bounce or a complaint is recorded on the stored email and acted on: the dealer list's
     // no (docs/dealers.md). One that matches no stored email yet is held and applied later.
     dealerEmail:
@@ -938,7 +1050,23 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     siteSettings: config,
     inngestHandler,
     // Unhealthy from the moment a stop begins, so the host sends this instance nothing more.
-    health: databaseHealth(db, { stopping: () => stopped !== undefined }),
+    // Unhealthy too once the scheduled work has not moved on for HOUSEKEEPING_SILENT_MINUTES,
+    // so the host restarts the server and emails the owner (docs/deploy.md). Only the server's
+    // own schedule is watched, once started: without `background`, and with Inngest, none is.
+    health: databaseHealth(db, {
+      stopping: () => stopped !== undefined,
+      scheduledWork: [housekeepingTicker, pool].flatMap((work) =>
+        work
+          ? [
+              {
+                silentMs: () => work.silentMs(),
+                limitMs: config.HOUSEKEEPING_SILENT_MINUTES * 60_000,
+              },
+            ]
+          : [],
+      ),
+      ...(background.now ? { now: background.now } : {}),
+    }),
   });
 
   return {
@@ -968,9 +1096,11 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     pool,
     fakes,
     fakeDealerEmail,
+    fakeOwnerMail,
     siteReader,
     housekeeping,
     timerSweep,
+    recordChatHealth: chatHealthFromWebhook,
     searchCheck,
     start,
     stop,
@@ -1079,4 +1209,32 @@ function sesFrom(
       },
     },
   };
+}
+
+/**
+ * Amazon SES for the owner's alerts, from settings loadConfig has checked: the three sending
+ * settings and the two addresses. A file and an adapter of its own (src/owner/ses-mail.ts), never
+ * the dealer channel's. Its request goes through the fetch a test passes.
+ */
+function ownerSesFrom(config: Config, overrides: Overrides): SesOwnerMail {
+  const {
+    SES_REGION: region,
+    SES_ACCESS_KEY_ID: accessKeyId,
+    SES_SECRET_ACCESS_KEY: secretAccessKey,
+    OWNER_ALERTS_TO: to,
+    OWNER_ALERTS_FROM: from,
+  } = config;
+  if (!region || !accessKeyId || !secretAccessKey || !to || !from) {
+    throw new SettingsError(
+      "OWNER_ALERTS=ses needs SES_REGION, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY, OWNER_ALERTS_TO and OWNER_ALERTS_FROM",
+    );
+  }
+  return new SesOwnerMail({
+    region,
+    accessKeyId,
+    secretAccessKey,
+    to,
+    from,
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+  });
 }

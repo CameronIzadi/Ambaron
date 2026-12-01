@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { UNASKED_HELD } from "../src/actions/outbox.js";
+import { Outbox, type OutboxDeps, UNASKED_HELD } from "../src/actions/outbox.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
@@ -468,5 +468,49 @@ describe("the action record", () => {
     h.messaging.mode = "unknown";
     const result = await h.ambaron.outbox.dispatch(scope, action.id);
     expect(result).toMatchObject({ status: "failed", notice: "unknown" });
+  });
+});
+
+describe("the sweeps' signs of progress", () => {
+  it("tell onProgress once for each action they send or settle, and a sign that throws changes nothing", async () => {
+    // A database of its own: the sweeps work across customers, and the count must be exact.
+    const own = await freshDatabase();
+    try {
+      const h = harness(own);
+      const deps = (h.ambaron.outbox as unknown as { deps: OutboxDeps }).deps;
+      const onProgress = vi.fn(() => {
+        throw new Error("a sign that fails");
+      });
+      const outbox = new Outbox({ ...deps, onProgress });
+
+      const texts = [await withRecordedText(h, "First."), await withRecordedText(h, "Second.")];
+      h.clock.advanceMinutes(3);
+      expect(await outbox.sweepApproved(2)).toBe(2);
+      expect(onProgress).toHaveBeenCalledTimes(2);
+      for (const text of texts) {
+        expect(await text.status()).toBe("sent");
+      }
+      expect(h.messaging.bodies()).toEqual(expect.arrayContaining(["First.", "Second."]));
+
+      onProgress.mockClear();
+      const payments = [await withRecordedPayment(h), await withRecordedPayment(h)];
+      for (const { action } of payments) {
+        await systemRun(h.ambaron.db, (tx) =>
+          tx
+            .update(actions)
+            .set({ status: "sending", updatedAt: h.clock.now() })
+            .where(eq(actions.id, action.id)),
+        );
+      }
+      h.clock.advanceMinutes(11);
+      expect(await outbox.sweepStuck(10)).toBe(2);
+      expect(onProgress).toHaveBeenCalledTimes(2);
+      for (const { status } of payments) {
+        expect(await status()).toBe("unknown");
+      }
+      expect(h.messaging.bodies()).toContain(PAYMENT_UNKNOWN);
+    } finally {
+      await own.close();
+    }
   });
 });

@@ -1,0 +1,145 @@
+// The fixed replies a dealer's run may send its dealer (docs/dealers.md, "A dealer's run"), in
+// the manner of the first email Cameron approved on 2026-11-29: plain, short, an AI assistant
+// writing for a buyer. The run chooses one kind; code writes every word from stored rows: the
+// car's name and VIN from its listing and the buyer's ZIP code from the pass. No word a model
+// wrote reaches a dealer, so nothing of the buyer's beyond the ZIP code, no figure and no
+// agreement can be in a reply. Pure functions.
+//
+// Which reply fits which email is code's too (replyFits): a reply is refused when the email's
+// stored class, or what was passed to the buyer, does not support what the reply says.
+
+import { cleanLabel } from "../core/clean.js";
+import type { DealerEmailClass } from "../db/schema/pass.js";
+
+/** The replies a dealer's run may choose, each written by code. */
+export const DEALER_REPLY_KINDS = [
+  "ask_again",
+  "email_only",
+  "in_the_email",
+  "this_car",
+  "passed_on",
+  "quote_received",
+] as const;
+export type DealerReplyKind = (typeof DEALER_REPLY_KINDS)[number];
+
+/** How every reply is signed, as the first email is. */
+export const REPLY_SIGN_OFF = "Thank you,\nAmbaron, the AI advocate for car buyers";
+
+/** The facts a reply is written from, every one from a stored row. */
+export interface ReplyFacts {
+  /** The car as carName writes it from the stored listing, cleaned. */
+  car: string;
+  vin: string;
+  zip: string;
+}
+
+/** The request every reply but quote_received carries: the first email's own words. */
+function request(facts: ReplyFacts, where: "writing" | "body"): string {
+  const how = where === "writing" ? "in writing" : "in the body of your reply";
+  return [
+    `Could you send an itemized out-the-door price for the ${facts.car} (VIN ${facts.vin}) ${how}, for registration in ZIP ${facts.zip}?`,
+    "Please list the selling price, each dealer fee and add-on, tax, and the state title and registration fees, with the total.",
+  ].join(" ");
+}
+
+/** The line every reply ends on before its sign-off: the opt-out, as the first email has it. */
+export const REPLY_OPT_OUT =
+  'If you would rather not hear from Ambaron again, reply "stop" and I won\'t write to this address again.';
+
+/** The paragraphs of each reply, before the opt-out line and the sign-off. */
+export const REPLY_PARAGRAPHS: Record<DealerReplyKind, (facts: ReplyFacts) => string[]> = {
+  ask_again: (facts) => ["Thank you for your reply.", request(facts, "writing")],
+  email_only: (facts) => [
+    "Thank you for getting back to me. I'm an AI assistant and I work by email only, so I can't take a call or a text. Please reply to this email.",
+    request(facts, "writing"),
+  ],
+  in_the_email: (facts) => [
+    "Thank you for sending this. I can't open attachments yet.",
+    request(facts, "body"),
+  ],
+  this_car: (facts) => [
+    `Thank you for your reply. The buyer is asking about this car specifically: the ${facts.car} (VIN ${facts.vin}). Is it still available?`,
+    `If it is, ${lowerFirst(request(facts, "writing"))}`,
+  ],
+  passed_on: (facts) => [
+    "Thank you for your question. I've passed it to the buyer.",
+    `In the meantime, ${lowerFirst(request(facts, "writing"))}`,
+  ],
+  quote_received: () => ["Thank you for the quote. I'm passing it to the buyer."],
+};
+
+function lowerFirst(sentence: string): string {
+  return sentence.charAt(0).toLowerCase() + sentence.slice(1);
+}
+
+/** A reply's whole text: a greeting, its paragraphs, the opt-out line and the sign-off. */
+export function dealerReplyText(kind: DealerReplyKind, facts: ReplyFacts): string {
+  const clean: ReplyFacts = {
+    car: cleanLabel(facts.car, 120),
+    vin: cleanLabel(facts.vin, 20),
+    zip: cleanLabel(facts.zip, 10),
+  };
+  return ["Hello,", ...REPLY_PARAGRAPHS[kind](clean), REPLY_OPT_OUT, REPLY_SIGN_OFF].join("\n\n");
+}
+
+/**
+ * A reply's subject: the thread's first email's subject with "Re: " in front, once; or, in a
+ * thread with no email of ours stored, the first email's own form for this car. Never a subject
+ * a dealer wrote.
+ */
+export function replySubject(ours: string | null, car: string): string {
+  const plain = (ours ?? "").replace(/\s+/g, " ").trim();
+  const first = plain || `Out-the-door price request: ${cleanLabel(car, 120)}`;
+  const subject = /^re:/i.test(first) ? first : `Re: ${first}`;
+  return Array.from(subject).slice(0, 200).join("");
+}
+
+/** What code knows of the email a reply answers, when it judges whether the reply fits. */
+export interface ReplyFitFacts {
+  /** The email's stored class, or null before the run recorded one. */
+  emailClass: DealerEmailClass | null;
+  /** Whether news that the dealer asked something only the buyer can answer is stored for it. */
+  passedToBuyer: boolean;
+  /** Whether a quote of the email passes the check and was read from the email's own words. */
+  checkedQuote: boolean;
+}
+
+/** The classes each reply answers. quote_received and passed_on rest on more than the class. */
+const FITS: Record<DealerReplyKind, readonly DealerEmailClass[]> = {
+  ask_again: ["partial_price", "visit_required", "other"],
+  email_only: ["asked_for_phone_or_call", "asked_to_text"],
+  in_the_email: ["quote_in_attachment"],
+  this_car: ["wrong_car"],
+  passed_on: [
+    "partial_price",
+    "visit_required",
+    "asked_for_phone_or_call",
+    "asked_to_text",
+    "wrong_car",
+    "other",
+  ],
+  // A price is classed partial_price by the run and raised to full_quote by code once it passes.
+  quote_received: ["full_quote", "partial_price", "other"],
+};
+
+/**
+ * Why a reply of this kind does not fit the email, in fixed words, or undefined when it does. No
+ * reply fits an email not yet classed, a dealer's no, a sold car, or an email none of the replies
+ * answers (needs_free_text). passed_on fits only once the buyer's news of the question is stored,
+ * and quote_received only once code found a passing quote in the email's own words.
+ */
+export function replyFits(kind: DealerReplyKind, facts: ReplyFitFacts): string | undefined {
+  if (facts.emailClass === null) {
+    return "the email has no class yet";
+  }
+  if (!FITS[kind].includes(facts.emailClass)) {
+    return "this reply does not answer an email of that class";
+  }
+  if (kind === "passed_on" && !facts.passedToBuyer) {
+    return "the buyer has not been told of the question";
+  }
+  if (kind === "quote_received" && !facts.checkedQuote) {
+    return "no quote of the email passes the check from its own words";
+  }
+  return undefined;
+}

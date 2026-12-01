@@ -1387,7 +1387,13 @@ describe("tools offered by kind of run", () => {
         toolsFor("dealer", on)
           .map((tool) => tool.name)
           .sort(),
-      ).toEqual(["record_quote"]);
+      ).toEqual([
+        "finish",
+        "note_for_buyer",
+        "record_dealer_reply",
+        "record_quote",
+        "reply_to_dealer",
+      ]);
     }
   });
 });

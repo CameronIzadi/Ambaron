@@ -8,13 +8,16 @@ import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { failureText } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/client.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
 import { RunRoleRefused } from "../src/db/run-role.js";
+import { ownerFaults } from "../src/db/schema/live.js";
 import { dealerEmails, dealerThreads, passes } from "../src/db/schema/pass.js";
 import {
   type ActionKind,
   type ActionStatus,
   actions,
   billingAccounts,
+  conversations,
   customers,
   events,
   listingCalls,
@@ -150,6 +153,7 @@ const SCOPED_TABLES = [
   "customers",
   "dealer_emails",
   "dealer_future_questions",
+  "dealer_news",
   "dealer_optins",
   "dealer_quote_lines",
   "dealer_quotes",
@@ -756,6 +760,102 @@ describe("a text reported as not delivered", () => {
       expect(marked?.undeliveredAt).not.toBeNull();
     } finally {
       await database.close();
+    }
+  });
+});
+
+describe("the texting provider's word on a conversation's health", () => {
+  it("is never stored by a run's insert of a thread, while a run's ordinary insert still works", async () => {
+    const scope = await newScope();
+    const at = new Date("2026-11-30T12:00:00.000Z");
+    for (const named of [
+      { providerHealth: "critical" as const, providerHealthAt: at },
+      { pacedSince: at },
+      { providerHealth: "critical" as const, providerHealthAt: at, pacedSince: at },
+    ]) {
+      expect(
+        await refusal(
+          scope.run((tx) =>
+            tx
+              .insert(conversations)
+              .values({ customerId: scope.customerId, channel: "sms", ...named }),
+          ),
+        ),
+        Object.keys(named).join(),
+      ).toContain("a run stores a thread with no word from the texting provider on its health");
+    }
+    // The one place a run inserts a thread, as every run of the buyer's makes it.
+    const id = await scope.run((tx) => ensureCustomerConversation(tx, scope.customerId, "sms"));
+    const [kept] = await scope.run((tx) =>
+      tx.select().from(conversations).where(eq(conversations.id, id)),
+    );
+    expect(kept).toMatchObject({ providerHealth: null, providerHealthAt: null, pacedSince: null });
+    // The owner may still insert one with a word on it.
+    const owner = await newScope();
+    await systemRun(database.db, (tx) =>
+      tx.insert(conversations).values({
+        customerId: owner.customerId,
+        channel: "imessage",
+        providerHealth: "at_risk",
+        providerHealthAt: at,
+        pacedSince: at,
+      }),
+    );
+  });
+
+  it("is read by a run and written only by the owner, a status always with its time", async () => {
+    const scope = await newScope();
+    const [thread] = await scope.run((tx) =>
+      tx
+        .insert(conversations)
+        .values({ customerId: scope.customerId, channel: "imessage" })
+        .returning({ id: conversations.id }),
+    );
+    const theirs = eq(conversations.id, thread?.id ?? "");
+    const rights = await rightsOf("ambaron_app");
+    expect(rights.filter((line) => line.startsWith("column conversations.")).sort()).toEqual([
+      "column conversations.provider_chat_id UPDATE",
+    ]);
+    for (const change of [
+      { providerHealth: "critical" as const, providerHealthAt: new Date() },
+      { providerHealthAt: new Date() },
+      { pacedSince: new Date() },
+    ]) {
+      expect(
+        await refusal(scope.run((tx) => tx.update(conversations).set(change).where(theirs))),
+        Object.keys(change).join(),
+      ).toContain("permission denied");
+    }
+    const at = new Date("2026-11-30T12:00:00.000Z");
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(conversations)
+        .set({ providerHealth: "at_risk", providerHealthAt: at, pacedSince: at })
+        .where(theirs),
+    );
+    const [read] = await scope.run((tx) =>
+      tx
+        .select({
+          health: conversations.providerHealth,
+          at: conversations.providerHealthAt,
+          since: conversations.pacedSince,
+        })
+        .from(conversations)
+        .where(theirs),
+    );
+    expect(read).toEqual({ health: "at_risk", at, since: at });
+    for (const change of [
+      { providerHealth: "AT_RISK" as "at_risk" },
+      { providerHealth: "unknown" as "at_risk" },
+      { providerHealthAt: null },
+      { providerHealth: null },
+    ]) {
+      expect(
+        await refusal(
+          systemRun(database.db, (tx) => tx.update(conversations).set(change).where(theirs)),
+        ),
+        JSON.stringify(change),
+      ).toContain("conversations_provider_health_check");
     }
   });
 });
@@ -2159,5 +2259,108 @@ describe("an email to a dealer, as the run role writes it", () => {
       tx.update(actions).set({ status: "approved" }).where(eq(actions.id, id)).returning(),
     );
     expect(owned?.status).toBe("approved");
+  });
+});
+
+describe("the owner's faults (docs/owner.md)", () => {
+  it("are closed to the run role: it can neither read nor write one, and has no right on the table", async () => {
+    const scope = await newScope();
+    const about = "00000000-0000-4000-8000-0000000000f1";
+    await systemRun(database.db, (tx) =>
+      tx.insert(ownerFaults).values({ fault: "dealer_confirmation_not_sent", about }),
+    );
+    const attempts = [
+      () => scope.run((tx) => tx.select().from(ownerFaults)),
+      () =>
+        scope.run((tx) =>
+          tx.insert(ownerFaults).values({
+            fault: "dealer_confirmation_not_sent",
+            about: "00000000-0000-4000-8000-0000000000f2",
+          }),
+        ),
+      () => scope.run((tx) => tx.update(ownerFaults).set({ state: "listed" })),
+      () => scope.run((tx) => tx.delete(ownerFaults)),
+    ];
+    for (const attempt of attempts) {
+      expect(await refusal(attempt())).toContain("permission denied");
+    }
+    const rights = await rightsOf("ambaron_app");
+    expect(rights.filter((line) => line.includes("owner_faults"))).toEqual([]);
+    // Row security is on with no policy, so even a mistaken grant would show a run no row.
+    const [table] = await rowsOf<{ secured: boolean; policies: number }>(sql`
+      select c.relrowsecurity as secured,
+             (select count(*)::int from pg_policies p where p.tablename = 'owner_faults') as policies
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relname = 'owner_faults'`);
+    expect(table).toEqual({ secured: true, policies: 0 });
+    // The owner wrote it, and it is there.
+    const kept = await systemRun(database.db, (tx) =>
+      tx.select({ about: ownerFaults.about }).from(ownerFaults).where(eq(ownerFaults.about, about)),
+    );
+    expect(kept).toEqual([{ about }]);
+  });
+
+  it("hold, even for the owner, an about that is no uuid and no day, and the states to their words and times", async () => {
+    const write = (values: Partial<typeof ownerFaults.$inferInsert>) =>
+      systemRun(database.db, (tx) =>
+        tx.insert(ownerFaults).values({
+          fault: "listings_budget_reached",
+          about: "2026-12-01",
+          ...values,
+        }),
+      );
+    for (const about of [
+      "+15555550123",
+      "5555550123",
+      "pat@example.org",
+      "the buyer said no",
+      "cus_ABC123def456",
+      "pi_3Nk2Lm4Op5Qr6St7",
+      "00000000-0000-4000-8000-0000000000F3",
+      "2026-12-01 ",
+      "20261201",
+      "",
+    ]) {
+      expect(await refusal(write({ about })), about).toContain("owner_faults_check");
+    }
+    for (const fault of ["Listings_Budget", "a b", "x".repeat(61), ""]) {
+      expect(await refusal(write({ fault })), fault).toContain("owner_faults_check");
+    }
+    expect(await refusal(write({ state: "lost" as never }))).toContain("owner_faults_check");
+    // A refusal's word exactly when it was refused, and only a fixed word.
+    expect(await refusal(write({ state: "refused" }))).toContain("owner_faults_check");
+    expect(await refusal(write({ about: "2026-12-02", refusal: "message_rejected" }))).toContain(
+      "owner_faults_check",
+    );
+    expect(
+      await refusal(
+        write({
+          about: "2026-12-03",
+          state: "refused",
+          refusal: "MessageRejected: rejected",
+          settledAt: new Date(),
+        }),
+      ),
+    ).toContain("owner_faults_check");
+    // A claim has its time, and only a final state is settled.
+    expect(await refusal(write({ about: "2026-12-04", state: "sending" }))).toContain(
+      "owner_faults_check",
+    );
+    expect(await refusal(write({ about: "2026-12-05", state: "sent" }))).toContain(
+      "owner_faults_check",
+    );
+    expect(await refusal(write({ about: "2026-12-06", settledAt: new Date() }))).toContain(
+      "owner_faults_check",
+    );
+    // What is allowed goes in, once for its name and its id.
+    await write({ about: "2026-12-07" });
+    await write({
+      about: "2026-12-08",
+      state: "refused",
+      refusal: "message_rejected",
+      claimedAt: new Date(),
+      settledAt: new Date(),
+    });
+    expect(await refusal(write({ about: "2026-12-07" }))).toContain("owner_faults_once");
   });
 });

@@ -7,6 +7,7 @@
 import type { Outbox } from "../actions/outbox.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
+import { eachWithProgress } from "../core/progress.js";
 import type { Db } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
 import { customerScope } from "../db/scope.js";
@@ -215,6 +216,8 @@ export interface BillingDeps {
    * (STRIPE_PUBLISHABLE_KEY). Left out, the card page is not offered.
    */
   publishableKey?: string | undefined;
+  /** Told after each buyer reconcile asked about, that housekeeping has moved on. */
+  onProgress?: (() => void) | undefined;
 }
 
 // Billing gives the plan links all but the account page's sign-in link, which the account
@@ -320,7 +323,7 @@ export class Billing implements BillingEvents, Omit<PlanLinks, "accountLink">, P
       now: this.deps.clock.now(),
       limit: RECONCILE_BATCH,
     });
-    for (const row of due) {
+    for (const row of eachWithProgress(due, this.deps.onProgress)) {
       const now = this.deps.clock.now();
       const lookupSeq = await claimLookup(this.deps.db, {
         customerId: row.customerId,

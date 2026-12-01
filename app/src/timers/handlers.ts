@@ -11,9 +11,14 @@ import { ensureCustomerConversation, lockCustomer } from "../db/queries.js";
 import { actions, customers, messages, searches, type TimerKind, timers } from "../db/schema.js";
 import type { Scope } from "../db/scope.js";
 import type { TimerFired } from "../events/types.js";
+import { type PacingSettings, pacingNow } from "./pacing.js";
 import { DEFAULT_TIMEZONE, mustWait, type TimerSettings } from "./settings.js";
 import { timerTextKey, unaskedTextsToday } from "./unasked.js";
-import { STILL_LOOKING_PAUSED_TEXT, STILL_LOOKING_TEXT } from "./wording.js";
+import {
+  STILL_LOOKING_PACED_TEXT,
+  STILL_LOOKING_PAUSED_TEXT,
+  STILL_LOOKING_TEXT,
+} from "./wording.js";
 
 export type TimerRow = typeof timers.$inferSelect;
 
@@ -30,6 +35,8 @@ export interface TimerSendDeps {
 export interface TimerHandlersDeps extends TimerSendDeps {
   /** Handlers for further kinds. They win over the built-in ones. */
   more?: Partial<Record<TimerKind, KindHandler>>;
+  /** The ladder of pacing (docs/alerts.md, rule 13). Left out, the provider's documented one. */
+  pacing?: PacingSettings | undefined;
 }
 
 /** What the check of the stored rows decided: the words to send, or why nothing is sent. */
@@ -149,6 +156,9 @@ export async function dispatchTimerText(
     if (error === UNASKED_HELD.off) {
       return "skipped: unasked texts are off";
     }
+    if (error === UNASKED_HELD.paced) {
+      return "skipped: paced";
+    }
     return "not sent: the text failed";
   }
   // Unknown, or still marked as being sent by a try that died. Neither is tried again.
@@ -225,12 +235,13 @@ export class TimerHandlers {
         return { skip: "the timer names no search" };
       }
       const [customer] = await tx
-        .select({ unaskedOffAt: customers.unaskedOffAt })
+        .select({ unaskedOffAt: customers.unaskedOffAt, timezone: customers.timezone })
         .from(customers)
         .limit(1);
       if (!customer || customer.unaskedOffAt) {
         return { skip: "unasked texts are off" };
       }
+      const paced = about.data.paced === true;
       const [latest] = await tx
         .select({ at: max(messages.createdAt) })
         .from(messages)
@@ -245,13 +256,40 @@ export class TimerHandlers {
           and(
             inArray(searches.id, about.data.searchIds),
             eq(searches.status, "active"),
-            about.data.step === "ask"
-              ? isNull(searches.idleAskedAt)
-              : isNotNull(searches.idleAskedAt),
+            // The paced question asks about every running search, whether or not an earlier
+            // question of a quiet stretch named it.
+            paced
+              ? undefined
+              : about.data.step === "ask"
+                ? isNull(searches.idleAskedAt)
+                : isNotNull(searches.idleAskedAt),
           ),
         );
       if (running.length === 0) {
         return { skip: "no search is running" };
+      }
+      // Pacing (docs/alerts.md, rule 13), read under the lock with the rest. In a stretch the
+      // ordinary timers do not run, whatever its rung: the only question of a stretch is the paced
+      // one, sent on "question" once it is due, and the pause waits, so a buyer in a stretch keeps
+      // their searches until they text. Outside a stretch the ordinary question and the pause go
+      // on "open" alone (a stored critical or opted_out holds them).
+      const now = this.deps.clock.now();
+      const pacing = await pacingNow(
+        tx,
+        {
+          customerId: scope.customerId,
+          timezone: customer.timezone ?? DEFAULT_TIMEZONE,
+          now,
+        },
+        this.deps.pacing,
+      );
+      if (paced) {
+        return pacing.state === "question" && now.getTime() >= pacing.dueAt.getTime()
+          ? { body: STILL_LOOKING_PACED_TEXT }
+          : { skip: "paced" };
+      }
+      if (pacing.inStretch || pacing.state !== "open") {
+        return { skip: "paced" };
       }
       if (about.data.step === "ask") {
         return { body: STILL_LOOKING_TEXT };
@@ -277,5 +315,11 @@ export class TimerHandlers {
 export const StillLookingData = z.object({
   step: z.enum(["ask", "pause"]),
   searchIds: z.array(z.uuid()).min(1).max(50),
+  /**
+   * Set on the one question of a stretch of pacing (docs/alerts.md, rule 13), which the timer
+   * pass plans when the ladder reaches it, whether or not the buyer has been quiet for
+   * IDLE_ASK_DAYS. Only ever on the step "ask".
+   */
+  paced: z.literal(true).optional(),
 });
 export type StillLookingData = z.infer<typeof StillLookingData>;

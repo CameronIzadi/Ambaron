@@ -1,18 +1,92 @@
-// The one file in src/alerts/ that uses the owner role (docs/alerts.md, rule 11). The run role
-// has no right to write customers.unasked_off_at, so turning unasked texts off and on happens
-// here and nowhere else, and never from a tool. The customer is the scope's, never anything
-// read from the buyer's words. Every query names the customer itself: row security does not
-// apply to the owner.
+// The one file in src/alerts/ that uses the owner role (docs/alerts.md, rules 11 and 13). The run
+// role has no right to write customers.unasked_off_at or a conversation's health, so turning
+// unasked texts off and on, and recording the texting provider's word on a chat, happen here and
+// nowhere else, and never from a tool. The customer is the scope's or the stored conversation's,
+// never anything read from the buyer's words. Every query names the customer itself: row security
+// does not apply to the owner.
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { customers, searches } from "../db/schema.js";
+import { conversations, customers, type ProviderHealth, searches } from "../db/schema.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
+import { storedPacing } from "../timers/pacing.js";
 import { ALERTS_OFF_TEXT, ALERTS_ON_TEXT, CANCEL_PLUS_LINE } from "./wording.js";
+
+/** What became of one reading of a chat's health. */
+export type ChatHealthRecorded = "recorded" | "older" | "no conversation";
+
+/**
+ * Records the texting provider's word on a chat's health (docs/alerts.md, "Pacing"), under the
+ * buyer's lock. The conversation is found by the provider's chat id, as a verified webhook names
+ * it, or by the buyer's own thread a sent text was for; a chat id that is no conversation's, or
+ * one that more than one buyer's conversations hold, writes nothing. A reading whose time is older
+ * than the stored one writes nothing either, so a late delivery never overwrites a newer status;
+ * one of the same time is written again, which changes nothing.
+ *
+ * A reading of at_risk or critical written while no stretch of pacing is in force starts one:
+ * paced_since is set to our clock (`now`). Nothing else ends or starts a stretch here: a reading
+ * of healthy leaves one in force as it is, and only the buyer's own text ends it (storedPacing).
+ *
+ * Nothing of a webhook's body reaches this but the chat's id, the status and its time.
+ */
+export async function recordChatHealth(
+  db: Db,
+  input: {
+    where: { chatId: string } | { customerId: string; conversationId: string };
+    status: ProviderHealth;
+    updatedAt: Date;
+    now: Date;
+  },
+): Promise<ChatHealthRecorded> {
+  return systemRun(db, async (tx) => {
+    const where = input.where;
+    const found = await tx
+      .select({ id: conversations.id, customerId: conversations.customerId })
+      .from(conversations)
+      .where(
+        "chatId" in where
+          ? eq(conversations.providerChatId, where.chatId)
+          : and(
+              eq(conversations.id, where.conversationId),
+              eq(conversations.customerId, where.customerId),
+            ),
+      );
+    const owner = found[0]?.customerId;
+    if (!owner || found.some((row) => row.customerId !== owner)) {
+      return "no conversation";
+    }
+    await lockCustomer(tx, owner);
+    // Read under the lock: a reading or a text of the buyer's handled a moment ago is seen.
+    const stretch = await storedPacing(tx, owner);
+    const starts = (input.status === "at_risk" || input.status === "critical") && !stretch.inForce;
+    const written = await tx
+      .update(conversations)
+      .set({
+        providerHealth: input.status,
+        providerHealthAt: input.updatedAt,
+        ...(starts ? { pacedSince: input.now } : {}),
+      })
+      .where(
+        and(
+          eq(conversations.customerId, owner),
+          inArray(
+            conversations.id,
+            found.map((row) => row.id),
+          ),
+          or(
+            isNull(conversations.providerHealthAt),
+            lte(conversations.providerHealthAt, input.updatedAt),
+          ),
+        ),
+      )
+      .returning({ id: conversations.id });
+    return written.length > 0 ? "recorded" : "older";
+  });
+}
 
 /** The key of the one confirmation an opt-out word's event may send. */
 export function optOutTextKey(eventId: string): string {
@@ -23,9 +97,9 @@ export function optOutTextKey(eventId: string): string {
  * Turns the buyer's unasked texts off or on and writes down the one fixed text that says so,
  * in one transaction under their lock. Asked again for the same event, it finds that text by
  * its key and changes nothing more. An opt-out word from a buyer whose unasked texts are
- * already off writes nothing and records no text: the provider's block from the first word is
- * still in place, and a second confirmation would ask it to override that block a second time
- * for one opt-out. Returns the text to send, if there is one.
+ * already off writes nothing and records no text: our own switch is already off and the buyer
+ * was told so once, and a second confirmation would be a second request to override the
+ * provider's block for one opt-out (a stop in ordinary words makes no block there at all). Returns the text to send, if there is one.
  */
 export async function setUnaskedTexts(
   db: Db,

@@ -1,5 +1,5 @@
 {
-  "id": "779c50ba-e9c1-432f-8b4f-10696b22e94e",
+  "id": "7c8bed42-a3cd-4a4d-bbe4-27d50aba9b43",
   "prevId": "0859d7c2-1833-468a-b800-418638ea8a10",
   "version": "7",
   "dialect": "postgresql",
@@ -443,6 +443,24 @@
         "provider_chat_id": {
           "name": "provider_chat_id",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider_health": {
+          "name": "provider_health",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider_health_at": {
+          "name": "provider_health_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paced_since": {
+          "name": "paced_since",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
@@ -2296,13 +2314,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "holds_place": {
-          "name": "holds_place",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2660,148 +2671,6 @@
           "columns": [
             {
               "expression": "last_answered_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.waitlist": {
-      "name": "waitlist",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "email_key": {
-          "name": "email_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "address_hash": {
-          "name": "address_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "state_token_hash": {
-          "name": "state_token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "state_token_expires_at": {
-          "name": "state_token_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "invited_at": {
-          "name": "invited_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "invite_token_hash": {
-          "name": "invite_token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "invite_expires_at": {
-          "name": "invite_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "waitlist_email_key": {
-          "name": "waitlist_email_key",
-          "columns": [
-            {
-              "expression": "email_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "waitlist_state_token_hash": {
-          "name": "waitlist_state_token_hash",
-          "columns": [
-            {
-              "expression": "state_token_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "waitlist_invite_token_hash": {
-          "name": "waitlist_invite_token_hash",
-          "columns": [
-            {
-              "expression": "invite_token_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "waitlist_created": {
-          "name": "waitlist_created",
-          "columns": [
-            {
-              "expression": "created_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

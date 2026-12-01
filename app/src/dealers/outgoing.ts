@@ -6,7 +6,7 @@
 import { and, asc, eq, gt, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { DealerEmailPayload } from "../actions/payloads.js";
-import { allowDealerEmail } from "../agent/policy.js";
+import { decideDealerReply } from "../agent/policy.js";
 import { DefiniteFailure } from "../channels/types.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
@@ -14,6 +14,7 @@ import { dealerEmails, type dealerThreads } from "../db/schema/pass.js";
 import { actions } from "../db/schema.js";
 import type { DealerOutreach } from "./outreach.js";
 import { isSuppressed } from "./reach.js";
+import type { DealerReplyKind } from "./reply-wording.js";
 import { threadById } from "./threads.js";
 import { type OutboundEmail, REFERENCES_MAX } from "./types.js";
 
@@ -27,6 +28,7 @@ export const DEALER_EMAIL_REFUSED = {
   shape: "the email's subject or text is not in the form code sends",
   suppressed: "the dealer or its address asked not to be contacted",
   dailyCap: "the thread has had as many emails as it may in a day",
+  unfit: "the chosen reply does not fit the email it answers",
 } as const;
 
 /** DEALER_EMAILS_PER_THREAD_PER_DAY's default, for a caller that does not pass the setting. */
@@ -91,6 +93,10 @@ export async function recordDealerEmail(
     subject: string;
     text: string;
     answers?: string | undefined;
+    /** For a dealer's run's reply: which of code's fixed replies it is. */
+    replyKind?: DealerReplyKind | undefined;
+    /** For a dealer's run's reply: why code found it does not fit the email, if it does not. */
+    unfit?: string | undefined;
   },
 ): Promise<DealerEmailRecord> {
   await lockCustomer(tx, input.customerId);
@@ -99,6 +105,7 @@ export async function recordDealerEmail(
     subject: input.subject,
     text: input.text,
     ...(input.answers ? { answers: input.answers } : {}),
+    ...(input.replyKind ? { replyKind: input.replyKind } : {}),
   });
   if (!payload.success) {
     return { status: "refused", reason: DEALER_EMAIL_REFUSED.shape };
@@ -120,28 +127,37 @@ export async function recordDealerEmail(
       approved: true,
       except: again?.id,
     })) < (deps.emailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT);
-  const grant = allowDealerEmail({
-    channelOn: deps.channelOn,
-    ownThread,
-    threadOpen: thread?.status === "open",
-    outreachAllowed,
-    notSuppressed,
-    underDailyCap,
+  // Policy decides (decideDealerReply): a dealer's run's reply that does not fit its email is
+  // denied whatever the facts; otherwise the facts alone, as for any email to a dealer.
+  const decision = decideDealerReply({
+    unfit: input.unfit,
+    facts: {
+      channelOn: deps.channelOn,
+      ownThread,
+      threadOpen: thread?.status === "open",
+      outreachAllowed,
+      notSuppressed,
+      underDailyCap,
+    },
   });
+  const grant = decision.decision === "allow" ? decision.grant : undefined;
   if (!grant) {
     return {
       status: "refused",
-      reason: !deps.channelOn
-        ? DEALER_EMAIL_REFUSED.off
-        : !ownThread
-          ? DEALER_EMAIL_REFUSED.thread
-          : thread?.status !== "open"
-            ? DEALER_EMAIL_REFUSED.closed
-            : !notSuppressed
-              ? DEALER_EMAIL_REFUSED.suppressed
-              : !outreachAllowed
-                ? DEALER_EMAIL_REFUSED.outreach
-                : DEALER_EMAIL_REFUSED.dailyCap,
+      reason:
+        input.unfit !== undefined
+          ? DEALER_EMAIL_REFUSED.unfit
+          : !deps.channelOn
+            ? DEALER_EMAIL_REFUSED.off
+            : !ownThread
+              ? DEALER_EMAIL_REFUSED.thread
+              : thread?.status !== "open"
+                ? DEALER_EMAIL_REFUSED.closed
+                : !notSuppressed
+                  ? DEALER_EMAIL_REFUSED.suppressed
+                  : !outreachAllowed
+                    ? DEALER_EMAIL_REFUSED.outreach
+                    : DEALER_EMAIL_REFUSED.dailyCap,
     };
   }
   if (
