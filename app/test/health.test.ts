@@ -398,6 +398,56 @@ describe("the silence of a schedule (Ticker.silentMs)", () => {
     clock.move(LIMIT_MS * 2);
     expect(ticker.silentMs()).toBeUndefined();
   });
+
+  it("counts a beat the work gives synchronously at the very start of its pass", async () => {
+    const clock = handClock();
+    const passes = heldPasses();
+    let ticker: Ticker | undefined;
+    const ticked = tickerOn(clock, () => {
+      ticker?.beat();
+      return passes.work();
+    });
+    ticker = ticked;
+    ticked.start();
+    passes.end();
+    await ticked.tick();
+    clock.move(5_000);
+    // The second pass beats at once, before anything of it is awaited.
+    const second = ticked.tick();
+    expect(ticked.silentMs()).toBe(0);
+    passes.end();
+    await second;
+    await ticked.stop();
+  });
+
+  it("frees the slot after a pass whose work throws at once, and runs the next pass", async () => {
+    const clock = handClock();
+    let calls = 0;
+    const logged: string[] = [];
+    const ticker = tickerOn(
+      clock,
+      () => {
+        calls += 1;
+        throw new Error("thrown before any await");
+      },
+      (line) => logged.push(line),
+    );
+    const drained = () => new Promise((resolve) => setTimeout(resolve, 0));
+    ticker.start();
+    await drained();
+    await ticker.tick();
+    await drained();
+    await ticker.tick();
+    await drained();
+    expect(calls).toBe(3);
+    expect(ticker.skipped).toBe(0);
+    expect(logged).toEqual([
+      "a test pass failed: Error",
+      "a test pass failed: Error",
+      "a test pass failed: Error",
+    ]);
+    await ticker.stop();
+  });
 });
 
 describe("the signs of progress of a loop (src/core/progress.ts)", () => {
@@ -429,6 +479,20 @@ describe("the signs of progress of a loop (src/core/progress.ts)", () => {
       }),
     ).not.toThrow();
     expect(() => tellProgress(undefined)).not.toThrow();
+    // A hook that is an async function: its rejection is dropped too, and never unhandled.
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const asyncHook: () => void = async () => {
+        throw new Error("an async sign that fails");
+      };
+      expect(() => tellProgress(asyncHook)).not.toThrow();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
     // A throw out of the loop's body is the work's own, and no sign is given for that item.
     const after: number[] = [];
     await expect(

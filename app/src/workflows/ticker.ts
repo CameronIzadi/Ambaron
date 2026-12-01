@@ -104,15 +104,21 @@ export class Ticker {
       this.skipped += 1;
       return this.inFlight;
     }
-    const pass = this.pass();
+    // The pass is recorded as in flight before its work is called, so a beat the work gives
+    // synchronously at its very start counts.
+    let ended!: () => void;
+    const pass = new Promise<void>((resolve) => {
+      ended = resolve;
+    });
     this.inFlight = pass;
     // Cleared only by this pass, and only once it has been recorded as the one in flight: a
-    // pass whose work throws at once would otherwise clear the slot before it was set.
+    // pass whose work throws at once ends after the slot was set, and clears only its own.
     void pass.finally(() => {
       if (this.inFlight === pass) {
         this.inFlight = undefined;
       }
     });
+    this.pass().then(ended, ended);
     return pass;
   }
 

@@ -3,10 +3,16 @@
 // is bounded by nothing, one item by its provider's own time limit, so the check holds the
 // time between two signs to its limit and never the time of a pass.
 
-/** Calls `onProgress` if there is one. Never awaited, and a throw from it is dropped. */
+/**
+ * Calls `onProgress` if there is one. Never awaited, and a throw from it is dropped, and so is a
+ * rejected promise: a hook typed `() => void` can be an async function.
+ */
 export function tellProgress(onProgress: (() => void) | undefined): void {
   try {
-    onProgress?.();
+    const result: unknown = onProgress?.();
+    if (typeof (result as { then?: unknown } | null | undefined)?.then === "function") {
+      Promise.resolve(result).catch(() => {});
+    }
   } catch {
     // A sign of progress must never change the work it reports on.
   }
