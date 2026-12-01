@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  DATABASE_ERROR_WITHHELD,
   eventLines,
   FAULTS_USAGE,
   faultLines,
@@ -20,12 +21,12 @@ import {
 import { SettingsError } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ownerFaults } from "../src/db/schema/live.js";
-import { events } from "../src/db/schema.js";
+import { events, messages } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { FakeOwnerMail } from "../src/owner/fake-mail.js";
 import { sendOwnerFaults } from "../src/owner/send.js";
 import { tellOwnerNow } from "../src/owner/tell.js";
-import { freshDatabase } from "./helpers.js";
+import { freshDatabase, harness, newPhone } from "./helpers.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -334,5 +335,68 @@ describe("npm run faults -- event <id>", () => {
     const shown = command();
     expect(await shown.run("event", id)).toBe(0);
     expect(shown.lines).toContain("  Stored reason: its runs kept dying");
+  });
+});
+
+describe("npm run faults -- event <id>, with a database query's error stored", () => {
+  it("never prints the error's text, which quotes the buyer's words", async () => {
+    const MARKER = "MARKER-the-buyers-own-words-7f3a";
+    // A gate that stores a message whose thread does not exist: the insert fails, and Drizzle's
+    // error quotes the query's values, the buyer's words among them.
+    const h = harness(database, {
+      queueMode: "manual",
+      gates: [
+        {
+          name: "a failed insert",
+          check: async ({ scope }) => {
+            await scope.run((tx) =>
+              tx.insert(messages).values({
+                customerId: scope.customerId,
+                conversationId: randomUUID(),
+                direction: "in",
+                senderKind: "customer",
+                body: MARKER,
+              }),
+            );
+            return "go_on";
+          },
+        },
+      ],
+    });
+    const text = await h.text(newPhone(), "hello");
+    if (text.status !== "accepted") {
+      throw new Error("expected the text to be accepted");
+    }
+    h.ambaron.inlineQueue?.pending.splice(0);
+    await expect(h.ambaron.runner.processEvent(text.eventId)).rejects.toThrow();
+    const [row] = await systemRun(database.db, (tx) =>
+      tx.select({ error: events.error }).from(events).where(eq(events.id, text.eventId)),
+    );
+    // The stored reason holds the marker: what the command must not print.
+    expect(row?.error?.startsWith("Failed query:")).toBe(true);
+    expect(row?.error).toContain(MARKER);
+
+    const { run, lines, errors } = command();
+    expect(await run("event", text.eventId)).toBe(0);
+    expect(errors).toEqual([]);
+    expect(lines.at(-1)).toBe(`  Stored reason: ${DATABASE_ERROR_WITHHELD}`);
+    expect(lines.join("\n")).not.toContain(MARKER);
+    expect(lines.join("\n")).not.toContain("Failed query");
+    expect(DATABASE_ERROR_WITHHELD).toBe(
+      "a database query failed. Its text is not printed here, because it can quote a buyer's words. The server's log has the error's class and code.",
+    );
+  });
+
+  it("prints a reason that only mentions a failed query further in as it is", () => {
+    const lines = eventLines(randomUUID(), {
+      type: "message.received",
+      receivedAt: new Date("2026-12-01T09:05:30Z"),
+      attempts: 1,
+      status: "failed",
+      error: "the model request failed with status 500 (Failed query: none)",
+    });
+    expect(lines.at(-1)).toBe(
+      "  Stored reason: the model request failed with status 500 (Failed query: none)",
+    );
   });
 });

@@ -67,6 +67,22 @@ export const NO_SUCH_EVENT = "No event has that id.";
 
 const EVENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * What the command prints in place of a stored reason that is a database query's error. Such an
+ * error quotes the query's values, and so can hold a buyer's words.
+ */
+export const DATABASE_ERROR_WITHHELD =
+  "a database query failed. Its text is not printed here, because it can quote a buyer's words. The server's log has the error's class and code.";
+
+/**
+ * How a database query's error begins as stored: Drizzle's DrizzleQueryError (drizzle-orm's
+ * errors.js, 0.45) writes "Failed query: <sql>\nparams: <values>", and safeErrorText keeps the
+ * start of a message as it is. Held to that exact start, so that a reason of ours is printed as it
+ * is, and any other error that quotes a value is not caught here: events.error itself still holds
+ * whatever the error said.
+ */
+const DATABASE_ERROR_START = "Failed query:";
+
 /** White space and control characters, any run of which the stored reason prints as one space. */
 const NOT_PRINTED = /[\s\p{Cc}\u2028\u2029]+/gu;
 
@@ -106,12 +122,17 @@ function minuteUtc(at: Date): string {
 
 /**
  * One event's record, as `npm run faults -- event <id>` prints it: its kind, when it was received,
- * its tries, its status and its stored reason, and nothing of its payload. The reason is printed on
- * one line, with any run of white space or control characters made one space, so that nothing in
- * it can move the terminal's cursor or pass for a line of the command's own.
+ * its tries, its status and its stored reason, and nothing of its payload. A reason that is a
+ * database query's error is never printed: DATABASE_ERROR_WITHHELD stands in its place. Any other
+ * is printed on one line, with any run of white space or control characters made one space, so
+ * that nothing in it can move the terminal's cursor or pass for a line of the command's own.
  */
 export function eventLines(id: string, row: OwnerEventRecord): string[] {
-  const reason = row.error ? row.error.replace(NOT_PRINTED, " ").trim() : "";
+  const reason = !row.error
+    ? ""
+    : row.error.startsWith(DATABASE_ERROR_START)
+      ? DATABASE_ERROR_WITHHELD
+      : row.error.replace(NOT_PRINTED, " ").trim();
   return [
     `Event ${id}`,
     `  Kind: ${row.type}`,

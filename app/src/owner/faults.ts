@@ -101,7 +101,7 @@ export const OWNER_FAULTS = {
   // event up after its last try, whatever its kind, a run that kept dying included. Its id is the
   // event's own row.
   event_given_up: {
-    says: "An event was given up on after its last try. If it was a buyer's text, they got the apology and no answer.",
+    says: "An event was given up on after its last try. If it was a buyer's text, they are sent the apology and get no answer.",
     toDo: "Run npm run faults -- event with this id to see its kind and the stored reason, then fix what the reason names.",
     about: "id",
   },
@@ -111,7 +111,7 @@ export const OWNER_FAULTS = {
   // the UTC day of the second refusal, so it is stored once a day at most.
   model_provider_refusing: {
     says: "The model provider is refusing Ambaron's requests for a cause on our side: the key, the account's quota or a model's name. Buyers' texts are going unanswered.",
-    toDo: "Check the key, the billing and the model settings at the model provider. A text given up on meanwhile got the apology and is not answered again.",
+    toDo: "Check the key, the billing and the model settings at the model provider. A text given up on meanwhile is sent the apology and is not answered again.",
     about: "day",
   },
 } as const satisfies Record<string, OwnerFaultEntry>;
