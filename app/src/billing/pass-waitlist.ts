@@ -7,7 +7,7 @@
 // Nothing here sends anything. A visitor's address is unproved and never an identity: it is
 // never compared with a buyer's, never put on a card and never said to be known.
 
-import { and, asc, count, desc, eq, gt, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { SIGNUPS_IN_ALL, SIGNUPS_PER_ADDRESS } from "../account/service.js";
 import { cleanSignUpEmail } from "../account/signups.js";
 import { isListedState } from "../account/waitlist.js";
@@ -186,6 +186,14 @@ export async function passWaitlistCounts(db: Db): Promise<PassWaitlistCounts> {
 /**
  * Housekeeping's sweep, as the owner role: deletes a row older than PASS_WAITLIST_KEEP_DAYS, and a
  * row whose notice went out more than NOTIFIED_KEEP_DAYS ago. Returns how many it deleted.
+ *
+ * It deletes only the expired rows it can lock at once, and skips a row another transaction holds.
+ * A leave deletes an address's or a buyer's rows by its index, and a buyer's deletion by the
+ * cascade from customers, each in its own order; a sweep that waited on a row in whatever order it
+ * found them could hold one row the other wants while waiting on one the other holds, and
+ * PostgreSQL would end one of them. A sweep that never waits cannot be in such a cycle. A row it
+ * skipped is either being deleted by the other, or still expired at the next pass, which deletes
+ * it then: nothing failed, so nothing is tried again or counted.
  */
 export async function sweepPassWaitlist(
   db: Db,
@@ -193,16 +201,21 @@ export async function sweepPassWaitlist(
 ): Promise<number> {
   const made = new Date(input.now.getTime() - input.keepDays * DAY_MS);
   const told = new Date(input.now.getTime() - NOTIFIED_KEEP_DAYS * DAY_MS);
-  const gone = await systemRun(db, (tx) =>
-    tx
-      .delete(passWaitlist)
+  const gone = await systemRun(db, (tx) => {
+    const free = tx
+      .select({ id: passWaitlist.id })
+      .from(passWaitlist)
       .where(
         or(
           lt(passWaitlist.createdAt, made),
           and(isNotNull(passWaitlist.notifiedAt), lt(passWaitlist.notifiedAt, told)),
         ),
       )
-      .returning({ id: passWaitlist.id }),
-  );
+      .for("update", { skipLocked: true });
+    return tx
+      .delete(passWaitlist)
+      .where(inArray(passWaitlist.id, free))
+      .returning({ id: passWaitlist.id });
+  });
   return gone.length;
 }
