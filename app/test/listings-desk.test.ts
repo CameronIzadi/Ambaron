@@ -2,12 +2,18 @@
 // chooses (rule 10), which addresses it keeps (rule 5) and what it does with a provider's
 // errors (rule 2). docs/listings.md is the contract.
 
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { createAmbaron } from "../src/app.js";
 import {
   isSendablePicture,
   SENDABLE_PICTURE_ENDINGS,
   sendablePhoto,
 } from "../src/channels/pictures.js";
+import { loadConfig } from "../src/config.js";
+import { ManualClock } from "../src/core/clock.js";
+import { ownerFaults } from "../src/db/schema/live.js";
+import { systemRun } from "../src/db/scope.js";
 import {
   choosePhoto,
   cleanListing,
@@ -20,6 +26,7 @@ import {
   STOCK_MARKERS,
 } from "../src/listings/desk.js";
 import { FEE_DISCLOSURES, ListingSearchError } from "../src/listings/types.js";
+import { freshDatabase } from "./helpers.js";
 import { listingQuery, realPhotos, StubProvider, stubDesk, visorRow } from "./listing-fixtures.js";
 
 const NOW = new Date("2026-11-27T15:00:00.000Z");
@@ -643,5 +650,93 @@ describe("the cost of each call (rule 8)", () => {
       throw new Error("database is down");
     };
     await expect(desk.search(listingQuery())).rejects.toThrow("could not be recorded");
+  });
+
+  it("tells the owner the UTC day the cap is reached, once a day, beside its line (docs/owner.md)", async () => {
+    const told: string[] = [];
+    const { desk, logged, clock } = stubDesk({
+      budgetCents: 1,
+      onBudgetReached: async (day) => {
+        told.push(day);
+      },
+    });
+    for (let i = 0; i < 5; i += 1) {
+      await desk.search(listingQuery());
+    }
+    expect(told).toEqual([]);
+    for (let i = 0; i < 3; i += 1) {
+      await expect(desk.search(listingQuery())).rejects.toThrow(
+        "the day's spending on car listings has reached its cap",
+      );
+    }
+    expect(told).toEqual(["2026-11-27"]);
+    expect(logged).toHaveLength(1);
+    // The next day's cap is told again.
+    clock.advanceMinutes(9 * 60 + 1);
+    for (let i = 0; i < 5; i += 1) {
+      await desk.search(listingQuery());
+    }
+    await expect(desk.search(listingQuery())).rejects.toBeInstanceOf(ListingSearchError);
+    expect(told).toEqual(["2026-11-27", "2026-11-28"]);
+  });
+
+  it("answers the same whether or not the owner could be told, and logs fixed words when not", async () => {
+    const { desk, provider, logged } = stubDesk({
+      budgetCents: 1,
+      onBudgetReached: async () => {
+        throw new Error("the database is down at postgres://secret@db.example");
+      },
+    });
+    for (let i = 0; i < 5; i += 1) {
+      await desk.search(listingQuery());
+    }
+    for (let i = 0; i < 2; i += 1) {
+      await expect(desk.search(listingQuery())).rejects.toThrow(
+        "the day's spending on car listings has reached its cap",
+      );
+    }
+    expect(provider.calls).toBe(5);
+    expect(logged).toEqual([
+      "listings: the daily cap of 1 cents is reached for 2026-11-27; calls are refused until midnight UTC",
+      "listings: the owner could not be told that the daily cap is reached",
+    ]);
+  });
+});
+
+describe("the owner told of the cap, through the app (docs/owner.md)", () => {
+  it("stores listings_budget_reached once for the day, however many desks reach it", async () => {
+    const database = await freshDatabase();
+    try {
+      const config = loadConfig({ AMBARON_ENV: "test" } as NodeJS.ProcessEnv);
+      const provider = new StubProvider();
+      const stored = async () =>
+        systemRun(database.db, (tx) =>
+          tx.select().from(ownerFaults).where(eq(ownerFaults.fault, "listings_budget_reached")),
+        );
+      // Two apps on one database stand for two processes, each with its own once-a-day line.
+      for (let i = 0; i < 2; i += 1) {
+        const app = createAmbaron(
+          { ...config, LISTINGS_DAILY_BUDGET_CENTS: 0 },
+          {
+            database,
+            listingProvider: provider,
+            listingsLog: () => {},
+            clock: new ManualClock("2026-11-27T15:00:00.000Z"),
+          },
+        );
+        await expect(app.listings.search(listingQuery())).rejects.toBeInstanceOf(
+          ListingSearchError,
+        );
+        await expect(app.listings.search(listingQuery())).rejects.toBeInstanceOf(
+          ListingSearchError,
+        );
+      }
+      const rows = await stored();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ about: "2026-11-27", state: "stored" });
+      expect(provider.calls).toBe(0);
+    } finally {
+      await database.close();
+    }
   });
 });

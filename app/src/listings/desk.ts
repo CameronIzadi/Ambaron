@@ -349,6 +349,12 @@ export interface ListingDeskDeps {
   readTimeoutMs?: number;
   /** Where the desk's one line about the cap goes. The console unless a test says otherwise. */
   log?: (line: string) => void;
+  /**
+   * Told the UTC day (YYYY-MM-DD) when the cap is reached, at most once a process a day, beside
+   * the log line: the app tells the owner (docs/owner.md). Its failure never changes what the
+   * desk answers.
+   */
+  onBudgetReached?: (day: string) => Promise<void>;
 }
 
 export interface FoundListings {
@@ -589,6 +595,13 @@ export class ListingDesk {
       this.log(
         `listings: the daily cap of ${this.deps.dailyBudgetCents} cents is reached for ${day}; calls are refused until midnight UTC`,
       );
+      if (this.deps.onBudgetReached) {
+        try {
+          await this.deps.onBudgetReached(day);
+        } catch {
+          this.log("listings: the owner could not be told that the daily cap is reached");
+        }
+      }
     }
     throw new ListingSearchError(OVER_BUDGET);
   }

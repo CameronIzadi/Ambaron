@@ -67,6 +67,7 @@ import { FakeOwnerMail } from "./owner/fake-mail.js";
 import type { OwnerMail } from "./owner/mail.js";
 import { sendOwnerFaults } from "./owner/send.js";
 import { SesOwnerMail } from "./owner/ses-mail.js";
+import { tellOwnerNow } from "./owner/tell.js";
 import { RecallDesk } from "./recalls/desk.js";
 import { FakeRecalls } from "./recalls/fake.js";
 import { NhtsaRecalls } from "./recalls/nhtsa.js";
@@ -439,6 +440,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     dailyBudgetCents: config.LISTINGS_DAILY_BUDGET_CENTS,
     photosMinForReal: config.PHOTOS_MIN_FOR_REAL,
     ...(overrides.listingsLog ? { log: overrides.listingsLog } : {}),
+    // The owner is told once a day, across processes by the fault's key (docs/owner.md).
+    onBudgetReached: (day) => tellOwnerNow(db, { fault: "listings_budget_reached", about: day }),
   });
   const listingSweep = new ListingSweep({ db, clock });
 
