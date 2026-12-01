@@ -10,7 +10,13 @@ import { z } from "zod";
 import { SettingsError } from "../src/config.js";
 import type { Db } from "../src/db/client.js";
 import { isOwnerFault, OWNER_FAULTS } from "../src/owner/faults.js";
-import { OWNER_FAULTS_SHOWN, ownerFaultList, type StoredFault } from "../src/owner/tell.js";
+import {
+  eventForOwner,
+  OWNER_FAULTS_SHOWN,
+  type OwnerEventRecord,
+  ownerFaultList,
+  type StoredFault,
+} from "../src/owner/tell.js";
 
 // --- Its own settings --------------------------------------------------------------------------
 
@@ -49,9 +55,20 @@ export function faultsEnvironmentLine(settings: FaultsSettings): string {
 
 // --- The command --------------------------------------------------------------------------------
 
-export const FAULTS_USAGE = "npm run faults [-- --all] [--settings <file>]";
+export const FAULTS_USAGE =
+  "npm run faults [-- --all] [--settings <file>], or npm run faults -- event <id> [--settings <file>]";
 
 export const NO_FAULTS = "No fault is stored.";
+
+/** The one event's id was not a uuid as a fault prints it. Fixed words, repeating nothing given. */
+export const NOT_AN_EVENT_ID = "That is not an event's id: an id is a uuid, as a fault prints it.";
+/** No event has the id. Fixed words. */
+export const NO_SUCH_EVENT = "No event has that id.";
+
+const EVENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** White space and control characters, any run of which the stored reason prints as one space. */
+const NOT_PRINTED = /[\s\p{Cc}\u2028\u2029]+/gu;
 
 export interface FaultsDeps {
   db: Db;
@@ -63,7 +80,7 @@ export interface FaultsDeps {
 
 /** One stored fault as the command prints it: four or five lines, all fixed words and our ids. */
 export function faultLines(row: StoredFault): string[] {
-  const when = `${row.storedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  const when = minuteUtc(row.storedAt);
   if (!isOwnerFault(row.fault)) {
     // A name a later version took off the list: the database held it to letters and underscores.
     return [
@@ -82,6 +99,29 @@ export function faultLines(row: StoredFault): string[] {
   ];
 }
 
+/** A time as the command prints every time: to the minute, in UTC. */
+function minuteUtc(at: Date): string {
+  return `${at.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+/**
+ * One event's record, as `npm run faults -- event <id>` prints it: its kind, when it was received,
+ * its tries, its status and its stored reason, and nothing of its payload. The reason is printed on
+ * one line, with any run of white space or control characters made one space, so that nothing in
+ * it can move the terminal's cursor or pass for a line of the command's own.
+ */
+export function eventLines(id: string, row: OwnerEventRecord): string[] {
+  const reason = row.error ? row.error.replace(NOT_PRINTED, " ").trim() : "";
+  return [
+    `Event ${id}`,
+    `  Kind: ${row.type}`,
+    `  Received: ${minuteUtc(row.receivedAt)}`,
+    `  Tries: ${row.attempts}`,
+    `  Status: ${row.status}`,
+    `  Stored reason: ${reason || "none stored"}`,
+  ];
+}
+
 /** The last line when older faults are stored than were printed: a fault is never hidden unsaid. */
 export function notShownLine(hidden: number): string {
   return hidden === 1
@@ -91,20 +131,27 @@ export function notShownLine(hidden: number): string {
 
 export async function runFaults(argv: readonly string[], deps: FaultsDeps): Promise<number> {
   let all: boolean;
+  let eventId: string | undefined;
   try {
     const parsed = parseArgs({
       args: [...argv],
       options: { settings: { type: "string" }, all: { type: "boolean" } },
       allowPositionals: true,
     });
-    if (parsed.positionals.length > 0) {
+    all = parsed.values.all === true;
+    const [verb, id, ...rest] = parsed.positionals;
+    if (verb === "event" && id !== undefined && rest.length === 0 && !all) {
+      eventId = id;
+    } else if (verb !== undefined) {
       deps.err(FAULTS_USAGE);
       return 2;
     }
-    all = parsed.values.all === true;
   } catch {
     deps.err(FAULTS_USAGE);
     return 2;
+  }
+  if (eventId !== undefined) {
+    return printEvent(eventId, deps);
   }
   deps.out(deps.environment);
   const { rows, total } = await ownerFaultList(deps.db, all ? "all" : OWNER_FAULTS_SHOWN);
@@ -119,6 +166,25 @@ export async function runFaults(argv: readonly string[], deps: FaultsDeps): Prom
   }
   if (total > rows.length) {
     deps.out(notShownLine(total - rows.length));
+  }
+  return 0;
+}
+
+/** `npm run faults -- event <id>`: an id that is not a uuid or names no event is refused in fixed words. */
+async function printEvent(given: string, deps: FaultsDeps): Promise<number> {
+  if (!EVENT_ID.test(given)) {
+    deps.err(NOT_AN_EVENT_ID);
+    return 2;
+  }
+  const id = given.toLowerCase();
+  deps.out(deps.environment);
+  const row = await eventForOwner(deps.db, id);
+  if (!row) {
+    deps.err(NO_SUCH_EVENT);
+    return 1;
+  }
+  for (const line of eventLines(id, row)) {
+    deps.out(line);
   }
   return 0;
 }

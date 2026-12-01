@@ -97,6 +97,14 @@ export const OWNER_FAULTS = {
     toDo: "Tell whoever maintains the code: the database should make this impossible.",
     about: "id",
   },
+  // Raised by the runner (src/agent/runner.ts, giveUp) in the same transaction that gives an
+  // event up after its last try, whatever its kind, a run that kept dying included. Its id is the
+  // event's own row.
+  event_given_up: {
+    says: "An event was given up on after its last try. If it was a buyer's text, they got the apology and no answer.",
+    toDo: "Run npm run faults -- event with this id to see its kind and the stored reason, then fix what the reason names.",
+    about: "id",
+  },
 } as const satisfies Record<string, OwnerFaultEntry>;
 
 /** A fault's name. A name that is not on the list does not compile. */

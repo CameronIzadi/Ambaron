@@ -7,16 +7,20 @@ import { readFileSync } from "node:fs";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  eventLines,
   FAULTS_USAGE,
   faultLines,
   faultsEnvironmentLine,
   faultsSettings,
   NO_FAULTS,
+  NO_SUCH_EVENT,
+  NOT_AN_EVENT_ID,
   runFaults,
 } from "../scripts/faults-lib.js";
 import { SettingsError } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ownerFaults } from "../src/db/schema/live.js";
+import { events } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { FakeOwnerMail } from "../src/owner/fake-mail.js";
 import { sendOwnerFaults } from "../src/owner/send.js";
@@ -137,8 +141,16 @@ describe("npm run faults", () => {
     ]);
   });
 
-  it("takes no verb and no other option, and says how it is used", async () => {
-    for (const argv of [["list"], ["--json"], ["--limit", "3"]]) {
+  it("takes no verb but event and no other option, and says how it is used", async () => {
+    for (const argv of [
+      ["list"],
+      ["--json"],
+      ["--limit", "3"],
+      ["event"],
+      ["event", randomUUID(), "more"],
+      ["--all", "event", randomUUID()],
+      ["events", randomUUID()],
+    ]) {
       const { run, lines, errors } = command();
       expect(await run(...argv), argv.join(" ")).toBe(2);
       expect(errors).toEqual([FAULTS_USAGE]);
@@ -146,7 +158,9 @@ describe("npm run faults", () => {
     }
     const { run } = command();
     expect(await run("--settings", "elsewhere.env")).toBe(0);
-    expect(FAULTS_USAGE).toBe("npm run faults [-- --all] [--settings <file>]");
+    expect(FAULTS_USAGE).toBe(
+      "npm run faults [-- --all] [--settings <file>], or npm run faults -- event <id> [--settings <file>]",
+    );
   });
 
   it("shows the newest 200 and says how many older ones are not shown, and --all prints every one", async () => {
@@ -232,5 +246,93 @@ describe("its own settings", () => {
       scripts: Record<string, string>;
     };
     expect(pkg.scripts.faults).toBe("tsx scripts/faults.ts");
+  });
+});
+
+describe("npm run faults -- event <id>", () => {
+  /** An event stored as the router stores one, with words in its payload that must never print. */
+  async function storedEvent(fields: { error: string | null; status?: string }) {
+    const id = randomUUID();
+    await systemRun(database.db, (tx) =>
+      tx.insert(events).values({
+        id,
+        type: "message.received",
+        source: "test",
+        dedupeKey: `faults-command:${id}`,
+        trust: "customer",
+        payload: { type: "message.received", body: "PRIVATE42 the buyer's own words" },
+        status: (fields.status ?? "dropped") as "dropped",
+        attempts: 3,
+        error: fields.error,
+        receivedAt: new Date("2026-12-01T09:05:30Z"),
+      }),
+    );
+    return id;
+  }
+
+  it("prints the event's kind, when it came, its tries, its status and its stored reason, and nothing of its payload", async () => {
+    const id = await storedEvent({ error: "the model request failed with status 401" });
+    const { run, lines, errors } = command();
+    expect(await run("event", id)).toBe(0);
+    expect(errors).toEqual([]);
+    expect(lines).toEqual([
+      ENVIRONMENT,
+      `Event ${id}`,
+      "  Kind: message.received",
+      "  Received: 2026-12-01 09:05 UTC",
+      "  Tries: 3",
+      "  Status: dropped",
+      "  Stored reason: the model request failed with status 401",
+    ]);
+    expect(lines.join("\n")).not.toContain("PRIVATE42");
+  });
+
+  it("takes the id in either case, as a fault prints it lower", async () => {
+    const id = await storedEvent({ error: null });
+    const { run, lines } = command();
+    expect(await run("event", id.toUpperCase())).toBe(0);
+    expect(lines.slice(1)).toContain(`Event ${id}`);
+    expect(lines).toContain("  Stored reason: none stored");
+  });
+
+  it("prints a stored reason on one line, whatever it holds", () => {
+    const at = new Date("2026-12-01T09:05:30Z");
+    const lines = eventLines(randomUUID(), {
+      type: "outside.report",
+      receivedAt: at,
+      attempts: 2,
+      status: "failed",
+      error: "first line\nsecond\r\n\u001b[31mred\u0007 \u2028end\t",
+    });
+    expect(lines.at(-1)).toBe("  Stored reason: first line second [31mred end");
+    expect(lines).toHaveLength(6);
+  });
+
+  it("refuses an id that is not a uuid, and one that names no event, in fixed words", async () => {
+    for (const given of ["42", "PRIVATE42", `${randomUUID()}x`, "2026-12-01", "+15555550123"]) {
+      const { run, lines, errors } = command();
+      expect(await run("event", given), given).toBe(2);
+      expect(errors).toEqual([NOT_AN_EVENT_ID]);
+      expect(lines).toEqual([]);
+    }
+    expect(NOT_AN_EVENT_ID).toBe(
+      "That is not an event's id: an id is a uuid, as a fault prints it.",
+    );
+    const { run, lines, errors } = command();
+    expect(await run("event", randomUUID())).toBe(1);
+    expect(lines).toEqual([ENVIRONMENT]);
+    expect(errors).toEqual([NO_SUCH_EVENT]);
+    expect(NO_SUCH_EVENT).toBe("No event has that id.");
+  });
+
+  it("finds the event a stored event_given_up names", async () => {
+    const id = await storedEvent({ error: "its runs kept dying" });
+    await tellOwnerNow(database.db, { fault: "event_given_up", about: id });
+    const listed = command();
+    expect(await listed.run()).toBe(0);
+    expect(listed.lines).toContain(`  Id: ${id}`);
+    const shown = command();
+    expect(await shown.run("event", id)).toBe(0);
+    expect(shown.lines).toContain("  Stored reason: its runs kept dying");
   });
 });

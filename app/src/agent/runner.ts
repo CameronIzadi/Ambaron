@@ -42,6 +42,7 @@ import {
 } from "../events/types.js";
 import type { ListingDesk } from "../listings/desk.js";
 import type { FlagSettings } from "../listings/flags.js";
+import { tellOwner } from "../owner/tell.js";
 import type { RecallDesk } from "../recalls/desk.js";
 import { safeErrorText } from "../secrets/redact.js";
 import type { TimerHandlers } from "../timers/handlers.js";
@@ -624,17 +625,23 @@ export class Runner {
 
   /**
    * Stops retrying an event. The buyer is told when it was their own message or a report from
-   * outside about them, so neither is lost in silence. The text is fixed, not model-written.
+   * outside about them, so neither is lost in silence, and the owner is told of every give-up
+   * (event_given_up, src/owner/faults.ts). The text is fixed, not model-written.
    */
   private async giveUp(scope: Scope, event: EventRow, reason: string): Promise<void> {
     const body = GIVE_UP_TEXT[event.type];
-    // One step: drop the event and write down the text that tells the buyer. A crash cannot
-    // leave the event dropped with nothing on record to send.
-    const notice = await scope.run(async (tx) => {
+    // One step: drop the event, tell the owner, and write down the text that tells the buyer,
+    // all or none. A crash cannot leave the event dropped with nothing on record to send, nor
+    // with the owner never told. The fault's table is closed to the run role, so the step is
+    // the owner's, fenced by this run's claim as the scope's own transactions are.
+    const notice = await this.settleTry(scope, async (tx) => {
       await tx
         .update(events)
         .set({ status: "dropped", error: reason, processedAt: this.deps.clock.now() })
         .where(eq(events.id, event.id));
+      // Every give-up, whatever the event's kind: an alert or a timer dropped in silence on
+      // purpose is still a failure the owner must see (docs/owner.md).
+      await tellOwner(tx, { fault: "event_given_up", about: event.id });
       if (!body) {
         return undefined;
       }
