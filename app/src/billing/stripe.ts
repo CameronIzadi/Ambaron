@@ -45,6 +45,13 @@
  * Promotion Code object" (`code`: letters, digits and dashes) and "Expanding responses" (at most
  * four levels deep, which is why a code's words are asked for in a second request). Only the
  * tests' own fetch has answered them.
+ *
+ * DELETING THE CUSTOMER HAS MET NO LIVE SERVICE: `deleteCustomer` (`DELETE /v1/customers/{id}`)
+ * and `customerPresence` (`GET /v1/customers/{id}`) were written on 2026-12-01 from Stripe's API
+ * reference as read that day on docs.stripe.com: "Delete a customer", "Retrieve a customer",
+ * "Idempotent requests", "Errors", "Error codes", "Advanced error handling" and "List
+ * subscriptions" (docs/billing.md, "Deleting the provider's customer"). Only the tests' own
+ * fetch has answered them, and nothing in the app calls them yet.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -359,6 +366,77 @@ export class StripePayments implements PaymentsAdapter {
     return read.success ? { ...state, promotionCode: read.data.code } : state;
   }
 
+  /**
+   * Deletes the buyer's Stripe customer (`DELETE /v1/customers/{id}`), which Stripe says also
+   * cancels any active subscription of the customer's at once (docs/billing.md, "Deleting the
+   * provider's customer"). One request, with no body and no idempotency key: Stripe's reference
+   * says a key on a DELETE has no effect, the request being idempotent by definition. Nothing is
+   * asked a second time here, whatever the answer.
+   *
+   * Resolves on Stripe's answer that this customer is deleted, and on a 404 whose error code is
+   * `resource_missing`: a customer Stripe does not know is already gone. Throws with a status
+   * for any other answer of 4xx, a refusal with a reason. Throws with no status when the outcome
+   * is not known: Stripe not reached or no answer in time, a 5xx (whose outcome Stripe's own
+   * guide calls indeterminate), and an answer that is not JSON or does not say this customer is
+   * deleted. The caller then asks `customerPresence`.
+   */
+  async deleteCustomer(input: { providerCustomerId: string }): Promise<void> {
+    if (!STRIPE_ID.test(input.providerCustomerId)) {
+      throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
+    }
+    const answer = await this.exchange("DELETE", `/v1/customers/${input.providerCustomerId}`);
+    if (answer.status >= 500) {
+      throw new PaymentsError(
+        "Stripe answered with a server error, so whether the customer was deleted is not known",
+      );
+    }
+    if (!answer.json) {
+      throw new PaymentsError(
+        "Stripe's answer was not JSON, so whether the customer was deleted is not known",
+      );
+    }
+    if (answer.status === 404 && isResourceMissing(answer.body)) {
+      return;
+    }
+    if (!answer.ok) {
+      throw refusal(answer);
+    }
+    const read = DeletedCustomer.safeParse(answer.body);
+    if (!read.success || read.data.id !== input.providerCustomerId) {
+      throw new PaymentsError(
+        "Stripe's answer did not say the customer was deleted, so whether it was is not known",
+      );
+    }
+  }
+
+  /**
+   * Whether Stripe still has the customer (`GET /v1/customers/{id}`). Stripe answers a deleted
+   * customer with a part of it that carries `deleted: true`, and an id it does not know with a
+   * 404 whose error code is `resource_missing`: both are "gone". A customer that is this one and
+   * carries no `deleted` is "present". Anything else throws: an answer of 200 that is not this
+   * customer or says `deleted` is anything but true, any other refusal, and no answer.
+   */
+  async customerPresence(input: { providerCustomerId: string }): Promise<"present" | "gone"> {
+    if (!STRIPE_ID.test(input.providerCustomerId)) {
+      throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
+    }
+    const answer = await this.exchange("GET", `/v1/customers/${input.providerCustomerId}`);
+    if (!answer.json) {
+      throw new PaymentsError("Stripe's answer was not JSON", { status: answer.status });
+    }
+    if (answer.status === 404 && isResourceMissing(answer.body)) {
+      return "gone";
+    }
+    if (!answer.ok) {
+      throw refusal(answer);
+    }
+    const read = CustomerOrDeleted.safeParse(answer.body);
+    if (!read.success || read.data.id !== input.providerCustomerId) {
+      throw new PaymentsError("Stripe's customer answer could not be read");
+    }
+    return read.data.deleted === true ? "gone" : "present";
+  }
+
   private post(path: string, form: URLSearchParams, idempotencyKey?: string): Promise<unknown> {
     return this.request("POST", path, form, idempotencyKey);
   }
@@ -369,6 +447,28 @@ export class StripePayments implements PaymentsAdapter {
     form?: URLSearchParams,
     idempotencyKey?: string,
   ): Promise<unknown> {
+    const answer = await this.exchange(method, path, form, idempotencyKey);
+    if (!answer.json) {
+      throw new PaymentsError("Stripe's answer was not JSON", { status: answer.status });
+    }
+    if (!answer.ok) {
+      throw refusal(answer);
+    }
+    return answer.body;
+  }
+
+  /**
+   * One request to Stripe and its answer read as JSON, with nothing decided about it. Throws,
+   * with no status, only when Stripe was not reached or did not answer in time. An answer whose
+   * body could not be read as JSON, a body cut off by the time limit among them, comes back with
+   * `json` false.
+   */
+  private async exchange(
+    method: "GET" | "POST" | "DELETE",
+    path: string,
+    form?: URLSearchParams,
+    idempotencyKey?: string,
+  ): Promise<StripeAnswer> {
     const send = this.options.fetch ?? globalThis.fetch;
     const base = (this.options.baseUrl ?? STRIPE_DEFAULT_BASE_URL).replace(/\/$/, "");
     let response: Response;
@@ -389,20 +489,59 @@ export class StripePayments implements PaymentsAdapter {
       // The runtime's words can quote the address or the reason, so none of them is kept.
       throw new PaymentsError("Stripe could not be reached or did not answer in time");
     }
-    let body: unknown;
     try {
-      body = await response.json();
+      const body: unknown = await response.json();
+      return { status: response.status, ok: response.ok, json: true, body };
     } catch {
-      throw new PaymentsError("Stripe's answer was not JSON", { status: response.status });
+      return { status: response.status, ok: response.ok, json: false, body: undefined };
     }
-    if (!response.ok) {
-      const type = z.object({ error: z.object({ type: z.string() }) }).safeParse(body);
-      const code = type.success ? ERROR_TYPE_CODES[type.data.error.type] : undefined;
-      throw new PaymentsError("Stripe refused the request", { status: response.status, code });
-    }
-    return body;
   }
 }
+
+/** One answer from Stripe, as `exchange` reads it. */
+interface StripeAnswer {
+  status: number;
+  /** A status of 200 to 299. */
+  ok: boolean;
+  /** Whether the body was read as JSON. */
+  json: boolean;
+  body: unknown;
+}
+
+/** Stripe's refusal, in fixed words with its status and our number for its error type. */
+function refusal(answer: StripeAnswer): PaymentsError {
+  const type = z.object({ error: z.object({ type: z.string() }) }).safeParse(answer.body);
+  const code = type.success ? ERROR_TYPE_CODES[type.data.error.type] : undefined;
+  return new PaymentsError("Stripe refused the request", { status: answer.status, code });
+}
+
+/**
+ * Whether an error answer's code is `resource_missing`, which Stripe's list of error codes
+ * gives as "The ID provided isn't valid. Either the resource doesn't exist, or an ID for a
+ * different resource has been provided." Only the code is read, never the message.
+ */
+function isResourceMissing(body: unknown): boolean {
+  return z.object({ error: z.object({ code: z.literal("resource_missing") }) }).safeParse(body)
+    .success;
+}
+
+/** Stripe's answer to deleting a customer: `{ id, object: "customer", deleted: true }`. */
+const DeletedCustomer = z.object({
+  id: z.string().regex(STRIPE_ID),
+  object: z.literal("customer"),
+  deleted: z.literal(true),
+});
+
+/**
+ * A customer as `GET /v1/customers/{id}` answers: the whole customer, which has no `deleted`
+ * field, or, for a deleted one, a part of it with `deleted` set to true. A `deleted` of any
+ * other value is not in Stripe's reference and is not read as either.
+ */
+const CustomerOrDeleted = z.object({
+  id: z.string().regex(STRIPE_ID),
+  object: z.literal("customer"),
+  deleted: z.literal(true).optional(),
+});
 
 /** What inbound redaction puts in the place of a payment link (src/secrets/redact.ts). */
 const PAYMENT_LINK_REMOVED = "[link removed]";
