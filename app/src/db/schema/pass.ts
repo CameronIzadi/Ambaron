@@ -1082,7 +1082,8 @@ export const passAsks = pgTable(
   ],
 );
 
-// The plan of first emails the buyer approves by one tap (docs/pass.md, "Asking dealers").
+// The plan of first emails the buyer approves by one tap (docs/pass.md, "The plan and the one
+// approval").
 
 /**
  * Where a plan stands. "waiting": made, its outreach.start action waiting for the buyer's tap.
@@ -1113,7 +1114,11 @@ export const passPlans = pgTable(
     /** The search the plan was made from; null once that search's row is gone. */
     searchId: uuid("search_id"),
     state: text("state").$type<PassPlanState>().notNull().default("waiting"),
-    /** The database's own clock when it was made. */
+    /**
+     * When it was made, on the app's clock (PassPlans.make writes it), as the approval link's time
+     * is: send_dealer_plan compares the two. The column's default is the database's clock, which
+     * no code relies on.
+     */
     madeAt: ts("made_at").notNull().defaultNow(),
     /** The database's own clock when the outbox released it after the buyer's tap. */
     releasedAt: ts("released_at"),
