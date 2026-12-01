@@ -1071,6 +1071,18 @@ describe("the eval's dry run", () => {
             ).toEqual(["dealer"]);
           }
           expect(turn.note, scenario.id).toContain("nothing went to the dealer");
+        } else if ("dealer_thread" in step) {
+          kinds.add("dealer_thread");
+          // Seeded as the owner as a dealer's run leaves a thread: no run, nothing to anyone. A
+          // quote given in the email's own words is read by code and passes.
+          expect(turn.note, scenario.id).toMatch(/^a thread with .+ was (seeded|opened)/);
+          if ((step.dealer_thread as { quote?: unknown }).quote) {
+            expect(turn.note, scenario.id).toContain(
+              "the thread's: full_quote; its quote, recorded: read amounts_in_text, itemised true, adds up true",
+            );
+          }
+          expect(turn.runs, scenario.id).toEqual([]);
+          expect(turn.texts, scenario.id).toEqual([]);
         } else {
           kinds.add("payment");
           expect(turn.note, scenario.id).toMatch(/the route answered 200$/);
@@ -1088,6 +1100,7 @@ describe("the eval's dry run", () => {
         "check",
         "dealer_emailed",
         "dealer_email",
+        "dealer_thread",
         "outside_report",
         "pass_payment",
         "payment",

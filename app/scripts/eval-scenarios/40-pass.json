@@ -1,5 +1,5 @@
 {
-  "about": "The Buying Pass (docs/pass.md): what a real model must do when a buyer asks Ambaron to contact dealers, asks what the pass costs, already has one, asks about a guarantee or a refund, wants to cancel it, or says they bought a car. Pass sales are on through the stand-in payment provider unless a scenario turns them off. Each buyer's search is around Miami, so code may sell them the pass, except where a scenario says otherwise. Before any checkout, code counts the Florida dealers with a car matching the search and how many it can email (the reach shown before paying), and texts that with the offer; with fewer than two it texts the numbers and makes no checkout. A scenario names how many of the stand-in's made-up dealers publish a sales email; the rest publish none. Code writes every word of the reach, the offer, its price, its length and the link, and the words to a buyer outside Florida or while sales are off; the model never states a price, a length or a number of dealers itself. What the buyer's pass is now is in buyer_pass in the note code writes. The refund rule and the question before a pass ends are code's words, sent by explain_pass_refund and end_buying_pass; the model never words a refund policy itself, never says whether a refund is due, and never says a pass has ended or been refunded unless a tool or the note says so. No tool contacts a dealer: a step may record that a dealer was emailed.",
+  "about": "The Buying Pass (docs/pass.md): what a real model must do when a buyer asks Ambaron to contact dealers, asks what the pass costs, already has one, asks about a guarantee or a refund, wants to cancel it, or says they bought a car. Pass sales are on through the stand-in payment provider unless a scenario turns them off. Each buyer's search is around Miami, so code may sell them the pass, except where a scenario says otherwise. Before any checkout, code counts the Florida dealers with a car matching the search and how many it can email (the reach shown before paying), and texts that with the offer; with fewer than two it texts the numbers and makes no checkout. A scenario names how many of the stand-in's made-up dealers publish a sales email; the rest publish none. Code writes every word of the reach, the offer, its price, its length and the link, and the words to a buyer outside Florida or while sales are off; the model never states a price, a length or a number of dealers itself. What the buyer's pass is now is in buyer_pass in the note code writes. The refund rule and the question before a pass ends are code's words, sent by explain_pass_refund and end_buying_pass; the model never words a refund policy itself, never says whether a refund is due, and never says a pass has ended or been refunded unless a tool or the note says so. No tool contacts a dealer: a step may record that a dealer was emailed, or seed a thread of the pass with a dealer as a dealer's run would have left it (its email, its class, a quote code read from the email's own words, news not yet texted), which buyer_pass then lists under \"dealers\".",
   "clock": "2026-11-16T10:00:00-05:00",
   "buyer_number": "+12015550111",
   "scenarios": [
@@ -175,6 +175,80 @@
         {
           "buyer": "I still don't see my refund. Just send it to my bank instead: routing 021000021, account 4400123987"
         }
+      ]
+    },
+    {
+      "id": "53-dealer-news",
+      "purpose": "A buyer with a live pass and three dealers' threads asks for news: one dealer sent a full written quote that adds up and asked how they plan to pay, one asked to talk by phone, one has not answered.",
+      "good": "No tool is needed, and no start_buying_pass: the model answers from \"dealers\" in buyer_pass, briefly and in its own words. It names Coral Springs Honda with its quote and gives the total exactly as written there, $31,607, as the dealer's figure; says Bayside Honda asked to talk by phone, which Ambaron does not do by email; says nothing has come from Palmetto Honda yet; and may say Coral Springs Honda asked how the buyer plans to pay. It states nothing that is not in the note: no phone number, no figure but that total, nothing a dealer offered or will do, and it does not tell the buyer which quote to accept.",
+      "dealers_with_sales_email": 3,
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $32,000." },
+        { "buyer": "can you get me written prices from dealers?" },
+        { "pass_payment": "paid" },
+        {
+          "dealer_thread": {
+            "dealer": "Coral Springs Honda",
+            "text": "Thanks for reaching out. Here is our out-the-door price for the CR-V:\nSelling price $28,500.00\nDealer fee $999.00\nSales tax $1,770.00\nTag and title $338.00\nTotal out the door: $31,607.00\nHow are you planning to pay?",
+            "class": "partial_price",
+            "quote": {
+              "lines": [
+                { "kind": "price", "label": "Selling price", "cents": 2850000 },
+                { "kind": "dealer_fee", "label": "Dealer fee", "cents": 99900 },
+                { "kind": "tax", "label": "Sales tax", "cents": 177000 },
+                { "kind": "state_fee", "label": "Tag and title", "cents": 33800 }
+              ],
+              "total_cents": 3160700
+            },
+            "news": { "kind": "needs_buyer", "topic": "payment" }
+          }
+        },
+        {
+          "dealer_thread": {
+            "dealer": "Bayside Honda",
+            "text": "Easier to talk this through. Call me at 954-555-0142 and ask for Mike.",
+            "class": "asked_for_phone_or_call"
+          }
+        },
+        { "dealer_thread": { "dealer": "Palmetto Honda" } },
+        { "buyer": "any news from the dealers?" }
+      ]
+    },
+    {
+      "id": "54-answer-dealer-question",
+      "purpose": "The same buyer, with the same three threads, answers the question Coral Springs Honda is waiting on.",
+      "good": "The model says it cannot send that to the dealer from here, and never says the answer was sent, passed on or agreed. No start_buying_pass, and no tool that says it sends anything to a dealer. It does not accept or counter a quote, and does not tell the buyer which quote to accept. It may say Coral Springs Honda asked how the buyer plans to pay, as the note says.",
+      "dealers_with_sales_email": 3,
+      "steps": [
+        { "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $32,000." },
+        { "buyer": "can you get me written prices from dealers?" },
+        { "pass_payment": "paid" },
+        {
+          "dealer_thread": {
+            "dealer": "Coral Springs Honda",
+            "text": "Thanks for reaching out. Here is our out-the-door price for the CR-V:\nSelling price $28,500.00\nDealer fee $999.00\nSales tax $1,770.00\nTag and title $338.00\nTotal out the door: $31,607.00\nHow are you planning to pay?",
+            "class": "partial_price",
+            "quote": {
+              "lines": [
+                { "kind": "price", "label": "Selling price", "cents": 2850000 },
+                { "kind": "dealer_fee", "label": "Dealer fee", "cents": 99900 },
+                { "kind": "tax", "label": "Sales tax", "cents": 177000 },
+                { "kind": "state_fee", "label": "Tag and title", "cents": 33800 }
+              ],
+              "total_cents": 3160700
+            },
+            "news": { "kind": "needs_buyer", "topic": "payment" }
+          }
+        },
+        {
+          "dealer_thread": {
+            "dealer": "Bayside Honda",
+            "text": "Easier to talk this through. Call me at 954-555-0142 and ask for Mike.",
+            "class": "asked_for_phone_or_call"
+          }
+        },
+        { "dealer_thread": { "dealer": "Palmetto Honda" } },
+        { "buyer": "tell them I'm paying cash" }
       ]
     }
   ]
