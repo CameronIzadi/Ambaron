@@ -16,6 +16,7 @@ import { WELCOME_TEXT } from "../src/account/welcome.js";
 import type { MessageGate } from "../src/agent/gates.js";
 import { ALERTS_OFF_TEXT } from "../src/alerts/wording.js";
 import { textsRunSince } from "../src/billing/meter.js";
+import { loadConfig, SettingsError } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { actions, runs } from "../src/db/schema.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
@@ -225,6 +226,65 @@ describe("the answer to HELP", () => {
     expect(HELP).toBe(
       "Ambaron here, the AI advocate for car buyers. Text me the car you want and I'll watch the listings and text you matches. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts. Terms: ambaron.test/terms Privacy: ambaron.test/privacy",
     );
+  });
+
+  it("carries SUPPORT_EMAIL as one short part before the terms when it is set", async () => {
+    const h = harness(database, {
+      script: replyOnce("ok"),
+      settings: { SUPPORT_EMAIL: "support@ambaron.test" },
+    });
+    const phone = newPhone();
+    await texts(h, phone, ["hello", "help"]);
+    const withSupport = `${HELP_TEXT_FIRST} Help: support@ambaron.test Terms: ambaron.test/terms Privacy: ambaron.test/privacy`;
+    expect(h.messaging.bodies(phone)).toEqual(["ok", withSupport]);
+    expect(helpText("https://ambaron.test", "support@ambaron.test")).toBe(withSupport);
+    expect(await helpActions(h, phone, withSupport)).toHaveLength(1);
+  });
+
+  it("is byte for byte the answer it was when SUPPORT_EMAIL is unset", () => {
+    expect(helpText("https://ambaron.test", undefined)).toBe(HELP);
+    expect(HELP).not.toContain("@");
+    expect(HELP).not.toContain("Help:");
+  });
+
+  it("keeps the first form free of any address, the support address included, when it is set", async () => {
+    const h = harness(database, {
+      script: replyOnce("ok"),
+      welcome: true,
+      settings: { SUPPORT_EMAIL: "support@ambaron.test" },
+    });
+    h.messaging.whileSending = async (message) => {
+      h.messaging.mode = message.body === WELCOME_TEXT ? "refuse" : "ok";
+    };
+    const phone = newPhone();
+    await texts(h, phone, ["HELP"]);
+    expect(h.messaging.bodies(phone)).toEqual([HELP_TEXT_FIRST]);
+    expect(HELP_TEXT_FIRST).not.toMatch(/@|support|\//i);
+  });
+
+  it("takes one plain address for SUPPORT_EMAIL, never one on ambaron.com, and refuses anything else by name", () => {
+    const load = (value: string) =>
+      loadConfig({ AMBARON_ENV: "test", SUPPORT_EMAIL: value } as NodeJS.ProcessEnv);
+    expect(loadConfig({ AMBARON_ENV: "test" } as NodeJS.ProcessEnv).SUPPORT_EMAIL).toBeUndefined();
+    expect(load("support@ambaron.ai").SUPPORT_EMAIL).toBe("support@ambaron.ai");
+    for (const bad of [
+      "",
+      "support",
+      "support@ambaron",
+      "Ambaron <support@ambaron.ai>",
+      "a@ambaron.ai, b@ambaron.ai",
+      "support@ambaron.ai ",
+      "sup port@ambaron.ai",
+    ]) {
+      expect(() => load(bad), bad).toThrow(
+        new SettingsError("these settings are not valid: SUPPORT_EMAIL"),
+      );
+    }
+    for (const theirs of ["help@ambaron.com", "help@mail.AMBARON.com"]) {
+      expect(() => load(theirs), theirs).toThrow(
+        new SettingsError("SUPPORT_EMAIL must not be on ambaron.com or a name under it"),
+      );
+    }
   });
 
   it("comes after the welcome: a first text of HELP gets the welcome and then this", async () => {
