@@ -2,6 +2,7 @@ import { and, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import {
   allowContactCard,
   allowMessageToCustomer,
+  dealerEmailGrantKind,
   type Grant,
   isDealerEmailGrant,
   isPassRefundGrant,
@@ -547,6 +548,18 @@ export class Outbox {
       throw new Error(
         "an email to a dealer is recorded as approved only with its own grant, and that grant only for one",
       );
+    }
+    // And with the grant made for its own kind: a run's reply (no codeKind) with a reply's, and
+    // each of code's own emails with the grant of its kind, so a first email is never approved by
+    // a reply's facts, nor a reply by a first email's.
+    if (input.status === "approved" && input.kind === "email.send") {
+      const codeKind = input.payload.codeKind;
+      const wanted = codeKind === undefined ? "reply" : codeKind;
+      if (dealerEmailGrantKind(input.grant) !== wanted) {
+        throw new Error(
+          "an email to a dealer is recorded as approved only with the grant made for its own kind",
+        );
+      }
     }
     // And a refund of a pass only with the grant made for one (docs/pass.md, rule 12).
     if (

@@ -8,7 +8,12 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
 import { DealerEmailPayload, OutreachStartPayload } from "../src/actions/payloads.js";
-import { allowDealerEmail, allowMessageToCustomer, type Grant } from "../src/agent/policy.js";
+import {
+  allowDealerEmail,
+  allowFirstDealerEmail,
+  allowMessageToCustomer,
+  type Grant,
+} from "../src/agent/policy.js";
 import { idempotencyKey } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
 import { dealerEmails, dealerThreads } from "../src/db/schema/pass.js";
@@ -18,7 +23,7 @@ import { FakeDealerEmail } from "../src/dealers/fake.js";
 import { DEALER_EMAIL_REFUSED, recordDealerEmail } from "../src/dealers/outgoing.js";
 import type { DealerOutreach } from "../src/dealers/outreach.js";
 import { boundThread } from "./dealer-list-fixtures.js";
-import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
+import { freshDatabase, type Harness, harness, newPhone, refusal, replyOnce } from "./helpers.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -620,5 +625,49 @@ describe("a bounce or a complaint about an email to a dealer", () => {
     );
     expect(await s.h.ambaron.outbox.markEmailDelivery("stand-in", "x", "bounce")).toBe(false);
     expect(marked[0]?.delivery).toBeNull();
+  });
+});
+
+describe("the grant an email to a dealer is approved with", () => {
+  const OPEN = {
+    channelOn: true,
+    ownThread: true,
+    threadOpen: true,
+    outreachAllowed: true,
+    notSuppressed: true,
+    underDailyCap: true,
+  };
+  const reply = allowDealerEmail(OPEN) as Grant;
+  const first = allowFirstDealerEmail({
+    ...OPEN,
+    released: true,
+    namedByApproval: true,
+    inSendHours: true,
+  }) as Grant;
+
+  it("is the one made for the email's own kind: a reply's for a reply, a first email's for a first email", async () => {
+    const s = await setUp();
+    const record = (grant: Grant, codeKind?: "first" | "follow_up") =>
+      s.scope.run((tx) =>
+        s.h.ambaron.outbox.record(tx, {
+          customerId: s.scope.customerId,
+          kind: "email.send",
+          idempotencyKey: idempotencyKey("dealer-email-kind", randomUUID()),
+          payload: {
+            threadId: s.thread.id,
+            subject: "s",
+            text: "t",
+            ...(codeKind ? { codeKind, planDealerId: randomUUID() } : {}),
+          },
+          status: "approved",
+          grant,
+        }),
+      );
+    const wrong = "recorded as approved only with the grant made for its own kind";
+    expect(await refusal(record(reply, "first"))).toContain(wrong);
+    expect(await refusal(record(first))).toContain(wrong);
+    expect(await refusal(record(first, "follow_up"))).toContain(wrong);
+    expect((await record(first, "first")).created).toBe(true);
+    expect((await record(reply)).created).toBe(true);
   });
 });
