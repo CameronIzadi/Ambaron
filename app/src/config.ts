@@ -299,8 +299,17 @@ const Env = z.object({
    * production, which refuses the stand-in.
    */
   PAYMENTS: z.enum(["stripe", "stand-in"]).optional(),
-  /** Stripe's secret key. The three STRIPE_ settings are given together, exactly when PAYMENTS is "stripe". */
+  /** Stripe's secret key. The four STRIPE_ settings are given together, exactly when PAYMENTS is "stripe". */
   STRIPE_SECRET_KEY: headerSafeKey().optional(),
+  /**
+   * Stripe's publishable key, for Stripe's own card fields on the account's card page
+   * (docs/billing.md, "Managing Plus on the account page"). Safe in a page, by Stripe's own
+   * statement, and of the same mode as the secret key: test with test, live with live.
+   */
+  STRIPE_PUBLISHABLE_KEY: z
+    .string()
+    .regex(/^pk_(test|live)_[A-Za-z0-9_]{1,250}$/)
+    .optional(),
   /** The signing secret of Stripe's webhook endpoint, which checks each delivery. */
   STRIPE_WEBHOOK_SECRET: headerSafeKey().optional(),
   /** The id of the Plus price in Stripe. */
@@ -625,7 +634,16 @@ const STRIPE_TOGETHER = [
   "STRIPE_SECRET_KEY",
   "STRIPE_WEBHOOK_SECRET",
   "STRIPE_PRICE_PLUS",
+  "STRIPE_PUBLISHABLE_KEY",
 ] as const;
+
+/**
+ * The mode a Stripe key is of, from its start (`sk_test_`, `rk_live_`, `pk_test_` and so on, as
+ * Stripe's page on keys names them), or undefined for a key that does not say.
+ */
+function stripeKeyMode(key: string): "test" | "live" | undefined {
+  return /^(?:sk|rk|pk)_(test|live)_/.exec(key)?.[1] as "test" | "live" | undefined;
+}
 /** The settings as the rest of the code sees them. */
 export type Config = z.infer<typeof Env>;
 
@@ -836,6 +854,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   if (config.PAYMENTS !== "stripe" && stripeMissing.length === 0) {
     throw new SettingsError("the STRIPE_ settings are given, but PAYMENTS is not stripe");
+  }
+  // A test publishable key beside a live secret key, or the reverse, would show Stripe's card
+  // fields for one mode and give the server set-ups of the other, which it could never read.
+  const secretMode = config.STRIPE_SECRET_KEY ? stripeKeyMode(config.STRIPE_SECRET_KEY) : undefined;
+  const publishableMode = config.STRIPE_PUBLISHABLE_KEY
+    ? stripeKeyMode(config.STRIPE_PUBLISHABLE_KEY)
+    : undefined;
+  if (secretMode && publishableMode && secretMode !== publishableMode) {
+    throw new SettingsError(
+      "STRIPE_SECRET_KEY and STRIPE_PUBLISHABLE_KEY are not of the same mode: both must be test keys or both live keys",
+    );
   }
   if (config.AMBARON_ENV === "production") {
     if (config.LISTINGS === "stand-in") {

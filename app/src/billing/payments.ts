@@ -2,7 +2,8 @@
 // provider interface"). This is Ambaron being paid. It has nothing to do with PAY_ON_BEHALF
 // and propose_payment, where the agent would pay someone else for the buyer.
 //
-// The buyer pays on the provider's own page: card details never touch Ambaron.
+// The buyer pays on the provider's own page, and changes a card in the provider's own fields
+// on the card page, which talk to the provider and not to us: card details never touch Ambaron.
 
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Plan } from "../db/schema.js";
@@ -27,15 +28,51 @@ export interface PaymentsAdapter {
     customerRef: string;
     idempotencyKey: string;
     providerCustomerId: string;
+    /**
+     * Where the provider sends the buyer back to, as paths on our own site joined to the
+     * adapter's return address (`checkReturnPath`). Left out, both are that address itself.
+     */
+    returnTo?: CheckoutReturn | undefined;
   }): Promise<{ url: string; sessionId: string }>;
-  /** The provider's own page for cancelling or changing the card. */
-  createPortal(input: { providerCustomerId: string }): Promise<{ url: string }>;
   /**
    * What the provider says of this customer now: Plus if any of their subscriptions is in a
    * state that gives it. Deliveries arrive in no promised order and are retried for days, so
    * a change of plan follows this answer, not the delivery that prompted it.
    */
   presentState(input: { providerCustomerId: string }): Promise<PresentState>;
+  /**
+   * Sets whether one subscription of this customer's ends at the end of its paid period
+   * (docs/billing.md, "Managing Plus on the account page"). One request, with no idempotency
+   * key: it sets one flag to one value, so a second does nothing more, and a key would answer a
+   * later, different press with the first one's answer. Refused in fixed words when the
+   * provider's answer names another subscription or another customer.
+   */
+  setEndAtPeriodEnd(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    end: boolean;
+  }): Promise<{ endsAtPeriodEnd: boolean }>;
+  /**
+   * Starts a set-up of a card, by card only, for this customer at the provider, tagged as ours
+   * for Plus's card (`readCardSetup`'s `ours`). The client secret is what the provider's own
+   * fields need on the card page: it is never logged and never in an error.
+   */
+  createCardSetup(input: {
+    providerCustomerId: string;
+    customerRef: string;
+  }): Promise<{ setupId: string; clientSecret: string }>;
+  /** What the provider says of one card set-up now. Refuses an id not in `CARD_SETUP_ID`'s shape. */
+  readCardSetup(input: { setupId: string }): Promise<CardSetupState>;
+  /**
+   * Makes a card the one this subscription charges (its own default, which wins over the
+   * customer's). Refused in fixed words when the answer does not name that subscription, that
+   * customer and that card.
+   */
+  setSubscriptionCard(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    paymentMethodId: string;
+  }): Promise<void>;
   /**
    * A checkout page for one Buying Pass: a one-time payment of the pass's price, always for the
    * provider customer the buyer is bound to, with the provider's own field for a promotion code
@@ -114,7 +151,55 @@ export interface PresentState {
   providerSubscriptionId: string | null;
   /** The provider's word for that subscription's state, or "none". */
   status: string;
+  /** That subscription ends at the end of its paid period. False when there is none. */
+  endsAtPeriodEnd: boolean;
+  /** When that subscription's paid period ends, or null when there is none or it cannot be read. */
+  periodEndsAt: Date | null;
 }
+
+/** What a test tells the stand-in of a customer: the period's two facts may be left out. */
+export type StandInPresent = Omit<PresentState, "endsAtPeriodEnd" | "periodEndsAt"> &
+  Partial<Pick<PresentState, "endsAtPeriodEnd" | "periodEndsAt">>;
+
+/** Where a checkout sends the buyer back to: two paths on our own site. */
+export interface CheckoutReturn {
+  successPath: string;
+  cancelPath: string;
+}
+
+/**
+ * A path on our own site: one `/` and then printable characters, never `//` or `/\`, which a
+ * browser reads as another host. Anything else is refused in fixed words before a request is
+ * made, by the Stripe adapter and the stand-in alike.
+ */
+export function checkReturnPath(path: string): string {
+  if (!/^\/(?![/\\])[!-~]*$/.test(path) || path.includes("\\") || path.length > 200) {
+    throw new PaymentsError("a checkout's return path is not a path on our own site");
+  }
+  return path;
+}
+
+/**
+ * The shape of a card set-up's id, Stripe's (`seti_` and then letters, digits and
+ * underscores). The stand-in makes its ids in it too. An id from a form that is not in it is
+ * refused before anything is asked.
+ */
+export const CARD_SETUP_ID = /^seti_[A-Za-z0-9_]{1,195}$/;
+
+/** A card set-up as the provider gives it now. */
+export interface CardSetupState {
+  /** The provider customer the set-up is for, or null when it names none. */
+  providerCustomerId: string | null;
+  /** The provider's word for its state: "succeeded" once the card is taken. */
+  status: string;
+  /** The card it took, or null before it has one. */
+  paymentMethodId: string | null;
+  /** True only when it carries our own tag for Plus's card: one this code made. */
+  ours: boolean;
+}
+
+/** What the tag on a card set-up of ours says, under `ambaron_use`. */
+export const CARD_SETUP_USE = "plus_card";
 
 /**
  * What an adapter throws. Its message is fixed wording set in the adapter, and it carries the
@@ -148,19 +233,56 @@ export class FakePayments implements PaymentsAdapter {
     providerCustomerId: string;
     url: string;
     sessionId: string;
+    /** The return paths asked for, when any were. */
+    returnTo?: CheckoutReturn | undefined;
   }[] = [];
   /** Every customer of the stand-in's asked for, oldest first, one entry for each ask. */
   readonly customersAsked: { customerRef: string; providerCustomerId: string }[] = [];
-  /** Every portal page made, oldest first. */
-  readonly portals: { providerCustomerId: string; url: string }[] = [];
   /** Set by a test to make the next calls fail as a provider that is down would. */
   failing = false;
   /**
    * What the stand-in says of each of its customers now, set by a test. A customer with none
    * set is one it cannot answer for, as a provider that is down: the plan stays as it is and
-   * housekeeping asks again.
+   * housekeeping asks again. The two facts about the period may be left out, and are then
+   * answered as a subscription that renews and whose end is not known.
    */
-  readonly present = new Map<string, PresentState>();
+  readonly present = new Map<string, StandInPresent>();
+  /** Every request to set whether a subscription ends at its period's end, oldest first. */
+  readonly endRequests: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    end: boolean;
+  }[] = [];
+  /**
+   * Every card set-up the stand-in made, by its id. A new one waits for a card
+   * (`requires_payment_method`); `finishCardSetup` gives it one, and a test may change any
+   * entry, to stand for a set-up something else made (`ours` false).
+   */
+  readonly cardSetups = new Map<
+    string,
+    {
+      providerCustomerId: string;
+      customerRef: string;
+      clientSecret: string;
+      status: string;
+      paymentMethodId: string | null;
+      ours: boolean;
+    }
+  >();
+  /** Every request to change a subscription's card, oldest first. */
+  readonly cardRequests: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    paymentMethodId: string;
+  }[] = [];
+  /** The card each subscription charges, by the subscription's id, as the requests left it. */
+  readonly subscriptionCards = new Map<string, string>();
+  /**
+   * Set by a test to make exactly the next call of that name fail as a request whose answer
+   * was lost: with no status, after making its change when `took`, before it otherwise. The
+   * outcome of such a request is unknown to its caller, which must find it out by asking.
+   */
+  loseNext: { call: "setEndAtPeriodEnd" | "setSubscriptionCard"; took: boolean } | undefined;
   /** Every customer whose present state was asked for, oldest first. */
   readonly presentAsked: string[] = [];
   /** Every pass checkout made, oldest first. A second ask with the same key gets the first back. */
@@ -214,7 +336,12 @@ export class FakePayments implements PaymentsAdapter {
     customerRef: string;
     idempotencyKey: string;
     providerCustomerId: string;
+    returnTo?: CheckoutReturn | undefined;
   }): Promise<{ url: string; sessionId: string }> {
+    if (input.returnTo) {
+      checkReturnPath(input.returnTo.successPath);
+      checkReturnPath(input.returnTo.cancelPath);
+    }
     if (this.failing) {
       throw new PaymentsError("the stand-in payment provider is set to fail", { status: 503 });
     }
@@ -228,22 +355,126 @@ export class FakePayments implements PaymentsAdapter {
     return { url, sessionId };
   }
 
-  async createPortal(input: { providerCustomerId: string }): Promise<{ url: string }> {
-    if (this.failing) {
-      throw new PaymentsError("the stand-in payment provider is set to fail", { status: 503 });
-    }
-    const url = `https://${this.host}/portal/${randomBytes(16).toString("hex")}`;
-    this.portals.push({ providerCustomerId: input.providerCustomerId, url });
-    return { url };
-  }
-
   async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
     this.presentAsked.push(input.providerCustomerId);
     const state = this.present.get(input.providerCustomerId);
     if (this.failing || !state) {
       throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
     }
-    return { ...state };
+    return { endsAtPeriodEnd: false, periodEndsAt: null, ...state };
+  }
+
+  async setEndAtPeriodEnd(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    end: boolean;
+  }): Promise<{ endsAtPeriodEnd: boolean }> {
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider is set to fail");
+    }
+    this.endRequests.push({ ...input });
+    const lost = this.takeLost("setEndAtPeriodEnd");
+    if (lost && !lost.took) {
+      throw new PaymentsError("the stand-in payment provider lost the answer");
+    }
+    const state = this.present.get(input.providerCustomerId);
+    // As Stripe: a subscription that is not this customer's present one is not one to change.
+    if (!state || state.providerSubscriptionId !== input.providerSubscriptionId) {
+      throw new PaymentsError("Stripe refused the request", { status: 404, code: 4 });
+    }
+    this.present.set(input.providerCustomerId, { ...state, endsAtPeriodEnd: input.end });
+    if (lost) {
+      throw new PaymentsError("the stand-in payment provider lost the answer");
+    }
+    return { endsAtPeriodEnd: input.end };
+  }
+
+  async createCardSetup(input: {
+    providerCustomerId: string;
+    customerRef: string;
+  }): Promise<{ setupId: string; clientSecret: string }> {
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider is set to fail");
+    }
+    const setupId = `seti_standin${randomBytes(12).toString("hex")}`;
+    const clientSecret = `${setupId}_secret_${randomBytes(12).toString("hex")}`;
+    this.cardSetups.set(setupId, {
+      providerCustomerId: input.providerCustomerId,
+      customerRef: input.customerRef,
+      clientSecret,
+      status: "requires_payment_method",
+      paymentMethodId: null,
+      ours: true,
+    });
+    return { setupId, clientSecret };
+  }
+
+  /** As the buyer's card being taken on the provider's own fields: the set-up succeeds with it. */
+  finishCardSetup(setupId: string, paymentMethodId: string): void {
+    const setup = this.cardSetups.get(setupId);
+    if (!setup) {
+      throw new Error("the stand-in made no card set-up with that id");
+    }
+    this.cardSetups.set(setupId, { ...setup, status: "succeeded", paymentMethodId });
+  }
+
+  async readCardSetup(input: { setupId: string }): Promise<CardSetupState> {
+    if (!CARD_SETUP_ID.test(input.setupId)) {
+      throw new PaymentsError("the card set-up id is not in the provider's shape");
+    }
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider is set to fail");
+    }
+    const setup = this.cardSetups.get(input.setupId);
+    if (!setup) {
+      throw new PaymentsError("Stripe refused the request", { status: 404, code: 4 });
+    }
+    return {
+      providerCustomerId: setup.providerCustomerId,
+      status: setup.status,
+      paymentMethodId: setup.paymentMethodId,
+      ours: setup.ours,
+    };
+  }
+
+  async setSubscriptionCard(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    paymentMethodId: string;
+  }): Promise<void> {
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider is set to fail");
+    }
+    this.cardRequests.push({ ...input });
+    const lost = this.takeLost("setSubscriptionCard");
+    if (lost && !lost.took) {
+      throw new PaymentsError("the stand-in payment provider lost the answer");
+    }
+    const state = this.present.get(input.providerCustomerId);
+    // As Stripe: the subscription must be this customer's, and the card one it took for them.
+    const taken = [...this.cardSetups.values()].some(
+      (setup) =>
+        setup.providerCustomerId === input.providerCustomerId &&
+        setup.status === "succeeded" &&
+        setup.paymentMethodId === input.paymentMethodId,
+    );
+    if (!state || state.providerSubscriptionId !== input.providerSubscriptionId || !taken) {
+      throw new PaymentsError("Stripe refused the request", { status: 400, code: 4 });
+    }
+    this.subscriptionCards.set(input.providerSubscriptionId, input.paymentMethodId);
+    if (lost) {
+      throw new PaymentsError("the stand-in payment provider lost the answer");
+    }
+  }
+
+  /** The lost answer set for this call, used up by taking it. */
+  private takeLost(call: "setEndAtPeriodEnd" | "setSubscriptionCard") {
+    const lost = this.loseNext;
+    if (lost?.call !== call) {
+      return undefined;
+    }
+    this.loseNext = undefined;
+    return lost;
   }
 
   async createPassCheckout(input: {

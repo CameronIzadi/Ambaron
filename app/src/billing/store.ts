@@ -187,6 +187,10 @@ export async function applyPlanChange(
       // order and are retried for days, so an event is only a prompt to ask.
       providerSubscriptionId: present.providerSubscriptionId ?? account.providerSubscriptionId,
       status: present.status,
+      // Of the same subscription as the status, and from the same answer, so the account page
+      // never shows the end of one subscription beside the state of another.
+      endsAtPeriodEnd: present.endsAtPeriodEnd,
+      periodEndsAt: present.periodEndsAt,
       reconcileDueAt: null,
       updatedAt: now,
     };
@@ -394,6 +398,9 @@ export async function bindProviderCustomer(
       providerCustomerId,
       providerSubscriptionId: null,
       status: "none",
+      // A binding of another provider's that is replaced takes none of its facts along.
+      endsAtPeriodEnd: false,
+      periodEndsAt: null,
       reconcileDueAt: null,
       updatedAt: input.now,
     };
@@ -403,6 +410,69 @@ export async function bindProviderCustomer(
       .onConflictDoUpdate({ target: billingAccounts.customerId, set: binding });
     return providerCustomerId;
   });
+}
+
+/**
+ * Which buyer a provider customer is bound to, for a delivery about a card set-up
+ * (docs/billing.md, "The webhook"), or undefined when nobody is, or when two are (which the
+ * binding never writes). Unlike `buyerForChange`, it marks no ask owed and leaves `lookup_seq`
+ * as it is: a card set-up says nothing of the plan, and moving the number on would drop the
+ * answer of an ask in flight for nothing.
+ */
+export async function buyerOfProviderCustomer(
+  db: Db,
+  input: { provider: string; providerCustomerId: string },
+): Promise<string | undefined> {
+  const [holder, second] = await systemRun(db, (tx) =>
+    holdersOf(tx, input.provider, input.providerCustomerId),
+  );
+  return holder && !second ? holder.customerId : undefined;
+}
+
+/** What the account page shows of a buyer's billing, as stored (src/billing/plan-management.ts). */
+export interface StoredPlanBilling {
+  hasProviderCustomer: boolean;
+  status: string;
+  endsAtPeriodEnd: boolean;
+  periodEndsAt: Date | undefined;
+}
+
+/**
+ * The buyer's billing row as the account page shows it, as the owner role, since the run role
+ * cannot read the table. A row of another provider's, or none, is shown as no provider customer
+ * and nothing else: its ids and its facts mean nothing to the provider in use.
+ */
+export async function storedPlanBilling(
+  db: Db,
+  input: { customerId: string; provider: string },
+): Promise<StoredPlanBilling> {
+  const [row] = await systemRun(db, (tx) =>
+    tx
+      .select({
+        provider: billingAccounts.provider,
+        providerCustomerId: billingAccounts.providerCustomerId,
+        status: billingAccounts.status,
+        endsAtPeriodEnd: billingAccounts.endsAtPeriodEnd,
+        periodEndsAt: billingAccounts.periodEndsAt,
+      })
+      .from(billingAccounts)
+      .where(eq(billingAccounts.customerId, input.customerId))
+      .limit(1),
+  );
+  if (!row?.providerCustomerId || row.provider !== input.provider) {
+    return {
+      hasProviderCustomer: false,
+      status: "none",
+      endsAtPeriodEnd: false,
+      periodEndsAt: undefined,
+    };
+  }
+  return {
+    hasProviderCustomer: true,
+    status: row.status,
+    endsAtPeriodEnd: row.endsAtPeriodEnd,
+    periodEndsAt: row.periodEndsAt ?? undefined,
+  };
 }
 
 /** The provider's id for the buyer as a customer of theirs, when one is on record. */

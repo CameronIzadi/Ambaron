@@ -766,6 +766,14 @@ export const billingAccounts = pgTable(
      * the latest ask wins whatever order the answers come back in (docs/billing.md, rule 12).
      */
     lookupSeq: integer("lookup_seq").notNull().default(0),
+    /**
+     * The provider said, when last asked, that the subscription ends at the end of its paid
+     * period. Written with the status whenever a provider's answer is applied, and by nothing
+     * else; the account page shows it (docs/billing.md, "Managing Plus on the account page").
+     */
+    endsAtPeriodEnd: boolean("ends_at_period_end").notNull().default(false),
+    /** When the subscription's paid period ends, as the provider said when last asked. */
+    periodEndsAt: ts("period_ends_at"),
   },
   // One buyer for each of the provider's customers and subscriptions. The billing code holds
   // this under a lock; these are the database's backstop for it.

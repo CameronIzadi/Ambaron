@@ -20,7 +20,8 @@
  * customer and the Plus price, and its page's address passed the check of Stripe's hosts
  * (`paymentPage`); the buyer paid on that page with Stripe's published test card;
  * `GET /v1/subscriptions` read the present state, and the plan became Plus; and
- * `POST /v1/billing_portal/sessions` made a portal page. About a dozen deliveries, forwarded by
+ * `POST /v1/billing_portal/sessions` made a portal page (a call removed on 2026-12-01, when Plus
+ * came to be managed on the account page). About a dozen deliveries, forwarded by
  * Stripe's command-line tool, version 1.55.15 (`stripe listen --all-snapshot --forward-to
  * localhost:3000/webhooks/stripe`) and signed with that listener's secret, passed
  * `verifyStripeSignature`; `readStripeEvent` took three as prompts to ask and the rest as
@@ -45,12 +46,31 @@
  * Promotion Code object" (`code`: letters, digits and dashes) and "Expanding responses" (at most
  * four levels deep, which is why a code's words are asked for in a second request). Only the
  * tests' own fetch has answered them.
+ *
+ * THE CALLS THAT MANAGE PLUS ON THE ACCOUNT PAGE HAVE MET NO LIVE SERVICE, in test mode or live:
+ * `setEndAtPeriodEnd`, `createCardSetup`, `readCardSetup`, `setSubscriptionCard`, the return
+ * paths of `createCheckout`, the two facts about the period read by `presentState`, and
+ * `readCardSetupPrompt`. They were written on 2026-12-01 from Stripe's pages as read that day
+ * on docs.stripe.com: "Cancel subscriptions" (`cancel_at_period_end` true, and false to undo it
+ * before the period ends), the Subscription object (`cancel_at_period_end`, and
+ * `default_payment_method`, which takes precedence over the customer's
+ * `invoice_settings.default_payment_method`), the changelog of `2025-03-31.basil` (the
+ * period's end moved from the subscription to each item, `items.data.current_period_end`),
+ * "Save and reuse payment methods" (a SetupIntent for a customer, confirmed by Stripe.js, which
+ * saves the card to the customer and does not make it the default), and "Idempotent requests".
+ * The name of the delivery `setup_intent.succeeded` was not on a page read that day. Only the
+ * tests' own fetch has answered them.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { PAYMENT_PAGE_HOSTS, redactInbound } from "../secrets/redact.js";
 import {
+  CARD_SETUP_ID,
+  CARD_SETUP_USE,
+  type CardSetupState,
+  type CheckoutReturn,
+  checkReturnPath,
   type PassCheckout,
   type PassPresent,
   type PaymentsAdapter,
@@ -95,7 +115,10 @@ export interface StripePaymentsOptions {
   pricePlus: string;
   /** The id of the Buying Pass's one-time price. Left out, no pass checkout can be made. */
   pricePass?: string | undefined;
-  /** Where the buyer is sent back to after the checkout or the portal: the website. */
+  /**
+   * The website's address. The buyer is sent back to it after a checkout, or to a path on it
+   * when the checkout names one (`returnTo`).
+   */
   returnUrl: string;
   /** Defaults to https://api.stripe.com */
   baseUrl?: string;
@@ -133,10 +156,19 @@ export class StripePayments implements PaymentsAdapter {
     customerRef: string;
     idempotencyKey: string;
     providerCustomerId: string;
+    returnTo?: CheckoutReturn | undefined;
   }): Promise<{ url: string; sessionId: string }> {
     if (!STRIPE_ID.test(input.providerCustomerId)) {
       throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
     }
+    // Paths on our own site only, joined to the website's address: a checkout never sends the
+    // buyer anywhere else.
+    const back = (path: string | undefined) =>
+      path === undefined
+        ? this.options.returnUrl
+        : `${this.options.returnUrl.replace(/\/$/, "")}${checkReturnPath(path)}`;
+    const successUrl = back(input.returnTo?.successPath);
+    const cancelUrl = back(input.returnTo?.cancelPath);
     const form = new URLSearchParams({
       mode: "subscription",
       // Always the buyer's own customer: without it Stripe makes a new customer for every
@@ -148,8 +180,8 @@ export class StripePayments implements PaymentsAdapter {
       // buyer a delivery is about is the stored binding's to say (docs/billing.md, rule 8).
       client_reference_id: input.customerRef,
       [`subscription_data[metadata][${CUSTOMER_METADATA_KEY}]`]: input.customerRef,
-      success_url: this.options.returnUrl,
-      cancel_url: this.options.returnUrl,
+      success_url: successUrl,
+      cancel_url: cancelUrl,
     });
     const answer = await this.post("/v1/checkout/sessions", form, input.idempotencyKey);
     const read = z.object({ id: z.string().regex(STRIPE_ID), url: z.string() }).safeParse(answer);
@@ -163,24 +195,124 @@ export class StripePayments implements PaymentsAdapter {
     return { url, sessionId: read.data.id };
   }
 
-  async createPortal(input: { providerCustomerId: string }): Promise<{ url: string }> {
+  /**
+   * Sets `cancel_at_period_end` on one subscription (`POST /v1/subscriptions/{id}`): true ends
+   * Plus at the end of the paid period, false undoes that before it ends. No idempotency key:
+   * the request sets one flag to one value, so a second does nothing more, and a key would make
+   * Stripe answer a later press the other way with the first press's saved answer. The answer
+   * must name the same subscription and customer, or it is refused, and what it says of the
+   * flag is returned.
+   */
+  async setEndAtPeriodEnd(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    end: boolean;
+  }): Promise<{ endsAtPeriodEnd: boolean }> {
+    checkSubscriptionIds(input);
+    const form = new URLSearchParams({ cancel_at_period_end: input.end ? "true" : "false" });
+    const answer = await this.post(`/v1/subscriptions/${input.providerSubscriptionId}`, form);
+    const read = UpdatedSubscription.safeParse(answer);
+    if (!read.success) {
+      throw new PaymentsError("Stripe's subscription answer could not be read");
+    }
+    if (
+      read.data.id !== input.providerSubscriptionId ||
+      read.data.customer !== input.providerCustomerId
+    ) {
+      throw new PaymentsError(
+        "Stripe's subscription answer named another subscription or customer",
+      );
+    }
+    return { endsAtPeriodEnd: read.data.cancel_at_period_end === true };
+  }
+
+  /**
+   * Starts a card set-up for the customer (`POST /v1/setup_intents`), cards only, so Stripe's
+   * fields need no hosts beyond Stripe.js's own (no Link, no address lookups), for use when the
+   * buyer is not there (`usage=off_session`: a renewal), and tagged as ours for Plus's card.
+   * No idempotency key: each opening of the card page is its own set-up. The answer must be a
+   * set-up of this customer's, and its client secret a string that starts with its id; the
+   * secret is never logged and never in an error.
+   */
+  async createCardSetup(input: {
+    providerCustomerId: string;
+    customerRef: string;
+  }): Promise<{ setupId: string; clientSecret: string }> {
     if (!STRIPE_ID.test(input.providerCustomerId)) {
       throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
     }
     const form = new URLSearchParams({
       customer: input.providerCustomerId,
-      return_url: this.options.returnUrl,
+      "payment_method_types[0]": "card",
+      usage: "off_session",
+      // For a person reading Stripe's dashboard, and the tag that `readCardSetup` reads: a
+      // set-up made by anything else on the account is never given to a subscription.
+      [`metadata[${CUSTOMER_METADATA_KEY}]`]: input.customerRef,
+      [`metadata[${CARD_SETUP_USE_KEY}]`]: CARD_SETUP_USE,
     });
-    const answer = await this.post("/v1/billing_portal/sessions", form);
-    const read = z.object({ url: z.string() }).safeParse(answer);
+    const answer = await this.post("/v1/setup_intents", form);
+    const read = MadeCardSetup.safeParse(answer);
+    if (
+      !read.success ||
+      read.data.customer !== input.providerCustomerId ||
+      !read.data.client_secret.startsWith(read.data.id)
+    ) {
+      throw new PaymentsError("Stripe's card set-up answer could not be read");
+    }
+    return { setupId: read.data.id, clientSecret: read.data.client_secret };
+  }
+
+  /**
+   * One card set-up as Stripe says it is now (`GET /v1/setup_intents/{id}`): whose it is, its
+   * state, the card it took (an id, or an expanded object with one) and whether it carries our
+   * tag. Its client secret, which the answer carries, is not read.
+   */
+  async readCardSetup(input: { setupId: string }): Promise<CardSetupState> {
+    if (!CARD_SETUP_ID.test(input.setupId) || !STRIPE_ID.test(input.setupId)) {
+      throw new PaymentsError("the Stripe card set-up id is not in Stripe's shape");
+    }
+    const answer = await this.request("GET", `/v1/setup_intents/${input.setupId}`);
+    const read = CardSetupAnswer.safeParse(answer);
+    if (!read.success || read.data.id !== input.setupId) {
+      throw new PaymentsError("Stripe's card set-up answer could not be read");
+    }
+    return {
+      providerCustomerId: read.data.customer,
+      status: read.data.status,
+      paymentMethodId: read.data.payment_method,
+      ours: read.data.metadata?.[CARD_SETUP_USE_KEY] === CARD_SETUP_USE,
+    };
+  }
+
+  /**
+   * Makes a card the one the subscription charges (`POST /v1/subscriptions/{id}` with
+   * `default_payment_method`). Stripe documents that a subscription's own default wins over the
+   * customer's `invoice_settings.default_payment_method`, and Checkout may have set the
+   * subscription's, so the subscription's is the one set. No idempotency key, for the reason
+   * `setEndAtPeriodEnd` gives. The answer must name the same subscription, customer and card.
+   */
+  async setSubscriptionCard(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+    paymentMethodId: string;
+  }): Promise<void> {
+    checkSubscriptionIds(input);
+    if (!STRIPE_ID.test(input.paymentMethodId)) {
+      throw new PaymentsError("the Stripe card id is not in Stripe's shape");
+    }
+    const form = new URLSearchParams({ default_payment_method: input.paymentMethodId });
+    const answer = await this.post(`/v1/subscriptions/${input.providerSubscriptionId}`, form);
+    const read = UpdatedSubscription.safeParse(answer);
     if (!read.success) {
-      throw new PaymentsError("Stripe's portal answer could not be read");
+      throw new PaymentsError("Stripe's subscription answer could not be read");
     }
-    const url = paymentPage(read.data.url);
-    if (!url) {
-      throw new PaymentsError("Stripe's portal answer named a page not on its own hosts");
+    if (
+      read.data.id !== input.providerSubscriptionId ||
+      read.data.customer !== input.providerCustomerId ||
+      read.data.default_payment_method !== input.paymentMethodId
+    ) {
+      throw new PaymentsError("Stripe's subscription answer did not name the card asked for");
     }
-    return { url };
   }
 
   /**
@@ -190,13 +322,14 @@ export class StripePayments implements PaymentsAdapter {
    * item needs reading. Plus when any is `active` or `trialing`. When none on a page is and
    * there are more, the next page is asked for (`starting_after` the last one's id), up to
    * SUBSCRIPTION_PAGES pages; a customer with more than that is refused rather than answered
-   * Free on half a list, so the ask fails and is made again later.
+   * Free on half a list, so the ask fails and is made again later. Of the subscription named,
+   * whether it ends at its period's end and when that period ends are read too (`periodFacts`).
    */
   async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
     if (!STRIPE_ID.test(input.providerCustomerId)) {
       throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
     }
-    const seen: { id: string; status: string; created: number }[] = [];
+    const seen: z.infer<typeof SubscriptionList>["data"] = [];
     let after: string | undefined;
     for (let page = 0; page < SUBSCRIPTION_PAGES; page += 1) {
       const query = new URLSearchParams({
@@ -217,7 +350,12 @@ export class StripePayments implements PaymentsAdapter {
         .sort((a, b) => b.created - a.created)
         .find((subscription) => PLUS_STATES.has(subscription.status));
       if (giving) {
-        return { plan: "plus", providerSubscriptionId: giving.id, status: giving.status };
+        return {
+          plan: "plus",
+          providerSubscriptionId: giving.id,
+          status: giving.status,
+          ...periodFacts(giving),
+        };
       }
       const last = read.data.data.at(-1);
       if (!read.data.has_more) {
@@ -226,6 +364,7 @@ export class StripePayments implements PaymentsAdapter {
           plan: "free",
           providerSubscriptionId: newest?.id ?? null,
           status: newest?.status ?? "none",
+          ...(newest ? periodFacts(newest) : { endsAtPeriodEnd: false, periodEndsAt: null }),
         };
       }
       if (!last) {
@@ -581,11 +720,130 @@ const SubscriptionList = z.object({
         status: z.string().regex(/^[a-z_]{1,60}$/),
         /** Unix seconds. */
         created: z.number().int(),
+        // Read leniently by `periodFacts`: an odd value in one of these says nothing of the
+        // plan, so it never makes the whole answer unreadable.
+        cancel_at_period_end: z.unknown().optional(),
+        current_period_end: z.unknown().optional(),
+        items: z.unknown().optional(),
       }),
     )
     .max(SUBSCRIPTION_PAGE_SIZE),
   has_more: z.boolean(),
 });
+
+/** The first item of a subscription, as far as its period's end goes. */
+const FirstItemPeriod = z.object({
+  data: z.array(z.object({ current_period_end: z.unknown().optional() }).loose()).min(1),
+});
+
+/** The latest instant a period's end is taken to be: the last second of the year 9999. */
+const LATEST_EPOCH_SECONDS = 253_402_300_799;
+
+/** Seconds since the epoch as a time, when they are a positive whole number; otherwise null. */
+function epochSeconds(value: unknown): Date | null {
+  return typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value > 0 &&
+    value <= LATEST_EPOCH_SECONDS
+    ? new Date(value * 1000)
+    : null;
+}
+
+/**
+ * Whether a subscription ends at its period's end, and when that period ends. The period's end
+ * is on its first item from API version `2025-03-31.basil` on, and on the subscription itself
+ * before that; our requests send no `Stripe-Version`, so the account's default decides which
+ * shape comes back, and both are read: the item's first, then the subscription's own. A missing
+ * `cancel_at_period_end` is false.
+ */
+function periodFacts(subscription: {
+  cancel_at_period_end?: unknown;
+  current_period_end?: unknown;
+  items?: unknown;
+}): { endsAtPeriodEnd: boolean; periodEndsAt: Date | null } {
+  const items = FirstItemPeriod.safeParse(subscription.items);
+  const fromItem = items.success ? epochSeconds(items.data.data[0]?.current_period_end) : null;
+  return {
+    endsAtPeriodEnd: subscription.cancel_at_period_end === true,
+    periodEndsAt: fromItem ?? epochSeconds(subscription.current_period_end),
+  };
+}
+
+/** Where a card set-up of ours carries its tag, beside our id for the buyer. */
+const CARD_SETUP_USE_KEY = "ambaron_use";
+
+/** A subscription as Stripe answers an update of it: the fields checked against what was asked. */
+const UpdatedSubscription = z.object({
+  id: z.string().regex(STRIPE_ID),
+  customer: CustomerField,
+  cancel_at_period_end: z.boolean().optional(),
+  default_payment_method: IdOrObject,
+});
+
+/** Stripe's answer to making a card set-up. */
+const MadeCardSetup = z.object({
+  id: z.string().regex(CARD_SETUP_ID).regex(STRIPE_ID),
+  customer: CustomerField,
+  // Written into the card page for Stripe's script, so held to a plain shape.
+  client_secret: z.string().regex(/^[A-Za-z0-9_]{1,500}$/),
+});
+
+/** A card set-up as Stripe answers a read of it: the fields `readCardSetup` gives, and no others. */
+const CardSetupAnswer = z.object({
+  id: z.string().regex(STRIPE_ID),
+  customer: CustomerField,
+  status: z.string().regex(/^[a-z_]{1,60}$/),
+  payment_method: IdOrObject,
+  metadata: z.record(z.string(), z.unknown()).nullish(),
+});
+
+/** Both ids go into a path or a form, so each must be in Stripe's shape before anything is sent. */
+function checkSubscriptionIds(input: {
+  providerCustomerId: string;
+  providerSubscriptionId: string;
+}): void {
+  if (!STRIPE_ID.test(input.providerCustomerId)) {
+    throw new PaymentsError("the Stripe customer id is not in Stripe's shape");
+  }
+  if (!STRIPE_ID.test(input.providerSubscriptionId)) {
+    throw new PaymentsError("the Stripe subscription id is not in Stripe's shape");
+  }
+}
+
+/**
+ * What a verified delivery about a card set-up asks of us (docs/billing.md, "The webhook"):
+ * "setup" names the set-up and its provider customer; "nobody" is one whose customer is null
+ * or not in Stripe's shape, which names no buyer and is acknowledged; "unreadable" is an object
+ * with no `customer` field or an id not in a set-up's shape, answered 500 so Stripe sends it
+ * again.
+ */
+export type CardSetupPrompt =
+  | { kind: "setup"; setupId: string; providerCustomerId: string }
+  | { kind: "nobody" }
+  | { kind: "unreadable"; reason: string };
+
+/**
+ * The card set-up a verified `setup_intent.succeeded` is about, or undefined for any other
+ * delivery. Only the set-up's id and its customer are read: whether it succeeded, which card it
+ * took and whose tag it carries are asked of Stripe (`readCardSetup`), never taken from the
+ * delivery.
+ */
+export function readCardSetupPrompt(payload: unknown): CardSetupPrompt | undefined {
+  const envelope = Envelope.safeParse(payload);
+  if (!envelope.success || envelope.data.type !== "setup_intent.succeeded") {
+    return undefined;
+  }
+  const read = z
+    .object({ id: z.string().regex(CARD_SETUP_ID), customer: CustomerField })
+    .safeParse(envelope.data.data.object);
+  if (!read.success) {
+    return { kind: "unreadable", reason: "a card set-up could not be read" };
+  }
+  if (!read.data.customer) {
+    return { kind: "nobody" };
+  }
+  return { kind: "setup", setupId: read.data.id, providerCustomerId: read.data.customer };
+}
 
 /**
  * Which provider customer a verified delivery is a prompt to ask about (docs/billing.md, "The

@@ -5,7 +5,9 @@ import { routePath } from "hono/route";
 import { z } from "zod";
 import { renderApprovalPage, renderResultPage } from "../approvals/page.js";
 import type { Approvals } from "../approvals/service.js";
+import type { CardApplied } from "../billing/plan-management.js";
 import {
+  readCardSetupPrompt,
   readPassPrompt,
   readStripeEvent,
   STRIPE_MAX_BODY_BYTES,
@@ -62,6 +64,18 @@ export interface HttpDeps {
          */
         passFor?:
           | ((prompt: { eventId: string; sessionId: string }) => Promise<PassChanged | undefined>)
+          | undefined;
+        /**
+         * What a delivery about a card set-up is handed to (docs/billing.md, "The webhook"): the
+         * buyer its provider customer is bound to, found without marking an ask owed, and the
+         * applying of the set-up's card, which asks the provider and never takes the delivery's
+         * word. Left out, such a delivery is ignored as any kind that is no prompt is.
+         */
+        cardSetups?:
+          | {
+              buyerOf: (providerCustomerId: string) => Promise<string | undefined>;
+              applyCard: (customerId: string, setupId: string) => Promise<CardApplied>;
+            }
           | undefined;
       }
     | undefined;
@@ -309,6 +323,38 @@ export function createHttpApp(deps: HttpDeps): Hono {
             );
             return c.json({ status: result.status === "dropped" ? "ignored" : "received" });
           }
+        }
+        // A card set-up that succeeded: the backstop for a browser that closed after Stripe took
+        // the card and before the card page's form came back. Applied by code at once, with no
+        // event for the router and no run: what it is comes from asking Stripe, never from here.
+        const cardPrompt = stripe.cardSetups ? readCardSetupPrompt(payload) : undefined;
+        if (cardPrompt && stripe.cardSetups) {
+          if (cardPrompt.kind === "unreadable") {
+            console.error(`stripe: could not read an event: ${cardPrompt.reason}`);
+            return c.json({ error: "the event could not be read" }, 500);
+          }
+          if (cardPrompt.kind === "nobody") {
+            console.info("stripe: card set-up ignored: it names no provider customer");
+            return c.json({ status: "ignored" });
+          }
+          const buyer = await stripe.cardSetups.buyerOf(cardPrompt.providerCustomerId);
+          if (!buyer) {
+            // Fixed words and no ids, as for a plan's delivery about nobody.
+            console.info(
+              "stripe: card set-up ignored: no buyer of ours is bound to its provider customer",
+            );
+            return c.json({ status: "ignored" });
+          }
+          const applied = await stripe.cardSetups.applyCard(buyer, cardPrompt.setupId);
+          if (applied === "not_confirmed") {
+            // Stripe sends it again on an error answer, which is how it is asked again.
+            console.warn(
+              "stripe: a card set-up could not be applied now, so it is to be sent again",
+            );
+            return c.json({ error: "the card set-up could not be applied now" }, 500);
+          }
+          console.info(`stripe: card set-up ${applied}`);
+          return c.json({ status: applied === "changed" ? "received" : "ignored" });
         }
         const read = readStripeEvent(payload, stripe.provider);
         if (read.kind === "ignored") {
