@@ -44,6 +44,7 @@ import { actions, events } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import { DealerMessage } from "../events/types.js";
 import { cleanListingAddress, websiteHost } from "../listings/desk.js";
+import { tellOwner } from "../owner/tell.js";
 import { cleanMailText } from "./clean-mail.js";
 import { lockDealerKeys } from "./locks.js";
 import { isOptOutReply } from "./no.js";
@@ -1293,7 +1294,7 @@ export async function sendDealerConfirmations(
           ),
         );
     }
-    await tx
+    const late = await tx
       .update(dealerOptins)
       .set({ confirmation: "failed" })
       .where(
@@ -1301,7 +1302,12 @@ export async function sendDealerConfirmations(
           eq(dealerOptins.confirmation, "pending"),
           lt(dealerOptins.createdAt, sql`now() - ${CONFIRMATION_CUTOFF}::interval`),
         ),
-      );
+      )
+      .returning({ id: dealerOptins.id });
+    // The owner is told in the same step (docs/owner.md): it needs a new invite.
+    for (const row of [...cut, ...late]) {
+      await tellOwner(tx, { fault: "dealer_confirmation_not_sent", about: row.id });
+    }
   });
   const from = `${deps.localPart}@${deps.domain}`;
   for (let at = 0; at < (deps.limit ?? 10); at += 1) {
@@ -1444,6 +1450,9 @@ export async function sendDealerConfirmations(
         .where(
           and(eq(dealerSendReceipts.optinId, claimed.id), eq(dealerSendReceipts.state, "sending")),
         );
+      if (outcome.confirmation !== "sent") {
+        await tellOwner(tx, { fault: "dealer_confirmation_not_sent", about: claimed.id });
+      }
     });
     done[outcome.confirmation] += 1;
   }
