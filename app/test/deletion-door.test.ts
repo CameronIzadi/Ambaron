@@ -503,6 +503,95 @@ describe("after the door has closed", () => {
     expect(h.messaging.sent.length).toBe(sent);
   });
 
+  it("(d) sends a closing buyer's text only by its deletion's key: with no key found, nothing goes", async () => {
+    const h = deletionApp(database);
+    const buyer = await textedBuyer(h);
+    // Closing, with no deletion stored: no key can be found.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(customers)
+        .set({ closingAt: h.clock.now() })
+        .where(eq(customers.id, buyer.customerId)),
+    );
+    const conversationId = await buyer.scope.run((tx) =>
+      ensureCustomerConversation(tx, buyer.customerId),
+    );
+    const id = await systemRun(h.ambaron.db, async (tx) => {
+      const { action } = await h.ambaron.outbox.record(tx, {
+        customerId: buyer.customerId,
+        kind: "message.send",
+        idempotencyKey: `no-key-${randomUUID()}`,
+        payload: { conversationId, body: "A text.", notice: true },
+        status: "approved",
+        grant: allowMessageToCustomer("for a test"),
+      });
+      return action.id;
+    });
+    const sent = h.messaging.sent.length;
+    expect(await h.ambaron.outbox.dispatch(buyer.scope, id)).toEqual({
+      status: "failed",
+      error: CLOSING_NOT_SENT,
+    });
+    expect(h.messaging.sent.length).toBe(sent);
+  });
+
+  it("makes no owner read when it sends an ordinary buyer's text", async () => {
+    const h = deletionApp(database);
+    const buyer = await textedBuyer(h);
+    const conversationId = await buyer.scope.run((tx) =>
+      ensureCustomerConversation(tx, buyer.customerId),
+    );
+    const id = await systemRun(h.ambaron.db, async (tx) => {
+      const { action } = await h.ambaron.outbox.record(tx, {
+        customerId: buyer.customerId,
+        kind: "message.send",
+        idempotencyKey: `ordinary-${randomUUID()}`,
+        payload: { conversationId, body: "An ordinary text.", notice: true },
+        status: "approved",
+        grant: allowMessageToCustomer("for a test"),
+      });
+      return action.id;
+    });
+    // Every transaction opened from here, and whether it ran in the buyer's scope.
+    const db = h.ambaron.db as unknown as {
+      transaction: (fn: (tx: unknown) => Promise<unknown>, ...rest: unknown[]) => Promise<unknown>;
+    };
+    const open = db.transaction.bind(db);
+    let owner = 0;
+    let scoped = 0;
+    db.transaction = (fn, ...rest) =>
+      open(
+        async (tx) => {
+          const runner = tx as { execute: (query: unknown) => Promise<unknown> };
+          const execute = runner.execute.bind(runner);
+          let asBuyer = false;
+          runner.execute = (query: unknown) => {
+            if (JSON.stringify(query).includes("set local role")) {
+              asBuyer = true;
+            }
+            return execute(query);
+          };
+          try {
+            return await fn(tx);
+          } finally {
+            if (asBuyer) {
+              scoped += 1;
+            } else {
+              owner += 1;
+            }
+          }
+        },
+        ...rest,
+      );
+    try {
+      expect(await h.ambaron.outbox.dispatch(buyer.scope, id)).toMatchObject({ status: "sent" });
+    } finally {
+      db.transaction = open;
+    }
+    expect(scoped).toBeGreaterThan(0);
+    expect(owner).toBe(0);
+  });
+
   it("(e) their session cookie opens nothing, and a sign-in link asked for their number sends nothing", async () => {
     const h = deletionApp(database);
     const buyer = await textedBuyer(h);

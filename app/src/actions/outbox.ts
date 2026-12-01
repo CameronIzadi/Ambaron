@@ -528,16 +528,32 @@ export class Outbox {
    * for the next check or timer.
    */
   async dispatch(scope: Scope, actionId: string): Promise<DispatchResult> {
-    // The one text a closing buyer may still be sent: their deletion's last text (docs/deletion.md).
-    // Read as the owner, since the run role has no right on deletions, and before the claim: the
-    // key exists only once the door has closed, and the claim reads whether it has.
-    const closingText = await systemRun(this.deps.db, (tx) => closingTextKey(tx, scope.customerId));
+    return this.dispatchKnowing(scope, actionId, undefined);
+  }
+
+  /**
+   * `dispatch`, knowing the key of the one text a closing buyer may still be sent (their
+   * deletion's last text, docs/deletion.md) once it has been looked up. It is looked up only for a
+   * buyer the claim finds closing, read as the owner since the run role has no right on
+   * deletions: an ordinary buyer's dispatch makes no owner read at all.
+   */
+  private async dispatchKnowing(
+    scope: Scope,
+    actionId: string,
+    closingText: { key: string | undefined } | undefined,
+  ): Promise<DispatchResult> {
     const claim = await scope.run(async (tx) => {
       // Here, in the one step that claims an action, so that no path can send around it: a
-      // direct send, the sweep of approved actions and a retry all come through.
-      const closing = await this.holdClosing(tx, scope.customerId, actionId, closingText);
-      if (closing) {
-        return { held: closing };
+      // direct send, the sweep of approved actions and a retry all come through. The run role
+      // may read closing_at.
+      if (await isClosing(tx, scope.customerId)) {
+        if (closingText === undefined) {
+          return { closingNeedsKey: true as const };
+        }
+        const closing = await this.holdClosing(tx, actionId, closingText.key);
+        if (closing) {
+          return { held: closing };
+        }
       }
       const held = await this.holdUnasked(tx, scope.customerId, actionId);
       if (held) {
@@ -579,6 +595,12 @@ export class Outbox {
     });
     if (!claim) {
       return { status: "skipped" };
+    }
+    if ("closingNeedsKey" in claim) {
+      // Nothing was changed: the claim is asked again with the key, which can only have come to
+      // exist since the door closed, never gone away while the deletion is unfinished.
+      const key = await systemRun(this.deps.db, (tx) => closingTextKey(tx, scope.customerId));
+      return this.dispatchKnowing(scope, actionId, { key });
     }
     if (claim.held !== undefined) {
       return { status: "failed", error: claim.held };
@@ -887,18 +909,15 @@ export class Outbox {
 
   /**
    * Ends an approved action of a buyer whose account is closing unsent, unless it is their
-   * deletion's own last text (docs/deletion.md, rule 3), and says why. Read in the buyer's scope:
-   * the run role may read customers.closing_at. Nothing is told: the buyer is being deleted.
+   * deletion's own last text (docs/deletion.md, rule 3), and says why. A closing buyer with no key
+   * found is sent nothing. Called in the buyer's scope once the claim has found them closing.
+   * Nothing is told: the buyer is being deleted.
    */
   private async holdClosing(
     tx: Tx,
-    customerId: string,
     actionId: string,
     closingText: string | undefined,
   ): Promise<string | undefined> {
-    if (!(await isClosing(tx, customerId))) {
-      return undefined;
-    }
     const [ended] = await tx
       .update(actions)
       .set({ status: "failed", error: CLOSING_NOT_SENT, updatedAt: this.deps.clock.now() })
