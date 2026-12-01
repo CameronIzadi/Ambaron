@@ -117,6 +117,7 @@ describe("the OpenAI client", () => {
         },
       ],
       store: false,
+      include: ["reasoning.encrypted_content"],
       reasoning: { effort: "high" },
       max_output_tokens: 1234,
     });
@@ -131,6 +132,7 @@ describe("the OpenAI client", () => {
     });
     for (const one of sent) {
       expect(Object.keys(one.json).sort()).toEqual([
+        "include",
         "input",
         "instructions",
         "model",
@@ -221,13 +223,16 @@ describe("the OpenAI client", () => {
       usage: { input_tokens: 900, output_tokens: 40 },
     }));
     const response = await new OpenAIModel({ apiKey: DUMMY_KEY, fetch: fn }).respond(request);
-    expect(response).toEqual({
+    // What it carries back to the next step is tested in test/openai-reasoning.test.ts.
+    const { carry, ...read } = response;
+    expect(read).toEqual({
       text: undefined,
       toolCalls: [
         { id: "call_live_1", name: "reply_to_customer", arguments: '{"text":"Which salon?"}' },
       ],
       usage: { inputTokens: 900, outputTokens: 40, cachedInputTokens: 0, cacheWriteTokens: 0 },
     });
+    expect(carry?.reasoningItems).toBe(0);
   });
 
   it("throws on a response cut off by the cap, and hands back nothing from it", async () => {

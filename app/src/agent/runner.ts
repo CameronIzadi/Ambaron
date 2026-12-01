@@ -1009,13 +1009,25 @@ export class Runner {
         "model",
         { text: response.text ?? null, toolCalls: response.toolCalls },
         undefined,
-        { model: answering.model },
+        {
+          model: answering.model,
+          // How many reasoning items go back with this answer's tool outputs: a count, and
+          // nothing of what they hold.
+          ...(response.carry ? { reasoningCarried: String(response.carry.reasoningItems) } : {}),
+        },
       );
       if (response.toolCalls.length === 0) {
         finalText = response.text;
         break;
       }
-      transcript.push({ role: "assistant_tool_calls", calls: response.toolCalls });
+      // What the provider needs handed back with these calls' outputs stays in this array, the
+      // run's memory, and nowhere else: it is the adapter's to read. The answer set aside above
+      // never got here, so nothing it carried goes anywhere.
+      transcript.push({
+        role: "assistant_tool_calls",
+        calls: response.toolCalls,
+        ...(response.carry ? { carry: response.carry } : {}),
+      });
       // Whether this answer was nothing but replies, and every one of them went.
       let onlySentReplies = true;
       // Set once a call to a tool declared to end the run has answered ok (toolEndsRun). The

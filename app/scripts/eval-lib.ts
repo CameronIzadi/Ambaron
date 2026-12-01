@@ -1603,6 +1603,11 @@ export interface StepRecord {
   model: string | null;
   text?: string | null;
   toolCalls?: { name: string; arguments: string }[];
+  /**
+   * How many reasoning items went back to the model with this answer's tool outputs, as the
+   * trace's mark says: a count, and nothing of what they hold. Absent when none went back.
+   */
+  reasoningCarried?: string;
   toolName?: string | null;
   output?: unknown;
 }
@@ -1918,6 +1923,9 @@ export async function runScenario(input: {
                     arguments: call.arguments,
                   }))
                 : [],
+              ...(typeof content.reasoningCarried === "string"
+                ? { reasoningCarried: content.reasoningCarried }
+                : {}),
             });
           } else if (row.kind === "tool_result") {
             kept.push({

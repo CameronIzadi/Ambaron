@@ -15,6 +15,25 @@ export interface ToolCall {
   arguments: string;
 }
 
+/**
+ * What a provider needs handed back, unchanged, with the tool outputs of one of its answers on
+ * the next step of the same run: for OpenAI, the answer's output items with its encrypted
+ * reasoning, which its guides say must be passed back with the tool outputs. Opaque to
+ * everything but the adapter that made it: the runner copies it from the answer onto the
+ * `assistant_tool_calls` message it pushes and reads nothing in it but the count for the
+ * trace. It lives in the run's memory only, and is never stored, logged, traced or shown.
+ */
+export interface ProviderCarry {
+  /** The adapter that made it. Another provider's adapter sends nothing of it. */
+  readonly provider: string;
+  /** The model the request named. It is handed back only to the same model. */
+  readonly model: string;
+  /** The answer's output items exactly as the provider returned them, in order. */
+  readonly items: readonly unknown[];
+  /** How many of the items are reasoning: a count for the trace, and nothing of what they say. */
+  readonly reasoningItems: number;
+}
+
 export type ModelMessage =
   | { role: "user"; content: string }
   | { role: "assistant"; content: string }
@@ -24,7 +43,12 @@ export type ModelMessage =
    * provider is sent it as a developer message, not a user one.
    */
   | { role: "state"; content: string }
-  | { role: "assistant_tool_calls"; calls: ToolCall[] }
+  | {
+      role: "assistant_tool_calls";
+      calls: ToolCall[];
+      /** What the answer's provider needs handed back with these calls' outputs, if anything. */
+      carry?: ProviderCarry | undefined;
+    }
   | { role: "tool"; callId: string; content: string };
 
 /**
@@ -57,6 +81,12 @@ export interface ModelResponse {
         cacheWriteTokens?: number | undefined;
       }
     | undefined;
+  /**
+   * What the provider needs handed back with this answer's tool outputs on the next step of the
+   * same run. Only an answer with tool calls carries one, and only when the adapter can send it
+   * back whole.
+   */
+  carry?: ProviderCarry | undefined;
 }
 
 /** The note code wrote for the run this request belongs to, or "" when it holds none. */
