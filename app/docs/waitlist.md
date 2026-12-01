@@ -40,7 +40,7 @@ The form and the first text take it with no cap set too, so the order is the sam
 
 ## What is stored
 
-One table, `waitlist`, with no customer id. Row security is on, it has no policy, and the run role has no grant of any kind (`drizzle/0029_waitlist_rights.sql`), so no run can read or write it. And one column on `signups`, `holds_place`, true only for a sign-up made by taking an invitation; the run role has no right on `signups` at all, so it needs no grant. A waitlist row holds:
+One table, `waitlist`, with no customer id. Row security is on, it has no policy, and the run role has no grant of any kind (`drizzle/0033_waitlist_rights.sql`), so no run can read or write it. And one column on `signups`, `holds_place`, true only for a sign-up made by taking an invitation; the run role has no right on `signups` at all, so it needs no grant. A waitlist row holds:
 
 - `email`, as `cleanSignUpEmail` keeps it, and `email_key`, the whole address in lower case, which groups an address's rows. It is **not unique**: every submission that lands on the list is a row of its own, with its own state token that works on that row alone, so a second submitter of an address can neither change the first one's state nor stop their form, and the limits on sign-ups count every row exactly as they count a sign-up, so they say nothing about whether an address was known. The pages never say whether an address was on the list. The address is unverified and never goes to `customer_identities`.
 - `state`: two capital letters from the page's list, or null until given.
