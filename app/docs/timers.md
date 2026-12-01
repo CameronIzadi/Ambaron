@@ -110,7 +110,7 @@ Read from the code (`housekeeping` in `src/app.ts`), and not tested for a gap:
 - **A timer event that fails three times is dropped in silence.**
 - **A text an earlier try wrote down is sent as written,** even if the searches have changed since.
 - **The daily cap counts unasked texts that went out, may have, or are on their way,** and not the timers or alert runs that sent nothing. A text that could not be confirmed is counted; one that failed is not.
-- **An unasked text held when it was to be sent is marked `failed`,** as an approved text too old to send is, so the buyer's next conversation run sees it among the texts that did not go through.
+- **An unasked text held when it was to be sent is marked `failed`,** as an approved text too old to send is, and the buyer's next conversation run does not see it among the texts that did not go through: no text tagged `unasked` is listed there, since its timer's step is tried again a day later, or its alert's cars are offered by the next check.
 - **A pass looks at up to 200 quiet buyers and 5,000 customers with a timer waiting, and raises at most 50 timers.**
 
 ## Not built

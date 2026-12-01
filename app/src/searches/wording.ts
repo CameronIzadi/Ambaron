@@ -98,7 +98,10 @@ function detailSentences(fields: SearchFields): string[] {
     sentences.push(`Body type: ${joinOr(fields.bodyTypes)}.`);
   }
   if (fields.priceMax !== null) {
-    sentences.push(`Under ${dollars(fields.priceMax)}.`);
+    // The limit is on the price the dealer advertises, which is what the provider's filter
+    // reads, whatever that price does or does not include: say so, since each card also carries
+    // an out-the-door estimate that can be higher.
+    sentences.push(`Asking price under ${dollars(fields.priceMax)}.`);
   }
   if (fields.milesMax !== null) {
     sentences.push(`Under ${fields.milesMax.toLocaleString("en-US")} miles.`);

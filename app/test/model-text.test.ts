@@ -27,7 +27,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("eb2b3b5abbec4c7818af531caf9173f251473768f7c26af951d3e85961b31498");
+    expect(hash(RULES)).toBe("51ed9df2744ed34dfc788d6a46952bf340ea46719a8325051cac8f07a442f553");
     expect(hash(ALERT_RULES)).toBe(
       "87a9f0a86fc9ba682ed844e328cf258d73ce1c05ef693453ddc6f62ce1f30d31",
     );
@@ -94,9 +94,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "e5971d3677f3ff5c66ce4f88e5c82924eabe7e232a40721b350675368584d21a",
-      third_party: "266698785db0b1b94531813b240a1c722c76ed3ca7321b6ada8f218a16345005",
-      system: "ada124819e300e199ad51e55e06617ea1f569e1b1264ce283ce971dcf2f4a8be",
+      customer: "e7946fa21c6f30c1947c39569d817e0659f5ace357f4f3d5673c34aec98954ce",
+      third_party: "2b53a640d91f955230367347b9138f05113bdf263e3aef3d2aa12e7538a5c4ea",
+      system: "15de5014f3207f9f1bde7ebdacbc380b05a839a516eed44b4bdf1e13a9c87cc9",
       alert: "543f9e6c503f9cf8c0a5cc76210ebec3647d0f84bf55689ee2ce4a6254cdd80a",
     });
   });
@@ -113,6 +113,12 @@ describe("the rule lines each part of phase 1 adds", () => {
         expect(part, name).toEqual({ buyer: [], alert: [] });
       }
     }
+    // The features' fifth buyer line is the one on a stop in words code does not read.
+    expect(FEATURE_RULE_LINES.buyer).toHaveLength(5);
+    expect(FEATURE_RULE_LINES.buyer[4]).toMatch(
+      /^- When the buyer asks, in whatever words, to stop/,
+    );
+    expect(FEATURE_RULE_LINES.alert).toHaveLength(3);
     expect(PASS_RULE_LINES.buyer).toHaveLength(6);
     expect(PASS_RULE_LINES.alert).toEqual([]);
     expect(SHIPPING_RULE_LINES.buyer).toHaveLength(1);

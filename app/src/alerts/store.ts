@@ -23,9 +23,9 @@ export function optOutTextKey(eventId: string): string {
  * Turns the buyer's unasked texts off or on and writes down the one fixed text that says so,
  * in one transaction under their lock. Asked again for the same event, it finds that text by
  * its key and changes nothing more. An opt-out word from a buyer whose unasked texts are
- * already off writes nothing and records no text: the provider's block from the first word is
- * still in place, and a second confirmation would ask it to override that block a second time
- * for one opt-out. Returns the text to send, if there is one.
+ * already off writes nothing and records no text: our own switch is already off and the buyer
+ * was told so once, and a second confirmation would be a second request to override the
+ * provider's block for one opt-out (a stop in ordinary words makes no block there at all). Returns the text to send, if there is one.
  */
 export async function setUnaskedTexts(
   db: Db,

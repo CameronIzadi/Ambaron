@@ -45,11 +45,12 @@
  * Reputation pages on docs.linqapp.com), not from a call: after a recipient sends an opt-out
  * keyword, Linq refuses every send to them with HTTP 403 and code 2024 before queuing, until they
  * send anything that is not one; and one request may set `override_optout: true`, which applies
- * to that request alone, lifts no block, and is recorded by Linq each time. Only the field's name
- * was read, not where in the body it goes: this file puts it at the top level of the body of
- * POST /v3/chats, beside `message` (post, below), on the one text that confirms a buyer's
- * opt-out (OutboundMessage.confirmsOptOut) and on no other request. Neither the field's place
- * nor a 2024 refusal has met the live service. A 2024 is read as RecipientOptedOut, final for
+ * to that request alone, lifts no block, and is recorded by Linq each time. The field's place was
+ * read the same day in Linq's published API contract: a property of the request body itself
+ * (CreateChatRequest), beside `from`, `to` and `message`. This file puts it there, in the body of
+ * POST /v3/chats (post, below), on the one text that confirms a buyer's opt-out
+ * (OutboundMessage.confirmsOptOut) and on no other request. Neither the field nor a 2024
+ * refusal has met the live service. A 2024 is read as RecipientOptedOut, final for
  * its send, and no second request follows it.
  *
  * NEVER RUN: shareContactCard, written on 2026-11-15 from Linq's contact-card guide and the
@@ -176,23 +177,28 @@ const LINQ_OPTED_OUT = { status: 403, code: 2024 } as const;
 
 /**
  * The whole messages after which Linq blocks every send to the number that sent one, by its
- * documentation as read on 2026-11-30: these six exactly as written, case and all, and "opt out"
- * in any casing with a space or a hyphen. Any other message lifts the block. Our own opt-out
- * reader (src/alerts/opt-out.ts) is wider and reads every one of them; the stand-in texting
- * adapter plays Linq's block from this list (src/channels/fake.ts).
+ * documentation and its published API contract as read on 2026-11-30. The keyword is the whole
+ * trimmed message: these five in exact upper case, and "opt out" (OPT_OUT_ANY_CASING) in any
+ * casing, with a space, a hyphen or neither, so "opt out", "Opt-Out" and "optout" all count.
+ * Any other message lifts the block. Our own opt-out reader (src/alerts/opt-out.ts) is wider
+ * and reads every one of them; the stand-in texting adapter plays Linq's block from
+ * isLinqOptOutKeyword (src/channels/fake.ts).
  */
 export const LINQ_OPT_OUT_KEYWORDS: readonly string[] = [
   "STOP",
   "UNSUBSCRIBE",
-  "OPTOUT",
   "CANCEL",
   "END",
   "QUIT",
 ];
 
+/** The contract's one exception to exact upper case: "opt out" in any casing and joining. */
+const OPT_OUT_ANY_CASING = /^opt[ -]?out$/i;
+
 /** Whether Linq, as documented, blocks a number that sent this whole message. */
 export function isLinqOptOutKeyword(body: string): boolean {
-  return LINQ_OPT_OUT_KEYWORDS.includes(body) || /^opt[ -]out$/i.test(body);
+  const trimmed = body.trim();
+  return LINQ_OPT_OUT_KEYWORDS.includes(trimmed) || OPT_OUT_ANY_CASING.test(trimmed);
 }
 
 /** A refusal that REFUSALS proves: nothing was queued. Its status and code are kept, as numbers. */

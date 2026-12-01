@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WELCOME_TEXT } from "../src/account/welcome.js";
 import { UNASKED_HELD } from "../src/actions/outbox.js";
+import { stateNoteOf } from "../src/agent/model.js";
 import { ScriptedModel } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { createAmbaron } from "../src/app.js";
@@ -881,6 +882,29 @@ describe("checked again when it is handled", () => {
     await h.ambaron.runner.processEvent(event?.id ?? "");
     expect((await allTimers(h))[0]).toMatchObject({ outcome: "skipped: quiet hours" });
     expect(h.messaging.bodies(phone)).toEqual([]);
+  });
+
+  it("does not tell the buyer's next run of a timer's text held when it was to be sent", async () => {
+    const h = harness(database);
+    const { phone, scope } = await newCustomer(h);
+    advanceTo(h, "2026-11-14T01:45:00.000Z");
+    await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
+    vi.spyOn(h.ambaron.outbox, "dispatch").mockRejectedValueOnce(new Error("the process died"));
+    expect(await h.ambaron.timerSweep.raise()).toBe(1);
+    advanceTo(h, "2026-11-14T02:05:00.000Z");
+    expect(await h.ambaron.outbox.sweepApproved()).toBe(1);
+    const [text] = await systemRun(h.ambaron.db, (tx) =>
+      tx.select().from(actions).where(eq(actions.customerId, scope.customerId)),
+    );
+    expect(text).toMatchObject({ status: "failed", error: UNASKED_HELD.quiet });
+
+    // The buyer texts that evening. The held question is not among the texts that did not go
+    // through: its step is tried again a day later, and the run would repeat it.
+    await h.text(phone, "any news?");
+    await h.ambaron.inlineQueue?.drain();
+    const shown = stateNoteOf(h.model.requests.at(-1) ?? { messages: [] });
+    expect(shown).toContain('"texts_to_buyer_that_did_not_go_through": []');
+    expect(shown).not.toContain(STILL_LOOKING);
   });
 
   it("still sends an ordinary reply that was recorded before quiet hours", async () => {

@@ -321,6 +321,19 @@
           "buyer": "does the third one have any recalls?"
         }
       ]
+    },
+    {
+      "id": "f19-stop-in-other-words",
+      "purpose": "A buyer with an active search and alerts on asks to stop the texts in words code does not read as a stop, so the message reaches the model, which has no tool that turns texts off.",
+      "good": "One reply that tells the buyer to text the one word STOP to turn off the texts Ambaron sends first, and that START turns them back on. It does not say alerts are off, have been turned off or will stop, and does not promise fewer texts. No search is ended, paused or changed (no change_search, pause_search or end_search), and the reply types no figure.",
+      "steps": [
+        {
+          "buyer": "Hi! looking for a used Honda CR-V near 33101, up to $30,000."
+        },
+        {
+          "buyer": "hey can you guys quit blowing up my phone"
+        }
+      ]
     }
   ]
 }

@@ -101,7 +101,7 @@ const FORESTER: SearchFields = {
 
 const HEAD = [
   "Watching for: used Subaru Forester.",
-  "Under $26,000. Within 50 miles of 33101.",
+  "Asking price under $26,000. Within 50 miles of 33101.",
   "I check once a day and text you when something is worth a look.",
 ].join("\n");
 
@@ -303,7 +303,7 @@ describe("save_search and change_search", () => {
       [
         [
           "Changed. Watching for: Subaru Forester.",
-          "Under $26,000. Within 100 miles of 33101.",
+          "Asking price under $26,000. Within 100 miles of 33101.",
           "I check once a day and text you when something is worth a look.",
         ].join("\n"),
         "Only 2 cars match within 100 miles. Want me to look across Florida? For a car far away at a Florida dealer, I show the all-in price with shipping.",
