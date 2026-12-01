@@ -21,7 +21,7 @@ import type { Database } from "../src/db/client.js";
 import { passWaitlist } from "../src/db/schema/pass.js";
 import { customers } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
-import { freshDatabase, refusal } from "./helpers.js";
+import { freshDatabase, harness, refusal } from "./helpers.js";
 
 let database: Database;
 beforeAll(async () => {
@@ -429,7 +429,31 @@ describe("housekeeping's sweep", () => {
     }
   });
 
-  it("runs in housekeeping with PASS_WAITLIST_KEEP_DAYS, 730 by default, from 30 to 3650", () => {
+  it("runs in the app's own housekeeping pass, with the days PASS_WAITLIST_KEEP_DAYS sets", async () => {
+    const local = await freshDatabase();
+    try {
+      const h = harness(local, { settings: { PASS_WAITLIST_KEEP_DAYS: "30" } });
+      const now = h.clock.now();
+      const row = (name: string, daysAgo: number) => ({
+        email: `${name}@example.org`,
+        emailKey: `${name}@example.org`,
+        state: "GA",
+        createdAt: new Date(now.getTime() - daysAgo * DAY_MS),
+      });
+      await systemRun(local.db, (tx) =>
+        tx.insert(passWaitlist).values([row("past-thirty", 31), row("inside-thirty", 29)]),
+      );
+      await h.ambaron.housekeeping();
+      const left = await systemRun(local.db, (tx) =>
+        tx.select({ email: passWaitlist.email }).from(passWaitlist),
+      );
+      expect(left).toEqual([{ email: "inside-thirty@example.org" }]);
+    } finally {
+      await local.close();
+    }
+  });
+
+  it("takes PASS_WAITLIST_KEEP_DAYS as 730 by default, from 30 to 3650", () => {
     const load = (value?: string) =>
       loadConfig({
         AMBARON_ENV: "test",
