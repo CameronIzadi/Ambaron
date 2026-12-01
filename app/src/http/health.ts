@@ -1,6 +1,7 @@
 // The health check the host calls every few seconds. It answers yes or no on two things: this
 // process can reach its database, and its scheduled work (housekeeping and the queue's look
-// at the database) has ended a pass within its limit. Render, the chosen host, counts an
+// at the database) has moved on within its limit: a pass has ended, or a pass in flight has
+// finished one piece of its work (Ticker.beat). Render, the chosen host, counts an
 // answer of 2xx or 3xx within five seconds as healthy, stops routing to an instance after 15
 // seconds of failures, restarts it after 60 and emails the owner, and lets a new version take
 // traffic only once it answers healthy. So scheduled work that has stopped while the server
@@ -33,10 +34,10 @@ export const HEALTH_LOG_EVERY_MS = 60_000;
 
 /** Logged, at most once every HEALTH_LOG_EVERY_MS, while scheduled work is past its limit. */
 export const SCHEDULE_SILENT_LINE =
-  "health: the scheduled work has not finished a pass within its limit, so this server answers unhealthy";
+  "health: the scheduled work has not moved on within its limit, so this server answers unhealthy";
 
-/** Logged once when scheduled work that was past its limit has finished a pass again. */
-export const SCHEDULE_BACK_LINE = "health: the scheduled work finishes its passes again";
+/** Logged once when scheduled work that was past its limit has moved on again. */
+export const SCHEDULE_BACK_LINE = "health: the scheduled work moves on again";
 
 /** Whether this process can reach its database and its scheduled work is running. Never throws. */
 export type HealthCheck = () => Promise<boolean>;
@@ -47,8 +48,8 @@ export type HealthCheck = () => Promise<boolean>;
  */
 export interface ScheduledWork {
   /**
-   * Milliseconds since the work last finished a pass, or since its start when none has yet;
-   * undefined when it was never started or has been stopped, which never makes the check
+   * Milliseconds since the work last moved on (a pass ended, or a pass in flight beat), or
+   * since its start when it has not yet; undefined when it was never started or has been stopped, which never makes the check
    * unhealthy by this reason.
    */
   silentMs: () => number | undefined;
@@ -60,7 +61,7 @@ export interface HealthOptions {
   /** True while the server is stopping. The check then answers unhealthy, asking nothing. */
   stopping?: (() => boolean) | undefined;
   /**
-   * The scheduled work of this process. When any of it has been silent past its limit the
+   * The scheduled work of this process. When any of it has not moved on within its limit the
    * check answers unhealthy, asking the database nothing, so that the host restarts the server
    * and tells the owner. Left out, as in tests, the demo, the eval and with Inngest, nothing is
    * held to a limit.

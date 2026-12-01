@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { ScriptedModel } from "../src/agent/models/scripted.js";
 import { createAmbaron } from "../src/app.js";
 import { loadConfig, SettingsError } from "../src/config.js";
+import { eachWithProgress, tellProgress } from "../src/core/progress.js";
 import type { Database, Db } from "../src/db/client.js";
 import { createHttpApp } from "../src/http/app.js";
 import {
@@ -327,6 +328,40 @@ describe("the silence of a schedule (Ticker.silentMs)", () => {
     await ticker.stop();
   });
 
+  it("counts a beat of the pass in flight as moving on, and a beat outside a pass as nothing", async () => {
+    const clock = handClock();
+    const passes = heldPasses();
+    const ticker = tickerOn(clock, passes.work);
+    // Before the start, with a pass of a tick by hand in flight: nothing.
+    const early = ticker.tick();
+    ticker.beat();
+    expect(ticker.silentMs()).toBeUndefined();
+    passes.end();
+    await early;
+
+    ticker.start();
+    clock.move(4_000);
+    ticker.beat();
+    expect(ticker.silentMs()).toBe(0);
+    clock.move(3_000);
+    expect(ticker.silentMs()).toBe(3_000);
+    const first = ticker.tick();
+    passes.end();
+    await first;
+    // Between passes nothing is in flight, so a beat moves nothing on.
+    clock.move(5_000);
+    ticker.beat();
+    expect(ticker.silentMs()).toBe(5_000);
+    // After the stop, nothing.
+    const second = ticker.tick();
+    const stopped = ticker.stop();
+    ticker.beat();
+    expect(ticker.silentMs()).toBeUndefined();
+    passes.end();
+    await stopped;
+    await second;
+  });
+
   it("counts a pass that ended badly as ended", async () => {
     const clock = handClock();
     const passes = heldPasses();
@@ -362,6 +397,51 @@ describe("the silence of a schedule (Ticker.silentMs)", () => {
     ticker.start();
     clock.move(LIMIT_MS * 2);
     expect(ticker.silentMs()).toBeUndefined();
+  });
+});
+
+describe("the signs of progress of a loop (src/core/progress.ts)", () => {
+  it("tells once after each item, a continue included, none for an item a break or a throw left, and drops a throw of its own", async () => {
+    const told: number[] = [];
+    let current = 0;
+    const onProgress = () => {
+      told.push(current);
+      throw new Error("a sign that fails");
+    };
+    const seen: number[] = [];
+    for (const item of eachWithProgress([1, 2, 3, 4], onProgress)) {
+      current = item;
+      // Work that waits, as the loops of housekeeping do.
+      await Promise.resolve();
+      if (item === 2) {
+        continue;
+      }
+      seen.push(item);
+      if (item === 3) {
+        break;
+      }
+    }
+    expect(seen).toEqual([1, 3]);
+    expect(told).toEqual([1, 2]);
+    expect(() =>
+      tellProgress(() => {
+        throw new Error("never seen");
+      }),
+    ).not.toThrow();
+    expect(() => tellProgress(undefined)).not.toThrow();
+    // A throw out of the loop's body is the work's own, and no sign is given for that item.
+    const after: number[] = [];
+    await expect(
+      (async () => {
+        for (const item of eachWithProgress([1, 2], () => after.push(1))) {
+          await Promise.resolve();
+          if (item === 2) {
+            throw new Error("the work failed");
+          }
+        }
+      })(),
+    ).rejects.toThrow("the work failed");
+    expect(after).toEqual([1]);
   });
 });
 
@@ -429,6 +509,37 @@ describe("the health check with the scheduled work", () => {
     expect(await check()).toBe(true);
     passes.end();
     await stopped;
+  });
+
+  it("stays healthy through a pass longer than the limit that keeps beating, and is unhealthy once the limit has passed since its last beat", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const clock = handClock();
+    const passes = heldPasses();
+    const ticker = tickerOn(clock, passes.work);
+    const { db } = standIn(() => Promise.resolve([]));
+    const check = databaseHealth(db, {
+      now: clock.now,
+      scheduledWork: [{ silentMs: () => ticker.silentMs(), limitMs: LIMIT_MS }],
+    });
+    ticker.start();
+    // One pass that runs four times the limit, moving on every two minutes, as a slow provider
+    // answering each call just inside its own time limit would have it.
+    for (let moved = 0; moved < (LIMIT_MS * 4) / 120_000; moved += 1) {
+      clock.move(120_000);
+      ticker.beat();
+      expect(await check()).toBe(true);
+    }
+    // Then it stops moving.
+    clock.move(LIMIT_MS);
+    expect(await check()).toBe(true);
+    clock.move(1);
+    expect(await check()).toBe(false);
+    // One more piece of its work ends: healthy again.
+    ticker.beat();
+    expect(await check()).toBe(true);
+    passes.end();
+    await ticker.stop();
   });
 
   it("logs its fixed line at most once a minute while the silence lasts, and one fixed line when a pass ends again", async () => {
@@ -534,7 +645,7 @@ describe("HOUSEKEEPING_SILENT_MINUTES", () => {
 });
 
 describe("the server's own schedule and /health", () => {
-  it("answers unhealthy once its scheduled work has finished no pass for HOUSEKEEPING_SILENT_MINUTES, and only once started", async () => {
+  it("answers unhealthy once its scheduled work has not moved on for HOUSEKEEPING_SILENT_MINUTES, and only once started", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "info").mockImplementation(() => {});
     const config = loadConfig({
@@ -555,6 +666,22 @@ describe("the server's own schedule and /health", () => {
     });
     const health = async () => (await ambaron.http.request("/health")).status;
     try {
+      // Housekeeping signs that it has moved on after each of its twelve steps, at least. Outside
+      // the ticker's own pass, as here, a sign moves nothing on.
+      const beats = vi.spyOn(Ticker.prototype, "beat");
+      await ambaron.housekeeping();
+      expect(beats.mock.calls.length).toBeGreaterThanOrEqual(12);
+      beats.mockRestore();
+      // And the loops inside the steps are given the sign, each through its own onProgress.
+      for (const service of [
+        ambaron.searchCheck,
+        ambaron.outbox,
+        ambaron.billing,
+        ambaron.passes,
+      ] as unknown as { deps: { onProgress?: unknown } }[]) {
+        expect(typeof service.deps.onProgress).toBe("function");
+      }
+
       // Built and not started: nobody is owed a pass.
       at += limit * 10;
       expect(await health()).toBe(200);
@@ -562,19 +689,18 @@ describe("the server's own schedule and /health", () => {
       ambaron.start();
       at += limit;
       expect(await health()).toBe(200);
-      // Once the first passes have ended, a move past the limit finds them silent. Until they
-      // have, each move is only more grace, so the clock is moved until it is found.
+      // Once housekeeping's first pass has ended, a move past the limit finds it silent. Until it
+      // has, each move is only more grace (its steps beat as they end), so the clock is moved
+      // until it is found. The queue's look is run after each move, so that housekeeping alone
+      // can be what is silent.
       await vi.waitFor(
         async () => {
           at += limit + 1;
+          await ambaron.pool?.pollNow();
           expect(await health()).toBe(503);
         },
         { timeout: 10_000, interval: 20 },
       );
-      // The queue's look ending again is not enough: housekeeping is still silent.
-      await ambaron.pool?.pollNow();
-      at += HEALTH_KEEP_MS;
-      expect(await health()).toBe(503);
     } finally {
       await ambaron.stop(1_000);
     }

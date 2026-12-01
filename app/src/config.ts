@@ -413,13 +413,15 @@ const Env = z.object({
   CHECK_LATE_HOURS: z.coerce.number().int().min(1).max(48).default(6),
   /**
    * How many minutes the server's scheduled work (housekeeping, run every minute, and the
-   * queue's look at the database every five seconds) may go without finishing a pass before
-   * GET /health answers unhealthy, so that the host restarts the server and emails the owner
-   * (src/http/health.ts, docs/deploy.md). A new server has this long after its start before
-   * its first pass must have finished, so a server whose scheduled work hangs at every start is
-   * restarted about once in this many minutes plus one, never faster. Keep it well above the
-   * longest honest housekeeping pass. A whole number, 5 to 1440. Only with QUEUE=inline: with
-   * Inngest the server runs no schedule of its own.
+   * queue's look at the database every five seconds) may go without moving on before GET
+   * /health answers unhealthy, so that the host restarts the server and emails the owner
+   * (src/http/health.ts, docs/deploy.md). Moving on is a pass that ends, or a step of a
+   * housekeeping pass, or one item of a step that waits on a provider for each item, that ends
+   * (Ticker.beat), so a long pass that keeps moving is never taken for a stopped one. A new
+   * server has this long after its start, so a server whose scheduled work hangs at every start
+   * is restarted about once in this many minutes plus one, never faster. Keep it well above the
+   * longest honest gap between two such signs, a few minutes. A whole number, 5 to 1440. Only
+   * with QUEUE=inline: with Inngest the server runs no schedule of its own.
    */
   HOUSEKEEPING_SILENT_MINUTES: wholeNumber(5, 1440, 15),
 

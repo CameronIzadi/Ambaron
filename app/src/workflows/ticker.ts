@@ -37,24 +37,43 @@ export class Ticker {
   private startedAt: number | undefined;
   /** When the last pass ended, worked or failed, on `now`'s clock. */
   private lastEndedAt: number | undefined;
+  /** When the pass in flight last moved on (beat), on `now`'s clock. */
+  private lastBeatAt: number | undefined;
 
   constructor(private readonly options: TickerOptions) {
     this.now = options.now ?? (() => performance.now());
   }
 
   /**
-   * How long, in milliseconds, the schedule has gone without a pass ending: since the later of
-   * its start and the end of its last pass. A pass that failed has ended, so a database that is
-   * down, which fails each pass at once, does not make the schedule silent (the health check
-   * says that by its own query). Undefined when the schedule was never started or has been
-   * stopped: then nobody is owed a pass. Counting from the start gives a new process a grace
-   * as long as whatever limit the reader holds this to.
+   * A sign that the pass in flight has moved on: one piece of its work has ended. A pass is
+   * bounded by nothing as a whole (it waits on providers once for each item it works on), so
+   * a slow pass that keeps moving must never read as a stopped schedule. A beat while no pass
+   * of the started schedule is in flight, before the start or after the stop, changes nothing.
+   */
+  beat(): void {
+    if (this.startedAt === undefined || this.ended || !this.inFlight) {
+      return;
+    }
+    this.lastBeatAt = this.now();
+  }
+
+  /**
+   * How long, in milliseconds, nothing of the schedule has moved on: since the latest of its
+   * start, the end of its last pass and the last beat of a pass. A pass that failed has ended,
+   * so a database that is down, which fails each pass at once, does not make the schedule
+   * silent (the health check says that by its own query). Undefined when the schedule was never
+   * started or has been stopped: then nobody is owed a pass. Counting from the start gives a new
+   * process a grace as long as whatever limit the reader holds this to.
    */
   silentMs(): number | undefined {
     if (this.startedAt === undefined || this.ended) {
       return undefined;
     }
-    const since = Math.max(this.startedAt, this.lastEndedAt ?? this.startedAt);
+    const since = Math.max(
+      this.startedAt,
+      this.lastEndedAt ?? this.startedAt,
+      this.lastBeatAt ?? this.startedAt,
+    );
     return Math.max(0, this.now() - since);
   }
 

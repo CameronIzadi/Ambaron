@@ -32,6 +32,7 @@ import {
   SettingsError,
 } from "./config.js";
 import { type Clock, systemClock } from "./core/clock.js";
+import { tellProgress } from "./core/progress.js";
 import { createDatabase, type Database, type Db } from "./db/client.js";
 import {
   acceptDealerInvite,
@@ -463,7 +464,13 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // Whether the Buying Pass allows dealer outreach for a buyer now (src/billing/pass-outreach.ts).
   // A test may pass its own. noOutreach stays the default of anything not wired to the pass.
   const dealerOutreach: DealerOutreach = overrides.dealerOutreach ?? passOutreach(config);
+  // Housekeeping's sign that its pass has moved on, for the health check (Ticker.beat). Its
+  // ticker is built below; until then, and with no ticker at all, a sign does nothing. It is
+  // given after each step of a pass and after each item of a step that waits on a provider once
+  // an item, and it never throws into the work.
+  const beat = () => tellProgress(() => housekeepingTicker?.beat());
   const outbox = new Outbox({
+    onProgress: beat,
     db,
     adapters,
     vault,
@@ -553,10 +560,19 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   if (fakePayments && config.AMBARON_ENV === "production") {
     throw new SettingsError("production needs PAYMENTS to be stripe or unset");
   }
-  const billing = new Billing({ db, outbox, vault, clock, payments, settings: config });
+  const billing = new Billing({
+    db,
+    outbox,
+    vault,
+    clock,
+    payments,
+    settings: config,
+    onProgress: beat,
+  });
   // The reader of dealers' sites: one for the app, which the reach shown before paying reads with.
   const siteReader = overrides.siteReader ?? siteReaderFrom(config);
   const passes = new Passes({
+    onProgress: beat,
     db,
     outbox,
     vault,
@@ -647,6 +663,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     pacing: pacingSettings,
   });
   const searchCheck = new SearchCheck({
+    onProgress: beat,
     db,
     clock,
     listings,
@@ -658,33 +675,33 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   const housekeeping = async () => {
     const done = {
       // First, so that a text a timer wrote down in this pass is seen by the sweeps below.
-      timers: await timerSweep.run(),
+      timers: await timerSweep.run().finally(beat),
       // Beside the timer pass: a check of a search is code alone, and may raise an event.
-      checks: await searchCheck.run(),
-      stuck: await outbox.sweepStuck(),
+      checks: await searchCheck.run().finally(beat),
+      stuck: await outbox.sweepStuck().finally(beat),
       // Reports of bounces and complaints held back are reconciled before approved mail is
       // released, so an email to an address that bounced is not sent first (docs/dealers.md).
-      reports: await dealerReports(),
-      released: await outbox.sweepApproved(),
-      requeued: router ? await router.requeueStale() : 0,
+      reports: await dealerReports().finally(beat),
+      released: await outbox.sweepApproved().finally(beat),
+      requeued: router ? await router.requeueStale().finally(beat) : 0,
     };
     // Old sign-ups, links and ended sessions are removed. Nothing waits on this.
-    await account.sweep();
+    await account.sweep().finally(beat);
     // So is what was kept about numbers that were turned away a month ago.
-    await router?.sweepTurnedAway();
+    await router?.sweepTurnedAway().finally(beat);
     // And the stored cars whose time is up (docs/listings.md, rule 4).
-    await listingSweep.run();
+    await listingSweep.run().finally(beat);
     // The dealer list (docs/dealers.md): the confirmation emails recorded and not sent, which
     // wait while the channel is off.
-    await dealerListPass();
+    await dealerListPass().finally(beat);
     // Last: the asks of the payment provider that are owed (docs/billing.md, rule 12). Each may
     // wait on the provider for its ten seconds, so nothing above waits on them. A text it
     // writes and cannot send now is sent by the outbox's sweep of the next pass.
     // The Buying Pass's checkouts are asked about in the same step and by the same rules.
     return {
       ...done,
-      plans: await reconcileAsks("plans", () => billing.reconcile()),
-      passes: await reconcileAsks("passes", () => passes.reconcile()),
+      plans: await reconcileAsks("plans", () => billing.reconcile()).finally(beat),
+      passes: await reconcileAsks("passes", () => passes.reconcile()).finally(beat),
     };
   };
   // A failure is logged in fixed words and leaves the rest of housekeeping to go on: each step
@@ -891,7 +908,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     now: () => clock.now(),
     inngestHandler,
     // Unhealthy from the moment a stop begins, so the host sends this instance nothing more.
-    // Unhealthy too once the scheduled work has finished no pass for HOUSEKEEPING_SILENT_MINUTES,
+    // Unhealthy too once the scheduled work has not moved on for HOUSEKEEPING_SILENT_MINUTES,
     // so the host restarts the server and emails the owner (docs/deploy.md). Only the server's
     // own schedule is watched, once started: without `background`, and with Inngest, none is.
     health: databaseHealth(db, {
