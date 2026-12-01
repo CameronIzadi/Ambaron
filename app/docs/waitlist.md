@@ -40,7 +40,7 @@ The form and the first text take it with no cap set too, so the order is the sam
 
 ## What is stored
 
-One table, `waitlist`, with no customer id. Row security is on, it has no policy, and the run role has no grant of any kind (`drizzle/0029_waitlist_rights.sql`), so no run can read or write it. And one column on `signups`, `holds_place`, true only for a sign-up made by taking an invitation; the run role has no right on `signups` at all, so it needs no grant. A waitlist row holds:
+One table, `waitlist`, with no customer id. Row security is on, it has no policy, and the run role has no grant of any kind (`drizzle/0033_waitlist_rights.sql`), so no run can read or write it. And one column on `signups`, `holds_place`, true only for a sign-up made by taking an invitation; the run role has no right on `signups` at all, so it needs no grant. A waitlist row holds:
 
 - `email`, as `cleanSignUpEmail` keeps it, and `email_key`, the whole address in lower case, which groups an address's rows. It is **not unique**: every submission that lands on the list is a row of its own, with its own state token that works on that row alone, so a second submitter of an address can neither change the first one's state nor stop their form, and the limits on sign-ups count every row exactly as they count a sign-up, so they say nothing about whether an address was known. The pages never say whether an address was on the list. The address is unverified and never goes to `customer_identities`.
 - `state`: two capital letters from the page's list, or null until given.
@@ -49,7 +49,7 @@ One table, `waitlist`, with no customer id. Row security is on, it has no policy
 - `state_token_hash` and `state_token_expires_at`: the state form's token, as a hash.
 - `invited_at`, `invite_token_hash` and `invite_expires_at`: an invitation from the list, as a hash, on the address's earliest row only.
 
-A row is kept until its address takes an invitation or the owner removes it. Housekeeping (`Account.sweep`) clears state tokens and invitations that have run out and keeps the rows. **Known limit for the privacy policy:** an address on the list is kept with no end date, and there is no way off the list yet.
+A row is kept until its address takes an invitation or the owner removes it. Housekeeping (`Account.sweep`) clears state tokens and invitations that have run out and keeps the rows. **Known limit for the privacy policy:** an address on the list is kept with no end date, and there is no way off the list yet. A buyer's deletion leaves the rows of the address on their card, as it leaves an unused sign-up: a row holds no customer id, and anyone can type an address, so it may be another person's place (`docs/deletion.md`, "What is kept").
 
 ## The three moments
 

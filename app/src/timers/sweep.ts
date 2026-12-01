@@ -17,6 +17,7 @@ import {
   notInArray,
   sql,
 } from "drizzle-orm";
+import { type PassTimerOwed, passEndTextsOwed, passNoticesOwed } from "../billing/pass-store.js";
 import type { Clock } from "../core/clock.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
@@ -27,9 +28,11 @@ import {
   events,
   messages,
   searches,
+  type TimerKind,
   timers,
 } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
+import { isClosing } from "../deletion/closing.js";
 import type { IngestResult } from "../events/router.js";
 import type { InboundEvent } from "../events/types.js";
 import { StillLookingData } from "./handlers.js";
@@ -58,6 +61,23 @@ const TRY_AGAIN = [
   "skipped: paced",
   "not sent: the text failed",
 ];
+
+/** The most passes of each kind of pass timer one pass plans. The rest wait for the next. */
+const PASS_TIMERS_PER_PASS = 200;
+
+/**
+ * The windows of the two texts about a pass's end (docs/pass.md, rule 9). A notice is
+ * not sent once fewer than this many hours of the pass are left: a day before the end it still
+ * tells the buyer something, after the end nothing. And the text that a pass has ended is not
+ * sent more than this many days after it ended: later than that it is news to nobody.
+ */
+export const PASS_NOTICE_LAST_HOURS = 24;
+export const PASS_ENDED_TEXT_DAYS = 3;
+
+/** PASS_ENDING_NOTICE_DAYS (docs/pass.md). */
+export interface PassTimerSettings {
+  noticeDays: number;
+}
 
 /** IDLE_ASK_DAYS and IDLE_PAUSE_DAYS (docs/searches.md, rule 10). */
 export interface IdleSettings {
@@ -92,6 +112,8 @@ export interface TimerSweepDeps {
   ingest: (event: InboundEvent) => Promise<IngestResult>;
   /** When a quiet buyer is asked and paused. Left out, no still_looking timer is planned. */
   idle?: IdleSettings | undefined;
+  /** When a Buying Pass's buyer is told it is ending. Left out, no pass timer is planned. */
+  passTimers?: PassTimerSettings | undefined;
   /** The ladder of pacing (docs/alerts.md, rule 13). Left out, the provider's documented one. */
   pacing?: PacingSettings | undefined;
   /** Where the owner's daily count goes. The console unless a test says otherwise. */
@@ -163,10 +185,89 @@ export class TimerSweep {
   }
 
   /**
-   * Writes the timers that are owed. Returns how many were written. The one kind is
-   * still_looking, for a buyer whose searches have gone quiet (docs/searches.md, rule 10).
+   * Writes the timers that are owed. Returns how many were written: still_looking, for a buyer
+   * whose searches have gone quiet (docs/searches.md, rule 10), and the two about a Buying
+   * Pass's end (docs/pass.md).
    */
   async plan(): Promise<number> {
+    return (await this.planIdleBuyers()) + (await this.planPassTimers());
+  }
+
+  /**
+   * The notice before a live pass ends, and the text once one has ended at its time. One timer a
+   * pass of each kind, and one more a day later while its window is open when the last was held
+   * back by the limits on texting (TRY_AGAIN), so a notice the cap or the quiet hours kept back
+   * is tried again and never sent after its window. The handler checks the pass again.
+   */
+  private async planPassTimers(): Promise<number> {
+    const passTimers = this.deps.passTimers;
+    if (!passTimers) {
+      return 0;
+    }
+    const now = this.deps.clock.now();
+    return systemRun(this.deps.db, async (tx) => {
+      let planned = 0;
+      const notices = await passNoticesOwed(tx, {
+        noticeDays: passTimers.noticeDays,
+        lastHours: PASS_NOTICE_LAST_HOURS,
+        limit: PASS_TIMERS_PER_PASS,
+        tryAgain: TRY_AGAIN,
+      });
+      for (const owed of notices) {
+        planned += await this.planPassTimer(tx, "pass_ending", owed, now);
+      }
+      const ends = await passEndTextsOwed(tx, {
+        withinDays: PASS_ENDED_TEXT_DAYS,
+        limit: PASS_TIMERS_PER_PASS,
+        tryAgain: TRY_AGAIN,
+      });
+      for (const owed of ends) {
+        planned += await this.planPassTimer(tx, "pass_ended", owed, now);
+      }
+      return planned;
+    });
+  }
+
+  private async planPassTimer(
+    tx: Tx,
+    kind: Extract<TimerKind, "pass_ending" | "pass_ended">,
+    owed: PassTimerOwed,
+    now: Date,
+  ): Promise<number> {
+    const earlier = await tx
+      .select({ dueAt: timers.dueAt, outcome: timers.outcome })
+      .from(timers)
+      .where(
+        and(
+          eq(timers.customerId, owed.customerId),
+          eq(timers.kind, kind),
+          sql`${timers.data} ->> 'passId' = ${owed.passId}`,
+        ),
+      )
+      .orderBy(desc(timers.createdAt));
+    const last = earlier[0];
+    if (last && !TRY_AGAIN.includes(last.outcome ?? "")) {
+      return 0;
+    }
+    const from = last ? new Date(Math.max(now.getTime(), last.dueAt.getTime() + DAY_MS)) : now;
+    const written = await tx
+      .insert(timers)
+      .values({
+        customerId: owed.customerId,
+        kind,
+        dueAt: firstAwake(from, owed.timezone, this.deps.settings),
+        // One timer for each try for each pass and the moment it is about.
+        dedupeKey: `${kind}:${owed.passId}:${owed.at.toISOString()}:${earlier.length}`,
+        subjectAt: owed.at,
+        data: { passId: owed.passId },
+      })
+      .onConflictDoNothing({ target: timers.dedupeKey })
+      .returning({ id: timers.id });
+    return written.length;
+  }
+
+  /** The still_looking timers owed to buyers whose searches have gone quiet. */
+  private async planIdleBuyers(): Promise<number> {
     const idle = this.deps.idle;
     if (!idle) {
       return 0;
@@ -192,7 +293,8 @@ export class TimerSweep {
         })
         .from(searches)
         .innerJoin(customers, eq(customers.id, searches.customerId))
-        .where(eq(searches.status, "active"))
+        // A buyer being deleted is planned nothing (docs/deletion.md).
+        .where(and(eq(searches.status, "active"), isNull(customers.closingAt)))
         .groupBy(searches.customerId, customers.timezone, customers.unaskedOffAt)
         .having(
           sql`bool_or(${searches.idleAskedAt} is not null) or coalesce(${lastText}, min(${searches.createdAt})) <= ${quietSince.toISOString()}::timestamptz or bool_or(${inStretch})`,
@@ -221,6 +323,10 @@ export class TimerSweep {
     idle: IdleSettings,
   ): Promise<number> {
     await lockCustomer(tx, buyer.customerId);
+    // A door that closed since the pass found this buyer: nothing is planned (docs/deletion.md).
+    if (await isClosing(tx, buyer.customerId)) {
+      return 0;
+    }
     const running = await tx
       .select({ id: searches.id, idleAskedAt: searches.idleAskedAt, createdAt: searches.createdAt })
       .from(searches)
@@ -543,7 +649,8 @@ export class TimerSweep {
         .select({ customerId: timers.customerId, timezone: customers.timezone })
         .from(timers)
         .innerJoin(customers, eq(timers.customerId, customers.id))
-        .where(and(isNull(timers.raisedAt), lte(timers.dueAt, now)))
+        // A buyer being deleted is raised nothing (docs/deletion.md).
+        .where(and(isNull(timers.raisedAt), lte(timers.dueAt, now), isNull(customers.closingAt)))
         .groupBy(timers.customerId, customers.timezone)
         .orderBy(sql`min(${timers.dueAt})`, asc(timers.customerId))
         .limit(TIMER_LIMITS.customersPerPass);

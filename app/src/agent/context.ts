@@ -296,7 +296,8 @@ export async function buildContext(
     // A pending search whose read-back did not go out is dead and left out (searchesForModel).
     const searchRows = await searchesForModel(tx, MAX_SEARCHES);
     const cars = await recentlyShownCars(tx, now, MAX_CARS);
-    // The buyer's pass, for a run of the buyer's own: what it is now, read in this scope.
+    // The buyer's pass, for a run of the buyer's own: what it is now, read in this scope. An alert
+    // run or a report's run is not where the pass is talked about.
     const pass =
       input.pass && trust === "customer" && customer
         ? await passForModel(tx, {
@@ -304,6 +305,7 @@ export async function buildContext(
             onSale: input.pass.onSale,
             settings: input.pass.settings,
             timezone: customer.timezone ?? "",
+            now,
           })
         : undefined;
     return {

@@ -146,6 +146,9 @@ const paid = () => ({
   providerPaymentId: "pi_Paid1",
   amountPaidCents: 19_900,
   promotionCode: null,
+  refundedCents: 0,
+  disputed: false,
+  capturedCents: 19_900,
 });
 
 /** A buyer offered the pass through the tool, with the checkout the stand-in made. */
@@ -370,13 +373,19 @@ describe("who may buy a pass", () => {
       expect(isFloridaZip(zip), zip).toBe(true);
     }
     for (const zip of [
+      // Another state's.
       "30303",
+      "31999",
+      "35001",
+      // The armed forces' (APO and FPO, the Americas), among Florida's numbers.
       "34002",
+      // Codes with a Florida prefix that have not been assigned.
       "34301",
       "34501",
       "34801",
-      "31999",
-      "35001",
+      "33998",
+      "32098",
+      // Not a five-digit code.
       "3310",
       "331011",
       "33l01",

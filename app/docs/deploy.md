@@ -250,7 +250,7 @@ Live mode is the same four Stripe settings from Stripe's live side and a second 
 
 ### 12. The owner's alerts by email
 
-Some things only Cameron can fix: a dealer's confirmation email that did not go out, or the day's budget for car listings used up. The server keeps each such fault in a list (`npm run faults`), and with this step, `OWNER_ALERTS=ses`, it also emails him each fault on that list once, through Amazon SES, the mail provider already planned for dealers. A buyer's deletion that has not finished after an hour is on the list too, as `deletion_stuck`; it is raised by the deletion function, which lands with the next piece, so nothing raises it yet. `docs/owner.md` says what a fault is and what the email holds: the fault's name, two fixed sentences and one id of ours, never anything about a buyer or a dealer.
+Some things only Cameron can fix: a dealer's confirmation email that did not go out, or the day's budget for car listings used up. The server keeps each such fault in a list (`npm run faults`), and with this step, `OWNER_ALERTS=ses`, it also emails him each fault on that list once, through Amazon SES, the mail provider already planned for dealers. A buyer's deletion that has not finished after an hour is on the list too, as `deletion_stuck`; it is raised by the deletion function (`docs/deletion.md`). `docs/owner.md` says what a fault is and what the email holds: the fault's name, two fixed sentences and one id of ours, never anything about a buyer or a dealer.
 
 **What it costs.** No new vendor and no monthly fee. SES charges for each email sent: $0.10 for 1,000 on aws.amazon.com/ses/pricing as read on 2026-11-30, so a handful of alerts costs a fraction of a cent.
 
@@ -269,6 +269,8 @@ Two things to know:
 - **Turning the alerts on.** A fault raised while `OWNER_ALERTS` was `off`, which the old server's pass had not yet marked `listed`, is emailed by the new server. Faults already `listed` are not.
 
 **Nothing of this has met AWS.** The code was written from AWS's pages and has sent no email.
+
+A buyer's deletion that is stuck (`docs/deletion.md`) is one of these faults, raised once when a deletion has not finished `DELETION_STUCK_MINUTES` after it was asked (60 by default; leave it unset). The email names the deletion's id only: `npm run deletions -- --settings <that file>` lists every unfinished deletion with the step it stands at and our word for why it waits, and housekeeping keeps carrying each one on by itself.
 
 ### 13. Google sign-in
 

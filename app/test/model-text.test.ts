@@ -12,6 +12,7 @@ import { declareForStrictMode } from "../src/agent/arguments.js";
 import { buildContext, TRUST_NOTE } from "../src/agent/context.js";
 import { BASE_ALERT_RULES, BASE_RULES } from "../src/agent/rules/base.js";
 import { DEALER_RUN_RULES } from "../src/agent/rules/dealer-run.js";
+import { DEALER_RULE_LINES } from "../src/agent/rules/dealers.js";
 import { FEATURE_RULE_LINES } from "../src/agent/rules/features.js";
 import { PASS_RULE_LINES } from "../src/agent/rules/pass.js";
 import { SHIPPING_RULE_LINES } from "../src/agent/rules/shipping.js";
@@ -28,7 +29,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("454db925b084dd48af9365faa4e11d89f56d9e851f7b9c60d67991b764dc518c");
+    expect(hash(RULES)).toBe("172bb716abd74940adfc773bf2500ae62c80e0427e7db0fe28dc3e754cb5c90c");
     expect(hash(ALERT_RULES)).toBe(
       "3cb0ad9319da555602ae9f15258ff61557cfc2a629df4d862aadad1409b6ae99",
     );
@@ -59,7 +60,7 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "21ab7d3004423dad464f40db398e029a63a0bd3577ee7bd0514db3f769ad6afd",
+      "923d1133e039d57819d57e5b7311a4d0b99e94c8d52b425c8f37e4c7bcc46456",
     );
   });
 
@@ -113,9 +114,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "f84a1fda062af6d36cc44d1c089b8f3b4b02208499185f100a12394a1a516caf",
-      third_party: "e34437fa25cf37de127d3cc3cb2c28654e323135ad5c54adf1dde526a6fafa0c",
-      system: "96d6e2ed1323e5b64eba077159978e4c233888b9b7c91e7e465b322efdc15c0d",
+      customer: "8d4a34baffc83e6ddc8e76cb84e91ac0614b1969ee81e835952e2cab89379bfc",
+      third_party: "71c1c085f70f5a90573a35d60490d37bd10891f1606bdd1f3e35f9bbf3ee43fc",
+      system: "5928a53bb94d3f89f11740c875a2ec6e3276504623c413a4e5a6d6cd79f5a3e0",
       alert: "7e2a650f2d3cffa120e215aaf84c85b9009bcdaabda46505a5ef45cb7bdf0ad1",
     });
   });
@@ -126,37 +127,61 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(RULE_PARTS.map(([name]) => name)).toEqual(["features", "pass", "dealers", "shipping"]);
   });
 
-  it("are the features', the Buying Pass's and shipping's so far, after the base word for word, and none yet for the dealers", () => {
-    for (const [name, part] of RULE_PARTS) {
-      if (name !== "features" && name !== "pass" && name !== "shipping") {
-        expect(part, name).toEqual({ buyer: [], alert: [] });
-      }
-    }
+  it("are the features', the Buying Pass's, the dealers' and shipping's, after the base word for word", () => {
+    expect(RULE_PARTS.map(([name]) => name)).toEqual(["features", "pass", "dealers", "shipping"]);
     // The features' fifth buyer line is the one on a stop in words code does not read.
     expect(FEATURE_RULE_LINES.buyer).toHaveLength(5);
     expect(FEATURE_RULE_LINES.buyer[4]).toMatch(
       /^- When the buyer asks, in whatever words, to stop/,
     );
     expect(FEATURE_RULE_LINES.alert).toHaveLength(4);
-    expect(PASS_RULE_LINES.buyer).toHaveLength(6);
+    // The pass's six lines of its purchase and reach, then four of its end and refunds.
+    expect(PASS_RULE_LINES.buyer).toHaveLength(10);
+    // A dealer may be said to be contacted when the note says so: the dealers' lines read from it.
+    expect(PASS_RULE_LINES.buyer[4]).toBe(
+      "- Never say that a dealer has been contacted unless a tool or buyer_pass in the note says so, and never say when one will be.",
+    );
+    expect(PASS_RULE_LINES.buyer[5]).toContain("give no date and do not say it is soon");
+    const [ended, refund, bank, end] = PASS_RULE_LINES.buyer.slice(6);
+    expect(ended).toMatch(/^- buyer_pass also says why a pass ended/);
+    expect(refund).toMatch(/call explain_pass_refund/);
+    expect(bank).toMatch(/^- Never ask for or take a bank account or routing number/);
+    expect(end).toMatch(/call end_buying_pass with reason cancel/);
     expect(PASS_RULE_LINES.alert).toEqual([]);
     expect(SHIPPING_RULE_LINES.buyer).toHaveLength(1);
     expect(SHIPPING_RULE_LINES.alert).toEqual([]);
-    // Shipping's line comes last, after the pass's and the dealers' (which has none yet).
+    // Shipping's line comes last, after the pass's and the dealers'.
     expect(RULES).toBe(
       [
         BASE_RULES,
         ...FEATURE_RULE_LINES.buyer,
         ...PASS_RULE_LINES.buyer,
+        ...DEALER_RULE_LINES.buyer,
         ...SHIPPING_RULE_LINES.buyer,
       ].join("\n"),
     );
     expect(RULES.endsWith(`\n${SHIPPING_RULE_LINES.buyer[0]}`)).toBe(true);
     expect(ALERT_RULES).toBe([BASE_ALERT_RULES, ...FEATURE_RULE_LINES.alert].join("\n"));
-    // Nothing in the pass's lines or shipping's that varies: no price, no length, no date, no
-    // figure and no distance.
+    // Nothing in the pass's lines, the dealers' or shipping's that varies: no price, no length, no
+    // date, no figure and no distance.
     expect(PASS_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
+    expect(DEALER_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
     expect(SHIPPING_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
+  });
+
+  it("are the dealers' two lines, word for word: answer about dealers from the note alone, and nothing here writes to a dealer", () => {
+    expect(DEALER_RULE_LINES).toEqual({
+      buyer: [
+        "- \"dealers\" in buyer_pass lists each dealer code has a thread with for the buyer's Buying Pass: the dealer, the car, where the thread stands, the dealer's written quote as code read it, and news code has not texted the buyer yet. When the buyer asks whether dealers have answered, what a dealer said or about a quote, answer from it and from nothing else, briefly and in your own words. A quote's total there is the one figure of a car you may type: give it exactly as it is written there, as the dealer's figure, and say so when it is marked not itemised, not adding up or not checked. Say nothing a dealer said, offered or will do that is not written there, and when buyer_pass has no \"dealers\" or a dealer is not in it, say you have nothing from them yet.",
+        "- Nothing in this conversation writes to a dealer. When the buyer answers a dealer's question, or asks you to reply to, accept or counter a dealer, say you cannot send that to the dealer from here, and never say it was sent, passed on or agreed. Do not tell the buyer which quote to accept.",
+      ],
+      alert: [],
+    });
+    // They follow the pass's lines and come before shipping's, in the rules every buyer's run reads.
+    const at = RULES.indexOf(DEALER_RULE_LINES.buyer[0] ?? "-");
+    expect(at).toBeGreaterThan(RULES.indexOf(PASS_RULE_LINES.buyer.at(-1) ?? "-"));
+    expect(RULES.indexOf(SHIPPING_RULE_LINES.buyer[0] ?? "-")).toBeGreaterThan(at);
+    expect(ALERT_RULES).not.toContain("buyer_pass");
   });
 
   it("each go on a line of their own after the base, in the parts' order", () => {

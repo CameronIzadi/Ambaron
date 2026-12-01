@@ -462,6 +462,8 @@ export class SearchCheck {
             eq(searches.status, "active"),
             lte(searches.nextCheckAt, now),
             isNull(customers.unaskedOffAt),
+            // A buyer being deleted is checked for nothing (docs/deletion.md).
+            isNull(customers.closingAt),
           ),
         )
         .orderBy(asc(searches.nextCheckAt), asc(searches.id))
@@ -533,11 +535,13 @@ export class SearchCheck {
           plan: customers.plan,
           timezone: customers.timezone,
           unaskedOffAt: customers.unaskedOffAt,
+          closingAt: customers.closingAt,
         })
         .from(customers)
         .where(eq(customers.id, due.row.customerId))
         .limit(1);
-      if (!buyer) {
+      // A door closed since the pass found the search: no provider call (docs/deletion.md).
+      if (!buyer || buyer.closingAt) {
         return "lost";
       }
       const allowed = this.allowed(buyer.plan);
@@ -863,12 +867,17 @@ export class SearchCheck {
         return [];
       }
       const [buyer] = await tx
-        .select({ unaskedOffAt: customers.unaskedOffAt, plan: customers.plan })
+        .select({
+          unaskedOffAt: customers.unaskedOffAt,
+          plan: customers.plan,
+          closingAt: customers.closingAt,
+        })
         .from(customers)
         .where(eq(customers.id, search.customerId))
         .limit(1);
-      if (current.status !== "active" || buyer?.unaskedOffAt) {
-        // Ended, paused or switched off while the provider was asked: nothing is kept or told,
+      if (current.status !== "active" || buyer?.unaskedOffAt || buyer?.closingAt) {
+        // Ended, paused or switched off while the provider was asked, or the buyer's deletion
+        // closed the door meanwhile (docs/deletion.md): nothing is kept or told,
         // and last_checked_at stays where it was, so the first check after a resume asks from
         // there and finds these cars again.
         return [];

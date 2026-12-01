@@ -8,6 +8,7 @@ import { renderApprovalPage, renderResultPage } from "../approvals/page.js";
 import type { Approvals } from "../approvals/service.js";
 import type { CardApplied } from "../billing/plan-management.js";
 import {
+  type PassPrompt,
   readCardSetupPrompt,
   readPassPrompt,
   readStripeEvent,
@@ -63,9 +64,7 @@ export interface HttpDeps {
          * the checkout's id alone, or undefined when no pass names it (docs/pass.md, "The
          * webhook"). Left out, every checkout goes the way a plan's does.
          */
-        passFor?:
-          | ((prompt: { eventId: string; sessionId: string }) => Promise<PassChanged | undefined>)
-          | undefined;
+        passFor?: ((prompt: PassPrompt) => Promise<PassChanged | undefined>) | undefined;
         /**
          * What a delivery about a card set-up is handed to (docs/billing.md, "The webhook"): the
          * buyer its provider customer is bound to, found without marking an ask owed, and the
@@ -336,8 +335,9 @@ export function createHttpApp(deps: HttpDeps): Hono {
           return c.json(refused, 400);
         }
         // A checkout a stored pass names is the pass's, and raises its event alone: not also a
-        // plan's. Found by the checkout's id and nothing else in the delivery. Any other checkout
-        // goes on below, as it always did.
+        // plan's. Found by the checkout's id and nothing else in the delivery; a refund, a charge
+        // refunded and a dispute by the payment's id alone, when a stored pass was paid with that
+        // payment. Any other delivery goes on below, as it always did.
         const passPrompt = stripe.passFor ? readPassPrompt(payload) : undefined;
         if (passPrompt && stripe.passFor) {
           const passEvent = await stripe.passFor(passPrompt);
@@ -408,7 +408,7 @@ export function createHttpApp(deps: HttpDeps): Hono {
         // Our own code's event now, from a delivery whose signature was checked. If this
         // throws, onError answers 500 and Stripe retries; the router's dedupe key drops the
         // repeat if the first try was stored after all. A delivery that names no customer of
-        // ours is stored as dropped and changes nothing.
+        // ours, or one being deleted, is dropped with nothing stored and changes nothing.
         const result = await deps.router.ingest(found.event);
         console.info(
           `stripe: plan event ${result.status}${result.status === "dropped" ? `: ${result.reason}` : ""}`,

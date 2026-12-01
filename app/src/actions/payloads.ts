@@ -17,6 +17,39 @@ export const MessagePayload = z.object({
    */
   unasked: z.boolean().optional(),
   /**
+   * Set on a text about a pass the buyer did not ask for (docs/pass.md, rule 14): a money notice,
+   * the text that a pass is live, or a text about its end. Its row in pass_notices, which only the
+   * owner writes, is what the catch-up reads; this is what the outbox's claim checks: the text
+   * must still be true of the pass, is kept for a buyer who said STOP, waits through their quiet
+   * hours and is never dropped for its wait.
+   */
+  passNotice: z
+    .object({
+      passId: z.uuid(),
+      kind: z.enum([
+        "refund_gone_through",
+        "disputed",
+        "refunded_elsewhere",
+        "our_failure",
+        "pass_live",
+        "pass_ending",
+        "pass_ended",
+      ]),
+    })
+    .optional(),
+  /**
+   * The pass a timer's text is about, which kind of timer wrote it, and the last moment it may
+   * still go (docs/pass.md, rule 9). The outbox checks them again when it claims the text: a
+   * notice for a pass that is no longer live, or a text past its moment, is not sent.
+   */
+  passTimer: z
+    .object({
+      passId: z.uuid(),
+      kind: z.enum(["pass_ending", "pass_ended"]),
+      until: z.iso.datetime(),
+    })
+    .optional(),
+  /**
    * True for a text of news from a dealer's run (docs/dealers.md, "A dealer's run"). It is
    * `unasked` too, so the outbox holds it for STOP and quiet hours like any unasked text; this
    * mark counts it against PASS_NEWS_PER_DAY and keeps it out of the alerts' cap.
@@ -141,6 +174,17 @@ export const PaymentPayload = z.object({
   repeatAfterUnknown: z.boolean().optional(),
 });
 export type PaymentPayload = z.infer<typeof PaymentPayload>;
+
+/**
+ * A refund of a Buying Pass's payment, in full (docs/pass.md, rule 12). The pass and which of
+ * the two cases code refunds, and nothing else: no amount and no payment id. When the outbox
+ * sends it, code reads the pass's stored payment and refunds that payment in full.
+ */
+export const RefundPayload = z.strictObject({
+  passId: z.uuid(),
+  case: z.enum(["cancel_before_outreach", "our_failure"]),
+});
+export type RefundPayload = z.infer<typeof RefundPayload>;
 
 /**
  * An email to a dealer or a shipper, in one of the buyer's threads (docs/dealers.md). No address

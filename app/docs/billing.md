@@ -24,6 +24,7 @@ This contract is for Plus. It does not pay anyone on the buyer's behalf. The $19
     - **Applying an answer** is one owner-role transaction under the buyer's lock (`applyPlanChange`): only while `lookup_seq` is still the number this ask started with, and the binding is still the one asked about, are the provider's ids, the plan and the text that tells the buyer written and `reconcile_due_at` cleared. When a later ask has started, the answer is dropped and nothing is cleared: the later ask applies its own answer or leaves its own obligation. So a worker that stalled past its hold and resumes with an older answer, or a webhook's ask that paused while housekeeping read a newer state, changes nothing.
     - **A failed ask changes nothing.** The event's own word is never applied in the provider's place, so a late "active" for a replaced subscription cannot replace the current one, and a late "past_due" for one that recovered cannot drop a paying buyer to free. Its obligation stands, a warning is logged in fixed words, and the event is finished.
     - **Housekeeping's pass** (`Billing.reconcile`, last in housekeeping, after the outbox's sweeps and the requeue of events) takes at most five buyers a pass (`RECONCILE_BATCH`) whose `reconcile_due_at` has passed, the longest due first. For each it starts an ask in the same way, but only while it is still due, and moves the time out to fifteen minutes from now (`RECONCILE_AGAIN_MINUTES`, a fixed interval) rather than keeping it, so two passes cannot both ask and a failed ask is already put off; asks the provider; and applies the answer exactly as an event's, by the same rule. The pass logs in fixed words with our own customer id and no other. A failure of the whole pass is logged in fixed words and leaves the rest of housekeeping done, and the next housekeeping runs it again.
+    - **A buyer being deleted is asked about and changed by nothing.** From the door of their deletion (`customers.closing_at`, `docs/deletion.md`), housekeeping's pass does not find them, a delivery about their provider customer is answered as one bound to nobody (acknowledged, nothing stored), and an answer that arrives anyway changes neither the plan nor anything else. No provider customer is bound to them after the door (`bindProviderCustomer` refuses under the buyer's lock), so the deletion's provider step cannot be passed by one made later. Their provider customer is then deleted by the deletion itself, which ends a running subscription at once with no refund asked.
     - **One text for each real change.** The text that tells the buyer of a change is written once for each real change of plan and never when the plan did not change, whichever path applied it: it is recorded in the same transaction as the change, under the buyer's lock, and keyed from the change itself (the plan the buyer was on and the time they came to it, `planTextKey`), which an event and a later pass applying the same change share. A change's time is always later than the one before, by a millisecond if the clock has not moved, so the key never repeats.
 
 ## What each plan allows
@@ -73,7 +74,11 @@ export interface PaymentsAdapter {
     providerSubscriptionId: string;
     paymentMethodId: string;
   }): Promise<void>;
-  // and the Buying Pass's three calls (docs/pass.md)
+  deleteCustomer(input: { providerCustomerId: string }): Promise<void>;
+  customerPresence(input: {
+    providerCustomerId: string;
+  }): Promise<"present" | "gone" | "not_known">;
+  // and the Buying Pass's calls, its refunds among them (docs/pass.md)
 }
 
 export interface PresentState {
@@ -133,6 +138,38 @@ The account page (`docs/account.md`) reaches the provider only through `PlanMana
 
 **What is logged:** fixed words with our own customer id; never an id of the provider's, the checkout's address or a set-up's client secret.
 
+## Deleting the provider's customer
+
+Two calls by which code deletes a buyer's provider customer and reads whether it is gone, for the deletion behind "Delete my data". **A buyer's deletion calls them** (`docs/deletion.md`, "The payment provider"). **Neither has met Stripe**, in test mode or live; only the tests' own `fetch` has answered them.
+
+What was read at Stripe, on docs.stripe.com on 2026-12-01:
+
+- "Delete a customer" (`/api/customers/delete`): `DELETE /v1/customers/{id}`. "Permanently deletes a customer. It cannot be undone. Also immediately cancels any active subscriptions on the customer." It answers `{ "id": ..., "object": "customer", "deleted": true }`, and "If the customer ID does not exist, this call raises an error."
+- "Retrieve a customer" (`/api/customers/retrieve`): `GET /v1/customers/{id}`. For a deleted customer "a subset of the customer's information is returned, including a `deleted` property that's set to true."
+- "Error codes" (`/error-codes`): `resource_missing` is "The ID provided isn't valid. Either the resource doesn't exist, or an ID for a different resource has been provided." "Errors" (`/api/errors`): 404 is "The requested resource doesn't exist." Neither customer page names the status or the code of its error for an unknown id: a 404 with `resource_missing` is taken from these two pages.
+- "Idempotent requests" (`/api/idempotent_requests`): "Don't send idempotency keys in `GET` and `DELETE` requests because it has no effect. These requests are idempotent by definition." So the DELETE carries none.
+- "Advanced error handling" (`/error-low-level`): "Treat the outcome of a request that returns `500` as indeterminate: the operation might have produced side effects even though you received an error."
+- "List subscriptions" (`/api/subscriptions/list`): `status=canceled` returns "all canceled subscriptions, including those belonging to deleted customers", and `status=all` every status. So `presentState` of a deleted customer is expected to answer Free with its subscription canceled; this has not been seen.
+- Refunds and proration: the "Delete a customer" page says nothing of either. "Cancel a subscription" says that `prorate` and `invoice_now` default to false there, but no page read says which of them a deletion's own cancellation uses. Nothing is assumed: whether a deletion refunds or credits anything is not known.
+
+What each answer means:
+
+| Call               | Stripe's answer                                                                                                       | Means                                         |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `deleteCustomer`   | 200 with this id, `object: "customer"` and `deleted: true`                                                            | resolves: deleted                             |
+| `deleteCustomer`   | any 4xx, a 404 `resource_missing` among them                                                                          | throws with the status and our code: refused  |
+| `deleteCustomer`   | a 5xx, no answer or none in ten seconds, an answer that is not JSON, a 200 that does not say this customer is deleted | throws with no status: the outcome is unknown |
+| `customerPresence` | 200 with this id, `object: "customer"` and no `deleted`                                                               | `present`                                     |
+| `customerPresence` | 200 with this id and `deleted: true`                                                                                  | `gone`                                        |
+| `customerPresence` | 404 whose error code is `resource_missing`                                                                            | `not_known`                                   |
+| `customerPresence` | anything else                                                                                                         | throws, with the status where there was one   |
+
+**An id Stripe does not know is never taken for a deleted customer.** Only Stripe's own `deleted: true` for that id is gone. Under a key for another account or mode (a test key swapped for a live one, or the reverse) every stored customer answers 404 `resource_missing`, while the real customer, under the other key, may still be charged: taking that for gone would delete our rows and leave the charge running. So the read answers `not_known`, the delete is a refusal with its status, and the deletion waits for the owner.
+
+`deleteCustomer` is one request and is never asked again by the adapter. When it throws with no status the caller reads `customerPresence` to find out; a refusal carries its status, and is handled for its reason. Both refuse a customer id not in Stripe's shape in fixed words, with nothing sent, since the id goes into the path.
+
+The stand-in keeps a set of deleted customers (`deletedCustomers`) and a set of ids it does not know (`unknownCustomers`: `not_known`, and a delete refused with 404); every other id is a customer it has. It records each ask (`deletedAsked`, `presenceAsked`), and a test scripts its deletes with `deleteOutcome`: a refusal with a status and a code, or an unknown outcome that took effect or did not. While `failing`, a delete is unknown and deletes nothing, and presence cannot be read. A deleted stand-in customer's `presentState` is Free, naming the subscription a test set for it as `canceled`, or `none`.
+
 ## The webhook
 
 `POST /webhooks/stripe`, in the order Linq's route uses: refuse a large body, verify the `Stripe-Signature` header (`t=` and `v1=`, HMAC-SHA256 of the timestamp, a dot and the raw body, under `STRIPE_WEBHOOK_SECRET`), parse, read which provider customer it names, find its buyer from the stored binding and mark that buyer owed an ask (rules 8 and 12), hand the event to the router. A delivery about a card set-up is handled by code at once instead, after the same checks (below).
@@ -188,7 +225,7 @@ Five more columns let the account page act once ("Managing Plus on the account p
 - `card_setup_id` and `card_setup_applied_at`: the last card set-up the card page made for the buyer, and when its card was given to the subscription. A new set-up replaces the id and clears the time; the time is written only while the id is still that set-up's.
 - `change_pending_until`: set to sixty seconds ahead while a cancel, a keep or a card is being sent, only when it is unset or has passed, and cleared by the same call when it ends, unless a request it sent has an outcome that is still unknown: then it runs out by itself.
 
-A binding of another provider's that is replaced (rule 8) is written with all five cleared. No grant for the run role on that table. The code holds a provider customer to one buyer and a subscription to one buyer by itself (rule 8); unique indexes on `(provider, provider_customer_id)` and `(provider, provider_subscription_id)` are a backstop. The migration is `drizzle/0028_website_and_plan.sql`, which also makes the waitlist (`docs/waitlist.md`).
+A binding of another provider's that is replaced (rule 8) is written with all five cleared. No grant for the run role on that table. The code holds a provider customer to one buyer and a subscription to one buyer by itself (rule 8); unique indexes on `(provider, provider_customer_id)` and `(provider, provider_subscription_id)` are a backstop. The migration is `drizzle/0032_website_plan_and_google.sql`, which also makes the waitlist (`docs/waitlist.md`) and the Google links (`docs/account.md`).
 
 The page and the chat share one payable checkout for Plus. The page sells none beside a subscription the provider names, when asked, as giving Plus or as overdue; the chat sells none beside one stored as Plus or as overdue (rule 11), and does not ask the provider first. A second subscription made any other way is not prevented ("Known limits").
 

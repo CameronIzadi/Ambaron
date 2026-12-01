@@ -260,7 +260,9 @@ export class SesDealerEmail implements DealerEmailAdapter {
   async send(email: OutboundEmail, _idempotencyKey: string): Promise<EmailSendResult> {
     const fault = emailFault(email);
     if (fault) {
-      throw new DefiniteFailure(`the email was not sent to SES: ${fault}`);
+      throw new DefiniteFailure(`the email was not sent to SES: ${fault}`, {
+        failureCode: "email_fault",
+      });
     }
     const references = referencesValue(email.references ?? []);
     const headers = [
@@ -312,8 +314,11 @@ export class SesDealerEmail implements DealerEmailAdapter {
       return { providerRef: read.id, messageId: sentMessageId(read.id, this.options.region) };
     }
     if (read.kind === "refused") {
+      // Every refusal SES names here is of our account, our domain or our request: an address
+      // SES suppresses is taken and bounces later, which is the dealer's side (docs/dealers.md).
       throw new DefiniteFailure(
         `SES refused the email and nothing went out: HTTP ${response.status}, code ${read.code}`,
+        { failureCode: "provider_refused" },
       );
     }
     if (response.status === 200) {

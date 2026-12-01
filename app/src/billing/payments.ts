@@ -124,7 +124,51 @@ export interface PaymentsAdapter {
    * payment, is refused in fixed words and never answered.
    */
   presentPass(input: { providerCustomerId: string; sessionId: string }): Promise<PassPresent>;
+  /**
+   * Deletes the provider's customer, which ends any running subscription at once. ONE request,
+   * never a second. Resolves only when the provider answered that this customer is deleted.
+   * Throws PaymentsError WITH a status when the provider refused with a reason, an id it does not
+   * know among them, and WITHOUT a status when the outcome is unknown (not reached, no answer in
+   * time, or an answer that settles nothing, such as a server error): the caller then reads
+   * customerPresence to find out (docs/billing.md, "Deleting the provider's customer").
+   */
+  deleteCustomer(input: { providerCustomerId: string }): Promise<void>;
+  /**
+   * Whether the provider still has the customer: "gone" only when the provider says this
+   * customer is deleted; "not_known" for an id the provider does not know, which is never taken
+   * for gone (a key for another account or mode answers every id so, while the real customer may
+   * still be charged). Throws PaymentsError when it could not be read.
+   */
+  customerPresence(input: { providerCustomerId: string }): Promise<CustomerPresence>;
+  /**
+   * Refunds one payment, for the amount given, under our own key, so a repeat of the same key is
+   * the same refund (docs/pass.md, rule 12). The amount is always given: a request without one
+   * does not exist. Throws PaymentsRefused when the provider clearly refused and refunded
+   * nothing; any other error means the outcome is not known.
+   */
+  refundPass(input: {
+    providerPaymentId: string;
+    idempotencyKey: string;
+    /** Our pass, written into the refund's metadata so the refund can be told as ours. */
+    passId: string;
+    /** The whole captured amount, in cents, as stored with the refund before the request. */
+    amountCents: number;
+  }): Promise<ProviderRefundRecord>;
+  /** Every refund the provider holds of one payment, newest first. */
+  listRefunds(input: { providerPaymentId: string }): Promise<ProviderRefundRecord[]>;
 }
+
+/** What the provider says of one of its customers: see `customerPresence`. */
+export type CustomerPresence = "present" | "gone" | "not_known";
+
+/**
+ * How the stand-in answers `deleteCustomer` while a test has set it (`FakePayments.deleteOutcome`):
+ * - "refuse": throws with this status and code, and deletes nothing;
+ * - "unknown": throws with no status, and deletes the customer when `tookEffect` is true.
+ */
+export type FakeDeleteOutcome =
+  | { kind: "refuse"; status: number; code?: number | undefined }
+  | { kind: "unknown"; tookEffect: boolean };
 
 /**
  * A pass checkout as the provider made it: its page and id, and what the provider says the
@@ -168,6 +212,15 @@ export type PassPresent =
       amountPaidCents: number;
       /** The promotion code the buyer used, as the provider names it, or null for none. */
       promotionCode: string | null;
+      /**
+       * What the provider says has been refunded of the payment now, in cents, by anyone: a
+       * refund of ours or one made by hand in the provider's dashboard. 0 when nothing was charged.
+       */
+      refundedCents: number;
+      /** Whether the provider says the payment has been disputed with the buyer's bank. */
+      disputed: boolean;
+      /** What the provider says it captured of the payment, in cents. 0 when nothing was charged. */
+      capturedCents: number;
     };
 
 /** A checkout for Plus as the provider made it. */
@@ -265,10 +318,45 @@ export class PaymentsError extends Error {
 
   constructor(
     message: string,
-    readonly details: { status?: number | undefined; code?: number | undefined } = {},
+    readonly details: {
+      status?: number | undefined;
+      code?: number | undefined;
+      /** Stripe's own code for the error, when its answer was readable and named one. */
+      stripeCode?: string | undefined;
+      /** True only when the error's body was a readable error of the provider's shape. */
+      readable?: boolean | undefined;
+    } = {},
   ) {
     super(message);
   }
+}
+
+/**
+ * The provider clearly refused, and nothing changed at the provider: a refund of a payment
+ * already refunded, an id it does not know, a refund it says failed. Only this is a definite
+ * failure of a refund; every other error is an unknown outcome.
+ */
+export class PaymentsRefused extends PaymentsError {}
+
+/**
+ * The provider refused a refund because the payment is already refunded in full: this request
+ * added nothing, and the refunds the provider holds say what happened (docs/pass.md, rule 12).
+ */
+export class PaymentsAlreadyRefunded extends PaymentsRefused {}
+
+/** One refund of a payment as the provider records it. */
+export interface ProviderRefundRecord {
+  id: string;
+  amountCents: number;
+  status: "pending" | "requires_action" | "succeeded" | "failed" | "canceled";
+  /** The pass the refund's metadata names, when it is one of ours; null for any other refund. */
+  passId: string | null;
+  /** Why Stripe holds it pending, as its Refund object names it, or null. */
+  pendingReason: string | null;
+  /** Why it failed, as its Refund object names it, or null. */
+  failureReason: string | null;
+  /** When the provider made it, by its own clock (Stripe's `created`, whole seconds). */
+  createdAt: Date;
 }
 
 /**
@@ -385,6 +473,54 @@ export class FakePayments implements PaymentsAdapter {
    */
   passPriceCents = 19_900;
   passCurrency = "usd";
+  /**
+   * The customers the stand-in has deleted. A test adds one to stand for a customer deleted
+   * earlier: Stripe answers it as deleted. Every id in neither this nor `unknownCustomers` is a
+   * customer the stand-in has.
+   */
+  readonly deletedCustomers = new Set<string>();
+  /**
+   * The ids the stand-in does not know, as Stripe answers every id under a key for another
+   * account or mode: their presence is "not_known", and a delete of one is refused with 404.
+   */
+  readonly unknownCustomers = new Set<string>();
+  /** Every customer asked to be deleted, oldest first, one entry for each ask. */
+  readonly deletedAsked: string[] = [];
+  /** Every customer whose presence was asked for, oldest first. */
+  readonly presenceAsked: string[] = [];
+  /**
+   * Set by a test to script every delete while it is set (FakeDeleteOutcome). Unset, a delete
+   * works, and one of a customer already deleted resolves too.
+   */
+  deleteOutcome: FakeDeleteOutcome | undefined = undefined;
+  /** Runs while a delete is still at the "provider", before it answers. For tests. */
+  whileDeleting: (() => Promise<void>) | undefined = undefined;
+  /**
+   * Every refund asked for, oldest first, with the refund it made when it made one: a repeat of
+   * a key that answered is listed too, as a call Stripe received.
+   */
+  readonly refunds: {
+    providerPaymentId: string;
+    idempotencyKey: string;
+    amountCents: number;
+    refundId?: string;
+  }[] = [];
+  /** Every call about a pass's payment, in order: what a test reads the order of calls from. */
+  readonly passCalls: ("present" | "list" | "refund")[] = [];
+  /** Every refund the stand-in holds, by payment, newest first, as Stripe lists them. */
+  readonly refundRecords = new Map<string, ProviderRefundRecord[]>();
+  /** Every payment whose refunds were listed, oldest first. */
+  readonly refundsListed: string[] = [];
+  /**
+   * What the next refund does: "made" refunds the payment and the refund succeeds; "pending"
+   * makes a refund still pending; "refused" refuses it and changes nothing; "lost" makes it and
+   * then fails to answer; "down" fails to answer having done nothing.
+   */
+  refundAnswer: "made" | "pending" | "refused" | "lost" | "down" = "made";
+  /** Set by a test to make the list of a payment's refunds unreadable alone. */
+  listFailing = false;
+  /** Stripe's code the next refusal carries, when `refundAnswer` is "refused". */
+  refusalCode: string | undefined;
 
   constructor(options: { host?: string; webhookSecret?: string } = {}) {
     this.host = options.host ?? "payments.stand-in.test";
@@ -454,10 +590,30 @@ export class FakePayments implements PaymentsAdapter {
     return state === "open" ? { status: "open", url: made.url } : { status: state };
   }
 
+  /**
+   * A deleted customer is answered as Stripe's list of subscriptions would answer it: Stripe's
+   * reference says deleting a customer cancels its active subscriptions at once, and that a
+   * canceled subscription is still listed, "including those belonging to deleted customers". So
+   * it is free, naming the subscription a test set for it as canceled, or none when it set none.
+   */
   async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
     this.presentAsked.push(input.providerCustomerId);
     const state = this.present.get(input.providerCustomerId);
-    if (this.failing || !state) {
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    if (this.deletedCustomers.has(input.providerCustomerId)) {
+      const subscription = state?.providerSubscriptionId ?? null;
+      return {
+        plan: "free",
+        providerSubscriptionId: subscription,
+        status: subscription === null ? "none" : "canceled",
+        // Cancelled at once, so it ends at no period's end.
+        endsAtPeriodEnd: false,
+        periodEndsAt: null,
+      };
+    }
+    if (!state) {
       throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
     }
     return { endsAtPeriodEnd: false, periodEndsAt: null, ...state };
@@ -634,6 +790,52 @@ export class FakePayments implements PaymentsAdapter {
     return lost;
   }
 
+  /**
+   * Deletes the stand-in's customer, as `deleteOutcome` scripts it. `failing` is a provider that
+   * is down: the outcome is unknown (no status) and nothing is deleted.
+   */
+  async deleteCustomer(input: { providerCustomerId: string }): Promise<void> {
+    this.deletedAsked.push(input.providerCustomerId);
+    if (this.whileDeleting) {
+      await this.whileDeleting();
+    }
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider did not answer");
+    }
+    if (this.unknownCustomers.has(input.providerCustomerId)) {
+      throw new PaymentsError("Stripe refused the request", { status: 404 });
+    }
+    const outcome = this.deleteOutcome;
+    if (outcome?.kind === "refuse") {
+      throw new PaymentsError("Stripe refused the request", {
+        status: outcome.status,
+        code: outcome.code,
+      });
+    }
+    if (outcome?.kind === "unknown") {
+      if (outcome.tookEffect) {
+        this.deletedCustomers.add(input.providerCustomerId);
+      }
+      throw new PaymentsError("the stand-in payment provider did not answer");
+    }
+    this.deletedCustomers.add(input.providerCustomerId);
+  }
+
+  /**
+   * "not_known" for a customer in `unknownCustomers`, "gone" for one in `deletedCustomers`, and
+   * "present" for any other.
+   */
+  async customerPresence(input: { providerCustomerId: string }): Promise<CustomerPresence> {
+    this.presenceAsked.push(input.providerCustomerId);
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    if (this.unknownCustomers.has(input.providerCustomerId)) {
+      return "not_known";
+    }
+    return this.deletedCustomers.has(input.providerCustomerId) ? "gone" : "present";
+  }
+
   async createPassCheckout(input: {
     customerRef: string;
     idempotencyKey: string;
@@ -684,7 +886,124 @@ export class FakePayments implements PaymentsAdapter {
     sessionId: string;
   }): Promise<PassPresent> {
     this.passAsked.push([input.providerCustomerId, input.sessionId]);
+    this.passCalls.push("present");
     return { ...this.ownPass(input) };
+  }
+
+  async refundPass(input: {
+    providerPaymentId: string;
+    idempotencyKey: string;
+    passId: string;
+    amountCents: number;
+  }): Promise<ProviderRefundRecord> {
+    this.passCalls.push("refund");
+    const records = this.refundRecords.get(input.providerPaymentId) ?? [];
+    const earlier = this.refunds.find(
+      (entry) => entry.idempotencyKey === input.idempotencyKey && entry.refundId,
+    );
+    const known = records.find((record) => record.id === earlier?.refundId);
+    const asked: (typeof this.refunds)[number] = { ...input };
+    this.refunds.push(asked);
+    if (known) {
+      // As Stripe: the same key answers with the same refund.
+      asked.refundId = known.id;
+      return { ...known };
+    }
+    if (this.refundAnswer === "refused") {
+      throw new PaymentsRefused("Stripe refused the request", {
+        status: 400,
+        code: 4,
+        ...(this.refusalCode ? { stripeCode: this.refusalCode } : {}),
+        readable: true,
+      });
+    }
+    if (this.refundAnswer === "down") {
+      throw new PaymentsError("the stand-in payment provider did not answer", { status: 503 });
+    }
+    const state = [...this.passPresent.values()].find(
+      (present) => present.kind === "paid" && present.providerPaymentId === input.providerPaymentId,
+    );
+    const paid = state?.kind === "paid" ? state.amountPaidCents : 0;
+    const taken = records
+      .filter((record) => record.status !== "failed" && record.status !== "canceled")
+      .reduce((sum, record) => sum + record.amountCents, 0);
+    const left = paid - taken;
+    const amount = input.amountCents;
+    if (left <= 0 || amount > left) {
+      // As Stripe: a charge refunded in full cannot be refunded again, nor for more than is left.
+      throw new PaymentsAlreadyRefunded("Stripe refused the refund", {
+        status: 400,
+        code: 4,
+        stripeCode: "charge_already_refunded",
+        readable: true,
+      });
+    }
+    const record: ProviderRefundRecord = {
+      id: `re_standin_${randomBytes(12).toString("hex")}`,
+      amountCents: amount,
+      status: this.refundAnswer === "pending" ? "pending" : "succeeded",
+      passId: input.passId,
+      pendingReason: this.refundAnswer === "pending" ? "processing" : null,
+      failureReason: null,
+      // Whole seconds, as Stripe's `created`.
+      createdAt: new Date(Math.floor(Date.now() / 1000) * 1000),
+    };
+    asked.refundId = record.id;
+    this.refundRecords.set(input.providerPaymentId, [record, ...records]);
+    this.syncRefunded(input.providerPaymentId);
+    if (this.refundAnswer === "lost") {
+      throw new PaymentsError("the stand-in payment provider did not answer", { status: 503 });
+    }
+    return { ...record };
+  }
+
+  async listRefunds(input: { providerPaymentId: string }): Promise<ProviderRefundRecord[]> {
+    this.refundsListed.push(input.providerPaymentId);
+    this.passCalls.push("list");
+    if (this.failing || this.listFailing) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    return (this.refundRecords.get(input.providerPaymentId) ?? []).map((record) => ({
+      ...record,
+    }));
+  }
+
+  /**
+   * Changes the status of a refund the stand-in holds, as Stripe does when a pending refund
+   * succeeds or fails, and keeps the charge's refunded amount in step with it.
+   */
+  settleRefund(refundId: string, status: ProviderRefundRecord["status"]): void {
+    for (const [paymentId, records] of this.refundRecords) {
+      const found = records.find((record) => record.id === refundId);
+      if (found) {
+        found.status = status;
+        this.syncRefunded(paymentId);
+      }
+    }
+  }
+
+  /** Adds a refund made by someone else (by hand in the dashboard), as Stripe would hold it. */
+  addRefundRecord(providerPaymentId: string, record: ProviderRefundRecord): void {
+    this.refundRecords.set(providerPaymentId, [
+      { ...record },
+      ...(this.refundRecords.get(providerPaymentId) ?? []),
+    ]);
+    this.syncRefunded(providerPaymentId);
+  }
+
+  /** The charge's refunded amount, as the sum of the refunds that went through or are pending. */
+  private syncRefunded(providerPaymentId: string): void {
+    const taken = (this.refundRecords.get(providerPaymentId) ?? [])
+      .filter((record) => record.status === "succeeded" || record.status === "pending")
+      .reduce((sum, record) => sum + record.amountCents, 0);
+    for (const [sessionId, state] of this.passPresent) {
+      if (state.kind === "paid" && state.providerPaymentId === providerPaymentId) {
+        this.passPresent.set(sessionId, {
+          ...state,
+          refundedCents: Math.min(taken, state.amountPaidCents),
+        });
+      }
+    }
   }
 
   /**
