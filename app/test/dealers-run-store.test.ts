@@ -524,6 +524,25 @@ describe("news for the buyer", () => {
     expect(await newsOf(buyer)).toEqual([]);
   });
 
+  it("refuses a question for the buyer about an email that asks who Ambaron is: the buyer is texted nothing", async () => {
+    const set = setUp();
+    const buyer = await dealerBuyer(set.h, database);
+    for (const topic of ["other", "contact", "payment"] as const) {
+      expect(
+        await classAndNews(set, buyer, "needs_buyer", {
+          emailClass: "asked_about_ambaron",
+          topic,
+        }),
+      ).toEqual({ status: "refused", reason: NEWS_REFUSED.noFact });
+    }
+    expect(await newsOf(buyer)).toEqual([]);
+    // The control: the same question about an email of another class is news.
+    const other = await dealerBuyer(set.h, database);
+    expect(
+      (await classAndNews(set, other, "needs_buyer", { emailClass: "needs_free_text" })).status,
+    ).toBe("texted");
+  });
+
   it("texts a piece of news at once in code's words, as unasked news, once", async () => {
     const set = setUp();
     const buyer = await dealerBuyer(set.h, database);

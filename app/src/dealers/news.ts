@@ -68,7 +68,8 @@ export const NEWS_REFUSED = {
 
 /**
  * The classes each kind of news needs the run's email to have, so that a factual notice rests on
- * what the run recorded. needs_buyer needs only a class that is not the dealer's no.
+ * what the run recorded. needs_buyer needs only a class that is not the dealer's no and not one
+ * of NEVER_FOR_THE_BUYER.
  */
 const NEWS_NEEDS: Record<
   Exclude<DealerNewsKind, "quote_arrived" | "second_wave">,
@@ -81,6 +82,13 @@ const NEWS_NEEDS: Record<
   quote_in_attachment: ["quote_in_attachment"],
   needs_buyer: "any",
 };
+
+/**
+ * Classes no question for the buyer is ever recorded for. A dealer asking who Ambaron is, whether
+ * the buyer is real or who pays is answered by code's own reply (about_ambaron), and the buyer is
+ * texted nothing for it (docs/dealers.md, "A dealer's run"): a rule line alone held that before.
+ */
+const NEVER_FOR_THE_BUYER: readonly DealerEmailClass[] = ["asked_about_ambaron"];
 
 /** The reply to the dealer that a piece of news may say was sent, by the news's kind. */
 const MATCHING_REPLY: Partial<Record<DealerNewsKind, DealerReplyKind>> = {
@@ -497,7 +505,8 @@ export class DealerNewsDesk {
       const needs = NEWS_NEEDS[input.kind];
       if (
         email.replyClass === "opt_out" ||
-        (needs !== "any" && !needs.includes(email.replyClass))
+        (needs !== "any" && !needs.includes(email.replyClass)) ||
+        (input.kind === "needs_buyer" && NEVER_FOR_THE_BUYER.includes(email.replyClass))
       ) {
         return { status: "refused", reason: NEWS_REFUSED.noFact };
       }
