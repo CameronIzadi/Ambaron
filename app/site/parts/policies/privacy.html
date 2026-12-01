@@ -56,7 +56,7 @@
           <li><strong>Your plan</strong>, and the payment provider's references to your payments. Ambaron never asks for your card number: you type it on the payment provider's own page, or into the payment provider's own fields on the page of your account where a card is changed.</li>
           <li><strong>The cars</strong> Ambaron found for you or showed you, from the listings provider.</li>
           <li><strong>A one-way hash of your network address</strong>, made with a secret key when you send your email address and the site can read the network address, to limit sign-ups. The address itself is not kept.</li>
-          <li><strong>On the waitlist</strong>, when every place is taken: your email address, the state if you choose one, and that hash.</li>
+          <li><strong>If sign-ups are ever limited</strong> and every place is taken: your email address, the state if you choose one, and that hash, saved so that an invitation can be sent.</li>
         </ul>
         <p>Ambaron does not open a picture or a contact card you text: it keeps only a note that one was sent, with any words you wrote. The texting provider still receives it. If a number texts Ambaron without signing up, Ambaron keeps the number, how many times it texted and when it last did, and when and how it was last answered, and none of its words. What you type into the out-the-door calculator is not stored or logged.</p>
         <p>Ambaron's forms do not ask for your street address, and Ambaron does not read your device's location. Your browser's description of itself is read only to arrange the sign-up page and its button that opens your messages, and is not stored.</p>
@@ -111,7 +111,7 @@
           <li><strong>A signed-in session</strong> ends at once when you sign out, <span data-period="session-life">30 days</span> after you signed in, or after <span data-period="session-idle">14 days</span> unused, and its record is deleted after that.</li>
           <li><strong>A number that texted without signing up</strong> is deleted <span data-period="turned-away">30 days</span> after Ambaron last tried to answer it.</li>
           <li><strong>A car</strong> Ambaron considered and did not show you is deleted <span data-period="considered">7 days</span> after it was last seen in the listings; a car it showed you, <span data-period="shown">45 days</span> after it was last seen; and every car of a search you ended or changed, <span data-period="ended-search">14 days</span> after the search ended at the latest. A car card Ambaron texted you stays in your conversation.</li>
-          <li><strong>An entry on the waitlist</strong> (your email address, any state you chose, and the hash of your network address when there is one) is kept until you use an invitation from the list. It has no end date, and there is not yet a way to take yourself off the list.</li>
+          <li><strong>An email address saved while sign-ups are limited</strong> (with any state you chose, and the hash of your network address when there is one) is kept until you use the invitation sent to it. It has no end date, and there is not yet a way to have it removed sooner.</li>
           <li><strong>Everything else</strong> (your texts, your searches, the notes about you, your plan, the references to your payments, and the record of how Ambaron worked) is kept until you delete your account. A connected Google account is kept until you disconnect it or delete your account.</li>
         </ul>
       </section>
