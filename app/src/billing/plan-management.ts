@@ -30,6 +30,11 @@ export interface PlanBilling {
   periodEndsAt: Date | undefined;
   /** Whether the card page can be offered: payments connected and a key for the provider's fields set. */
   cardForm: boolean;
+  /**
+   * An ask of the provider for this buyer's plan is owed and not yet answered (a delivery came,
+   * or a request's outcome is not known), so what is stored may be behind. The page says so.
+   */
+  checking: boolean;
 }
 
 /**
@@ -38,8 +43,9 @@ export interface PlanBilling {
  * - "nothing_to_change": the provider says there is no subscription to change, or it was already
  *   as asked. Its present state was applied, and the page shows it.
  * - "refused": the provider answered and refused. Nothing was changed.
- * - "not_reached": the provider could not be asked which subscription to change, so no request
- *   to change anything was sent. Nothing was changed.
+ * - "not_reached": no request to change anything was sent: the provider could not be asked which
+ *   subscription to change, its answer was passed by a later ask before it could be acted on, or
+ *   another change of this buyer's is still being sent.
  * - "not_confirmed": the request was sent, and either its own outcome is unknown or the
  *   provider's state after it could not be read. Whether it took is not known here; an ask of the
  *   provider is owed, housekeeping makes it, and the provider's own delivery prompts one too.
@@ -57,8 +63,12 @@ export type PlanChangeOutcome =
 export type PlusCheckout =
   /** The provider's own checkout page, the same kind the texted link opens. */
   | { kind: "page"; url: string }
-  /** The provider says this buyer has Plus now. Its present state was applied; no checkout was made. */
-  | { kind: "already_plus" }
+  /**
+   * The provider says this buyer already has a subscription for Plus: one that gives it, or one
+   * whose payment is overdue and may still be collected. Its present state was applied, and no
+   * checkout was made, so a second subscription is never sold beside it.
+   */
+  | { kind: "has_subscription" }
   /** The provider could not be reached or refused, and no checkout was made. */
   | { kind: "failed" }
   | { kind: "off" };
@@ -81,18 +91,26 @@ export type CardSetup =
 
 /**
  * How applying a finished card set-up ended.
- * - "changed": the provider says the subscription now charges the new card.
- * - "not_finished": the provider says the set-up did not succeed. Nothing was changed.
- * - "refused": the set-up is not this buyer's, is not one this code made, or there is no
- *   subscription to give it to. Nothing was changed.
- * - "not_confirmed": the provider could not be read or did not answer. Nothing more is sent;
- *   the provider's own delivery about the set-up applies it later (the webhook).
+ * - "changed": the provider says the subscription's card is this set-up's, by this call or an
+ *   earlier one for the same set-up.
+ * - "not_finished": the provider says the set-up failed or was never confirmed. Nothing was
+ *   changed by this call.
+ * - "refused": the set-up is not the one the card page last made for this buyer, is not this
+ *   buyer's at the provider, or there is no subscription to give it to; or the provider refused.
+ *   Nothing was changed by this call.
+ * - "not_confirmed": the set-up is still being confirmed at the provider, or the provider could
+ *   not be read or did not answer. The provider's own delivery about the set-up applies it later
+ *   (the webhook), after reading what the subscription's card is.
  */
 export type CardApplied = "changed" | "not_finished" | "refused" | "not_confirmed" | "off";
 
 export interface PlanManagement {
   planBilling(customerId: string): Promise<PlanBilling>;
-  /** Plus ends at the end of the paid period. One request to the provider, then its present state. */
+  /**
+   * Cancels Plus: at the end of the paid period for a subscription that gives Plus, and at once
+   * for one whose payment is overdue, so the provider stops trying to collect it. One request to
+   * the provider, then its present state.
+   */
   cancelAtPeriodEnd(customerId: string): Promise<PlanChangeOutcome>;
   /** Undoes that before the period ends. One request to the provider, then its present state. */
   resume(customerId: string): Promise<PlanChangeOutcome>;
@@ -102,7 +120,11 @@ export interface PlanManagement {
    * to housekeeping where one was started.
    */
   refresh(customerId: string): Promise<boolean>;
-  /** A checkout for Plus for the buyer's bound provider customer, as the texted link makes one. */
+  /**
+   * A checkout for Plus for the buyer's bound provider customer: the one the texted link opens.
+   * While an earlier checkout of this buyer's can still be paid, that one is answered again, so
+   * there is never a second payable one.
+   */
   plusCheckout(customerId: string): Promise<PlusCheckout>;
   /** Starts a card set-up at the provider for the buyer's bound provider customer. */
   cardSetup(customerId: string): Promise<CardSetup>;

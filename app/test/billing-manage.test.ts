@@ -1,7 +1,8 @@
 // Managing Plus on the account page (docs/billing.md, "Managing Plus on the account page"):
-// cancel and keep, the checkout from the page, the card set-up and its card, and the provider's
-// delivery about a set-up. Everything goes through the stand-in payment provider and PGlite;
-// nothing reaches the network.
+// cancel and keep, a payment overdue cancelled at once, the one checkout for Plus from the page
+// and the chat, the card set-up and its card, the provider's delivery about a set-up, and the
+// rule that no stale answer authorises a write. Everything goes through the stand-in payment
+// provider and PGlite; nothing reaches the network.
 
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,10 +10,14 @@ import { FakePayments, PaymentsError, type StandInPresent } from "../src/billing
 import {
   ACCOUNT_CHECKOUT_RETURN,
   Billing,
+  CHANGE_CLAIM_SECONDS,
+  OVERDUE_NO_CHECKOUT,
   RECONCILE_FIRST_MINUTES,
+  refusedByProvider,
 } from "../src/billing/service.js";
 import { backToFreeText, nowPlusText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
+import { idempotencyKey } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
 import { billingAccounts, customers } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
@@ -23,6 +28,7 @@ const NOW_PLUS_TEXT = nowPlusText(DEFAULTS);
 const BACK_TO_FREE_TEXT = backToFreeText(DEFAULTS);
 /** When the stand-in's paid period ends, unless a test says otherwise. */
 const PERIOD_END = new Date("2026-12-28T15:00:00.000Z");
+const KEY = "pk_test_standin";
 
 let database: Database;
 beforeEach(async () => {
@@ -58,6 +64,13 @@ async function plusBuyer(
   fake(h).present.set(bought.cus, plusState(sub));
   expect(await h.ambaron.billing.refresh(bought.customerId)).toBe(true);
   expect(h.messaging.bodies(bought.phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+  return bought;
+}
+
+/** A bound buyer on Free whom the provider says has no subscription. */
+async function freeBuyer(h: Harness): Promise<{ phone: string; customerId: string; cus: string }> {
+  const bought = await boundBuyer(h);
+  fake(h).present.set(bought.cus, { plan: "free", providerSubscriptionId: null, status: "none" });
   return bought;
 }
 
@@ -103,6 +116,61 @@ function billingWith(
 }
 
 const refusal = () => new PaymentsError("Stripe refused the request", { status: 400, code: 4 });
+const tooMany = () => new PaymentsError("Stripe refused the request", { status: 429 });
+const noAnswer = () => new PaymentsError("Stripe could not be reached or did not answer in time");
+const inMinutes = (h: Harness, minutes: number) =>
+  new Date(h.clock.now().getTime() + minutes * 60_000);
+
+/** A gate a test opens: `entered` once the held call is inside it, `release` to let it go on. */
+function gate() {
+  let release: () => void = () => {};
+  const opened = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let enter: () => void = () => {};
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  return { opened, release, entered, enter };
+}
+
+async function deliver(h: Harness, event: unknown) {
+  const signed = fake(h).signedDelivery(event, h.clock.now());
+  return h.ambaron.http.request("/webhooks/stripe", {
+    method: "POST",
+    headers: { "content-type": "application/json", "stripe-signature": signed.signature },
+    body: signed.body,
+  });
+}
+
+let deliveries = 0;
+/**
+ * Runs `act` with its first ask of the provider held after the provider answered, and while it
+ * is held, has the provider's delivery about the buyer start a later ask and apply its answer.
+ * So the held answer is one a later ask has passed when it comes back.
+ */
+async function overtaken<T>(h: Harness, cus: string, act: () => Promise<T>): Promise<T> {
+  const payments = fake(h);
+  const real = payments.presentState.bind(payments);
+  const held = gate();
+  vi.spyOn(payments, "presentState").mockImplementationOnce(async (input) => {
+    const answer = await real(input);
+    held.enter();
+    await held.opened;
+    return answer;
+  });
+  const pending = act();
+  await held.entered;
+  deliveries += 1;
+  const answer = await deliver(h, {
+    id: `evt_meanwhile${deliveries}`,
+    type: "customer.subscription.updated",
+    data: { object: { id: "sub_any1", customer: cus, status: "active" } },
+  });
+  expect(await answer.json()).toEqual({ status: "received" });
+  held.release();
+  return pending;
+}
 
 describe("cancelling Plus at the period's end, and keeping it", () => {
   it("sets the flag at the provider, stores both facts, and changes no plan and sends no text", async () => {
@@ -115,6 +183,7 @@ describe("cancelling Plus at the period's end, and keeping it", () => {
       endsAtPeriodEnd: false,
       periodEndsAt: PERIOD_END,
       cardForm: false,
+      checking: false,
     });
 
     expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("done");
@@ -123,7 +192,12 @@ describe("cancelling Plus at the period's end, and keeping it", () => {
     ]);
     expect(await stored(h, customerId)).toMatchObject({
       plan: "plus",
-      row: { endsAtPeriodEnd: true, periodEndsAt: PERIOD_END, reconcileDueAt: null },
+      row: {
+        endsAtPeriodEnd: true,
+        periodEndsAt: PERIOD_END,
+        reconcileDueAt: null,
+        changePendingUntil: null,
+      },
     });
     expect(await h.ambaron.billing.planBilling(customerId)).toMatchObject({
       endsAtPeriodEnd: true,
@@ -182,6 +256,7 @@ describe("cancelling Plus at the period's end, and keeping it", () => {
     expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("nothing_to_change");
     expect(await h.ambaron.billing.resume(customerId)).toBe("nothing_to_change");
     expect(fake(h).endRequests).toEqual([]);
+    expect(fake(h).cancelRequests).toEqual([]);
     expect(await stored(h, customerId)).toMatchObject({
       plan: "free",
       row: { status: "canceled", endsAtPeriodEnd: true },
@@ -206,20 +281,22 @@ describe("cancelling Plus at the period's end, and keeping it", () => {
       endsAtPeriodEnd: false,
       periodEndsAt: undefined,
       cardForm: false,
+      checking: false,
     });
     expect(fake(h).presentAsked).toEqual([]);
     expect(fake(h).endRequests).toEqual([]);
   });
 
-  it("sends nothing when the provider cannot be asked first, and leaves an ask owed", async () => {
+  it("sends nothing when the provider cannot be asked first, leaves an ask owed and its claim released", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { customerId } = await plusBuyer(h);
     fake(h).failing = true;
     expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("not_reached");
     expect(fake(h).endRequests).toEqual([]);
-    expect((await stored(h, customerId)).row?.reconcileDueAt).toEqual(
-      new Date(h.clock.now().getTime() + RECONCILE_FIRST_MINUTES * 60_000),
-    );
+    expect((await stored(h, customerId)).row).toMatchObject({
+      reconcileDueAt: inMinutes(h, RECONCILE_FIRST_MINUTES),
+      changePendingUntil: null,
+    });
   });
 
   it("answers refused for the provider's refusal, sends it once, and asks once more", async () => {
@@ -233,7 +310,27 @@ describe("cancelling Plus at the period's end, and keeping it", () => {
     expect((await stored(h, customerId)).row).toMatchObject({
       endsAtPeriodEnd: false,
       reconcileDueAt: null,
+      changePendingUntil: null,
     });
+  });
+
+  it("takes a 408, 409 or 429 as an answer not had, never as a refusal", async () => {
+    for (const status of [400, 401, 402, 403, 404]) {
+      expect(refusedByProvider(new PaymentsError("x", { status })), String(status)).toBe(true);
+    }
+    for (const status of [408, 409, 429, 500, 502, undefined]) {
+      expect(refusedByProvider(new PaymentsError("x", { status })), String(status)).toBe(false);
+    }
+    expect(refusedByProvider(new Error("not the adapter's"))).toBe(false);
+
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId } = await plusBuyer(h);
+    vi.spyOn(fake(h), "setEndAtPeriodEnd").mockRejectedValueOnce(tooMany());
+    expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("not_confirmed");
+    // It may yet have taken: an ask stays owed.
+    expect((await stored(h, customerId)).row?.reconcileDueAt).toEqual(
+      inMinutes(h, RECONCILE_FIRST_MINUTES),
+    );
   });
 
   it("finds out a request whose answer was lost by asking: done when it took, sent exactly once", async () => {
@@ -242,16 +339,44 @@ describe("cancelling Plus at the period's end, and keeping it", () => {
     fake(h).loseNext = { call: "setEndAtPeriodEnd", took: true };
     expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("done");
     expect(fake(h).endRequests).toHaveLength(1);
-    expect((await stored(h, customerId)).row).toMatchObject({ endsAtPeriodEnd: true });
+    expect((await stored(h, customerId)).row).toMatchObject({
+      endsAtPeriodEnd: true,
+      reconcileDueAt: null,
+    });
   });
 
-  it("answers not_confirmed for a request lost before it took, sent exactly once and never again", async () => {
+  it("answers not_confirmed for a request lost before it took, sent exactly once, and leaves an ask owed", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { customerId } = await plusBuyer(h);
     fake(h).loseNext = { call: "setEndAtPeriodEnd", took: false };
     expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("not_confirmed");
     expect(fake(h).endRequests).toHaveLength(1);
-    expect((await stored(h, customerId)).row).toMatchObject({ endsAtPeriodEnd: false });
+    expect((await stored(h, customerId)).row).toMatchObject({
+      endsAtPeriodEnd: false,
+      reconcileDueAt: inMinutes(h, RECONCILE_FIRST_MINUTES),
+    });
+  });
+
+  it("keeps an ask owed when a request that timed out lands after the read that said not, and housekeeping stores it", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus } = await plusBuyer(h);
+    const payments = fake(h);
+    // The request times out at our end, and the read after it says the subscription renews.
+    vi.spyOn(payments, "setEndAtPeriodEnd").mockRejectedValueOnce(noAnswer());
+    expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("not_confirmed");
+    expect((await stored(h, customerId)).row).toMatchObject({
+      endsAtPeriodEnd: false,
+      reconcileDueAt: inMinutes(h, RECONCILE_FIRST_MINUTES),
+    });
+    // Then it lands at Stripe.
+    payments.present.set(cus, plusState("sub_live1", { endsAtPeriodEnd: true }));
+    h.clock.advanceMinutes(RECONCILE_FIRST_MINUTES);
+    expect(await h.ambaron.billing.reconcile()).toEqual({ asked: 1, applied: 1, postponed: 0 });
+    expect((await stored(h, customerId)).row).toMatchObject({
+      endsAtPeriodEnd: true,
+      reconcileDueAt: null,
+    });
+    expect(payments.endRequests).toEqual([]);
   });
 
   it("answers not_confirmed when the state after cannot be read, and housekeeping then stores the truth", async () => {
@@ -277,50 +402,48 @@ describe("cancelling Plus at the period's end, and keeping it", () => {
     expect(payments.endRequests).toHaveLength(1);
   });
 
-  it("never lets its older answer overwrite a newer one from a delivery that asked meanwhile", async () => {
+  it("sends nothing on a first answer a delivery's later ask has passed", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus } = await plusBuyer(h);
+    expect(await overtaken(h, cus, () => h.ambaron.billing.cancelAtPeriodEnd(customerId))).toBe(
+      "not_reached",
+    );
+    expect(fake(h).endRequests).toEqual([]);
+    expect((await stored(h, customerId)).row).toMatchObject({
+      endsAtPeriodEnd: false,
+      changePendingUntil: null,
+    });
+  });
+
+  it("is not done when the read after it is passed by a later ask, and the newer answer stands", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId, cus } = await plusBuyer(h);
     const payments = fake(h);
     const real = payments.presentState.bind(payments);
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let entered: () => void = () => {};
-    const inside = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
+    const held = gate();
     // The cancel's first ask answers; its second reads "ends at the period's end" and waits.
     vi.spyOn(payments, "presentState")
       .mockImplementationOnce(real)
       .mockImplementationOnce(async (input) => {
         const answer = await real(input);
-        entered();
-        await gate;
+        held.enter();
+        await held.opened;
         return answer;
       });
     const cancelled = h.ambaron.billing.cancelAtPeriodEnd(customerId);
-    await inside;
+    await held.entered;
     // Meanwhile the buyer kept Plus elsewhere, and the provider's delivery about it is handled.
     payments.present.set(cus, plusState("sub_live1", { endsAtPeriodEnd: false }));
-    const signed = payments.signedDelivery(
-      {
-        id: "evt_keptMeanwhile1",
-        type: "customer.subscription.updated",
-        data: { object: { id: "sub_live1", customer: cus, status: "active" } },
-      },
-      h.clock.now(),
-    );
-    const answer = await h.ambaron.http.request("/webhooks/stripe", {
-      method: "POST",
-      headers: { "content-type": "application/json", "stripe-signature": signed.signature },
-      body: signed.body,
+    const answer = await deliver(h, {
+      id: "evt_keptMeanwhile1",
+      type: "customer.subscription.updated",
+      data: { object: { id: "sub_live1", customer: cus, status: "active" } },
     });
     expect(await answer.json()).toEqual({ status: "received" });
     expect((await stored(h, customerId)).row).toMatchObject({ endsAtPeriodEnd: false });
-    release();
-    // The cancel saw its request take; its older answer is dropped, and the newer one stands.
-    expect(await cancelled).toBe("done");
+    held.release();
+    // Its read was passed, so it is not done; its older answer is dropped, and the newer stands.
+    expect(await cancelled).toBe("not_confirmed");
     expect((await stored(h, customerId)).row).toMatchObject({
       endsAtPeriodEnd: false,
       reconcileDueAt: null,
@@ -328,10 +451,173 @@ describe("cancelling Plus at the period's end, and keeping it", () => {
     expect(payments.endRequests).toHaveLength(1);
     expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
   });
+
+  it("is not done when the read after it names another subscription with the flag as asked", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId } = await plusBuyer(h);
+    const payments = fake(h);
+    const real = payments.presentState.bind(payments);
+    vi.spyOn(payments, "presentState").mockImplementationOnce(real).mockResolvedValueOnce({
+      plan: "plus",
+      providerSubscriptionId: "sub_other1",
+      status: "active",
+      endsAtPeriodEnd: true,
+      periodEndsAt: PERIOD_END,
+    });
+    expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("not_confirmed");
+    expect(payments.endRequests).toEqual([
+      expect.objectContaining({ providerSubscriptionId: "sub_live1", end: true }),
+    ]);
+  });
+
+  it("sends nothing for a press while another change is in flight, and takes the next once it ends", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId } = await plusBuyer(h);
+    const payments = fake(h);
+    const real = payments.setEndAtPeriodEnd.bind(payments);
+    const held = gate();
+    // The cancel's request is on its way and its answer late: the buyer presses Keep meanwhile.
+    vi.spyOn(payments, "setEndAtPeriodEnd").mockImplementationOnce(async (input) => {
+      held.enter();
+      await held.opened;
+      return real(input);
+    });
+    const cancelled = h.ambaron.billing.cancelAtPeriodEnd(customerId);
+    await held.entered;
+    const asked = payments.presentAsked.length;
+    expect(await h.ambaron.billing.resume(customerId)).toBe("not_reached");
+    expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("not_reached");
+    // Not even an ask: the claim is taken before anything.
+    expect(payments.presentAsked).toHaveLength(asked);
+    held.release();
+    expect(await cancelled).toBe("done");
+    expect(payments.endRequests.map((request) => request.end)).toEqual([true]);
+    expect((await stored(h, customerId)).row?.changePendingUntil).toBeNull();
+    // Now the press goes through, and the buyer's last choice is the provider's.
+    expect(await h.ambaron.billing.resume(customerId)).toBe("done");
+    expect(payments.endRequests.map((request) => request.end)).toEqual([true, false]);
+    expect((await stored(h, customerId)).row).toMatchObject({ endsAtPeriodEnd: false });
+  });
+
+  it("lets a claim left by a worker that stopped run out after its time", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId } = await plusBuyer(h);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(billingAccounts)
+        .set({
+          changePendingUntil: new Date(h.clock.now().getTime() + CHANGE_CLAIM_SECONDS * 1000),
+        })
+        .where(eq(billingAccounts.customerId, customerId)),
+    );
+    expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("not_reached");
+    expect(fake(h).endRequests).toEqual([]);
+    h.clock.advanceMinutes(1);
+    expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("done");
+    expect(fake(h).endRequests).toHaveLength(1);
+  });
 });
 
-describe("Plus bought from the account page", () => {
-  it("makes a checkout for a bound Free buyer, sending them back to the account's own paths", async () => {
+describe("a subscription whose payment is overdue", () => {
+  for (const status of ["past_due", "unpaid"]) {
+    it(`cancels a ${status} one at once, so the provider stops collecting it, and never keeps it`, async () => {
+      const h = harness(database, { script: replyOnce("hi") });
+      const { phone, customerId, cus } = await boundBuyer(h);
+      fake(h).present.set(cus, {
+        plan: "free",
+        providerSubscriptionId: "sub_due1",
+        status,
+        periodEndsAt: PERIOD_END,
+      });
+      expect(await h.ambaron.billing.resume(customerId)).toBe("nothing_to_change");
+      expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("done");
+      expect(fake(h).cancelRequests).toEqual([
+        { providerCustomerId: cus, providerSubscriptionId: "sub_due1" },
+      ]);
+      expect(fake(h).endRequests).toEqual([]);
+      expect(await stored(h, customerId)).toMatchObject({
+        plan: "free",
+        row: { providerSubscriptionId: "sub_due1", status: "canceled", changePendingUntil: null },
+      });
+      // Pressed again: nothing left to cancel.
+      expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("nothing_to_change");
+      expect(fake(h).cancelRequests).toHaveLength(1);
+      expect(h.messaging.bodies(phone)).toEqual(["hi"]);
+    });
+  }
+
+  it("finds out a cancel at once whose answer was lost by asking, and refuses on a refusal", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus } = await boundBuyer(h);
+    const due = { plan: "free" as const, providerSubscriptionId: "sub_due1", status: "past_due" };
+    fake(h).present.set(cus, due);
+    fake(h).loseNext = { call: "cancelNow", took: false };
+    expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("not_confirmed");
+    expect(fake(h).cancelRequests).toHaveLength(1);
+    expect((await stored(h, customerId)).row?.reconcileDueAt).toEqual(
+      inMinutes(h, RECONCILE_FIRST_MINUTES),
+    );
+    vi.spyOn(fake(h), "cancelNow").mockRejectedValueOnce(refusal());
+    expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("refused");
+    fake(h).loseNext = { call: "cancelNow", took: true };
+    expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("done");
+    expect((await stored(h, customerId)).row).toMatchObject({ status: "canceled" });
+  });
+
+  for (const status of ["past_due", "unpaid"]) {
+    it(`gives the chat no checkout beside a stored ${status} one, in fixed words, asking nothing of the provider`, async () => {
+      const h = harness(database, { script: replyOnce("hi") });
+      const { phone, customerId, cus } = await boundBuyer(h);
+      expect(await h.ambaron.billing.overdue(customerId)).toBe(false);
+      fake(h).present.set(cus, { plan: "free", providerSubscriptionId: "sub_due1", status });
+      expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+      expect(await stored(h, customerId)).toMatchObject({ plan: "free", row: { status } });
+      expect(await h.ambaron.billing.overdue(customerId)).toBe(true);
+
+      const asked = fake(h).presentAsked.length;
+      const customersAsked = fake(h).customersAsked.length;
+      await expect(h.ambaron.billing.sealedCheckout(customerId, "chat")).rejects.toThrow(
+        new PaymentsError(OVERDUE_NO_CHECKOUT),
+      );
+      expect(fake(h).presentAsked).toHaveLength(asked);
+      expect(fake(h).customersAsked).toHaveLength(customersAsked);
+      expect(fake(h).checkoutsAsked).toEqual([]);
+      expect(fake(h).checkouts).toEqual([]);
+      expect(h.messaging.bodies(phone)).toEqual(["hi"]);
+
+      // Once it is cancelled, the stored status is no longer overdue, and Plus can be bought.
+      expect(await h.ambaron.billing.cancelAtPeriodEnd(customerId)).toBe("done");
+      expect(await h.ambaron.billing.overdue(customerId)).toBe(false);
+      fake(h).present.set(cus, { plan: "free", providerSubscriptionId: null, status: "none" });
+      expect(h.ambaron.vault.open(await h.ambaron.billing.sealedCheckout(customerId, "chat"))).toBe(
+        fake(h).checkouts[0]?.url,
+      );
+    });
+  }
+
+  it("is never overdue with payments off, or for a Plus or a cancelled subscription", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus } = await boundBuyer(h);
+    for (const state of [
+      plusState("sub_live1"),
+      { plan: "free" as const, providerSubscriptionId: "sub_gone1", status: "canceled" },
+    ]) {
+      fake(h).present.set(cus, state);
+      expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+      expect(await h.ambaron.billing.overdue(customerId), state.status).toBe(false);
+    }
+    fake(h).present.set(cus, {
+      plan: "free",
+      providerSubscriptionId: "sub_due1",
+      status: "past_due",
+    });
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    expect(await billingWith(h, { payments: undefined }).overdue(customerId)).toBe(false);
+  });
+});
+
+describe("one checkout for Plus, from the page and the chat alike", () => {
+  it("makes a checkout for a bound Free buyer with the account's own paths, and answers a second press with the same one", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const phone = newPhone();
     await h.text(phone, "hello");
@@ -345,30 +631,151 @@ describe("Plus bought from the account page", () => {
     expect(checkout).toMatchObject({
       customerRef: customerId,
       providerCustomerId: cus,
+      idempotencyKey: idempotencyKey("plus-checkout", customerId, cus, "first"),
       returnTo: { successPath: "/account/plus/done", cancelPath: "/account" },
     });
     expect(ACCOUNT_CHECKOUT_RETURN).toEqual({
       successPath: "/account/plus/done",
       cancelPath: "/account",
     });
+    expect((await stored(h, customerId)).row).toMatchObject({
+      plusCheckoutId: checkout?.sessionId,
+      plusCheckoutExpiresAt: checkout?.expiresAt,
+    });
     expect(fake(h).customersAsked).toHaveLength(1);
-    // A second press is a checkout of its own, with a key of its own.
-    await h.ambaron.billing.plusCheckout(customerId);
-    expect(fake(h).checkouts).toHaveLength(2);
-    expect(fake(h).checkouts[0]?.idempotencyKey).not.toBe(fake(h).checkouts[1]?.idempotencyKey);
+    // A second press: the first can still be paid, so it is answered again, after asking.
+    expect(await h.ambaron.billing.plusCheckout(customerId)).toEqual(made);
+    expect(fake(h).checkouts).toHaveLength(1);
+    expect(fake(h).checkoutsAsked).toEqual([checkout?.sessionId]);
     expect((await stored(h, customerId)).plan).toBe("free");
     expect(h.messaging.bodies(phone)).toEqual(["hi"]);
   });
 
-  it("makes no checkout for a buyer the provider says has Plus, and stores Plus with one welcome text", async () => {
+  it("gives the chat's link and the page the one payable checkout, whichever asks first", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const first = await freeBuyer(h);
+    const page = await h.ambaron.billing.plusCheckout(first.customerId);
+    const texted = h.ambaron.vault.open(
+      await h.ambaron.billing.sealedCheckout(first.customerId, "a text's key"),
+    );
+    expect(page).toEqual({ kind: "page", url: texted });
+
+    const second = await freeBuyer(h);
+    const chat = h.ambaron.vault.open(
+      await h.ambaron.billing.sealedCheckout(second.customerId, "one key"),
+    );
+    expect(
+      h.ambaron.vault.open(await h.ambaron.billing.sealedCheckout(second.customerId, "another")),
+    ).toBe(chat);
+    expect(await h.ambaron.billing.plusCheckout(second.customerId)).toEqual({
+      kind: "page",
+      url: chat,
+    });
+    expect(fake(h).checkouts).toHaveLength(2);
+  });
+
+  it("asks the provider for the same new checkout when two asks come at once", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId } = await freeBuyer(h);
+    const payments = fake(h);
+    const real = payments.createCheckout.bind(payments);
+    // Both have read that none is stored before either asks the provider for one.
+    let asked = 0;
+    const both = gate();
+    vi.spyOn(payments, "createCheckout").mockImplementation(async (input) => {
+      asked += 1;
+      if (asked === 2) {
+        both.release();
+      }
+      await both.opened;
+      return real(input);
+    });
+    const [one, two] = await Promise.all([
+      h.ambaron.billing.sealedCheckout(customerId, "one"),
+      h.ambaron.billing.sealedCheckout(customerId, "two"),
+    ]);
+    expect(asked).toBe(2);
+    expect(payments.checkouts).toHaveLength(1);
+    const url = payments.checkouts[0]?.url;
+    expect(h.ambaron.vault.open(one)).toBe(url);
+    expect(h.ambaron.vault.open(two)).toBe(url);
+    expect((await stored(h, customerId)).row?.plusCheckoutId).toBe(
+      payments.checkouts[0]?.sessionId,
+    );
+  });
+
+  it("makes none when the last one was completed, and tells the chat in fixed words", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { phone, customerId, cus } = await freeBuyer(h);
+    const made = await h.ambaron.billing.plusCheckout(customerId);
+    const session = fake(h).checkouts[0]?.sessionId ?? "";
+    expect(made.kind).toBe("page");
+    // Paid, and the provider has not yet said so in the plan's answer: the checkout says it.
+    fake(h).checkoutStates.set(session, "complete");
+    expect(await h.ambaron.billing.plusCheckout(customerId)).toEqual({ kind: "has_subscription" });
+    await expect(h.ambaron.billing.sealedCheckout(customerId, "chat")).rejects.toThrow(
+      "the buyer's last checkout for Plus was completed",
+    );
+    expect(fake(h).checkouts).toHaveLength(1);
+    // Asked for after it, so the subscription it made is applied as soon as the provider says.
+    fake(h).present.set(cus, plusState("sub_paid1"));
+    await expect(h.ambaron.billing.sealedCheckout(customerId, "chat")).rejects.toThrow(
+      "the buyer's last checkout for Plus was completed",
+    );
+    expect((await stored(h, customerId)).plan).toBe("plus");
+    expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+  });
+
+  it("replaces one the provider says expired, with a key made from the one it replaces", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus } = await freeBuyer(h);
+    await h.ambaron.billing.plusCheckout(customerId);
+    const old = fake(h).checkouts[0]?.sessionId ?? "";
+    fake(h).checkoutStates.set(old, "expired");
+    const made = await h.ambaron.billing.plusCheckout(customerId);
+    expect(fake(h).checkouts).toHaveLength(2);
+    const fresh = fake(h).checkouts[1];
+    expect(made).toEqual({ kind: "page", url: fresh?.url });
+    expect(fresh?.idempotencyKey).toBe(idempotencyKey("plus-checkout", customerId, cus, old));
+    expect((await stored(h, customerId)).row?.plusCheckoutId).toBe(fresh?.sessionId);
+  });
+
+  it("replaces one whose stored time has passed without asking about it", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId } = await freeBuyer(h);
+    fake(h).now = () => h.clock.now();
+    await h.ambaron.billing.plusCheckout(customerId);
+    h.clock.advanceMinutes(fake(h).checkoutLifeMinutes + 1);
+    await h.ambaron.billing.plusCheckout(customerId);
+    expect(fake(h).checkouts).toHaveLength(2);
+    expect(fake(h).checkoutsAsked).toEqual([]);
+  });
+
+  it("makes none blind when the last one cannot be read", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId } = await freeBuyer(h);
+    await h.ambaron.billing.plusCheckout(customerId);
+    vi.spyOn(fake(h), "readCheckout").mockRejectedValue(noAnswer());
+    expect(await h.ambaron.billing.plusCheckout(customerId)).toEqual({ kind: "failed" });
+    await expect(h.ambaron.billing.sealedCheckout(customerId, "chat")).rejects.toThrow(
+      "Stripe could not be reached or did not answer in time",
+    );
+    expect(fake(h).checkouts).toHaveLength(1);
+  });
+
+  it("makes none for a buyer the provider says has Plus, or owes a payment, and stores what it says", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId, cus } = await boundBuyer(h);
     fake(h).present.set(cus, plusState("sub_paid1"));
-    expect(await h.ambaron.billing.plusCheckout(customerId)).toEqual({ kind: "already_plus" });
-    expect(await h.ambaron.billing.plusCheckout(customerId)).toEqual({ kind: "already_plus" });
-    expect(fake(h).checkouts).toEqual([]);
+    expect(await h.ambaron.billing.plusCheckout(customerId)).toEqual({ kind: "has_subscription" });
+    expect(await h.ambaron.billing.plusCheckout(customerId)).toEqual({ kind: "has_subscription" });
     expect((await stored(h, customerId)).plan).toBe("plus");
     expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+    // Its payment failed: Free, and still collectable, so no second subscription is sold.
+    fake(h).present.set(cus, plusState("sub_paid1", { plan: "free", status: "past_due" }));
+    expect(await h.ambaron.billing.plusCheckout(customerId)).toEqual({ kind: "has_subscription" });
+    expect((await stored(h, customerId)).row?.status).toBe("past_due");
+    expect(fake(h).checkouts).toEqual([]);
   });
 
   it("answers off with payments off, and failed with the provider down, making nothing", async () => {
@@ -397,12 +804,11 @@ describe("Plus bought from the account page", () => {
     vi.spyOn(fake(h), "createCheckout").mockRejectedValueOnce(refusal());
     expect(await h.ambaron.billing.plusCheckout(customerId)).toEqual({ kind: "failed" });
     expect(fake(h).checkouts).toEqual([]);
+    expect((await stored(h, customerId)).row?.plusCheckoutId).toBeNull();
   });
 });
 
 describe("the card set-up and its card", () => {
-  const KEY = "pk_test_standin";
-
   it("is offered only with payments on and a publishable key, and for a subscription whose card can change", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const phone = newPhone();
@@ -446,42 +852,83 @@ describe("the card set-up and its card", () => {
         status: "requires_payment_method",
         ours: true,
       });
+      // The one set-up that can be applied for the buyer, with nothing applied yet.
+      expect((await stored(h, customerId)).row).toMatchObject({
+        cardSetupId: ready.setupId,
+        cardSetupAppliedAt: null,
+      });
     }
     vi.spyOn(fake(h), "createCardSetup").mockRejectedValueOnce(refusal());
     expect(await billing.cardSetup(customerId)).toEqual({ kind: "failed" });
   });
 
-  /** A Plus buyer with a set-up made for them and the card taken on the provider's fields. */
-  async function finishedSetup(h: Harness) {
-    const bought = await plusBuyer(h);
-    const ready = await billingWith(h, { publishableKey: KEY }).cardSetup(bought.customerId);
+  /** A set-up made for this buyer by the card page, and the card taken on the provider's fields. */
+  async function setupFor(h: Harness, customerId: string, card = "pm_new1") {
+    const ready = await billingWith(h, { publishableKey: KEY }).cardSetup(customerId);
     if (ready.kind !== "ready") {
       throw new Error("the set-up should be ready");
     }
-    fake(h).finishCardSetup(ready.setupId, "pm_new1");
-    return { ...bought, setupId: ready.setupId };
+    fake(h).finishCardSetup(ready.setupId, card);
+    return ready.setupId;
   }
 
-  it("gives the subscription the new card, and doing it twice ends changed and changes nothing more", async () => {
+  /** A Plus buyer with a set-up made for them and the card taken on the provider's fields. */
+  async function finishedSetup(h: Harness) {
+    const bought = await plusBuyer(h);
+    return { ...bought, setupId: await setupFor(h, bought.customerId) };
+  }
+
+  it("gives the subscription the new card once, and a second call for it asks nothing", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { phone, customerId, cus, setupId } = await finishedSetup(h);
     expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("changed");
     expect(fake(h).subscriptionCards.get("sub_live1")).toBe("pm_new1");
+    expect((await stored(h, customerId)).row?.cardSetupAppliedAt).toEqual(h.clock.now());
+    const read = vi.spyOn(fake(h), "readCardSetup");
+    const asked = fake(h).presentAsked.length;
     expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("changed");
+    expect(read).not.toHaveBeenCalled();
+    expect(fake(h).presentAsked).toHaveLength(asked);
     expect(fake(h).cardRequests).toEqual([
       { providerCustomerId: cus, providerSubscriptionId: "sub_live1", paymentMethodId: "pm_new1" },
-      { providerCustomerId: cus, providerSubscriptionId: "sub_live1", paymentMethodId: "pm_new1" },
     ]);
-    expect(fake(h).subscriptionCards.get("sub_live1")).toBe("pm_new1");
     expect(h.messaging.bodies(phone)).toEqual(["hi", NOW_PLUS_TEXT]);
+  });
+
+  it("never applies a set-up the card page made before its last, so an old card is never restored", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId } = await plusBuyer(h);
+    const cardA = await setupFor(h, customerId, "pm_cardA1");
+    const cardB = await setupFor(h, customerId, "pm_cardB1");
+    expect(await h.ambaron.billing.applyCard(customerId, cardB)).toBe("changed");
+    const read = vi.spyOn(fake(h), "readCardSetup");
+    // A's form sent again, or its delivery late: refused before anything is asked.
+    expect(await h.ambaron.billing.applyCard(customerId, cardA)).toBe("refused");
+    expect(read).not.toHaveBeenCalled();
+    expect(fake(h).subscriptionCards.get("sub_live1")).toBe("pm_cardB1");
+    expect(fake(h).cardRequests).toHaveLength(1);
+  });
+
+  it("refuses a set-up of another buyer's, or one whose tag names another buyer", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, setupId } = await finishedSetup(h);
+    const other = await plusBuyer(h, "sub_other1");
+    const theirs = await setupFor(h, other.customerId);
+    expect(await h.ambaron.billing.applyCard(customerId, theirs)).toBe("refused");
+    expect(await h.ambaron.billing.applyCard(other.customerId, setupId)).toBe("refused");
+    // Our own set-up, but its tag says it was made for someone else.
+    const tagged = fake(h).cardSetups.get(setupId);
+    if (!tagged) {
+      throw new Error("the set-up should be kept");
+    }
+    fake(h).cardSetups.set(setupId, { ...tagged, customerRef: other.customerId });
+    expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("refused");
+    expect(fake(h).cardRequests).toEqual([]);
   });
 
   it("answers each outcome of a set-up that cannot be applied, and gives no card", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { customerId, cus, setupId } = await finishedSetup(h);
-    const other = await boundBuyer(h);
-    // Payments off; a buyer with no provider customer; an id not in a set-up's shape; one the
-    // provider does not know.
     expect(await billingWith(h, { payments: undefined }).applyCard(customerId, setupId)).toBe(
       "off",
     );
@@ -489,26 +936,26 @@ describe("the card set-up and its card", () => {
     await h.text(stranger, "hello");
     const unbound = (await h.scopeFor(stranger)).customerId;
     expect(await h.ambaron.billing.applyCard(unbound, setupId)).toBe("refused");
-    for (const odd of ["pm_new1", "seti_1/../x", "", "seti_"]) {
+    for (const odd of ["pm_new1", "seti_1/../x", "", "seti_", "seti_unknown1"]) {
       expect(await h.ambaron.billing.applyCard(customerId, odd), odd).toBe("refused");
     }
-    expect(await h.ambaron.billing.applyCard(customerId, "seti_unknown1")).toBe("refused");
-    // Another buyer's set-up.
-    expect(await h.ambaron.billing.applyCard(other.customerId, setupId)).toBe("refused");
-    // Not tagged as ours.
     const tagged = fake(h).cardSetups.get(setupId);
     if (!tagged) {
       throw new Error("the set-up should be kept");
     }
+    // Not tagged as ours.
     fake(h).cardSetups.set(setupId, { ...tagged, ours: false });
     expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("refused");
-    // Not finished.
-    fake(h).cardSetups.set(setupId, {
-      ...tagged,
-      status: "requires_action",
-      paymentMethodId: null,
-    });
-    expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("not_finished");
+    // Still being confirmed at the provider: its delivery applies it.
+    for (const status of ["processing", "requires_action", "requires_confirmation"]) {
+      fake(h).cardSetups.set(setupId, { ...tagged, status, paymentMethodId: null });
+      expect(await h.ambaron.billing.applyCard(customerId, setupId), status).toBe("not_confirmed");
+    }
+    // Failed, or never given a card.
+    for (const status of ["requires_payment_method", "canceled"]) {
+      fake(h).cardSetups.set(setupId, { ...tagged, status, paymentMethodId: null });
+      expect(await h.ambaron.billing.applyCard(customerId, setupId), status).toBe("not_finished");
+    }
     fake(h).cardSetups.set(setupId, tagged);
     // No subscription whose card can change.
     fake(h).present.set(cus, {
@@ -523,51 +970,57 @@ describe("the card set-up and its card", () => {
     expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("refused");
     expect(fake(h).subscriptionCards.size).toBe(0);
     expect(fake(h).cardRequests).toEqual([]);
+    expect((await stored(h, customerId)).row?.cardSetupAppliedAt).toBeNull();
   });
 
-  it("answers not_confirmed whenever the provider cannot be read or its answer is lost, and sends nothing twice", async () => {
+  it("writes nothing when the subscription already charges the set-up's card", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, setupId } = await finishedSetup(h);
+    fake(h).subscriptionCards.set("sub_live1", "pm_new1");
+    expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("changed");
+    expect(fake(h).cardRequests).toEqual([]);
+    expect((await stored(h, customerId)).row?.cardSetupAppliedAt).not.toBeNull();
+  });
+
+  it("finds out a card request whose answer was lost by reading the card, and writes only when it is not set", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { customerId, setupId } = await finishedSetup(h);
     const payments = fake(h);
-    // The set-up cannot be read.
+    // The set-up cannot be read, or answers 429.
     payments.failing = true;
     expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("not_confirmed");
     payments.failing = false;
+    vi.spyOn(payments, "readCardSetup").mockRejectedValueOnce(tooMany());
+    expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("not_confirmed");
     // The plan cannot be asked for after it.
     vi.spyOn(payments, "presentState").mockRejectedValueOnce(
       new PaymentsError("the stand-in payment provider cannot say"),
     );
     expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("not_confirmed");
+    // The subscription's card cannot be read first.
+    vi.spyOn(payments, "readSubscriptionCard").mockRejectedValueOnce(tooMany());
+    expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("not_confirmed");
     expect(payments.cardRequests).toEqual([]);
-    // The card's request is lost before it took: sent once, and not again.
+    // Lost before it took: sent once, and the read after it finds no change.
     payments.loseNext = { call: "setSubscriptionCard", took: false };
     expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("not_confirmed");
     expect(payments.cardRequests).toHaveLength(1);
-    expect(payments.subscriptionCards.size).toBe(0);
-    // Lost after it took: still not known here, and the delivery or the next press finds it.
+    // Lost after it took: the read after it finds the card set.
     payments.loseNext = { call: "setSubscriptionCard", took: true };
-    expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("not_confirmed");
+    expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("changed");
     expect(payments.cardRequests).toHaveLength(2);
+    expect(payments.subscriptionCards.get("sub_live1")).toBe("pm_new1");
+    // A 429 on the write of a newer set-up is not a refusal: what it did is read.
+    const newer = await setupFor(h, customerId, "pm_new2");
+    vi.spyOn(payments, "setSubscriptionCard").mockRejectedValueOnce(tooMany());
+    expect(await h.ambaron.billing.applyCard(customerId, newer)).toBe("not_confirmed");
     expect(payments.subscriptionCards.get("sub_live1")).toBe("pm_new1");
   });
 });
 
 describe("the provider's delivery about a card set-up", () => {
-  const KEY = "pk_test_standin";
-
   function setupDelivery(h: Harness, object: Record<string, unknown>, id = "evt_setup1") {
-    return fake(h).signedDelivery(
-      { id, type: "setup_intent.succeeded", data: { object } },
-      h.clock.now(),
-    );
-  }
-
-  async function post(h: Harness, signed: { body: string; signature: string }) {
-    return h.ambaron.http.request("/webhooks/stripe", {
-      method: "POST",
-      headers: { "content-type": "application/json", "stripe-signature": signed.signature },
-      body: signed.body,
-    });
+    return deliver(h, { id, type: "setup_intent.succeeded", data: { object } });
   }
 
   async function finishedSetup(h: Harness) {
@@ -590,16 +1043,13 @@ describe("the provider's delivery about a card set-up", () => {
     const ingest = vi.spyOn(h.ambaron.router, "ingest");
     const asked = h.model.requests.length;
     // The delivery's own word is not read: it says a different card, and the provider's is used.
-    const answer = await post(
-      h,
-      setupDelivery(h, {
-        id: setupId,
-        object: "setup_intent",
-        customer: cus,
-        status: "succeeded",
-        payment_method: "pm_fromTheDelivery1",
-      }),
-    );
+    const answer = await setupDelivery(h, {
+      id: setupId,
+      object: "setup_intent",
+      customer: cus,
+      status: "succeeded",
+      payment_method: "pm_fromTheDelivery1",
+    });
     expect(answer.status).toBe(200);
     expect(await answer.json()).toEqual({ status: "received" });
     expect(fake(h).subscriptionCards.get("sub_live1")).toBe("pm_new1");
@@ -607,12 +1057,60 @@ describe("the provider's delivery about a card set-up", () => {
     expect(h.model.requests).toHaveLength(asked);
   });
 
+  it("writes nothing more for a delivery after the page applied the card, or sent again", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus, setupId } = await finishedSetup(h);
+    expect(await h.ambaron.billing.applyCard(customerId, setupId)).toBe("changed");
+    for (const id of ["evt_setup1", "evt_setup2"]) {
+      const answer = await setupDelivery(h, { id: setupId, customer: cus }, id);
+      expect(answer.status).toBe(200);
+    }
+    expect(fake(h).cardRequests).toHaveLength(1);
+  });
+
+  it("reads first when sent again after a write whose outcome was unknown, and writes no second time", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus, setupId } = await finishedSetup(h);
+    const payments = fake(h);
+    const real = payments.readSubscriptionCard.bind(payments);
+    // The write takes, its answer is lost, and the read after it cannot be had either.
+    payments.loseNext = { call: "setSubscriptionCard", took: true };
+    vi.spyOn(payments, "readSubscriptionCard")
+      .mockImplementationOnce(real)
+      .mockRejectedValueOnce(noAnswer());
+    const first = await setupDelivery(h, { id: setupId, customer: cus });
+    expect(first.status).toBe(500);
+    expect((await stored(h, customerId)).row?.cardSetupAppliedAt).toBeNull();
+    // Stripe sends it again: the card is read as set, and nothing is written.
+    const again = await setupDelivery(h, { id: setupId, customer: cus });
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ status: "received" });
+    expect(payments.cardRequests).toHaveLength(1);
+    expect((await stored(h, customerId)).row?.cardSetupAppliedAt).not.toBeNull();
+  });
+
+  it("acknowledges a late delivery for a set-up the card page has since replaced, and keeps the newer card", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus, setupId } = await finishedSetup(h);
+    const ready = await billingWith(h, { publishableKey: KEY }).cardSetup(customerId);
+    if (ready.kind !== "ready") {
+      throw new Error("the set-up should be ready");
+    }
+    fake(h).finishCardSetup(ready.setupId, "pm_newer1");
+    expect(await h.ambaron.billing.applyCard(customerId, ready.setupId)).toBe("changed");
+    const late = await setupDelivery(h, { id: setupId, customer: cus });
+    expect(late.status).toBe(200);
+    expect(await late.json()).toEqual({ status: "ignored" });
+    expect(fake(h).subscriptionCards.get("sub_live1")).toBe("pm_newer1");
+    expect(fake(h).cardRequests).toHaveLength(1);
+  });
+
   it("acknowledges a set-up for nobody, or one not ours, and changes nothing", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { customerId, cus, setupId } = await finishedSetup(h);
     const said = vi.spyOn(console, "info");
     for (const customer of ["cus_boundToNobody1", null]) {
-      const answer = await post(h, setupDelivery(h, { id: setupId, customer }));
+      const answer = await setupDelivery(h, { id: setupId, customer });
       expect(answer.status).toBe(200);
       expect(await answer.json()).toEqual({ status: "ignored" });
     }
@@ -631,25 +1129,28 @@ describe("the provider's delivery about a card set-up", () => {
       throw new Error("the set-up should be kept");
     }
     fake(h).cardSetups.set(setupId, { ...tagged, ours: false });
-    const notOurs = await post(h, setupDelivery(h, { id: setupId, customer: cus }));
+    const notOurs = await setupDelivery(h, { id: setupId, customer: cus });
     expect(notOurs.status).toBe(200);
     expect(await notOurs.json()).toEqual({ status: "ignored" });
     expect(fake(h).cardRequests).toEqual([]);
   });
 
-  it("answers 500 when the provider is down, so Stripe sends it again, and 500 to an object it cannot read", async () => {
+  it("answers 500 when the provider is down or answers 429, so Stripe sends it again, and 500 to an object it cannot read", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { cus, setupId } = await finishedSetup(h);
     fake(h).failing = true;
-    const down = await post(h, setupDelivery(h, { id: setupId, customer: cus }));
+    const down = await setupDelivery(h, { id: setupId, customer: cus });
     expect(down.status).toBe(500);
-    expect(fake(h).cardRequests).toEqual([]);
     fake(h).failing = false;
-    // Sent again by Stripe once the provider is back: applied.
-    const again = await post(h, setupDelivery(h, { id: setupId, customer: cus }));
+    vi.spyOn(fake(h), "readCardSetup").mockRejectedValueOnce(tooMany());
+    const busy = await setupDelivery(h, { id: setupId, customer: cus });
+    expect(busy.status).toBe(500);
+    expect(fake(h).cardRequests).toEqual([]);
+    // Sent again by Stripe once the provider answers: applied.
+    const again = await setupDelivery(h, { id: setupId, customer: cus });
     expect(again.status).toBe(200);
     expect(fake(h).subscriptionCards.get("sub_live1")).toBe("pm_new1");
-    const unreadable = await post(h, setupDelivery(h, { id: setupId }, "evt_setup2"));
+    const unreadable = await setupDelivery(h, { id: setupId }, "evt_setup2");
     expect(unreadable.status).toBe(500);
   });
 
@@ -657,10 +1158,21 @@ describe("the provider's delivery about a card set-up", () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { cus, setupId } = await finishedSetup(h);
     const applied = vi.spyOn(h.ambaron.billing, "applyCard");
-    const signed = setupDelivery(h, { id: setupId, customer: cus });
-    const answer = await post(h, {
+    const signed = fake(h).signedDelivery(
+      {
+        id: "evt_setup1",
+        type: "setup_intent.succeeded",
+        data: { object: { id: setupId, customer: cus } },
+      },
+      h.clock.now(),
+    );
+    const answer = await h.ambaron.http.request("/webhooks/stripe", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "stripe-signature": signed.signature.replace(/v1=.*/, `v1=${"0".repeat(64)}`),
+      },
       body: signed.body,
-      signature: signed.signature.replace(/v1=.*/, `v1=${"0".repeat(64)}`),
     });
     expect(answer.status).toBe(400);
     expect(await answer.json()).toEqual({ error: "the delivery was refused" });
@@ -680,8 +1192,60 @@ describe("the provider's delivery about a card set-up", () => {
   });
 });
 
+describe("an answer a later ask has passed authorises nothing", () => {
+  it("makes no checkout on it", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus } = await freeBuyer(h);
+    expect(await overtaken(h, cus, () => h.ambaron.billing.plusCheckout(customerId))).toEqual({
+      kind: "failed",
+    });
+    expect(fake(h).checkouts).toEqual([]);
+  });
+
+  it("makes no card set-up on it", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus } = await plusBuyer(h);
+    const billing = billingWith(h, { publishableKey: KEY });
+    expect(await overtaken(h, cus, () => billing.cardSetup(customerId))).toEqual({
+      kind: "failed",
+    });
+    expect(fake(h).cardSetups.size).toBe(0);
+  });
+
+  it("gives no card on it", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId, cus } = await plusBuyer(h);
+    const ready = await billingWith(h, { publishableKey: KEY }).cardSetup(customerId);
+    if (ready.kind !== "ready") {
+      throw new Error("the set-up should be ready");
+    }
+    fake(h).finishCardSetup(ready.setupId, "pm_new1");
+    expect(
+      await overtaken(h, cus, () => h.ambaron.billing.applyCard(customerId, ready.setupId)),
+    ).toBe("not_confirmed");
+    expect(fake(h).cardRequests).toEqual([]);
+  });
+});
+
+describe("what the page is told of an ask still owed", () => {
+  it("says checking while an ask is owed, under the real refresh with the provider's read failing", async () => {
+    const h = harness(database, { script: replyOnce("hi") });
+    const { customerId } = await plusBuyer(h);
+    expect((await h.ambaron.billing.planBilling(customerId)).checking).toBe(false);
+    fake(h).failing = true;
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(false);
+    expect((await stored(h, customerId)).row?.reconcileDueAt).toEqual(
+      inMinutes(h, RECONCILE_FIRST_MINUTES),
+    );
+    expect((await h.ambaron.billing.planBilling(customerId)).checking).toBe(true);
+    fake(h).failing = false;
+    expect(await h.ambaron.billing.refresh(customerId)).toBe(true);
+    expect((await h.ambaron.billing.planBilling(customerId)).checking).toBe(false);
+  });
+});
+
 describe("rights", () => {
-  it("leaves the run role unable to read billing_accounts, the two new facts among it", async () => {
+  it("leaves the run role unable to read billing_accounts, the facts of managing Plus among it", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const { customerId } = await plusBuyer(h);
     const scope = customerScope(h.ambaron.db, customerId);
@@ -693,10 +1257,13 @@ describe("rights", () => {
             .select({
               ends: billingAccounts.endsAtPeriodEnd,
               until: billingAccounts.periodEndsAt,
+              checkout: billingAccounts.plusCheckoutId,
+              setup: billingAccounts.cardSetupId,
             })
             .from(billingAccounts),
         ),
       () => scope.run((tx) => tx.update(billingAccounts).set({ endsAtPeriodEnd: true })),
+      () => scope.run((tx) => tx.update(billingAccounts).set({ cardSetupId: "seti_forged1" })),
     ]) {
       const said = await attempt().then(
         () => "allowed",

@@ -500,6 +500,14 @@ export const signinLinks = pgTable(
     tokenHash: text("token_hash").notNull(),
     expiresAt: ts("expires_at").notNull(),
     usedAt: ts("used_at"),
+    /**
+     * Which way asked for the link: "form" (the sign-in page, where anyone can type a buyer's
+     * number) or "chat" (the buyer's own text). Each is counted against its own limits, so the
+     * form cannot use up the links a buyer's own text can ask for (docs/account.md, rule 5).
+     */
+    via: text("via", { enum: ["form", "chat"] })
+      .notNull()
+      .default("form"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -774,6 +782,27 @@ export const billingAccounts = pgTable(
     endsAtPeriodEnd: boolean("ends_at_period_end").notNull().default(false),
     /** When the subscription's paid period ends, as the provider said when last asked. */
     periodEndsAt: ts("period_ends_at"),
+    /**
+     * The provider's id of the last checkout for Plus made for this buyer, and when the provider
+     * said it stops being payable. A new one is made only when this one can no longer be paid, so
+     * a buyer never holds two payable checkouts for Plus, from the page or the chat
+     * (docs/billing.md, "Managing Plus on the account page").
+     */
+    plusCheckoutId: text("plus_checkout_id"),
+    plusCheckoutExpiresAt: ts("plus_checkout_expires_at"),
+    /**
+     * The provider's id of the card set-up the card page last made for this buyer, and when its
+     * card was given to the subscription. Only this set-up can be applied, once: an earlier one,
+     * or one made for anyone else, never is.
+     */
+    cardSetupId: text("card_setup_id"),
+    cardSetupAppliedAt: ts("card_setup_applied_at"),
+    /**
+     * Set while a cancel or a resume from the account page is being sent to the provider, to the
+     * time by which it is surely over, and cleared when it ends. A second press before then sends
+     * nothing, so two changes never cross.
+     */
+    changePendingUntil: ts("change_pending_until"),
   },
   // One buyer for each of the provider's customers and subscriptions. The billing code holds
   // this under a lock; these are the database's backstop for it.

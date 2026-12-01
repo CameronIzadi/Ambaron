@@ -1,2 +1,0 @@
-ALTER TABLE "billing_accounts" ADD COLUMN "ends_at_period_end" boolean DEFAULT false NOT NULL;--> statement-breakpoint
-ALTER TABLE "billing_accounts" ADD COLUMN "period_ends_at" timestamp with time zone;

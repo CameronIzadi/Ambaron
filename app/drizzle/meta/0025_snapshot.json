@@ -1,5 +1,5 @@
 {
-  "id": "7ec5bcba-eea0-4a76-b1b7-ca1b01799c43",
+  "id": "eafd8131-ab37-48d1-a610-c4d03f9cfab3",
   "prevId": "e20bf229-bc79-4bd2-b866-925c055278a4",
   "version": "7",
   "dialect": "postgresql",
@@ -358,6 +358,36 @@
         },
         "period_ends_at": {
           "name": "period_ends_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "plus_checkout_id": {
+          "name": "plus_checkout_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "plus_checkout_expires_at": {
+          "name": "plus_checkout_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "card_setup_id": {
+          "name": "card_setup_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "card_setup_applied_at": {
+          "name": "card_setup_applied_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "change_pending_until": {
+          "name": "change_pending_until",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -2200,6 +2230,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "via": {
+          "name": "via",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'form'"
         },
         "created_at": {
           "name": "created_at",

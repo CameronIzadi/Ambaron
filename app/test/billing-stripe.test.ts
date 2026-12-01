@@ -18,6 +18,8 @@ import { PAYMENT_PAGE_HOSTS, redactInbound } from "../src/secrets/redact.js";
 const SECRET = "whsec_test_secret_for_signatures";
 const NOW = new Date("2026-11-27T12:00:00.000Z");
 const CUSTOMER = "6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5";
+/** When a checkout made in these tests stops being payable, as Stripe writes it: seconds. */
+const EXPIRES = Date.UTC(2026, 10, 28, 12) / 1000;
 
 function sign(body: string, at: Date, secret = SECRET): string {
   const timestamp = Math.floor(at.getTime() / 1000);
@@ -379,7 +381,11 @@ describe("the Stripe adapter", () => {
     const stripe = adapter(
       answering(
         200,
-        { id: "cs_test_abc", url: "https://checkout.stripe.com/c/pay/cs_test_abc" },
+        {
+          id: "cs_test_abc",
+          expires_at: EXPIRES,
+          url: "https://checkout.stripe.com/c/pay/cs_test_abc",
+        },
         sent,
       ),
     );
@@ -389,7 +395,11 @@ describe("the Stripe adapter", () => {
         idempotencyKey: "key-1",
         providerCustomerId: "cus_Bound1",
       }),
-    ).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_abc", sessionId: "cs_test_abc" });
+    ).toEqual({
+      url: "https://checkout.stripe.com/c/pay/cs_test_abc",
+      sessionId: "cs_test_abc",
+      expiresAt: new Date(EXPIRES * 1000),
+    });
     expect(sent).toHaveLength(1);
     expect(sent[0]?.url).toBe("https://api.stripe.com/v1/checkout/sessions");
     expect(sent[0]?.init.method).toBe("POST");
@@ -415,6 +425,76 @@ describe("the Stripe adapter", () => {
       }),
     ).rejects.toThrow("the Stripe customer id is not in Stripe's shape");
     expect(sent).toHaveLength(1);
+    // A checkout whose end cannot be read is not taken: no second one is made before it ends.
+    for (const expires_at of [undefined, null, "1798000000", 0, 1.5]) {
+      await expect(
+        adapter(
+          answering(
+            200,
+            { id: "cs_test_abc", url: "https://checkout.stripe.com/c/pay/cs_test_abc", expires_at },
+            [],
+          ),
+        ).createCheckout({
+          customerRef: CUSTOMER,
+          idempotencyKey: "k",
+          providerCustomerId: "cus_1",
+        }),
+        String(expires_at),
+      ).rejects.toThrow("Stripe's checkout answer could not be read");
+    }
+  });
+
+  it("reads one checkout for Plus: open with its page, complete or expired, and only the bound customer's subscription checkout", async () => {
+    const session = (fields: Record<string, unknown> = {}) => ({
+      id: "cs_test_abc",
+      object: "checkout.session",
+      mode: "subscription",
+      status: "open",
+      customer: "cus_Bound1",
+      url: "https://checkout.stripe.com/c/pay/cs_test_abc",
+      expires_at: EXPIRES,
+      ...fields,
+    });
+    const asked = { providerCustomerId: "cus_Bound1", sessionId: "cs_test_abc" };
+    const sent: Sent[] = [];
+    expect(await adapter(answering(200, session(), sent)).readCheckout(asked)).toEqual({
+      status: "open",
+      url: "https://checkout.stripe.com/c/pay/cs_test_abc",
+    });
+    expect(sent[0]?.url).toBe("https://api.stripe.com/v1/checkout/sessions/cs_test_abc");
+    expect(sent[0]?.init.method).toBe("GET");
+    expect(sent[0]?.init.body).toBeUndefined();
+    for (const status of ["complete", "expired"] as const) {
+      expect(
+        await adapter(answering(200, session({ status, url: null }), [])).readCheckout(asked),
+      ).toEqual({ status });
+    }
+    const refusedWith = (fields: Record<string, unknown>) =>
+      adapter(answering(200, session(fields), [])).readCheckout(asked);
+    await expect(refusedWith({ customer: "cus_Other1" })).rejects.toThrow(
+      "the checkout is not for the buyer's provider customer",
+    );
+    await expect(refusedWith({ customer: null })).rejects.toThrow(
+      "the checkout is not for the buyer's provider customer",
+    );
+    await expect(refusedWith({ mode: "payment" })).rejects.toThrow(
+      "the checkout is not a subscription",
+    );
+    for (const fields of [
+      { id: "cs_test_other" },
+      { status: null },
+      { status: "open", url: null },
+      { status: "open", url: "https://pay.example/c/pay/cs_test_abc" },
+    ]) {
+      await expect(refusedWith(fields), JSON.stringify(fields)).rejects.toThrow(
+        "Stripe's checkout answer could not be read",
+      );
+    }
+    const none: Sent[] = [];
+    await expect(
+      adapter(answering(200, session(), none)).readCheckout({ ...asked, sessionId: "cs_1/../x" }),
+    ).rejects.toThrow("the Stripe checkout id is not in Stripe's shape");
+    expect(none).toHaveLength(0);
   });
 
   it("sends the buyer back to paths on our own site when a checkout names them, and refuses any other", async () => {
@@ -422,7 +502,11 @@ describe("the Stripe adapter", () => {
     const stripe = adapter(
       answering(
         200,
-        { id: "cs_test_abc", url: "https://checkout.stripe.com/c/pay/cs_test_abc" },
+        {
+          id: "cs_test_abc",
+          expires_at: EXPIRES,
+          url: "https://checkout.stripe.com/c/pay/cs_test_abc",
+        },
         sent,
       ),
     );
@@ -442,7 +526,11 @@ describe("the Stripe adapter", () => {
       returnUrl: "https://ambaron.test/",
       fetch: answering(
         200,
-        { id: "cs_test_abc", url: "https://checkout.stripe.com/c/pay/cs_test_abc" },
+        {
+          id: "cs_test_abc",
+          expires_at: EXPIRES,
+          url: "https://checkout.stripe.com/c/pay/cs_test_abc",
+        },
         sent,
       ),
     });
@@ -614,6 +702,7 @@ describe("the Stripe adapter", () => {
         status: "succeeded",
         paymentMethodId: "pm_New1",
         ours: true,
+        customerRef: CUSTOMER,
       });
       expect(sent[0]?.url).toBe("https://api.stripe.com/v1/setup_intents/seti_Made1");
       expect(sent[0]?.init.method).toBe("GET");
@@ -630,6 +719,14 @@ describe("the Stripe adapter", () => {
       ).toMatchObject({ paymentMethodId: null, status: "requires_payment_method" });
       for (const metadata of [{}, null, { ambaron_use: "something_else" }, { ambaron_use: true }]) {
         expect((await readWith({ metadata })).ours, JSON.stringify(metadata)).toBe(false);
+      }
+      // Our id for the buyer it was made for, which the billing code holds to the buyer's own.
+      for (const ref of [undefined, 7, null, "x".repeat(201)]) {
+        expect(
+          (await readWith({ metadata: { ambaron_use: "plus_card", ambaron_customer: ref } }))
+            .customerRef,
+          String(ref),
+        ).toBeNull();
       }
       expect((await readWith({ customer: null })).providerCustomerId).toBeNull();
       await expect(readWith({ id: "seti_Other1" })).rejects.toThrow(
@@ -681,6 +778,76 @@ describe("the Stripe adapter", () => {
         }),
       ).rejects.toThrow("the Stripe card id is not in Stripe's shape");
       expect(none).toHaveLength(0);
+    });
+
+    it("cancels a subscription at once with DELETE and no idempotency key, and refuses an answer that is not it cancelled", async () => {
+      const sent: Sent[] = [];
+      await adapter(answering(200, subscription({ status: "canceled" }), sent)).cancelNow(asked);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.url).toBe("https://api.stripe.com/v1/subscriptions/sub_Live1");
+      expect(sent[0]?.init.method).toBe("DELETE");
+      expect(sent[0]?.init.body).toBeUndefined();
+      expect(
+        (sent[0]?.init.headers as Record<string, string> | undefined)?.["Idempotency-Key"],
+      ).toBeUndefined();
+      for (const [answer, words] of [
+        [
+          subscription({ id: "sub_Other1", status: "canceled" }),
+          "Stripe's subscription answer named another subscription or customer",
+        ],
+        [
+          subscription({ customer: "cus_Other1", status: "canceled" }),
+          "Stripe's subscription answer named another subscription or customer",
+        ],
+        [
+          subscription({ status: "past_due" }),
+          "Stripe's subscription answer did not say it was cancelled",
+        ],
+        [subscription(), "Stripe's subscription answer did not say it was cancelled"],
+        [{ id: "sub_Live1" }, "Stripe's subscription answer could not be read"],
+      ] as const) {
+        await expect(adapter(answering(200, answer, [])).cancelNow(asked)).rejects.toThrow(words);
+      }
+      const none: Sent[] = [];
+      await expect(
+        adapter(answering(200, subscription(), none)).cancelNow({
+          ...asked,
+          providerSubscriptionId: "sub_1/../x",
+        }),
+      ).rejects.toThrow("the Stripe subscription id is not in Stripe's shape");
+      expect(none).toHaveLength(0);
+      const busy = (await adapter(answering(429, { error: { type: "invalid_request_error" } }, []))
+        .cancelNow(asked)
+        .catch((caught: unknown) => caught)) as PaymentsError;
+      expect(busy.details).toEqual({ status: 429, code: 4 });
+    });
+
+    it("reads the card a subscription charges, as an id or an object, and only of that subscription and customer", async () => {
+      const sent: Sent[] = [];
+      expect(
+        await adapter(answering(200, subscription(), sent)).readSubscriptionCard(asked),
+      ).toEqual({ paymentMethodId: "pm_Old1" });
+      expect(sent[0]?.url).toBe("https://api.stripe.com/v1/subscriptions/sub_Live1");
+      expect(sent[0]?.init.method).toBe("GET");
+      expect(sent[0]?.init.body).toBeUndefined();
+      expect(
+        await adapter(
+          answering(200, subscription({ default_payment_method: { id: "pm_New1" } }), []),
+        ).readSubscriptionCard(asked),
+      ).toEqual({ paymentMethodId: "pm_New1" });
+      expect(
+        await adapter(
+          answering(200, subscription({ default_payment_method: null }), []),
+        ).readSubscriptionCard(asked),
+      ).toEqual({ paymentMethodId: null });
+      for (const answer of [
+        subscription({ id: "sub_Other1" }),
+        subscription({ customer: "cus_Other1" }),
+      ]) {
+        await expect(
+          adapter(answering(200, answer, [])).readSubscriptionCard(asked),
+        ).rejects.toThrow("Stripe's subscription answer named another subscription or customer");
+      }
     });
   });
 
@@ -759,7 +926,14 @@ describe("the Stripe adapter", () => {
       const other = Date.UTC(2027, 0, 5) / 1000;
       const item = (periodEnd: unknown) => ({
         object: "list",
-        data: [{ id: "si_1", object: "subscription_item", current_period_end: periodEnd }],
+        data: [
+          {
+            id: "si_1",
+            object: "subscription_item",
+            price: { id: "price_Plus1", object: "price" },
+            current_period_end: periodEnd,
+          },
+        ],
       });
       const answer = async (fields: Record<string, unknown>) =>
         present([list([{ ...sub("sub_live", "active", 100), ...fields }])]);
@@ -830,6 +1004,72 @@ describe("the Stripe adapter", () => {
         endsAtPeriodEnd: true,
         periodEndsAt: new Date(end * 1000),
       });
+    });
+
+    it("takes the period's end from the Plus price's item, never simply the first item", async () => {
+      const end = Date.UTC(2026, 11, 28, 15) / 1000;
+      const other = Date.UTC(2027, 5, 1) / 1000;
+      const items = (...data: unknown[]) => ({ object: "list", data });
+      const answer = async (fields: Record<string, unknown>) =>
+        (await present([list([{ ...sub("sub_live", "active", 100), ...fields }])])).periodEndsAt;
+      // Another product's item first, Plus's second; and the price as an id rather than an object.
+      expect(
+        await answer({
+          items: items(
+            { id: "si_a", price: { id: "price_Other1" }, current_period_end: other },
+            { id: "si_b", price: { id: "price_Plus1" }, current_period_end: end },
+          ),
+        }),
+      ).toEqual(new Date(end * 1000));
+      expect(
+        await answer({
+          items: items(
+            { id: "si_a", price: "price_Other1", current_period_end: other },
+            { id: "si_b", price: "price_Plus1", current_period_end: end },
+          ),
+        }),
+      ).toEqual(new Date(end * 1000));
+      // No item of the Plus price: the subscription's own, or none at all.
+      expect(
+        await answer({
+          current_period_end: end,
+          items: items({ id: "si_a", price: { id: "price_Other1" }, current_period_end: other }),
+        }),
+      ).toEqual(new Date(end * 1000));
+      expect(
+        await answer({
+          items: items({ id: "si_a", price: { id: "price_Other1" }, current_period_end: other }),
+        }),
+      ).toBeNull();
+    });
+
+    it("names the newest overdue subscription ahead of newer ended ones when none gives Plus", async () => {
+      for (const status of ["past_due", "unpaid"]) {
+        expect(
+          await present([
+            list([
+              sub("sub_ended2", "canceled", 400),
+              sub("sub_due", status, 300),
+              sub("sub_ended1", "incomplete_expired", 200),
+              sub("sub_due_old", "past_due", 100),
+            ]),
+          ]),
+        ).toEqual({ plan: "free", providerSubscriptionId: "sub_due", status, ...RENEWS });
+      }
+      // Across pages too: an overdue one on the first page is named after the last is read.
+      const ended = Array.from({ length: 99 }, (_, at) =>
+        sub(`sub_end${at}`, "canceled", 1000 - at),
+      );
+      expect(
+        await present([
+          list([...ended, sub("sub_due", "past_due", 1)], true),
+          list([sub("sub_newer_end", "canceled", 5000)], false),
+        ]),
+      ).toMatchObject({ plan: "free", providerSubscriptionId: "sub_due", status: "past_due" });
+      // And Plus still wins over both.
+      expect(
+        await present([list([sub("sub_due", "past_due", 300), sub("sub_live", "active", 100)])]),
+      ).toMatchObject({ plan: "plus", providerSubscriptionId: "sub_live" });
     });
 
     it("follows the pages after one with none that gives Plus, and stops at the first that does", async () => {
@@ -927,7 +1167,11 @@ describe("the Stripe adapter", () => {
     expect(notJson.message).toBe("Stripe's answer was not JSON");
     expect(notJson.details).toEqual({ status: 502 });
     const plain = adapter(
-      answering(200, { id: "cs_test_abc", url: "http://checkout.stripe.com/c/pay/x" }, []),
+      answering(
+        200,
+        { id: "cs_test_abc", expires_at: EXPIRES, url: "http://checkout.stripe.com/c/pay/x" },
+        [],
+      ),
     );
     await expect(
       plain.createCheckout({
@@ -947,7 +1191,7 @@ describe("the Stripe adapter", () => {
       );
     }
     const refusedPage = async (url: string) => {
-      const stripe = adapter(answering(200, { id: "cs_test_abc", url }, []));
+      const stripe = adapter(answering(200, { id: "cs_test_abc", expires_at: EXPIRES, url }, []));
       const made = stripe.createCheckout({
         customerRef: CUSTOMER,
         idempotencyKey: "k",
@@ -977,7 +1221,7 @@ describe("the Stripe adapter", () => {
 
   it("sends a page as the parser writes it, and every page it takes is removed whole when pasted back", async () => {
     const taken = async (url: string) => {
-      const stripe = adapter(answering(200, { id: "cs_test_abc", url }, []));
+      const stripe = adapter(answering(200, { id: "cs_test_abc", expires_at: EXPIRES, url }, []));
       const made = stripe.createCheckout({
         customerRef: CUSTOMER,
         idempotencyKey: "k",

@@ -33,11 +33,19 @@ export interface PaymentsAdapter {
      * adapter's return address (`checkReturnPath`). Left out, both are that address itself.
      */
     returnTo?: CheckoutReturn | undefined;
-  }): Promise<{ url: string; sessionId: string }>;
+  }): Promise<MadeCheckout>;
+  /**
+   * What the provider says of one checkout for Plus now (docs/billing.md, "Managing Plus on the
+   * account page"): open with its page, complete, or expired. Refused in fixed words, never
+   * answered, when it is not this customer's or not a subscription's.
+   */
+  readCheckout(input: { providerCustomerId: string; sessionId: string }): Promise<CheckoutPresent>;
   /**
    * What the provider says of this customer now: Plus if any of their subscriptions is in a
    * state that gives it. Deliveries arrive in no promised order and are retried for days, so
-   * a change of plan follows this answer, not the delivery that prompted it.
+   * a change of plan follows this answer, not the delivery that prompted it. With none that
+   * gives Plus, it names the newest whose payment is overdue and may still be collected
+   * (`past_due` or `unpaid`) ahead of ended ones, so the account page can cancel it.
    */
   presentState(input: { providerCustomerId: string }): Promise<PresentState>;
   /**
@@ -52,6 +60,23 @@ export interface PaymentsAdapter {
     providerSubscriptionId: string;
     end: boolean;
   }): Promise<{ endsAtPeriodEnd: boolean }>;
+  /**
+   * Cancels one subscription of this customer's at once (docs/billing.md, "Managing Plus on the
+   * account page"): used only for one whose payment is overdue, so the provider stops trying to
+   * collect it. One request, with no idempotency key: cancelling a cancelled subscription is
+   * refused and changes nothing. Refused in fixed words when the answer does not name that
+   * subscription and that customer, or does not say it is cancelled.
+   */
+  cancelNow(input: { providerCustomerId: string; providerSubscriptionId: string }): Promise<void>;
+  /**
+   * The card one subscription of this customer's charges now (its own default), or null when it
+   * has none of its own. Refused in fixed words when the answer is not that subscription or not
+   * that customer's.
+   */
+  readSubscriptionCard(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+  }): Promise<{ paymentMethodId: string | null }>;
   /**
    * Starts a set-up of a card, by card only, for this customer at the provider, tagged as ours
    * for Plus's card (`readCardSetup`'s `ours`). The client secret is what the provider's own
@@ -144,10 +169,33 @@ export type PassPresent =
       promotionCode: string | null;
     };
 
+/** A checkout for Plus as the provider made it. */
+export interface MadeCheckout {
+  url: string;
+  sessionId: string;
+  /** When the provider says it stops being payable (Stripe's `expires_at`). */
+  expiresAt: Date;
+}
+
+/**
+ * A checkout for Plus as the provider gives it now.
+ * - "open": it can still be paid, at `url`.
+ * - "complete": the buyer finished it, so a subscription was made (its payment may still be
+ *   settling). It cannot be paid again.
+ * - "expired": it can no longer be paid, and was not.
+ */
+export type CheckoutPresent =
+  | { status: "open"; url: string }
+  | { status: "complete" }
+  | { status: "expired" };
+
 /** A provider customer's plan as the provider gives it now. */
 export interface PresentState {
   plan: Plan;
-  /** The subscription that gives Plus, or else the latest one; null when they have none. */
+  /**
+   * The subscription that gives Plus; or else the newest whose payment is overdue; or else the
+   * newest of the rest; null when they have none.
+   */
   providerSubscriptionId: string | null;
   /** The provider's word for that subscription's state, or "none". */
   status: string;
@@ -156,6 +204,9 @@ export interface PresentState {
   /** When that subscription's paid period ends, or null when there is none or it cannot be read. */
   periodEndsAt: Date | null;
 }
+
+/** The stand-in's requests whose answer a test can make it lose (`FakePayments.loseNext`). */
+export type LosableCall = "setEndAtPeriodEnd" | "setSubscriptionCard" | "cancelNow";
 
 /** What a test tells the stand-in of a customer: the period's two facts may be left out. */
 export type StandInPresent = Omit<PresentState, "endsAtPeriodEnd" | "periodEndsAt"> &
@@ -196,6 +247,8 @@ export interface CardSetupState {
   paymentMethodId: string | null;
   /** True only when it carries our own tag for Plus's card: one this code made. */
   ours: boolean;
+  /** Our own id for the buyer it was made for, as its metadata says, or null when it says none. */
+  customerRef: string | null;
 }
 
 /** What the tag on a card set-up of ours says, under `ambaron_use`. */
@@ -233,9 +286,26 @@ export class FakePayments implements PaymentsAdapter {
     providerCustomerId: string;
     url: string;
     sessionId: string;
+    expiresAt: Date;
     /** The return paths asked for, when any were. */
     returnTo?: CheckoutReturn | undefined;
   }[] = [];
+  /**
+   * What the stand-in says of each checkout for Plus now, by its session id: open when made, and
+   * changed by a test to stand for one paid ("complete") or run out ("expired").
+   */
+  readonly checkoutStates = new Map<string, "open" | "complete" | "expired">();
+  /** Every checkout for Plus asked about, oldest first, by its session id. */
+  readonly checkoutsAsked: string[] = [];
+  /** How long a new checkout for Plus can be paid: Stripe's default of a day. */
+  checkoutLifeMinutes = 24 * 60;
+  /**
+   * The stand-in's clock, from which a new checkout's end is worked out. A test sets it to its
+   * own clock to make a checkout's stored time pass.
+   */
+  now: () => Date = () => new Date();
+  /** Every request to cancel a subscription at once, oldest first. */
+  readonly cancelRequests: { providerCustomerId: string; providerSubscriptionId: string }[] = [];
   /** Every customer of the stand-in's asked for, oldest first, one entry for each ask. */
   readonly customersAsked: { customerRef: string; providerCustomerId: string }[] = [];
   /** Set by a test to make the next calls fail as a provider that is down would. */
@@ -282,7 +352,7 @@ export class FakePayments implements PaymentsAdapter {
    * was lost: with no status, after making its change when `took`, before it otherwise. The
    * outcome of such a request is unknown to its caller, which must find it out by asking.
    */
-  loseNext: { call: "setEndAtPeriodEnd" | "setSubscriptionCard"; took: boolean } | undefined;
+  loseNext: { call: LosableCall; took: boolean } | undefined;
   /** Every customer whose present state was asked for, oldest first. */
   readonly presentAsked: string[] = [];
   /** Every pass checkout made, oldest first. A second ask with the same key gets the first back. */
@@ -337,7 +407,7 @@ export class FakePayments implements PaymentsAdapter {
     idempotencyKey: string;
     providerCustomerId: string;
     returnTo?: CheckoutReturn | undefined;
-  }): Promise<{ url: string; sessionId: string }> {
+  }): Promise<MadeCheckout> {
     if (input.returnTo) {
       checkReturnPath(input.returnTo.successPath);
       checkReturnPath(input.returnTo.cancelPath);
@@ -347,12 +417,34 @@ export class FakePayments implements PaymentsAdapter {
     }
     const earlier = this.checkouts.find((entry) => entry.idempotencyKey === input.idempotencyKey);
     if (earlier) {
-      return { url: earlier.url, sessionId: earlier.sessionId };
+      return { url: earlier.url, sessionId: earlier.sessionId, expiresAt: earlier.expiresAt };
     }
     const sessionId = `cs_test_${randomBytes(16).toString("hex")}`;
     const url = `https://${this.host}/checkout/${sessionId}`;
-    this.checkouts.push({ ...input, url, sessionId });
-    return { url, sessionId };
+    // Whole seconds, as Stripe's `expires_at` is.
+    const expiresAt = new Date(
+      Math.floor((this.now().getTime() + this.checkoutLifeMinutes * 60_000) / 1000) * 1000,
+    );
+    this.checkouts.push({ ...input, url, sessionId, expiresAt });
+    this.checkoutStates.set(sessionId, "open");
+    return { url, sessionId, expiresAt };
+  }
+
+  async readCheckout(input: {
+    providerCustomerId: string;
+    sessionId: string;
+  }): Promise<CheckoutPresent> {
+    this.checkoutsAsked.push(input.sessionId);
+    const made = this.checkouts.find((entry) => entry.sessionId === input.sessionId);
+    const state = this.checkoutStates.get(input.sessionId);
+    if (this.failing || !made || !state) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    // As the Stripe adapter refuses a checkout whose customer is not the bound one.
+    if (made.providerCustomerId !== input.providerCustomerId) {
+      throw new PaymentsError("the checkout is not for the buyer's provider customer");
+    }
+    return state === "open" ? { status: "open", url: made.url } : { status: state };
   }
 
   async presentState(input: { providerCustomerId: string }): Promise<PresentState> {
@@ -387,6 +479,53 @@ export class FakePayments implements PaymentsAdapter {
       throw new PaymentsError("the stand-in payment provider lost the answer");
     }
     return { endsAtPeriodEnd: input.end };
+  }
+
+  async cancelNow(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+  }): Promise<void> {
+    if (this.failing) {
+      throw new PaymentsError("the stand-in payment provider is set to fail");
+    }
+    this.cancelRequests.push({ ...input });
+    const lost = this.takeLost("cancelNow");
+    if (lost && !lost.took) {
+      throw new PaymentsError("the stand-in payment provider lost the answer");
+    }
+    const state = this.present.get(input.providerCustomerId);
+    // As Stripe: only this customer's present subscription, and not one already cancelled.
+    if (
+      !state ||
+      state.providerSubscriptionId !== input.providerSubscriptionId ||
+      state.status === "canceled"
+    ) {
+      throw new PaymentsError("Stripe refused the request", { status: 400, code: 4 });
+    }
+    // Cancelled at once: no plan, and nothing left to end at a period's end.
+    this.present.set(input.providerCustomerId, {
+      ...state,
+      plan: "free",
+      status: "canceled",
+      endsAtPeriodEnd: false,
+    });
+    if (lost) {
+      throw new PaymentsError("the stand-in payment provider lost the answer");
+    }
+  }
+
+  async readSubscriptionCard(input: {
+    providerCustomerId: string;
+    providerSubscriptionId: string;
+  }): Promise<{ paymentMethodId: string | null }> {
+    const state = this.present.get(input.providerCustomerId);
+    if (this.failing || !state) {
+      throw new PaymentsError("the stand-in payment provider cannot say", { status: 503 });
+    }
+    if (state.providerSubscriptionId !== input.providerSubscriptionId) {
+      throw new PaymentsError("Stripe refused the request", { status: 404, code: 4 });
+    }
+    return { paymentMethodId: this.subscriptionCards.get(input.providerSubscriptionId) ?? null };
   }
 
   async createCardSetup(input: {
@@ -434,6 +573,7 @@ export class FakePayments implements PaymentsAdapter {
       status: setup.status,
       paymentMethodId: setup.paymentMethodId,
       ours: setup.ours,
+      customerRef: setup.customerRef,
     };
   }
 
@@ -468,7 +608,7 @@ export class FakePayments implements PaymentsAdapter {
   }
 
   /** The lost answer set for this call, used up by taking it. */
-  private takeLost(call: "setEndAtPeriodEnd" | "setSubscriptionCard") {
+  private takeLost(call: LosableCall) {
     const lost = this.loseNext;
     if (lost?.call !== call) {
       return undefined;

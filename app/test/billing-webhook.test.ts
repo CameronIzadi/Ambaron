@@ -923,11 +923,13 @@ describe("which buyer a delivery is about", () => {
   it("makes every checkout link for one buyer for one provider customer, asked for once", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const a = await buyer(h);
-    await h.ambaron.billing.sealedCheckout(a.customerId, "first");
-    await h.ambaron.billing.sealedCheckout(a.customerId, "again");
+    const first = await h.ambaron.billing.sealedCheckout(a.customerId, "first");
+    const again = await h.ambaron.billing.sealedCheckout(a.customerId, "again");
     const bound = (await account(h, a.customerId)).ids?.providerCustomerId;
     expect(bound).toBe(FakePayments.customerIdFor(a.customerId));
-    expect(fake(h).checkouts.map((made) => made.providerCustomerId)).toEqual([bound, bound]);
+    // The second link is the first's checkout, still payable: one payable checkout a buyer.
+    expect(fake(h).checkouts.map((made) => made.providerCustomerId)).toEqual([bound]);
+    expect(h.ambaron.vault.open(again)).toBe(h.ambaron.vault.open(first));
     expect(fake(h).customersAsked).toHaveLength(1);
     // A payment on either lands on the buyer.
     fake(h).present.set(bound ?? "", plusNow("sub_paid1"));
@@ -961,10 +963,8 @@ describe("which buyer a delivery is about", () => {
     expect(made).toBe(2);
     const bound = (await account(h, a.customerId)).ids?.providerCustomerId;
     expect(bound).toMatch(/^cus_spare[12]$/);
-    expect(fake(h).checkouts.map((checkout) => checkout.providerCustomerId)).toEqual([
-      bound,
-      bound,
-    ]);
+    // Both asked the provider with the same key, so both carry the one checkout it made.
+    expect(fake(h).checkouts.map((checkout) => checkout.providerCustomerId)).toEqual([bound]);
   });
 
   it("never binds two buyers to one provider customer", async () => {
