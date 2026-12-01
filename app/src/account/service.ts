@@ -101,6 +101,15 @@ export const SIGNUPS_PER_ADDRESS = 10;
 export const SIGNUPS_IN_ALL = 2000;
 
 /**
+ * The keyed hash of a visitor's network address that the limits on sign-ups count by
+ * (signups.address_hash). The Buying Pass's waitlist from the website keeps the same hash for its
+ * own limits (docs/pass-waitlist.md), so one address is one hash on both.
+ */
+export function signUpAddressHash(vault: Pick<Vault, "keyedHash">, address: string): string {
+  return vault.keyedHash("ambaron sign-up address", address);
+}
+
+/**
  * Which way asked for a sign-in link: the website's form, where anyone can type a buyer's number,
  * or the buyer's own text in the chat (accountLink). Each way is held to the limits on its own.
  */
@@ -303,9 +312,7 @@ export class Account {
   private async signUpAs(email: string, address: string | undefined): Promise<SignUpResult> {
     const now = this.deps.clock.now();
     const addressHash =
-      address === undefined
-        ? undefined
-        : this.deps.vault.keyedHash("ambaron sign-up address", address);
+      address === undefined ? undefined : signUpAddressHash(this.deps.vault, address);
     return systemRun(this.deps.db, async (tx): Promise<SignUpResult> => {
       // The cap's lock before the sign-ups key and before any row, in the one order every path
       // keeps (CAP_LOCK in src/account/waitlist.ts), so the count and the insert below are one

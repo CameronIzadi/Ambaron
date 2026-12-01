@@ -52,6 +52,8 @@ const PRIVATE_GETS = ["/signup", "/signin", `/sign-in-link/${"x".repeat(43)}`, "
 PRIVATE_GETS.push("/account/details", "/account/privacy");
 PRIVATE_GETS.push(`/dealer-invite/${"x".repeat(43)}`, `/dealer-confirm/${"x".repeat(43)}`);
 PRIVATE_GETS.push(`/join/${"x".repeat(43)}`);
+// The Buying Pass's waitlist from the website (docs/pass-waitlist.md).
+PRIVATE_GETS.push("/waitlist", "/waitlist/leave");
 // The plan's two GETs. Without a session the card page is an ordinary private answer (a redirect
 // to sign in): only the card page itself, behind a session, carries the card class's header.
 PRIVATE_GETS.push("/account/plus/done", "/account/card");
@@ -84,6 +86,8 @@ const PRIVATE_POSTS = [
   // "Delete my data", under the Account view: the form with the word, and the fresh sign-in.
   "/account/delete",
   "/account/delete/sign-in",
+  "/waitlist",
+  "/waitlist/leave",
 ];
 
 /** What each form on a fixed path answers an empty form with no session with; any other, 404. */
@@ -101,6 +105,8 @@ const NO_SESSION_STATUS: Record<string, number> = {
   "/account/card/done": 303,
   "/account/delete": 303,
   "/account/delete/sign-in": 303,
+  "/waitlist": 400,
+  "/waitlist/leave": 400,
 };
 /** Where the ones that answer 303 send the browser: the sign-in form, or home after a sign-out. */
 const NO_SESSION_GOES: Record<string, string> = {
@@ -499,6 +505,8 @@ describe("a form refused as from another site", () => {
     "/pilot/state": "/",
     [`/join/${"x".repeat(43)}`]: "/",
     "/calculator": "/calculator",
+    "/waitlist": "/waitlist",
+    "/waitlist/leave": "/waitlist/leave",
   };
 
   it("offers the way back to its own page, and to no address the request names", async () => {
@@ -691,6 +699,16 @@ describe("the pricing page", () => {
     expect(html).toContain("Florida");
     expect(html).not.toContain("proxy number");
     expect(html).not.toMatch(/refund|trusted by|ambaron\.com/i);
+  });
+
+  it("links the answer on where to use Ambaron to the Buying Pass's waitlist, and no other page links to it", async () => {
+    const { html } = await page("/pricing");
+    expect(html).toContain(
+      'The Buying Pass is open to buyers in Florida, with Florida dealers, and more states follow. <a href="/waitlist">Hear when yours opens</a>.</p>',
+    );
+    expect(html.match(/href="\/waitlist"/g)).toHaveLength(1);
+    // The home page carries no link to it.
+    expect((await page("/")).html).not.toContain("/waitlist");
   });
 
   it("marks Pricing as the current page, and sends every button to the sign-up page", async () => {
