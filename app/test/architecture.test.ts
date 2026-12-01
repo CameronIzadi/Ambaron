@@ -138,6 +138,7 @@ describe("boundaries in the code", () => {
       "src/http/dev-viewer.ts", // reading conversations on the developer's machine: development only, never registered in production
       "src/listings/calls.ts", // what listings calls cost, which has no grant for the run role and caps spending across customers
       "src/listings/sweep.ts", // deleting stored cars whose time is up, across customers
+      "src/owner/tell.ts", // storing an owner's fault that has no transaction of its own to join, and reading the stored list for the command: the run role has no right on the table
       "src/searches/check.ts", // the scheduled check of searches, which finds what is due across customers and writes what only the owner role may
       "src/timers/sweep.ts", // finding timers that are due, across customers
     ]);
