@@ -497,11 +497,59 @@ export const signups = pgTable(
     addressHash: text("address_hash"),
     expiresAt: ts("expires_at").notNull(),
     usedAt: ts("used_at"),
+    /**
+     * True only for a sign-up made by taking an invitation from the waitlist (docs/waitlist.md):
+     * the one kind that holds a place under SIGNUP_CAP, until it is used or its day is over. An
+     * ordinary sign-up from the form holds none, so the form cannot be used to fill the pilot, and
+     * the first to text gets a free place.
+     */
+    holdsPlace: boolean("holds_place").notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex("signups_code_hash").on(t.codeHash),
     index("signups_created").on(t.createdAt),
+  ],
+);
+
+/**
+ * The waitlist (docs/waitlist.md): an email address that came to sign up while every place under
+ * SIGNUP_CAP was taken. Nobody's yet, so no customer id, and never read or written by a run.
+ *
+ * One address may be here more than once: every submission that lands on the list is a row of its
+ * own, with its own state token, so a second submitter of an address can neither change the first
+ * one's state nor stop their form, and the limits on sign-ups count each row as they count a
+ * sign-up, so they say nothing about whether an address was known. An address takes its place in
+ * the order by its earliest row, and gets one invitation however many rows it has. The address is
+ * unverified and never goes to customer_identities.
+ */
+export const waitlist = pgTable(
+  "waitlist",
+  {
+    id: id(),
+    /** As cleanSignUpEmail keeps it. Not verified. */
+    email: text("email").notNull(),
+    /** The whole address in lower case, which groups an address's rows. Not unique. */
+    emailKey: text("email_key").notNull(),
+    /** Two letters, from the page's list. Null until the visitor gives it. */
+    state: text("state"),
+    /** As signups.address_hash, for the limits on sign-ups. Null when not known or not from the form. */
+    addressHash: text("address_hash"),
+    /** A hash of the token the page's state form carries, and when it stops working. */
+    stateTokenHash: text("state_token_hash"),
+    stateTokenExpiresAt: ts("state_token_expires_at"),
+    /** An invitation from the list: when it was made, a hash of its token, and when it ends. */
+    invitedAt: ts("invited_at"),
+    inviteTokenHash: text("invite_token_hash"),
+    inviteExpiresAt: ts("invite_expires_at"),
+    /** The row's place in the order. */
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("waitlist_email_key").on(t.emailKey),
+    uniqueIndex("waitlist_state_token_hash").on(t.stateTokenHash),
+    uniqueIndex("waitlist_invite_token_hash").on(t.inviteTokenHash),
+    index("waitlist_created").on(t.createdAt),
   ],
 );
 
@@ -516,6 +564,14 @@ export const signinLinks = pgTable(
     tokenHash: text("token_hash").notNull(),
     expiresAt: ts("expires_at").notNull(),
     usedAt: ts("used_at"),
+    /**
+     * Which way asked for the link: "form" (the sign-in page, where anyone can type a buyer's
+     * number) or "chat" (the buyer's own text). Each is counted against its own limits, so the
+     * form cannot use up the links a buyer's own text can ask for (docs/account.md, rule 5).
+     */
+    via: text("via", { enum: ["form", "chat"] })
+      .notNull()
+      .default("form"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -782,6 +838,35 @@ export const billingAccounts = pgTable(
      * the latest ask wins whatever order the answers come back in (docs/billing.md, rule 12).
      */
     lookupSeq: integer("lookup_seq").notNull().default(0),
+    /**
+     * The provider said, when last asked, that the subscription ends at the end of its paid
+     * period. Written with the status whenever a provider's answer is applied, and by nothing
+     * else; the account page shows it (docs/billing.md, "Managing Plus on the account page").
+     */
+    endsAtPeriodEnd: boolean("ends_at_period_end").notNull().default(false),
+    /** When the subscription's paid period ends, as the provider said when last asked. */
+    periodEndsAt: ts("period_ends_at"),
+    /**
+     * The provider's id of the last checkout for Plus made for this buyer, and when the provider
+     * said it stops being payable. A new one is made only when this one can no longer be paid, so
+     * a buyer never holds two payable checkouts for Plus, from the page or the chat
+     * (docs/billing.md, "Managing Plus on the account page").
+     */
+    plusCheckoutId: text("plus_checkout_id"),
+    plusCheckoutExpiresAt: ts("plus_checkout_expires_at"),
+    /**
+     * The provider's id of the card set-up the card page last made for this buyer, and when its
+     * card was given to the subscription. Only this set-up can be applied, once: an earlier one,
+     * or one made for anyone else, never is.
+     */
+    cardSetupId: text("card_setup_id"),
+    cardSetupAppliedAt: ts("card_setup_applied_at"),
+    /**
+     * Set while a cancel or a resume from the account page is being sent to the provider, to the
+     * time by which it is surely over, and cleared when it ends. A second press before then sends
+     * nothing, so two changes never cross.
+     */
+    changePendingUntil: ts("change_pending_until"),
   },
   // One buyer for each of the provider's customers and subscriptions. The billing code holds
   // this under a lock; these are the database's backstop for it.

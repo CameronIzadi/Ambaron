@@ -3,7 +3,7 @@
 // buyer's plan and reading their provider ids happen here and nowhere else. Every query names
 // the customer itself: row security does not apply to the owner.
 
-import { and, asc, eq, isNotNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { ActionRow, Outbox } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -193,6 +193,10 @@ export async function applyPlanChange(
       // order and are retried for days, so an event is only a prompt to ask.
       providerSubscriptionId: present.providerSubscriptionId ?? account.providerSubscriptionId,
       status: present.status,
+      // Of the same subscription as the status, and from the same answer, so the account page
+      // never shows the end of one subscription beside the state of another.
+      endsAtPeriodEnd: present.endsAtPeriodEnd,
+      periodEndsAt: present.periodEndsAt,
       reconcileDueAt: null,
       updatedAt: now,
     };
@@ -420,6 +424,15 @@ export async function bindProviderCustomer(
       providerCustomerId,
       providerSubscriptionId: null,
       status: "none",
+      // A binding of another provider's that is replaced takes none of its facts along, and
+      // none of its checkouts or card set-ups: their ids mean nothing to the new provider.
+      endsAtPeriodEnd: false,
+      periodEndsAt: null,
+      plusCheckoutId: null,
+      plusCheckoutExpiresAt: null,
+      cardSetupId: null,
+      cardSetupAppliedAt: null,
+      changePendingUntil: null,
       reconcileDueAt: null,
       updatedAt: input.now,
     };
@@ -428,6 +441,257 @@ export async function bindProviderCustomer(
       .values({ customerId, ...binding })
       .onConflictDoUpdate({ target: billingAccounts.customerId, set: binding });
     return providerCustomerId;
+  });
+}
+
+/**
+ * Which buyer a provider customer is bound to, for a delivery about a card set-up
+ * (docs/billing.md, "The webhook"), or undefined when nobody is, or when two are (which the
+ * binding never writes). Unlike `buyerForChange`, it marks no ask owed and leaves `lookup_seq`
+ * as it is: a card set-up says nothing of the plan, and moving the number on would drop the
+ * answer of an ask in flight for nothing.
+ */
+export async function buyerOfProviderCustomer(
+  db: Db,
+  input: { provider: string; providerCustomerId: string },
+): Promise<string | undefined> {
+  const [holder, second] = await systemRun(db, (tx) =>
+    holdersOf(tx, input.provider, input.providerCustomerId),
+  );
+  return holder && !second ? holder.customerId : undefined;
+}
+
+/** What the account page shows of a buyer's billing, as stored (src/billing/plan-management.ts). */
+export interface StoredPlanBilling {
+  hasProviderCustomer: boolean;
+  status: string;
+  endsAtPeriodEnd: boolean;
+  periodEndsAt: Date | undefined;
+  /** An ask of the provider is owed (`reconcile_due_at` is set), so what is stored may be behind. */
+  checking: boolean;
+}
+
+/**
+ * The buyer's billing row as the account page shows it, as the owner role, since the run role
+ * cannot read the table. A row of another provider's, or none, is shown as no provider customer
+ * and nothing else: its ids and its facts mean nothing to the provider in use.
+ */
+export async function storedPlanBilling(
+  db: Db,
+  input: { customerId: string; provider: string },
+): Promise<StoredPlanBilling> {
+  const [row] = await systemRun(db, (tx) =>
+    tx
+      .select({
+        provider: billingAccounts.provider,
+        providerCustomerId: billingAccounts.providerCustomerId,
+        status: billingAccounts.status,
+        endsAtPeriodEnd: billingAccounts.endsAtPeriodEnd,
+        periodEndsAt: billingAccounts.periodEndsAt,
+        reconcileDueAt: billingAccounts.reconcileDueAt,
+      })
+      .from(billingAccounts)
+      .where(eq(billingAccounts.customerId, input.customerId))
+      .limit(1),
+  );
+  if (!row?.providerCustomerId || row.provider !== input.provider) {
+    return {
+      hasProviderCustomer: false,
+      status: "none",
+      endsAtPeriodEnd: false,
+      periodEndsAt: undefined,
+      checking: false,
+    };
+  }
+  return {
+    hasProviderCustomer: true,
+    status: row.status,
+    endsAtPeriodEnd: row.endsAtPeriodEnd,
+    periodEndsAt: row.periodEndsAt ?? undefined,
+    checking: row.reconcileDueAt !== null,
+  };
+}
+
+/**
+ * Marks an ask of the provider owed by `due` at the latest, without moving `lookup_seq` on:
+ * for a request to the provider whose outcome is unknown, after the read that followed it showed
+ * no change and so cleared the obligation. The request may still land, and housekeeping must
+ * ask again; an ask in flight is not dropped for it.
+ */
+export async function markAskOwed(db: Db, input: LookupTarget & { due: Date }): Promise<void> {
+  await systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    await tx
+      .update(billingAccounts)
+      .set({ reconcileDueAt: dueBy(input.due) })
+      .where(boundRow(input));
+  });
+}
+
+/**
+ * Claims the right to send one change of Plus to the provider for this buyer (a cancel or a
+ * keep), under the buyer's lock: only while no other claim stands (`change_pending_until` is
+ * null or has passed) and the binding is the one asked about. True when this claim was taken;
+ * it holds until `until`, or until `releasePlanChange`. So two changes never cross.
+ */
+export async function claimPlanChange(
+  db: Db,
+  input: LookupTarget & { now: Date; until: Date },
+): Promise<boolean> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const [row] = await tx
+      .update(billingAccounts)
+      .set({ changePendingUntil: input.until })
+      .where(
+        and(
+          boundRow(input),
+          or(
+            isNull(billingAccounts.changePendingUntil),
+            lte(billingAccounts.changePendingUntil, input.now),
+          ),
+        ),
+      )
+      .returning({ customerId: billingAccounts.customerId });
+    return row !== undefined;
+  });
+}
+
+/** Ends this claim, and no other: a claim that ran out and was taken by another press stands. */
+export async function releasePlanChange(
+  db: Db,
+  input: { customerId: string; until: Date },
+): Promise<void> {
+  await systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    await tx
+      .update(billingAccounts)
+      .set({ changePendingUntil: null })
+      .where(
+        and(
+          eq(billingAccounts.customerId, input.customerId),
+          eq(billingAccounts.changePendingUntil, input.until),
+        ),
+      );
+  });
+}
+
+/**
+ * The checkout for Plus last made for this buyer, as stored, read under the buyer's lock; or
+ * undefined when the buyer is not bound to this provider customer.
+ */
+export async function storedPlusCheckout(
+  db: Db,
+  target: LookupTarget,
+): Promise<{ id: string | null; expiresAt: Date | null } | undefined> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, target.customerId);
+    const [row] = await tx
+      .select({
+        id: billingAccounts.plusCheckoutId,
+        expiresAt: billingAccounts.plusCheckoutExpiresAt,
+      })
+      .from(billingAccounts)
+      .where(boundRow(target))
+      .limit(1);
+    return row;
+  });
+}
+
+/**
+ * Stores a new checkout for Plus as the buyer's one payable checkout, under the buyer's lock,
+ * only while the stored one is still `replaced` (null for none): a compare-and-set, so a press
+ * that read an older state never overwrites a newer checkout. True when this checkout is the one
+ * stored afterwards: stored here, or stored already by a press that asked the provider with the
+ * same key and was given the same checkout.
+ */
+export async function storePlusCheckout(
+  db: Db,
+  input: LookupTarget & { replaced: string | null; id: string; expiresAt: Date },
+): Promise<boolean> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const [row] = await tx
+      .update(billingAccounts)
+      .set({ plusCheckoutId: input.id, plusCheckoutExpiresAt: input.expiresAt })
+      .where(
+        and(
+          boundRow(input),
+          input.replaced === null
+            ? isNull(billingAccounts.plusCheckoutId)
+            : eq(billingAccounts.plusCheckoutId, input.replaced),
+        ),
+      )
+      .returning({ id: billingAccounts.plusCheckoutId });
+    if (row) {
+      return true;
+    }
+    const [stored] = await tx
+      .select({ id: billingAccounts.plusCheckoutId })
+      .from(billingAccounts)
+      .where(boundRow(input))
+      .limit(1);
+    return stored?.id === input.id;
+  });
+}
+
+/**
+ * Stores the card set-up the card page just made as the only one that can be applied for this
+ * buyer, with nothing applied yet, under the buyer's lock and only while the binding is the one
+ * asked about. False when it is not.
+ */
+export async function storeCardSetup(
+  db: Db,
+  input: LookupTarget & { setupId: string },
+): Promise<boolean> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const [row] = await tx
+      .update(billingAccounts)
+      .set({ cardSetupId: input.setupId, cardSetupAppliedAt: null })
+      .where(boundRow(input))
+      .returning({ customerId: billingAccounts.customerId });
+    return row !== undefined;
+  });
+}
+
+/**
+ * The card set-up the card page last made for this buyer and when its card was given to the
+ * subscription, or undefined when the buyer is not bound to this provider customer.
+ */
+export async function storedCardSetup(
+  db: Db,
+  target: LookupTarget,
+): Promise<{ setupId: string | null; appliedAt: Date | null } | undefined> {
+  const [row] = await systemRun(db, (tx) =>
+    tx
+      .select({
+        setupId: billingAccounts.cardSetupId,
+        appliedAt: billingAccounts.cardSetupAppliedAt,
+      })
+      .from(billingAccounts)
+      .where(boundRow(target))
+      .limit(1),
+  );
+  return row;
+}
+
+/**
+ * Records that this set-up's card is the one the subscription charges, under the buyer's lock,
+ * only while it is still the set-up the card page last made. False when a newer one replaced it.
+ */
+export async function markCardApplied(
+  db: Db,
+  input: LookupTarget & { setupId: string; at: Date },
+): Promise<boolean> {
+  return systemRun(db, async (tx) => {
+    await lockCustomer(tx, input.customerId);
+    const [row] = await tx
+      .update(billingAccounts)
+      .set({ cardSetupAppliedAt: input.at })
+      .where(and(boundRow(input), eq(billingAccounts.cardSetupId, input.setupId)))
+      .returning({ customerId: billingAccounts.customerId });
+    return row !== undefined;
   });
 }
 

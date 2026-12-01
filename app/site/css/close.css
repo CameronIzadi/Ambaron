@@ -1,0 +1,127 @@
+/* Closing: Lovable's ending (the opening repeated over a glow rising from the bottom) inside the hero's own
+   Dawn scene card, so the page ends where it began. Footer on the light page ground. */
+.kt-close {
+  padding-block: 0;
+}
+.kt-close__scene {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  margin-inline: 10px;
+  border-radius: 28px;
+  padding-block: clamp(88px, 11vw, 160px);
+  background: var(--dawn);
+  color: var(--ink);
+}
+@media (max-width: 640px) {
+  .kt-close__scene {
+    margin-inline: 6px;
+    border-radius: 22px;
+  }
+}
+
+/* The hero's Dawn: two corner tints at the top, a dotted field, film grain */
+.kt-close__wash {
+  position: absolute;
+  inset: 0;
+  z-index: -4;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      960px 540px at 8% -4%,
+      var(--dawn-sky) 0%,
+      color-mix(in srgb, var(--dawn-sky) 0%, transparent) 68%
+    ),
+    radial-gradient(
+      920px 540px at 94% -4%,
+      var(--dawn-rose) 0%,
+      color-mix(in srgb, var(--dawn-rose) 0%, transparent) 68%
+    );
+}
+.kt-close__scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -3;
+  pointer-events: none;
+  background-image: radial-gradient(circle, rgba(20, 20, 18, 0.085) 1px, transparent 1.4px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 38%, #000 18%, transparent 82%);
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 38%, #000 18%, transparent 82%);
+}
+.kt-close__scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: url("../img/grain.svg");
+  opacity: 0.11;
+  mix-blend-mode: multiply;
+}
+
+/* The sunrise: a wide glow rising from the bottom centre, strongest at the bottom edge */
+.kt-close__sun {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  transform-origin: 50% 100%;
+  --sun-w: 36%;
+  --sun-h: 40%;
+  --halo-w: 78%;
+  --halo-h: 64%;
+  background:
+    radial-gradient(
+      var(--sun-w) var(--sun-h) at 50% 100%,
+      color-mix(in srgb, var(--dawn-sun) 92%, transparent) 0%,
+      color-mix(in srgb, var(--dawn-sun) 46%, transparent) 46%,
+      color-mix(in srgb, var(--dawn-sun) 0%, transparent) 100%
+    ),
+    radial-gradient(
+      var(--halo-w) var(--halo-h) at 50% 100%,
+      color-mix(in srgb, var(--dawn-sun) 90%, transparent) 0%,
+      color-mix(in srgb, var(--dawn-sun-2) 78%, transparent) 26%,
+      color-mix(in srgb, var(--dawn-sun-3) 62%, transparent) 52%,
+      color-mix(in srgb, var(--dawn-sun-3) 26%, transparent) 76%,
+      color-mix(in srgb, var(--dawn-sun-3) 0%, transparent) 100%
+    );
+}
+@media (max-width: 640px) {
+  .kt-close__sun {
+    --sun-w: 70%;
+    --sun-h: 32%;
+    --halo-w: 140%;
+    --halo-h: 60%;
+  }
+}
+/* With the script: the glow rests low and soft below the fold, then rises when the card comes into view */
+.kt-close.js .kt-close__sun {
+  opacity: 0.5;
+  transform: translateY(14%) scaleY(0.82);
+  transition:
+    opacity 1.8s cubic-bezier(0.22, 0.61, 0.36, 1),
+    transform 2.4s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.kt-close.js.is-up .kt-close__sun {
+  opacity: 1;
+  transform: none;
+}
+
+/* Centred content: the headline, then the opening's prompt box */
+.kt-close__in {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+.kt-close__h {
+  font: 400 clamp(44px, 5.4vw, 80px) / 1.04 var(--serif);
+  letter-spacing: -0.022em;
+  max-width: 16ch;
+  text-wrap: balance;
+  color: var(--ink);
+}
+.kt-close__ask {
+  width: min(520px, 100%);
+  margin-top: clamp(32px, 3.6vw, 48px);
+}

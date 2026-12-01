@@ -1,0 +1,70 @@
+/* Why (proof): a full-width statement that reads from ink to grey and fills with ink as it scrolls (Baseten),
+   and a wide photograph directly under it (Anthropic's order). The caption over the photograph (it said
+   Ambaron books a delivery) and the figures row (two of its three figures had no source, and the third
+   alone read as a promise of savings) came out in the copy pass of 30 November. */
+.kt-proof {
+  /* Unread words while the scroll fill is running: lighter than --ink-3, still above 3:1 at this size */
+  --kt-proof-dim: color-mix(in srgb, var(--ink-3) 78%, var(--bg));
+}
+
+/* Statement */
+.kt-proof .kt-proof__text {
+  font: 400 clamp(28px, 4vw, 58px) / 1.14 var(--serif);
+  letter-spacing: -0.018em;
+  color: var(--ink-3);
+  text-wrap: pretty;
+  font-feature-settings:
+    "pnum" on,
+    "lnum" on,
+    "liga" on;
+}
+.kt-proof .kt-proof__lead {
+  color: var(--ink);
+}
+.kt-proof.kt-proof--fill .kt-proof__w {
+  color: var(--kt-proof-dim);
+  transition: color 0.28s ease-out;
+}
+.kt-proof.kt-proof--fill .kt-proof__w.is-on {
+  color: var(--ink);
+}
+
+/* Photograph */
+.kt-proof .kt-proof__photo {
+  position: relative;
+  margin-top: clamp(40px, 4.4vw, 64px);
+  aspect-ratio: 4 / 3;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--night-2);
+  isolation: isolate;
+}
+@media (min-width: 760px) {
+  .kt-proof .kt-proof__photo {
+    aspect-ratio: 21 / 9;
+  }
+}
+/* Below 380px the caption at 4:3 was taller than the photograph and shaded all of it */
+@media (max-width: 379px) {
+  .kt-proof .kt-proof__photo {
+    aspect-ratio: 1 / 1;
+  }
+}
+.kt-proof .kt-proof__photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  object-position: 54% 50%;
+}
+@media (min-width: 760px) {
+  .kt-proof .kt-proof__photo img {
+    object-position: 50% 50%;
+  }
+}
+@media print {
+  .kt-proof.kt-proof--fill .kt-proof__w {
+    color: var(--ink-3);
+  }
+}

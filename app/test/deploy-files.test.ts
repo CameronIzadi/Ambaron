@@ -365,6 +365,9 @@ describe("render.yaml against the app", () => {
     expect(fixed.AMBARON_ENV, "AMBARON_ENV in render.yaml").toBe("production");
     expect(fixed.QUEUE, "QUEUE in render.yaml: Inngest is not used at launch").toBe("inline");
     expect(fixed.SIGNUP_REQUIRED, "SIGNUP_REQUIRED in render.yaml").toBe("on");
+    // The pilot's cap: the texting provider's free tier carries 20 contacts.
+    expect(fixed.SIGNUP_CAP, "SIGNUP_CAP in render.yaml").toBe("20");
+    expect(loadConfig(hostEnvironment()).SIGNUP_CAP).toBe(20);
     // The host sets it when the server runs. Nothing here needs it: the build command asks for
     // the development tools by name, whatever NODE_ENV says.
     expect(

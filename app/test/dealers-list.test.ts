@@ -793,7 +793,15 @@ describe("the confirmation email", () => {
     const link = /https:\/\/\S+/.exec(sentTo(fake, address)[0]?.email.text ?? "")?.[0] ?? "";
     for (const method of ["GET", "HEAD"]) {
       const response = await h.ambaron.http.request(new URL(link).pathname, { method });
-      expect(response.status, method).not.toBe(200);
+      if (method === "GET") {
+        // The page a mail scanner opens: one button whose form posts to its own address, no script.
+        expect(response.status, method).toBe(200);
+        const html = await response.text();
+        expect(html).toContain('<form class="kt-dealer__form" method="post">');
+        expect(html).not.toMatch(/<script/i);
+      } else {
+        expect(response.status, method).toBeLessThan(500);
+      }
     }
     expect((await optinsOf(dealer.id))[0]?.status).toBe("unconfirmed");
     expect((await dealerNow(dealer.id))?.agreedAddress).toBeNull();

@@ -20,6 +20,8 @@ import { freshDatabase, testDatabaseUrl } from "./helpers.js";
 
 // Made up for these tests. They only look like keys.
 const LOOKS_SECRET = "sk-live-9f8e7d6c5b4a-looks-like-a-key";
+/** A publishable key's shape, as Stripe's page on keys names it. Not a secret. */
+const PUBLISHABLE = "pk_test_9f8e7d6c5b4aPublishable";
 const SIGNING = `whsec_${Buffer.alloc(32, 9).toString("base64")}`;
 
 const folder = mkdtempSync(join(tmpdir(), "ambaron-config-test-"));
@@ -165,6 +167,7 @@ describe("paying on the buyer's behalf", () => {
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
+    SIGNUP_CAP: "20",
     PUBLIC_BASE_URL: "https://ambaron.example",
   };
 
@@ -835,6 +838,7 @@ const PRODUCTION = {
   AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
   OPENAI_API_KEY: "unused",
   CLIENT_ADDRESS_HEADER: "true-client-ip",
+  SIGNUP_CAP: "20",
   PUBLIC_BASE_URL: "https://ambaron.example",
 };
 
@@ -870,6 +874,7 @@ describe("the settings of listings, searches and plans", () => {
       "STRIPE_SECRET_KEY",
       "STRIPE_WEBHOOK_SECRET",
       "STRIPE_PRICE_PLUS",
+      "STRIPE_PUBLISHABLE_KEY",
     ]) {
       expect(SETTING_NAMES, name).toContain(name);
     }
@@ -995,6 +1000,7 @@ describe("the settings of listings, searches and plans", () => {
       STRIPE_SECRET_KEY: LOOKS_SECRET,
       STRIPE_WEBHOOK_SECRET: SIGNING,
       STRIPE_PRICE_PLUS: "price_1AbC",
+      STRIPE_PUBLISHABLE_KEY: PUBLISHABLE,
     };
     const config = loadConfig(env({ PAYMENTS: "stripe", ...stripe }));
     expect(config.STRIPE_PRICE_PLUS).toBe("price_1AbC");
@@ -1010,7 +1016,7 @@ describe("the settings of listings, searches and plans", () => {
     }
     expect(() => loadConfig(env({ PAYMENTS: "stripe" }))).toThrow(
       new SettingsError(
-        "PAYMENTS=stripe needs these settings: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PLUS",
+        "PAYMENTS=stripe needs these settings: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PLUS, STRIPE_PUBLISHABLE_KEY",
       ),
     );
     for (const payments of [{}, { PAYMENTS: "stand-in" }] as Record<string, string>[]) {
@@ -1024,6 +1030,60 @@ describe("the settings of listings, searches and plans", () => {
           loadConfig(env({ PAYMENTS: "stripe", ...stripe, STRIPE_PRICE_PLUS: value })),
         ),
       ).toContain("these settings are not valid: STRIPE_PRICE_PLUS");
+    }
+  });
+
+  it("takes a publishable key only in Stripe's shape, and only of the secret key's mode, naming both settings and no value", () => {
+    const stripe = (secret: string, publishable: string) =>
+      env({
+        PAYMENTS: "stripe",
+        STRIPE_SECRET_KEY: secret,
+        STRIPE_WEBHOOK_SECRET: SIGNING,
+        STRIPE_PRICE_PLUS: "price_1AbC",
+        STRIPE_PUBLISHABLE_KEY: publishable,
+      });
+    const secretTest = "sk_test_51AbCdEfGhIjKlMnOp";
+    const secretLive = "sk_live_51AbCdEfGhIjKlMnOp";
+    const restrictedLive = "rk_live_51AbCdEfGhIjKlMnOp";
+    const publishableTest = "pk_test_51ZyXwVuTsRqPoNm";
+    const publishableLive = "pk_live_51ZyXwVuTsRqPoNm";
+    expect(loadConfig(stripe(secretTest, publishableTest)).STRIPE_PUBLISHABLE_KEY).toBe(
+      publishableTest,
+    );
+    expect(loadConfig(stripe(secretLive, publishableLive)).STRIPE_PUBLISHABLE_KEY).toBe(
+      publishableLive,
+    );
+    expect(loadConfig(stripe(restrictedLive, publishableLive)).STRIPE_PUBLISHABLE_KEY).toBe(
+      publishableLive,
+    );
+    // A secret key whose start says no mode is not compared.
+    expect(loadConfig(stripe(LOOKS_SECRET, publishableLive)).STRIPE_PUBLISHABLE_KEY).toBe(
+      publishableLive,
+    );
+    for (const [secret, publishable] of [
+      [secretTest, publishableLive],
+      [secretLive, publishableTest],
+      [restrictedLive, publishableTest],
+    ] as const) {
+      const said = whatItSays(() => loadConfig(stripe(secret, publishable)));
+      expect(() => loadConfig(stripe(secret, publishable))).toThrow(
+        new SettingsError(
+          "STRIPE_SECRET_KEY and STRIPE_PUBLISHABLE_KEY are not of the same mode: both must be test keys or both live keys",
+        ),
+      );
+      expect(said).not.toContain(secret);
+      expect(said).not.toContain(publishable);
+    }
+    for (const value of [
+      "sk_test_51AbC",
+      "pk_demo_51AbC",
+      "pk_test_",
+      "pk_test_a-b",
+      "pk_live_a b",
+    ]) {
+      const said = whatItSays(() => loadConfig(stripe(secretTest, value)));
+      expect(said, value).toContain("these settings are not valid: STRIPE_PUBLISHABLE_KEY");
+      expect(said, value).not.toContain(value);
     }
   });
 
@@ -1059,6 +1119,7 @@ describe("the settings of listings, searches and plans", () => {
       "STRIPE_SECRET_KEY",
       "STRIPE_WEBHOOK_SECRET",
       "STRIPE_PRICE_PLUS",
+      "STRIPE_PUBLISHABLE_KEY",
       "TEXTS_PER_MONTH_FREE",
       "TEXTS_PER_MONTH_PLUS",
       "TEXTS_GRACE_FREE",
@@ -1105,6 +1166,7 @@ describe("the settings of the Buying Pass", () => {
     STRIPE_SECRET_KEY: LOOKS_SECRET,
     STRIPE_WEBHOOK_SECRET: SIGNING,
     STRIPE_PRICE_PLUS: "price_1AbC",
+    STRIPE_PUBLISHABLE_KEY: PUBLISHABLE,
   };
 
   it("has the pass off, at $199 for 90 days, unless set", () => {
@@ -1472,6 +1534,7 @@ describe("the public address and the website's settings", () => {
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
+    SIGNUP_CAP: "20",
   };
 
   it("refuses production on a plain http address, in fixed words", () => {
@@ -1537,6 +1600,7 @@ describe("production is said, never assumed", () => {
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
+    SIGNUP_CAP: "20",
     PUBLIC_BASE_URL: "https://ambaron.example",
   };
 
@@ -1591,6 +1655,7 @@ describe("the dealer channel's settings for Amazon SES", () => {
   const production = {
     AMBARON_ENV: "production",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
+    SIGNUP_CAP: "20",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
@@ -1753,6 +1818,7 @@ describe("the settings of the owner's alerts (docs/owner.md)", () => {
   const production = {
     AMBARON_ENV: "production",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
+    SIGNUP_CAP: "20",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",

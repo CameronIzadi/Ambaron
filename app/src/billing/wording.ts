@@ -120,14 +120,27 @@ export const PAST_GRACE_NO_LINK = `${PAST_GRACE_REACHED} ${PAST_GRACE_STOP}`;
 export const PAST_GRACE_PLUS = `${PAST_GRACE_REACHED} To change or cancel Plus, text "manage plan". ${PAST_GRACE_STOP}`;
 
 /**
- * The text manage_plan sends. The contract names the tool and gives no words for it, so these
- * are ours, in the same voice.
+ * The text manage_plan and the words of rule 11 send: a sign-in link to the buyer's account
+ * page, where Plus is managed. It is a sign-in text, written in src/account/service.ts beside
+ * the website's own, with the sign-in link's placeholder and LINK_LIFE_MINUTES: "You can change
+ * your card or cancel Plus on your account page. Sign in here: {{link}} The link works once and
+ * expires in 10 minutes."
  */
-export const MANAGE_PLAN_TEXT = `You can change your card or cancel Plus here: ${LINK}`;
+export { MANAGE_PLAN_TEXT } from "../account/service.js";
 
 /**
- * What manage_plan and the words of rule 11 send a buyer with no customer of the payment
- * provider on record: no payment of theirs has ever been taken, so there is no page to send.
+ * What manage_plan and the words of rule 11 send when the chat's sign-in limits are reached for
+ * now (LINKS_PER_HOUR and LINKS_PER_DAY in src/account/service.ts, counted for the chat's own
+ * links apart from the form's). It says no link was sent and claims nothing of the earlier ones:
+ * the limits count links made, and one of them may have expired or never arrived.
+ */
+export const MANAGE_PLAN_LIMIT_TEXT =
+  "I can't send another sign-in link just yet. Use the newest one if it still works, or ask again later.";
+
+/**
+ * What manage_plan sends a buyer with no customer of the payment provider on record: no payment
+ * of theirs has ever been taken, so there is no plan to manage. The whole messages of rule 11 do
+ * not send it: for such a buyer they are any other text.
  */
 export const NO_PLAN_TO_MANAGE_TEXT =
   "There's no paid plan on your account, so there's nothing to change or cancel.";

@@ -15,19 +15,13 @@ import {
 } from "../src/billing/service.js";
 import { applyPlanChange, planTextKey, startLookup } from "../src/billing/store.js";
 import { CUSTOMER_METADATA_KEY } from "../src/billing/stripe.js";
-import {
-  backToFreeText,
-  MANAGE_PLAN_TEXT,
-  nowPlusText,
-  PLAN_LINK,
-} from "../src/billing/wording.js";
+import { backToFreeText, nowPlusText } from "../src/billing/wording.js";
 import { loadConfig } from "../src/config.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
 import { actions, billingAccounts, customers, events } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
 import { STALE_CLAIM_MINUTES } from "../src/events/router.js";
-import { secretPlaceholder } from "../src/secrets/vault.js";
 import { freshDatabase, type Harness, harness, newPhone, replyOnce } from "./helpers.js";
 
 /** The fixed texts about a change of plan, under the default settings every harness here has. */
@@ -821,7 +815,7 @@ describe("one rule for every ask: the latest ask wins, and an ask that did not f
     const answer = (lookupSeq: number) =>
       applyPlanChange(h.ambaron.db, h.ambaron.outbox, {
         ...target,
-        present: plus(ids.sub),
+        present: { ...plus(ids.sub), endsAtPeriodEnd: false, periodEndsAt: null },
         lookupSeq,
         conversationId,
         settings: DEFAULTS,
@@ -973,11 +967,13 @@ describe("which buyer a delivery is about", () => {
   it("makes every checkout link for one buyer for one provider customer, asked for once", async () => {
     const h = harness(database, { script: replyOnce("hi") });
     const a = await buyer(h);
-    await h.ambaron.billing.sealedCheckout(a.customerId, "first");
-    await h.ambaron.billing.sealedCheckout(a.customerId, "again");
+    const first = await h.ambaron.billing.sealedCheckout(a.customerId, "first");
+    const again = await h.ambaron.billing.sealedCheckout(a.customerId, "again");
     const bound = (await account(h, a.customerId)).ids?.providerCustomerId;
     expect(bound).toBe(FakePayments.customerIdFor(a.customerId));
-    expect(fake(h).checkouts.map((made) => made.providerCustomerId)).toEqual([bound, bound]);
+    // The second link is the first's checkout, still payable: one payable checkout a buyer.
+    expect(fake(h).checkouts.map((made) => made.providerCustomerId)).toEqual([bound]);
+    expect(h.ambaron.vault.open(again)).toBe(h.ambaron.vault.open(first));
     expect(fake(h).customersAsked).toHaveLength(1);
     // A payment on either lands on the buyer.
     fake(h).present.set(bound ?? "", plusNow("sub_paid1"));
@@ -1011,10 +1007,8 @@ describe("which buyer a delivery is about", () => {
     expect(made).toBe(2);
     const bound = (await account(h, a.customerId)).ids?.providerCustomerId;
     expect(bound).toMatch(/^cus_spare[12]$/);
-    expect(fake(h).checkouts.map((checkout) => checkout.providerCustomerId)).toEqual([
-      bound,
-      bound,
-    ]);
+    // Both asked the provider with the same key, so both carry the one checkout it made.
+    expect(fake(h).checkouts.map((checkout) => checkout.providerCustomerId)).toEqual([bound]);
   });
 
   it("never binds two buyers to one provider customer", async () => {
@@ -1068,9 +1062,9 @@ describe("which buyer a delivery is about", () => {
     expect((await account(h, a.customerId)).ids).toMatchObject({ reconcileDueAt: null });
   });
 
-  it("records the name of the adapter in use with the binding, so a buyer who paid through the stand-in is sent the plan page", async () => {
+  it("records the name of the adapter in use with the binding, so a buyer who paid through the stand-in has a plan to manage", async () => {
     const h = harness(database, { script: replyOnce("hi") });
-    const { phone, customerId } = await buyer(h);
+    const { customerId } = await buyer(h);
     const ids = await boundIds(h, customerId);
     fake(h).present.set(ids.cus, plusNow(ids.sub));
     await deliver(h, paidCheckout(customerId, ids));
@@ -1078,13 +1072,12 @@ describe("which buyer a delivery is about", () => {
       provider: fake(h).name,
       providerCustomerId: ids.cus,
     });
-    await h.text(phone, "manage plan");
-    const portal = fake(h).portals.at(-1);
-    expect(portal?.providerCustomerId).toBe(ids.cus);
-    expect(h.messaging.bodies(phone).at(-1)).toBe(
-      MANAGE_PLAN_TEXT.replace(secretPlaceholder(PLAN_LINK), portal?.url ?? "no portal"),
-    );
-    expect(await h.ambaron.billing.sealedPortal(customerId)).toBeDefined();
+    expect(await h.ambaron.billing.hasProviderCustomer(customerId)).toBe(true);
+    expect(await h.ambaron.billing.planBilling(customerId)).toMatchObject({
+      connected: true,
+      hasProviderCustomer: true,
+      status: "active",
+    });
   });
 });
 

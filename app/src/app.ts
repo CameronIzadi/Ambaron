@@ -1,4 +1,5 @@
 import type { Handler, Hono } from "hono";
+import { helpGate } from "./account/help.js";
 import { Account } from "./account/service.js";
 import { welcomeGate } from "./account/welcome.js";
 import { Outbox } from "./actions/outbox.js";
@@ -23,7 +24,7 @@ import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
 import type { PassPrompt } from "./billing/stripe.js";
 import { StripePayments } from "./billing/stripe.js";
-import type { ProviderChange } from "./billing/types.js";
+import type { PlanLinks, ProviderChange } from "./billing/types.js";
 import { FakeMessaging } from "./channels/fake.js";
 import { type LinqHealthReading, LinqMessaging } from "./channels/linq.js";
 import type { Adapters } from "./channels/types.js";
@@ -148,6 +149,12 @@ export interface Overrides {
    * here, which is the pass's own (src/billing/pass-outreach.ts). For tests.
    */
   dealerOutreach?: DealerOutreach;
+  /**
+   * A made-up publishable key, so the stand-in's account page offers its card page. For the
+   * script that takes pictures of the pages and for tests; nothing else may pass it, and it is
+   * ignored with Stripe, whose key is STRIPE_PUBLISHABLE_KEY.
+   */
+  standInPublishableKey?: string;
 }
 
 /** How often the background work runs. Left out, the pool's POLL_EVERY_MS and HOUSEKEEPING_EVERY_MS. */
@@ -198,6 +205,12 @@ export interface Ambaron {
   alerts: AlertRunner;
   /** What a billing.changed event does, and the maker of the buyer's plan links. */
   billing: Billing;
+  /**
+   * What the plan tools and the allowance gate are handed: billing's checkout and its ask of
+   * the provider, and the account service's sign-in link to the account page (docs/billing.md,
+   * rule 11).
+   */
+  plans: PlanLinks;
   /** What a pass.changed event does, and the maker of the Buying Pass's checkouts (docs/pass.md). */
   passes: Passes;
   /**
@@ -471,7 +484,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   const fakePayments = paymentsMode === "stand-in" ? new FakePayments() : undefined;
   let payments: PaymentsAdapter | undefined = fakePayments;
   if (paymentsMode === "stripe") {
-    // loadConfig lets PAYMENTS=stripe through only with all three Stripe settings.
+    // loadConfig lets PAYMENTS=stripe through only with all four Stripe settings.
     if (!config.STRIPE_SECRET_KEY || !config.STRIPE_PRICE_PLUS || !config.STRIPE_WEBHOOK_SECRET) {
       throw new SettingsError("PAYMENTS=stripe needs all of the STRIPE_ settings");
     }
@@ -592,7 +605,16 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     baseUrl: config.PUBLIC_BASE_URL,
     ttlMinutes: config.APPROVAL_TTL_MINUTES,
   });
-  const account = new Account({ db, clock, vault, outbox, baseUrl: config.PUBLIC_BASE_URL });
+  // With SIGNUP_CAP set, a full email field puts the address on the waitlist (docs/waitlist.md).
+  const account = new Account({
+    db,
+    clock,
+    vault,
+    outbox,
+    baseUrl: config.PUBLIC_BASE_URL,
+    cap: config,
+    plans: config,
+  });
   // What a search.found event does: code checks the event and the limits, and the alerts
   // model may send one alert or nothing.
   const alerts: AlertRunner = new Alerts({
@@ -618,7 +640,27 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     payments,
     settings: config,
     onProgress: beat,
+    // Stripe's own. The stand-in has none unless the picture script or a test gives it one.
+    publishableKey:
+      paymentsMode === "stripe"
+        ? config.STRIPE_PUBLISHABLE_KEY
+        : fakePayments
+          ? overrides.standInPublishableKey
+          : undefined,
   });
+  // Billing cannot hold the account service, so the plan tools and the gate get one object that
+  // takes the checkout and the ask of the provider from billing and the sign-in link to the
+  // account page, where Plus is managed, from the account service (docs/billing.md, rule 11).
+  const plans: PlanLinks = {
+    get connected() {
+      return billing.connected;
+    },
+    sealedCheckout: (customerId, key) => billing.sealedCheckout(customerId, key),
+    hasProviderCustomer: (customerId) => billing.hasProviderCustomer(customerId),
+    overdue: (customerId) => billing.overdue(customerId),
+    refresh: (customerId) => billing.refresh(customerId),
+    accountLink: (input) => account.accountLink(input),
+  };
   const deletions = new Deletions({
     db,
     clock,
@@ -652,7 +694,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     }),
   });
   const commands = new WholeMessageCommands();
-  registerPlanCommands(commands, { outbox, plans: billing, config });
+  registerPlanCommands(commands, { outbox, plans, config });
   // "pause", "resume" and "end my search" past the allowance (docs/billing.md, rule 4).
   registerSearchCommands(commands, { outbox, clock, config });
   // In this order: a buyer must always be able to stop, so the opt-out words are read before
@@ -666,6 +708,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     heldNoticesGate({ ...gateDeps, db, settings: config }),
     optOutGate({ ...gateDeps, db }),
     ...(overrides.welcome === false ? [] : [welcomeGate(gateDeps)]),
+    helpGate(gateDeps),
     // The buyer's YES or NO to the question before a Buying Pass ends: before the allowance, so a
     // buyer past their month's messages can still end a pass (docs/pass.md).
     passEndGate({
@@ -674,7 +717,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
       settings: config,
       afterEnd: (customerId) => passes.workOwed(customerId),
     }),
-    allowanceGate({ ...gateDeps, plans: billing, commands }),
+    allowanceGate({ ...gateDeps, plans, commands }),
   ];
   // A dealer's run (docs/dealers.md, "A dealer's run"): the owner's gate and class desk, and the
   // buyer's news from it, which housekeeping sends when it waited.
@@ -751,7 +794,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     }),
     alerts,
     billing,
-    plans: billing,
+    plans,
     passes,
     gates,
     clock,
@@ -991,6 +1034,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     clock,
     messaging: adapters.messaging,
     signUpRequired: config.SIGNUP_REQUIRED === "on",
+    // The cap holds at the first text too, where a number becomes a customer's.
+    signUpCap: config.SIGNUP_CAP,
   });
 
   // The server's schedule for housekeeping, with the pool. With Inngest, Inngest runs it.
@@ -1041,6 +1086,19 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     return stopped;
   };
 
+  const dealerInvitePage: Ambaron["dealerInvitePage"] = {
+    readDealerInvite: (token) => readDealerInvite(db, token),
+    acceptDealerInvite: (input) =>
+      acceptDealerInvite(db, input, {
+        ourMailDomain: config.DEALER_EMAIL_DOMAIN,
+        otherDomain: config.DEALER_CONFIRM_OTHER_DOMAIN,
+        // Housekeeping sends the confirmations only while the dealer channel has an adapter.
+        channelOn: dealerAdapter !== undefined,
+      }),
+    readDealerConfirmation: (token) => readDealerConfirmation(db, token),
+    confirmDealerAddress: (token) => confirmDealerAddress(db, token),
+  };
+
   const http = createHttpApp({
     router,
     approvals,
@@ -1066,16 +1124,32 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
             provider: payments.name,
             buyerFor: (change: ProviderChange) => billing.buyerFor(change),
             passFor: (prompt: PassPrompt) => passes.passFor(prompt),
+            cardSetups: {
+              buyerOf: (providerCustomerId: string) =>
+                billing.buyerOfProviderCustomer(providerCustomerId),
+              applyCard: (customerId: string, setupId: string) =>
+                billing.applyCard(customerId, setupId),
+            },
           }
         : undefined;
     })(),
     account: {
       account,
+      // The account page's plan block and its routes reach the payment provider only through
+      // billing (docs/billing.md, "Managing Plus on the account page").
+      plans: billing,
       baseUrl: config.PUBLIC_BASE_URL,
       // The number the buyer texts is shown only when a real line is connected.
       lineNumber: linq?.fromNumber,
       clientAddressHeader: config.CLIENT_ADDRESS_HEADER,
     },
+    waitlist: {
+      db,
+      now: () => clock.now(),
+      settings: config,
+      account: { baseUrl: config.PUBLIC_BASE_URL, lineNumber: linq?.fromNumber },
+    },
+    dealerPages: dealerInvitePage,
     onDeliveryFailed: (providerRef) => outbox.markUndelivered("linq", providerRef),
     onChatHealth: chatHealthFromWebhook,
     // A bounce or a complaint is recorded on the stored email and acted on: the dealer list's
@@ -1088,6 +1162,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
           }
         : undefined,
     now: () => clock.now(),
+    siteSettings: config,
     inngestHandler,
     // Unhealthy from the moment a stop begins, so the host sends this instance nothing more.
     // Unhealthy too once the scheduled work has not moved on for HOUSEKEEPING_SILENT_MINUTES,
@@ -1122,20 +1197,10 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     vault,
     alerts,
     billing,
+    plans,
     passes,
     dealerOutreach,
-    dealerInvitePage: {
-      readDealerInvite: (token) => readDealerInvite(db, token),
-      acceptDealerInvite: (input) =>
-        acceptDealerInvite(db, input, {
-          ourMailDomain: config.DEALER_EMAIL_DOMAIN,
-          otherDomain: config.DEALER_CONFIRM_OTHER_DOMAIN,
-          // Housekeeping sends the confirmations only while the dealer channel has an adapter.
-          channelOn: dealerAdapter !== undefined,
-        }),
-      readDealerConfirmation: (token) => readDealerConfirmation(db, token),
-      confirmDealerAddress: (token) => confirmDealerAddress(db, token),
-    },
+    dealerInvitePage,
     commands,
     fakePayments,
     listings,

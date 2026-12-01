@@ -474,8 +474,7 @@ describe("the gates before a buyer's text starts a model run", () => {
     const deps = { outbox: h.ambaron.outbox, clock: h.clock, config, db: h.ambaron.db };
     expect(optOutGate(deps).name).toBe("opt-out");
     expect(
-      allowanceGate({ ...deps, plans: h.ambaron.billing, commands: new WholeMessageCommands() })
-        .name,
+      allowanceGate({ ...deps, plans: h.ambaron.plans, commands: new WholeMessageCommands() }).name,
     ).toBe("allowance");
     // With the app's own gates, an ordinary text is answered by the model as before, and
     // "stop" is settled by the opt-out gate with no model asked. The gate's own tests are in

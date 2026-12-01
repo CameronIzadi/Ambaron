@@ -1,0 +1,38 @@
+<header class="kt-nav" id="nav" data-look="dawn">
+  <div class="wrap">
+    <div class="kt-nav__in">
+      <a class="kt-nav__brand" href="@@href:home@@" aria-label="Ambaron home">Ambaron</a>
+      <nav class="kt-nav__links" aria-label="Primary">
+        <a href="@@href:home#what@@">Product</a>
+        <a href="@@href:home#reach@@">Channels</a>
+        <a href="@@href:pricing@@"<!--@if pricing--> aria-current="page"<!--@end-->>Pricing</a>
+      </nav>
+      <div class="kt-nav__cta">
+<!--@if !signed-in-->
+        <a class="kt-nav__login" href="@@href:signin@@"<!--@if signin--> aria-current="page"<!--@end-->>Log in</a>
+        <a class="btn btn--sm" href="@@href:start@@">Get started</a>
+<!--@end-->
+<!--@if signed-in-->
+        <a class="kt-nav__login" href="@@href:account@@"<!--@if account--> aria-current="page"<!--@end-->>Account</a>
+<!--@end-->
+        <details class="kt-nav__more">
+          <summary class="kt-nav__menu">
+            <span class="sr">Menu</span>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 7h13M3.5 13h13"/></svg>
+          </summary>
+          <div class="kt-nav__sheet" id="nav-sheet">
+            <a href="@@href:home#what@@">Product</a>
+            <a href="@@href:home#reach@@">Channels</a>
+            <a href="@@href:pricing@@"<!--@if pricing--> aria-current="page"<!--@end-->>Pricing</a>
+<!--@if !signed-in-->
+            <a class="kt-nav__sheet-login" href="@@href:signin@@"<!--@if signin--> aria-current="page"<!--@end-->>Log in</a>
+<!--@end-->
+<!--@if signed-in-->
+            <a class="kt-nav__sheet-login" href="@@href:account@@"<!--@if account--> aria-current="page"<!--@end-->>Account</a>
+<!--@end-->
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+</header>
