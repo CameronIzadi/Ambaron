@@ -175,6 +175,12 @@ export interface OutboxDeps {
    */
   dealerEmailsPerDay?: number | undefined;
   /**
+   * PASS_CLOSING_NOTE_HOURS: a closing note to a dealer is sent only while its pass ended less
+   * than this long ago, on the database's clock (docs/dealers.md, "The closing note").
+   * CLOSING_NOTE_HOURS_DEFAULT when left out.
+   */
+  closingNoteHours?: number | undefined;
+  /**
    * Called with an email's stored provider reference once it is recorded as sent, so a bounce or
    * a complaint that came before its row is applied at once (applyPendingReports in
    * src/dealers/directory.ts). Housekeeping applies it otherwise. Its failure changes nothing.
@@ -233,7 +239,12 @@ export const DEALER_EMAIL_HELD = {
   dailyCap: "the thread had had as many emails as it may in a day, so the email was not sent",
   unbound:
     "the email's thread is no longer bound to the buyer's live Buying Pass and its dealer's address, so the email was not sent",
+  closingNote:
+    "the closing note's thread was not closed by its pass's end alone, or the pass ended too long ago, so it was not sent",
 } as const;
+
+/** PASS_CLOSING_NOTE_HOURS's default, for an outbox built without the setting. */
+export const CLOSING_NOTE_HOURS_DEFAULT = 24;
 
 /**
  * Why a money notice was not sent: the buyer had said STOP. It is kept, as this failed action,
@@ -1220,26 +1231,31 @@ export class Outbox {
     await lockCustomer(tx, customerId);
     const thread = payload.success ? await threadById(tx, payload.data.threadId) : undefined;
     await lockDealerKeys(tx, { dealerIds: [thread?.dealerId], addresses: [thread?.theirAddress] });
-    const reason = !this.deps.adapters.dealerEmail
-      ? DEALER_EMAIL_HELD.off
-      : thread?.status !== "open"
-        ? DEALER_EMAIL_HELD.closed
-        : // A dealer's no and the day's cap are asked again here, in the claim: an email
-          // approved before the dealer said no is not sent after it (docs/dealers.md).
-          (await isSuppressed(tx, { dealerId: thread.dealerId, address: thread.theirAddress }))
-          ? DEALER_EMAIL_HELD.suppressed
-          : !(await (this.deps.dealerOutreach ?? noOutreach).mayContact(tx, customerId))
-            ? DEALER_EMAIL_HELD.outreach
-            : !(await threadStillBound(tx, customerId, thread))
-              ? DEALER_EMAIL_HELD.unbound
-              : (await emailsInDay(tx, {
-                    threadId: thread.id,
-                    now: this.deps.clock.now(),
-                    approved: false,
-                    except: actionId,
-                  })) >= (this.deps.dealerEmailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT)
-                ? DEALER_EMAIL_HELD.dailyCap
-                : undefined;
+    // The one exception: a closing note goes into a thread its pass's end closed, after that end
+    // (docs/dealers.md, "The closing note"). Every other email is held as before.
+    const reason =
+      payload.data?.codeKind === "closing"
+        ? await this.holdClosingNote(tx, thread)
+        : !this.deps.adapters.dealerEmail
+          ? DEALER_EMAIL_HELD.off
+          : thread?.status !== "open"
+            ? DEALER_EMAIL_HELD.closed
+            : // A dealer's no and the day's cap are asked again here, in the claim: an email
+              // approved before the dealer said no is not sent after it (docs/dealers.md).
+              (await isSuppressed(tx, { dealerId: thread.dealerId, address: thread.theirAddress }))
+              ? DEALER_EMAIL_HELD.suppressed
+              : !(await (this.deps.dealerOutreach ?? noOutreach).mayContact(tx, customerId))
+                ? DEALER_EMAIL_HELD.outreach
+                : !(await threadStillBound(tx, customerId, thread))
+                  ? DEALER_EMAIL_HELD.unbound
+                  : (await emailsInDay(tx, {
+                        threadId: thread.id,
+                        now: this.deps.clock.now(),
+                        approved: false,
+                        except: actionId,
+                      })) >= (this.deps.dealerEmailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT)
+                    ? DEALER_EMAIL_HELD.dailyCap
+                    : undefined;
     if (!reason) {
       return undefined;
     }
@@ -1249,6 +1265,50 @@ export class Outbox {
       .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
       .returning({ id: actions.id });
     return ended ? reason : undefined;
+  }
+
+  /**
+   * Why a closing note may not go now, or undefined when it may: the channel is on; the thread is
+   * the buyer's (read in their scope), a dealer's, and closed with no reason of its own, so by its
+   * pass's end and by nothing else; that pass has ended, less than PASS_CLOSING_NOTE_HOURS ago on
+   * the database's clock; and neither the dealer nor its address said no. It asks for no live pass,
+   * no open thread and no room in the day's cap: those hold every other email. Under the buyer's,
+   * the dealer's and the address's locks, which holdDealerEmail took.
+   */
+  private async holdClosingNote(
+    tx: Tx,
+    thread: Awaited<ReturnType<typeof threadById>>,
+  ): Promise<string | undefined> {
+    if (!this.deps.adapters.dealerEmail) {
+      return DEALER_EMAIL_HELD.off;
+    }
+    if (
+      !thread?.passId ||
+      !thread.dealerId ||
+      thread.counterparty !== "dealer" ||
+      thread.status !== "closed" ||
+      thread.closeReason !== null
+    ) {
+      return DEALER_EMAIL_HELD.closingNote;
+    }
+    if (await isSuppressed(tx, { dealerId: thread.dealerId, address: thread.theirAddress })) {
+      return DEALER_EMAIL_HELD.suppressed;
+    }
+    const hours = this.deps.closingNoteHours ?? CLOSING_NOTE_HOURS_DEFAULT;
+    const [pass] = await tx
+      .select({
+        fresh: sql<boolean>`${passes.endedAt} > clock_timestamp() - make_interval(hours => ${hours}::int)`,
+      })
+      .from(passes)
+      .where(
+        and(
+          eq(passes.id, thread.passId),
+          eq(passes.customerId, thread.customerId),
+          eq(passes.status, "ended"),
+        ),
+      )
+      .limit(1);
+    return pass?.fresh === true ? undefined : DEALER_EMAIL_HELD.closingNote;
   }
 
   /**

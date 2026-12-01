@@ -134,19 +134,38 @@ export const PASS_ENDS_PER_PASS = 100;
 /** The reasons code itself ends a live pass for. A checkout that expired was never live. */
 export type LiveEndReason = Exclude<PassEndReason, "checkout_expired">;
 
+/** What records the dealers' closing notes of a pass that ends, in the transaction that ends it. */
+export type ClosingNotes = (
+  tx: Tx,
+  input: { customerId: string; passId: string; threadIds: readonly string[] },
+) => Promise<void>;
+
+/** Records no closing note: the default, for code and tests that end a pass with no dealer channel. */
+const NO_CLOSING_NOTES: ClosingNotes = async () => {};
+
+let closingNotes: ClosingNotes = NO_CLOSING_NOTES;
+
 /**
- * The one place where a later piece records each dealer's closing note when a pass ends, in the
- * same transaction as the end (docs/pass.md, rule 7). Cameron decided on 2026-11-29
- * that each dealer still in conversation gets one short note that the buyer is no longer
- * looking; its words and its sending belong with the dealer wording of a later piece, and the
- * outbox will need a narrow exception for that one kind of email then, since it sends no email
- * once outreach is not allowed. Until then no email goes to a dealer when a pass ends.
+ * Sets what records the closing notes from now on, or puts back the default that records none. The
+ * app wires closingNoteRecorder (src/dealers/outgoing.ts) when it is built: it is handed in, not
+ * imported, because the recorder needs the outbox, which this file must not import (the outbox
+ * reaches the pass's code through other paths, and a cycle would follow).
+ */
+export function useClosingNotes(recorder: ClosingNotes | undefined): void {
+  closingNotes = recorder ?? NO_CLOSING_NOTES;
+}
+
+/**
+ * Records each dealer's closing note when a pass ends, in the same transaction as the end
+ * (docs/pass.md, rule 7; docs/dealers.md, "The closing note"). Cameron decided on 2026-11-29 that
+ * each dealer still in conversation gets one short note that the buyer is no longer looking. Called
+ * by endLivePass after every open thread is closed, with the threads it closed.
  */
 export async function recordClosingNotes(
-  _tx: Tx,
-  _input: { customerId: string; passId: string; threadIds: readonly string[] },
+  tx: Tx,
+  input: { customerId: string; passId: string; threadIds: readonly string[] },
 ): Promise<void> {
-  // Not built: no closing note is recorded, and nothing is sent to a dealer.
+  await closingNotes(tx, input);
 }
 
 /**

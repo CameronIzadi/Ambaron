@@ -19,6 +19,7 @@ import { PassReach } from "./billing/pass-reach.js";
 import { PassRefunder } from "./billing/pass-refunds.js";
 import { PassSending } from "./billing/pass-send.js";
 import { Passes } from "./billing/pass-service.js";
+import { useClosingNotes } from "./billing/pass-store.js";
 import { passTimerHandlers } from "./billing/pass-timers.js";
 import { FakePayments, type PaymentsAdapter } from "./billing/payments.js";
 import { Billing, type ReconcilePass } from "./billing/service.js";
@@ -53,6 +54,7 @@ import {
 import { FakeDealerEmail, STAND_IN_DOMAIN, STAND_IN_SES } from "./dealers/fake.js";
 import { FakeSiteReader } from "./dealers/fake-site.js";
 import { DealerNewsDesk, newsWaitsOnPacing } from "./dealers/news.js";
+import { closingNoteRecorder } from "./dealers/outgoing.js";
 import type { DealerOutreach } from "./dealers/outreach.js";
 import { OwnSiteReader } from "./dealers/own-site.js";
 import { QuoteStore } from "./dealers/quote-store.js";
@@ -556,6 +558,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // The dealer list (docs/dealers.md): the day's cap asked again at the claim, and a bounce or
     // a complaint that came before an email's row applied once the row is stored.
     dealerEmailsPerDay: config.DEALER_EMAILS_PER_THREAD_PER_DAY,
+    // A closing note to a dealer goes only within these hours of its pass's end.
+    closingNoteHours: config.PASS_CLOSING_NOTE_HOURS,
     onDealerEmailSent: (storedRef) => {
       const at = storedRef.indexOf(":");
       return applyPendingReports(db, {
@@ -680,6 +684,9 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     secondWaveMinQuotes: config.PASS_SECOND_WAVE_MIN_QUOTES,
     pacing: pacingSettings,
   });
+  // Every end of a pass records the dealers' closing notes in its own transaction (docs/dealers.md,
+  // "The closing note"). Handed to the pass's store here, since it records through the outbox.
+  useClosingNotes(closingNoteRecorder({ outbox, channelOn: config.DEALER_EMAIL !== "off" }));
   // Housekeeping's sending of the passes' first emails and follow-ups, and "no reply".
   const passSending = new PassSending({
     db,

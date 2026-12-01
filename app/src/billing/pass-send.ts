@@ -840,3 +840,25 @@ async function planZipOf(tx: Tx, customerId: string, planId: string): Promise<st
     .limit(1);
   return plan?.zip ?? (await passZipOf(tx, customerId));
 }
+
+/**
+ * Whether every closing note of the buyer's threads has an outcome: none is approved or being sent
+ * (docs/dealers.md, "The closing note"). For the deletion of a buyer's data, which waits for them.
+ */
+export function closingNotesSettled(db: Db, customerId: string): Promise<boolean> {
+  return systemRun(db, async (tx) => {
+    const [open] = await tx
+      .select({ id: actions.id })
+      .from(actions)
+      .where(
+        and(
+          eq(actions.customerId, customerId),
+          eq(actions.kind, "email.send"),
+          inArray(actions.status, ["approved", "sending"]),
+          sql`${actions.payload} ->> 'codeKind' = 'closing'`,
+        ),
+      )
+      .limit(1);
+    return open === undefined;
+  });
+}

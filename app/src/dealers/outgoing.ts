@@ -17,11 +17,11 @@ import { DefiniteFailure } from "../channels/types.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { dealerEmails, type dealerThreads } from "../db/schema/pass.js";
+import { type DealerReply, dealerEmails, dealerThreads, passes } from "../db/schema/pass.js";
 import { actions, listings } from "../db/schema.js";
 import { carName } from "../listings/wording.js";
 import type { DealerOutreach } from "./outreach.js";
-import type { OutreachCar } from "./outreach-wording.js";
+import { closingNote, type OutreachCar } from "./outreach-wording.js";
 import { isSuppressed } from "./reach.js";
 import type { DealerReplyKind } from "./reply-wording.js";
 import { threadById } from "./threads.js";
@@ -217,7 +217,10 @@ export async function dealerEmailFor(
   if (!thread) {
     throw new DefiniteFailure("the email's thread is not one of the buyer's");
   }
-  if (thread.status !== "open") {
+  // The closing note alone goes into a closed thread: the end of the pass closed it in the same
+  // transaction that recorded the note, and the outbox's claim held it to that (docs/dealers.md,
+  // "The closing note").
+  if (thread.status !== "open" && payload.codeKind !== "closing") {
     throw new DefiniteFailure("the email's thread was closed before it was sent");
   }
   const ids = await tx
@@ -381,6 +384,29 @@ export function followUpKey(threadId: string, number: number): string {
   return idempotencyKey("pass-follow-up", threadId, number);
 }
 
+/** The key of a thread's one closing note. */
+export function closingNoteKey(threadId: string): string {
+  return idempotencyKey("pass-closing-note", threadId);
+}
+
+/**
+ * The replies that mean a dealer is in conversation when its pass ends (docs/dealers.md, "The
+ * closing note"): every class a dealer's answer gives a thread but a no and a sold car. A thread
+ * with no reply (never answered, or only mail no run classed), "no_reply", "opt_out" and "car_gone"
+ * gets no note.
+ */
+export const IN_CONVERSATION: readonly DealerReply[] = [
+  "full_quote",
+  "partial_price",
+  "asked_for_phone_or_call",
+  "asked_to_text",
+  "visit_required",
+  "wrong_car",
+  "quote_in_attachment",
+  "needs_free_text",
+  "asked_about_ambaron",
+];
+
 /**
  * The car an email code writes names, from the buyer's stored row: carName's words, the stock
  * number and the VIN, and whether it is for sale as the check reads one (isForSale in
@@ -444,4 +470,86 @@ export async function firstSubjectOf(
     .limit(1);
   const subject = (first?.payload as { subject?: unknown } | undefined)?.subject;
   return typeof subject === "string" ? subject : "";
+}
+
+/** What records the dealers' closing notes when a pass ends (recordClosingNotes in pass-store.ts). */
+export type ClosingNoteRecorder = (
+  tx: Tx,
+  input: { customerId: string; passId: string; threadIds: readonly string[] },
+) => Promise<void>;
+
+/**
+ * The closing notes of a pass that ends (docs/dealers.md, "The closing note"), recorded in the
+ * owner-role transaction that ended it, after every open thread of the buyer's was closed: for each
+ * thread it closed that is a dealer's and in conversation, one email.send with codeKind "closing",
+ * as approved with allowClosingNote's grant, keyed from the thread. Nothing dispatches it: the
+ * outbox's sweep of approved actions sends it within minutes, at any hour, through the claim's one
+ * exception for a closed thread of a pass just ended. No dealer's or address's lock is taken here:
+ * this transaction already holds the buyer's closed threads, which a dealer's no may be waiting to
+ * close, so the no is read here and again at the claim, under the locks.
+ */
+export function closingNoteRecorder(deps: {
+  outbox: Outbox;
+  channelOn: boolean;
+}): ClosingNoteRecorder {
+  return async (tx, input) => {
+    const [ended] = await tx
+      .select({ endedJustNow: sql<boolean>`${passes.endedAt} = now()` })
+      .from(passes)
+      .where(
+        and(
+          eq(passes.id, input.passId),
+          eq(passes.customerId, input.customerId),
+          eq(passes.status, "ended"),
+        ),
+      )
+      .limit(1);
+    for (const threadId of input.threadIds) {
+      const [found] = await tx
+        .select({
+          row: dealerThreads,
+          // Set from now() in this same transaction by endLivePass, as the pass's end was.
+          closedJustNow: sql<boolean>`${dealerThreads.closedAt} = now()`,
+        })
+        .from(dealerThreads)
+        .where(and(eq(dealerThreads.id, threadId), eq(dealerThreads.customerId, input.customerId)))
+        .limit(1);
+      const thread = found?.row;
+      if (thread?.counterparty !== "dealer") {
+        continue;
+      }
+      const car = await outreachCarOf(tx, input.customerId, thread.listingId);
+      if (!car) {
+        // No stored car to name, and so no note (the listings sweep keeps a live pass's cars).
+        continue;
+      }
+      const note = closingNote({
+        ...car,
+        firstSubject: await firstSubjectOf(tx, input.customerId, thread.id),
+      });
+      await recordCodeEmail(tx, deps.outbox, {
+        customerId: input.customerId,
+        idempotencyKey: closingNoteKey(thread.id),
+        threadId: thread.id,
+        subject: note.subject,
+        text: note.text,
+        codeKind: "closing",
+        facts: {
+          channelOn: deps.channelOn,
+          ownThread: thread.dealerId !== null,
+          passEndedJustNow: ended?.endedJustNow === true,
+          closedByThePassEnd:
+            thread.status === "closed" &&
+            thread.closeReason === null &&
+            thread.passId === input.passId &&
+            found?.closedJustNow === true,
+          inConversation: thread.reply !== null && IN_CONVERSATION.includes(thread.reply),
+          notSuppressed: !(await isSuppressed(tx, {
+            dealerId: thread.dealerId,
+            address: thread.theirAddress,
+          })),
+        },
+      });
+    }
+  };
 }
