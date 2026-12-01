@@ -19,6 +19,7 @@ import { parseArgs } from "node:util";
 import { parse as parseCsv } from "csv-parse/sync";
 import { z } from "zod";
 import { askCounts } from "../src/billing/pass-asks.js";
+import { passWaitlistCounts } from "../src/billing/pass-waitlist.js";
 import { SettingsError } from "../src/config.js";
 import type { Db } from "../src/db/client.js";
 import {
@@ -797,8 +798,10 @@ async function counts(deps: DealersDeps, json: boolean): Promise<number> {
   const found = await reachCounts(deps.db);
   // Who asked for the pass (docs/pass.md): counts only, no buyer's id, number or ZIP code.
   const asks = await askCounts(deps.db);
+  // The Buying Pass's waitlist from the website (docs/pass-waitlist.md): counts only, no address.
+  const passWaitlist = await passWaitlistCounts(deps.db);
   if (json) {
-    deps.out(JSON.stringify({ ...found, asks }));
+    deps.out(JSON.stringify({ ...found, asks, passWaitlist }));
     return 0;
   }
   deps.out("Dealers with a comparable car, by how they were reached:");
@@ -835,6 +838,13 @@ async function counts(deps: DealersDeps, json: boolean): Promise<number> {
   }
   for (const row of asks.waitlistByState) {
     deps.out(`  ${printable(row.state)}: ${row.buyers}`);
+  }
+  deps.out("Waiting for the Buying Pass, joined on the website, by state:");
+  if (passWaitlist.byState.length === 0) {
+    deps.out("  none");
+  }
+  for (const row of passWaitlist.byState) {
+    deps.out(`  ${printable(row.state)}: ${row.buyers} signed in, ${row.visitors} by email`);
   }
   return 0;
 }

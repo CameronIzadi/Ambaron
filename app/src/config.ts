@@ -468,6 +468,12 @@ const Env = z.object({
    * on. A whole number, 10 to 1440.
    */
   DELETION_STUCK_MINUTES: wholeNumber(10, 1440, 60),
+  /**
+   * How many days a row of the Buying Pass's waitlist from the website is kept
+   * (docs/pass-waitlist.md): housekeeping deletes a row older than this, so an address that never
+   * hears of its state is not kept for good. A whole number, 30 to 3650.
+   */
+  PASS_WAITLIST_KEEP_DAYS: wholeNumber(30, 3650, 730),
 
   // --- The Buying Pass and the dealer channel. ---
   /**
