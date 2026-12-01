@@ -42,6 +42,8 @@ export async function givePass(
         provider: "stand-in",
         providerSessionId: unique("cs_test"),
         offeredAt: new Date(),
+        // A pass that was bought has its payment, or an explicit zero (passes_bought_has_payment).
+        amountPaidCents: 0,
         status: kind === "ended" ? "ended" : "live",
         boughtAt: sql`now() - interval '2 days'`,
         startsAt: sql`now() - interval '2 days'`,

@@ -34,6 +34,29 @@ const adapter = (send: typeof fetch, pricePass: string | null = "price_Pass1") =
   });
 
 /** A Checkout Session as Stripe answers one, with only what differs given. */
+/**
+ * A session's payment as it comes back expanded with its latest charge, by "The PaymentIntent
+ * object" and "The Charge object" (docs.stripe.com, 2026-11-29).
+ */
+function intent(charge: Record<string, unknown> = {}) {
+  return {
+    id: "pi_Paid1",
+    object: "payment_intent",
+    amount: 19_900,
+    latest_charge: {
+      id: "ch_Paid1",
+      object: "charge",
+      amount: 19_900,
+      amount_captured: 19_900,
+      amount_refunded: 0,
+      refunded: false,
+      disputed: false,
+      payment_intent: "pi_Paid1",
+      ...charge,
+    },
+  };
+}
+
 function session(over: Record<string, unknown> = {}) {
   return {
     id: SESSION,
@@ -42,7 +65,7 @@ function session(over: Record<string, unknown> = {}) {
     status: "complete",
     payment_status: "paid",
     customer: BOUND,
-    payment_intent: "pi_Paid1",
+    payment_intent: intent(),
     amount_total: 19_900,
     client_reference_id: "someone else entirely",
     metadata: { [CUSTOMER_METADATA_KEY]: "someone else entirely" },
@@ -192,13 +215,45 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
       providerPaymentId: "pi_Paid1",
       amountPaidCents: 19_900,
       promotionCode: null,
+      refundedCents: 0,
+      disputed: false,
+      capturedCents: 19_900,
     });
     expect(sent.map((entry) => [entry.init.method, entry.url])).toEqual([
       [
         "GET",
-        `https://api.stripe.com/v1/checkout/sessions/${SESSION}?expand%5B%5D=total_details.breakdown`,
+        `https://api.stripe.com/v1/checkout/sessions/${SESSION}?expand%5B%5D=total_details.breakdown&expand%5B%5D=payment_intent.latest_charge`,
       ],
     ]);
+  });
+
+  it("reads what the payment's charge says of refunds and a dispute", async () => {
+    const read = async (charge: Record<string, unknown>) => {
+      const state = await adapter(
+        answering([[200, session({ payment_intent: intent(charge) })]], []),
+      ).presentPass(ask);
+      return state.kind === "paid" ? [state.refundedCents, state.disputed] : state.kind;
+    };
+    expect(await read({ amount_refunded: 19_900, refunded: true })).toEqual([19_900, false]);
+    expect(await read({ amount_refunded: 5_000, refunded: false })).toEqual([5_000, false]);
+    // Not refunded in full by the charge's own word: never read as full.
+    expect(await read({ amount_refunded: 19_900, refunded: false })).toEqual([19_899, false]);
+    expect(await read({ disputed: true })).toEqual([0, true]);
+    // A paid session whose payment was not expanded, or has no charge, cannot say: it is not
+    // read as a payment still whole.
+    for (const payment of ["pi_Paid1", { id: "pi_Paid1", latest_charge: null }]) {
+      await expect(
+        adapter(answering([[200, session({ payment_intent: payment })]], [])).presentPass(ask),
+      ).rejects.toThrow("Stripe's checkout answer could not be read");
+    }
+    for (const charge of [{ amount_refunded: -1 }, { refunded: "yes" }, { disputed: null }]) {
+      await expect(
+        adapter(answering([[200, session({ payment_intent: intent(charge) })]], [])).presentPass(
+          ask,
+        ),
+        JSON.stringify(charge),
+      ).rejects.toThrow("Stripe's checkout answer could not be read");
+    }
   });
 
   it("reads open, expired and a completed session not yet paid as what they are", async () => {
@@ -230,6 +285,9 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
       providerPaymentId: "pi_Paid1",
       amountPaidCents: 14_900,
       promotionCode: "FRIEND-50",
+      refundedCents: 0,
+      disputed: false,
+      capturedCents: 19_900,
     });
     expect(sent[1]?.url).toBe("https://api.stripe.com/v1/promotion_codes/promo_Friend1");
     expect(sent[1]?.init.method).toBe("GET");
@@ -256,6 +314,9 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
       providerPaymentId: null,
       amountPaidCents: 0,
       promotionCode: "CREATOR100",
+      refundedCents: 0,
+      disputed: false,
+      capturedCents: 0,
     });
   });
 
@@ -284,7 +345,15 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
           [],
         ),
       ).presentPass(ask),
-    ).toEqual({ kind: "paid", providerPaymentId: null, amountPaidCents: 0, promotionCode: null });
+    ).toEqual({
+      kind: "paid",
+      providerPaymentId: null,
+      amountPaidCents: 0,
+      promotionCode: null,
+      refundedCents: 0,
+      disputed: false,
+      capturedCents: 0,
+    });
   });
 
   it("refuses, in fixed words and never as an answer, a session of another customer, one that is not a payment, and one that is not the one asked about", async () => {
@@ -334,6 +403,9 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
         providerPaymentId: "pi_Paid1",
         amountPaidCents: 14_900,
         promotionCode: "promo_Friend1",
+        refundedCents: 0,
+        disputed: false,
+        capturedCents: 19_900,
       });
     }
   });
@@ -364,7 +436,7 @@ describe("the Stripe adapter's present state of a pass's checkout", () => {
       .catch((caught: unknown) => caught);
     expect(refused).toBeInstanceOf(PaymentsError);
     expect((refused as PaymentsError).message).toBe("Stripe refused the request");
-    expect((refused as PaymentsError).details).toEqual({ status: 404, code: 4 });
+    expect((refused as PaymentsError).details).toEqual({ status: 404, code: 4, readable: true });
   });
 });
 
@@ -389,7 +461,7 @@ describe("the Stripe adapter's expiry of an open checkout", () => {
     )
       .expireCheckout(ask)
       .catch((caught: unknown) => caught);
-    expect((refused as PaymentsError).details).toEqual({ status: 400, code: 4 });
+    expect((refused as PaymentsError).details).toEqual({ status: 400, code: 4, readable: true });
     for (const answer of [
       session(),
       session({ status: "open", payment_status: "unpaid" }),

@@ -313,7 +313,7 @@ describe("the Stripe adapter", () => {
     )
       .ensureCustomer({ customerRef: CUSTOMER })
       .catch((caught: unknown) => caught);
-    expect((refused as PaymentsError).details).toEqual({ status: 402, code: 2 });
+    expect((refused as PaymentsError).details).toEqual({ status: 402, code: 2, readable: true });
   });
 
   it("makes a subscription checkout for the buyer's own customer, carrying our id, with the price and an idempotency key", async () => {
@@ -509,9 +509,29 @@ describe("the Stripe adapter", () => {
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(PaymentsError);
     expect((error as PaymentsError).message).toBe("Stripe refused the request");
-    expect((error as PaymentsError).details).toEqual({ status: 400, code: 4 });
+    expect((error as PaymentsError).details).toEqual({ status: 400, code: 4, readable: true });
     expect(JSON.stringify(error)).not.toContain("sk_test");
     expect(String(error)).not.toContain("No such price");
+    // Stripe's own code is carried only in its shape (lower case and underscores); anything else
+    // is left out, and a body not of Stripe's error shape is not readable.
+    const coded = async (answer: unknown) =>
+      (
+        (await adapter(answering(400, answer, []))
+          .createCheckout({
+            customerRef: CUSTOMER,
+            idempotencyKey: "k",
+            providerCustomerId: "cus_1",
+          })
+          .catch((caught: unknown) => caught)) as PaymentsError
+      ).details;
+    expect(
+      await coded({ error: { type: "invalid_request_error", code: "resource_missing" } }),
+    ).toEqual({ status: 400, code: 4, stripeCode: "resource_missing", readable: true });
+    expect(
+      await coded({ error: { type: "invalid_request_error", code: "said <b>by</b> Stripe" } }),
+    ).toEqual({ status: 400, code: 4, readable: true });
+    expect((await coded({ error: "said by Stripe" })).readable).toBe(false);
+    expect((await coded("not json")).readable).not.toBe(true);
   });
 
   it("fails in fixed words when Stripe cannot be reached, answers no JSON or an address that is not https", async () => {

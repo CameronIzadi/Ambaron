@@ -1048,6 +1048,14 @@ describe("the eval's dry run", () => {
             turn.texts.map((text) => text.by),
             scenario.id,
           ).toEqual(step.pass_payment === "paid" ? ["code"] : []);
+        } else if ("dealer_emailed" in step) {
+          kinds.add("dealer_emailed");
+          // Recorded by the eval as the outbox would leave it: no run, and no text to the buyer.
+          expect(turn.note, scenario.id).toBe(
+            "one email to a dealer was recorded as sent in a thread of the buyer's",
+          );
+          expect(turn.runs, scenario.id).toEqual([]);
+          expect(turn.texts, scenario.id).toEqual([]);
         } else if ("dealer_email" in step) {
           kinds.add("dealer_email");
           expect(turn.note, scenario.id).toMatch(/^a dealer's email came in \(accepted\)/);
@@ -1063,6 +1071,18 @@ describe("the eval's dry run", () => {
             ).toEqual(["dealer"]);
           }
           expect(turn.note, scenario.id).toContain("nothing went to the dealer");
+        } else if ("dealer_thread" in step) {
+          kinds.add("dealer_thread");
+          // Seeded as the owner as a dealer's run leaves a thread: no run, nothing to anyone. A
+          // quote given in the email's own words is read by code and passes.
+          expect(turn.note, scenario.id).toMatch(/^a thread with .+ was (seeded|opened)/);
+          if ((step.dealer_thread as { quote?: unknown }).quote) {
+            expect(turn.note, scenario.id).toContain(
+              "the thread's: full_quote; its quote, recorded: read amounts_in_text, itemised true, adds up true",
+            );
+          }
+          expect(turn.runs, scenario.id).toEqual([]);
+          expect(turn.texts, scenario.id).toEqual([]);
         } else {
           kinds.add("payment");
           expect(turn.note, scenario.id).toMatch(/the route answered 200$/);
@@ -1078,7 +1098,9 @@ describe("the eval's dry run", () => {
         "buyer",
         "chat_health",
         "check",
+        "dealer_emailed",
         "dealer_email",
+        "dealer_thread",
         "outside_report",
         "pass_payment",
         "payment",
