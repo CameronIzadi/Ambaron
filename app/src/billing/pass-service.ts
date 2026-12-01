@@ -223,7 +223,10 @@ export interface PassesDeps {
   reachMin?: number | undefined;
   /** The ladder of pacing, for the live text (newsWaitsOnPacing). Left out, the provider's. */
   pacing?: PacingSettings | undefined;
-  /** Told after each pass reconcile asked about, that housekeeping has moved on. */
+  /**
+   * Told after each pass reconcile asked about, and after each pass refundOurFailures looked at,
+   * that housekeeping has moved on.
+   */
   onProgress?: (() => void) | undefined;
 }
 
@@ -398,7 +401,12 @@ export class Passes implements PassEvents, PassLinks {
       now: this.deps.clock.now(),
       days: this.deps.settings.PASS_OUTREACH_FAILURE_DAYS,
     };
-    for (const pass of await passesWithFailedEmails(this.deps.db, due)) {
+    // Each pass waits on the texting and payment providers, so housekeeping gives its sign after
+    // each one (src/core/progress.ts).
+    for (const pass of eachWithProgress(
+      await passesWithFailedEmails(this.deps.db, due),
+      this.deps.onProgress,
+    )) {
       const send = await refundForOurFailure(this.deps.db, this.deps.outbox, {
         ...pass,
         days: this.deps.settings.PASS_OUTREACH_FAILURE_DAYS,

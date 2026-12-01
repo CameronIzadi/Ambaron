@@ -772,16 +772,18 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     const done = {
       // Before the timer pass, so the text that tells the buyer their pass has ended is planned
       // in this same housekeeping (docs/pass.md, rule 7).
-      passEnds: await passStep("ending the passes that have run out", () => passes.endExpired()),
+      passEnds: await passStep("ending the passes that have run out", () =>
+        passes.endExpired(),
+      ).finally(beat),
       // Passes a failure of ours kept from every dealer are cancelled and refunded (docs/pass.md).
       passFailures: await passStep("refunding the passes a failure of ours kept from dealers", () =>
         passes.refundOurFailures(),
-      ),
+      ).finally(beat),
       // Refunds whose outcome is still not known as the key's day runs out go to the owner,
       // with no provider call (docs/pass.md, rule 12).
       refundDeadlines: await passStep("handing unknown refunds to the owner at the deadline", () =>
         passes.refundDeadlines(),
-      ),
+      ).finally(beat),
       // First of the rest, so that a text a timer wrote down in this pass is seen by the sweeps
       // below.
       timers: await timerSweep.run().finally(beat),

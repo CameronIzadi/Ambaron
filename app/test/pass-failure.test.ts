@@ -6,9 +6,10 @@
 // email, or a buyer who approved nothing.
 
 import { and, eq, sql } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
 import { REFUND_READ_AFTER_MINUTES } from "../src/billing/pass-refund-store.js";
+import { Passes, type PassesDeps } from "../src/billing/pass-service.js";
 import { outreachFailureText, refundGoneThroughText } from "../src/billing/pass-wording.js";
 import type { Database } from "../src/db/client.js";
 import { type ActionStatus, actions, type OurFailureCode } from "../src/db/schema.js";
@@ -105,6 +106,29 @@ describe("a pass a failure of ours kept from every dealer", () => {
     ]);
     expect(await refunds(h, who.customerId)).toHaveLength(1);
     expect(fake(h).refunds).toHaveLength(1);
+  });
+
+  it("tells onProgress once for each pass it looks at, and a sign that throws changes nothing", async () => {
+    const h = harness(database);
+    const buyers = [await bought(h), await bought(h)];
+    for (const who of buyers) {
+      await email(h, who, "failed", REFUSED);
+    }
+    h.clock.advanceMinutes(3 * DAY_MINUTES);
+    const deps = (h.ambaron.passes as unknown as { deps: PassesDeps }).deps;
+    const onProgress = vi.fn(() => {
+      throw new Error("a sign that fails");
+    });
+    const own = new Passes({ ...deps, onProgress });
+    expect(await own.refundOurFailures()).toBe(2);
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    for (const who of buyers) {
+      expect(await passRow(h, who.passId)).toMatchObject({
+        status: "ended",
+        refundCase: "our_failure",
+      });
+    }
+    expect(fake(h).refunds).toHaveLength(2);
   });
 
   it("counts each structured code of ours: refused for a reason of ours, an email code would not offer, the channel off, and an email that waited too long", async () => {
