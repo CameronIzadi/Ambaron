@@ -234,6 +234,8 @@ export class FakePayments implements PaymentsAdapter {
    * works, and one of a customer already deleted resolves too.
    */
   deleteOutcome: FakeDeleteOutcome | undefined = undefined;
+  /** Runs while a delete is still at the "provider", before it answers. For tests. */
+  whileDeleting: (() => Promise<void>) | undefined = undefined;
 
   constructor(options: { host?: string; webhookSecret?: string } = {}) {
     this.host = options.host ?? "payments.stand-in.test";
@@ -317,6 +319,9 @@ export class FakePayments implements PaymentsAdapter {
    */
   async deleteCustomer(input: { providerCustomerId: string }): Promise<void> {
     this.deletedAsked.push(input.providerCustomerId);
+    if (this.whileDeleting) {
+      await this.whileDeleting();
+    }
     if (this.failing) {
       throw new PaymentsError("the stand-in payment provider did not answer");
     }

@@ -284,12 +284,6 @@ export class Deletions {
     if (binding.provider !== payments.name) {
       return this.wait(row, "other_provider");
     }
-    // When this reading begins, on the database's clock: a request is made only on a reading that
-    // began after the last request was recorded, so two carryings-on at once make one request.
-    const readFrom = await systemRun(this.deps.db, async (tx) => {
-      const [at] = rowsOf<{ at: string }>(await tx.execute(sql`select now()::text as at`));
-      return at?.at ?? "";
-    });
     let presence: CustomerPresence;
     try {
       presence = await payments.customerPresence({ providerCustomerId });
@@ -305,25 +299,28 @@ export class Deletions {
     if (presence === "not_known") {
       return this.wait(row, "provider_customer_unknown");
     }
+    // The recording of the ask is the exclusion: one conditional update takes it only when no ask
+    // younger than ASK_HELD_MS is recorded, so a second carrying-on (a second press, or housekeeping
+    // at the same moment) never sends a request while one may still be at the provider.
+    const now = this.deps.clock.now();
     const asked = await systemRun(this.deps.db, (tx) =>
       tx
         .update(deletions)
-        .set({ providerAskedAt: sql`now()` })
+        .set({ providerAskedAt: now })
         .where(
           and(
             eq(deletions.id, row.id),
             eq(deletions.step, "provider"),
             or(
               isNull(deletions.providerAskedAt),
-              lt(deletions.providerAskedAt, sql`${readFrom}::timestamptz`),
+              lte(deletions.providerAskedAt, new Date(now.getTime() - ASK_HELD_MS)),
             ),
           ),
         )
         .returning({ id: deletions.id }),
     );
     if (asked.length === 0) {
-      // Another carrying-on asked after this reading began: its outcome is its own to record.
-      return false;
+      return this.wait(row, "provider_asked_recently");
     }
     try {
       await payments.deleteCustomer({ providerCustomerId });
@@ -499,6 +496,14 @@ const STEP_ORDER: readonly WaitingStep[] = ["provider", "last_text", "rows"];
  */
 export const CARRIED_PER_PASS = 10;
 
+/**
+ * How long a recorded ask of the payment provider holds off another: longer than the adapter's own
+ * time limit on one request (ten seconds for Stripe), so a request still at the provider is never
+ * joined by a second. Housekeeping carries on once a minute, so a refused or unknown ask is asked
+ * again, after a fresh reading, at the pass after this.
+ */
+export const ASK_HELD_MS = 60_000;
+
 /** How long a finished deletion's row, and the keyed hash of the number in it, is kept. */
 export const KEPT_AFTER_DONE_MS = 30 * 24 * 60 * 60_000;
 
@@ -532,6 +537,7 @@ export const WAITING_REASONS = [
   "provider_refused",
   "provider_outcome_unknown",
   "provider_customer_unknown",
+  "provider_asked_recently",
   "last_text_sending",
   "pass_rows",
 ] as const;
@@ -561,9 +567,4 @@ export function waitingLine(deletionId: string, step: DeletionStep, reason: stri
 /** The one line logged when a deletion's rows are gone. */
 export function doneLine(deletionId: string): string {
   return `deletion ${deletionId}: done, every row of the buyer's is gone`;
-}
-
-/** The plain rows of a query, whichever driver ran it. */
-function rowsOf<Row>(result: unknown): Row[] {
-  return (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as Row[];
 }

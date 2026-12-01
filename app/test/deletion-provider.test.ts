@@ -127,10 +127,18 @@ describe("the payment provider's step", () => {
       expect(lines).toEqual([waitingLine(first.deletionId, "provider", word)]);
       // The customer is still at the provider, so nothing of the buyer's is deleted here.
       expect(await customerRow(h, buyer.customerId)).toBeDefined();
-      // Carried on twice more while the provider still refuses: one reading, then one request,
-      // each time, and the line is not logged again for the same word.
+      // Carried on again within the minute: a reading, and no request while the last ask holds.
       order.push("carry");
       await deletions.deleteBuyer(buyer.customerId);
+      expect((await deletionRow(h, first.deletionId))?.waitingReason).toBe(
+        "provider_asked_recently",
+      );
+      // Carried on twice more a minute apart while the provider still refuses: one reading, then
+      // one request, each time, and the line is not logged again for the same word.
+      h.clock.advanceMinutes(1);
+      order.push("carry");
+      await deletions.deleteBuyer(buyer.customerId);
+      h.clock.advanceMinutes(1);
       order.push("carry");
       await deletions.deleteBuyer(buyer.customerId);
       expect(order).toEqual([
@@ -139,14 +147,21 @@ describe("the payment provider's step", () => {
         "delete",
         "carry",
         "read",
+        "carry",
+        "read",
         "delete",
         "carry",
         "read",
         "delete",
       ]);
-      expect(lines).toHaveLength(1);
+      expect(lines).toEqual([
+        waitingLine(first.deletionId, "provider", word),
+        waitingLine(first.deletionId, "provider", "provider_asked_recently"),
+        waitingLine(first.deletionId, "provider", word),
+      ]);
       // The provider takes it at last.
       payments(h).deleteOutcome = undefined;
+      h.clock.advanceMinutes(1);
       order.push("carry");
       const last = await deletions.deleteBuyer(buyer.customerId);
       expect(last).not.toMatchObject({ waitingOn: "provider" });
@@ -156,6 +171,41 @@ describe("the payment provider's step", () => {
       expect(JSON.stringify(lines)).not.toContain(buyer.customerId);
     });
   }
+
+  it("sends no second request while the first is still at the provider", async () => {
+    const h = deletionApp(database);
+    const { buyer, cus } = await boundBuyer(h);
+    const fake = payments(h);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let inside = () => {};
+    const reached = new Promise<void>((resolve) => {
+      inside = resolve;
+    });
+    fake.whileDeleting = async () => {
+      inside();
+      await held;
+    };
+    // The first carrying-on's request is at the provider; a second press comes meanwhile.
+    const first = h.ambaron.deletions.deleteBuyer(buyer.customerId);
+    await reached;
+    fake.whileDeleting = undefined;
+    h.clock.advanceMinutes(0.5);
+    const second = await h.ambaron.deletions.deleteBuyer(buyer.customerId);
+    expect(second).toMatchObject({ status: "started", waitingOn: "provider" });
+    if (second.status === "started") {
+      expect((await deletionRow(h, second.deletionId))?.waitingReason).toBe(
+        "provider_asked_recently",
+      );
+    }
+    expect(fake.deletedAsked).toEqual([cus]);
+    release();
+    expect(await first).not.toMatchObject({ waitingOn: "provider" });
+    expect(fake.deletedAsked).toEqual([cus]);
+    expect(fake.deletedCustomers.has(cus)).toBe(true);
+  });
 
   it("on an unknown outcome that took effect, reads next time and finds it done with no second request", async () => {
     const h = deletionApp(database);
@@ -183,6 +233,7 @@ describe("the payment provider's step", () => {
     await carry(h, buyer, order);
     expect(await customerRow(h, buyer.customerId)).toBeDefined();
     payments(h).deleteOutcome = undefined;
+    h.clock.advanceMinutes(1);
     const next = await carry(h, buyer, order);
     expect(next).not.toMatchObject({ waitingOn: "provider" });
     expect(order).toEqual(["carry", "read", "delete", "carry", "read", "delete"]);
