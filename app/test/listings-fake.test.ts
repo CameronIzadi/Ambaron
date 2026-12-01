@@ -158,6 +158,21 @@ describe("the stand-in listings provider", () => {
     expect(new FakeListings({ clock: new ManualClock(NOW) }).all()).toEqual(cars);
   });
 
+  it("gives most made-up cars a stock number and some none, which the desk keeps", async () => {
+    const { fake, desk } = standIn();
+    const cars = fake.all();
+    const without = cars.filter((car) => car.stock_number === null);
+    expect(without.length).toBeGreaterThan(0);
+    expect(without.length).toBeLessThan(cars.length / 2);
+    const found = await desk.search(listingQuery({ postalCode: FAKE_POSTAL_CODE, limit: 100 }));
+    for (const car of found.listings) {
+      const made = cars.find((one) => one.vin === car.vin);
+      expect(car.stockNumber, car.vin).toBe(made?.stock_number ?? null);
+    }
+    expect(found.listings.some((car) => car.stockNumber === null)).toBe(true);
+    expect(found.listings.some((car) => car.stockNumber !== null)).toBe(true);
+  });
+
   it("adds a car that says nothing of its fees unless a test gives them, and changes them on request", async () => {
     const { fake, desk } = standIn();
     const plain = fake.add({ make: "Honda", model: "CR-V" });

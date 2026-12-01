@@ -100,6 +100,7 @@ function facts(listing: CleanListing) {
     titleStatus: listing.titleStatus,
     previousUse: listing.previousUse,
     inventoryStatus: listing.inventoryStatus,
+    stockNumber: listing.stockNumber,
     pageUrl: listing.pageUrl,
     photoUrl: listing.photoUrl,
     photoCount: listing.photoCount,

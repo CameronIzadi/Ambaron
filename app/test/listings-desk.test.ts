@@ -57,6 +57,7 @@ const CLEAN_KEYS = [
   "titleStatus",
   "previousUse",
   "inventoryStatus",
+  "stockNumber",
   "pageUrl",
   "photoUrl",
   "photoCount",
@@ -103,6 +104,7 @@ describe("what the desk takes from an answer", () => {
       photoCount: 12,
       photoUrl: realPhotos()[0],
       pageUrl: row.vdp_url,
+      stockNumber: "M25017",
     });
   });
 
@@ -217,6 +219,35 @@ describe("what the desk takes from an answer", () => {
     expect(car).toBeDefined();
     expect(car?.feeDisclosure).toBeNull();
     expect(car?.estimatedDealerFees).toBe(799);
+  });
+
+  it("keeps the dealer's stock number, trimmed, only as 1 to 40 letters, digits and dashes", () => {
+    const stock = (value: unknown) =>
+      cleanListing(visorRow({ stock_number: value }), CONTEXT)?.stockNumber;
+    expect(stock("H12345")).toBe("H12345");
+    expect(stock("  ab-12-CD ")).toBe("ab-12-CD");
+    expect(stock("x".repeat(40))).toBe("x".repeat(40));
+    for (const value of [
+      null,
+      undefined,
+      "",
+      "   ",
+      "x".repeat(41),
+      "H 12345",
+      "H12345\nCall us",
+      "H12345;",
+      "<b>H1</b>",
+      "H1_2",
+      "Hé12",
+      `H1${String.fromCharCode(0x200b)}`,
+      12345,
+      ["H1"],
+      { stock: "H1" },
+    ]) {
+      expect(stock(value), JSON.stringify(value) ?? "undefined").toBeNull();
+    }
+    // A car is kept whatever its stock number was.
+    expect(cleanListing(visorRow({ stock_number: "<script>" }), CONTEXT)).toBeDefined();
   });
 
   it("cleans and cuts the words of a listing", () => {

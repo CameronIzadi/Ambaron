@@ -90,6 +90,14 @@ describe("the Visor adapter's notice", () => {
     expect(top).toContain("`estimated_dealer_fees` and `fee_disclosure`");
     expect(top).toContain("29 November 2026 from Visor's documentation alone");
   });
+
+  it("says that the stock number was added from the documentation and has not met the live service", () => {
+    const text = readFileSync(new URL("../src/listings/visor.ts", import.meta.url), "utf8");
+    const top = text.slice(0, text.indexOf("import "));
+    expect(top).toContain("ONE MORE FIELD NOT MET BY THE LIVE SERVICE");
+    expect(top).toContain("`stock_number` was added to VISOR_FIELDS on 1");
+    expect(top).toContain("No request with it in `fields` has been sent to");
+  });
 });
 
 describe("the query the Visor adapter builds", () => {
@@ -129,6 +137,7 @@ describe("the query the Visor adapter builds", () => {
       "title_status",
       "previous_use",
       "inventory_status",
+      "stock_number",
       "vdp_url",
       "dealer_id",
       "dealer_name",

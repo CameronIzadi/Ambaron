@@ -9,7 +9,7 @@ import { buildContext, STATE_NOTE_HEAD, TRUST_NOTE } from "../src/agent/context.
 import { DEALER_RUN_RULES } from "../src/agent/rules/dealer-run.js";
 import type { Database } from "../src/db/client.js";
 import { dealers, dealerThreads } from "../src/db/schema/pass.js";
-import { customerCards } from "../src/db/schema.js";
+import { customerCards, listings } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { dealerBuyer } from "./dealer-run-fixtures.js";
 import { freshDatabase, harness, replyOnce, setCard } from "./helpers.js";
@@ -69,12 +69,37 @@ describe("a dealer's run's context", () => {
         trim: "EX-L",
         vin: "1HGCV1F30PA000123",
         listed_price: "$28,500",
+        stock_number: "not on file",
       },
       dealer: "Coral Springs Honda",
       this_email_id: buyer.emailId,
       quotes_so_far: [],
       emails_this_thread_may_still_send_today: 3,
     });
+  });
+
+  it("gives the car's stock number when its stored row has one", async () => {
+    const h = harness(database, { script: replyOnce("Hello.") });
+    const buyer = await dealerBuyer(h, database, { text: "Which car is this about?" });
+    await systemRun(database.db, async (tx) => {
+      const [thread] = await tx
+        .select({ listingId: dealerThreads.listingId })
+        .from(dealerThreads)
+        .where(eq(dealerThreads.id, buyer.threadId));
+      await tx
+        .update(listings)
+        .set({ stockNumber: "H12345" })
+        .where(eq(listings.id, thread?.listingId ?? ""));
+    });
+    const built = await buildContext(buyer.scope, {
+      trust: "dealer",
+      clock: { now: () => NOW },
+      conversationId: "00000000-0000-4000-8000-000000000001",
+      dealer: { threadId: buyer.threadId, emailId: buyer.emailId, emailsPerDay: 3 },
+    });
+    const note = built.messages.at(-1) as { content: string };
+    const known = JSON.parse(note.content.split("What you know, as JSON:\n")[1] ?? "{}");
+    expect(known.car).toMatchObject({ vin: "1HGCV1F30PA000123", stock_number: "H12345" });
   });
 
   it("holds none of the buyer's details, their texts, or another dealer's name", async () => {
