@@ -550,6 +550,8 @@ describe("the page as a function of its view", () => {
   const view = (over: Partial<AccountView> = {}): AccountView => ({
     maskedPhone: "+*******0142",
     email: "name@example.com",
+    emailVerified: false,
+    google: { state: "off" },
     improvementOn: true,
     formToken: "f".repeat(64),
     plan: {

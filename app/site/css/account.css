@@ -98,6 +98,10 @@
 .kt-account__email {
   overflow-wrap: anywhere;
 }
+/* A row's name beside a long value (an address) keeps its own line: the value wraps, never "Sign-in" */
+.kt-account__row--stack > .kt-account__name {
+  white-space: nowrap;
+}
 
 /* Plan. Its sides are the rows' 20px, so its contents line up with every other card's */
 .kt-account__plan {

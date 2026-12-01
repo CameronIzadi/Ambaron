@@ -7,6 +7,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { IMPROVE_SENTENCE } from "../src/account/account-page.js";
+import { GOOGLE_COOKIE_LIFE_MS } from "../src/account/google.js";
 import { CONSENT_LINE } from "../src/account/pages.js";
 import { LINK_LIFE_MINUTES, SESSION_IDLE_MS, SESSION_LIFE_MS } from "../src/account/service.js";
 import { SIGNUP_LIFE_MS } from "../src/account/signups.js";
@@ -218,6 +219,7 @@ describe("the periods the privacy page states", () => {
       considered: CONSIDERED_LIFE_MS,
       shown: SHOWN_LIFE_MS,
       "ended-search": ENDED_SEARCH_LIFE_MS,
+      "google-cookie": GOOGLE_COOKIE_LIFE_MS,
     };
     // The one period no constant names, a sign-in link's record, is held by the next test.
     expect([...found.keys()].sort()).toEqual([...Object.keys(inCode), "link-kept"].sort());

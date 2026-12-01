@@ -190,25 +190,63 @@ ${inner}
   });
 }
 
+// ---------- Continue with Google ----------
+
+/**
+ * Where each form's "Continue with Google" starts the flow, and where the account page's "Connect
+ * Google" does. Plain links: the start route answers with the redirect to Google, so no page loads
+ * anything from Google (docs/account.md, "Signing in with Google").
+ */
+export const GOOGLE_START = {
+  signin: "/auth/google/start?for=signin",
+  signup: "/auth/google/start?for=signup",
+  connect: "/auth/google/start?for=connect",
+} as const;
+
+/**
+ * Google's mark, as the design draws it (prototypes/build-17/source/pages/signin/10-signin.html):
+ * markup only, its colours as presentation attributes, with no style attribute and nothing loaded.
+ */
+const GOOGLE_MARK =
+  '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2045c0-.6381-.0573-1.2518-.1636-1.8409H9v3.4814h4.8436c-.2086 1.125-.8427 2.0782-1.7959 2.7164v2.2581h2.9087c1.7018-1.5668 2.6836-3.874 2.6836-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.4673-.8059 5.9564-2.1805l-2.9087-2.2581c-.8059.54-1.8368.8591-3.0477.8591-2.3441 0-4.3282-1.5832-5.036-3.7105H.9574v2.3318C2.4382 15.9832 5.4818 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.71c-.18-.54-.2823-1.1168-.2823-1.71s.1023-1.17.2823-1.71V4.9582H.9574C.3477 6.1732 0 7.5477 0 9s.3477 2.8268.9574 4.0418L3.964 10.71z"/><path fill="#EA4335" d="M9 3.5795c1.3214 0 2.5077.4541 3.4405 1.346l2.5813-2.5814C13.4632.8918 11.4259 0 9 0 5.4818 0 2.4382 2.0168.9574 4.9582L3.964 7.29C4.6718 5.1627 6.6559 3.5795 9 3.5795z"/></svg>';
+
+/**
+ * The quiet full-width pill and the "or" under it, at the top of a form above its field, as the
+ * design has them. A link, not a button: it goes to the app's own start route.
+ */
+function continueWithGoogle(href: string): string {
+  return `<a class="btn btn--lg kt-signin__google" href="${href}">${GOOGLE_MARK}Continue with Google</a>
+<p class="kt-signin__or">or</p>
+`;
+}
+
+/** What the two forms draw: "Continue with Google" only when Google sign-in is on. */
+export interface FormOptions {
+  google?: boolean | undefined;
+}
+
 // ---------- Signing up ----------
 
-export function signUpForm(problem?: "email"): string {
+export function signUpForm(problem?: "email", options: FormOptions = {}): string {
   const error =
     problem === "email"
       ? '<p class="kt-signin__error" id="email-problem">Please type your email address, such as name@example.com.</p>\n'
       : "";
   const described =
     problem === "email" ? ' aria-invalid="true" aria-describedby="email-problem"' : "";
-  // "Continue with Google" and its "or" go at the top of this form, above the field, when Google
-  // sign-in is built (a later piece; it changes docs/account.md, rules 13 to 16).
+  // With Google off the page is what it was before Google sign-in existed, byte for byte.
+  const google = options.google === true;
+  const lead = google
+    ? "Continue with Google or your email. Then send Ambaron your first text."
+    : "Start with your email address. Then send Ambaron your first text.";
   return columnPage({
     title: "Sign up | Ambaron",
     phone: joinPhone(),
     examples: true,
     column: `<h1 class="kt-signin__h1">Get started.</h1>
-<p class="kt-signin__lead">Start with your email address. Then send Ambaron your first text.</p>
+<p class="kt-signin__lead">${lead}</p>
 <form class="kt-signin__panel kt-signin__form" method="post" action="/signup">
-${error}<div class="kt-field">
+${google ? continueWithGoogle(GOOGLE_START.signup) : ""}${error}<div class="kt-field">
 <label for="email">Email address</label>
 <input type="email" id="email" name="email" maxlength="254" autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" required placeholder="name@example.com"${described}>
 </div>
@@ -321,18 +359,21 @@ export function signUpLimitPage(): string {
 
 // ---------- Signing in ----------
 
-export function signInForm(): string {
-  // "Continue with Google" and its "or" go at the top of this form, above the field, when Google
-  // sign-in is built.
+export function signInForm(options: FormOptions = {}): string {
+  // With Google off the page is what it was before Google sign-in existed, byte for byte.
+  const google = options.google === true;
+  const lead = google
+    ? "Sign in with Google, or with a link texted to the number you text Ambaron from."
+    : "Type the US phone number you text Ambaron from, and Ambaron will try to text it a link that signs you in.";
   return columnPage({
     title: "Sign in | Ambaron",
     current: "signin",
     phone: signInPhone(),
     examples: true,
     column: `<h1 class="kt-signin__h1">Welcome back.</h1>
-<p class="kt-signin__lead">Type the US phone number you text Ambaron from, and Ambaron will try to text it a link that signs you in.</p>
+<p class="kt-signin__lead">${lead}</p>
 <form class="kt-signin__panel kt-signin__form" method="post" action="/signin">
-<div class="kt-field">
+${google ? continueWithGoogle(GOOGLE_START.signin) : ""}<div class="kt-field">
 <label for="phone">Phone number</label>
 <input type="tel" id="phone" name="phone" maxlength="40" autocomplete="tel" inputmode="tel" required placeholder="(305) 555-0142">
 </div>

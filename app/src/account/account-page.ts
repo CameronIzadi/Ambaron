@@ -3,13 +3,15 @@
 // switch for the use of the buyer's conversations, and the account's phone and email.
 //
 // A private page (src/site/policy.ts): no script, no inline style, nothing from another site.
-// Every word is fixed here, and every value that is not (the number, the email, the searches and
-// the cars, which came from a listings provider) goes through escapeHtml. The page is a plain
-// function of its view (src/account/account-view.ts) and of what billing stored of the buyer's
-// Plus (PlanBilling). It changes nothing itself: its forms are the switch, signing out, and the
-// plan's buttons (Get Plus, Cancel Plus, Keep Plus), each a plain POST with the session's form
-// token to a route that asks the payment provider (src/http/account.ts). "Change card" is a link to
-// the card page. The <details> that opens "Cancel Plus" needs no script.
+// Every word is fixed here, and every value that is not (the number, the email, the address of a
+// Google link, the searches and the cars, which came from a listings provider) goes through
+// escapeHtml. The page is a plain function of its view (src/account/account-view.ts), of what
+// billing stored of the buyer's Plus (PlanBilling) and of the buyer's Google link (GoogleLinkView).
+// It changes nothing itself: its forms are the switch, signing out, the plan's buttons (Get Plus,
+// Cancel Plus, Keep Plus), each a plain POST with the session's form token to a route that asks the
+// payment provider (src/http/account.ts), and the Google link's Allow, Remove and Disconnect.
+// "Change card" is a link to the card page, and "Connect Google" a link to the start of Google's
+// flow. The <details> that opens "Cancel Plus" needs no script.
 
 import type { PlanBilling } from "../billing/plan-management.js";
 import { escapeHtml } from "../site/html.js";
@@ -17,12 +19,16 @@ import { sitePage } from "../site/layout.js";
 import { PAGE_PATHS } from "../site/parts.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import type { AccountFacts, PlanFacts, SearchFacts, ShownCar } from "./account-view.js";
+import type { GoogleLinkView } from "./google-types.js";
+import { GOOGLE_START } from "./pages.js";
 
 export interface AccountView extends AccountFacts {
   /** What every form on the page carries back: the session's form token. */
   formToken: string;
   /** What the payment provider said of the buyer's Plus when last asked, as stored. */
   billing: PlanBilling;
+  /** The buyer's Google link, for the Sign-in row: "off" while Google sign-in is off. */
+  google: GoogleLinkView;
 }
 
 /** The answer of planBilling when payments are off: the page offers nothing that needs them. */
@@ -400,11 +406,78 @@ function privacyGroup(on: boolean, token: string): string {
 </section>`;
 }
 
+/** The Sign-in row's words while Google sign-in is off or not connected. */
+export const SIGNIN_BY_LINK = "A link texted to your phone";
+
+/** The pending link's two sentences, the address escaped by the caller. */
+export function googleAskedSentence(email: string): string {
+  return `${email} asked to sign in to this account with Google.`;
+}
+export const GOOGLE_ALLOW_WARNING =
+  "Allow it only if that Google account is yours. Anyone who can sign in to it will be able to sign in here.";
+
+/** The allowed link's words, the address escaped by the caller. */
+export function googleAllowedLine(email: string): string {
+  return `Google (${email}), or a link texted to your phone`;
+}
+
+/** A form of one button for a Google link, posting the session's form token and nothing else. */
+function googleForm(action: string, words: string, token: string, primary: boolean): string {
+  return `<form class="kt-account__actform" method="post" action="${action}">
+<input type="hidden" name="form" value="${token}">
+<button class="btn${primary ? "" : " btn--line"} btn--sm" type="submit">${words}</button>
+</form>`;
+}
+
+/**
+ * The Sign-in row, by the state of the buyer's Google link (GoogleLinkView, read as the owner
+ * through Account.googleLinkOf for the session's customer). Its block carries `id="signin"`, where
+ * the Google routes send the buyer back to. The address is data, escaped, and wraps inside the row.
+ */
+function signInRow(google: GoogleLinkView, token: string): string {
+  const open = '<div class="kt-account__row kt-account__row--stack" id="signin">';
+  const name = '<p class="kt-account__name">Sign-in</p>';
+  switch (google.state) {
+    case "off":
+      return `${open}
+${name}
+<span class="kt-account__value">${SIGNIN_BY_LINK}</span>
+</div>`;
+    case "none":
+      return `${open}
+${name}
+<span class="kt-account__right"><span class="kt-account__value">${SIGNIN_BY_LINK}</span><a class="btn btn--line btn--sm" href="${GOOGLE_START.connect}">Connect Google</a></span>
+</div>`;
+    case "pending":
+      return `${open}
+<div class="kt-account__text">
+${name}
+<p class="kt-account__desc kt-account__email">${escapeHtml(googleAskedSentence(google.email))}</p>
+<p class="kt-account__desc">${GOOGLE_ALLOW_WARNING}</p>
+</div>
+<div class="kt-account__acts">
+${googleForm("/account/google/allow", "Allow", token, true)}
+${googleForm("/account/google/remove", "Remove", token, false)}
+</div>
+</div>`;
+    case "allowed":
+      return `${open}
+${name}
+<span class="kt-account__right"><span class="kt-account__value kt-account__email">${escapeHtml(googleAllowedLine(google.email))}</span>${googleForm("/account/google/remove", "Disconnect", token, false)}</span>
+</div>`;
+  }
+}
+
 function accountGroup(view: AccountView, token: string): string {
+  // "Verified by Google" only while the card says so: allowing a Google link that Google is
+  // authoritative for, over the card's own address, is what sets it.
+  const tag = view.emailVerified
+    ? '<span class="tagc tagc--good">Verified by Google</span>'
+    : '<span class="tagc">Not verified</span>';
   const email =
     view.email === undefined
       ? '<span class="kt-account__value">(no email on file)</span>'
-      : `<span class="kt-account__right"><span class="kt-account__value kt-account__email">${escapeHtml(view.email)}</span><span class="tagc">Not verified</span></span>`;
+      : `<span class="kt-account__right"><span class="kt-account__value kt-account__email">${escapeHtml(view.email)}</span>${tag}</span>`;
   return `<section class="kt-account__group" aria-labelledby="account-account">
 <h2 class="kt-account__label" id="account-account">Account</h2>
 <div class="kt-account__card">
@@ -416,6 +489,7 @@ function accountGroup(view: AccountView, token: string): string {
 <p class="kt-account__name">Email</p>
 ${email}
 </div>
+${signInRow(view.google, token)}
 <form class="kt-account__row" method="post" action="/signout">
 <input type="hidden" name="form" value="${token}">
 <span><button type="submit" class="btn btn--line btn--sm">Sign out</button></span>

@@ -11,6 +11,7 @@ import { BlockList, isIP } from "node:net";
 import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { accountPage, BILLING_OFF } from "../account/account-page.js";
+import type { GoogleDoor, GoogleLinkView } from "../account/google-types.js";
 import {
   deadLinkPage,
   linkPage,
@@ -42,11 +43,13 @@ import {
   SESSION_LIFE_MS,
   type Session,
   SIGNIN_LINK_PATH,
+  type SignUpResult,
 } from "../account/service.js";
 import { signUpText } from "../account/signups.js";
 import { waitlistDocument, waitlistFullPage } from "../account/waitlist-pages.js";
 import type { PlanChangeOutcome, PlanManagement } from "../billing/plan-management.js";
 import { CARD_CSP, fromThisSite, PRIVATE_CSP, registerPagePath } from "../site/policy.js";
+import { GOOGLE_OFF, googleRouteFailedLine, registerGoogle } from "./google.js";
 
 export interface AccountHttpDeps {
   account: Account;
@@ -66,6 +69,11 @@ export interface AccountHttpDeps {
    * its own, to show that a page that fails to build never goes out under the card class's header.
    */
   cardPage?: ((input: CardPageInput) => string) | undefined;
+  /**
+   * "Continue with Google" (src/http/google.ts): the flow and the account's side of it. Absent or
+   * not enabled, no button or Connect Google is drawn and the Google routes answer 404.
+   */
+  google?: GoogleDoor | undefined;
 }
 
 /**
@@ -275,6 +283,38 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   const sessionOf = (c: Context): Promise<Session | undefined> =>
     deps.account.session(getCookie(c, cookieName));
 
+  /** The session's cookie, set the one way: by the texted link's tap and by an allowed Google account. */
+  const setSession = (c: Context, secret: string): void => {
+    setCookie(c, cookieName, secret, {
+      httpOnly: true,
+      sameSite: "Lax",
+      path: "/",
+      secure,
+      maxAge: Math.floor(SESSION_LIFE_MS / 1000),
+    });
+  };
+
+  const google = deps.google ?? GOOGLE_OFF;
+  const forms = { google: google.enabled };
+
+  /**
+   * A sign-up that was accepted or held, answered the one way whether its address was typed or
+   * proved by Google: "One step left", the waitlist's page, or the limit's page.
+   */
+  const answerSignUp = (
+    c: Context,
+    result: Exclude<SignUpResult, { ok: false; reason: "email" }>,
+  ): Response | Promise<Response> => {
+    if (result.ok) {
+      return answerSignUpDone(c, deps, result.code);
+    }
+    if (result.reason === "full") {
+      // Every place under the cap is taken: the address is on the waitlist (docs/waitlist.md).
+      return c.html(waitlistDocument(waitlistFullPage(result.stateToken)));
+    }
+    return c.html(signUpLimitPage(), 429);
+  };
+
   // The person running the server has to learn that the header is the wrong one, but not
   // from a line on every sign-up.
   let unreadLoggedAt: number | undefined;
@@ -301,7 +341,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     refused: () => refusedPage("/account"),
   });
 
-  app.get("/signup", (c) => c.html(signUpForm()));
+  app.get("/signup", (c) => c.html(signUpForm(undefined, forms)));
 
   app.post("/signup", async (c) => {
     // The typed address is handed on and never logged or written into the answer.
@@ -310,19 +350,13 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       typed,
       clientAddress(c, deps.clientAddressHeader, unread),
     );
-    if (!result.ok) {
-      if (result.reason === "full") {
-        // Every place under the cap is taken: the address is on the waitlist (docs/waitlist.md).
-        return c.html(waitlistDocument(waitlistFullPage(result.stateToken)));
-      }
-      return result.reason === "email"
-        ? c.html(signUpForm("email"), 400)
-        : c.html(signUpLimitPage(), 429);
+    if (!result.ok && result.reason === "email") {
+      return c.html(signUpForm("email", forms), 400);
     }
-    return answerSignUpDone(c, deps, result.code);
+    return answerSignUp(c, result);
   });
 
-  app.get("/signin", (c) => c.html(signInForm()));
+  app.get("/signin", (c) => c.html(signInForm(forms)));
 
   app.post("/signin", async (c) => {
     const phone = normaliseUsPhone(await formField(c, "phone"));
@@ -345,13 +379,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     if (secret === undefined) {
       return c.html(deadLinkPage(), 404);
     }
-    setCookie(c, cookieName, secret, {
-      httpOnly: true,
-      sameSite: "Lax",
-      path: "/",
-      secure,
-      maxAge: Math.floor(SESSION_LIFE_MS / 1000),
-    });
+    setSession(c, secret);
     return c.redirect("/account", 303);
   });
 
@@ -369,7 +397,19 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     } catch (error) {
       console.error(planRouteFailedLine("GET /account", error));
     }
-    return c.html(accountPage({ ...view, billing, formToken: session.formToken }));
+    // The buyer's Google link, read as the owner for the session's customer. If it cannot be read
+    // the row offers only the texted link, which is always true, and nothing to press.
+    let googleLink: GoogleLinkView = { state: "off" };
+    if (google.enabled) {
+      try {
+        googleLink = await deps.account.googleLinkOf(session.customerId);
+      } catch (error) {
+        console.error(googleRouteFailedLine("GET /account", error));
+      }
+    }
+    return c.html(
+      accountPage({ ...view, billing, google: googleLink, formToken: session.formToken }),
+    );
   });
 
   /**
@@ -586,5 +626,17 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     await deps.account.signOut(getCookie(c, cookieName));
     deleteCookie(c, cookieName, { path: "/", secure });
     return c.redirect("/", 303);
+  });
+
+  // "Continue with Google", with the session, its cookie and the sign-up's answer shared from here.
+  registerGoogle(app, {
+    door: google,
+    account: deps.account,
+    baseUrl: deps.baseUrl,
+    secure,
+    sessionOf,
+    setSession,
+    visitorAddress: (c) => clientAddress(c, deps.clientAddressHeader, unread),
+    answerSignUp,
   });
 }
