@@ -115,8 +115,8 @@ export class Deletions {
   }
 
   /**
-   * Housekeeping's pass (docs/deletion.md, "Carrying on"). Each unfinished deletion, oldest first
-   * and at most CARRIED_PER_PASS, is carried on from its step; one that fails is logged in fixed
+   * Housekeeping's pass (docs/deletion.md, "Carrying on"). Each unfinished deletion, those waiting
+   * for nothing first and then oldest first, at most CARRIED_PER_PASS, is carried on from its step; one that fails is logged in fixed
    * words and the rest go on, so one buyer's waiting never holds up another's. Then every unfinished
    * deletion past DELETION_STUCK_MINUTES that the owner has not been told of is marked and told of,
    * once, in one transaction. Then a finished deletion's row, with its phone hash, is deleted thirty
@@ -129,7 +129,13 @@ export class Deletions {
         .select({ id: deletions.id })
         .from(deletions)
         .where(ne(deletions.step, "done"))
-        .orderBy(asc(deletions.requestedAt), asc(deletions.id))
+        // One that is not waiting for anything comes before every one that is, so deletions
+        // stuck on the provider cannot fill the pass and keep a fresh one behind them.
+        .orderBy(
+          sql`${deletions.waitingReason} is not null`,
+          asc(deletions.requestedAt),
+          asc(deletions.id),
+        )
         .limit(CARRIED_PER_PASS),
     );
     for (const row of eachWithProgress(open, this.deps.onProgress)) {
@@ -482,9 +488,10 @@ const STEP_ORDER: readonly WaitingStep[] = ["provider", "last_text", "rows"];
 
 /**
  * How many unfinished deletions one housekeeping pass carries on: each may wait on the payment
- * provider, and the rest are carried on at the next pass, a minute later.
+ * provider, and the rest are carried on at the next pass, a minute later. The pilot has at most
+ * twenty buyers.
  */
-export const CARRIED_PER_PASS = 5;
+export const CARRIED_PER_PASS = 10;
 
 /** How long a finished deletion's row, and the keyed hash of the number in it, is kept. */
 export const KEPT_AFTER_DONE_MS = 30 * 24 * 60 * 60_000;

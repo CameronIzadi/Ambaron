@@ -90,7 +90,7 @@ A row a late writer adds after this commits cannot exist: every child insert nee
 
 ## Carrying on, the hour and the thirty days
 
-`continueAll` is one step of housekeeping (`src/app.ts`), wrapped so a failure logs fixed words and stops nothing, and placed before the owner's faults so a fault it stores is emailed in the same pass. Each unfinished deletion, oldest first, `CARRIED_PER_PASS` (5) a pass, is carried on from its step; one that throws is logged (`carryFailedLine`) and the rest go on, so one buyer's waiting never holds up another's. After each, housekeeping's sign of progress is given for the health check. Then every unfinished deletion asked more than `DELETION_STUCK_MINUTES` ago and not yet marked is marked (`stuck_at`) and `tellOwner(tx, { fault: "deletion_stuck", about: <its id> })` is stored in the same transaction, once. Then every finished deletion's row is deleted thirty days after its `done_at`, its hash with it.
+`continueAll` is one step of housekeeping (`src/app.ts`), wrapped so a failure logs fixed words and stops nothing, and placed before the owner's faults so a fault it stores is emailed in the same pass. Each unfinished deletion, `CARRIED_PER_PASS` (10) a pass, those waiting for nothing first and then oldest first, is carried on from its step; one that throws is logged (`carryFailedLine`) and the rest go on, so one buyer's waiting never holds up another's (a deletion waiting on the provider cannot fill the pass and keep a fresh one behind it). After each, housekeeping's sign of progress is given for the health check. Then every unfinished deletion asked more than `DELETION_STUCK_MINUTES` ago and not yet marked is marked (`stuck_at`) and `tellOwner(tx, { fault: "deletion_stuck", about: <its id> })` is stored in the same transaction, once. Then every finished deletion's row is deleted thirty days after its `done_at`, its hash with it.
 
 ## What is kept, and for how long
 
@@ -157,7 +157,7 @@ The coverage, from the catalogue (`test/deletion-coverage.test.ts`); a buyer wit
 - **An event naming a customer who does not exist is no longer stored as a dropped event.** It was, before; it would hold a deleted buyer's id after their rows were gone. The router answers it in the same words and stores nothing.
 - **A closing buyer is answered by `check` as not found,** since their sessions are ended and no page of theirs can ask.
 - **Two carryings-on at once make one provider request** by a rule on the database's clock (a request is recorded only on a reading that began after the last one was recorded). Two servers could each make one if their readings begin after each other's record; Stripe answers the second as a customer it no longer has, which is done.
-- **Five deletions a pass,** and the hour counted from when the door closed.
+- **Ten deletions a pass, those waiting for nothing first,** and the hour counted from when the door closed. With more than ten waiting on the provider at once, the eleventh is carried on only when one of the ten finishes (each is still listed and told of after the hour).
 - **A buyer who texts after the door, and so has a `turned_away` row, has it removed with their rows;** a text from the number after the rows are gone is answered as any number's and keeps that row, as for anyone.
 
 ## What has never been run

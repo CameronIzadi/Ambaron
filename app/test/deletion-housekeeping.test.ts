@@ -6,8 +6,9 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ownerFaults } from "../src/db/schema/live.js";
+import { billingAccounts } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
-import { carryFailedLine, type WaitingStep } from "../src/deletion/deletions.js";
+import { CARRIED_PER_PASS, carryFailedLine, type WaitingStep } from "../src/deletion/deletions.js";
 import { LAST_TEXT } from "../src/deletion/wording.js";
 import {
   bindProviderCustomer,
@@ -115,6 +116,34 @@ describe("housekeeping's pass", () => {
     expect(pass).toEqual({ carried: 2, finished: 1, stuck: 0, removed: 0 });
     expect(await customerRow(h, after.customerId)).toBeUndefined();
     expect(await customerRow(h, waiting.customerId)).toBeDefined();
+  });
+
+  it("carries a deletion waiting for nothing before a full pass of ones waiting on the provider", async () => {
+    const h = deletionApp(database);
+    payments(h).failing = true;
+    for (let at = 0; at < CARRIED_PER_PASS; at += 1) {
+      const stuck = await textedBuyer(h);
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.insert(billingAccounts).values({
+          customerId: stuck.customerId,
+          provider: payments(h).name,
+          providerCustomerId: `cus_stuck${at}`,
+          status: "none",
+        }),
+      );
+      await h.ambaron.deletions.deleteBuyer(stuck.customerId);
+    }
+    h.clock.advanceMinutes(1);
+    const fresh = await textedBuyer(h);
+    await expect(
+      deletionsOf(h, {
+        afterStep: () => {
+          throw new Crash("stopped here");
+        },
+      }).deleteBuyer(fresh.customerId),
+    ).rejects.toThrow(Crash);
+    expect((await h.ambaron.deletions.continueAll()).finished).toBe(1);
+    expect(await customerRow(h, fresh.customerId)).toBeUndefined();
   });
 
   it("gives a sign of progress after each deletion it carries on, for the health check", async () => {
