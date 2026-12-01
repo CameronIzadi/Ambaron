@@ -30,6 +30,7 @@ import {
   timers,
 } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
+import { isClosing } from "../deletion/closing.js";
 import type { IngestResult } from "../events/router.js";
 import type { InboundEvent } from "../events/types.js";
 import { StillLookingData } from "./handlers.js";
@@ -222,6 +223,10 @@ export class TimerSweep {
     idle: IdleSettings,
   ): Promise<number> {
     await lockCustomer(tx, buyer.customerId);
+    // A door that closed since the pass found this buyer: nothing is planned (docs/deletion.md).
+    if (await isClosing(tx, buyer.customerId)) {
+      return 0;
+    }
     const running = await tx
       .select({ id: searches.id, idleAskedAt: searches.idleAskedAt, createdAt: searches.createdAt })
       .from(searches)

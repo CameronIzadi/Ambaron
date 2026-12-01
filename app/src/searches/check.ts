@@ -867,12 +867,17 @@ export class SearchCheck {
         return [];
       }
       const [buyer] = await tx
-        .select({ unaskedOffAt: customers.unaskedOffAt, plan: customers.plan })
+        .select({
+          unaskedOffAt: customers.unaskedOffAt,
+          plan: customers.plan,
+          closingAt: customers.closingAt,
+        })
         .from(customers)
         .where(eq(customers.id, search.customerId))
         .limit(1);
-      if (current.status !== "active" || buyer?.unaskedOffAt) {
-        // Ended, paused or switched off while the provider was asked: nothing is kept or told,
+      if (current.status !== "active" || buyer?.unaskedOffAt || buyer?.closingAt) {
+        // Ended, paused or switched off while the provider was asked, or the buyer's deletion
+        // closed the door meanwhile (docs/deletion.md): nothing is kept or told,
         // and last_checked_at stays where it was, so the first check after a resume asks from
         // there and finds these cars again.
         return [];

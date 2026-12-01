@@ -221,8 +221,15 @@ export class Account {
     const customerId = identity.customerId;
     const scope = customerScope(this.deps.db, customerId);
     // The buyer's thread is found inside their own scope: asked as the owner, the same question
-    // would look across every customer's messages.
-    const conversationId = await scope.run((tx) => ensureCustomerConversation(tx, customerId));
+    // would look across every customer's messages. A buyer whose deletion has closed the door gets
+    // no thread made here (docs/deletion.md); the check under the lock below settles a door that
+    // closes in between.
+    const conversationId = await scope.run(async (tx) =>
+      (await isClosing(tx, customerId)) ? undefined : ensureCustomerConversation(tx, customerId),
+    );
+    if (conversationId === undefined) {
+      return;
+    }
     const now = this.deps.clock.now();
     const actionId = await systemRun(this.deps.db, async (tx) => {
       // Requests for one customer take turns, so the limits cannot be raced.
