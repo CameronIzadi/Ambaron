@@ -9,10 +9,9 @@ regions = [tuple(int(v) for v in r.split(",")) for r in sys.argv[4:]]
 out = Path(__file__).resolve().parent / name
 shutil.rmtree(out, ignore_errors=True); (out / "frames").mkdir(parents=True)
 url = target if target.startswith("http") else Path(target).as_uri()
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 with sync_playwright() as p:
-    br = p.chromium.launch(args=["--disable-blink-features=AutomationControlled"])
-    ctx = br.new_context(viewport={"width": 1440, "height": 900}, record_video_dir=str(out), record_video_size={"width": 1440, "height": 900}, user_agent=UA)
+    br = p.chromium.launch()
+    ctx = br.new_context(viewport={"width": 1440, "height": 900}, record_video_dir=str(out), record_video_size={"width": 1440, "height": 900})
     pg = ctx.new_page()
     pg.goto(url, wait_until="commit")
     pg.wait_for_timeout(int(secs * 1000))

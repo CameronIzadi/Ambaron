@@ -20,7 +20,6 @@ target, region_sel, steps = sys.argv[2], sys.argv[3], sys.argv[4:]
 shutil.rmtree(out, ignore_errors=True)
 (out / "frames").mkdir(parents=True)
 url = target if target.startswith("http") else Path(target).resolve().as_uri()
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 W, H, FPS, SETTLE = 1440, 900, 20, 4000
 STYLE = """(sel) => { const e = document.querySelector(sel); if (!e) return null; const c = getComputedStyle(e), r = e.getBoundingClientRect();
   return {box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], radius: c.borderRadius, background: c.backgroundColor,
@@ -30,8 +29,8 @@ STYLE = """(sel) => { const e = document.querySelector(sel); if (!e) return null
 
 marks = []
 with sync_playwright() as p:
-    br = p.chromium.launch(args=["--disable-blink-features=AutomationControlled"])
-    ctx = br.new_context(viewport={"width": W, "height": H}, record_video_dir=str(out), record_video_size={"width": W, "height": H}, user_agent=UA, locale="en-US")
+    br = p.chromium.launch()
+    ctx = br.new_context(viewport={"width": W, "height": H}, record_video_dir=str(out), record_video_size={"width": W, "height": H}, locale="en-US")
     pg = ctx.new_page()
     pg.goto(url, wait_until="domcontentloaded", timeout=45000)
     pg.wait_for_timeout(SETTLE)
