@@ -4,7 +4,7 @@
 // sending, and no address ever taken from the payload.
 
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
 import { DealerEmailPayload, OutreachStartPayload } from "../src/actions/payloads.js";
@@ -459,6 +459,40 @@ describe("an email to a dealer, sent by the outbox", () => {
     });
     expect(await storedEmails(s)).toEqual([]);
     expect(s.h.messaging.sent).toHaveLength(1);
+  });
+
+  it("writes a refusal's failure, its code, its time and the owner's fault together, or none of them", async () => {
+    const s = await setUp();
+    s.fake.mode = "refuse_account";
+    const action = await recorded(s);
+    // The fault's write fails: nothing of the failure may be left written without it.
+    await systemRun(database.db, async (tx) => {
+      await tx.execute(sql`
+        create function test_refuse_fault() returns trigger language plpgsql as $$
+        begin raise exception 'the fault could not be stored'; end $$`);
+      await tx.execute(sql`create trigger test_refuse_fault before insert on owner_faults
+          for each row execute function test_refuse_fault()`);
+    });
+    try {
+      await expect(s.h.ambaron.outbox.dispatch(s.scope, action.id)).rejects.toThrow();
+    } finally {
+      await systemRun(database.db, async (tx) => {
+        await tx.execute(sql`drop trigger test_refuse_fault on owner_faults`);
+        await tx.execute(sql`drop function test_refuse_fault()`);
+      });
+    }
+    const kept = await actionOf(s, action.id);
+    expect(kept).toMatchObject({ status: "sending", failureCode: null, failureAt: null });
+    // Once it can be written, all of it is, in the one step (a refusal of one request, so this
+    // test stores no fault of its own for the day).
+    s.fake.mode = "refuse";
+    const again = await recorded(s);
+    expect(await s.h.ambaron.outbox.dispatch(s.scope, again.id)).toMatchObject({
+      status: "failed",
+    });
+    const settled = await actionOf(s, again.id);
+    expect(settled).toMatchObject({ status: "failed", failureCode: "provider_refused" });
+    expect(settled?.failureAt).toEqual(settled?.updatedAt);
   });
 
   it("tells the owner once a day when the provider refuses for the whole account, and never for one address", async () => {

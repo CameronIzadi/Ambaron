@@ -743,6 +743,13 @@ export class Outbox {
           },
         );
       }
+      if (claimed.kind === "email.send") {
+        // An email to a dealer: its outcome, the code that says a failure is ours, its time and the
+        // owner's fault in one owner transaction, so a crash keeps all of them or none of them
+        // (what a refund for a failure of ours counts by, docs/pass.md). It raises no text.
+        await this.settleDealerEmailFailure(claimed, status, message, error);
+        return { status, error: message };
+      }
       // One step: mark the outcome and write the notice. A crash cannot separate them.
       const { notice, offHere } = await scope.run(async (tx) => {
         await lockCustomer(tx, claimed.customerId);
@@ -1016,6 +1023,51 @@ export class Outbox {
         )
         .returning({ id: actions.id });
       if (accountRefused && settled.length > 0) {
+        await tellOwner(tx, {
+          fault: "dealer_mail_refused",
+          about: now.toISOString().slice(0, 10),
+        });
+      }
+    });
+  }
+
+  /**
+   * Settles an email to a dealer whose send failed or ended unknown, in one transaction as the
+   * owner under the buyer's lock: the status and its words, and for a definite refusal the adapter
+   * marked as ours, its code and time (actions.failure_code, failure_at), with the owner's
+   * dealer_mail_refused when the provider refused the whole account. Only while the email is still
+   * this worker's claim (sending, as the claim left it): one a sweep has since taken for unknown is
+   * left as it is. Nothing of it raises a text to the buyer (recordNotice).
+   */
+  private async settleDealerEmailFailure(
+    claimed: ActionRow,
+    status: "failed" | "unknown",
+    message: string,
+    error: unknown,
+  ): Promise<void> {
+    const ours =
+      status === "failed" && error instanceof DefiniteFailure ? error.failureCode : undefined;
+    await systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, claimed.customerId);
+      const now = this.deps.clock.now();
+      const settled = await tx
+        .update(actions)
+        .set({
+          status,
+          error: message,
+          updatedAt: now,
+          ...(ours ? { failureCode: ours, failureAt: now } : {}),
+        })
+        .where(
+          and(
+            eq(actions.id, claimed.id),
+            eq(actions.customerId, claimed.customerId),
+            eq(actions.status, "sending"),
+            eq(actions.updatedAt, claimed.updatedAt),
+          ),
+        )
+        .returning({ id: actions.id });
+      if (ours && settled.length > 0 && (error as DefiniteFailure).accountRefused) {
         await tellOwner(tx, {
           fault: "dealer_mail_refused",
           about: now.toISOString().slice(0, 10),
