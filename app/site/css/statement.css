@@ -1,0 +1,16 @@
+/* The statement: three lines at display size, in two tones, with nothing under them (after Linear's
+   and Anthropic's). The first sentence is in ink; the rest is quieter and still passes for large text
+   on the paper (4.0 to 1). */
+.kt-say {
+  padding-block: clamp(88px, 11.5vw, 176px) clamp(72px, 9vw, 136px);
+}
+.kt-say__text {
+  max-width: 19.2em;
+  font: 400 clamp(30px, 4.05vw, 58px) / 1.1 var(--serif);
+  letter-spacing: -0.022em;
+  text-wrap: pretty;
+  color: #827e75;
+}
+.kt-say__lead {
+  color: var(--ink);
+}

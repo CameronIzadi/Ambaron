@@ -1,63 +1,41 @@
-/* Hero: build-9's clean luminous atmospheric worlds (Dawn, Blue hour, Racing green), tightened to 1 clean desktop viewport. */
+/* The opening. One composition, centred (after Poke's first screen): the headline on one line at
+   display scale, one sentence, the email field, and under them a large phone that the bottom of
+   the first screen cuts. Behind everything a photograph of first light runs the whole width and
+   dissolves upward into the page's paper. The scene is as tall as the window, so the phone's
+   thread ends at the fold and its newest message is always on the first screen. */
 .kt-hero {
   margin-top: -70px;
-  padding-block: 10px clamp(44px, 5vw, 72px);
 }
 .kt-hero__scene {
+  --s-ink: #141412;
+  --s-ink2: #45423b;
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  margin-inline: 10px;
-  border-radius: 28px;
   display: grid;
-  align-items: center;
-  min-height: clamp(640px, calc(100svh - 24px), 856px);
-  padding-block: calc(70px + clamp(16px, 2.2vw, 32px)) clamp(28px, 3.6vw, 48px);
-  background: #fcf8f1;
+  grid-template-rows: minmax(0, 1fr);
+  height: clamp(700px, 100svh, 1080px);
+  background: var(--dawn);
   color: var(--s-ink);
 }
-@media (max-width: 640px) {
-  .kt-hero__scene {
-    margin-inline: 6px;
-    border-radius: 22px;
-    min-height: auto;
-  }
-}
-
-/* The hero's colour world: Dawn */
-.kt-hero__scene[data-look="dawn"] {
-  --s-ink: #141412;
-  --s-ink2: #4a463f;
-  --s-accent: #141412;
-  --s-dot: rgba(20, 20, 18, 0.085);
-  --s-glow: radial-gradient(
-    closest-side,
-    rgba(255, 146, 86, 0.9) 0%,
-    rgba(255, 178, 124, 0.68) 28%,
-    rgba(255, 208, 162, 0.46) 56%,
-    rgba(255, 226, 192, 0) 100%
-  );
-  --s-shadow: rgba(132, 68, 24, 0.28);
-  --s-ring: rgba(20, 20, 18, 0.12);
-  --s-focus: #141412;
-  --s-send: #141412;
-  --s-send-ink: #ffffff;
-  --s-send-hover: #3a3834;
-  --s-grain: 0.11;
-  --s-blend: multiply;
-}
-
-/* Subtle dot field, film grain and a directional glow behind the iPhone */
-.kt-hero__scene::before {
-  content: "";
+/* The ground: the photograph sits at the bottom of the scene and its sky fades into the paper. */
+.kt-hero__ground {
   position: absolute;
-  inset: 0;
-  z-index: -3;
+  inset: auto 0 0;
+  z-index: -2;
+  height: 80%;
   pointer-events: none;
-  background-image: radial-gradient(circle, var(--s-dot) 1px, transparent 1.4px);
-  background-size: 22px 22px;
-  -webkit-mask-image: radial-gradient(ellipse 80% 66% at 54% 48%, #000 18%, transparent 82%);
-  mask-image: radial-gradient(ellipse 80% 66% at 54% 48%, #000 18%, transparent 82%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 42%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 42%);
+  animation: kt-ground 1.6s cubic-bezier(0.33, 0, 0.2, 1) 0.05s both;
+}
+.kt-hero__ground img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  object-position: 50% 100%;
 }
 .kt-hero__scene::after {
   content: "";
@@ -66,112 +44,112 @@
   z-index: -1;
   pointer-events: none;
   background-image: url("../img/grain.svg");
-  opacity: var(--s-grain);
-  mix-blend-mode: var(--s-blend);
+  opacity: 0.09;
+  mix-blend-mode: multiply;
 }
-.kt-hero__glow {
-  position: absolute;
-  z-index: -2;
-  pointer-events: none;
-  left: 50%;
-  top: 44%;
-  width: min(1100px, 160%);
-  height: 760px;
-  translate: -50% 0;
-  background: var(--s-glow);
-}
-@media (min-width: 960px) {
-  .kt-hero__glow {
-    left: 74%;
-    top: 50%;
-    width: 1020px;
-    height: 820px;
-    translate: -50% -50%;
+@keyframes kt-ground {
+  from {
+    opacity: 0;
   }
 }
-
-/* Split opening layout */
+/* The hero's content has a definite width. As a grid item with auto side margins it was sized by
+   its text, so it moved when the web fonts arrived. */
+.kt-hero__scene > .wrap {
+  width: 100%;
+  min-height: 0;
+}
 .kt-hero__grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 36px;
-  align-items: center;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  padding-top: calc(70px + clamp(20px, 4.2svh, 44px));
+  row-gap: clamp(28px, 5svh, 52px);
 }
-@media (min-width: 960px) {
-  .kt-hero__grid {
-    grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
-    gap: clamp(32px, 5vw, 88px);
-  }
-}
-
-/* Left column: 2-line display headline + crisp subhead + pure white prompt card */
-/* one column that cannot grow past the column it sits in, whatever its items would like to be */
 .kt-hero__copy {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  justify-items: start;
-  gap: 20px;
+  justify-items: center;
+  gap: clamp(14px, 2.2svh, 22px);
   min-width: 0;
+  text-align: center;
 }
+/* Two lines, each kept whole. The size follows the window's width and, on a short window,
+   its height, so the phone below keeps its room. */
 .kt-hero__h1 {
-  font: 400 clamp(42px, 4.9vw, 72px) / 1.04 var(--serif);
-  letter-spacing: -0.022em;
+  font: 400 clamp(40px, min(6vw, 11.4svh), 88px) / 1.02 var(--serif);
+  letter-spacing: -0.026em;
   color: var(--s-ink);
-  max-width: 17ch;
-  text-wrap: balance;
+}
+.kt-hero__l {
+  display: block;
+  white-space: nowrap;
 }
 .kt-hero__h1 .w {
   display: inline-block;
-  animation: kt-word 0.75s var(--ease) both;
-  animation-delay: calc(var(--i) * 30ms + 30ms);
-}
-.kt-hero__h1 .kt-hero__accent {
-  color: var(--s-accent);
+  animation: kt-word 0.9s var(--ease) both;
+  animation-delay: calc(var(--i) * 70ms + 80ms);
 }
 @keyframes kt-word {
   from {
-    opacity: 0.25;
-    filter: blur(4px);
-    transform: translateY(0.28em);
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(0.32em);
   }
 }
 .kt-hero__lead {
-  font-size: clamp(17px, 1.3vw, 19.5px);
-  line-height: 1.48;
-  /* The measure is in em, not ch: a ch is the width of the font's zero, so the box was narrower until
-     the web font arrived, the line wrapped differently, and the centred column moved by 14px. */
+  /* The measure is in em, not ch: a ch is the width of the font's zero, so the box would change
+     width when the web font arrived and the line would wrap differently. */
+  max-width: 33em;
+  font-size: clamp(17px, 1.36vw, 20px);
+  line-height: 1.45;
   color: var(--s-ink2);
-  max-width: 24.6em;
-  text-wrap: pretty;
+  text-wrap: balance;
+  animation: kt-in 0.9s var(--ease) 0.5s both;
 }
-
 .kt-hero__ask {
   width: min(520px, 100%);
-  margin-top: 10px;
+  margin-top: clamp(4px, 1svh, 10px);
+  animation: kt-in 0.9s var(--ease) 0.62s both;
+}
+@keyframes kt-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
 }
 
-/* Right column: an iPhone in the current Messages layout, in a light frame (Cameron's reference, 2026-11-23).
-   Larger type and a shorter thread than before, so the conversation has room. */
+/* The phone: an iPhone in the current Messages layout, in a light frame (Cameron's reference,
+   2026-11-23), large, and cut by the bottom of the scene: it runs 68px past the scene's edge, which
+   is the height of its compose bar and home line, so the thread itself ends at the cut. */
 .kt-hero__visual {
-  display: grid;
-  justify-items: center;
-  align-items: center;
+  position: relative;
   min-width: 0;
+  min-height: 0;
 }
 .kt-hero .ip {
   --blue: #006fe6;
   --gray: #e9e9eb;
   --sys: #6c6c70;
   --glass: #f1f1f3;
-  position: relative;
-  width: min(340px, 100%);
-  padding: 10px;
-  border-radius: 56px;
-  background: rgba(255, 255, 255, 0.7);
+  position: absolute;
+  top: 0;
+  bottom: -68px;
+  left: 50%;
+  width: min(404px, 100%);
+  translate: -50% 0;
+  display: flex;
+  padding: 11px 11px 0;
+  border-radius: 62px 62px 0 0;
+  background: rgba(255, 255, 255, 0.62);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.9),
-    0 0 0 1px rgba(20, 20, 18, 0.06),
-    0 44px 80px -34px var(--s-shadow);
+    0 0 0 1px rgba(20, 20, 18, 0.07),
+    0 60px 120px -30px rgba(58, 70, 92, 0.45),
+    0 24px 48px -24px rgba(58, 70, 92, 0.3);
+  animation: kt-phone 1.2s var(--ease) 0.45s both;
   font-family:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
   letter-spacing: -0.012em;
@@ -181,8 +159,9 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  height: 716px;
-  border-radius: 46px;
+  flex: 1;
+  min-width: 0;
+  border-radius: 52px 52px 0 0;
   background: #ffffff;
   color: #000000;
   overflow: hidden;
@@ -193,9 +172,9 @@
   align-items: center;
   justify-content: space-between;
   flex: none;
-  height: 46px;
-  padding: 12px 26px 0 32px;
-  font-size: 15px;
+  height: 52px;
+  padding: 14px 30px 0 38px;
+  font-size: 16.5px;
   font-weight: 600;
 }
 .kt-hero .ip__status span {
@@ -211,8 +190,8 @@
   padding: 6px 14px 2px;
 }
 .kt-hero .ip__btn {
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   margin-top: 5px;
   border-radius: 50%;
   background: var(--glass);
@@ -229,14 +208,14 @@
   gap: 4px;
 }
 .kt-hero .ip__avatar {
-  width: 46px;
-  height: 46px;
+  width: 54px;
+  height: 54px;
   border-radius: 50%;
   background: #1e5b3c;
   color: #ffffff;
   display: grid;
   place-items: center;
-  font: 500 23px / 1 var(--serif);
+  font: 500 27px / 1 var(--serif);
 }
 .kt-hero .ip__name {
   display: inline-flex;
@@ -245,7 +224,7 @@
   padding: 3px 8px 3px 10px;
   border-radius: 999px;
   background: var(--glass);
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 1.3;
   color: #000000;
@@ -259,10 +238,10 @@
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  padding: 0 14px 8px;
+  padding: 0 16px 14px;
   overflow-y: auto;
   scrollbar-width: none;
-  font-size: 14px;
+  font-size: 16px;
   line-height: 1.3;
 }
 .kt-hero .ip__thread::-webkit-scrollbar {
@@ -275,9 +254,9 @@
 .kt-hero .im {
   position: relative;
   flex: none;
-  max-width: 80%;
-  padding: 6.5px 12px;
-  border-radius: 18px;
+  max-width: 78%;
+  padding: 8px 14px;
+  border-radius: 20px;
   overflow-wrap: anywhere;
   margin-top: 6px;
   isolation: isolate;
@@ -333,9 +312,9 @@
 .kt-hero .im--time {
   align-self: center;
   max-width: none;
-  margin-top: 10px;
+  margin-top: 12px;
   padding: 0 0 2px;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--sys);
 }
 .kt-hero .im--time b,
@@ -347,7 +326,7 @@
   max-width: none;
   margin-top: 3px;
   padding: 0 4px;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--sys);
 }
 /* the match arrives as a photo with its details set over the lower edge */
@@ -356,10 +335,10 @@
   flex-direction: column;
   justify-content: flex-end;
   gap: 1px;
-  width: 80%;
+  width: 78%;
   aspect-ratio: 4 / 3;
-  padding: 11px 13px 10px;
-  border-radius: 18px;
+  padding: 13px 15px 12px;
+  border-radius: 20px;
   background: #2a2a2c;
   color: #ffffff;
   overflow: hidden;
@@ -385,17 +364,17 @@
   object-position: 50% 35%;
 }
 .kt-hero .im--card strong {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.25;
 }
 .kt-hero .im--card span:not(.sr) {
-  font-size: 11.5px;
+  font-size: 13.5px;
   line-height: 1.3;
 }
 .kt-hero .im--card em {
   font-style: normal;
-  font-size: 11.5px;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 1.3;
 }
@@ -483,47 +462,6 @@
   border-radius: 3px;
   background: #1c1c1e;
 }
-/* keep the whole phone inside the first screen on shorter desktop windows */
-@media (min-width: 960px) and (max-height: 868px) {
-  .kt-hero__visual .ip {
-    zoom: 0.94;
-  }
-}
-@media (min-width: 960px) and (max-height: 830px) {
-  .kt-hero__visual .ip {
-    zoom: 0.89;
-  }
-}
-@media (min-width: 960px) and (max-height: 790px) {
-  .kt-hero__visual .ip {
-    zoom: 0.84;
-  }
-}
-@media (min-width: 960px) and (max-height: 750px) {
-  .kt-hero__visual .ip {
-    zoom: 0.78;
-  }
-}
-@media (min-width: 960px) and (max-height: 710px) {
-  .kt-hero__visual .ip {
-    zoom: 0.73;
-  }
-}
-@media (min-width: 960px) and (max-height: 670px) {
-  .kt-hero__visual .ip {
-    zoom: 0.67;
-  }
-}
-@media (min-width: 960px) and (max-height: 630px) {
-  .kt-hero__visual .ip {
-    zoom: 0.62;
-  }
-}
-@media (min-width: 960px) and (max-height: 590px) {
-  .kt-hero__visual .ip {
-    zoom: 0.56;
-  }
-}
 /* on phones the page scrolls the phone's lower edge into view after a search, clear of the sticky nav */
 .kt-hero .ip {
   scroll-margin-block: 84px 16px;
@@ -555,52 +493,59 @@
   }
 }
 
-/* ---------- review fixes ---------- */
-@media (min-width: 960px) and (max-height: 730px) {
-  .kt-hero__h1 {
-    font-size: clamp(40px, 4.7vw, 66px);
-  }
-  .kt-hero__copy {
-    gap: 16px;
+@keyframes kt-phone {
+  from {
+    opacity: 0;
+    transform: translateY(56px);
   }
 }
 
-/* ---------- review fixes, round 2 (Sol 6.2 review) ---------- */
-/* very short desktop windows: the scene follows its content, not a 640px minimum */
-@media (min-width: 960px) and (max-height: 664px) {
+/* Phones: two lines of headline, the sentence, the field, then the phone, still cut by the bottom
+   of the first screen. */
+@media (max-width: 759px) {
   .kt-hero__scene {
-    min-height: 0;
+    height: clamp(660px, 100svh, 920px);
+  }
+  .kt-hero__grid {
+    padding-top: calc(70px + clamp(10px, 2.4svh, 24px));
+    row-gap: clamp(22px, 3.6svh, 34px);
+  }
+  .kt-hero__h1 {
+    font-size: clamp(36px, min(11.2vw, 6.4svh), 56px);
+    line-height: 1.04;
+  }
+  .kt-hero__ground {
+    height: 62%;
+  }
+  .kt-hero .ip {
+    width: min(344px, 100%);
+    padding: 9px 9px 0;
+    border-radius: 52px 52px 0 0;
+  }
+  .kt-hero .ip__screen {
+    border-radius: 44px 44px 0 0;
+  }
+  .kt-hero .ip__status {
+    height: 44px;
+    padding: 12px 24px 0 30px;
+    font-size: 15px;
+  }
+  .kt-hero .ip__avatar {
+    width: 44px;
+    height: 44px;
+    font-size: 22px;
+  }
+  .kt-hero .ip__thread {
+    padding-inline: 13px;
+    font-size: 14.5px;
   }
 }
-
-/* The hero's content has a definite width. As a grid item with auto side margins it was sized by its text,
-   so it jumped sideways when the web fonts arrived and each time the prompt box's example changed. */
-.kt-hero__scene > .wrap {
-  width: 100%;
-}
-
-/* The colour arrives after the page does: the paper is there at once, then the two corner tints
-   and the glow behind the phone fade up (Decagon's opening does the same with its gradient). */
-.kt-hero__wash {
-  position: absolute;
-  inset: 0;
-  z-index: -4;
-  pointer-events: none;
-  background:
-    radial-gradient(1080px 620px at 8% -4%, var(--dawn-sky) 0%, rgba(211, 224, 247, 0) 72%),
-    radial-gradient(1040px 620px at 94% -4%, var(--dawn-rose) 0%, rgba(248, 210, 218, 0) 72%);
-  animation: kt-wash 3s cubic-bezier(0.45, 0.05, 0.55, 0.95) 0.15s both;
-}
-.kt-hero__glow {
-  animation: kt-glow 4.5s cubic-bezier(0.45, 0.05, 0.55, 0.95) 0.4s both;
-}
-@keyframes kt-wash {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes kt-glow {
-  from {
-    opacity: 0;
+@media (prefers-reduced-motion: reduce) {
+  .kt-hero__ground,
+  .kt-hero__h1 .w,
+  .kt-hero__lead,
+  .kt-hero__ask,
+  .kt-hero .ip {
+    animation: none;
   }
 }

@@ -1,0 +1,345 @@
+/* Scenes: the large product pictures in the steps and the feature rows. One vocabulary for both, so
+   they read as one product: a ground (a photograph or a sky of the Dawn colours), a window or a
+   phone laid over it and cut by the scene's edge, and a smaller card over that. Depth comes from
+   the overlap and from a three-part shadow, never from a border. Everything in a scene is real
+   markup at a size that reads: 15px and up for words, 13px for the quietest label.
+
+   Motion: a part marked .pl arrives in turn (by its .kt-iN class, which sets --i) the first time
+   its scene comes into view. The page's
+   script marks a scene that is still below the window (.is-wait) and lets it go when it arrives
+   (.is-in); a scene already on screen, a page with no script and a visitor who asked for less
+   motion all see the finished scene at once. */
+.sc {
+  --sc-shadow: 40, 46, 62;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 24px;
+  background: var(--bg-2);
+}
+.sc::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(20, 20, 18, 0.07);
+  pointer-events: none;
+}
+.sc__ground {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+}
+/* Grounds without a photograph: the Dawn sky, top to horizon */
+.sc--sky {
+  background: linear-gradient(180deg, #d9e5f5 0%, #e9edf0 48%, #f6e7da 100%);
+}
+.sc--rose {
+  background: linear-gradient(180deg, #e6e4ef 0%, #f3e3e2 52%, #f9e6d3 100%);
+}
+.sc--sand {
+  background: linear-gradient(180deg, #ecebe4 0%, #f3ecdf 55%, #f6e3cd 100%);
+}
+.sc--sage {
+  background: linear-gradient(180deg, #dfe8e4 0%, #e9ede2 55%, #f3ead8 100%);
+}
+.sc--sky::after,
+.sc--rose::after,
+.sc--sand::after,
+.sc--sage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: url("../img/grain.svg");
+  opacity: 0.1;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+/* A window: the large surface of a scene */
+.sc-win {
+  position: absolute;
+  min-width: 0;
+  border-radius: 18px;
+  background: #ffffff;
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px rgba(20, 20, 18, 0.06),
+    0 2px 4px rgba(var(--sc-shadow), 0.05),
+    0 18px 36px -14px rgba(var(--sc-shadow), 0.2),
+    0 56px 90px -30px rgba(var(--sc-shadow), 0.32);
+}
+.sc-win__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 17px 22px;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.012em;
+}
+.sc-win__bar small {
+  font: 400 13px / 1.3 var(--mono);
+  letter-spacing: 0;
+  color: var(--ink-3);
+}
+
+/* A card over a window: smaller, nearer, with a deeper shadow */
+.sc-card {
+  position: absolute;
+  z-index: 2;
+  min-width: 0;
+  border-radius: 16px;
+  background: #ffffff;
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px rgba(20, 20, 18, 0.07),
+    0 4px 8px rgba(var(--sc-shadow), 0.06),
+    0 22px 44px -14px rgba(var(--sc-shadow), 0.3),
+    0 60px 100px -30px rgba(var(--sc-shadow), 0.36);
+}
+
+/* Words and figures inside a scene */
+.sc-k {
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink-3);
+}
+.sc-t {
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+}
+.sc-p {
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.sc-n {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.sc-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-2);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.sc-tag--good {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.sc-tag--warn {
+  background: #f8e9d2;
+  color: #7a4a0c;
+}
+.sc-thumb {
+  flex: none;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--bg-3);
+}
+.sc-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* A phone in a scene: the same Messages layout as the opening's, at the scene's scale. It is placed
+   by the scene (position, width) and usually cut by the scene's lower edge. */
+.sph {
+  --blue: #006fe6;
+  --gray: #e9e9eb;
+  position: absolute;
+  display: flex;
+  width: 340px;
+  padding: 9px 9px 0;
+  border-radius: 52px 52px 0 0;
+  background: rgba(255, 255, 255, 0.66);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  backdrop-filter: blur(16px) saturate(1.15);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.9),
+    0 0 0 1px rgba(20, 20, 18, 0.07),
+    0 24px 48px -20px rgba(var(--sc-shadow), 0.3),
+    0 60px 110px -30px rgba(var(--sc-shadow), 0.42);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: -0.012em;
+  color: #000000;
+}
+.sph__screen {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 44px 44px 0 0;
+  background: #ffffff;
+}
+.sph__status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 12px 26px 0 32px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.sph__status span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sph__who {
+  display: grid;
+  flex: none;
+  justify-items: center;
+  gap: 4px;
+  padding: 4px 0 8px;
+}
+.sph__avatar {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: #1e5b3c;
+  color: #ffffff;
+  font: 500 23px / 1 var(--serif);
+}
+.sph__name {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #f1f1f3;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.sph__thread {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 14px 16px;
+  font-size: 15px;
+  line-height: 1.3;
+}
+.sb {
+  position: relative;
+  flex: none;
+  max-width: 80%;
+  margin-top: 6px;
+  padding: 8px 13px;
+  border-radius: 19px;
+  overflow-wrap: anywhere;
+}
+.sb--me {
+  align-self: flex-end;
+  background: var(--blue);
+  color: #ffffff;
+}
+.sb--ag {
+  align-self: flex-start;
+  background: var(--gray);
+}
+.sb--time {
+  align-self: center;
+  max-width: none;
+  margin-top: 12px;
+  padding: 0 0 2px;
+  font-size: 13px;
+  color: #6c6c70;
+}
+.sb--time b {
+  font-weight: 600;
+}
+/* a match: its photograph with the car, the price and the comparison set over the lower edge, as
+   the opening's thread has it */
+.sb--card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 1px;
+  align-self: flex-start;
+  width: 80%;
+  aspect-ratio: 4 / 3;
+  padding: 12px 14px 11px;
+  overflow: hidden;
+  isolation: isolate;
+  background: #2a2a2c;
+  color: #ffffff;
+}
+.sb--card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    rgba(0, 0, 0, 0) 36%,
+    rgba(0, 0, 0, 0.6) 60%,
+    rgba(0, 0, 0, 0.84) 100%
+  );
+}
+.sb--card img {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  object-position: 50% 35%;
+}
+.sb--card strong {
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.sb--card span,
+.sb--card em {
+  font-size: 13px;
+  font-style: normal;
+  line-height: 1.3;
+}
+.sb--card em {
+  font-weight: 600;
+}
+
+/* Arriving in turn */
+.is-wait .pl {
+  opacity: 0;
+}
+.is-in .pl {
+  animation: sc-in 0.7s var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 140ms + 80ms);
+}
+@keyframes sc-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .is-wait .pl {
+    opacity: 1;
+  }
+}

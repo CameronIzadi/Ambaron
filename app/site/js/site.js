@@ -44,7 +44,8 @@
   });
 })();
 
-/* Hero: the last exchange in the phone arrives live, once, after the page has opened */
+/* Hero: the thread opens on the search and its read-back; the match, and the question about its
+   price, arrive live, once, after the phone has come to rest */
 (() => {
   const hero = document.getElementById("top");
   const phone = document.getElementById("phone");
@@ -105,8 +106,8 @@
     }
   });
 
-  // The last exchange is held back from the first frame (by hero.css until this runs), then plays
-  // once.
+  // Everything after the read-back is held back from the first frame (by hero.css until this
+  // runs), then plays once.
   if (!reduce) {
     for (const el of liveOnly) el.classList.remove("is-shown");
     hero.classList.add("is-playing");
@@ -114,7 +115,31 @@
     opening = setTimeout(() => {
       if (!document.hidden) playSequence(liveOnly);
       else settle();
-    }, 900);
+    }, 1700);
+  }
+})();
+
+/* Scenes: a scene's parts arrive in turn the first time it comes into view. A scene that is on
+   screen when this runs is left as it is, so nothing visible is ever taken away. */
+(() => {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!("IntersectionObserver" in window)) return;
+  const io = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        e.target.classList.remove("is-wait");
+        e.target.classList.add("is-in");
+        io.unobserve(e.target);
+      }
+    },
+    { threshold: 0.3 },
+  );
+  for (const el of document.querySelectorAll("[data-play]")) {
+    const box = el.getBoundingClientRect();
+    if (box.top < window.innerHeight && box.bottom > 0) continue;
+    el.classList.add("is-wait");
+    io.observe(el);
   }
 })();
 
