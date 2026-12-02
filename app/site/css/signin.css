@@ -267,6 +267,10 @@
 .kt-signin__signout {
   margin-top: 16px;
 }
+/* The code limit page has no ways: Sign out follows the lead, a step further down */
+.kt-signin__lead + .kt-signin__signout {
+  margin-top: 32px;
+}
 
 /* a phone already has its messages app: the button first and full width, then the written-out text, then
    the code for a computer */

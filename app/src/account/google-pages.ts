@@ -20,8 +20,8 @@ export function googleFailedPage(): string {
   return panelPage(
     "Google did not sign you in | Ambaron",
     "Google did not sign you in",
-    `<p class="kt-signin__lead">Google sign-in was not finished. You can try again, or sign in with a link texted to your phone.</p>
-<a class="btn btn--lg btn--block" href="/signin">Try again</a>
+    `<p class="kt-signin__lead">Google sign-in was not finished. You can try again.</p>
+<a class="btn btn--lg btn--block" href="/signin">Sign in</a>
 <a class="btn btn--line btn--lg btn--block" href="/signup">Sign up</a>`,
   );
 }

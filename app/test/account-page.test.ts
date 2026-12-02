@@ -556,6 +556,7 @@ describe("the page as a function of its view", () => {
     maskedPhone: "+*******0142",
     email: "name@example.com",
     google: { state: "off" },
+    signedInByGoogle: false,
     improvementOn: true,
     formToken: "f".repeat(64),
     plan: {
@@ -984,6 +985,31 @@ ${CHANGE_CARD}
       expect(accountPage(view({ google: { ...CONNECTED, id: `"><b>` } }))).toContain(
         'name="account" value="&quot;&gt;&lt;b&gt;"',
       );
+    });
+
+    it("says under the heading how this browser is signed in: Google's address only for a Google session of a connected account", () => {
+      const lineOf = (over: Partial<AccountView>) =>
+        /<p class="kt-account__who">[\s\S]*?<\/p>/.exec(accountPage(view(over)))?.[0];
+      const BY_PHONE =
+        '<p class="kt-account__who">Signed in as <span class="kt-account__mono">+*******0142</span></p>';
+      expect(lineOf({ signedInByGoogle: true, google: CONNECTED })).toBe(
+        '<p class="kt-account__who">Signed in with Google as <span class="kt-account__email">name@example.com</span></p>',
+      );
+      // The address is Google's, not the card's, and escaped.
+      expect(
+        lineOf({
+          email: "card@example.com",
+          signedInByGoogle: true,
+          google: { ...CONNECTED, email: `<b>"x"</b>@example.com` },
+        }),
+      ).toBe(
+        '<p class="kt-account__who">Signed in with Google as <span class="kt-account__email">&lt;b&gt;&quot;x&quot;&lt;/b&gt;@example.com</span></p>',
+      );
+      // A texted link's session, or a Google session whose row is not connected: the phone.
+      expect(lineOf({ signedInByGoogle: false, google: CONNECTED })).toBe(BY_PHONE);
+      for (const google of [{ state: "off" }, { state: "none" }] as GoogleAccountView[]) {
+        expect(lineOf({ signedInByGoogle: true, google })).toBe(BY_PHONE);
+      }
     });
 
     it("lets a long address wrap inside its value", () => {

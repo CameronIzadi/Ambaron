@@ -95,8 +95,11 @@
   gap: 8px 12px;
   min-width: 0;
 }
+/* An address, alone or in the Sign-in row's sentence: it wraps anywhere rather than push the row
+   wide, and the lines are balanced so the sentence never leaves one word ("phone") on a line */
 .kt-account__email {
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 /* A row's name beside a long value (an address) keeps its own line: the value wraps, never "Sign-in" */
 .kt-account__row--stack > .kt-account__name {

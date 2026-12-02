@@ -12,8 +12,10 @@ import { GOOGLE_CODE_LIFE_MS } from "../src/account/google-store.js";
 import {
   CONSENT_LINE,
   GOOGLE_START,
+  googleCodeLimitPage,
   googleCodeLine,
   googlePhoneStepPage,
+  SIGNIN_NOTICES,
   type SignUpDone,
   signInForm,
   signUpDonePage,
@@ -77,14 +79,16 @@ describe("the pages the return from Google answers with", () => {
     expect(Object.keys(googlePages).sort()).toEqual(["googleFailedPage", "googleTakenPage"]);
   });
 
-  it("the failed page: its words, Try again and Sign up, the signed-out nav, no script", () => {
+  it("the failed page: its words, Sign in and Sign up, the signed-out nav, no script", () => {
     const html = googleFailedPage();
     expect(html).toContain('<h1 class="kt-signin__boxh1">Google did not sign you in</h1>');
     expect(html).toContain(
-      "Google sign-in was not finished. You can try again, or sign in with a link texted to your phone.",
+      '<p class="kt-signin__lead">Google sign-in was not finished. You can try again.</p>',
     );
+    // The sentence offers no texted link: the two buttons are the two forms.
+    expect(html).not.toMatch(/texted/);
     expect(buttons(html)).toEqual([
-      ["/signin", "Try again"],
+      ["/signin", "Sign in"],
       ["/signup", "Sign up"],
     ]);
     expect(html).not.toContain(SIGNED_IN_NAV);
@@ -177,6 +181,70 @@ describe("the two forms", () => {
   });
 });
 
+describe("the sign-in form's notice after a Disconnect", () => {
+  const NOTICE =
+    '<p class="kt-signin__small kt-signin__notice">Google is disconnected from your account. Sign in with a link texted to your phone.</p>\n';
+
+  it("says one fixed sentence above the form's panel, and is otherwise the form as it was", () => {
+    expect(SIGNIN_NOTICES.google_disconnected).toBe(
+      "Google is disconnected from your account. Sign in with a link texted to your phone.",
+    );
+    for (const google of [false, true]) {
+      const plain = signInForm({ google });
+      const told = signInForm({ google, notice: "google_disconnected" });
+      expect(told.split(NOTICE)).toHaveLength(2);
+      // Between the lead and the form's panel, and nothing else changed.
+      expect(told).toMatch(
+        /<p class="kt-signin__lead">[^<]*<\/p>\n<p class="kt-signin__small kt-signin__notice">[^<]*<\/p>\n<form class="kt-signin__panel kt-signin__form"/,
+      );
+      expect(told.replace(NOTICE, "")).toBe(plain);
+      // With no notice, or one undefined, the form is byte for byte as before.
+      expect(signInForm({ google, notice: undefined })).toBe(plain);
+      expect(plain).not.toContain("kt-signin__notice");
+      expectNoScript(told, `notice, google ${google}`);
+    }
+  });
+
+  it("draws nothing for a name the code does not know", () => {
+    const unknown = { notice: "<b>hi</b>" } as unknown as Parameters<typeof signInForm>[0];
+    expect(signInForm(unknown)).toBe(signInForm());
+  });
+});
+
+describe("the code limit page for a signed-in Google account", () => {
+  it("is the step's heading and the address, says to come back tomorrow, and offers Sign out and nothing to send", () => {
+    const html = googleCodeLimitPage({ email: "maya@gmail.com", formToken: TOKEN });
+    const main = mainOf(html);
+    expect(main).toContain(
+      '<h1 class="kt-signin__h1">One step left.</h1>\n<p class="kt-signin__lead">Signed in with Google as <span class="kt-signin__address">maya@gmail.com</span>.</p>\n<p class="kt-signin__lead kt-signin__lead--next">This account has been shown as many sign-up codes as it can have in one day. Come back tomorrow for a new one.</p>\n<form class="kt-signin__signout" method="post" action="/signout">',
+    );
+    expect(main).toContain(
+      `<input type="hidden" name="form" value="${TOKEN}">\n<button type="submit" class="btn btn--line btn--sm">Sign out</button>`,
+    );
+    // No code, no way to send one, no consent line.
+    expect(main).not.toMatch(
+      /sign-up code is|kt-signin__ways|kt-signin__qrbox|sms:|Text Ambaron<|qr/,
+    );
+    expect(main).not.toContain(CONSENT_LINE);
+    expect(main).not.toContain("By texting Ambaron");
+    expect([...main.matchAll(/<form /g)]).toHaveLength(1);
+    expect(html).toContain(SIGNED_IN_NAV);
+    expect(html).not.toMatch(/>Log in<|>Get started</);
+    expectNoScript(html, "limit");
+    expect(addresses(html).filter((a) => !a.startsWith("/") && !a.startsWith("#"))).toEqual([]);
+  });
+
+  it("escapes the address and the token", () => {
+    const html = googleCodeLimitPage({ email: `<img src=x>"@example.com`, formToken: `"><b>` });
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;img src=x&gt;&quot;@example.com");
+    expect(html).toContain('name="form" value="&quot;&gt;&lt;b&gt;"');
+    expect(googleCodeLimitPage({ email: LONG, formToken: TOKEN })).toContain(
+      `<span class="kt-signin__address">${LONG}</span>`,
+    );
+  });
+});
+
 describe('"One step left" for a signed-in Google account', () => {
   it("says who is signed in, what the text does, and how long the code lasts, in fixed words", () => {
     const html = googlePhoneStepPage(step());
@@ -222,9 +290,23 @@ describe('"One step left" for a signed-in Google account', () => {
       );
       expect(main.split(CONSENT_LINE)).toHaveLength(2);
       expect(main.split(googleCodeLine())).toHaveLength(2);
-      // The continue link and Sign out come after every way to send the text.
-      expect(at("kt-signin__continue")).toBeGreaterThan(Math.max(qr, button, written));
-      expect(at('<form class="kt-signin__signout"')).toBeGreaterThan(at("kt-signin__continue"));
+      expect(main.split("kt-signin__continue")).toHaveLength(2);
+      const consent = at(CONSENT_LINE);
+      const next = at("kt-signin__continue");
+      if (onPhone) {
+        // On a phone the continue line follows the button, the written-out text and the consent
+        // line at once, before the code meant for a computer: nothing between them.
+        expect(main).toContain(
+          `${CONSENT_LINE}\n<p class="kt-signin__small kt-signin__continue">Replied YES? <a class="kt-link" href="/account">Continue to your account</a></p>\n<div class="kt-signin__scan">\n<p class="kt-signin__phonenote">On a computer?`,
+        );
+        expect(next).toBeGreaterThan(Math.max(button, written, consent));
+        expect(next).toBeLessThan(qr);
+      } else {
+        // On a computer it comes after every way to send the text, as before.
+        expect(next).toBeGreaterThan(Math.max(qr, button, written, consent));
+      }
+      // Sign out is last, on either.
+      expect(at('<form class="kt-signin__signout"')).toBeGreaterThan(Math.max(next, qr));
     }
     // With texting a stand-in: the written-out text alone, and the same lines.
     const bare = mainOf(googlePhoneStepPage(step({ line: undefined })));
@@ -296,7 +378,8 @@ describe('"One step left" for a signed-in Google account', () => {
             SIGNUP_LEAD,
           )
           .replace(googleCodeLine(), SIGNUP_CODE_LINE)
-          .replace(/\n<p class="kt-signin__small kt-signin__continue">[\s\S]*<\/form>/, "");
+          .replace(/\n<p class="kt-signin__small kt-signin__continue">.*<\/p>/, "")
+          .replace(/\n<form class="kt-signin__signout"[\s\S]*<\/form>/, "");
         expect(asTyped).toBe(typed);
       }
     }
