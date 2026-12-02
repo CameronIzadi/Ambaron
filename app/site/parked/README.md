@@ -32,13 +32,6 @@ Nothing in this folder is served or read by the app. `src/site/assets.ts` loads 
 - **Why it came out:** there are no partners and no customers, and the copy rules allow no "trusted by".
 - **Before it comes back:** real partners who have agreed to be named, with their own logos.
 
-## `channels-chat/`
-
-- **What:** the third channel word, "Chat" ("Always-on, personalized chat that takes your search to dealers day and night, and brings each answer back to your thread."), and its photograph (`c-03`). `chat.html`. The channels script takes any number of words, so nothing else changes when it comes back.
-- **Where:** after "Email" in `#reach`, and third in its photograph frame.
-- **Why it came out:** dealers are reached by email only (the owner, 29 November): Ambaron does not chat or text with dealers.
-- **Before it comes back:** a second dealer channel that is built and that the owner has chosen.
-
 ## `pricing-pass-cells/`
 
 - **What:** three cells of the Buying Pass card on the pricing page: "Financing comparison", "Contract review, line by line" and "Delivery or pickup". `pass-cells.html`.

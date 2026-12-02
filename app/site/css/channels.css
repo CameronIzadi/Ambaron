@@ -10,6 +10,7 @@
 .kt-reach {
   --kt-reach-rest: #928d84;
   --kt-reach-swing: cubic-bezier(0.37, 0, 0.63, 1);
+  --kt-reach-gap: clamp(56px, 11vw, 160px);
   background: var(--bg);
 }
 .kt-reach .kt-reach__h {
@@ -85,45 +86,58 @@
   object-position: 46% 50%;
 }
 
-/* The washes: like the reference's, each photograph has its own colour from its own corner, so the
-   three read as three pictures and not one filter, and each keeps clear of the face. Text: the sun
-   rising from the lower left, over the sweater. Email: the sky from the upper right, over the bare wall.
-   Chat: rose and sun from the lower right, over the car. */
-.kt-reach .kt-reach__wash {
+/* The washes: like the reference's, each photograph has its own field of colour from its own side, so
+   the three read as three pictures and not one filter, and each keeps clear of the face. The field
+   multiplies with the photograph, so the wall and the cloth keep their texture under the colour, and a
+   lighter veil over it lifts the field's far corner. Text: the sun rising from the lower left, over the
+   sweater. Email: the sky from the upper right, over the bare wall. Chat: rose from the lower right,
+   over the car. */
+.kt-reach .kt-reach__wash,
+.kt-reach .kt-reach__wash::after {
   position: absolute;
   inset: 0;
-  z-index: 1;
   pointer-events: none;
+}
+.kt-reach .kt-reach__wash {
+  z-index: 1;
+  mix-blend-mode: multiply;
+}
+.kt-reach .kt-reach__wash::after {
+  content: "";
+  mix-blend-mode: normal;
 }
 .kt-reach .kt-reach__item:nth-child(1) .kt-reach__wash {
   background:
     radial-gradient(
-      95% 85% at 0% 100%,
-      rgba(255, 146, 86, 0.86) 0%,
-      rgba(255, 178, 124, 0.5) 40%,
-      rgba(255, 208, 162, 0) 72%
+      105% 90% at 0% 100%,
+      #ff8a45 0%,
+      rgba(255, 150, 96, 0.82) 30%,
+      rgba(255, 190, 150, 0.4) 56%,
+      rgba(255, 220, 196, 0) 78%
     ),
-    radial-gradient(60% 50% at 100% 0%, rgba(248, 210, 218, 0.38) 0%, rgba(248, 210, 218, 0) 70%);
+    radial-gradient(70% 55% at 100% 0%, rgba(240, 150, 176, 0.5) 0%, rgba(248, 210, 218, 0) 72%);
 }
 .kt-reach .kt-reach__item:nth-child(2) .kt-reach__wash {
   background:
     radial-gradient(
-      90% 85% at 100% 0%,
-      rgba(132, 166, 236, 0.92) 0%,
-      rgba(211, 224, 247, 0.6) 42%,
-      rgba(211, 224, 247, 0) 74%
+      100% 95% at 100% 0%,
+      #5f86ee 0%,
+      rgba(110, 150, 240, 0.85) 30%,
+      rgba(170, 196, 246, 0.42) 56%,
+      rgba(211, 224, 247, 0) 78%
     ),
-    radial-gradient(50% 45% at 0% 100%, rgba(248, 210, 218, 0.42) 0%, rgba(248, 210, 218, 0) 70%);
+    radial-gradient(60% 50% at 0% 100%, rgba(255, 160, 110, 0.5) 0%, rgba(255, 208, 162, 0) 72%);
 }
 .kt-reach .kt-reach__item:nth-child(3) .kt-reach__wash {
   background:
     radial-gradient(
-      95% 85% at 100% 100%,
-      rgba(240, 150, 186, 0.88) 0%,
-      rgba(255, 190, 150, 0.55) 38%,
-      rgba(248, 210, 218, 0) 72%
+      105% 90% at 100% 100%,
+      #ee6f9c 0%,
+      rgba(240, 130, 160, 0.82) 30%,
+      rgba(250, 180, 170, 0.4) 56%,
+      rgba(248, 210, 218, 0) 78%
     ),
-    radial-gradient(38% 30% at 0% 0%, rgba(255, 208, 162, 0.3) 0%, rgba(255, 208, 162, 0) 70%);
+    radial-gradient(50% 40% at 0% 0%, rgba(120, 160, 240, 0.4) 0%, rgba(211, 224, 247, 0) 72%);
 }
 .kt-reach .kt-reach__frame {
   display: none;
@@ -167,11 +181,11 @@
     grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
     align-items: end;
   }
+  /* The frame only sets the row's height. It has no ratio of its own: a ratio would turn its least
+     height into a least width and push the page wider than a 1024 window. */
   .kt-reach .kt-reach__frame {
     display: block;
     min-height: 580px;
-    margin-left: 160px;
-    aspect-ratio: 900 / 945;
   }
   /* The words take the rows from the top, one each; every line goes to one cell far below them (the
      empty rows between have no height), so the cell is as tall as the longest line and a change of
@@ -214,7 +228,7 @@
     top: 0;
     right: 0;
     bottom: 0;
-    left: calc(100% * 5 / 13 + 160px);
+    left: calc(100% * 5 / 13 + var(--kt-reach-gap));
     opacity: 0;
     visibility: hidden;
     transition:
