@@ -22,6 +22,7 @@ import { WELCOME_TEXT } from "../src/account/welcome.js";
 import { CONTACT_CARD_LINE } from "../src/actions/outbox.js";
 import type { StoredMessage } from "../src/agent/gates.js";
 import { call } from "../src/agent/models/scripted.js";
+import { allowMessageToCustomer } from "../src/agent/policy.js";
 import { endQuestionText } from "../src/billing/pass-wording.js";
 import type { Database } from "../src/db/client.js";
 import { passes } from "../src/db/schema/pass.js";
@@ -34,6 +35,7 @@ import {
   messages,
   runs,
   signups,
+  webSessions,
 } from "../src/db/schema.js";
 import { type Scope, systemRun } from "../src/db/scope.js";
 import { SIGNUP_CODE_REMOVED } from "../src/events/router.js";
@@ -85,7 +87,7 @@ async function googleAccount(h: Harness, email = `person${subs + 1}@gmail.com`):
 }
 
 /** The code "One step left" shows a Google account, as Account.googlePhoneStep makes it. */
-async function googleCode(h: Harness, accountId: string): Promise<string> {
+async function googleCode(h: Harness, accountId: string, webSessionId?: string): Promise<string> {
   const account = await accountRow(h, accountId);
   return systemRun(h.ambaron.db, (tx) =>
     storeSignUp(tx, {
@@ -94,8 +96,50 @@ async function googleCode(h: Harness, accountId: string): Promise<string> {
       now: h.clock.now(),
       googleAccountId: accountId,
       lifeMs: GOOGLE_CODE_LIFE_MS,
+      webSessionId,
     }),
   );
+}
+
+/** A browser signed in to a Google account, as Account.googleSignIn starts one. */
+async function googleSession(h: Harness, accountId: string): Promise<string> {
+  const [row] = await systemRun(h.ambaron.db, (tx) =>
+    tx
+      .insert(webSessions)
+      .values({
+        googleAccountId: accountId,
+        secretHash: randomUUID(),
+        expiresAt: new Date(h.clock.now().getTime() + 24 * 60 * 60_000),
+        lastUsedAt: h.clock.now(),
+      })
+      .returning({ id: webSessions.id }),
+  );
+  if (!row) {
+    throw new Error("the session was not made");
+  }
+  return row.id;
+}
+
+/** The ids of the sessions a Google account has. */
+async function sessionsOf(h: Harness, accountId: string): Promise<string[]> {
+  const rows = await systemRun(h.ambaron.db, (tx) =>
+    tx
+      .select({ id: webSessions.id })
+      .from(webSessions)
+      .where(eq(webSessions.googleAccountId, accountId)),
+  );
+  return rows.map((row) => row.id).sort();
+}
+
+/** The question a code's event asked, as the outbox stored it. */
+async function questionOf(h: Harness, codeEvent: string) {
+  const [row] = await systemRun(h.ambaron.db, (tx) =>
+    tx
+      .select()
+      .from(actions)
+      .where(eq(actions.idempotencyKey, googleQuestionKey(codeEvent))),
+  );
+  return row;
 }
 
 /** A typed sign-up's code, as the website's email field makes it. */
@@ -212,7 +256,7 @@ describe("a text that carries a Google account's code", () => {
     const row = await accountRow(h, accountId);
     expect(row.customerId).toBeNull();
     expect(row.askedCustomerId).toBe(customerId);
-    expect(row.askedSentAt).not.toBeNull();
+    expect(await questionOf(h, row.askedEventId ?? "")).toMatchObject({ status: "sent" });
     expect(row.askedUntil?.getTime()).toBe(h.clock.now().getTime() + GOOGLE_QUESTION_LIFE_MS);
   });
 
@@ -250,7 +294,7 @@ describe("a text that carries a Google account's code", () => {
       askedCustomerId: null,
       askedUntil: null,
       askedEventId: null,
-      askedSentAt: null,
+      askedSessionId: null,
     });
     expect(h.messaging.bodies(phone).slice(-1)).toEqual([GOOGLE_CONNECTED_TEXT]);
     expect(h.model.requests).toHaveLength(0);
@@ -309,7 +353,7 @@ describe("a text that carries a Google account's code", () => {
     h.messaging.whileSending = undefined;
     h.messaging.mode = "ok";
     const row = await accountRow(h, accountId);
-    expect(row.askedSentAt).toBeNull();
+    expect(await questionOf(h, row.askedEventId ?? "")).toMatchObject({ status: "failed" });
     expect(row.askedCustomerId).toBe(await customerOf(h, phone));
 
     await h.text(phone, "yes", { chatId: CHAT });
@@ -367,7 +411,7 @@ describe("a text that carries a Google account's code", () => {
     expect(h.messaging.bodies(phone).slice(-1)).toEqual([GOOGLE_ALREADY_TEXT]);
     const row = await accountRow(h, other);
     expect(row.customerId).toBeNull();
-    expect(row).toMatchObject({ askedCustomerId: null, askedEventId: null, askedSentAt: null });
+    expect(row).toMatchObject({ askedCustomerId: null, askedEventId: null, askedSessionId: null });
 
     await h.text(phone, "yes", { chatId: CHAT });
     expect((await accountRow(h, other)).customerId).toBeNull();
@@ -484,10 +528,10 @@ describe("a text that carries a Google account's code", () => {
     expect((await latestIn(scope)).body).toBe(signUpText(SIGNUP_CODE_REMOVED));
   });
 
-  it("is the one a YES answers when the pass's own question is open too", async () => {
+  it("is answered by a YES only when it is the last question Ambaron sent: either way round with the pass's question", async () => {
     const CANCEL = "please cancel my buying pass";
-    const h = harness(database, {
-      script: byBuyerText(
+    const passScript = () =>
+      byBuyerText(
         {
           [CANCEL]: (_request, outputs) =>
             outputs.length === 0 ? [call("end_buying_pass", { reason: "cancel" })] : undefined,
@@ -496,24 +540,262 @@ describe("a text that carries a Google account's code", () => {
           outputs.length === 0
             ? [call("reply_to_customer", { text: "hi", finished: true })]
             : undefined,
-      ),
-    });
-    const who = await bought(h);
-    await h.text(who.phone, CANCEL);
-    expect(h.messaging.bodies(who.phone).slice(-1)).toEqual([
+      );
+    const passStatus = async (h: Harness, passId: string) => {
+      const [pass] = await systemRun(h.ambaron.db, (tx) =>
+        tx.select({ status: passes.status }).from(passes).where(eq(passes.id, passId)),
+      );
+      return pass?.status;
+    };
+
+    // The pass's question first, then the Google question: the YES ties the Google account and
+    // leaves the pass as it was.
+    const first = harness(database, { script: passScript() });
+    const one = await bought(first);
+    await first.text(one.phone, CANCEL);
+    expect(first.messaging.bodies(one.phone).slice(-1)).toEqual([
       endQuestionText("cancel", false, 19_900),
     ]);
-    const accountId = await googleAccount(h, "pass.buyer@gmail.com");
-    await h.text(who.phone, signUpText(await googleCode(h, accountId)));
-    expect(h.messaging.bodies(who.phone).slice(-1)).toEqual([
+    first.clock.advanceMinutes(1);
+    const accountOne = await googleAccount(first, "pass.buyer@gmail.com");
+    await first.text(one.phone, signUpText(await googleCode(first, accountOne)));
+    expect(first.messaging.bodies(one.phone).slice(-1)).toEqual([
       googleQuestionText("pass.buyer@gmail.com"),
     ]);
-    await h.text(who.phone, "yes");
-    expect((await accountRow(h, accountId)).customerId).toBe(who.customerId);
-    expect(h.messaging.bodies(who.phone).slice(-1)).toEqual([GOOGLE_CONNECTED_TEXT]);
-    const [pass] = await systemRun(h.ambaron.db, (tx) =>
-      tx.select({ status: passes.status }).from(passes).where(eq(passes.id, who.passId)),
-    );
-    expect(pass?.status).toBe("live");
+    first.clock.advanceMinutes(1);
+    await first.text(one.phone, "yes");
+    expect((await accountRow(first, accountOne)).customerId).toBe(one.customerId);
+    expect(first.messaging.bodies(one.phone).slice(-1)).toEqual([GOOGLE_CONNECTED_TEXT]);
+    expect(await passStatus(first, one.passId)).toBe("live");
+
+    // The Google question first, then the pass's: the YES answers the pass's question, and the
+    // Google account is tied to nobody.
+    const second = harness(database, { script: passScript() });
+    const two = await bought(second);
+    const accountTwo = await googleAccount(second, "other.buyer@gmail.com");
+    await second.text(two.phone, signUpText(await googleCode(second, accountTwo)));
+    expect(second.messaging.bodies(two.phone).slice(-1)).toEqual([
+      googleQuestionText("other.buyer@gmail.com"),
+    ]);
+    second.clock.advanceMinutes(1);
+    await second.text(two.phone, CANCEL);
+    expect(second.messaging.bodies(two.phone).slice(-1)).toEqual([
+      endQuestionText("cancel", false, 19_900),
+    ]);
+    second.clock.advanceMinutes(1);
+    await second.text(two.phone, "yes");
+    expect((await accountRow(second, accountTwo)).customerId).toBeNull();
+    expect(second.messaging.bodies(two.phone)).not.toContain(GOOGLE_CONNECTED_TEXT);
+    expect(await passStatus(second, two.passId)).not.toBe("live");
   });
 });
+
+describe("which YES ties the account (the pass's own tests for its question)", () => {
+  /** The real wiring with the queue run by hand, so that texts can be stored between steps. */
+  function byHand(): Harness {
+    return harness(database, {
+      script: replyOnce("Hi!"),
+      signUpRequired: true,
+      contactCard: true,
+      welcome: true,
+      queueMode: "manual",
+    });
+  }
+
+  async function knownBuyer(h: Harness): Promise<{ phone: string; customerId: string }> {
+    const phone = newPhone();
+    await h.text(phone, signUpText(await typedCode(h, "q@example.com")), { chatId: CHAT });
+    await h.ambaron.inlineQueue?.drain();
+    return { phone, customerId: (await customerOf(h, phone)) ?? "" };
+  }
+
+  it("ties nothing to a YES received before the question went out", async () => {
+    const h = byHand();
+    const { phone } = await knownBuyer(h);
+    const accountId = await googleAccount(h, "early.yes@gmail.com");
+    // The code's text and the YES are both stored while the question is still to be sent.
+    await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT });
+    await h.text(phone, "yes", { chatId: CHAT });
+    h.clock.advanceMinutes(1);
+    await h.ambaron.inlineQueue?.drain();
+    expect(h.messaging.bodies(phone)).toContain(googleQuestionText("early.yes@gmail.com"));
+    expect((await accountRow(h, accountId)).customerId).toBeNull();
+    expect(h.messaging.bodies(phone)).not.toContain(GOOGLE_CONNECTED_TEXT);
+  });
+
+  it("ties nothing to a YES to the first of two questions once the second is the current one", async () => {
+    const h = byHand();
+    const { phone } = await knownBuyer(h);
+    const first = await googleAccount(h);
+    const second = await googleAccount(h);
+    await h.text(phone, signUpText(await googleCode(h, first)), { chatId: CHAT });
+    await h.ambaron.inlineQueue?.drain();
+    h.clock.advanceMinutes(1);
+    // The second code's text is stored, then the YES meant for the first question, before the
+    // second question goes out.
+    await h.text(phone, signUpText(await googleCode(h, second)), { chatId: CHAT });
+    h.clock.advanceMinutes(1);
+    await h.text(phone, "yes", { chatId: CHAT });
+    h.clock.advanceMinutes(1);
+    await h.ambaron.inlineQueue?.drain();
+    expect((await accountRow(h, first)).customerId).toBeNull();
+    expect((await accountRow(h, first)).askedEventId).toBeNull();
+    expect((await accountRow(h, second)).customerId).toBeNull();
+    expect(h.messaging.bodies(phone)).not.toContain(GOOGLE_CONNECTED_TEXT);
+  });
+
+  it("ties nothing to a YES when the question was reported undelivered", async () => {
+    const h = wired();
+    const { phone } = await buyer(h);
+    const accountId = await googleAccount(h);
+    await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT });
+    const question = await questionOf(h, (await accountRow(h, accountId)).askedEventId ?? "");
+    expect(question?.status).toBe("sent");
+    // The texting provider's report that the text did not go through, as the outbox records it.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(actions)
+        .set({ undeliveredAt: h.clock.now() })
+        .where(eq(actions.id, question?.id ?? "")),
+    );
+    h.clock.advanceMinutes(1);
+    await h.text(phone, "yes", { chatId: CHAT });
+    expect((await accountRow(h, accountId)).customerId).toBeNull();
+    expect(h.messaging.bodies(phone)).not.toContain(GOOGLE_CONNECTED_TEXT);
+  });
+
+  it("is tied by a YES to a question housekeeping sent after a crash, with nothing marked by the gate", async () => {
+    const h = byHand();
+    const { phone, customerId } = await knownBuyer(h);
+    const accountId = await googleAccount(h, "after.crash@gmail.com");
+    const codeEvent = eventOf(
+      await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT }),
+    );
+    // A try that recorded the question and stopped before its dispatch.
+    await questionAsACrashedTryLeftIt(h, phone, codeEvent, "after.crash@gmail.com");
+    h.clock.advanceMinutes(3);
+    await h.ambaron.outbox.sweepApproved();
+    expect((await questionOf(h, codeEvent))?.status).toBe("sent");
+    await h.ambaron.inlineQueue?.drain();
+    h.clock.advanceMinutes(1);
+    await h.text(phone, "yes", { chatId: CHAT });
+    await h.ambaron.inlineQueue?.drain();
+    expect((await accountRow(h, accountId)).customerId).toBe(customerId);
+    expect(h.messaging.bodies(phone).slice(-1)).toEqual([GOOGLE_CONNECTED_TEXT]);
+    expect(
+      h.messaging
+        .bodies(phone)
+        .filter((body) => body === googleQuestionText("after.crash@gmail.com")),
+    ).toHaveLength(1);
+  });
+
+  it("does not send, on a second try, a question that can no longer be answered", async () => {
+    const h = byHand();
+    const { phone } = await knownBuyer(h);
+    const accountId = await googleAccount(h, "too.late@gmail.com");
+    const codeEvent = eventOf(
+      await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT }),
+    );
+    await questionAsACrashedTryLeftIt(h, phone, codeEvent, "too.late@gmail.com");
+    h.clock.advanceMinutes(GOOGLE_QUESTION_LIFE_MS / 60_000 + 1);
+    await h.ambaron.inlineQueue?.drain();
+    expect(h.messaging.bodies(phone)).not.toContain(googleQuestionText("too.late@gmail.com"));
+    // Left approved: the outbox has no way for a gate to end an approved text unsent.
+    expect((await questionOf(h, codeEvent))?.status).toBe("approved");
+  });
+
+  it("keeps only the session whose page showed the code, ends the account's others and stops its other codes", async () => {
+    const h = wired();
+    const { phone, customerId } = await buyer(h);
+    const accountId = await googleAccount(h);
+    const shown = await googleSession(h, accountId);
+    const elsewhere = await googleSession(h, accountId);
+    const texted = await googleCode(h, accountId, shown);
+    // A load in the other browser made a code that was never texted.
+    await googleCode(h, accountId, elsewhere);
+    await h.text(phone, signUpText(texted), { chatId: CHAT });
+    expect((await accountRow(h, accountId)).askedSessionId).toBe(shown);
+    h.clock.advanceMinutes(1);
+    await h.text(phone, "yes", { chatId: CHAT });
+
+    expect((await accountRow(h, accountId)).customerId).toBe(customerId);
+    expect(await sessionsOf(h, accountId)).toEqual([shown]);
+    const live = await systemRun(h.ambaron.db, (tx) =>
+      tx.$count(
+        signups,
+        sql`${signups.googleAccountId} = ${accountId} and ${signups.usedAt} is null and ${signups.expiresAt} > ${h.clock.now().toISOString()}::timestamptz`,
+      ),
+    );
+    expect(live).toBe(0);
+  });
+
+  it("ends every session of the account at the tie when no session showed the code", async () => {
+    const h = wired();
+    const { phone } = await buyer(h);
+    const accountId = await googleAccount(h);
+    await googleSession(h, accountId);
+    await googleSession(h, accountId);
+    await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT });
+    h.clock.advanceMinutes(1);
+    await h.text(phone, "yes", { chatId: CHAT });
+    expect((await accountRow(h, accountId)).customerId).not.toBeNull();
+    expect(await sessionsOf(h, accountId)).toEqual([]);
+  });
+});
+
+describe("the question beside the welcome", () => {
+  it("still asks after a refused welcome, and the model then answers the first text", async () => {
+    const h = wired("Hello there.");
+    const accountId = await googleAccount(h, "refused.welcome@gmail.com");
+    const phone = newPhone();
+    h.messaging.whileSending = async (message) => {
+      h.messaging.mode = message.body === WELCOME_TEXT ? "refuse" : "ok";
+    };
+    await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT });
+    h.messaging.whileSending = undefined;
+    expect(h.messaging.bodies(phone)).toContain(googleQuestionText("refused.welcome@gmail.com"));
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.messaging.bodies(phone)).toContain("Hello there.");
+  });
+
+  it("asks nothing when the welcome's outcome is unknown: the prepared text is settled in silence", async () => {
+    const h = wired();
+    const accountId = await googleAccount(h, "unknown.welcome@gmail.com");
+    const phone = newPhone();
+    h.messaging.whileSending = async (message) => {
+      h.messaging.mode = message.body === WELCOME_TEXT ? "unknown" : "ok";
+    };
+    await h.text(phone, signUpText(await googleCode(h, accountId)), { chatId: CHAT });
+    h.messaging.whileSending = undefined;
+    expect(h.messaging.bodies(phone)).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+    expect((await accountRow(h, accountId)).customerId).toBeNull();
+    const asked = await questionOf(h, (await accountRow(h, accountId)).askedEventId ?? "");
+    expect(asked).toBeUndefined();
+  });
+});
+
+/** The question as a try of the code's event records it before a crash: approved, never sent. */
+async function questionAsACrashedTryLeftIt(
+  h: Harness,
+  phone: string,
+  codeEvent: string,
+  email: string,
+): Promise<void> {
+  const scope = await h.scopeFor(phone);
+  const message = await latestIn(scope);
+  await systemRun(h.ambaron.db, (tx) =>
+    h.ambaron.outbox.record(tx, {
+      customerId: scope.customerId,
+      kind: "message.send",
+      idempotencyKey: googleQuestionKey(codeEvent),
+      payload: {
+        conversationId: message.conversationId,
+        body: googleQuestionText(email),
+        notice: true,
+      },
+      status: "approved",
+      grant: allowMessageToCustomer("a test's question, as a crashed try left it"),
+    }),
+  );
+}

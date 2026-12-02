@@ -1147,9 +1147,10 @@ export async function answerEndQuestion(
  * the reply may answer that text, not the question. A text recorded as sent at the very instant
  * the question was is taken as sent before it (the two are sent one after the other, and a text
  * that went out with the run before the question, such as the allowance's notice, can share its
- * instant); one still sending or unknown from that instant counts.
+ * instant); one still sending or unknown from that instant counts. The Google gate holds a YES
+ * to its own question to the same test (src/account/google-connect.ts).
  */
-async function anotherTextBetween(
+export async function anotherTextBetween(
   tx: Tx,
   customerId: string,
   questionId: string,

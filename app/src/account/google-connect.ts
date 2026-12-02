@@ -5,7 +5,10 @@
 // only records that it carried the code (recordGoogleQuestion), and this gate asks the phone, in
 // fixed words that name the Google account, to reply YES. Only that phone's whole-message YES,
 // while the question is live, ties the account to the buyer, as WhatsApp's main phone confirms a
-// device it is told the name of before it is linked.
+// device it is told the name of before it is linked. A YES counts for the question only by the
+// tests the Buying Pass's gate holds its own question to: the question went out and was not
+// reported undelivered, the YES was received after it and in its time, and no other text of ours
+// went out between, so a YES meant for another text never ties an account.
 //
 // google_accounts has no grant for the run role, so every read and write here is the owner's, in
 // its own transaction, and renews the event's hold first (rule 7), as the opt-out gate's write
@@ -15,18 +18,19 @@
 
 import { and, eq, gt, isNotNull, isNull, ne } from "drizzle-orm";
 import type { ActionRow } from "../actions/outbox.js";
-import type { GateAnswer, GateDeps, MessageGate } from "../agent/gates.js";
+import type { GateAnswer, GateDeps, GateInput, MessageGate } from "../agent/gates.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import { wholeMessage } from "../billing/allowance.js";
 import { PASS_END_YES_WORDS } from "../billing/pass-end-gate.js";
+import { anotherTextBetween } from "../billing/pass-store.js";
 import { idempotencyKey } from "../core/ids.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockCustomer } from "../db/queries.js";
-import { googleAccounts } from "../db/schema.js";
+import { events, googleAccounts, webSessions } from "../db/schema.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
 import { GOOGLE_QUESTION_LIFE_MS, lockGoogleAccounts } from "./google-store.js";
-import { claimSignUpWithTime } from "./signups.js";
-import { isSignUpTextOnly } from "./welcome.js";
+import { claimSignUpWithTime, expireGoogleCodes } from "./signups.js";
+import { isSignUpTextOnly, welcomeKey } from "./welcome.js";
 
 /**
  * The question on the phone, with the Google account's address put in by code from the account's
@@ -73,35 +77,49 @@ const NO_QUESTION = {
   askedCustomerId: null,
   askedUntil: null,
   askedEventId: null,
-  askedSentAt: null,
+  askedSessionId: null,
 } as const;
+
+/** A Google account's code a text used up: the account, and the session whose page showed it. */
+export interface ClaimedGoogleCode {
+  accountId: string;
+  sessionId: string | null;
+}
 
 /**
  * For the router: takes a code-shaped word in a text from someone who is already a customer as a
  * Google account's code only, and uses it up. A typed sign-up's code is left unused, so it changes
- * nothing, as before. Returns the Google account's id. The caller holds the cap's lock, as for any
- * claim of a sign-up's row.
+ * nothing, as before. The caller holds the cap's lock, as for any claim of a sign-up's row.
  */
 export async function claimGoogleCode(
   tx: Tx,
   codeAsWritten: string,
   now: Date,
-): Promise<string | undefined> {
+): Promise<ClaimedGoogleCode | undefined> {
   const claimed = await claimSignUpWithTime(tx, codeAsWritten, now, { googleOnly: true });
-  return claimed?.googleAccountId ?? undefined;
+  return claimed?.googleAccountId
+    ? { accountId: claimed.googleAccountId, sessionId: claimed.webSessionId }
+    : undefined;
 }
 
 /**
  * For the router, after the text's event is stored and in the same transaction: records that
- * the text carried this Google account's code, so that the gate asks this customer the question.
- * One conditional update, which writes nothing once the account has a customer (tied since its
- * code was shown). The latest question to a customer is the one that counts, so any other Google
- * account's question to them is cleared. The router takes neither the Google accounts' lock nor
- * the buyer's: the tie checks everything again under both.
+ * the text carried this Google account's code, so that the gate asks this customer the question,
+ * and which session's page showed the code, the one session the tie keeps. One conditional
+ * update, which writes nothing once the account has a customer (tied since its code was shown).
+ * The latest question to a customer is the one that counts, so any other Google account's question
+ * to them is cleared. The router takes neither the Google accounts' lock nor the buyer's: the tie
+ * checks everything again under both.
  */
 export async function recordGoogleQuestion(
   tx: Tx,
-  input: { accountId: string; customerId: string; eventId: string; now: Date },
+  input: {
+    accountId: string;
+    customerId: string;
+    eventId: string;
+    sessionId: string | null;
+    now: Date;
+  },
 ): Promise<boolean> {
   const asked = await tx
     .update(googleAccounts)
@@ -109,7 +127,7 @@ export async function recordGoogleQuestion(
       askedCustomerId: input.customerId,
       askedUntil: new Date(input.now.getTime() + GOOGLE_QUESTION_LIFE_MS),
       askedEventId: input.eventId,
-      askedSentAt: null,
+      askedSessionId: input.sessionId,
     })
     .where(and(eq(googleAccounts.id, input.accountId), isNull(googleAccounts.customerId)))
     .returning({ id: googleAccounts.id });
@@ -133,12 +151,17 @@ export function isGoogleYes(body: string): boolean {
   return PASS_END_YES_WORDS.includes(wholeMessage(body));
 }
 
-type Asked = { action: ActionRow; question: boolean } | undefined;
+/**
+ * What this event's text asks: the question or the "already" line, and whether to send it now. A
+ * question found still unsent on a second try is not sent once it can no longer be answered.
+ */
+type Asked = { action: ActionRow; send: boolean } | undefined;
 
 /**
  * The gate. Asked after the opt-out, welcome and help gates, and before the Buying Pass's end
  * gate (src/app.ts). The welcome gate also asks it, after the welcome and the contact card, when
- * it handles a first text that is the sign-up text alone, since no later gate runs then.
+ * its welcome to a first text that is the sign-up text alone went out, since no later gate runs
+ * then.
  */
 export function googleConnectGate(deps: GateDeps & { db: Db }): MessageGate {
   return {
@@ -148,27 +171,21 @@ export function googleConnectGate(deps: GateDeps & { db: Db }): MessageGate {
       const claim = input.scope.claim;
       const asked = await askFor(deps, { customerId, claim, input });
       if (asked) {
-        await deps.outbox.dispatch(input.scope, asked.action.id);
-        // Read back from the stored action, as the welcome gate does, so a retry answers the same.
-        const after = await input.scope.run((tx) =>
-          deps.outbox.findByKey(tx, asked.action.idempotencyKey),
-        );
-        if (after?.status === "approved" || after?.status === "sending") {
-          // Another worker holds the send. Answering now would leave the question unmarked as
-          // sent, and a YES to it would tie nothing, so this try fails and is asked again.
-          throw new Error(GOOGLE_QUESTION_IN_FLIGHT);
+        if (asked.send) {
+          await deps.outbox.dispatch(input.scope, asked.action.id);
+          // Read back from the stored action, as the welcome gate does, so a retry answers the
+          // same. While another worker holds the send, this try fails and is asked again, so the
+          // buyer's next text is run only once the question's outcome is known.
+          const after = await input.scope.run((tx) =>
+            deps.outbox.findByKey(tx, asked.action.idempotencyKey),
+          );
+          if (after?.status === "approved" || after?.status === "sending") {
+            throw new Error(GOOGLE_QUESTION_IN_FLIGHT);
+          }
         }
-        if (asked.question && after?.status === "sent") {
-          await markSent(deps.db, {
-            eventId: input.eventId,
-            customerId,
-            claim,
-            now: deps.clock.now(),
-          });
-        }
-        // The prepared sign-up text says nothing more, so nothing more is owed. A refused or
-        // unknown question is not sent again: the buyer loads the website's page for a new code.
-        return isSignUpTextOnly(input.message.body) ? "handled" : "go_on";
+        // A refused or unknown question is not sent again: the buyer loads the website's page
+        // for a new code.
+        return (await answerForCode(deps, input)) ? "handled" : "go_on";
       }
       if (!isGoogleYes(input.message.body)) {
         return "go_on";
@@ -182,6 +199,22 @@ export function googleConnectGate(deps: GateDeps & { db: Db }): MessageGate {
       return "handled";
     },
   };
+}
+
+/**
+ * Whether the text that carried the code is settled here: only the prepared sign-up text, which
+ * says nothing more, and not when this event's welcome is on record and did not go out (refused,
+ * or ended unsent). Then the model answers the first text itself, as rule 13 has it. Read from the
+ * stored message and the welcome's stored outcome, so a second try answers the same.
+ */
+async function answerForCode(deps: GateDeps, input: GateInput): Promise<boolean> {
+  if (!isSignUpTextOnly(input.message.body)) {
+    return false;
+  }
+  const welcome = await input.scope.run((tx) =>
+    deps.outbox.findByKey(tx, welcomeKey(input.eventId)),
+  );
+  return !welcome || welcome.status === "sent" || welcome.status === "unknown";
 }
 
 /**
@@ -199,12 +232,10 @@ async function askFor(
 ): Promise<Asked> {
   const { eventId, message } = input.input;
   return systemRun(deps.db, async (tx): Promise<Asked> => {
-    if (input.claim) {
-      await renewClaim(tx, input.claim);
-    }
-    // Nearly every text carries no code. Read first, with no lock, whether this event has
-    // anything here (a question the router recorded, or a line an earlier try keyed from it), so
-    // that the one lock of all Google accounts is taken only for a text that did carry a code.
+    // Nearly every text carries no code. Read first, with no lock and without touching the
+    // event's row, whether this event has anything here (a question the router recorded, or a
+    // line an earlier try keyed from it), so that the claim is renewed and the one lock of all
+    // Google accounts is taken only for a text that did carry a code.
     const [recorded] = await tx
       .select({ id: googleAccounts.id })
       .from(googleAccounts)
@@ -217,18 +248,39 @@ async function askFor(
     ) {
       return undefined;
     }
+    if (input.claim) {
+      await renewClaim(tx, input.claim);
+    }
     // The tie's order, so the answer reads what a tie would.
     await lockGoogleAccounts(tx);
     await lockCustomer(tx, input.customerId);
+    const now = deps.clock.now();
     const question = await deps.outbox.findByKey(tx, googleQuestionKey(eventId));
     if (question) {
-      return { action: question, question: true };
+      if (question.status !== "approved") {
+        return { action: question, send: true };
+      }
+      // Recorded and never sent (a try that stopped before its dispatch). Sent now only while it
+      // can still be answered: still this account's latest question to this buyer, in its time,
+      // and the account still has no buyer. Otherwise it is left unsent here.
+      const [live] = await tx
+        .select({ id: googleAccounts.id })
+        .from(googleAccounts)
+        .where(
+          and(
+            eq(googleAccounts.askedEventId, eventId),
+            eq(googleAccounts.askedCustomerId, input.customerId),
+            isNull(googleAccounts.customerId),
+            gt(googleAccounts.askedUntil, now),
+          ),
+        )
+        .limit(1);
+      return { action: question, send: live !== undefined };
     }
     const already = await deps.outbox.findByKey(tx, googleAlreadyKey(eventId));
     if (already) {
-      return { action: already, question: false };
+      return { action: already, send: true };
     }
-    const now = deps.clock.now();
     const [account] = await tx
       .select({
         id: googleAccounts.id,
@@ -268,7 +320,7 @@ async function askFor(
           body: GOOGLE_ALREADY_TEXT,
           why: "the fixed line that this number's account already has a Google account",
         }),
-        question: false,
+        send: true,
       };
     }
     return {
@@ -279,38 +331,26 @@ async function askFor(
         body: googleQuestionText(account.email),
         why: "the fixed question that names the Google account the buyer's text carried a code of",
       }),
-      question: true,
+      send: true,
     };
-  });
-}
-
-/** Marks the question confirmed sent, only while it is still this event's. */
-async function markSent(
-  db: Db,
-  input: { eventId: string; customerId: string; claim: Claim | undefined; now: Date },
-): Promise<void> {
-  await systemRun(db, async (tx) => {
-    if (input.claim) {
-      await renewClaim(tx, input.claim);
-    }
-    await tx
-      .update(googleAccounts)
-      .set({ askedSentAt: input.now })
-      .where(
-        and(
-          eq(googleAccounts.askedEventId, input.eventId),
-          eq(googleAccounts.askedCustomerId, input.customerId),
-          isNull(googleAccounts.customerId),
-          isNull(googleAccounts.askedSentAt),
-        ),
-      );
   });
 }
 
 /**
  * The YES: ties the Google account the live question to this customer names, under the Google
  * accounts' lock and then the buyer's, and records the "connected" line; or the "already" line
- * when the customer has a Google account by now. Undefined when no question to them is live.
+ * when the customer has a Google account by now. Undefined when the YES does not answer that
+ * question: by the Buying Pass's own tests for its question (answerEndQuestion in
+ * src/billing/pass-store.ts), the question's own action was sent and not reported undelivered, the
+ * YES was received at or after it went out and before the question's time ran out, and no other
+ * text of ours went out between them (anotherTextBetween). So the YES goes to whichever question
+ * Ambaron sent last, and a YES received while the question was still on its way, or meant for a
+ * newer text, ties nothing.
+ *
+ * At the tie the account's other sessions end, and only the one whose page showed the code this
+ * phone texted stays signed in (asked_session_id): a browser that proved the Google account some
+ * other day does not come into the buyer's account by a tie made elsewhere. The account's codes
+ * that are left stop working.
  */
 async function answerYes(
   deps: GateDeps & { db: Db },
@@ -322,6 +362,21 @@ async function answerYes(
 ): Promise<ActionRow | undefined> {
   const { eventId, message } = input.input;
   return systemRun(deps.db, async (tx) => {
+    // Nearly every YES answers something else. Read first, with no lock and without touching
+    // the event's row, whether this customer is being asked anything here or this event already
+    // has a line of this gate's, so that the claim is renewed and the locks are taken only then.
+    const [asking] = await tx
+      .select({ id: googleAccounts.id })
+      .from(googleAccounts)
+      .where(eq(googleAccounts.askedCustomerId, input.customerId))
+      .limit(1);
+    if (
+      !asking &&
+      !(await deps.outbox.findByKey(tx, googleConnectedKey(eventId))) &&
+      !(await deps.outbox.findByKey(tx, googleAlreadyKey(eventId)))
+    ) {
+      return undefined;
+    }
     if (input.claim) {
       await renewClaim(tx, input.claim);
     }
@@ -336,18 +391,43 @@ async function answerYes(
     }
     const now = deps.clock.now();
     const [account] = await tx
-      .select({ id: googleAccounts.id })
+      .select({
+        id: googleAccounts.id,
+        askedEventId: googleAccounts.askedEventId,
+        askedUntil: googleAccounts.askedUntil,
+        askedSessionId: googleAccounts.askedSessionId,
+      })
       .from(googleAccounts)
       .where(
         and(
           eq(googleAccounts.askedCustomerId, input.customerId),
-          gt(googleAccounts.askedUntil, now),
-          isNotNull(googleAccounts.askedSentAt),
+          isNotNull(googleAccounts.askedEventId),
           isNull(googleAccounts.customerId),
         ),
       )
       .limit(1);
-    if (!account) {
+    if (!account?.askedEventId || !account.askedUntil) {
+      return undefined;
+    }
+    const question = await deps.outbox.findByKey(tx, googleQuestionKey(account.askedEventId));
+    const [yes] = await tx
+      .select({ receivedAt: events.receivedAt })
+      .from(events)
+      .where(and(eq(events.id, eventId), eq(events.customerId, input.customerId)))
+      .limit(1);
+    if (!question || question.customerId !== input.customerId || !yes) {
+      return undefined;
+    }
+    const sentAt = question.sentAt;
+    if (question.status !== "sent" || !sentAt || question.undeliveredAt) {
+      return undefined;
+    }
+    // The same instant is taken as after, as the pass's gate takes it: the question's send is
+    // recorded before a reply to it can be stored.
+    if (yes.receivedAt < sentAt || yes.receivedAt >= account.askedUntil) {
+      return undefined;
+    }
+    if (await anotherTextBetween(tx, input.customerId, question.id, sentAt, yes.receivedAt)) {
       return undefined;
     }
     if (await hasGoogle(tx, input.customerId)) {
@@ -373,6 +453,17 @@ async function answerYes(
     if (tied.length === 0) {
       return undefined;
     }
+    // signups before web_sessions, the order the sweep takes them in, so the two cannot wait on
+    // each other's rows.
+    await expireGoogleCodes(tx, account.id, now);
+    await tx
+      .delete(webSessions)
+      .where(
+        and(
+          eq(webSessions.googleAccountId, account.id),
+          account.askedSessionId ? ne(webSessions.id, account.askedSessionId) : undefined,
+        ),
+      );
     return recordLine(deps, tx, {
       customerId: input.customerId,
       conversationId: message.conversationId,

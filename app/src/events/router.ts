@@ -1,5 +1,9 @@
 import { and, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
-import { claimGoogleCode, recordGoogleQuestion } from "../account/google-connect.js";
+import {
+  type ClaimedGoogleCode,
+  claimGoogleCode,
+  recordGoogleQuestion,
+} from "../account/google-connect.js";
 import { claimSignUpWithTime, isSignUpCode, SIGNUP_CODE_SHAPE } from "../account/signups.js";
 import { listFromClaim, lockCap, mayJoinAtClaim } from "../account/waitlist.js";
 import { DefiniteFailure, type MessagingAdapter, RecipientOptedOut } from "../channels/types.js";
@@ -245,7 +249,7 @@ export class Router {
       // number that has not signed up leaves no event and none of its words.
       let texter: string | undefined;
       // The Google account whose code the text carried and used up, if any (src/account/google-connect.ts).
-      let google: string | undefined;
+      let google: ClaimedGoogleCode | undefined;
       if (input.type === "message.received") {
         const who = await this.whoTexted(tx, input, now);
         if (who.customerId === undefined) {
@@ -297,9 +301,12 @@ export class Router {
         await lockArrival(tx, arrivalOf);
         // A buyer whose deletion has closed the door, or whose rows are gone, has nothing stored
         // here (docs/deletion.md, rule 4): their text is turned away as a number's that has not
-        // signed up (it claimed no sign-up code, since the number still had its identity), and
-        // any other event leaves no row at all. Read after the arrival lock, waiting for a door
-        // that is closing now.
+        // signed up, and any other event leaves no row at all. Such a text claimed no typed
+        // sign-up's code, since the number still had its identity, and a Google account's code
+        // only when the buyer's standing, read without a lock before the claim (customerTexted),
+        // was still open: a door that closed between that read and this one leaves that code used
+        // and records no question. Read after the arrival lock, waiting for a door that is closing
+        // now.
         if ((await standingOf(tx, arrivalOf, { keyShare: true })) !== "open") {
           return input.type === "message.received"
             ? this.turnAway(tx, input, now, false)
@@ -329,7 +336,8 @@ export class Router {
       if (google !== undefined && texter !== undefined) {
         // The event's id is known only now. The question itself is the gate's to send.
         await recordGoogleQuestion(tx, {
-          accountId: google,
+          accountId: google.accountId,
+          sessionId: google.sessionId,
           customerId: texter,
           eventId: stored.id,
           now,
@@ -365,7 +373,7 @@ export class Router {
     message: Message,
     now: Date,
   ): Promise<
-    | { customerId: string; google?: string | undefined; none?: never }
+    | { customerId: string; google?: ClaimedGoogleCode | undefined; none?: never }
     | { customerId?: never; none: NoCustomer }
   > {
     const known = () => this.customerOf(tx, message.from);
@@ -425,22 +433,33 @@ export class Router {
       customerId: customer.id,
       data: signUp ? { email: signUp.email, email_verified: false } : {},
     });
-    return { customerId: customer.id, google: signUp?.googleAccountId ?? undefined };
+    return {
+      customerId: customer.id,
+      google: signUp?.googleAccountId
+        ? { accountId: signUp.googleAccountId, sessionId: signUp.webSessionId }
+        : undefined,
+    };
   }
 
   /**
    * A text from someone who is already a customer: its code-shaped words are tried as a Google
    * account's code only, under the cap's lock as any claim of a sign-up's row is. A typed
-   * sign-up's code stays unused and nothing on the card is replaced.
+   * sign-up's code stays unused and nothing on the card is replaced. A buyer whose deletion has
+   * closed the door, or whose rows are gone, uses up no code: their text is turned away below.
    */
   private async customerTexted(
     tx: Tx,
     customerId: string,
     body: string,
     now: Date,
-  ): Promise<{ customerId: string; google?: string | undefined }> {
+  ): Promise<{ customerId: string; google?: ClaimedGoogleCode | undefined }> {
     const tried = this.codesTried(body);
     if (tried.length === 0) {
+      return { customerId };
+    }
+    // Read with no lock, as a first look: the standing is read again under the arrival lock, and
+    // a door that closes between the two leaves this code used and asks nothing.
+    if ((await standingOf(tx, customerId)) !== "open") {
       return { customerId };
     }
     await lockCap(tx);
@@ -511,7 +530,13 @@ export class Router {
     body: string,
     now: Date,
   ): Promise<
-    | { email: string; createdAt: Date; holdsPlace: boolean; googleAccountId: string | null }
+    | {
+        email: string;
+        createdAt: Date;
+        holdsPlace: boolean;
+        googleAccountId: string | null;
+        webSessionId: string | null;
+      }
     | undefined
   > {
     for (const candidate of this.codesTried(body)) {
