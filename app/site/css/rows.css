@@ -1,6 +1,7 @@
 /* The feature rows, after Poke's: one feature to a row, one large scene and one heading, the sides
-   alternating, a hairline halfway between rows. Measured from Poke's own code (study 5): a column of
-   1200 holding rows 85% of it wide (1020), sides swapped by the flex direction and by which end the
+   alternating, a hairline halfway between rows. Measured from Poke's own code (study 5): a column
+   holding rows narrower than it (Poke's: 1020 in 1200; ours: 1020 in the page's own 1112, so the
+   rows' edges and hairlines line up with every other section), sides swapped by the flex direction and by which end the
    row sits at, 56 between scene and text with 48 more on the text's inside, 92 between rows with a
    1 px hairline halfway (60 on a phone), and below 880 a column with the text above its scene.
    Poke's scene is half the row (458 wide); ours carry real product markup at a size that reads, so
@@ -90,9 +91,6 @@
     1,
     1
   );
-}
-.kt-rows .wrap {
-  max-width: calc(1200px + 2 * var(--gut));
 }
 .kt-rows__h {
   max-width: 15em;
@@ -559,13 +557,24 @@
   bottom: 12px;
   padding: 14px 40px 14px 16px;
 }
+/* The card sits low enough that each car's name, price and out-the-door line stand above it: a
+   comparison whose second and third cars could not be read would not be one. */
 @container kt-cmp (width >= 440px) {
+  .kt-cmp__thumb {
+    aspect-ratio: 2 / 1;
+  }
   .kt-cmp__card {
-    top: 230px;
-    left: calc(32px + 640px / 3 + 14px);
+    top: 352px;
+    left: calc(32px + 640px / 3 + 2px);
     right: -24px;
     bottom: -24px;
-    padding: 20px 48px 20px 22px;
+    padding: 16px 34px 20px 20px;
+  }
+}
+/* a narrower scene wraps the card's last line, so the card starts a little higher there */
+@container kt-cmp (width >= 440px) and (width < 520px) {
+  .kt-cmp__card {
+    top: 336px;
   }
 }
 /* on a phone the window starts nearer the edge and its pictures are shorter, so the first column's

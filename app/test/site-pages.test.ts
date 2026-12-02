@@ -626,7 +626,8 @@ describe("the home page shows only what launches", () => {
         [...part.matchAll(/<a [^>]*>([^<]*)<\/a>/g)].map((m) => String(m[1]));
       expect(words(bar), path).toEqual(["Product", "Channels", "Pricing"]);
       expect(words(sheet).slice(0, 3), path).toEqual(["Product", "Channels", "Pricing"]);
-      expect(words(sheet).slice(3), path).toEqual(["Log in"]);
+      // The phone menu ends with Log in and, held at the bottom of the screen, the main button.
+      expect(words(sheet).slice(3), path).toEqual(["Log in", "Get started"]);
     }
   });
 
@@ -654,14 +655,14 @@ describe("the home page shows only what launches", () => {
     }
     const { html } = await page("/");
     expect(html).toContain("Listed today,");
-    expect(html).toContain("intelligent checks of dealer listings");
+    expect(html).toContain("Ambaron checks dealer listings on a schedule");
   });
 
-  it("accepts a quote by a tap on a texted link, never by a typed YES", async () => {
+  // The sections that showed a quote being accepted (by a tap on a texted link) are parked while
+  // the home page shows the watch; what must still hold is that nothing asks for a typed YES.
+  it("never shows a quote accepted by a typed YES", async () => {
     const { html } = await page("/");
     expect(html).not.toMatch(/Reply YES|>\s*YES\s*</);
-    expect(html).toContain("To accept this quote, tap the link in this text.");
-    expect(html).toContain('<span class="kt-how__lockpill">Accept by the texted link</span>');
   });
 
   it("serves nothing from the parked parts, and reads none of them", async () => {

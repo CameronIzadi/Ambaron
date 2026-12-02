@@ -184,7 +184,9 @@ describe("the home page and the Buying Pass", () => {
     const labelled = sections
       .filter((section) => section[0].includes(LABEL))
       .map((section) => String(section[1]));
-    expect(labelled).toEqual(["sec kt-points", "sec kt-how", "kt-sheet", "sec kt-reach"]);
+    // The statement, the steps and the feature rows show the watch alone; the pass's work is in
+    // the dark panel and the channels section, each with the label.
+    expect(labelled).toEqual(["kt-sheet", "sec kt-reach"]);
     const hero = sections.find((section) => String(section[1]) === "kt-hero")?.[0] ?? "";
     expect(hero).not.toBe("");
     expect(words(hero)).not.toMatch(/dealers?\b[^.]*\b(?:asked|quote)|written quotes|counter/i);
