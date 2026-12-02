@@ -174,7 +174,7 @@
   /* The measure is in em, not ch: a ch is the width of the font's zero, so the box would change
      width when the web font arrived and the line would wrap differently. */
   max-width: 33em;
-  font-size: clamp(17px, 1.36vw, 20px);
+  font-size: clamp(17px, 1.46vw, 24px);
   line-height: 1.45;
   color: var(--s-ink2);
   text-wrap: balance;

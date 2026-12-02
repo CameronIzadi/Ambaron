@@ -163,7 +163,11 @@
     gap: 16px;
   }
   .kt-row__k {
-    font-size: 17px;
+    font-size: clamp(17px, 1.25vw, 20px);
+  }
+  .kt-row__p {
+    /* 20px at 1440, 23px at 1920; Poke's is 18 at weight 500 */
+    font-size: clamp(17px, 1.39vw, 23px);
   }
 }
 /* Side by side from 880: rows 1 and 3 have the scene at the left and sit at the column's start, as
@@ -190,7 +194,8 @@
     padding-right: 48px;
   }
   .kt-row__h {
-    font-size: 40px;
+    /* 44px at 1440, 52px at 1920; Poke's is 36 in a heavier cut */
+    font-size: clamp(36px, 3.06vw, 52px);
   }
   /* Poke's scene keeps one height at every desktop width and lets its width change; ours is 500 */
   .kt-row__scene {

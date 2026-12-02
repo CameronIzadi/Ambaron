@@ -61,8 +61,8 @@
 }
 .kt-nav__links {
   display: none;
-  gap: 26px;
-  font-size: 14.5px;
+  gap: 28px;
+  font-size: 15.5px;
 }
 .kt-nav__links a {
   display: inline-flex;
@@ -89,7 +89,7 @@
   min-height: 44px;
   padding: 0 14px;
   border-radius: 999px;
-  font-size: 14.5px;
+  font-size: 15.5px;
   text-decoration: none;
   color: var(--ink-2);
   transition: color 0.2s ease;

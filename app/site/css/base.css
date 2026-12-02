@@ -121,6 +121,12 @@ textarea {
 }
 
 /* Layout */
+/* The column is 1240 up to a 1590px window and grows with a wider one (1480 at 1920), with the type
+   beside it, so a large screen is not a small page in a wide margin. Only the home page: the other
+   pages keep 1240. */
+body:has(.kt-hero) .wrap {
+  max-width: clamp(1240px, 78vw, 1480px);
+}
 .wrap {
   max-width: 1240px;
   margin-inline: auto;
@@ -155,8 +161,9 @@ textarea {
   text-wrap: balance;
 }
 .h2 {
-  font: 400 clamp(34px, 3.6vw, 52px) / 1.08 var(--serif);
-  letter-spacing: -0.015em;
+  /* 56px at 1440, 66px at 1920: the references' section headings run 36 to 60 at 1440 */
+  font: 400 clamp(34px, 3.9vw, 66px) / 1.06 var(--serif);
+  letter-spacing: -0.017em;
   text-wrap: balance;
 }
 .h3 {

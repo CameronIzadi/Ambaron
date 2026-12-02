@@ -6,7 +6,8 @@
 }
 .kt-say__text {
   max-width: 21em;
-  font: 400 clamp(28px, 3.6vw, 52px) / 1.12 var(--serif);
+  /* 58px at 1440 (round one's size), 68px at 1920; Linear's is 48, Granola's 48 to 60 */
+  font: 400 clamp(28px, 4.03vw, 68px) / 1.1 var(--serif);
   letter-spacing: -0.022em;
   /* Balanced, so the last line is never one word alone */
   text-wrap: balance;

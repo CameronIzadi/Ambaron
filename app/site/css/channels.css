@@ -55,9 +55,9 @@
   outline-offset: 4px;
 }
 .kt-reach .kt-reach__line {
-  max-width: 34em;
-  font-size: 17px;
-  line-height: 1.5;
+  max-width: 32em;
+  font-size: clamp(17px, 1.39vw, 23px);
+  line-height: 1.45;
   color: var(--ink-2);
   text-wrap: pretty;
 }
