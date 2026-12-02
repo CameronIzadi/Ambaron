@@ -349,10 +349,11 @@ describe("a public page as served", () => {
       );
       expect(html, path).not.toMatch(/\shidden[\s>]/);
       expect(html, path).not.toContain('method="dialog"');
-      // Every form posts to /signup, but the calculator's own, which posts to itself, at its answer.
+      // Every form posts to /signup, but the calculator's own, which posts to itself, at its answer,
+      // and the pricing page's way to the calculator, which posts the same two fields to it.
       const forms = html.match(/<form [^>]*>/g) ?? [];
       const own = forms.filter((one) => / method="post" action="\/calculator#result">$/.test(one));
-      expect(own, path).toHaveLength(path === "/calculator" ? 1 : 0);
+      expect(own, path).toHaveLength(path === "/calculator" || path === "/pricing" ? 1 : 0);
       for (const one of forms.filter((f) => !own.includes(f))) {
         expect(one, path).toMatch(/ method="post" action="\/signup">$/);
       }
