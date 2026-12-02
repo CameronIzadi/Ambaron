@@ -193,6 +193,29 @@ export async function releasePlan(db: Db, actionId: string): Promise<PlanRelease
 }
 
 /**
+ * Whether the plan an outreach.start action names can be released now, as the tap asks before its
+ * link is marked used (Approvals.redeem): the buyer's pass allows outreach on the database's clock
+ * (passAllowingOutreach: live, its end not passed, the plan's entitlement) and the plan is still
+ * waiting under that pass. In the buyer's scope or as the owner, under the buyer's lock.
+ */
+export async function planMayBeReleased(
+  tx: Tx,
+  input: { customerId: string; actionId: string },
+  settings: PlanSettings,
+): Promise<boolean> {
+  const passId = await passAllowingOutreach(tx, input.customerId, settings);
+  if (!passId) {
+    return false;
+  }
+  const [plan] = await tx
+    .select({ state: passPlans.state, passId: passPlans.passId })
+    .from(passPlans)
+    .where(and(eq(passPlans.actionId, input.actionId), eq(passPlans.customerId, input.customerId)))
+    .limit(1);
+  return plan?.state === "waiting" && plan.passId === passId;
+}
+
+/**
  * What a crash left half done between the buyer's tap and the release: every plan still waiting
  * whose outreach.start action is being sent, was sent or ended unknown is released the same way
  * (releasePlan). An action that failed (as stale, say) releases nothing. Housekeeping's sending

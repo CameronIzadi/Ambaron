@@ -56,6 +56,16 @@ export interface ApprovalsDeps {
   /** Where the approval pages are served, such as https://ambaron.example. */
   baseUrl: string;
   ttlMinutes: number;
+  /**
+   * Whether a plan of first emails (an outreach.start action) can be released now, asked in the
+   * tap's own transaction under the buyer's lock before its link is marked used: the pass allows
+   * outreach on the database's clock and the plan still waits (planMayBeReleased in
+   * src/billing/pass-plan.ts, handed in because that file imports this one). Left out, no plan's
+   * link is ever taken.
+   */
+  outreachMayRelease?:
+    | ((tx: Tx, input: { customerId: string; actionId: string }) => Promise<boolean>)
+    | undefined;
 }
 
 class Refused extends Error {
@@ -202,6 +212,19 @@ export class Approvals {
         // Take turns with anything else deciding for this customer, such as a newer
         // request that is replacing this one.
         await lockCustomer(tx, found.customerId);
+        // A plan of first emails is approved only while it can be released now: its pass allows
+        // outreach on the database's clock and the plan still waits. Otherwise the tap changes
+        // nothing, and the page says the link is no longer valid, never "Approved".
+        // A link already used is answered as used below, as before.
+        if (found.kind === "outreach.start" && !(await this.linkUsed(tx, found.id))) {
+          const may = await this.deps.outreachMayRelease?.(tx, {
+            customerId: found.customerId,
+            actionId: found.actionId,
+          });
+          if (may !== true) {
+            throw new Refused("no_longer_waiting");
+          }
+        }
         // Read once the lock is held: a tap that waited for it may have waited past expiry.
         const now = this.deps.clock.now();
         // Only one tap can win this update.
@@ -256,6 +279,16 @@ export class Approvals {
       }
       throw error;
     }
+  }
+
+  /** Whether this link has been used, read in the caller's transaction. */
+  private async linkUsed(tx: Tx, approvalId: string): Promise<boolean> {
+    const [row] = await tx
+      .select({ usedAt: approvals.usedAt })
+      .from(approvals)
+      .where(eq(approvals.id, approvalId))
+      .limit(1);
+    return row?.usedAt !== null && row?.usedAt !== undefined;
   }
 
   /**

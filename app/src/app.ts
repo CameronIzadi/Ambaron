@@ -15,7 +15,7 @@ import { Approvals } from "./approvals/service.js";
 import { allowanceGate, registerPlanCommands, WholeMessageCommands } from "./billing/allowance.js";
 import { heldNoticesGate, passEndGate } from "./billing/pass-end-gate.js";
 import { passOutreach } from "./billing/pass-outreach.js";
-import { finishReleases, PassPlans, releasePlan } from "./billing/pass-plan.js";
+import { finishReleases, PassPlans, planMayBeReleased, releasePlan } from "./billing/pass-plan.js";
 import { PassReach } from "./billing/pass-reach.js";
 import { PassRefunder } from "./billing/pass-refunds.js";
 import { PassSending } from "./billing/pass-send.js";
@@ -596,6 +596,8 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     vault,
     baseUrl: config.PUBLIC_BASE_URL,
     ttlMinutes: config.APPROVAL_TTL_MINUTES,
+    // A plan of first emails is approved only while it can be released now (docs/pass.md).
+    outreachMayRelease: (tx, input) => planMayBeReleased(tx, input, config),
   });
   const account = new Account({ db, clock, vault, outbox, baseUrl: config.PUBLIC_BASE_URL });
   // What a search.found event does: code checks the event and the limits, and the alerts

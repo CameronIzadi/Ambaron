@@ -12,8 +12,10 @@ import { APPROVAL_TEXT_HELD } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
 import { finishReleases, PLAN_NOT_RELEASED, releasePlan } from "../src/billing/pass-plan.js";
 import type { Database } from "../src/db/client.js";
+import { passes } from "../src/db/schema/pass.js";
 import { actions, approvals, conversations } from "../src/db/schema.js";
 import { ClaimLost, systemRun } from "../src/db/scope.js";
+import { OUTREACH_APPROVAL_RESULT } from "../src/dealers/outreach-wording.js";
 import { byBuyerText, freshDatabase, type Harness } from "./helpers.js";
 import {
   actionOf,
@@ -122,6 +124,34 @@ describe("releasing a plan", () => {
     );
     expect(await finishReleases(h.ambaron.db)).toBe(1);
     expect(await planOf(h, made.planId)).toMatchObject({ state: "released" });
+  });
+
+  it("is not approved by a tap once the pass's end has passed, though its row still says live", async () => {
+    const h = app();
+    const buyer = await readyBuyer(h);
+    expect(await h.ambaron.passes.planOwed()).toBe(1);
+    const [plan] = await plansOfPass(h, buyer.passId);
+    const token = tokenIn(planTexts(h, buyer).at(-1));
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(passes)
+        .set({
+          startsAt: sql`now() - interval '90 days'`,
+          endsAt: sql`now() - interval '1 minute'`,
+        })
+        .where(eq(passes.id, buyer.passId)),
+    );
+    const tapped = await tap(h, token);
+    expect(tapped.status).toBe(409);
+    const page = await tapped.text();
+    expect(page).toContain(OUTREACH_APPROVAL_RESULT.noLongerValid);
+    expect(page).not.toContain(OUTREACH_APPROVAL_RESULT.approved.replaceAll("'", "&#39;"));
+    // Nothing changed: the link unused, the action waiting, the plan waiting.
+    expect((await linksOf(h, plan?.actionId ?? "")).map((link) => link.usedAt)).toEqual([null]);
+    expect(await actionOf(h, plan?.actionId ?? "")).toMatchObject({
+      status: "awaiting_approval",
+    });
+    expect(await planOf(h, plan?.id ?? "")).toMatchObject({ state: "waiting" });
   });
 });
 
