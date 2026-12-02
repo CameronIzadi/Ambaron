@@ -17,44 +17,61 @@
           <h3 class="kt-steps__h" id="step-text-h">Understood from the first text.</h3>
           <p class="kt-steps__p">No app to install and nothing to learn. Ambaron turns plain words into a saved search and reads it back, so you know exactly what it is watching for.</p>
           <div class="kt-steps__frame">
-            <div class="sc kt-st kt-st--text" data-play>
-              <img class="sc__ground" src="@@img:s-01@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
-              <div class="sph sph--close kt-st__phone">
-                <div class="sph__screen">
-                  <div class="sph__status" aria-hidden="true">
-                    <span>9:14</span>
-                    <span>
-                      <svg aria-hidden="true" width="19" height="13" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#000000"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="#000000"/><rect x="10" y="3" width="3" height="9" rx="1" fill="#000000"/><rect x="15" y="0" width="3" height="12" rx="1" fill="#000000"/></svg>
-                      <svg aria-hidden="true" width="18" height="13" viewBox="0 0 16 12" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round"><path d="M1.5 4.2a9.5 9.5 0 0 1 13 0" fill="none"/><path d="M4 7a6 6 0 0 1 8 0" fill="none"/><circle cx="8" cy="10" r="1.1" fill="#000000" stroke="none"/></svg>
-                      <svg aria-hidden="true" width="28" height="14" viewBox="0 0 27 13"><rect x=".5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="#000000" stroke-opacity=".4"/><rect x="2" y="2" width="19" height="9" rx="2.2" fill="#000000"/><rect x="24" y="4.2" width="2" height="4.6" rx="1" fill="#000000" fill-opacity=".45"/></svg>
-                    </span>
-                  </div>
-                  <div class="sph__who" aria-hidden="true">
-                    <span class="sph__avatar">A</span>
-                    <span class="sph__name">Ambaron</span>
-                  </div>
-                  <div class="sph__thread">
-                    <p class="sb sb--time"><b>Tuesday</b> 9:14 PM</p>
-                    <p class="sb sb--me pl kt-i0 kt-st__pop"><span class="sr">You: </span>2022 or newer compact SUV under $28,000, not white, near 33130</p>
-                    <p class="sb sb--ag pl kt-i11 kt-st__pop"><span class="sr">Ambaron: </span>Watching for: 2022 or newer compact SUVs. Under $28,000. Any colour but white. Within 50 miles of 33130.</p>
+            <!-- The first text: the phone with the thread, cut by the scene's lower edge, and the saved
+                 search laid over its lower right (round one's scene, after Granola's first step: a window
+                 with one card over its lower half). It plays once each time the step becomes the current
+                 one, about 8.2s, at the pace of Granola's second step:
+                   0.35s  the buyer's words are typed into the compose field, 26 characters a second (2.4s)
+                   3.0s   the field empties and the blue bubble pops in; held 0.7s
+                   3.7s   Ambaron's typing dots, for 1.2s
+                   4.9s   the read-back pops in where the dots were; held 0.7s
+                   5.6s   the saved search rises over the phone; held 0.4s
+                   6.0s to 7.6s  its five rows, one every 0.4s
+                 and it rests there, finished. -->
+            <div class="sc kt-st kt-st--text" data-seq="mid">
+              <img class="sc__ground sc__ground--sky" src="@@img:g-01@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
+              <div class="sc__stage">
+                <div class="sph sph--close kt-st__phone">
+                  <div class="sph__screen">
+                    <div class="sph__status" aria-hidden="true">
+                      <span>9:14</span>
+                      <span>
+                        <svg aria-hidden="true" width="19" height="13" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#000000"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="#000000"/><rect x="10" y="3" width="3" height="9" rx="1" fill="#000000"/><rect x="15" y="0" width="3" height="12" rx="1" fill="#000000"/></svg>
+                        <svg aria-hidden="true" width="18" height="13" viewBox="0 0 16 12" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round"><path d="M1.5 4.2a9.5 9.5 0 0 1 13 0" fill="none"/><path d="M4 7a6 6 0 0 1 8 0" fill="none"/><circle cx="8" cy="10" r="1.1" fill="#000000" stroke="none"/></svg>
+                        <svg aria-hidden="true" width="28" height="14" viewBox="0 0 27 13"><rect x=".5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="#000000" stroke-opacity=".4"/><rect x="2" y="2" width="19" height="9" rx="2.2" fill="#000000"/><rect x="24" y="4.2" width="2" height="4.6" rx="1" fill="#000000" fill-opacity=".45"/></svg>
+                      </span>
+                    </div>
+                    <div class="sph__who" aria-hidden="true">
+                      <span class="sph__avatar">A</span>
+                      <span class="sph__name">Ambaron</span>
+                    </div>
+                    <div class="sph__thread">
+                      <p class="sb sb--time"><b>Tuesday</b> 9:14 PM</p>
+                      <p class="sb sb--me sq-pop" data-at="3000"><span class="sr">You: </span>2022 or newer compact SUV under $28,000, not white, near 33130</p>
+                      <div class="kt-st__slot">
+                        <p class="sb sb--ag kt-st__dots sq-pop" data-at="3700" data-until="4900" aria-hidden="true"><i></i><i></i><i></i></p>
+                        <p class="sb sb--ag sq-pop" data-at="4900"><span class="sr">Ambaron: </span>Watching for: 2022 or newer compact SUVs. Under $28,000. Any colour but white. Within 50 miles of 33130.</p>
+                      </div>
+                    </div>
+                    <div class="sph__bar kt-st__bar" aria-hidden="true">
+                      <span class="sph__plus"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 2.5v11M2.5 8h11" fill="none"/></svg></span>
+                      <span class="sph__field kt-st__field">
+                        <span class="kt-st__ph">iMessage</span>
+                        <span class="kt-st__typed" data-at="350" data-until="3000" data-type="26">2022 or newer compact SUV under $28,000, not white, near 33130</span>
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
-              <!-- what Ambaron took from the words: a note for each, tied to the blue bubble. The wide
-                   scene fans five lines from the bubble's edge; the narrow one keeps three notes in a
-                   column and ties them by one line down into the bubble. -->
-              <svg class="sc-leader kt-st__lead kt-st__lead--0 pl kt-i1" aria-hidden="true" width="80" height="240" viewBox="0 0 80 240"><path d="M0 118C44 118 36 17 80 17"/></svg>
-              <svg class="sc-leader kt-st__lead kt-st__lead--1 pl kt-i2" aria-hidden="true" width="80" height="240" viewBox="0 0 80 240"><path d="M0 118C44 118 36 67 80 67"/></svg>
-              <svg class="sc-leader kt-st__lead kt-st__lead--2 pl kt-i3" aria-hidden="true" width="80" height="240" viewBox="0 0 80 240"><path d="M0 118L80 117"/></svg>
-              <svg class="sc-leader kt-st__lead kt-st__lead--3 pl kt-i4" aria-hidden="true" width="80" height="240" viewBox="0 0 80 240"><path d="M0 118C44 118 36 167 80 167"/></svg>
-              <svg class="sc-leader kt-st__lead kt-st__lead--4 pl kt-i5" aria-hidden="true" width="80" height="240" viewBox="0 0 80 240"><path d="M0 118C44 118 36 217 80 217"/></svg>
-              <svg class="sc-leader kt-st__bus pl kt-i1" aria-hidden="true" width="24" height="161" viewBox="0 0 24 161"><path d="M0 1H12M0 43H12M0 85H12M12 1V161"/></svg>
-              <div class="kt-st__took">
-                <p class="sc-note kt-st__tag kt-st__tag--0 pl kt-i1">Compact SUV</p>
-                <p class="sc-note kt-st__tag kt-st__tag--1 pl kt-i2">2022 or newer</p>
-                <p class="sc-note kt-st__tag kt-st__tag--2 pl kt-i3">Under $28,000</p>
-                <p class="sc-note kt-st__tag kt-st__tag--3 pl kt-i4">Not white</p>
-                <p class="sc-note kt-st__tag kt-st__tag--4 pl kt-i5">50 miles of 33130</p>
+                <div class="sc-card kt-st__search sq-rise" data-at="5600">
+                  <p class="sc-t">Saved search</p>
+                  <dl class="kt-st__rows">
+                    <div class="sq-rise" data-at="6000"><dt>Type</dt><dd>Compact SUV</dd></div>
+                    <div class="sq-rise" data-at="6400"><dt>Year</dt><dd>2022 or newer</dd></div>
+                    <div class="sq-rise" data-at="6800"><dt>Price</dt><dd>Under $28,000</dd></div>
+                    <div class="sq-rise" data-at="7200"><dt>Colour</dt><dd>Any but white</dd></div>
+                    <div class="sq-rise" data-at="7600"><dt>Where</dt><dd>Within 50 miles of 33130</dd></div>
+                  </dl>
+                </div>
               </div>
             </div>
           </div>
@@ -64,27 +81,50 @@
           <h3 class="kt-steps__h" id="step-check-h">The market, watched for you.</h3>
           <p class="kt-steps__p">Always-on, intelligent search across dealer listings, with each car you have seen remembered, so nothing reaches you as new twice.</p>
           <div class="kt-steps__frame">
-            <!-- a drawing on the photograph, not a screen: the week's checks on one line, and the cars
-                 they found as prints on a table -->
-            <div class="sc kt-st kt-st--check" data-play>
-              <img class="sc__ground" src="@@img:s-02@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
-              <ol class="kt-st__week">
-                <li class="kt-st__day kt-st__day--0"><span class="kt-st__sun pl kt-i0" aria-hidden="true"></span><span class="kt-st__dname">Mon</span></li>
-                <li class="kt-st__day kt-st__day--1"><span class="kt-st__sun pl kt-i0" aria-hidden="true"></span><span class="kt-st__dname">Tue</span></li>
-                <li class="kt-st__day kt-st__day--2"><span class="kt-st__sun pl kt-i0" aria-hidden="true"></span><span class="kt-st__dname">Wed</span></li>
-                <li class="kt-st__day kt-st__day--3 kt-st__day--lit"><span class="kt-st__sun pl kt-i0" aria-hidden="true"></span><span class="kt-st__dname">Thu</span></li>
-                <li class="kt-st__day kt-st__day--4"><span class="kt-st__sun pl kt-i0" aria-hidden="true"></span><span class="kt-st__dname">Fri</span></li>
-                <li class="kt-st__day kt-st__day--5"><span class="kt-st__sun pl kt-i0" aria-hidden="true"></span><span class="kt-st__dname">Sat</span></li>
-                <li class="kt-st__day kt-st__day--6"><span class="kt-st__sun pl kt-i0" aria-hidden="true"></span><span class="kt-st__dname">Sun</span></li>
-              </ol>
-              <figure class="kt-st__print kt-st__print--rav4 kt-st__print--seen pl kt-i1"><img src="@@img:p-02b@@" alt="Blue 2022 Toyota RAV4 XLE" width="240" height="180" decoding="async" loading="lazy"></figure>
-              <figure class="kt-st__print kt-st__print--cx5 kt-st__print--seen pl kt-i2"><img src="@@img:p-02c@@" alt="Red 2023 Mazda CX-5 Select" width="240" height="180" decoding="async" loading="lazy"></figure>
-              <figure class="kt-st__print kt-st__print--crv pl kt-i3"><img src="@@img:p-02a@@" alt="Grey 2022 Honda CR-V EX" width="240" height="180" decoding="async" loading="lazy"></figure>
-              <p class="sc-note kt-st__said kt-st__said--rav4 pl kt-i4">Seen Tuesday</p>
-              <p class="sc-note kt-st__said kt-st__said--cx5 pl kt-i5">Seen Tuesday</p>
-              <p class="sc-note kt-st__said kt-st__said--crv pl kt-i6">New today</p>
-              <svg class="sc-leader kt-st__drop kt-st__drop--sent pl kt-i7" aria-hidden="true" width="4" height="100" viewBox="0 0 4 100" preserveAspectRatio="none"><line x1="2" y1="0" x2="2" y2="100" vector-effect="non-scaling-stroke"/></svg>
-              <p class="sc-note kt-st__said kt-st__said--sent pl kt-i8">Texted 9:04 AM</p>
+            <!-- Every day after: today's check as a window run off the scene's right and lower edges, and
+                 the week laid over its lower left (round one's scene, after Granola's second step: a window
+                 worked on while a small pill at its foot says so, then a reveal line by line). About 8s:
+                   0.35s  the "Checking listings" pill pops in at the window's foot and stays to 5.0s
+                   0.9s, 1.9s, 2.9s  the three cars rise in, one a second; each one's tag 0.5s after it
+                   4.0s   the CR-V's row lights green; held 1.0s
+                   5.0s   the pill leaves
+                   5.3s   the week rises over the window; held 0.5s
+                   5.8s, 6.4s, 7.0s  its three days; 7.4s  Thursday's check mark
+                 and it rests there, finished: the rows, the CR-V lit, the week, no pill. -->
+            <div class="sc kt-st kt-st--check" data-seq="mid">
+              <img class="sc__ground sc__ground--sky" src="@@img:g-04@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
+              <div class="sc__stage">
+                <div class="sc-win kt-st__win">
+                  <div class="sc-win__bar"><span>Today's check</span><small>Thu 9:00 AM</small></div>
+                  <ul class="kt-st__cars">
+                    <li class="kt-st__car sq-rise" data-at="900">
+                      <span class="kt-st__wash" aria-hidden="true" data-at="4000" data-cls="is-lit"></span>
+                      <span class="sc-thumb kt-st__thumb"><img src="@@img:p-02a@@" alt="Grey 2022 Honda CR-V EX" width="240" height="180" decoding="async" loading="lazy"></span>
+                      <span class="kt-st__car-text"><span class="sc-t">2022 Honda CR-V EX</span><span class="sc-n kt-st__fig">$25,480 &middot; 31,204 miles</span></span>
+                      <span class="sc-tag sc-tag--good sq-pop" data-at="1400">New today</span>
+                    </li>
+                    <li class="kt-st__car sq-rise" data-at="1900">
+                      <span class="sc-thumb kt-st__thumb"><img src="@@img:p-02b@@" alt="Blue 2022 Toyota RAV4 XLE" width="240" height="180" decoding="async" loading="lazy"></span>
+                      <span class="kt-st__car-text"><span class="sc-t">2022 Toyota RAV4 XLE</span><span class="sc-n kt-st__fig">$24,990 &middot; 38,410 miles</span></span>
+                      <span class="sc-tag sq-pop" data-at="2400">Seen Tuesday</span>
+                    </li>
+                    <li class="kt-st__car sq-rise" data-at="2900">
+                      <span class="sc-thumb kt-st__thumb"><img src="@@img:p-02c@@" alt="Red 2023 Mazda CX-5 Select" width="240" height="180" decoding="async" loading="lazy"></span>
+                      <span class="kt-st__car-text"><span class="sc-t">2023 Mazda CX-5 Select</span><span class="sc-n kt-st__fig">$25,150 &middot; 22,870 miles</span></span>
+                      <span class="sc-tag sq-pop" data-at="3400">Seen Tuesday</span>
+                    </li>
+                  </ul>
+                </div>
+                <p class="kt-st__checking sq-pop" data-at="350" data-until="5000" aria-hidden="true"><span class="kt-st__bars"><i></i><i></i><i></i></span>Checking listings</p>
+                <div class="sc-card kt-st__week sq-rise" data-at="5300">
+                  <p class="sc-t">This week</p>
+                  <ul class="kt-st__days">
+                    <li class="sq-rise" data-at="5800"><span class="kt-st__day">Wed</span><span>Nothing new</span></li>
+                    <li class="kt-st__hit sq-rise" data-at="6400"><span class="kt-st__day">Thu</span><span>1 new car, texted 9:04 AM</span><svg class="kt-st__tick sq-pop" data-at="7400" aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.4l2.9 2.9 6.1-6.6" fill="none"/></svg></li>
+                    <li class="sq-rise" data-at="7000"><span class="kt-st__day">Fri</span><span>Nothing new</span></li>
+                  </ul>
+                </div>
+              </div>
             </div>
           </div>
         </article>
@@ -93,39 +133,54 @@
           <h3 class="kt-steps__h" id="step-hear-h">A text when it matters. Quiet when it doesn't.</h3>
           <p class="kt-steps__p">Considered alerts, personal to you: a new car, a price drop or a car that has sold, each with its reason in a line, so a quiet phone means nothing was worth your time.</p>
           <div class="kt-steps__frame">
-            <div class="sc kt-st kt-st--hear" data-play>
-              <img class="sc__ground" src="@@img:s-03@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
-              <div class="sph sph--close kt-st__phone">
-                <div class="sph__screen">
-                  <div class="sph__status" aria-hidden="true">
-                    <span>9:04</span>
-                    <span>
-                      <svg aria-hidden="true" width="19" height="13" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#000000"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="#000000"/><rect x="10" y="3" width="3" height="9" rx="1" fill="#000000"/><rect x="15" y="0" width="3" height="12" rx="1" fill="#000000"/></svg>
-                      <svg aria-hidden="true" width="18" height="13" viewBox="0 0 16 12" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round"><path d="M1.5 4.2a9.5 9.5 0 0 1 13 0" fill="none"/><path d="M4 7a6 6 0 0 1 8 0" fill="none"/><circle cx="8" cy="10" r="1.1" fill="#000000" stroke="none"/></svg>
-                      <svg aria-hidden="true" width="28" height="14" viewBox="0 0 27 13"><rect x=".5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="#000000" stroke-opacity=".4"/><rect x="2" y="2" width="19" height="9" rx="2.2" fill="#000000"/><rect x="24" y="4.2" width="2" height="4.6" rx="1" fill="#000000" fill-opacity=".45"/></svg>
-                    </span>
-                  </div>
-                  <div class="sph__thread">
-                    <p class="sb sb--time"><b>Thursday</b> 9:04 AM</p>
-                    <div class="sb sb--ag sb--photo pl kt-i2 kt-st__pop"><img src="@@img:p-01@@" alt="Grey 2022 Honda CR-V EX on a dealer lot" width="800" height="450" decoding="async" loading="lazy"></div>
-                    <p class="sb sb--ag sb--lines pl kt-i3 kt-st__pop">
-                      <span class="sr">Ambaron: </span>
-                      <span class="sb__name">2022 Honda CR-V EX</span>
-                      <span class="kt-st__fig">$25,480 &middot; 31,204 miles</span>
-                      <span class="kt-st__fig">Out the door: about $28,500 to $28,800</span>
-                      <span class="kt-st__fig">About $900 under similar cars</span>
-                      <span>Gray &middot; Dealer A</span>
-                      <span>12 miles away &middot; listed today</span>
-                    </p>
-                    <p class="sb sb--ag pl kt-i4 kt-st__pop"><span class="sr">Ambaron: </span>Listed today, and under your budget.</p>
+            <!-- When a car fits: the phone right of centre, cut by the scene's lower edge, and the
+                 notification over its upper left (round one's scene, after Granola's third step: a window
+                 with one card over it). About 7.6s:
+                   0 to 0.6s  the phone is quiet, the day's line alone
+                   0.6s   the notification drops in from above; read for 2.4s
+                   3.0s   the car's photo card pops into the thread; held 1.8s
+                   4.8s   Ambaron's typing dots, for 1.4s
+                   6.2s   the reason pops in where the dots were
+                 and it rests there, finished: the notification, the card and the reason. -->
+            <div class="sc kt-st kt-st--hear" data-seq="mid">
+              <img class="sc__ground sc__ground--sky" src="@@img:g-03@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
+              <div class="sc__stage">
+                <div class="sph sph--close kt-st__phone">
+                  <div class="sph__screen">
+                    <div class="sph__status" aria-hidden="true">
+                      <span>9:04</span>
+                      <span>
+                        <svg aria-hidden="true" width="19" height="13" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#000000"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="#000000"/><rect x="10" y="3" width="3" height="9" rx="1" fill="#000000"/><rect x="15" y="0" width="3" height="12" rx="1" fill="#000000"/></svg>
+                        <svg aria-hidden="true" width="18" height="13" viewBox="0 0 16 12" fill="none" stroke="#000000" stroke-width="1.8" stroke-linecap="round"><path d="M1.5 4.2a9.5 9.5 0 0 1 13 0" fill="none"/><path d="M4 7a6 6 0 0 1 8 0" fill="none"/><circle cx="8" cy="10" r="1.1" fill="#000000" stroke="none"/></svg>
+                        <svg aria-hidden="true" width="28" height="14" viewBox="0 0 27 13"><rect x=".5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="#000000" stroke-opacity=".4"/><rect x="2" y="2" width="19" height="9" rx="2.2" fill="#000000"/><rect x="24" y="4.2" width="2" height="4.6" rx="1" fill="#000000" fill-opacity=".45"/></svg>
+                      </span>
+                    </div>
+                    <div class="sph__who" aria-hidden="true">
+                      <span class="sph__avatar">A</span>
+                      <span class="sph__name">Ambaron</span>
+                    </div>
+                    <div class="sph__thread">
+                      <p class="sb sb--time"><b>Thursday</b> 9:04 AM</p>
+                      <div class="sb sb--ag sb--card sq-pop" data-at="3000">
+                        <span class="sr">Ambaron: </span>
+                        <img src="@@img:p-01@@" alt="Grey 2022 Honda CR-V EX on a dealer lot" width="800" height="450" decoding="async" loading="lazy">
+                        <strong>2022 Honda CR-V EX</strong>
+                        <span>$25,480 &middot; 31,204 mi</span>
+                        <em>About $900 under similar cars</em>
+                      </div>
+                      <div class="kt-st__slot">
+                        <p class="sb sb--ag kt-st__dots sq-pop" data-at="4800" data-until="6200" aria-hidden="true"><i></i><i></i><i></i></p>
+                        <p class="sb sb--ag sq-pop" data-at="6200"><span class="sr">Ambaron: </span>Listed today, and under your budget.</p>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-              <div class="kt-st__note pl kt-i0">
-                <span class="kt-st__note-av" aria-hidden="true">A</span>
-                <div class="kt-st__note-body">
-                  <p class="kt-st__note-top"><b>Ambaron</b><span>now</span></p>
-                  <p class="kt-st__note-line">Listed today, and under your budget.</p>
+                <div class="sc-card kt-st__note kt-st__drop" data-at="600">
+                  <span class="kt-st__note-av" aria-hidden="true">A</span>
+                  <div class="kt-st__note-body">
+                    <p class="kt-st__note-top"><b>Ambaron</b><span>now</span></p>
+                    <p class="kt-st__note-line">New match: a CR-V EX listed today, priced under similar cars.</p>
+                  </div>
                 </div>
               </div>
             </div>

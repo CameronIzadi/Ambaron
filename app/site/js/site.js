@@ -155,15 +155,18 @@
      data-cls="is-lit"     with data-at: the part is always there and gets this class instead
      data-type="26"        with data-at: its words are typed from then, at this many characters a second
    and on the scene itself:
-     data-seq="mid"        plays when the scene crosses the middle of the window, once for each time
-                           it does (a step); it rests on its finished state
+     data-seq="mid"        a step: plays when its block (the heading, the lines and the scene)
+                           crosses the middle of the window, once for each time it does, and
+                           rests on its finished picture when the block has moved on
      data-seq="loop"       plays while at least 55% of it is in view, rests on the finished state
                            for data-hold ms (default 4000), clears for data-rest ms (default 900)
-                           and plays again; out of view it stops and shows the finished state
+                           and plays again; out of view it stops
 
-   A scene on screen when the page loads is left finished, so nothing visible is ever taken away;
-   a loop then starts from its rest. With no script, or for a visitor who asked for less motion,
-   every scene is simply there, finished. */
+   A scene that is below the window when the page loads waits at its start (the phone with an
+   empty thread, the card before its lines), as the references' scenes wait at theirs, so it is
+   never seen finished and then taken apart. A scene on screen when the page loads is left
+   finished, so nothing visible is ever taken away; a loop then starts from its rest. With no
+   script, or for a visitor who asked for less motion, every scene is simply there, finished. */
 (() => {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   if (!("IntersectionObserver" in window)) return;
@@ -252,34 +255,39 @@
       }, hold);
     };
     scene.classList.add("is-seq");
-    finish();
-    return { scene, loop, pass, finish, again, isRunning: () => running };
+    // What the observers watch: a step's whole block, a row's own scene.
+    const watched = loop ? scene : scene.closest("[data-step]") || scene;
+    return { scene, watched, loop, pass, finish, again, wait: () => (stop(), clear()), isRunning: () => running };
   };
 
-  const scenes = Array.from(document.querySelectorAll("[data-seq]")).map(make);
-  const of = (el) => scenes.find((s) => s.scene === el);
   const onScreen = (el) => {
     const box = el.getBoundingClientRect();
     return box.top < window.innerHeight && box.bottom > 0;
   };
+  const scenes = Array.from(document.querySelectorAll("[data-seq]")).map(make);
+  const of = (el) => scenes.find((s) => s.watched === el);
 
-  // A step plays when it crosses the middle of the window, as the step it is built against does.
+  // A step plays when its block crosses the middle of the window, as the step it is built against
+  // does (Granola's observer has the same root margin on the same kind of block).
   const mid = new IntersectionObserver(
     (entries) => {
       for (const e of entries) {
         const s = of(e.target);
         if (e.isIntersecting) {
-          if (s.seen) s.pass();
-          s.seen = true;
+          if (s.keep) s.keep = false;
+          else {
+            s.played = true;
+            s.pass();
+          }
         } else {
-          s.seen = true;
-          s.finish();
+          s.keep = false;
+          if (s.played) s.finish();
         }
       }
     },
     { rootMargin: "-50% 0px -50% 0px", threshold: 0 },
   );
-  // A loop plays while most of it is in view and stops when none of it is.
+  // A loop plays while most of it is in view; when none of it is, it goes back to wait at its start.
   const inView = new IntersectionObserver(
     (entries) => {
       for (const e of entries) {
@@ -287,32 +295,36 @@
         if (e.intersectionRatio >= 0.55) {
           if (s.on) continue;
           s.on = true;
-          if (s.seen) s.pass();
-          else s.again();
-          s.seen = true;
+          if (s.keep) s.again();
+          else s.pass();
+          s.keep = false;
         } else if (e.intersectionRatio === 0) {
           s.on = false;
-          s.seen = true;
-          s.finish();
+          s.keep = false;
+          s.wait();
         }
       }
     },
     { threshold: [0, 0.55] },
   );
   for (const s of scenes) {
-    // On screen at load: the first report leaves it finished (a loop starts from its rest).
-    s.seen = !onScreen(s.scene);
-    (s.loop ? inView : mid).observe(s.scene);
+    // On screen at load: left finished (a loop then starts from its rest). Below it: at its start.
+    s.keep = onScreen(s.scene);
+    s.played = s.keep;
+    if (s.keep) s.finish();
+    else s.wait();
+    (s.loop ? inView : mid).observe(s.watched);
   }
   // A hidden tab stops every scene on its finished picture; back in view, each is asked again
-  // where it stands, so a loop that is on screen picks up from a new pass.
+  // where it stands, so a loop that is on screen picks up from its rest.
   document.addEventListener("visibilitychange", () => {
     for (const s of scenes) {
       const io = s.loop ? inView : mid;
-      io.unobserve(s.scene);
+      io.unobserve(s.watched);
       s.on = false;
-      s.finish();
-      if (!document.hidden) io.observe(s.scene);
+      s.keep = onScreen(s.scene);
+      if (s.keep || s.played) s.finish();
+      if (!document.hidden) io.observe(s.watched);
     }
   });
 })();

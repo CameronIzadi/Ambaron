@@ -168,738 +168,726 @@
   color: var(--ink-2);
   text-wrap: pretty;
 }
+/* The frame is square, as wide as the column, and no wider than 720px on a large screen; on a short
+   window beside the list it is no taller than the window less the nav, so the whole scene can be seen */
 .kt-steps__frame {
   container: kt-st / inline-size;
+  max-width: 720px;
   margin-top: 28px;
 }
 
-/* ---------- The scene: square, Granola's 16px corner. Each is one close look (round two): the thread
-   at a size near the page's own headings, run off the scene's edges as Granola's window runs off its
-   own (scaled 1.5 from its corner), or a drawing on the photograph where the work is out of sight.
-   A phone is in the flow and fills to the scene's lower edge, so a scene grows rather than hide words
-   when its text wraps. Nothing in a scene reaches past the scene's own box: a phone that "runs off" an
-   edge is drawn flush with it, its frame and corners left off on that side. ---------- */
+/* ---------- The scenes (round three). After Granola's "how it works" (studies/4-steps/NOTES.md, "The
+   scene, as layers"): a square of sky, one large product view laid on it and cut by the square's edge,
+   and one card over its lower half. Everything a scene shows sits in its stage (scene.css), placed in
+   pixels from the stage's corners, so a large screen draws the whole stage larger. Each scene plays a
+   short sequence through the scene player (site.js, "Scenes that play"); the markup at rest is the
+   finished picture. ---------- */
 .kt-st {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
   aspect-ratio: 1;
   /* A box with an aspect ratio grows to fit its content only when it is not a scroll container, so the
      scene clips its layers with clip, not hidden (a browser without clip keeps hidden and the square) */
   overflow: clip;
   border-radius: 16px;
 }
-.kt-st .sph {
-  position: relative;
-  flex: 1 0 auto;
+/* A part that comes and goes is not in the finished picture: hidden with no script and for a visitor
+   who asked for less motion; the player hides it by itself when it has the scene */
+.kt-st:not(.is-seq) [data-until] {
+  display: none;
 }
-/* The drawn lines carry a faint shadow, so a dotted line reads on the sky and on the phone's white */
-.kt-st .sc-leader {
-  filter: drop-shadow(0 0 1.5px rgba(20, 30, 60, 0.55));
+/* A scene's type is set by the scene's own width, not the window's: from a 520px scene up it carries
+   the desktop sizes of scene.css (nothing under 16px), and a narrower desktop scene draws its whole
+   stage a step smaller, as Granola's boxes are percentages of its scene (472px at 1024) */
+.kt-st .sc-t {
+  font-size: 21px;
 }
-.kt-st .sc-note {
-  z-index: 3;
+.kt-st .sc-tag {
+  padding: 6px 13px;
+  font-size: 16px;
 }
-.kt-st__took {
-  display: contents;
+.kt-st .sc-win__bar {
+  padding: 20px 26px;
+  font-size: 20px;
 }
-.kt-st__fig {
-  font-variant-numeric: tabular-nums;
+.kt-st .sc-win__bar small {
+  font-size: 16px;
+}
+.kt-st .sph__name,
+.kt-st .sb--time {
+  font-size: 16px;
+}
+/* a wider scene below 1680px draws its stage larger too, so the type grows with the frame and the
+   stage is about 640px of the design at every width (scene.css zooms it 1.14 from 1680px) */
+@media (max-width: 1679.98px) {
+  @container kt-st (width >= 676px) {
+    .kt-st .sc__stage {
+      zoom: 1.08;
+    }
+  }
+}
+@container kt-st (600px <= width < 636px) {
+  .kt-st .sc__stage {
+    zoom: 0.94;
+  }
+}
+@container kt-st (560px <= width < 600px) {
+  .kt-st .sc__stage {
+    zoom: 0.88;
+  }
+}
+@container kt-st (520px <= width < 560px) {
+  .kt-st .sc__stage {
+    zoom: 0.83;
+  }
 }
 
-/* ---------- Scene 1, the first text: the close-up phone run off the scene's left and lower edges,
-   and what Ambaron took from the words as notes on the sky, each tied to the blue bubble ---------- */
-.kt-st--text .sc__ground {
-  object-position: 100% 50%;
-  filter: saturate(0.92);
+/* The phone: cut by the scene's lower edge, its compose bar at the foot of what shows */
+.kt-st__phone {
+  top: 42px;
+  bottom: 0;
 }
-.kt-st--text .kt-st__phone {
-  width: 60%;
-  margin-top: 48px;
-  padding-left: 0;
-  border-top-left-radius: 0;
+.kt-st .sph__screen {
+  position: relative;
 }
-.kt-st--text .sph__screen {
-  border-top-left-radius: 0;
+.kt-st .sph__thread {
+  min-height: 0;
 }
-.kt-st--text .sph__status {
-  padding-left: 30px;
+/* Ambaron's next message is held in one place: its typing dots, then the message itself */
+.kt-st__slot {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
 }
-/* The fan: five lines from one point on the blue bubble's edge (its first line) to the notes. The
-   bubble's edge is the phone's right edge less the frame (11px) and the thread's padding (18px); the
-   bubble's first line sits at a fixed height from the phone's top, so the fan is placed in pixels. */
-.kt-st__lead {
-  top: var(--kt-fan-top, 170px);
-  left: calc(60% - 29px);
-  width: 80px;
-  height: 240px;
+.kt-st__slot > .sb--ag {
+  align-self: flex-start;
 }
-.kt-st__tag {
-  left: calc(60% + 51px);
+.kt-st__dots {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 15px 18px;
 }
-.kt-st__tag--0 {
-  top: calc(var(--kt-fan-top, 170px) + 0px);
+.kt-st__dots i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #8e8e93;
+  opacity: 0.45;
 }
-.kt-st__tag--1 {
-  top: calc(var(--kt-fan-top, 170px) + 50px);
+.kt-st__dots.is-on i {
+  animation: kt-st-dot 1.2s ease-in-out infinite;
 }
-.kt-st__tag--2 {
-  top: calc(var(--kt-fan-top, 170px) + 100px);
+.kt-st__dots.is-on i:nth-child(2) {
+  animation-delay: 0.2s;
 }
-.kt-st__tag--3 {
-  top: calc(var(--kt-fan-top, 170px) + 150px);
+.kt-st__dots.is-on i:nth-child(3) {
+  animation-delay: 0.4s;
 }
-.kt-st__tag--4 {
-  top: calc(var(--kt-fan-top, 170px) + 200px);
+@keyframes kt-st-dot {
+  30% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 0.45;
+  }
 }
-.kt-st__bus {
+.kt-st .sb--ag.sq-pop {
+  --sq-from: 0 100%;
+}
+.kt-st .sb--me.sq-pop {
+  --sq-from: 100% 100%;
+}
+
+/* The compose bar: an empty field at rest; the buyer's words are typed into it, and it grows with them
+   upward, as Messages' does */
+.kt-st__bar {
+  position: relative;
+  z-index: 1;
+  align-items: flex-end;
+  height: auto;
+  min-height: 64px;
+  padding: 10px 16px 14px;
+  background: #ffffff;
+}
+.kt-st__field {
+  height: auto;
+  min-height: 40px;
+  padding: 8px 16px;
+  font-size: 18px;
+  line-height: 1.3;
+  color: #000000;
+}
+.kt-st__ph {
+  color: #a0a0a6;
+}
+.kt-st__field:has(.kt-st__typed.is-on) .kt-st__ph,
+.kt-st__typed:not(.is-on) {
   display: none;
 }
 
-/* ---------- Scene 2, every day after: a drawing on the photograph, not a screen. The week's checks
-   are suns on one line; under it, the cars the checks found, as prints on a table. ---------- */
-.kt-st--check .sc__ground {
-  object-position: 22% 50%;
+/* ---------- Scene 1, the first text: the phone left of centre, the saved search over its lower right,
+   clear of the words (its top below the buyer's bubble, its left past the read-back, which is held
+   narrow) and running past the scene's right edge ---------- */
+.kt-st--text .sc__ground {
+  --g-x: 30%;
+  --g-y: 70%;
 }
-.kt-st__week {
-  position: absolute;
-  top: var(--kt-week);
-  right: 4%;
-  left: 4%;
-  z-index: 1;
+.kt-st--text .kt-st__phone {
+  left: 5%;
+  width: 420px;
+}
+.kt-st--text .kt-st__slot > .sb--ag {
+  max-width: 56%;
+}
+.kt-st__search {
+  top: 366px;
+  right: -44px;
+  left: 276px;
+  padding: 18px 66px 4px 22px;
+}
+.kt-st__search .sc-t {
+  padding-bottom: 10px;
+}
+.kt-st__rows > div {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: 60px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
 }
-/* the line the days sit on, from the first sun to the last */
-.kt-st__week::before {
-  content: "";
-  position: absolute;
-  top: 16px;
-  right: calc(100% / 14);
-  left: calc(100% / 14);
-  height: 1.5px;
-  border-radius: 1px;
-  background: rgba(255, 255, 255, 0.8);
-  box-shadow: 0 0 3px rgba(20, 30, 60, 0.25);
-  transform-origin: 0 50%;
-}
-.kt-st__day {
-  display: grid;
-  grid-template-rows: 34px auto;
-  row-gap: 6px;
-  align-items: center;
-  justify-items: center;
-}
-/* a day's check: a small sun with eight short rays; the rays are a conic pattern cut to a ring */
-.kt-st__sun {
-  --ray: rgba(255, 255, 255, 0.92);
-  position: relative;
-  width: 14px;
-  height: 14px;
-  border: 2px solid #ffffff;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.3);
-  box-shadow: 0 0 4px rgba(20, 30, 60, 0.25);
-}
-.kt-st__sun::before {
-  content: "";
-  position: absolute;
-  inset: -9px;
-  border-radius: 50%;
-  background: repeating-conic-gradient(var(--ray) 0deg 9deg, transparent 9deg 45deg);
-  background-position: center;
-  -webkit-mask: radial-gradient(
-    circle,
-    transparent 0 10px,
-    #000000 10.5px 14px,
-    transparent 14.5px
-  );
-  mask: radial-gradient(circle, transparent 0 10px, #000000 10.5px 14px, transparent 14.5px);
-  rotate: -4.5deg;
-}
-.kt-st__dname {
-  font-size: 15px;
-  font-weight: 500;
+.kt-st__rows dt {
+  font-size: 16px;
   line-height: 1.3;
-  letter-spacing: -0.01em;
-  color: #ffffff;
-  text-shadow: 0 1px 10px rgba(20, 40, 80, 0.45);
+  color: var(--ink-3);
 }
-/* today's check, the one that found a car: lit in the Dawn sun */
-.kt-st__day--lit .kt-st__sun {
-  --ray: var(--dawn-sun-3);
-  width: 20px;
-  height: 20px;
-  border-color: var(--dawn-sun-3);
-  background: radial-gradient(circle at 40% 35%, #ffe2c4, var(--dawn-sun) 75%);
-  box-shadow:
-    0 0 0 5px rgba(255, 178, 124, 0.32),
-    0 0 26px 8px rgba(255, 150, 86, 0.55);
-}
-.kt-st__day--lit .kt-st__sun::before {
-  inset: -12px;
-  -webkit-mask: radial-gradient(
-    circle,
-    transparent 0 13px,
-    #000000 13.5px 18px,
-    transparent 18.5px
-  );
-  mask: radial-gradient(circle, transparent 0 13px, #000000 13.5px 18px, transparent 18.5px);
-}
-.kt-st__day--lit .kt-st__dname {
-  font-weight: 600;
+.kt-st__rows dd {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
 }
 
-/* The prints: about 190px wide at 1440 (29.7% of the scene), a white edge, a little turned, the new car
-   in front. Their top is held below the week and the note over the CR-V at every width. Everything is
-   placed by the scene's width (cqw), so a narrow scene can be taller than it is wide. */
-.kt-st--check {
-  --kt-week: 7cqw;
-  --kt-prints: max(37cqw, calc(7cqw + 150px));
+/* ---------- Scene 2, every day after: today's check in a window run off the right and lower edges, its
+   rows ending before the scene's edge, and the week over its lower left ---------- */
+.kt-st--check .sc__ground {
+  --g-x: 80%;
+  --g-y: 8%;
 }
-.kt-st__print {
+.kt-st__win {
+  top: 8%;
+  right: -48px;
+  bottom: -48px;
+  left: 8%;
+  overflow: hidden;
+}
+.kt-st__win .sc-win__bar {
+  padding-right: 74px;
+}
+.kt-st__car {
+  position: relative;
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) auto;
+  grid-template-areas: "thumb text tag";
+  align-items: center;
+  gap: 18px;
+  padding: 13px 74px 13px 24px;
+}
+.kt-st__car + .kt-st__car {
+  border-top: 1px solid var(--line);
+}
+/* the row that is news: a soft green wash, lit in turn */
+.kt-st__wash {
   position: absolute;
-  z-index: 2;
-  width: 29.7%;
-  margin: 0;
-  padding: 7px;
-  border-radius: 3px;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, rgba(227, 237, 229, 0.95), rgba(227, 237, 229, 0.55));
+  opacity: 0;
+  transition: opacity 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.kt-st__wash.is-lit,
+.kt-st:not(.is-seq) .kt-st__wash {
+  opacity: 1;
+}
+.kt-st__cars {
+  position: relative;
+  isolation: isolate;
+}
+.kt-st__thumb {
+  grid-area: thumb;
+  width: 104px;
+  height: 78px;
+}
+.kt-st__car-text {
+  display: grid;
+  grid-area: text;
+  gap: 4px;
+  min-width: 0;
+}
+.kt-st__car .sc-t {
+  font-size: 20px;
+}
+.kt-st__fig {
+  font-size: 17px;
+  line-height: 1.35;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.kt-st__car .sc-tag {
+  grid-area: tag;
+  justify-self: end;
+}
+/* the pill at the window's foot while the check runs (Granola's "Transcribing") */
+.kt-st__checking {
+  position: absolute;
+  z-index: 3;
+  bottom: 7%;
+  left: 54%;
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 18px 9px 14px;
+  border-radius: 999px;
   background: #ffffff;
   box-shadow:
-    0 1px 2px rgba(20, 20, 18, 0.14),
-    0 14px 28px -10px rgba(var(--sc-shadow), 0.5),
-    0 34px 60px -26px rgba(var(--sc-shadow), 0.45);
-}
-.kt-st__print img {
-  display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 4 / 3;
-  object-fit: cover;
-}
-.kt-st__print--rav4 {
-  top: calc(var(--kt-prints) - 4cqw);
-  left: 12.5%;
-  rotate: -7deg;
-}
-.kt-st__print--cx5 {
-  top: calc(var(--kt-prints) - 5cqw);
-  left: 57.8%;
-  rotate: 6deg;
-}
-.kt-st__print--crv {
-  z-index: 3;
-  top: var(--kt-prints);
-  left: 35.15%;
-  rotate: -2deg;
-}
-/* the two seen before: settled back and a little dim */
-.kt-st__print--seen {
-  scale: 0.95;
-  filter: saturate(0.7) brightness(0.9);
-}
-.kt-st__said {
+    0 0 0 1px rgba(20, 20, 18, 0.08),
+    0 10px 24px -12px rgba(var(--sc-shadow), 0.45);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink-2);
+  white-space: nowrap;
   translate: -50% 0;
 }
-.kt-st__said--rav4 {
-  top: calc(var(--kt-prints) + 21cqw + 20px);
-  left: 26.5%;
+.kt-st__bars {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  height: 16px;
 }
-.kt-st__said--cx5 {
-  top: calc(var(--kt-prints) + 20cqw + 20px);
-  left: 73%;
+.kt-st__checking .kt-st__bars i {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transform-origin: 50% 50%;
 }
-.kt-st__said--crv {
-  top: calc(var(--kt-prints) + 23.5cqw + 24px);
-  left: 50%;
+.kt-st__checking.is-on .kt-st__bars i {
+  animation: kt-st-bar 0.9s ease-in-out infinite alternate;
 }
-.kt-st__said--sent {
-  top: calc(var(--kt-week) + 66px);
-  left: 50%;
+.kt-st__checking.is-on .kt-st__bars i:nth-child(2) {
+  animation-duration: 0.6s;
 }
-/* the line from the note down to the new car's print */
-.kt-st__drop--sent {
-  top: calc(var(--kt-week) + 100px);
-  left: calc(50% - 2px);
-  width: 4px;
-  height: calc(var(--kt-prints) - var(--kt-week) - 100px);
+.kt-st__checking.is-on .kt-st__bars i:nth-child(3) {
+  animation-duration: 0.75s;
+}
+@keyframes kt-st-bar {
+  from {
+    transform: scaleY(0.35);
+  }
+}
+.kt-st__week {
+  top: 444px;
+  left: 3.5%;
+  width: 372px;
+  padding: 18px 22px 24px;
+}
+.kt-st__week .sc-t {
+  padding-bottom: 8px;
+  font-size: 20px;
+}
+.kt-st__days li {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  font-size: 18px;
+  line-height: 1.35;
+  color: var(--ink-3);
+}
+.kt-st__day {
+  flex: none;
+  width: 42px;
+  font-weight: 500;
+}
+.kt-st__hit {
+  color: var(--ink);
+}
+.kt-st__tick {
+  flex: none;
+  margin-left: auto;
+  color: var(--accent);
 }
 
-/* ---------- Scene 3, when a car fits: the close-up phone, opened part-way down the thread and run off
-   the scene's top and right edges, with the notification over it as the lock screen shows it ---------- */
+/* ---------- Scene 3, when a car fits: the phone right of centre, the notification over its upper
+   left, clear of the contact's name ---------- */
 .kt-st--hear .sc__ground {
-  object-position: 18% 50%;
-  filter: saturate(0.94);
+  --g-x: 50%;
+  --g-y: 75%;
 }
 .kt-st--hear .kt-st__phone {
-  align-self: flex-end;
-  width: 70%;
-  margin-top: 34px;
-  padding-right: 0;
-  border-top-right-radius: 0;
+  right: 4%;
+  width: 420px;
 }
-.kt-st--hear .sph__screen {
-  border-top-right-radius: 0;
+.kt-st--hear .sb--card {
+  width: 88%;
+  max-width: none;
 }
-.kt-st--hear .sph__status {
-  padding-right: 26px;
+.kt-st .sb--card strong {
+  font-size: 21px;
 }
-.kt-st--hear .sph__thread {
-  padding-bottom: 12px;
+.kt-st .sb--card span:not(.sr),
+.kt-st .sb--card em {
+  font-size: 17px;
+}
+.kt-st__sent {
+  align-self: flex-start;
+  margin: 4px 0 0 6px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: #8e8e93;
 }
 .kt-st__note {
-  position: absolute;
-  z-index: 4;
-  top: 26px;
-  left: 6%;
+  top: 62px;
+  left: 3.5%;
   display: flex;
+  gap: 13px;
   align-items: flex-start;
-  gap: 12px;
-  width: 340px;
-  padding: 14px 16px 15px 14px;
+  width: 326px;
+  padding: 15px 18px 16px 15px;
   border-radius: 22px;
-  background: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.88);
   -webkit-backdrop-filter: blur(18px) saturate(1.2);
   backdrop-filter: blur(18px) saturate(1.2);
-  box-shadow:
-    0 0 0 1px rgba(20, 20, 18, 0.07),
-    0 4px 8px rgba(var(--sc-shadow), 0.06),
-    0 22px 44px -14px rgba(var(--sc-shadow), 0.3),
-    0 60px 100px -30px rgba(var(--sc-shadow), 0.36);
-  color: var(--ink);
 }
 .kt-st__note-av {
   display: grid;
   flex: none;
   place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
   background: var(--accent);
   color: #ffffff;
-  font: 500 20px / 1 var(--serif);
+  font: 500 22px / 1 var(--serif);
 }
 .kt-st__note-body {
   min-width: 0;
 }
 .kt-st__note-top {
   display: flex;
+  gap: 10px;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
-  font-size: 15px;
+  font-size: 17px;
   line-height: 1.3;
 }
 .kt-st__note-top b {
   font-weight: 600;
 }
 .kt-st__note-top span {
-  font-size: 13px;
+  font-size: 16px;
   color: var(--ink-3);
 }
 .kt-st__note-line {
-  margin-top: 2px;
-  text-wrap: pretty;
-  font-size: 15px;
-  line-height: 1.38;
+  margin-top: 3px;
+  font-size: 18px;
+  line-height: 1.36;
   color: var(--ink-2);
+  text-wrap: pretty;
+}
+/* the notification drops in from above, as a phone shows one */
+.is-seq .kt-st__drop:not(.is-on) {
+  transform: translateY(-14px);
 }
 
-/* ---------- A narrower scene (about 1000 to 1100px wide, and on phones). No type gets smaller: a
-   scene shows less. ---------- */
-@container kt-st (width < 600px) {
-  /* the first text: the status bar goes, the contact stays */
-  .kt-st--text .sph__status {
-    display: none;
-  }
-  .kt-st--text {
-    --kt-fan-top: 108px;
-  }
-  .kt-st--text .kt-st__phone {
-    margin-top: 40px;
-  }
-  /* when a car fits: opened part-way down the thread, run off the top, the notification over it */
-  .kt-st--hear .kt-st__phone {
-    width: 82%;
-    margin-top: 0;
-    border-radius: 0;
-  }
-  .kt-st--hear .sb--photo {
-    width: 66%;
-  }
-  .kt-st--hear .sph__screen {
-    border-radius: 0;
-  }
-  .kt-st--hear .sph__status {
-    display: none;
-  }
-  /* the banner lies over the day's line and the top of the photograph, as a phone draws it over what
-     is under it */
-  .kt-st--hear .sph__thread {
-    padding-top: 62px;
-  }
-  .kt-st--hear .sb--time {
-    display: none;
-  }
-  .kt-st__note {
-    top: 18px;
-    left: 4cqw;
-    width: min(340px, 84cqw);
-  }
-}
+/* ---------- A scene on a phone (narrower than 520px): each keeps its object, drawn for a phone and not
+   shrunk from the desktop: the thread at 15px, a window's rows at 16px, nothing under 13px. The scene
+   is a little taller than wide, so the card still has room under the words it must not cover, and it
+   shows less: no status bar or contact over the thread, and the saved search and the week keep only the
+   rows that say the most. ---------- */
 @container kt-st (width < 520px) {
-  /* the first text, on a phone: three notes in a column over the sky, tied to the bubble by one line;
-     the phone keeps only the bubbles */
-  .kt-st--text .kt-st__phone {
-    width: 95%;
-    margin-top: 150px;
-  }
-  .kt-st--text .sph__who,
-  .kt-st--text .sb--time {
-    display: none;
-  }
-  .kt-st--text .sph__thread {
-    padding-top: 22px;
-  }
-  .kt-st__lead,
-  .kt-st__tag--1,
-  .kt-st__tag--3 {
-    display: none;
-  }
-  .kt-st__bus {
-    display: block;
-    top: 32px;
-    right: calc(5% + 47px);
-  }
-  .kt-st__tag {
-    right: calc(5% + 71px);
-    left: auto;
-  }
-  .kt-st__tag--0 {
-    top: 16px;
-  }
-  .kt-st__tag--2 {
-    top: 58px;
-  }
-  .kt-st__tag--4 {
-    top: 100px;
-  }
-  .kt-st--hear .kt-st__phone {
-    width: 94%;
-  }
-  .kt-st--hear .sph__thread {
-    padding-top: 76px;
-  }
-  .kt-st--text .sph__thread,
-  .kt-st--hear .sph__thread {
-    padding-right: 14px;
-    padding-left: 14px;
-  }
-  .kt-st--text .sb {
-    max-width: 88%;
-  }
-  .kt-st--hear .sb--lines {
-    max-width: 100%;
-  }
-  /* every day after: the prints come up under the note, and the notes under them go in two rows */
-  .kt-st--check {
-    --kt-prints: calc(7cqw + 124px);
+  .kt-st {
     aspect-ratio: 4 / 5;
   }
-  .kt-st__print {
-    width: 33%;
-    padding: 5px;
+  .kt-st__phone {
+    top: 16px;
   }
-  .kt-st__print--rav4 {
-    left: 8.5%;
+  .kt-st .sph--close {
+    padding: 8px 8px 0;
+    border-radius: 44px 44px 0 0;
   }
-  .kt-st__print--cx5 {
-    left: 58.5%;
+  .kt-st .sph--close .sph__screen {
+    border-radius: 36px 36px 0 0;
   }
-  .kt-st__print--crv {
-    left: 33.5%;
+  .kt-st .sph__status,
+  .kt-st .sph__who {
+    display: none;
   }
-  .kt-st__said--rav4,
-  .kt-st__said--cx5 {
-    top: calc(var(--kt-prints) + 26cqw + 6px);
-    translate: none;
+  .kt-st .sph--close .sph__thread {
+    padding: 12px 12px 12px;
+    font-size: 15px;
+    line-height: 1.3;
   }
-  .kt-st__said--rav4 {
+  .kt-st .sph--close .sb {
+    margin-top: 6px;
+    padding: 7px 12px;
+    border-radius: 18px;
+  }
+  .kt-st .sph--close .sb--time {
+    margin-top: 4px;
+    padding: 0 0 2px;
+    font-size: 13px;
+  }
+  .kt-st__dots {
+    gap: 4px;
+    padding: 11px 13px;
+  }
+  .kt-st__dots i {
+    width: 7px;
+    height: 7px;
+  }
+  .kt-st__bar {
+    gap: 8px;
+    min-height: 50px;
+    padding: 6px 12px 10px;
+  }
+  .kt-st__bar .sph__plus {
+    width: 32px;
+    height: 32px;
+  }
+  .kt-st__field {
+    min-height: 32px;
+    padding: 6px 12px;
+    font-size: 15px;
+  }
+  .kt-st .sc-t {
+    font-size: 17px;
+  }
+  .kt-st .sc-tag {
+    padding: 3px 9px;
+    font-size: 13px;
+  }
+
+  /* the first text: the thread across most of the width, the saved search under it with three rows */
+  .kt-st--text .kt-st__phone {
+    left: 4%;
+    width: 84%;
+  }
+  .kt-st--text .kt-st__slot > .sb--ag {
+    max-width: 80%;
+  }
+  .kt-st__search {
+    top: auto;
+    right: -24px;
+    bottom: -16px;
+    left: 18%;
+    padding: 14px 40px 20px 16px;
+  }
+  .kt-st__search .sc-t {
+    padding-bottom: 6px;
+  }
+  .kt-st__rows > div {
+    grid-template-columns: 50px minmax(0, 1fr);
+    gap: 8px;
+    padding: 7px 0;
+  }
+  .kt-st__rows > div:nth-child(2),
+  .kt-st__rows > div:nth-child(4) {
+    display: none;
+  }
+  .kt-st__rows dt {
+    font-size: 13px;
+  }
+  .kt-st__rows dd {
+    font-size: 15px;
+  }
+
+  /* every day after: the rows set as two lines beside the photograph, the week with Thursday alone */
+  .kt-st__win {
+    top: 16px;
+    right: -24px;
+    bottom: -24px;
+    left: 4%;
+  }
+  .kt-st .sc-win__bar {
+    padding: 13px 16px;
+    font-size: 16px;
+  }
+  .kt-st__win .sc-win__bar {
+    padding-right: 40px;
+  }
+  .kt-st .sc-win__bar small {
+    font-size: 13px;
+  }
+  .kt-st__car {
+    grid-template-columns: 64px minmax(0, 1fr);
+    grid-template-areas: "thumb text" "thumb tag";
+    gap: 6px 12px;
+    align-items: start;
+    padding: 11px 40px 11px 14px;
+  }
+  .kt-st__thumb {
+    width: 64px;
+    height: 48px;
+    border-radius: 8px;
+  }
+  .kt-st__car-text {
+    gap: 1px;
+  }
+  .kt-st__car .sc-t {
+    font-size: 16px;
+  }
+  .kt-st__fig {
+    font-size: 14px;
+  }
+  .kt-st__car .sc-tag {
+    justify-self: start;
+  }
+  .kt-st__checking {
+    gap: 8px;
+    padding: 6px 13px 6px 11px;
+    font-size: 14px;
+  }
+  .kt-st__week {
+    top: auto;
+    bottom: -14px;
+    left: 4%;
+    width: 86%;
+    padding: 13px 16px 22px;
+  }
+  .kt-st__week .sc-t {
+    padding-bottom: 4px;
+    font-size: 17px;
+  }
+  .kt-st__days li {
+    gap: 10px;
+    padding: 7px 0;
+    font-size: 15px;
+  }
+  .kt-st__days li:not(.kt-st__hit) {
+    display: none;
+  }
+  .kt-st__day {
+    width: 32px;
+  }
+
+  /* when a car fits: the notification across the top, the thread opening under it */
+  .kt-st--hear .kt-st__phone {
+    top: 40px;
+    right: 4%;
+    width: 82%;
+  }
+  .kt-st--hear .sph--close .sph__thread {
+    padding-top: 84px;
+  }
+  .kt-st--hear .sb--card {
+    width: 96%;
+    padding: 10px 12px 9px;
+  }
+  .kt-st .sb--card strong {
+    font-size: 16px;
+  }
+  .kt-st .sb--card span:not(.sr),
+  .kt-st .sb--card em {
+    font-size: 13px;
+  }
+  .kt-st__sent {
+    font-size: 13px;
+  }
+  .kt-st__note {
+    top: 12px;
+    left: 4%;
+    gap: 10px;
+    width: 88%;
+    padding: 11px 13px 12px 11px;
+    border-radius: 18px;
+  }
+  .kt-st__note-av {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    font-size: 18px;
+  }
+  .kt-st__note-top {
+    font-size: 14px;
+  }
+  .kt-st__note-top span {
+    font-size: 13px;
+  }
+  .kt-st__note-line {
+    margin-top: 1px;
+    font-size: 15px;
+    line-height: 1.32;
+  }
+}
+/* ---------- The narrowest phones (a scene under 330px, 280px at 320): taller again, the thread and the
+   rows a step tighter, so every word still clears the card laid over it ---------- */
+@container kt-st (width < 330px) {
+  .kt-st {
+    aspect-ratio: 2 / 3;
+  }
+  .kt-st .sph--close .sph__thread {
+    padding-right: 10px;
+    padding-left: 10px;
+    font-size: 14px;
+  }
+  .kt-st--text .kt-st__phone,
+  .kt-st--hear .kt-st__phone {
+    width: 90%;
+  }
+  .kt-st--text .kt-st__phone {
     left: 3%;
   }
-  .kt-st__said--cx5 {
-    right: 3%;
-    left: auto;
+  .kt-st--text .sph__thread .sb {
+    max-width: 86%;
   }
-  .kt-st__said--crv {
-    top: calc(var(--kt-prints) + 26cqw + 46px);
+  .kt-st--text .kt-st__slot > .sb--ag {
+    max-width: 86%;
   }
-}
-
-/* ---------- How each scene plays, the first time it comes into view (scene.css, "Arriving in turn").
-   Granola's sequence starts 0.35s after its step becomes current and pops each part in with
-   back.out(2.6) over 0.45s (its pill), and its bar with back.out(2.2) from scale(0.72, 0.9) over 0.42s;
-   linear() below is those two curves, sampled at twenty points. ---------- */
-.kt-st .sb--me.kt-st__pop {
-  transform-origin: 100% 100%;
-}
-.kt-st .sb--ag.kt-st__pop {
-  transform-origin: 0 100%;
-}
-.kt-st .kt-st__note {
-  transform-origin: 50% 0;
-}
-.kt-st.is-in .kt-st__pop {
-  animation-name: kt-st-pop;
-  animation-duration: 0.45s;
-  animation-timing-function: cubic-bezier(0.34, 1.8, 0.64, 1);
-}
-.kt-st.is-in .kt-st__note,
-.kt-st.is-in .sc-note {
-  animation-name: kt-st-bar;
-  animation-duration: 0.42s;
-  animation-timing-function: cubic-bezier(0.34, 1.6, 0.64, 1);
-}
-@supports (animation-timing-function: linear(0, 1)) {
-  .kt-st.is-in .kt-st__pop {
-    animation-timing-function: linear(
-      0,
-      0.26,
-      0.482,
-      0.668,
-      0.821,
-      0.944,
-      1.039,
-      1.11,
-      1.158,
-      1.188,
-      1.2,
-      1.198,
-      1.186,
-      1.164,
-      1.137,
-      1.106,
-      1.075,
-      1.046,
-      1.022,
-      1.006,
-      1
-    );
+  .kt-st__search {
+    left: 8%;
+    padding-right: 36px;
   }
-  .kt-st.is-in .kt-st__note,
-  .kt-st.is-in .sc-note {
-    animation-timing-function: linear(
-      0,
-      0.242,
-      0.449,
-      0.624,
-      0.77,
-      0.887,
-      0.98,
-      1.051,
-      1.101,
-      1.133,
-      1.15,
-      1.154,
-      1.147,
-      1.132,
-      1.112,
-      1.087,
-      1.062,
-      1.039,
-      1.019,
-      1.005,
-      1
-    );
+  .kt-st__rows > div {
+    grid-template-columns: 46px minmax(0, 1fr);
   }
-}
-@keyframes kt-st-pop {
-  from {
-    opacity: 0;
-    transform: scale(0.6);
+  .kt-st__rows dd {
+    font-size: 14px;
   }
-}
-@keyframes kt-st-bar {
-  from {
-    opacity: 0;
-    transform: scale(0.72, 0.9);
+  .kt-st__win .sc-win__bar {
+    padding-left: 12px;
   }
-}
-/* a drawn line draws itself: from its start across, or up from the thing it is tied to */
-.kt-st.is-in .sc-leader {
-  animation: kt-st-draw-x 0.42s cubic-bezier(0.33, 1, 0.68, 1) both;
-}
-.kt-st.is-in .kt-st__drop,
-.kt-st.is-in .kt-st__bus {
-  animation-name: kt-st-draw-up;
-  animation-duration: 0.6s;
-}
-@keyframes kt-st-draw-x {
-  from {
-    clip-path: inset(0 100% 0 0);
+  .kt-st__car {
+    grid-template-columns: 52px minmax(0, 1fr);
+    column-gap: 10px;
+    padding: 9px 36px 9px 12px;
   }
-  to {
-    clip-path: inset(0 0 0 0);
+  .kt-st__thumb {
+    width: 52px;
+    height: 39px;
   }
-}
-@keyframes kt-st-draw-up {
-  from {
-    clip-path: inset(100% 0 0 0);
+  .kt-st__car .sc-t {
+    font-size: 15px;
   }
-  to {
-    clip-path: inset(0 0 0 0);
+  /* Geist Mono's figures are too wide for one line here; Inter's tabular figures keep it to one */
+  .kt-st__fig {
+    font-family: var(--sans);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
   }
-}
-
-/* Scene 1: the search, then what was taken from it, note by note, then the read-back */
-.kt-st--text.is-in .sb--me {
-  animation-delay: 0.35s;
-}
-.kt-st--text.is-in .kt-st__lead--0 {
-  animation-delay: 0.95s;
-}
-.kt-st--text.is-in .kt-st__lead--1 {
-  animation-delay: 1.11s;
-}
-.kt-st--text.is-in .kt-st__lead--2 {
-  animation-delay: 1.27s;
-}
-.kt-st--text.is-in .kt-st__lead--3 {
-  animation-delay: 1.43s;
-}
-.kt-st--text.is-in .kt-st__lead--4 {
-  animation-delay: 1.59s;
-}
-.kt-st--text.is-in .kt-st__bus {
-  animation-delay: 0.95s;
-}
-.kt-st--text.is-in .kt-st__tag--0 {
-  animation-delay: 1.15s;
-}
-.kt-st--text.is-in .kt-st__tag--1 {
-  animation-delay: 1.31s;
-}
-.kt-st--text.is-in .kt-st__tag--2 {
-  animation-delay: 1.47s;
-}
-.kt-st--text.is-in .kt-st__tag--3 {
-  animation-delay: 1.63s;
-}
-.kt-st--text.is-in .kt-st__tag--4 {
-  animation-delay: 1.79s;
-}
-.kt-st--text.is-in .sb--ag {
-  animation-delay: 2.35s;
-}
-
-/* Scene 2: the line drawn across the week, a light passing along it day by day to Thursday, which
-   stays lit; the prints dealt onto the table; the two seen ones settle back; the new one's note */
-.kt-st--check.is-wait .kt-st__week::before {
-  transform: scaleX(0);
-}
-.kt-st--check.is-in .kt-st__week::before {
-  animation: kt-st-line 1.1s cubic-bezier(0.65, 0, 0.35, 1) 0.2s both;
-}
-@keyframes kt-st-line {
-  from {
-    transform: scaleX(0);
+  .kt-st__week {
+    width: 90%;
   }
-}
-.kt-st--check.is-in .kt-st__sun {
-  animation: kt-st-flash 0.7s ease-out both;
-}
-.kt-st--check.is-in .kt-st__day--0 .kt-st__sun {
-  animation-delay: 0.35s;
-}
-.kt-st--check.is-in .kt-st__day--1 .kt-st__sun {
-  animation-delay: 0.55s;
-}
-.kt-st--check.is-in .kt-st__day--2 .kt-st__sun {
-  animation-delay: 0.75s;
-}
-.kt-st--check.is-in .kt-st__day--4 .kt-st__sun,
-.kt-st--check.is-in .kt-st__day--5 .kt-st__sun,
-.kt-st--check.is-in .kt-st__day--6 .kt-st__sun {
-  animation: none;
-}
-@keyframes kt-st-flash {
-  35% {
-    background: var(--dawn-sun-2);
-    border-color: var(--dawn-sun-3);
-    scale: 1.3;
+  .kt-st__days li {
+    font-size: 14px;
   }
-}
-.kt-st--check.is-wait .kt-st__day--lit .kt-st__sun {
-  scale: 0.7;
-  background: rgba(255, 255, 255, 0.3);
-  box-shadow: none;
-}
-.kt-st--check.is-in .kt-st__day--lit .kt-st__sun {
-  animation: kt-st-light 0.6s cubic-bezier(0.34, 1.6, 0.64, 1) 0.95s both;
-}
-@keyframes kt-st-light {
-  from {
-    scale: 0.7;
-    border-color: #ffffff;
-    background: rgba(255, 255, 255, 0.3);
-    box-shadow: 0 0 0 0 rgba(255, 178, 124, 0);
+  .kt-st__day {
+    width: 28px;
   }
-}
-.kt-st--check.is-in .kt-st__print {
-  animation: kt-st-deal 0.75s var(--ease) both;
-}
-.kt-st--check.is-in .kt-st__print--seen {
-  animation:
-    kt-st-deal 0.75s var(--ease) both,
-    kt-st-settle 0.8s cubic-bezier(0.4, 0, 0.2, 1) both;
-}
-.kt-st--check.is-in .kt-st__print--rav4 {
-  animation-delay: 1.3s, 2.55s;
-}
-.kt-st--check.is-in .kt-st__print--cx5 {
-  animation-delay: 1.45s, 2.55s;
-}
-.kt-st--check.is-in .kt-st__print--crv {
-  animation-delay: 1.65s;
-}
-@keyframes kt-st-deal {
-  from {
-    opacity: 0;
-    transform: translateY(-34px) rotate(5deg) scale(1.08);
-  }
-}
-@keyframes kt-st-settle {
-  from {
-    scale: 1;
-    filter: saturate(1) brightness(1);
-  }
-}
-.kt-st--check.is-in .kt-st__said--rav4 {
-  animation-delay: 2.05s;
-}
-.kt-st--check.is-in .kt-st__said--cx5 {
-  animation-delay: 2.15s;
-}
-.kt-st--check.is-in .kt-st__said--crv {
-  animation-delay: 2.3s;
-}
-.kt-st--check.is-in .kt-st__drop--sent {
-  animation-delay: 3s;
-}
-.kt-st--check.is-in .kt-st__said--sent {
-  animation-delay: 3.4s;
-}
-
-/* Scene 3: the notification first, then the match, its words and its line in the thread */
-.kt-st--hear.is-in .kt-st__note {
-  animation-delay: 0.35s;
-}
-.kt-st--hear.is-in .sb--photo {
-  animation-delay: 1.15s;
-}
-.kt-st--hear.is-in .sb--lines {
-  animation-delay: 1.5s;
-}
-.kt-st--hear.is-in .sb--lines + .sb {
-  animation-delay: 1.95s;
 }
