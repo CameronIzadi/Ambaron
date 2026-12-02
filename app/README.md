@@ -407,6 +407,7 @@ More, with why each is accepted, in `docs/owner.md`, "Known limits".
 
 - **Who wrote an opening's text is worked out by comparing it with what the model wrote,** so a model that echoed code's welcome word for word would be labelled wrongly.
 - **A charged request that failed before the app stored its usage** is in the cost and the call count, and not in the token totals.
+- **The scenario for "delete my data" asserts nothing:** it shows the turn for a person to read, and whether the model's rule about deleting reads well is checked in the lead's real-model run (`docs/account.md`, "Delete my data").
 
 ## Settings
 

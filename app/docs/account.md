@@ -410,6 +410,20 @@ The panels (heading, then sentence):
 
 > Your data is being deleted. Your Ambaron account is closed, and the rest of your data is being deleted, usually within a few minutes. This browser is signed out. (With "Go to the home page".)
 
+Known limits of the page and the command, from the review of 2026-12-01, each accepted for the reason beside it:
+
+- **A sign-out elsewhere in the moment between the route's last read of the session and the deletion's own first step is not seen.** The window is a database read wide, and the request was made by the session's holder with its form token and the typed word.
+- **A session's time and the freshness check use the servers' own clocks, not the database's.** Two servers' clocks are allowed one minute apart (`SESSION_CLOCK_SKEW_MS`); a server whose clock is further off is a fault of the host, not something a buyer can choose.
+- **A signed-in buyer whose sign-in is older than fifteen minutes can use up their own hour's three sign-in links from the page,** which also holds back the chat's "manage plan" link for that hour. It is their own limit, counted with the chat's links, and nobody without their session can spend it.
+- **"delete my data" sent together with a picture is read as the command,** because the texting adapter hands on the words alone (`src/channels/linq.ts`). The answer is a sign-in link, which deletes nothing.
+- **Both POSTs inherit the site's cross-site fallback:** a browser that sends neither `Sec-Fetch-Site` nor `Origin`, or an `Origin` of "null", is not refused as from another site ("Rule 7, forms before a session" below). Both still need the session's cookie and its form token, which another site cannot read.
+- **The model's two lines about data overlap:** the one about the website's switch and the one that says deleting is done on the account page (`src/agent/rules/base.ts`). The eval scenario for "delete my data" shows the turn for a person to read and asserts nothing; the lead's real-model run is where the sentence is checked.
+
+For the owner's eye (seen in the pictures of 2026-12-01; no code was changed for them):
+
+- **The page after the button has the signed-out nav, whose "Get started" invites a person who has just left.** It is the nav every signed-out page has.
+- **The refusal for a buyer with a Buying Pass speaks as "We", and its heading ("Delete my data") does not say what happened.** The sentence is the deletion function's own (`PASS_REFUSAL_TEXT`), and it cannot be met in the pilot, where no Buying Pass is sold (`docs/deletion.md`, "The ten tables").
+
 ## The text
 
 Two fixed wordings, each with the link put in by code. The form's:
