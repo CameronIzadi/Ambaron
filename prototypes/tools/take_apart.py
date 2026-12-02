@@ -56,13 +56,13 @@ STRIP = """() => { let n = 0; for (const el of document.querySelectorAll('body *
   if ((cs.position === 'fixed' || cs.position === 'sticky') && /cookie|we value your privacy|consent/i.test(el.innerText || '') && el.offsetHeight < innerHeight * 0.75 && el.offsetHeight > 30 && !el.querySelector('nav, header') && !el.matches('nav, header')) { el.remove(); n++; } } return n; }"""
 # Words that name a motion library or a way of driving motion, looked for in each script's text.
 MARKERS = {
-    "gsap": r"gsap|GreenSock", "ScrollTrigger": r"ScrollTrigger", "ScrollSmoother": r"ScrollSmoother", "SplitText": r"SplitText",
-    "framer-motion / motion": r"framer-motion|motion-dom|motionValue|MotionValue|useScroll|whileInView", "lenis": r"[Ll]enis", "locomotive": r"locomotive-scroll|LocomotiveScroll",
-    "lottie": r"lottie|bodymovin", "rive": r"@rive-app|rive\.wasm|RiveFile", "three.js": r"THREE\.|three\.module|WebGLRenderer", "ogl / regl / webgl": r"getContext\(\"webgl|getContext\('webgl|\bregl\b",
-    "swiper": r"swiper", "embla": r"embla", "splide": r"splide", "keen-slider": r"keen-slider", "aos": r"data-aos", "anime.js": r"animejs|anime\.timeline",
-    "Webflow interactions": r"Webflow\.require\(\"ix2\"\)|ix2", "barba / swup": r"barba|swup", "view transitions": r"startViewTransition",
-    "IntersectionObserver": r"IntersectionObserver", "requestAnimationFrame": r"requestAnimationFrame", "Element.animate": r"\.animate\(", "ScrollTimeline": r"ScrollTimeline|ViewTimeline",
-    "matchMedia reduced motion": r"prefers-reduced-motion", "typewriter": r"[Tt]ypewriter|typed\.js", "marquee": r"[Mm]arquee",
+    "gsap": r"gsap\.|GreenSock|_gsScope", "ScrollTrigger": r"ScrollTrigger", "ScrollSmoother": r"ScrollSmoother", "SplitText": r"SplitText",
+    "framer-motion / motion": r"framer-motion|motion-dom|MotionValue|whileInView", "lenis": r"Lenis|lenis-smooth", "locomotive": r"locomotive-scroll|LocomotiveScroll",
+    "lottie": r"lottie-web|bodymovin|dotlottie", "rive": r"@rive-app|rive\.wasm|RiveFile", "three.js": r"THREE\.|three\.module|WebGLRenderer", "webgl": r"getContext\(\"webgl|getContext\('webgl",
+    "swiper": r"swiper-wrapper|new Swiper", "embla": r"embla-carousel|EmblaCarousel", "splide": r"new Splide|splide__", "keen-slider": r"keen-slider", "aos": r"data-aos", "anime.js": r"animejs|anime\.timeline",
+    "Webflow interactions": r"Webflow\.require\([\"']ix[23]", "barba / swup": r"barba\.init|new Swup|data-swup", "view transitions": r"startViewTransition",
+    "IntersectionObserver": r"IntersectionObserver", "requestAnimationFrame": r"requestAnimationFrame", "Element.animate": r"\.animate\(", "ScrollTimeline": r"new ScrollTimeline|new ViewTimeline",
+    "matchMedia reduced motion": r"prefers-reduced-motion",
 }
 
 
@@ -72,7 +72,12 @@ def hexc(text):
         r, g, b = int(float(m.group(1))), int(float(m.group(2))), int(float(m.group(3)))
         a = m.group(4)
         return f"#{r:02x}{g:02x}{b:02x}" + (f"/{float(a):g}" if a is not None and float(a) < 1 else "")
-    return re.sub(r"rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)", one, str(text))
+    return pill(re.sub(r"rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)", one, str(text)))
+
+
+def pill(text):
+    """A corner radius the browser reports as a huge number is a pill."""
+    return re.sub(r"\d\.\d+e\+\d+px|\d{4,}px", "pill", str(text))
 
 
 def n(v):
@@ -388,7 +393,7 @@ def reading(url, results, widths):
     sc = first["_scripts"]
     w("## What it is built with\n")
     w(f"- Marks in the page: {', '.join(sc['marks']) or 'none found'}" + (f"; generator `{sc['generator']}`" if sc.get("generator") else ""))
-    w(f"- Motion libraries named in its scripts: {', '.join(sc['librariesNamedInScripts']) or 'none found'}")
+    w(f"- Words of motion libraries found in its script text (a weak sign; the marks above and the table below are firmer): {', '.join(sc['librariesNamedInScripts']) or 'none found'}")
     fam = {}
     for f in d0["fonts"]["loaded"]:
         fam.setdefault(f["family"], set()).add(f"{f['weight']}{' italic' if f['style'] == 'italic' else ''}")
