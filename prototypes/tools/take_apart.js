@@ -419,7 +419,8 @@
       const key = [s.fontFamily.split(',')[0].replace(/["']/g, '').trim(), s.fontSize, s.fontWeight, s.lineHeight, s.letterSpacing, s.textTransform, s.fontStyle].join('|');
       let k = kinds.get(key);
       if (!k) { k = { family: s.fontFamily.split(',')[0].replace(/["']/g, '').trim(), stack: s.fontFamily.slice(0, 140), size: s.fontSize, weight: s.fontWeight, lineHeight: s.lineHeight, letterSpacing: s.letterSpacing, transform: s.textTransform !== 'none' ? s.textTransform : undefined, style: s.fontStyle !== 'normal' ? s.fontStyle : undefined, features: s.fontFeatureSettings !== 'normal' ? s.fontFeatureSettings : undefined, variation: s.fontVariationSettings !== 'normal' ? s.fontVariationSettings : undefined, wrap: s.textWrap && !/^wrap$/.test(s.textWrap) ? s.textWrap : undefined, chars: 0, nodes: 0, tags: {}, colors: {}, samples: [], widths: [] }; kinds.set(key, k); }
-      k.chars += t.length; k.nodes++; k.tags[e.tagName.toLowerCase()] = (k.tags[e.tagName.toLowerCase()] || 0) + 1; k.colors[s.color] = (k.colors[s.color] || 0) + 1;
+      const hd = e.closest('h1, h2, h3, h4'), tg = (hd || e).tagName.toLowerCase();  // words inside a heading's spans count as the heading's
+      k.chars += t.length; k.nodes++; k.tags[tg] = (k.tags[tg] || 0) + 1; k.colors[s.color] = (k.colors[s.color] || 0) + 1;
       if (k.samples.length < 3 && t.length > 2) k.samples.push(t.slice(0, 70));
       if (k.widths.length < 6 && t.length > 60) { const bl = e.closest('p, li, h1, h2, h3, h4, blockquote, div'); if (bl) k.widths.push(R(bl.getBoundingClientRect().width)); }
     }
