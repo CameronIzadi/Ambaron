@@ -9,8 +9,9 @@
 // signed-out one and offers no account.
 //
 // What the page says the deletion does rests on docs/deletion.md, and says nothing that file does
-// not support: what goes at once, that a running Plus plan ends with no refund (rule 6), the one
-// last text unless the buyer said STOP (rule 7), and what is not deleted because code cannot.
+// not support: the account closed at once with one last text unless the buyer said STOP (rules 3
+// and 7), the rows deleted once the payment provider has answered, a Plus subscription cancelled
+// with no refund (rule 6), and what is not deleted because code cannot.
 
 import { escapeHtml } from "../site/html.js";
 import { sitePage } from "../site/layout.js";
@@ -54,18 +55,29 @@ export function deleteBlock(): string {
 export const DELETE_LEAD =
   "This deletes your Ambaron account and everything Ambaron keeps about you. It cannot be undone.";
 
-/** What happens, in order, with the line about the plan chosen by the buyer's own plan. */
-export const DELETE_HAPPENS_CLOSED = "Your account is closed, and Ambaron stops texting you.";
+/**
+ * What happens, in order, with the line about the plan chosen by the buyer's own plan. Each says
+ * what docs/deletion.md establishes and no more: the door closes at once and the last text is the
+ * one thing sent after it, never to a buyer who said STOP (rules 3 and 7); the rows go once the
+ * payment provider's customer is gone, which waits for the provider when it cannot be reached
+ * (rule 5, "The job, in order"); and deleting that customer cancels every subscription it has,
+ * so a Plus still open with the provider is cancelled for a buyer stored on Free too (rule 6).
+ */
+export const DELETE_HAPPENS_CLOSED =
+  "Your account is closed at once, and Ambaron stops answering and texting you. It sends one last text to confirm, unless you have texted STOP.";
 export const DELETE_HAPPENS_ROWS =
-  "Your texts with Ambaron, your searches, the cars it showed you and what it remembered about you are deleted at once.";
+  "Your texts with Ambaron, your searches, the cars it showed you and what it remembered about you are deleted. This usually takes moments. If the payment provider cannot be reached, it finishes as soon as the provider answers, and your account stays closed meanwhile.";
 export const DELETE_HAPPENS_PLUS =
-  "Your Plus plan ends now. Nothing is refunded for the rest of the month you have paid for.";
-export const DELETE_HAPPENS_FREE = "You are on Free, so there is no plan to cancel.";
-export const DELETE_HAPPENS_LAST_TEXT = "One last text confirms it, unless you have texted STOP.";
+  "Your Plus plan is cancelled with your account. Nothing is refunded for the rest of the month you have paid for.";
+export const DELETE_HAPPENS_FREE =
+  "You are on Free. If a Plus subscription is still open with the payment provider, it is cancelled too.";
 
-/** What is not deleted, from docs/deletion.md ("What is not deleted, because code cannot"). */
+/**
+ * What is not deleted, from docs/deletion.md ("What is not deleted, because code cannot", and
+ * "What is kept"), so that the privacy policy's list holds nothing the page did not say.
+ */
 export const DELETE_STAYS =
-  "Records that others hold are not deleted: the payment provider's record of your payments, and your texts as your phone and the texting provider keep them. Backups and logs can hold your data for up to 30 days.";
+  "Records that others hold are not deleted: the payment provider's record of any payments, your texts as your phone and the texting provider keep them, and what the AI model provider keeps of Ambaron's requests. Ambaron keeps a one-way hash of your phone number for 30 days. Backups and logs can hold your data for up to 30 days.";
 
 /** The link after it, to the privacy policy's section on deleting. */
 export const DELETE_STAYS_LINK = "What stays after a deletion";
@@ -89,7 +101,6 @@ export function deletePage(input: DeletePageInput): string {
     DELETE_HAPPENS_CLOSED,
     DELETE_HAPPENS_ROWS,
     input.plan === "plus" ? DELETE_HAPPENS_PLUS : DELETE_HAPPENS_FREE,
-    DELETE_HAPPENS_LAST_TEXT,
   ];
   const problem = input.wrongWord
     ? `<p class="kt-account__error" id="confirm-problem">${DELETE_WRONG_WORD}</p>\n`

@@ -12,8 +12,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   DELETE_BLOCK_SENTENCE,
   DELETE_FAILED_SENTENCE,
+  DELETE_HAPPENS_CLOSED,
   DELETE_HAPPENS_FREE,
   DELETE_HAPPENS_PLUS,
+  DELETE_HAPPENS_ROWS,
+  DELETE_STAYS,
   DELETE_WRONG_WORD,
   DELETED_SENTENCE,
   DELETING_SENTENCE,
@@ -218,14 +221,16 @@ describe("without a session", () => {
 });
 
 describe("the page before the button", () => {
-  it("names Plus and no refund for a Plus buyer, and no plan for a Free one", async () => {
+  it("names Plus and no refund for a Plus buyer, and Free with any open Plus cancelled for a Free one", async () => {
     const free = await buyer();
     const freeHtml = await (
       await h.ambaron.http.request("/account/delete", { headers: { cookie: free.cookie } })
     ).text();
     expect(freeHtml).toContain(DELETE_HAPPENS_FREE);
     expect(freeHtml).not.toContain(DELETE_HAPPENS_PLUS);
-    expect(freeHtml).not.toMatch(/Plus/);
+    // Deleting the provider's customer cancels every subscription it has (docs/deletion.md).
+    expect(DELETE_HAPPENS_FREE).toContain("still open with the payment provider");
+    expect(freeHtml).not.toMatch(/no plan to cancel/i);
 
     const plus = await buyer();
     await setPlan(h, await h.scopeFor(plus.phone), "plus");
@@ -234,6 +239,47 @@ describe("the page before the button", () => {
     ).text();
     expect(plusHtml).toContain(DELETE_HAPPENS_PLUS);
     expect(plusHtml).not.toContain(DELETE_HAPPENS_FREE);
+  });
+
+  it("says only what the deletion does: closed at once, then deleted once the provider answers", async () => {
+    const b = await buyer();
+    const html = await (
+      await h.ambaron.http.request("/account/delete", { headers: { cookie: b.cookie } })
+    ).text();
+    const listed = [
+      ...(/<ul class="kt-account__list">([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? "").matchAll(
+        /<li>([^<]*)<\/li>/g,
+      ),
+    ].map((m) => m[1]);
+    // Three lines: the last text is in the first, not a promise of its own.
+    expect(listed).toEqual(
+      [DELETE_HAPPENS_CLOSED, DELETE_HAPPENS_ROWS, DELETE_HAPPENS_FREE].map(escapeHtml),
+    );
+    expect(DELETE_HAPPENS_CLOSED).toContain("unless you have texted STOP");
+    // The rows wait for the payment provider's customer to be gone (docs/deletion.md, rule 5).
+    expect(DELETE_HAPPENS_ROWS).not.toMatch(/at once/);
+    expect(DELETE_HAPPENS_ROWS).toContain("finishes as soon as the provider answers");
+    expect(html).not.toMatch(/ends now|One last text confirms it/);
+    // What is not deleted holds everything the privacy policy's list does.
+    expect(html).toContain(escapeHtml(DELETE_STAYS));
+    for (const kept of [
+      "payment provider",
+      "texting provider",
+      "AI model provider",
+      "one-way hash",
+    ]) {
+      expect(DELETE_STAYS, kept).toContain(kept);
+    }
+  });
+
+  it("is matched by the privacy draft: a sign-in asked for, and a provider that cannot be reached", async () => {
+    const privacy = await (await h.ambaron.http.request("/privacy")).text();
+    const section = /<section[^>]*id="delete"[\s\S]*?<\/section>/.exec(privacy)?.[0] ?? "";
+    expect(section).toContain("you are first asked to sign in again");
+    expect(section).not.toContain("first texts you a new sign-in link");
+    expect(section).toContain(
+      "If the payment provider cannot be reached at that moment, your account is closed at once and the deletion finishes as soon as the provider answers.",
+    );
   });
 
   it("holds the form: the word's field, the token, the button and the way back", async () => {
