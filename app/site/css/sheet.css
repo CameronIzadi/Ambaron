@@ -1,6 +1,12 @@
-/* Deal sheet audit: an inset dark card (after Lovable and Decagon) lit from inside by a green glow
-   behind the diff window, with a short ruled list beside it. */
+/* The Buying Pass panel, after Decagon's dark platform card (studies/6-panel/NOTES.md): one tall
+   inset dark card with a hairline and a chip at its top, the steps down one side, a line between the
+   columns that fills as the page scrolls with a mark for each step, and beside each step a scene of
+   light over the dark ground: a low Dawn glow behind, cards in front. The reference draws its glows
+   and cards into pictures; here both are markup, so every word in a scene is real text. The last
+   scene, the deal sheet, is the largest, and the one the eye ends on: Cursor's diff being applied. */
 .kt-sheet {
+  --kt-g: clamp(48px, 6vw, 96px);
+  --kt-lit: var(--dawn-sun-2);
   padding-block: clamp(24px, 3vw, 40px);
 }
 .kt-sheet .kt-sheet__card {
@@ -10,7 +16,7 @@
   margin-inline: 10px;
   border-radius: 28px;
   background: var(--night);
-  padding-block: clamp(64px, 8vw, 120px);
+  padding-block: clamp(56px, 6vw, 88px);
 }
 @media (max-width: 640px) {
   .kt-sheet .kt-sheet__card {
@@ -19,373 +25,634 @@
   }
 }
 
-/* Very faint dotted grid, strongest behind the window and fading out toward the copy */
-.kt-sheet .kt-sheet__card::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -2;
-  pointer-events: none;
-  background-image: radial-gradient(
-    circle,
-    color-mix(in srgb, var(--on-night) 6%, transparent) 1px,
-    transparent 1.5px
-  );
-  background-size: 24px 24px;
-  background-position: 12px 12px;
-  -webkit-mask-image: radial-gradient(
-    ellipse 60% 75% at 72% 50%,
-    #000 0%,
-    rgba(0, 0, 0, 0.55) 55%,
-    transparent 100%
-  );
-  mask-image: radial-gradient(
-    ellipse 60% 75% at 72% 50%,
-    #000 0%,
-    rgba(0, 0, 0, 0.55) 55%,
-    transparent 100%
-  );
-}
-@media (max-width: 959px) {
-  .kt-sheet .kt-sheet__card::before {
-    -webkit-mask-image: radial-gradient(ellipse 90% 55% at 50% 72%, #000 0%, transparent 100%);
-    mask-image: radial-gradient(ellipse 90% 55% at 50% 72%, #000 0%, transparent 100%);
-  }
-}
-
-.kt-sheet .kt-sheet__grid {
-  align-items: start;
-  row-gap: clamp(48px, 7vw, 64px);
-}
-.kt-sheet .kt-sheet__copy {
+/* The hairline, the chip, the heading */
+.kt-sheet .kt-sheet__head {
   display: grid;
-  gap: 20px;
-  align-content: start;
+  justify-items: start;
+  gap: clamp(24px, 2.4vw, 32px);
+  padding-top: 24px;
+  border-top: 1px solid var(--night-line);
 }
-/* Two short sentences, one per line: the break always falls between them */
-.kt-sheet .kt-sheet__copy .h2 {
+.kt-sheet .kt-sheet__chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--on-night) 7%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-night) 9%, transparent);
+  font: 500 14px / 1.3 var(--sans);
+  letter-spacing: -0.006em;
+  color: var(--on-night);
+}
+.kt-sheet .h2 {
   max-width: none;
+  font-size: clamp(38px, 4.2vw, 60px);
+  line-height: 1.04;
+  letter-spacing: -0.02em;
 }
+/* Two sentences, one to a line: the break always falls between them */
 .kt-sheet .kt-sheet__hl {
   display: block;
 }
-/* From 960px the copy column is five of twelve; "Every total recomputed." must hold one line there */
-@media (min-width: 960px) {
-  .kt-sheet .kt-sheet__copy .h2 {
-    font-size: clamp(34px, 3.1vw, 44px);
-  }
-}
-.kt-sheet .kt-sheet__copy .lead {
-  max-width: 36ch;
-}
-@media (min-width: 960px) {
-  .kt-sheet .kt-sheet__grid {
-    align-items: center;
-  }
-  .kt-sheet .kt-sheet__copy {
-    grid-column: 1 / span 5;
-  }
-  /* The panel takes the empty column 6 as well so the window can reach about 620px at 1440 */
-  .kt-sheet .kt-sheet__panel {
-    grid-column: 6 / span 7;
-  }
-  .kt-sheet .kt-sheet__rows {
-    max-width: 26rem;
-  }
-}
-@media (min-width: 960px) and (max-width: 1199px) {
-  .kt-sheet .kt-sheet__panel {
-    padding-left: 32px;
-  }
-}
 
-/* Two ruled rows: label over one sentence */
-.kt-sheet .kt-sheet__rows {
-  margin-top: clamp(16px, 2.4vw, 32px);
-  border-bottom: 1px solid var(--night-line);
+/* The steps and the line between the columns */
+.kt-sheet .kt-sheet__steps {
+  position: relative;
+  margin-top: clamp(40px, 5vw, 72px);
 }
-.kt-sheet .kt-sheet__row {
-  display: grid;
-  gap: 6px;
-  padding-block: 20px;
-  border-top: 1px solid var(--night-line);
-}
-.kt-sheet .kt-sheet__row > * {
-  min-width: 0;
-}
-.kt-sheet .kt-sheet__row dt {
-  font: 500 16px / 1.35 var(--sans);
-  letter-spacing: -0.012em;
-  color: var(--on-night);
-}
-.kt-sheet .kt-sheet__row dd {
-  max-width: 44ch;
-  font-size: 15.5px;
-  line-height: 1.5;
-  color: var(--on-night-2);
-  text-wrap: pretty;
-}
-
-/* The window sits on the glow */
-.kt-sheet .kt-sheet__panel {
+.kt-sheet .kt-sheet__step {
   position: relative;
   display: grid;
-  justify-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+}
+.kt-sheet .kt-sheet__step + .kt-sheet__step {
+  margin-top: 72px;
+}
+.kt-sheet .kt-sheet__copy {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  max-width: 30rem;
+}
+.kt-sheet .kt-sheet__h3 {
+  font: 400 clamp(28px, 2.3vw, 34px) / 1.12 var(--serif);
+  letter-spacing: -0.015em;
+  color: var(--on-night);
+  text-wrap: balance;
+}
+.kt-sheet .kt-sheet__w {
+  color: var(--kt-lit);
+}
+.kt-sheet .kt-sheet__p {
+  font-size: 17px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--on-night) 76%, var(--night));
+  text-wrap: pretty;
+}
+.kt-sheet .kt-sheet__line,
+.kt-sheet .kt-sheet__mark {
+  display: none;
 }
 @media (min-width: 960px) {
-  .kt-sheet .kt-sheet__panel {
-    justify-items: end;
+  .kt-sheet .kt-sheet__step {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    column-gap: var(--kt-g);
+    align-items: center;
   }
+  .kt-sheet .kt-sheet__step + .kt-sheet__step {
+    margin-top: 0;
+  }
+  .kt-sheet .kt-sheet__line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc((100% - var(--kt-g)) * 5 / 12 + var(--kt-g) / 2);
+    display: block;
+    width: 1px;
+    background: var(--night-line);
+    transform: translateX(-50%);
+  }
+  .kt-sheet .kt-sheet__fill {
+    display: block;
+    height: 100%;
+    background: #77726a;
+    transform-origin: 50% 0;
+  }
+  .kt-sheet.js .kt-sheet__fill {
+    transform: scaleY(0);
+  }
+  /* One mark a step, on the line at the step's middle; it lights when the fill reaches it */
+  .kt-sheet .kt-sheet__mark {
+    position: absolute;
+    top: 50%;
+    left: calc((100% - var(--kt-g)) * 5 / 12 + var(--kt-g) / 2);
+    display: block;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--kt-lit);
+    transform: translate(-50%, -50%);
+    transition: background-color 0.2s ease;
+  }
+  .kt-sheet.js .kt-sheet__mark {
+    background: #4b4741;
+  }
+  .kt-sheet.js .kt-sheet__mark.is-lit {
+    background: var(--kt-lit);
+  }
+}
+
+/* A scene: the glow behind, the stage in front. Both are moved by the page's script as it scrolls
+   (from 960px); the stage alone sets the scene's height. */
+.kt-sheet .kt-sheet__scene {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
 }
 .kt-sheet .kt-sheet__glow {
   position: absolute;
   z-index: -1;
-  left: 50%;
-  top: 50%;
+  inset: 10% -16% -16% -12%;
   pointer-events: none;
-  width: min(960px, 230vw);
-  height: 820px;
-  transform: translate(-50%, -50%);
-  background: radial-gradient(
-    closest-side,
-    color-mix(in srgb, var(--accent-on-night) 18%, transparent) 0%,
-    color-mix(in srgb, var(--accent-on-night) 13%, transparent) 48%,
-    color-mix(in srgb, var(--accent-on-night) 6%, transparent) 72%,
-    color-mix(in srgb, var(--accent-on-night) 2%, transparent) 88%,
-    transparent 100%
-  );
+  background:
+    radial-gradient(
+      40% 34% at 52% 70%,
+      color-mix(in srgb, var(--dawn-sun) 62%, transparent) 0%,
+      transparent 100%
+    ),
+    radial-gradient(
+      58% 50% at 50% 62%,
+      color-mix(in srgb, var(--dawn-rose) 36%, transparent) 0%,
+      transparent 100%
+    ),
+    radial-gradient(
+      44% 40% at 30% 34%,
+      color-mix(in srgb, var(--dawn-sky) 16%, transparent) 0%,
+      transparent 100%
+    );
+  filter: blur(36px);
 }
-@media (max-width: 959px) {
-  .kt-sheet .kt-sheet__glow {
-    height: 720px;
+.kt-sheet .kt-sheet__stage {
+  position: relative;
+}
+@media (min-width: 960px) {
+  .kt-sheet .kt-sheet__stage {
+    padding-block: 64px;
   }
 }
-.kt-sheet.js .kt-sheet__glow {
-  opacity: 0.5;
-  transform: translate(-50%, -50%) scale(0.9);
-  transition:
-    opacity 1.6s var(--ease),
-    transform 1.6s var(--ease);
-}
-.kt-sheet.js .kt-sheet__glow.kt-lit {
-  opacity: 1;
-  transform: translate(-50%, -50%) scale(1);
+@media (max-width: 959px) {
+  .kt-sheet .kt-sheet__glow,
+  .kt-sheet .kt-sheet__stage {
+    /* biome-ignore lint/complexity/noImportantStyles: the scroll drift is off on a narrow screen whatever the script last wrote */
+    transform: none !important;
+  }
 }
 
-/* Cursor-style dark diff window */
-.kt-sheet .kt-sheet__win {
-  width: 100%;
-  max-width: 620px;
-  min-width: 0;
-  background: color-mix(in srgb, var(--night-2) 92%, transparent);
-  border-radius: 14px;
-  overflow: hidden;
+/* Light glass: white at the top, warming toward the glow at the foot */
+.kt-sheet .kt-sheet__mail,
+.kt-sheet .kt-sheet__quote {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(255, 251, 247, 0.9) 52%,
+    rgba(255, 234, 220, 0.86) 100%
+  );
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+  color: var(--ink);
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--accent-on-night) 14%, var(--night-line)),
-    inset 0 1px 0 color-mix(in srgb, var(--on-night) 8%, transparent),
-    0 0 96px -24px color-mix(in srgb, var(--accent-on-night) 22%, transparent),
-    0 40px 80px -40px rgba(0, 0, 0, 0.8);
+    inset 0 0 0 1px rgba(255, 255, 255, 0.75),
+    0 2px 4px rgba(0, 0, 0, 0.2),
+    0 26px 60px -22px rgba(0, 0, 0, 0.85),
+    0 0 90px -30px color-mix(in srgb, var(--dawn-sun) 45%, transparent);
 }
-.kt-sheet .kt-sheet__bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--night-line);
-}
-.kt-sheet .kt-sheet__bar .label {
+.kt-sheet .kt-sheet__mk {
   font-size: 13px;
+  font-weight: 400;
+  color: var(--ink-3);
 }
-.kt-sheet .kt-sheet__delta {
-  font: 500 14px / 1.2 var(--mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--accent-on-night);
+
+/* 1. Ask: three sheets of mail in depth, the front one readable */
+.kt-sheet .kt-sheet__scene--ask .kt-sheet__stage {
+  display: grid;
+  max-width: 560px;
+  padding-top: 0;
+}
+@media (min-width: 960px) {
+  .kt-sheet .kt-sheet__scene--ask .kt-sheet__stage {
+    margin-left: auto;
+    padding-top: 40px;
+  }
+}
+.kt-sheet .kt-sheet__mail {
+  border-radius: 16px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.kt-sheet .kt-sheet__mail--c,
+.kt-sheet .kt-sheet__mail--a {
+  position: relative;
+  padding: 11px 22px 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kt-sheet .kt-sheet__mail--c {
+  margin-inline: 56px;
+  opacity: 0.78;
+}
+.kt-sheet .kt-sheet__mail--a {
+  margin: -12px 28px 0;
+  opacity: 0.9;
+}
+.kt-sheet .kt-sheet__mail--b {
+  position: relative;
+  z-index: 1;
+  margin-top: -12px;
+  padding: 18px 24px 26px;
+}
+.kt-sheet .kt-sheet__hdr {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.kt-sheet .kt-sheet__hdr > div {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.kt-sheet .kt-sheet__hdr dt {
+  flex: none;
+  width: 40px;
+}
+.kt-sheet .kt-sheet__hdr dd {
+  font-weight: 500;
+}
+.kt-sheet .kt-sheet__subj {
+  margin-top: 14px;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  text-wrap: pretty;
+}
+.kt-sheet .kt-sheet__body {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.kt-sheet .kt-sheet__tag {
+  position: absolute;
+  z-index: 2;
+  left: -18px;
+  bottom: 40px;
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 15px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 14px 30px -12px rgba(0, 0, 0, 0.7);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+  color: #ffffff;
   white-space: nowrap;
 }
+@media (max-width: 959px) {
+  .kt-sheet .kt-sheet__tag {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    justify-self: start;
+    margin-top: -18px;
+    margin-left: 16px;
+  }
+}
 
-.kt-sheet .kt-sheet__file {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--night-line);
-  background: var(--night-3);
-  font: 400 13px / 1.4 var(--mono);
+/* 2. Compare: three quotes side by side, each with its tick on the corner */
+.kt-sheet .kt-sheet__quotes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.kt-sheet .kt-sheet__quote {
+  position: relative;
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  padding: 18px 18px 16px;
+  border-radius: 16px;
+}
+.kt-sheet .kt-sheet__qd {
+  display: grid;
+  gap: 2px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.kt-sheet .kt-sheet__qd strong {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+}
+.kt-sheet .kt-sheet__qd span {
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink-3);
+}
+.kt-sheet .kt-sheet__ql {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.kt-sheet .kt-sheet__ql dt {
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--ink-3);
+}
+.kt-sheet .kt-sheet__ql dd {
+  font: 400 15px / 1.35 var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.kt-sheet .kt-sheet__qt {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.kt-sheet .kt-sheet__qt dt {
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.kt-sheet .kt-sheet__ql .kt-sheet__qt dd {
+  font-size: clamp(21px, 1.7vw, 24px);
+  font-weight: 500;
+  line-height: 1.2;
+}
+.kt-sheet .kt-sheet__ok {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent);
+}
+.kt-sheet .kt-sheet__tick {
+  position: absolute;
+  top: -11px;
+  right: -11px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent),
+    0 6px 14px -4px rgba(0, 0, 0, 0.5);
+  color: #ffffff;
+}
+.kt-sheet .kt-sheet__tick svg {
+  width: 16px;
+  height: 16px;
+}
+@media (max-width: 959px) {
+  /* A phone shows the first card and most of the second; the third runs off the card's edge */
+  .kt-sheet .kt-sheet__quotes {
+    grid-template-columns: repeat(3, 176px);
+    width: max-content;
+    padding-top: 12px;
+  }
+}
+
+/* 3. Negotiate: the deal sheet, a diff being applied */
+.kt-sheet .kt-sheet__win {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(36, 34, 31, 0.84) 0%, rgba(25, 24, 22, 0.9) 100%);
+  -webkit-backdrop-filter: blur(22px) saturate(1.15);
+  backdrop-filter: blur(22px) saturate(1.15);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 46px 100px -34px rgba(0, 0, 0, 0.95),
+    0 0 140px -40px color-mix(in srgb, var(--dawn-sun) 50%, transparent);
   color: var(--on-night);
 }
-.kt-sheet .kt-sheet__file svg {
-  flex: none;
-  width: 14px;
-  height: 14px;
+.kt-sheet .kt-sheet__wh {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 20px 24px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 17px;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+}
+.kt-sheet .kt-sheet__wh strong {
+  font-weight: 500;
+}
+.kt-sheet .kt-sheet__wh span {
   color: var(--on-night-2);
 }
-.kt-sheet .kt-sheet__path {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-/* On a phone the path wraps: keep the car's name on one line rather than "2022 / RAV4 XLE" */
-.kt-sheet .kt-sheet__nw {
-  white-space: nowrap;
-}
-.kt-sheet .kt-sheet__cnt {
-  flex: none;
-  display: inline-flex;
-  gap: 8px;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-.kt-sheet .kt-sheet__p {
-  color: var(--accent-on-night);
-}
-.kt-sheet .kt-sheet__m {
-  color: var(--minus-on-night);
-}
-
-/* Diff lines: always visible and legible at rest; a quick sweep on scroll-in */
 .kt-sheet .kt-sheet__lines {
-  padding-block: 12px;
+  padding-block: 10px;
 }
 .kt-sheet .kt-sheet__ln {
   display: grid;
-  grid-template-columns: 2ch 1.2ch minmax(0, 1fr) auto;
-  column-gap: 8px;
-  row-gap: 2px;
+  grid-template-columns: 1.1ch minmax(0, 1fr) auto;
+  column-gap: 12px;
+  row-gap: 1px;
   align-items: baseline;
-  padding: 7px 12px;
-  font: 400 13px / 1.5 var(--mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--on-night-2);
-}
-.kt-sheet .kt-sheet__ln > span {
-  min-width: 0;
-}
-.kt-sheet .kt-sheet__no {
-  text-align: right;
-  color: var(--on-night-2);
+  padding: 7px 18px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--on-night);
 }
 .kt-sheet .kt-sheet__sg {
+  font-family: var(--mono);
   text-align: center;
 }
 .kt-sheet .kt-sheet__lb {
-  color: var(--on-night);
+  min-width: 0;
 }
 .kt-sheet .kt-sheet__amt {
-  text-align: right;
+  position: relative;
+  justify-self: end;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
   white-space: nowrap;
-  color: var(--on-night);
 }
 .kt-sheet .kt-sheet__nt {
-  grid-column: 3 / 5;
-  font-size: 12px;
+  grid-column: 2 / 4;
+  font-size: 13px;
+  line-height: 1.35;
   color: var(--on-night-2);
 }
 .kt-sheet .kt-sheet__nt:empty {
   display: none;
 }
-
-.kt-sheet .kt-sheet__ln--rm {
-  background: color-mix(in srgb, var(--minus-on-night) 9%, transparent);
-}
-.kt-sheet .kt-sheet__ln--rm .kt-sheet__sg {
-  color: var(--minus-on-night);
-}
-.kt-sheet .kt-sheet__ln--rm .kt-sheet__amt {
-  color: var(--minus-on-night);
-  text-decoration: line-through;
-  text-decoration-thickness: 1px;
-  text-decoration-color: currentColor;
-}
-.kt-sheet .kt-sheet__ln--add {
-  background: color-mix(in srgb, var(--accent-on-night) 10%, transparent);
-}
-.kt-sheet .kt-sheet__ln--add .kt-sheet__sg,
-.kt-sheet .kt-sheet__ln--add .kt-sheet__amt {
-  color: var(--accent-on-night);
-}
-.kt-sheet .kt-sheet__ln--total {
-  margin-top: 8px;
-  border-top: 1px solid var(--night-line);
-}
-.kt-sheet .kt-sheet__ln--total .kt-sheet__lb,
-.kt-sheet .kt-sheet__ln--total .kt-sheet__amt,
-.kt-sheet .kt-sheet__ln--total-add .kt-sheet__lb,
-.kt-sheet .kt-sheet__ln--total-add .kt-sheet__amt {
-  font-weight: 500;
-}
-
 @media (min-width: 560px) {
   .kt-sheet .kt-sheet__ln {
-    grid-template-columns: 2.2ch 1.2ch minmax(0, 1fr) auto 11ch;
-    column-gap: 12px;
-    padding: 5px 18px;
-    font-size: 13.5px;
-    line-height: 25px;
+    grid-template-columns: 1.1ch minmax(0, 1fr) auto 10.5ch;
+    column-gap: 14px;
+    padding: 8px 24px;
   }
   .kt-sheet .kt-sheet__nt {
     grid-column: auto;
-    font-size: 12px;
     text-align: right;
   }
   .kt-sheet .kt-sheet__nt:empty {
     display: block;
   }
 }
-@media (min-width: 1200px) {
-  .kt-sheet .kt-sheet__ln {
-    font-size: 14px;
-  }
+.kt-sheet .kt-sheet__ln--rm {
+  background: color-mix(in srgb, var(--minus-on-night) 10%, transparent);
+}
+.kt-sheet .kt-sheet__ln--rm .kt-sheet__sg,
+.kt-sheet .kt-sheet__ln--rm .kt-sheet__amt {
+  color: var(--minus-on-night);
+}
+/* The strike is drawn, so it can be drawn in */
+.kt-sheet .kt-sheet__ln--rm .kt-sheet__amt::after {
+  content: "";
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: 54%;
+  height: 1.5px;
+  background: currentColor;
+  transform-origin: 0 50%;
+}
+.kt-sheet .kt-sheet__add {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.kt-sheet .kt-sheet__add > .kt-sheet__ln {
+  min-height: 0;
+  overflow: hidden;
+}
+.kt-sheet .kt-sheet__ln--add {
+  background: color-mix(in srgb, var(--accent-on-night) 11%, transparent);
+}
+.kt-sheet .kt-sheet__ln--add .kt-sheet__sg,
+.kt-sheet .kt-sheet__ln--add .kt-sheet__amt {
+  color: var(--accent-on-night);
+}
+.kt-sheet .kt-sheet__ln--total {
+  font-size: 17px;
+  font-weight: 500;
+}
+.kt-sheet .kt-sheet__ln--rm.kt-sheet__ln--total {
+  margin-top: 10px;
+  box-shadow: 0 -1px 0 rgba(255, 255, 255, 0.08);
+}
+/* The one mark on the sheet: what the counters took off the total */
+.kt-sheet .kt-sheet__less {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 24px 22px;
+}
+.kt-sheet .kt-sheet__less span {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--accent-on-night);
+  box-shadow: 0 10px 26px -10px color-mix(in srgb, var(--accent-on-night) 70%, transparent);
+  font: 500 15px / 1.3 var(--sans);
+  letter-spacing: -0.01em;
+  color: var(--night);
+  white-space: nowrap;
 }
 
-@keyframes kt-sheet-sweep {
+/* The finished state is the default: with no script, under reduced motion and for a scene already
+   on screen, the old amounts are struck and the new ones in place. A scene below the window waits
+   (.is-wait) and plays when it arrives (.is-in): line by line, each old amount struck and its new
+   line written in under it, the total last, then the mark. */
+.kt-sheet .kt-sheet__k0 {
+  --k: 0;
+}
+.kt-sheet .kt-sheet__k1 {
+  --k: 1;
+}
+.kt-sheet .kt-sheet__k2 {
+  --k: 2;
+}
+.kt-sheet .kt-sheet__k3 {
+  --k: 3;
+}
+.kt-sheet .kt-sheet__k4 {
+  --k: 4;
+}
+.kt-sheet .kt-sheet__scene--deal {
+  --kt-at: calc(0.95s + var(--k, 0) * 0.62s);
+}
+.kt-sheet .is-wait .kt-sheet__ln--rm {
+  background-color: transparent;
+}
+.kt-sheet .is-wait .kt-sheet__ln--rm .kt-sheet__sg {
+  opacity: 0;
+}
+.kt-sheet .is-wait .kt-sheet__ln--rm .kt-sheet__amt {
+  color: var(--on-night);
+}
+.kt-sheet .is-wait .kt-sheet__ln--rm .kt-sheet__amt::after {
+  transform: scaleX(0);
+}
+.kt-sheet .is-wait .kt-sheet__add {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.kt-sheet .is-wait .kt-sheet__less {
+  opacity: 0;
+}
+.kt-sheet .is-in .kt-sheet__ln--rm {
+  animation: kt-sheet-rm 0.34s ease-out both;
+  animation-delay: var(--kt-at);
+}
+.kt-sheet .is-in .kt-sheet__ln--rm .kt-sheet__sg {
+  animation: kt-sheet-show 0.34s ease-out both;
+  animation-delay: var(--kt-at);
+}
+.kt-sheet .is-in .kt-sheet__ln--rm .kt-sheet__amt {
+  animation: kt-sheet-rm-amt 0.34s ease-out both;
+  animation-delay: var(--kt-at);
+}
+.kt-sheet .is-in .kt-sheet__ln--rm .kt-sheet__amt::after {
+  animation: kt-sheet-strike 0.3s cubic-bezier(0.65, 0, 0.35, 1) both;
+  animation-delay: calc(var(--kt-at) + 0.08s);
+}
+.kt-sheet .is-in .kt-sheet__add {
+  animation: kt-sheet-open 0.46s var(--ease) both;
+  animation-delay: calc(var(--kt-at) + 0.24s);
+}
+.kt-sheet .is-in .kt-sheet__less {
+  animation: sc-in 0.7s var(--ease) both;
+  animation-delay: var(--kt-at);
+}
+@keyframes kt-sheet-rm {
   from {
-    opacity: 0.45;
     background-color: transparent;
   }
 }
-.kt-sheet .kt-sheet__win.kt-play .kt-sheet__ln--rm,
-.kt-sheet .kt-sheet__win.kt-play .kt-sheet__ln--add {
-  animation: kt-sheet-sweep 0.36s var(--ease) both;
-  animation-delay: calc(0.15s + var(--i) * 0.14s);
+@keyframes kt-sheet-show {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes kt-sheet-rm-amt {
+  from {
+    color: var(--on-night);
+  }
+}
+@keyframes kt-sheet-strike {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes kt-sheet-open {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
 }
 
-/* Summary row inside the window */
-.kt-sheet .kt-sheet__summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 16px;
-  padding: 18px 20px;
+/* The quiet line at the card's foot */
+.kt-sheet .kt-sheet__foot {
+  margin-top: clamp(48px, 6vw, 88px);
+  padding-top: 22px;
   border-top: 1px solid var(--night-line);
-  background: var(--night-3);
-}
-.kt-sheet .kt-sheet__sumlabel {
-  font: 500 14.5px / 1.3 var(--sans);
+  font-size: 15.5px;
+  line-height: 1.45;
   color: var(--on-night-2);
-}
-.kt-sheet .kt-sheet__sumright {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-.kt-sheet .kt-sheet__total {
-  font: 500 18px / 1 var(--mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--on-night);
-}
-.kt-sheet .kt-sheet__badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent-on-night) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent-on-night) 28%, transparent);
-  font: 500 12px / 1.2 var(--mono);
-  letter-spacing: 0.01em;
-  color: var(--accent-on-night);
-  white-space: nowrap;
 }

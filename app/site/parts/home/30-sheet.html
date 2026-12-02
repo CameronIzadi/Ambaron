@@ -1,75 +1,134 @@
 <section class="kt-sheet" id="sheet" aria-labelledby="sheet-h">
   <div class="kt-sheet__card night">
     <div class="wrap">
-      <div class="grid kt-sheet__grid">
-        <div class="kt-sheet__copy rv">
-          <h2 class="h2" id="sheet-h"><span class="kt-sheet__hl">Each quote, line by line.</span> <span class="kt-sheet__hl">Each total recomputed.</span></h2>
-          <p class="lead">With the Buying Pass, Ambaron flags the fees and add-ons in each dealer's quote and adds the total up again from its own lines, so you can see how the number was made.</p>
-          <p class="soon">The Buying Pass is not on sale yet. It opens first in Florida.</p>
+      <header class="kt-sheet__head">
+        <p class="kt-sheet__chip">Buying Pass</p>
+        <h2 class="h2" id="sheet-h"><span class="kt-sheet__hl">Each quote, line by line.</span> <span class="kt-sheet__hl">Each total recomputed.</span></h2>
+      </header>
 
-          <dl class="kt-sheet__rows">
-            <div class="kt-sheet__row">
-              <dt>Added up in code</dt>
-              <dd>Each fee, add-on and tax line is added again in code before a quote reaches you.</dd>
+      <div class="kt-sheet__steps">
+        <span class="kt-sheet__line" aria-hidden="true"><span class="kt-sheet__fill"></span></span>
+        <ol class="kt-sheet__list">
+          <li class="kt-sheet__step">
+            <div class="kt-sheet__copy">
+              <h3 class="kt-sheet__h3"><span class="kt-sheet__w">Ask</span> each dealer in writing</h3>
+              <p class="kt-sheet__p">Clear, consistent email asks several dealers at once for an itemized out-the-door price, so every answer can be compared line for line.</p>
             </div>
-            <div class="kt-sheet__row">
-              <dt>Negotiated in writing</dt>
-              <dd>Counters cite comparable listings, and each dealer reply is kept on record.</dd>
+            <div class="kt-sheet__scene kt-sheet__scene--ask" data-play>
+              <span class="kt-sheet__glow" aria-hidden="true"></span>
+              <div class="kt-sheet__stage">
+                <div class="kt-sheet__mail kt-sheet__mail--c pl kt-i0"><span class="kt-sheet__mk">To</span> Internet sales, Dealer C</div>
+                <div class="kt-sheet__mail kt-sheet__mail--a pl kt-i1"><span class="kt-sheet__mk">To</span> Internet sales, Dealer A</div>
+                <article class="kt-sheet__mail kt-sheet__mail--b pl kt-i2" aria-label="Example first email to a dealer">
+                  <dl class="kt-sheet__hdr">
+                    <div><dt class="kt-sheet__mk">From</dt><dd>Ambaron</dd></div>
+                    <div><dt class="kt-sheet__mk">To</dt><dd>Internet sales, Dealer B</dd></div>
+                  </dl>
+                  <p class="kt-sheet__subj">Out-the-door price request: 2022 Toyota RAV4 XLE, stock T4471</p>
+                  <div class="kt-sheet__body">
+                    <p>Hello,</p>
+                    <p>I'm Ambaron, an AI assistant writing for a buyer who is interested in the 2022 Toyota RAV4 XLE you have listed.</p>
+                    <p>Could you send an itemized out-the-door price for this car in writing, for registration in ZIP 33130? Please list the selling price, each dealer fee and add-on, tax, and the state title and registration fees, with the total.</p>
+                  </div>
+                </article>
+                <p class="kt-sheet__tag pl kt-i4">Sent after you approve it</p>
+              </div>
             </div>
-          </dl>
-        </div>
+            <span class="kt-sheet__mark" aria-hidden="true"></span>
+          </li>
 
-        <div class="kt-sheet__panel rv kt-d1">
-          <span class="kt-sheet__glow" aria-hidden="true"></span>
-          <figure class="kt-sheet__win" aria-labelledby="kt-sheet-path">
-            <div class="kt-sheet__bar">
-              <span class="label">Deal sheet</span>
-              <span class="kt-sheet__delta"><span aria-hidden="true">&minus;$1,153 out the door</span><span class="sr">down $1,153 out the door</span></span>
+          <li class="kt-sheet__step">
+            <div class="kt-sheet__copy">
+              <h3 class="kt-sheet__h3"><span class="kt-sheet__w">Compare</span> written quotes side by side</h3>
+              <p class="kt-sheet__p">Transparent, itemized quotes, lined up fee by fee in your thread with each total added up again, so you can see how the number was made.</p>
             </div>
-
-            <div class="kt-sheet__file">
-              <svg viewBox="0 0 14 14" aria-hidden="true" fill="none"><path d="M3.5 1.75h4.4l2.6 2.6v7.9h-7z" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><path d="M7.75 1.75v2.75h2.75" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/></svg>
-              <span class="kt-sheet__path" id="kt-sheet-path">deal-sheet &middot; Dealer B &middot; <span class="kt-sheet__nw">2022 RAV4 XLE</span></span>
-              <span class="kt-sheet__cnt" aria-hidden="true"><span class="kt-sheet__p">+4</span><span class="kt-sheet__m">&minus;4</span></span>
-              <span class="sr">, 4 lines changed</span>
+            <div class="kt-sheet__scene kt-sheet__scene--compare" data-play>
+              <span class="kt-sheet__glow" aria-hidden="true"></span>
+              <div class="kt-sheet__stage">
+                <ul class="kt-sheet__quotes" aria-label="Three example written quotes">
+                  <li class="kt-sheet__quote pl kt-i0">
+                    <p class="kt-sheet__qd"><strong>Dealer A</strong> <span>2022 Honda CR-V EX</span></p>
+                    <dl class="kt-sheet__ql">
+                      <div><dt>Price</dt><dd>$25,480</dd></div>
+                      <div><dt>Fees and add-ons</dt><dd>$2,062</dd></div>
+                      <div><dt>Tax, title, registration</dt><dd>$1,944</dd></div>
+                      <div class="kt-sheet__qt"><dt>Out the door</dt><dd>$29,486</dd></div>
+                    </dl>
+                    <p class="kt-sheet__ok">Adds up</p>
+                    <span class="kt-sheet__tick pl kt-i3" aria-hidden="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8.4l2.6 2.6L12 5.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </li>
+                  <li class="kt-sheet__quote pl kt-i1">
+                    <p class="kt-sheet__qd"><strong>Dealer B</strong> <span>2022 Toyota RAV4 XLE</span></p>
+                    <dl class="kt-sheet__ql">
+                      <div><dt>Price</dt><dd>$24,990</dd></div>
+                      <div><dt>Fees and add-ons</dt><dd>$1,394</dd></div>
+                      <div><dt>Tax, title, registration</dt><dd>$1,874</dd></div>
+                      <div class="kt-sheet__qt"><dt>Out the door</dt><dd>$28,258</dd></div>
+                    </dl>
+                    <p class="kt-sheet__ok">Adds up</p>
+                    <span class="kt-sheet__tick pl kt-i4" aria-hidden="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8.4l2.6 2.6L12 5.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </li>
+                  <li class="kt-sheet__quote pl kt-i2">
+                    <p class="kt-sheet__qd"><strong>Dealer C</strong> <span>2023 Mazda CX-5 Select</span></p>
+                    <dl class="kt-sheet__ql">
+                      <div><dt>Price</dt><dd>$25,150</dd></div>
+                      <div><dt>Fees and add-ons</dt><dd>$741</dd></div>
+                      <div><dt>Tax, title, registration</dt><dd>$1,844</dd></div>
+                      <div class="kt-sheet__qt"><dt>Out the door</dt><dd>$27,735</dd></div>
+                    </dl>
+                    <p class="kt-sheet__ok">Adds up</p>
+                    <span class="kt-sheet__tick pl kt-i5" aria-hidden="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8.4l2.6 2.6L12 5.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </li>
+                </ul>
+              </div>
             </div>
+            <span class="kt-sheet__mark" aria-hidden="true"></span>
+          </li>
 
-            <div class="kt-sheet__lines" aria-hidden="true">
-              <div class="kt-sheet__ln kt-sheet__ln--rm kt-i0"><span class="kt-sheet__no">1</span><span class="kt-sheet__sg">&minus;</span><span class="kt-sheet__lb">Vehicle price</span><span class="kt-sheet__amt">$24,990</span><span class="kt-sheet__nt"></span></div>
-              <div class="kt-sheet__ln kt-sheet__ln--add kt-i0"><span class="kt-sheet__no">1</span><span class="kt-sheet__sg">+</span><span class="kt-sheet__lb">Vehicle price</span><span class="kt-sheet__amt">$24,750</span><span class="kt-sheet__nt">countered</span></div>
-              <div class="kt-sheet__ln"><span class="kt-sheet__no">2</span><span class="kt-sheet__sg"></span><span class="kt-sheet__lb">Doc fee</span><span class="kt-sheet__amt">$499</span><span class="kt-sheet__nt">unchanged</span></div>
-              <div class="kt-sheet__ln kt-sheet__ln--rm kt-i1"><span class="kt-sheet__no">3</span><span class="kt-sheet__sg">&minus;</span><span class="kt-sheet__lb">Protection package</span><span class="kt-sheet__amt">$895</span><span class="kt-sheet__nt"></span></div>
-              <div class="kt-sheet__ln kt-sheet__ln--add kt-i1"><span class="kt-sheet__no">3</span><span class="kt-sheet__sg">+</span><span class="kt-sheet__lb">Protection package</span><span class="kt-sheet__amt">$0</span><span class="kt-sheet__nt">removed</span></div>
-              <div class="kt-sheet__ln kt-sheet__ln--rm kt-i2"><span class="kt-sheet__no">4</span><span class="kt-sheet__sg">&minus;</span><span class="kt-sheet__lb">Tax, title, registration</span><span class="kt-sheet__amt">$1,874</span><span class="kt-sheet__nt"></span></div>
-              <div class="kt-sheet__ln kt-sheet__ln--add kt-i2"><span class="kt-sheet__no">4</span><span class="kt-sheet__sg">+</span><span class="kt-sheet__lb">Tax, title, registration</span><span class="kt-sheet__amt">$1,856</span><span class="kt-sheet__nt">recomputed</span></div>
-              <div class="kt-sheet__ln kt-sheet__ln--rm kt-sheet__ln--total kt-i3"><span class="kt-sheet__no">5</span><span class="kt-sheet__sg">&minus;</span><span class="kt-sheet__lb">Out the door</span><span class="kt-sheet__amt">$28,258</span><span class="kt-sheet__nt"></span></div>
-              <div class="kt-sheet__ln kt-sheet__ln--add kt-sheet__ln--total-add kt-i3"><span class="kt-sheet__no">5</span><span class="kt-sheet__sg">+</span><span class="kt-sheet__lb">Out the door</span><span class="kt-sheet__amt">$27,105</span><span class="kt-sheet__nt">recomputed</span></div>
+          <li class="kt-sheet__step">
+            <div class="kt-sheet__copy">
+              <h3 class="kt-sheet__h3"><span class="kt-sheet__w">Negotiate</span> on the record</h3>
+              <p class="kt-sheet__p">Precise, data-backed negotiation that questions each add-on and counters with comparable listings, so the total you accept is the total in writing.</p>
             </div>
-
-            <div class="sr">
-              <table>
-                <caption>Example deal sheet from Dealer B, each line before and after negotiation</caption>
-                <thead><tr><th scope="col">Line</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Status</th></tr></thead>
-                <tbody>
-                  <tr><th scope="row">Vehicle price</th><td>$24,990</td><td>$24,750</td><td>countered</td></tr>
-                  <tr><th scope="row">Doc fee</th><td>$499</td><td>$499</td><td>unchanged</td></tr>
-                  <tr><th scope="row">Protection package</th><td>$895</td><td>$0</td><td>removed</td></tr>
-                  <tr><th scope="row">Tax, title, registration</th><td>$1,874</td><td>$1,856</td><td>recomputed</td></tr>
-                  <tr><th scope="row">Out the door</th><td>$28,258</td><td>$27,105</td><td>recomputed</td></tr>
-                </tbody>
-              </table>
+            <div class="kt-sheet__scene kt-sheet__scene--deal" data-play>
+              <span class="kt-sheet__glow" aria-hidden="true"></span>
+              <div class="kt-sheet__stage">
+                <figure class="kt-sheet__win pl kt-i0">
+                  <figcaption class="kt-sheet__wh"><strong>Dealer B</strong> <span aria-hidden="true">&middot;</span> <span>2022 Toyota RAV4 XLE</span></figcaption>
+                  <div class="kt-sheet__lines" aria-hidden="true">
+                    <div class="kt-sheet__ln kt-sheet__ln--rm kt-sheet__k0"><span class="kt-sheet__sg">&minus;</span><span class="kt-sheet__lb">Vehicle price</span><span class="kt-sheet__amt">$24,990</span><span class="kt-sheet__nt"></span></div>
+                    <div class="kt-sheet__add kt-sheet__k0"><div class="kt-sheet__ln kt-sheet__ln--add"><span class="kt-sheet__sg">+</span><span class="kt-sheet__lb">Vehicle price</span><span class="kt-sheet__amt">$24,750</span><span class="kt-sheet__nt">countered</span></div></div>
+                    <div class="kt-sheet__ln"><span class="kt-sheet__sg"></span><span class="kt-sheet__lb">Doc fee</span><span class="kt-sheet__amt">$499</span><span class="kt-sheet__nt">unchanged</span></div>
+                    <div class="kt-sheet__ln kt-sheet__ln--rm kt-sheet__k1"><span class="kt-sheet__sg">&minus;</span><span class="kt-sheet__lb">Protection package</span><span class="kt-sheet__amt">$895</span><span class="kt-sheet__nt"></span></div>
+                    <div class="kt-sheet__add kt-sheet__k1"><div class="kt-sheet__ln kt-sheet__ln--add"><span class="kt-sheet__sg">+</span><span class="kt-sheet__lb">Protection package</span><span class="kt-sheet__amt">$0</span><span class="kt-sheet__nt">removed</span></div></div>
+                    <div class="kt-sheet__ln kt-sheet__ln--rm kt-sheet__k2"><span class="kt-sheet__sg">&minus;</span><span class="kt-sheet__lb">Tax, title, registration</span><span class="kt-sheet__amt">$1,874</span><span class="kt-sheet__nt"></span></div>
+                    <div class="kt-sheet__add kt-sheet__k2"><div class="kt-sheet__ln kt-sheet__ln--add"><span class="kt-sheet__sg">+</span><span class="kt-sheet__lb">Tax, title, registration</span><span class="kt-sheet__amt">$1,806</span><span class="kt-sheet__nt">recomputed</span></div></div>
+                    <div class="kt-sheet__ln kt-sheet__ln--rm kt-sheet__ln--total kt-sheet__k3"><span class="kt-sheet__sg">&minus;</span><span class="kt-sheet__lb">Out the door</span><span class="kt-sheet__amt">$28,258</span><span class="kt-sheet__nt"></span></div>
+                    <div class="kt-sheet__add kt-sheet__k3"><div class="kt-sheet__ln kt-sheet__ln--add kt-sheet__ln--total"><span class="kt-sheet__sg">+</span><span class="kt-sheet__lb">Out the door</span><span class="kt-sheet__amt">$27,055</span><span class="kt-sheet__nt">recomputed</span></div></div>
+                  </div>
+                  <div class="sr">
+                    <table>
+                      <caption>Example deal sheet from Dealer B, each line before and after negotiation</caption>
+                      <thead><tr><th scope="col">Line</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Status</th></tr></thead>
+                      <tbody>
+                        <tr><th scope="row">Vehicle price</th><td>$24,990</td><td>$24,750</td><td>countered</td></tr>
+                        <tr><th scope="row">Doc fee</th><td>$499</td><td>$499</td><td>unchanged</td></tr>
+                        <tr><th scope="row">Protection package</th><td>$895</td><td>$0</td><td>removed</td></tr>
+                        <tr><th scope="row">Tax, title, registration</th><td>$1,874</td><td>$1,806</td><td>recomputed</td></tr>
+                        <tr><th scope="row">Out the door</th><td>$28,258</td><td>$27,055</td><td>recomputed</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <p class="kt-sheet__less kt-sheet__k4"><span>$1,203 less out the door</span></p>
+                </figure>
+              </div>
             </div>
-
-            <figcaption class="kt-sheet__summary">
-              <span class="kt-sheet__sumlabel">Recomputed out-the-door total</span>
-              <span class="kt-sheet__sumright">
-                <span class="kt-sheet__total">$27,105</span>
-                <span class="kt-sheet__badge">Under $28k limit</span>
-              </span>
-            </figcaption>
-          </figure>
-        </div>
+            <span class="kt-sheet__mark" aria-hidden="true"></span>
+          </li>
+        </ol>
       </div>
+
+      <p class="kt-sheet__foot">$199 once. The car is paid for at the dealer, never through Ambaron.</p>
     </div>
   </div>
 </section>
