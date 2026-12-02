@@ -134,6 +134,20 @@ const DevOutsideReport = z.object({
   externalId: z.string().optional(),
 });
 
+/**
+ * The headers of every answer under /a/, the approval page behind a buyer's token: a payment's
+ * approval, and the plan of first emails to dealers (docs/pass.md, "The plan and the one
+ * approval"). The page has an inline style, one form that posts to its own address, and no script.
+ */
+export const APPROVAL_PAGE_HEADERS = {
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy":
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+} as const;
+
 export function createHttpApp(deps: HttpDeps): Hono {
   const app = new Hono();
 
@@ -164,6 +178,18 @@ export function createHttpApp(deps: HttpDeps): Hono {
     const healthy = await deps.health();
     c.header("Cache-Control", "no-store");
     return c.json({ ok: healthy }, healthy ? 200 : 503);
+  });
+
+  // Every answer under /a/ is a page behind a buyer's own token, and the website's header layer
+  // leaves this path to itself (keepsItsOwnHeaders in src/site/policy.ts), because the page draws
+  // itself with an inline style. So its headers are set here, for the page, the tap's answer and
+  // every refusal alike: never kept, no referrer (the token is in the address), no script, no
+  // frame, and a form only to this site.
+  app.use("/a/*", async (c, next) => {
+    await next();
+    for (const [name, value] of Object.entries(APPROVAL_PAGE_HEADERS)) {
+      c.res.headers.set(name, value);
+    }
   });
 
   // The approval page. Code builds it from the stored approval.

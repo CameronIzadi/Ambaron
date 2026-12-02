@@ -54,9 +54,10 @@ export const FORM_TOO_LARGE = "That form is too large.";
 /**
  * The answers that keep the headers they have: the host's health check and the providers'
  * webhooks, whose callers are machines and whose answers are their own contracts; and the
- * approval page under /a/, which was not part of the website's two classes before this and
- * draws itself with an inline style the private policy would block. Only the stand-in payment
- * tool makes an approval link, and production refuses that tool (README, known limits).
+ * approval page under /a/, which draws itself with an inline style the private policy would
+ * block, and sets its own headers on every answer (APPROVAL_PAGE_HEADERS in src/http/app.ts):
+ * never kept, no referrer, no script, no frame. A buyer's approval of the plan of first emails
+ * to dealers is behind such a link (docs/pass.md), as well as the stand-in payment tool's.
  */
 function keepsItsOwnHeaders(path: string): boolean {
   return (
