@@ -697,8 +697,8 @@ describe("the grant an email to a dealer is approved with", () => {
 
   it("is the one made for the email's own kind: a reply's for a reply, a first email's for a first email", async () => {
     const s = await setUp();
-    const record = (grant: Grant, codeKind?: "first" | "follow_up") =>
-      s.scope.run((tx) =>
+    const record = (grant: Grant, codeKind?: "first" | "follow_up", asRun = false) => {
+      const work = (tx: Parameters<Parameters<Scope["run"]>[0]>[0]) =>
         s.h.ambaron.outbox.record(tx, {
           customerId: s.scope.customerId,
           kind: "email.send",
@@ -711,13 +711,20 @@ describe("the grant an email to a dealer is approved with", () => {
           },
           status: "approved",
           grant,
-        }),
-      );
+        });
+      // Code's own emails are recorded by the owner (housekeeping), a run's reply in its scope.
+      return codeKind && !asRun ? systemRun(s.h.ambaron.db, work) : s.scope.run(work);
+    };
     const wrong = "recorded as approved only with the grant made for its own kind";
     expect(await refusal(record(reply, "first"))).toContain(wrong);
     expect(await refusal(record(first))).toContain(wrong);
     expect(await refusal(record(first, "follow_up"))).toContain(wrong);
     expect((await record(first, "first")).created).toBe(true);
     expect((await record(reply)).created).toBe(true);
+    // The run role may not record one of code's own emails, whatever grant it holds: the database
+    // keeps them the owner's (actions_code_email_owner_records).
+    expect(await refusal(record(first, "first", true))).toContain(
+      "only the owner records code's own email to a dealer",
+    );
   });
 });

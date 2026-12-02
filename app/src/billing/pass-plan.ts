@@ -12,7 +12,7 @@
 // and before the first email is claimed still refunds in full.
 
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { ActionRow, Outbox, PlanRelease } from "../actions/outbox.js";
 import { OUTREACH_PLAN_DEALERS_MAX, OutreachStartPayload } from "../actions/payloads.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
@@ -72,7 +72,24 @@ export const PLAN_NOT_RELEASED = {
   notWaiting: "the plan of first emails was replaced or made void before it was released",
   passNotLive:
     "the Buying Pass was no longer live when the plan of first emails was to be released",
+  notTapped: "no link of the plan of first emails was used, so nothing was released",
 } as const;
+
+/** Whether a link of this action was used: the buyer's tap, the one thing that releases a plan. */
+async function tappedFor(tx: Tx, customerId: string, actionId: string): Promise<boolean> {
+  const [used] = await tx
+    .select({ id: approvals.id })
+    .from(approvals)
+    .where(
+      and(
+        eq(approvals.actionId, actionId),
+        eq(approvals.customerId, customerId),
+        isNotNull(approvals.usedAt),
+      ),
+    )
+    .limit(1);
+  return used !== undefined;
+}
 
 /**
  * The one line logged when the plan could not be made or sent right after a payment: the reach
@@ -156,6 +173,11 @@ export async function releasePlan(db: Db, actionId: string): Promise<PlanRelease
     if (!pass) {
       return { status: "refused", reason: PLAN_NOT_RELEASED.passNotLive };
     }
+    // Only the buyer's tap releases a plan: a link of this action that was used. The database holds
+    // every role but the owner to the same (actions_outreach_owner_records).
+    if (!(await tappedFor(tx, named.customerId, actionId))) {
+      return { status: "refused", reason: PLAN_NOT_RELEASED.notTapped };
+    }
     const [released] = await tx
       .update(passPlans)
       .set({ state: "released", releasedAt: sql`now()` })
@@ -186,6 +208,9 @@ export async function finishReleases(db: Db): Promise<number> {
         and(
           eq(passPlans.state, "waiting"),
           inArray(actions.status, ["sending", "sent", "unknown"]),
+          // Only a plan the buyer tapped: releasePlan asks the same again.
+          sql`exists (select 1 from ${approvals} where ${approvals.actionId} = ${passPlans.actionId}
+            and ${approvals.customerId} = ${passPlans.customerId} and ${approvals.usedAt} is not null)`,
         ),
       )
       .orderBy(asc(passPlans.madeAt))

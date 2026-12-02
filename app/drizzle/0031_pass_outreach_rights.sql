@@ -26,7 +26,9 @@ ALTER TABLE actions ADD CONSTRAINT actions_kind_check
 -- approval's tap and the outbox do: waiting for the tap to approved, cancelled or failed; approved
 -- to sending, failed or cancelled; sending to sent, failed or unknown; out of a finished status
 -- never. Its kind, key and payload never change, so the plan a link releases is the plan the buyer
--- was shown. The owner is read from the table itself, as for a refund.
+-- was shown. It moves to approved only once a link of it has been used: the tap marks its link used
+-- and then moves the action, in one transaction (src/approvals/service.ts), so no other role can
+-- approve a plan the buyer did not tap. The owner is read from the table itself, as for a refund.
 CREATE FUNCTION actions_outreach_owner_records() RETURNS trigger
   LANGUAGE plpgsql
   AS $$
@@ -58,12 +60,49 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'a plan of first emails moves only forward';
   END IF;
+  IF OLD.status = 'awaiting_approval' AND NEW.status = 'approved' AND NOT EXISTS (
+       SELECT FROM approvals ap
+        WHERE ap.action_id = NEW.id AND ap.customer_id = NEW.customer_id
+          AND ap.used_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'a plan of first emails is approved only by a used link of its own';
+  END IF;
   RETURN NEW;
 END
 $$;
 --> statement-breakpoint
 CREATE TRIGGER actions_outreach_owner_records BEFORE INSERT OR UPDATE ON actions
   FOR EACH ROW EXECUTE FUNCTION actions_outreach_owner_records();
+--> statement-breakpoint
+-- Code's own emails to a dealer (the first email, the follow-up and the closing note, marked by the
+-- payload's codeKind) are recorded by the owner alone, the user that migrated and owns the table:
+-- housekeeping's sending step and the recorder of a pass's end (src/billing/pass-send.ts,
+-- src/dealers/outgoing.ts). Every other role may record an email to a dealer only without one, and
+-- may never give one to an email, or change it, after it is stored: the claim lets a closing note
+-- into a closed thread, so a closing note a run wrote would get past what holds every other email.
+CREATE FUNCTION actions_code_email_owner_records() RETURNS trigger
+  LANGUAGE plpgsql
+  AS $$
+BEGIN
+  IF current_user = (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c
+                     WHERE c.oid = TG_RELID) THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.kind = 'email.send' AND (NEW.payload -> 'codeKind') IS NOT NULL THEN
+      RAISE EXCEPTION 'only the owner records code''s own email to a dealer';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF (NEW.kind = 'email.send' OR OLD.kind = 'email.send')
+     AND (NEW.payload -> 'codeKind') IS DISTINCT FROM (OLD.payload -> 'codeKind') THEN
+    RAISE EXCEPTION 'only the owner records code''s own email to a dealer';
+  END IF;
+  RETURN NEW;
+END
+$$;
+--> statement-breakpoint
+CREATE TRIGGER actions_code_email_owner_records BEFORE INSERT OR UPDATE ON actions
+  FOR EACH ROW EXECUTE FUNCTION actions_code_email_owner_records();
 --> statement-breakpoint
 -- A thread's reply and an inbound email's class gain the dealer who asks who or what Ambaron is
 -- (asked_about_ambaron). Everything else is as the dealer run's rights migration wrote it.

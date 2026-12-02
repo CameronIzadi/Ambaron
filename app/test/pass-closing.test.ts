@@ -14,7 +14,7 @@ import { dealerSuppressions, dealerThreads } from "../src/db/schema/pass.js";
 import { listings } from "../src/db/schema.js";
 import { customerScope, systemRun } from "../src/db/scope.js";
 import type { FakeDealerEmail } from "../src/dealers/fake.js";
-import { IN_CONVERSATION } from "../src/dealers/outgoing.js";
+import { closingNoteKey, IN_CONVERSATION } from "../src/dealers/outgoing.js";
 import { closingNote } from "../src/dealers/outreach-wording.js";
 import { listApp } from "./dealer-list-fixtures.js";
 import { freshDatabase, type Harness, setCard } from "./helpers.js";
@@ -247,6 +247,49 @@ describe("the closing note", () => {
       expect(await h.ambaron.outbox.dispatch(scope, id), kind).toMatchObject({
         status: "failed",
         error: DEALER_EMAIL_HELD.closed,
+      });
+    }
+    expect(fake.sent.length).toBe(before);
+  });
+
+  it("holds a closing note that is not the recorder's own: another key, or a thread not in conversation", async () => {
+    const { h, fake, buyer, threads } = await conversations(["full_quote", null]);
+    await endPassNow(h.ambaron.db, buyer);
+    const scope = customerScope(h.ambaron.db, buyer.scope.customerId);
+    const grant = allowClosingNote({
+      channelOn: true,
+      ownThread: true,
+      passEndedJustNow: true,
+      closedByThePassEnd: true,
+      inConversation: true,
+      notSuppressed: true,
+    });
+    if (!grant) {
+      throw new Error("the grant should be made");
+    }
+    const recordClosing = (threadId: string, key: string) =>
+      systemRun(h.ambaron.db, async (tx) => {
+        const { action } = await h.ambaron.outbox.record(tx, {
+          customerId: buyer.scope.customerId,
+          kind: "email.send",
+          idempotencyKey: key,
+          payload: { threadId, subject: "Re: a test", text: "Hello.", codeKind: "closing" },
+          status: "approved",
+          grant,
+        });
+        return action.id;
+      });
+    const before = fake.sent.length;
+    // A second note to the dealer in conversation, under a key that is not closingNoteKey's.
+    const talking = threads[0]?.id ?? "";
+    const otherKey = await recordClosing(talking, `another-closing-${talking}`);
+    // A note under the thread's own key, to a dealer who never answered (not in conversation).
+    const silent = threads[1]?.id ?? "";
+    const notTalking = await recordClosing(silent, closingNoteKey(silent));
+    for (const id of [otherKey, notTalking]) {
+      expect(await h.ambaron.outbox.dispatch(scope, id)).toMatchObject({
+        status: "failed",
+        error: DEALER_EMAIL_HELD.closingNote,
       });
     }
     expect(fake.sent.length).toBe(before);

@@ -47,7 +47,13 @@ import {
   startEmailReceipt,
 } from "../dealers/directory.js";
 import { lockDealerKeys } from "../dealers/locks.js";
-import { DEALER_EMAILS_PER_DAY_DEFAULT, dealerEmailFor, emailsInDay } from "../dealers/outgoing.js";
+import {
+  closingNoteKey,
+  DEALER_EMAILS_PER_DAY_DEFAULT,
+  dealerEmailFor,
+  emailsInDay,
+  IN_CONVERSATION,
+} from "../dealers/outgoing.js";
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
 import { dealerById, isSuppressed, reachOfDealer } from "../dealers/reach.js";
 import { threadById } from "../dealers/threads.js";
@@ -1266,7 +1272,7 @@ export class Outbox {
     actionId: string,
   ): Promise<string | undefined> {
     const [row] = await tx
-      .select({ kind: actions.kind, payload: actions.payload })
+      .select({ kind: actions.kind, payload: actions.payload, key: actions.idempotencyKey })
       .from(actions)
       .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
       .limit(1);
@@ -1285,7 +1291,7 @@ export class Outbox {
     // (docs/dealers.md, "The closing note"). Every other email is held as before.
     const reason =
       payload.data?.codeKind === "closing"
-        ? await this.holdClosingNote(tx, thread)
+        ? await this.holdClosingNote(tx, thread, row.key)
         : !this.deps.adapters.dealerEmail
           ? DEALER_EMAIL_HELD.off
           : thread?.status !== "open"
@@ -1320,14 +1326,17 @@ export class Outbox {
   /**
    * Why a closing note may not go now, or undefined when it may: the channel is on; the thread is
    * the buyer's (read in their scope), a dealer's, and closed with no reason of its own, so by its
-   * pass's end and by nothing else; that pass has ended, less than PASS_CLOSING_NOTE_HOURS ago on
-   * the database's clock; and neither the dealer nor its address said no. It asks for no live pass,
-   * no open thread and no room in the day's cap: those hold every other email. Under the buyer's,
-   * the dealer's and the address's locks, which holdDealerEmail took.
+   * pass's end and by nothing else; the dealer was in conversation (IN_CONVERSATION, the list the
+   * recorder uses); the action is the closing note's own for that thread (its key is
+   * closingNoteKey's), so nothing but the recorder's note is let in; that pass has ended, less than
+   * PASS_CLOSING_NOTE_HOURS ago on the database's clock; and neither the dealer nor its address said
+   * no. It asks for no live pass, no open thread and no room in the day's cap: those hold every other
+   * email. Under the buyer's, the dealer's and the address's locks, which holdDealerEmail took.
    */
   private async holdClosingNote(
     tx: Tx,
     thread: Awaited<ReturnType<typeof threadById>>,
+    key: string,
   ): Promise<string | undefined> {
     if (!this.deps.adapters.dealerEmail) {
       return DEALER_EMAIL_HELD.off;
@@ -1337,7 +1346,10 @@ export class Outbox {
       !thread.dealerId ||
       thread.counterparty !== "dealer" ||
       thread.status !== "closed" ||
-      thread.closeReason !== null
+      thread.closeReason !== null ||
+      thread.reply === null ||
+      !IN_CONVERSATION.includes(thread.reply) ||
+      key !== closingNoteKey(thread.id)
     ) {
       return DEALER_EMAIL_HELD.closingNote;
     }

@@ -19,6 +19,7 @@ import {
 import {
   type ActionStatus,
   actions,
+  approvals,
   customers,
   events,
   listings,
@@ -155,6 +156,34 @@ async function planAction(
       .returning({ id: actions.id }),
   );
   return row?.id ?? "";
+}
+
+/** A link of an action, as Approvals.create stores one: used at `usedAt` when given. */
+async function link(scope: Scope, actionId: string, usedAt: Date | null = null): Promise<string> {
+  const [row] = await owner((tx) =>
+    tx
+      .insert(approvals)
+      .values({
+        customerId: scope.customerId,
+        actionId,
+        tokenHash: unique("token-hash-"),
+        actionDigest: "digest",
+        summary: { title: "t", lines: [] },
+        expiresAt: new Date(Date.now() + 3_600_000),
+        usedAt,
+      })
+      .returning({ id: approvals.id }),
+  );
+  return row?.id ?? "";
+}
+
+/** The buyer's tap, as Approvals.redeem makes it in their scope: the link used, then the action. */
+async function tap(scope: Scope, actionId: string): Promise<void> {
+  const linkId = await link(scope, actionId);
+  await scope.run(async (tx) => {
+    await tx.update(approvals).set({ usedAt: new Date() }).where(eq(approvals.id, linkId));
+    await tx.update(actions).set({ status: "approved" }).where(eq(actions.id, actionId));
+  });
 }
 
 /** A plan made as the owner makes one: its action first, then the plan that action names. */
@@ -316,11 +345,98 @@ describe("the action that releases a plan", () => {
     expect(await refusal(move({ status: "sending" }))).toContain(
       "a plan of first emails moves only forward",
     );
-    await move({ status: "approved" });
+    // Approved only by the tap: the link used, then the action moved, in one transaction, as
+    // Approvals.redeem does it in the buyer's scope.
+    await tap(scope, actionId);
     await move({ status: "sending" });
     await move({ status: "sent" });
     expect(await refusal(move({ status: "approved" }))).toContain(
       "a finished plan of first emails is not changed",
+    );
+  });
+
+  it("is approved by no role but the owner without a used link of its own", async () => {
+    const scope = await newScope();
+    const passId = await livePass(scope);
+    const actionId = await planAction(scope, passId, randomUUID());
+    const approve = () =>
+      scope.run((tx) =>
+        tx.update(actions).set({ status: "approved" }).where(eq(actions.id, actionId)),
+      );
+    const refused = "a plan of first emails is approved only by a used link of its own";
+    // No link at all.
+    expect(await refusal(approve())).toContain(refused);
+    // A link that was never used.
+    const unused = await link(scope, actionId);
+    expect(await refusal(approve())).toContain(refused);
+    // A used link of another action of the buyer's does not count.
+    const other = await planAction(scope, passId, randomUUID());
+    await link(scope, other, new Date());
+    expect(await refusal(approve())).toContain(refused);
+    // The tap's own path: the link used, then the action approved, in one transaction.
+    await scope.run(async (tx) => {
+      await tx.update(approvals).set({ usedAt: new Date() }).where(eq(approvals.id, unused));
+      await tx.update(actions).set({ status: "approved" }).where(eq(actions.id, actionId));
+    });
+    const [row] = await owner((tx) =>
+      tx.select({ status: actions.status }).from(actions).where(eq(actions.id, actionId)),
+    );
+    expect(row?.status).toBe("approved");
+  });
+});
+
+describe("code's own email to a dealer", () => {
+  it("is recorded by the owner alone, and no other role gives an email a codeKind", async () => {
+    const scope = await newScope();
+    const passId = await livePass(scope);
+    const dealerId = await newDealer();
+    const threadRow = await thread(scope, passId, dealerId);
+    for (const codeKind of ["first", "follow_up", "closing"]) {
+      expect(
+        await refusal(
+          scope.run((tx) =>
+            tx.insert(actions).values({
+              customerId: scope.customerId,
+              kind: "email.send",
+              idempotencyKey: unique("run-code-email"),
+              payload: { threadId: threadRow.id, subject: "s", text: "t", codeKind },
+              status: "approved",
+              policyReason: "a run's own word",
+            }),
+          ),
+        ),
+      ).toContain("only the owner records code's own email to a dealer");
+    }
+    // A run's reply, with no codeKind, is the run role's to record, and it cannot be given one.
+    const [reply] = await scope.run((tx) =>
+      tx
+        .insert(actions)
+        .values({
+          customerId: scope.customerId,
+          kind: "email.send",
+          idempotencyKey: unique("run-reply"),
+          payload: { threadId: threadRow.id, subject: "s", text: "t" },
+          status: "approved",
+          policyReason: "a run's reply",
+        })
+        .returning({ id: actions.id }),
+    );
+    expect(
+      await refusal(
+        scope.run((tx) =>
+          tx
+            .update(actions)
+            .set({
+              payload: { threadId: threadRow.id, subject: "s", text: "t", codeKind: "closing" },
+            })
+            .where(eq(actions.id, reply?.id ?? "")),
+        ),
+      ),
+    ).toMatch(/permission denied|only the owner records code's own email to a dealer/);
+    // The owner records one; the run role may still move it forward, as the outbox's claim does.
+    const codeEmail = await firstEmail(scope, threadRow.id, randomUUID(), "closing");
+    await scope.run((tx) =>
+      tx.update(actions).set({ status: "sending" }).where(eq(actions.id, codeEmail)),
     );
   });
 });

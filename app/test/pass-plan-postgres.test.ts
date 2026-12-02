@@ -12,7 +12,7 @@ import { endLivePass, outreachBegun } from "../src/billing/pass-store.js";
 import type { Database } from "../src/db/client.js";
 import { lockCustomer } from "../src/db/queries.js";
 import { passes, passPlans } from "../src/db/schema/pass.js";
-import { actions, listings, searches } from "../src/db/schema.js";
+import { actions, approvals, listings, searches } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { timerSettingsFrom } from "../src/timers/settings.js";
 import { listApp, listedDealer, newBuyer } from "./dealer-list-fixtures.js";
@@ -143,13 +143,23 @@ async function approvedPlan(h: Harness) {
   if (made.kind !== "made") {
     throw new Error(made.kind);
   }
-  // The tap: the action approved, as redeem leaves it, before the outbox sends it.
-  await systemRun(database.db, (tx) =>
-    tx
+  // The tap: a link of the plan used and the action approved, as redeem leaves them, before the
+  // outbox sends it. Only a plan with a used link is released.
+  await systemRun(database.db, async (tx) => {
+    await tx.insert(approvals).values({
+      customerId,
+      actionId: made.actionId,
+      tokenHash: `tap-${randomUUID()}`,
+      actionDigest: "digest",
+      summary: { title: "t", lines: [] },
+      expiresAt: new Date(Date.now() + 3_600_000),
+      usedAt: new Date(),
+    });
+    await tx
       .update(actions)
       .set({ status: "approved" })
-      .where(and(eq(actions.id, made.actionId), eq(actions.status, "awaiting_approval"))),
-  );
+      .where(and(eq(actions.id, made.actionId), eq(actions.status, "awaiting_approval")));
+  });
   return { customerId, passId, planId: made.planId, actionId: made.actionId, scope: buyer.scope };
 }
 
