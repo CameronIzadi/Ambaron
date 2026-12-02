@@ -8,9 +8,14 @@
   max-width: 21em;
   font: 400 clamp(28px, 3.6vw, 52px) / 1.12 var(--serif);
   letter-spacing: -0.022em;
-  text-wrap: pretty;
+  /* Balanced, so the last line is never one word alone */
+  text-wrap: balance;
   color: #827e75;
 }
 .kt-say__lead {
   color: var(--ink);
+}
+/* A hyphenated word is never broken at its hyphen */
+.kt-say__nb {
+  white-space: nowrap;
 }
