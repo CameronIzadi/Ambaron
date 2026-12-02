@@ -94,6 +94,14 @@ export const MessagePayload = z.object({
     .object({ id: z.uuid(), actionId: z.uuid(), ttlMinutes: z.number().int().positive() })
     .optional(),
   /**
+   * True on a plan's approval text that code sent by itself, after a payment or from housekeeping's
+   * plans owed, and not on the one the buyer's own ask sends (docs/pass.md, "The plan and the one
+   * approval"). The outbox's claim ends it unsent when the buyer has said STOP or pacing holds them
+   * (APPROVAL_TEXT_HELD), and its link with it; the buyer's own ask brings a fresh one. It is not
+   * held for quiet hours: it answers a payment the buyer just made.
+   */
+  byItself: z.literal(true).optional(),
+  /**
    * The cars this text carries, each named by its stored row in the buyer's search
    * (docs/listings.md, rule 3). The only way a picture goes on a text: never an address, a
    * price or a mileage. Code resolves each row

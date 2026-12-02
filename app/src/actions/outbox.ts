@@ -257,6 +257,17 @@ export const DEALER_EMAIL_HELD = {
     "the dealer had answered in the thread before the follow-up was to be sent, so it was not sent",
 } as const;
 
+/**
+ * Why a plan's approval text that code sent by itself was ended unsent when its turn came
+ * (MessagePayload.byItself). Fixed words, stored as the action's error; the buyer is not told, and
+ * their own ask (send_dealer_plan) brings a fresh link.
+ */
+export const APPROVAL_TEXT_HELD = {
+  off: "unasked texts were turned off before the plan's approval text was sent, so it was not sent",
+  paced:
+    "the texting provider marked the buyer's chat critical or opted out before the plan's approval text was sent, so it was not sent",
+} as const;
+
 /** PASS_CLOSING_NOTE_HOURS's default, for an outbox built without the setting. */
 export const CLOSING_NOTE_HOURS_DEFAULT = 24;
 
@@ -691,6 +702,10 @@ export class Outbox {
       const timerHeld = await this.holdPassTimer(tx, actionId);
       if (timerHeld) {
         return { held: timerHeld };
+      }
+      const approvalHeld = await this.holdApprovalByItself(tx, scope.customerId, actionId);
+      if (approvalHeld) {
+        return { held: approvalHeld };
       }
       const money = await this.holdPassNotice(tx, scope.customerId, actionId);
       if (money === "wait") {
@@ -1479,36 +1494,98 @@ export class Outbox {
       const carried = MessagePayload.safeParse(action.payload);
       const link = carried.success ? carried.data.approval : undefined;
       if (link) {
-        // This text's own link is dead. The request stops waiting only if the buyer holds no
-        // other link for it: a later text may have delivered a fresh one.
-        const now = this.deps.clock.now();
-        await tx
-          .update(approvals)
-          .set({ expiresAt: now })
-          .where(
-            and(eq(approvals.id, link.id), isNull(approvals.usedAt), gt(approvals.expiresAt, now)),
-          );
-        const [other] = await tx
-          .select({ id: approvals.id })
-          .from(approvals)
-          .where(
-            and(
-              eq(approvals.actionId, link.actionId),
-              isNull(approvals.usedAt),
-              gt(approvals.expiresAt, now),
-            ),
-          )
-          .limit(1);
-        if (!other) {
-          await this.cancelWaiting(
-            tx,
-            link.actionId,
-            "the text with the approval link could not be sent",
-          );
-        }
+        await this.endTextsLink(tx, link);
       }
     }
     return this.recordNotice(tx, action, outcome);
+  }
+
+  /**
+   * A text with an approval link that did not go: its own link is dead, and the request stops
+   * waiting only if the buyer holds no other link for it (a later text may have delivered a fresh
+   * one).
+   */
+  private async endTextsLink(tx: Tx, link: { id: string; actionId: string }): Promise<void> {
+    const now = this.deps.clock.now();
+    await tx
+      .update(approvals)
+      .set({ expiresAt: now })
+      .where(
+        and(eq(approvals.id, link.id), isNull(approvals.usedAt), gt(approvals.expiresAt, now)),
+      );
+    const [other] = await tx
+      .select({ id: approvals.id })
+      .from(approvals)
+      .where(
+        and(
+          eq(approvals.actionId, link.actionId),
+          isNull(approvals.usedAt),
+          gt(approvals.expiresAt, now),
+        ),
+      )
+      .limit(1);
+    if (!other) {
+      await this.cancelWaiting(
+        tx,
+        link.actionId,
+        "the text with the approval link could not be sent",
+      );
+    }
+  }
+
+  /**
+   * Ends a plan's approval text that code sent by itself (MessagePayload.byItself) unsent when the
+   * buyer has said STOP or pacing holds them now (passTextsWaitOnPacing), read under the buyer's
+   * lock, and its link with it, so the plan has no live link and the buyer's own ask brings a fresh
+   * one (docs/pass.md, "The plan and the one approval"). Not held for quiet hours: it answers a
+   * payment. Any other action is left as it is.
+   */
+  private async holdApprovalByItself(
+    tx: Tx,
+    customerId: string,
+    actionId: string,
+  ): Promise<string | undefined> {
+    const [row] = await tx
+      .select({ kind: actions.kind, payload: actions.payload })
+      .from(actions)
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .limit(1);
+    const carried =
+      row?.kind === "message.send" ? MessagePayload.safeParse(row.payload) : undefined;
+    const link = carried?.success ? carried.data.approval : undefined;
+    if (!link || carried?.data?.byItself !== true) {
+      return undefined;
+    }
+    await lockCustomer(tx, customerId);
+    const [buyer] = await tx
+      .select({ timezone: customers.timezone, unaskedOffAt: customers.unaskedOffAt })
+      .from(customers)
+      .where(eq(customers.id, customerId))
+      .limit(1);
+    const now = this.deps.clock.now();
+    const reason =
+      !buyer || buyer.unaskedOffAt
+        ? APPROVAL_TEXT_HELD.off
+        : (await this.deps.passTextsWaitOnPacing?.(tx, {
+              customerId,
+              timezone: buyer.timezone ?? DEFAULT_TIMEZONE,
+              now,
+            }))
+          ? APPROVAL_TEXT_HELD.paced
+          : undefined;
+    if (!reason) {
+      return undefined;
+    }
+    const [ended] = await tx
+      .update(actions)
+      .set({ status: "failed", error: reason, updatedAt: now })
+      .where(and(eq(actions.id, actionId), eq(actions.status, "approved")))
+      .returning({ id: actions.id });
+    if (!ended) {
+      return undefined;
+    }
+    await this.endTextsLink(tx, link);
+    return reason;
   }
 
   /**

@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { APPROVAL_TEXT_HELD } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
 import { finishReleases, PLAN_NOT_RELEASED, releasePlan } from "../src/billing/pass-plan.js";
 import type { Database } from "../src/db/client.js";
@@ -184,5 +185,59 @@ describe("housekeeping's plans owed", () => {
     expect(planTexts(h, buyer)).toHaveLength(1);
     expect((await tap(h, tokenIn(planTexts(h, buyer).at(-1)))).status).toBe(200);
     expect(await planOf(h, plans[1]?.id ?? "")).toMatchObject({ state: "released" });
+  });
+});
+
+describe("the approval text code sends by itself", () => {
+  /** A plan made and its approval text recorded by itself, not yet sent. */
+  async function recordedByItself(h: Harness, buyer: PlanBuyer) {
+    const plans = plansOf(h);
+    const made = await plans.make(buyer.customerId, { asked: false });
+    if (made.kind !== "made") {
+      throw new Error(made.kind);
+    }
+    const sent = await plans.send(buyer.customerId, made.planId, { asked: false });
+    if (sent.kind !== "recorded") {
+      throw new Error(sent.kind);
+    }
+    return { ...made, textId: sent.text.id };
+  }
+
+  for (const why of ["stop", "pacing"] as const) {
+    it(`is held at the claim for ${why} after it was recorded, its link with it, and the buyer's ask brings a fresh one`, async () => {
+      const h = app();
+      const buyer = await readyBuyer(h);
+      const recorded = await recordedByItself(h, buyer);
+      if (why === "stop") {
+        await h.text(buyer.phone, "stop");
+      } else {
+        await critical(h, buyer);
+      }
+      expect(await h.ambaron.outbox.dispatch(buyer.scope, recorded.textId)).toEqual({
+        status: "failed",
+        error: why === "stop" ? APPROVAL_TEXT_HELD.off : APPROVAL_TEXT_HELD.paced,
+      });
+      expect(planTexts(h, buyer)).toEqual([]);
+      // Its plan is dead: the link ended, the action withdrawn.
+      const [link] = await linksOf(h, recorded.actionId);
+      expect(link?.expiresAt.getTime()).toBeLessThanOrEqual(h.clock.now().getTime());
+      expect(await actionOf(h, recorded.actionId)).toMatchObject({ status: "cancelled" });
+      // The buyer's own ask is not held: it answers their own text.
+      await h.text(buyer.phone, SEND_PLAN);
+      expect(planTexts(h, buyer)).toHaveLength(1);
+    });
+  }
+
+  it("is not held for quiet hours: it answers the payment", async () => {
+    const h = app();
+    const buyer = await readyBuyer(h);
+    // Recorded at 21:50 on the buyer's clock, and claimed at 22:10, in their quiet hours.
+    h.clock.advanceMinutes(11 * 60 + 50);
+    const recorded = await recordedByItself(h, buyer);
+    h.clock.advanceMinutes(20);
+    expect(await h.ambaron.outbox.dispatch(buyer.scope, recorded.textId)).toMatchObject({
+      status: "sent",
+    });
+    expect(planTexts(h, buyer)).toHaveLength(1);
   });
 });

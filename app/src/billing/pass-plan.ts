@@ -698,6 +698,8 @@ export class PassPlans {
           // The outbox starts the link's clock when this text is sent, refuses to send it once the
           // plan's action has stopped waiting, and withdraws the action if the send clearly fails.
           approval: { id: created.approvalId, actionId: action.id, ttlMinutes: created.ttlMinutes },
+          // Sent by itself: the claim holds it for STOP and pacing, which may come after this.
+          ...(options.asked ? {} : { byItself: true as const }),
         },
         status: "approved",
         grant: allowMessageToCustomer("the plan of first emails to dealers, for the buyer's tap"),
