@@ -121,11 +121,16 @@ textarea {
 }
 
 /* Layout */
-/* The column is 1240 up to a 1590px window and grows with a wider one (1480 at 1920), with the type
-   beside it, so a large screen is not a small page in a wide margin. Only the home page: the other
-   pages keep 1240. */
+/* The home page's column is 1200 wide with 120 at each side at 1440, which is Poke's and Granola's
+   exactly (round two's was 1112, the narrowest of the five pages it was set beside), and it grows
+   with a wider window to 1344 at 1920, Linear's, and no further. The type beside it grows too, so
+   a large screen is not a small page in a wide margin. The other pages keep their 1240 wrap. */
 body:has(.kt-hero) .wrap {
-  max-width: clamp(1240px, 78vw, 1480px);
+  max-width: clamp(1328px, 76.67vw, 1472px);
+}
+/* The bar keeps to the column's edges as the column grows (nav.css still narrows it once stuck) */
+body:has(.kt-hero) .kt-nav__in {
+  max-width: 1344px;
 }
 .wrap {
   max-width: 1240px;
