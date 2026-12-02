@@ -141,10 +141,21 @@ function expectNoScript(html: string, label: string): void {
   expect(html, label).not.toMatch(/<style|\sstyle=|\son[a-z]+=/i);
 }
 
-/** The cookie the answer clears, if it clears one. */
+/**
+ * Whether the answer clears the session's cookie, as a browser on an https site would take it: the
+ * __Host- name, with Max-Age=0, Path=/ and Secure, without which the browser refuses the change and
+ * keeps the cookie. An answer that sets any other cookie, or this one otherwise, clears nothing.
+ */
 function clearsCookie(response: Response): boolean {
   const set = response.headers.get("set-cookie") ?? "";
-  return set.startsWith(`${COOKIE}=;`) && /Max-Age=0/i.test(set);
+  const parts = set.split(";").map((part) => part.trim());
+  return (
+    parts[0] === `${COOKIE}=` &&
+    parts.some((part) => /^Max-Age=0$/i.test(part)) &&
+    parts.some((part) => part === "Path=/") &&
+    parts.some((part) => /^Secure$/i.test(part)) &&
+    !parts.some((part) => /^Domain=/i.test(part))
+  );
 }
 
 /** A stand-in of the deletion, for the answers a real buyer cannot reach, with every call kept. */
@@ -724,6 +735,15 @@ describe("each answer of the function", () => {
       { answer: "throw", status: 503, says: DELETE_FAILED_SENTENCE, cleared: false },
     ];
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    // Every read of a session by the account service is written into the same list as the
+    // function's calls, in the order they happen: a page written from anything but the answer
+    // would read the session again after the call.
+    const account = h.ambaron.account;
+    const readSession = account.session.bind(account);
+    const reads = vi.spyOn(account, "session").mockImplementation(async (secret) => {
+      deletions.calls.push(["session", "read"]);
+      return readSession(secret);
+    });
     for (const each of cases) {
       const label = each.answer === "throw" ? "throw" : each.answer.status;
       const b = await buyer();
@@ -733,11 +753,18 @@ describe("each answer of the function", () => {
       expect(answer.status, label).toBe(each.status);
       expectPrivate(answer, label);
       expect(clearsCookie(answer), label).toBe(each.cleared);
+      if (!each.cleared) {
+        expect(answer.headers.get("set-cookie"), label).toBeNull();
+      }
       const html = await answer.text();
       expectNoScript(html, label);
       expect(html, label).toContain(each.says);
-      // The customer the function was asked about is the session's.
-      expect(deletions.calls, label).toEqual([["deleteBuyer", b.customerId]]);
+      // One read of the session, before the call, and nothing after it; the customer the function
+      // was asked about is the session's.
+      expect(deletions.calls, label).toEqual([
+        ["session", "read"],
+        ["deleteBuyer", b.customerId],
+      ]);
       if (each.cleared) {
         expect(html, label).not.toMatch(/>Account<\/a>/);
       } else {
@@ -750,6 +777,7 @@ describe("each answer of the function", () => {
         expect(html).toContain('href="/account/delete">Try again</a>');
       }
     }
+    reads.mockRestore();
     // The throw is logged as one fixed line with the error's class, never its words.
     expect(logged.mock.calls).toEqual([["account: POST /account/delete failed (Error)"]]);
     logged.mockRestore();
