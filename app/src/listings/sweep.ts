@@ -53,6 +53,8 @@ export class ListingSweep {
       // one a dealer of a plan not yet ended is to be, or was, emailed about, and one an open
       // dealer thread of a live pass names. Its first email, its follow-up and its closing note name
       // it from the row. Once the pass is no longer live, the ordinary rule applies from that day.
+      // Live by the database's clock, its end not passed, whether or not housekeeping has ended the
+      // pass's row yet.
       const deleted = await tx
         .delete(listings)
         .where(
@@ -63,11 +65,11 @@ export class ListingSweep {
               join ${passes} s on s.id = p.pass_id and s.customer_id = p.customer_id
               where r.customer_id = ${listings.customerId} and r.listing_id = ${listings.id}
                 and r.state in ('planned', 'asked') and p.state in ('waiting', 'released')
-                and s.status = 'live')`,
+                and s.status = 'live' and s.ends_at > now())`,
             sql`not exists (select 1 from ${dealerThreads} t
               join ${passes} s on s.id = t.pass_id and s.customer_id = t.customer_id
               where t.customer_id = ${listings.customerId} and t.listing_id = ${listings.id}
-                and t.status = 'open' and s.status = 'live')`,
+                and t.status = 'open' and s.status = 'live' and s.ends_at > now())`,
           ),
         )
         .returning({ id: listings.id });

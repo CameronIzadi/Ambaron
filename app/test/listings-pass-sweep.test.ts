@@ -91,4 +91,38 @@ describe("the listings sweep", () => {
     );
     expect(kept?.id).toBe(planned[0]?.listingId);
   });
+
+  it("keeps nothing for a pass past its end on the database's clock whose row still says live", async () => {
+    const { h } = app();
+    const buyer = await passBuyer(h);
+    const planned = await members(h, buyer, 2);
+    const plan = await storePlan(h, buyer, planned);
+    // One car only planned, one in an open thread: both exceptions are asked.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .update(passPlanDealers)
+        .set({ state: "not_asked", reason: "wave_full", decidedAt: sql`now()` })
+        .where(eq(passPlanDealers.id, plan.rows[0]?.id ?? "")),
+    );
+    await send(h);
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.execute(sql`update listings set expires_at = ${new Date(h.clock.now().getTime() - 86_400_000).toISOString()}::timestamptz
+        where customer_id = ${buyer.scope.customerId}`),
+    );
+    // The pass's end has passed; housekeeping has not ended its row.
+    await systemRun(h.ambaron.db, (tx) =>
+      tx.execute(
+        sql`update passes set starts_at = now() - interval '90 days', ends_at = now() - interval '1 minute'
+          where id = ${buyer.passId}`,
+      ),
+    );
+    await h.ambaron.listingSweep.run();
+    const left = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ id: listings.id })
+        .from(listings)
+        .where(eq(listings.customerId, buyer.scope.customerId)),
+    );
+    expect(left).toEqual([]);
+  });
 });
