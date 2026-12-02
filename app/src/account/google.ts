@@ -354,17 +354,13 @@ export function googleDoor(flow: GoogleFlow | undefined, account: Account): Goog
       on();
       return account.googleSignIn(proof);
     },
-    ask: async (session, proof) => {
+    connect: async (session, proof) => {
       on();
-      return account.googleAsk(session, proof);
+      return account.googleConnect(session, proof);
     },
-    allow: async (input) => {
+    disconnect: async (input) => {
       on();
-      return account.googleAllow(input);
-    },
-    remove: async (input) => {
-      on();
-      return account.googleRemove(input);
+      return account.googleDisconnect(input);
     },
   };
 }

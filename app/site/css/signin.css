@@ -251,6 +251,22 @@
 .kt-signin__ways > .kt-signin__small {
   margin-top: 20px;
 }
+/* One step left for a signed-in Google account: the address it is signed in with, wrapped inside the
+   column however long; the lead's second paragraph close under the first; then, after the ways, the
+   link back to the account and Sign out, drawn as the account page's */
+.kt-signin__address {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.kt-signin__lead--next {
+  margin-top: 8px;
+}
+.kt-signin__continue {
+  margin-top: 24px;
+}
+.kt-signin__signout {
+  margin-top: 16px;
+}
 
 /* a phone already has its messages app: the button first and full width, then the written-out text, then
    the code for a computer */

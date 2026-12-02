@@ -6,12 +6,13 @@
 // Every word is fixed here, and every value that is not (the number, the email, the address of a
 // Google link, the searches and the cars, which came from a listings provider) goes through
 // escapeHtml. The page is a plain function of its view (src/account/account-view.ts), of what
-// billing stored of the buyer's Plus (PlanBilling) and of the buyer's Google link (GoogleLinkView).
-// It changes nothing itself: its forms are the switch, signing out, the plan's buttons (Get Plus,
-// Cancel Plus, Keep Plus), each a plain POST with the session's form token to a route that asks the
-// payment provider (src/http/account.ts), and the Google link's Connect Google, Allow, Remove and
-// Disconnect (src/http/google.ts), each naming the link it acts on. "Change card" is a link to the
-// card page. The <details> that opens "Cancel Plus" needs no script.
+// billing stored of the buyer's Plus (PlanBilling) and of the buyer's Google account
+// (GoogleAccountView). It changes nothing itself: its forms are the switch, signing out, the
+// plan's buttons (Get Plus, Cancel Plus, Keep Plus), each a plain POST with the session's form
+// token to a route that asks the payment provider (src/http/account.ts), and Disconnect
+// (src/http/google.ts), which names the Google account it acts on. "Change card" is a link to the
+// card page, and "Connect Google" a link to the start of Google's flow, as the forms' "Continue
+// with Google" is. The <details> that opens "Cancel Plus" needs no script.
 
 import type { PlanBilling } from "../billing/plan-management.js";
 import { escapeHtml } from "../site/html.js";
@@ -19,7 +20,8 @@ import { sitePage } from "../site/layout.js";
 import { PAGE_PATHS } from "../site/parts.js";
 import { DEFAULT_TIMEZONE } from "../timers/settings.js";
 import type { AccountFacts, PlanFacts, SearchFacts, ShownCar } from "./account-view.js";
-import type { GoogleLinkView } from "./google-types.js";
+import type { GoogleAccountView } from "./google-types.js";
+import { GOOGLE_START } from "./pages.js";
 
 export interface AccountView extends AccountFacts {
   /** What every form on the page carries back: the session's form token. */
@@ -27,15 +29,11 @@ export interface AccountView extends AccountFacts {
   /** What the payment provider said of the buyer's Plus when last asked, as stored. */
   billing: PlanBilling;
   /**
-   * The buyer's Google link, for the Sign-in row and the email's tag: "off" while Google sign-in is
-   * off, or when the link could not be read.
+   * The buyer's Google account, for the Sign-in row and the email's tag: "off" while Google
+   * sign-in is off, or when it could not be read. The row is the same whichever way the session
+   * the page is drawn for started.
    */
-  google: GoogleLinkView;
-  /**
-   * True when "Continue with Google" started the session the page is drawn for. Such a session
-   * may not allow a Google link, so a pending one is shown with no Allow button.
-   */
-  googleSession: boolean;
+  google: GoogleAccountView;
 }
 
 /** The answer of planBilling when payments are off: the page offers nothing that needs them. */
@@ -416,63 +414,36 @@ function privacyGroup(on: boolean, token: string): string {
 /** The Sign-in row's words while Google sign-in is off or not connected. */
 export const SIGNIN_BY_LINK = "A link texted to your phone";
 
-/** The pending link's first sentence, the address escaped by the caller. */
-export function googlePendingSentence(email: string): string {
-  return `Google sign-in as ${email} is waiting for you to allow it.`;
-}
-/** The pending link's second sentence, in a session a texted link started. */
-export const GOOGLE_ALLOW_WARNING =
-  "Allow it only if that Google account is yours. Anyone who can sign in to it will be able to sign in here.";
-/** The pending link's second sentence in a session Google started, which may not allow it. */
-export const GOOGLE_ALLOW_BY_TEXT = "To allow it, sign in with a link texted to your phone.";
-
-/** The allowed link's words, the address escaped by the caller. */
-export function googleAllowedLine(email: string): string {
+/** The connected Google account's words, the address escaped by the caller. */
+export function googleConnectedLine(email: string): string {
   return `Google (${email}), or a link texted to your phone`;
 }
 
 /**
  * Whether the email is shown "Verified by Google", worked out when the page is read and stored
- * nowhere: exactly when the buyer's Google link is allowed, Google is authoritative for the
- * link's address, and that address is the card's, compared without regard to case. Nothing
- * writes the card's own email_verified for this, and the page does not read it.
+ * nowhere: exactly when the buyer has a connected Google account, Google is authoritative for its
+ * address, and that address is the card's, compared without regard to case. Nothing writes the
+ * card's own email_verified for this, and the page does not read it.
  */
-export function verifiedByGoogle(email: string | undefined, google: GoogleLinkView): boolean {
+export function verifiedByGoogle(email: string | undefined, google: GoogleAccountView): boolean {
   return (
     email !== undefined &&
-    google.state === "allowed" &&
+    google.state === "connected" &&
     google.authoritative &&
     google.email.toLowerCase() === email.toLowerCase()
   );
 }
 
 /**
- * A form of one button for the Sign-in row, posting the session's form token and, for a link's
- * own forms, the link's id, so that a form drawn for one link never acts on another.
+ * The Sign-in row, by the buyer's Google account (GoogleAccountView, read as the owner through
+ * Account.googleAccountOf for the session's customer). Its block carries `id="signin"`, where the
+ * Google routes send the buyer back to. The name is on the left and the value and its one control
+ * on the right, as in every other row; the address is data, escaped, and wraps inside the value.
+ * Connect Google is a link, not a form: it only starts Google's flow, and nothing is tied until
+ * Google proves the account and the start's own session finishes it. Disconnect names the
+ * account the page showed, so a form drawn for one account never acts on another.
  */
-function googleForm(
-  action: string,
-  words: string,
-  token: string,
-  linkId: string | undefined,
-  primary: boolean,
-): string {
-  const link =
-    linkId === undefined ? "" : `\n<input type="hidden" name="link" value="${escapeHtml(linkId)}">`;
-  return `<form class="kt-account__actform" method="post" action="${action}">
-<input type="hidden" name="form" value="${token}">${link}
-<button class="btn${primary ? "" : " btn--line"} btn--sm" type="submit">${words}</button>
-</form>`;
-}
-
-/**
- * The Sign-in row, by the state of the buyer's Google link (GoogleLinkView, read as the owner
- * through Account.googleLinkOf for the session's customer). Its block carries `id="signin"`, where
- * the Google routes send the buyer back to. The name is on the left and the value, the sentences
- * and the buttons on the right, as in every other row; the address is data, escaped, and wraps
- * inside the value.
- */
-function signInRow(google: GoogleLinkView, token: string, googleSession: boolean): string {
+function signInRow(google: GoogleAccountView, token: string): string {
   const open = '<div class="kt-account__row kt-account__row--stack" id="signin">';
   const name = '<p class="kt-account__name">Sign-in</p>';
   switch (google.state) {
@@ -482,30 +453,18 @@ ${name}
 <span class="kt-account__value">${SIGNIN_BY_LINK}</span>
 </div>`;
     case "none":
-      // Offered only to a session a texted link started: a Google session has a link already.
       return `${open}
 ${name}
-<span class="kt-account__right"><span class="kt-account__value">${SIGNIN_BY_LINK}</span>${googleSession ? "" : googleForm("/account/google/connect", "Connect Google", token, undefined, false)}</span>
+<span class="kt-account__right"><span class="kt-account__value">${SIGNIN_BY_LINK}</span><a class="btn btn--line btn--sm" href="${GOOGLE_START.connect}">Connect Google</a></span>
 </div>`;
-    case "pending": {
-      const allow = googleSession
-        ? ""
-        : `${googleForm("/account/google/allow", "Allow", token, google.id, true)}\n`;
+    case "connected":
       return `${open}
 ${name}
-<div class="kt-account__text">
-<p class="kt-account__desc kt-account__email">${escapeHtml(googlePendingSentence(google.email))}</p>
-<p class="kt-account__desc">${googleSession ? GOOGLE_ALLOW_BY_TEXT : GOOGLE_ALLOW_WARNING}</p>
-<div class="kt-account__acts">
-${allow}${googleForm("/account/google/remove", "Remove", token, google.id, false)}
-</div>
-</div>
-</div>`;
-    }
-    case "allowed":
-      return `${open}
-${name}
-<span class="kt-account__right"><span class="kt-account__value kt-account__email">${escapeHtml(googleAllowedLine(google.email))}</span>${googleForm("/account/google/remove", "Disconnect", token, google.id, false)}</span>
+<span class="kt-account__right"><span class="kt-account__value kt-account__email">${escapeHtml(googleConnectedLine(google.email))}</span><form class="kt-account__actform" method="post" action="/account/google/disconnect">
+<input type="hidden" name="form" value="${token}">
+<input type="hidden" name="account" value="${escapeHtml(google.id)}">
+<button class="btn btn--line btn--sm" type="submit">Disconnect</button>
+</form></span>
 </div>`;
   }
 }
@@ -529,7 +488,7 @@ function accountGroup(view: AccountView, token: string): string {
 <p class="kt-account__name">Email</p>
 ${email}
 </div>
-${signInRow(view.google, token, view.googleSession)}
+${signInRow(view.google, token)}
 <form class="kt-account__row" method="post" action="/signout">
 <input type="hidden" name="form" value="${token}">
 <span><button type="submit" class="btn btn--line btn--sm">Sign out</button></span>

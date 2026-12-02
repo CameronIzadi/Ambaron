@@ -11,11 +11,13 @@ import { BlockList, isIP } from "node:net";
 import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { accountPage, BILLING_OFF } from "../account/account-page.js";
-import type { GoogleDoor, GoogleLinkView } from "../account/google-types.js";
+import type { GoogleAccountView, GoogleDoor } from "../account/google-types.js";
 import {
   deadLinkPage,
+  googlePhoneStepPage,
   linkPage,
   refusedPage,
+  type SignUpDone,
   signInAskedPage,
   signInForm,
   signInStylesheet,
@@ -44,12 +46,19 @@ import {
   type Session,
   SIGNIN_LINK_PATH,
   type SignUpResult,
+  type Visitor,
 } from "../account/service.js";
 import { signUpText } from "../account/signups.js";
 import { waitlistDocument, waitlistFullPage } from "../account/waitlist-pages.js";
 import type { PlanChangeOutcome, PlanManagement } from "../billing/plan-management.js";
 import { CARD_CSP, fromThisSite, PRIVATE_CSP, registerPagePath } from "../site/policy.js";
-import { clearGoogleCookie, GOOGLE_OFF, googleRouteFailedLine, registerGoogle } from "./google.js";
+import {
+  clearGoogleCookie,
+  GOOGLE_OFF,
+  googleRouteFailedLine,
+  isPrefetch,
+  registerGoogle,
+} from "./google.js";
 
 export interface AccountHttpDeps {
   account: Account;
@@ -243,14 +252,15 @@ async function formField(c: Context, name: string): Promise<string | undefined> 
 }
 
 /**
- * The "One step left" page for a sign-up's code. POST /signup answers with it, and so does taking
- * an invitation from the waitlist (src/http/waitlist.ts), which makes an ordinary sign-up.
+ * What "One step left" shows for a sign-up's code: the prepared text, the line's number, the
+ * address that opens the visitor's messages app, the QR code's contents, and whether the visitor
+ * is on a phone. The same for a typed sign-up's code and for a signed-in Google account's.
  */
-export function answerSignUpDone(
+function signUpDoneFor(
   c: Context,
   deps: Pick<AccountHttpDeps, "lineNumber">,
   code: string,
-): Response | Promise<Response> {
+): SignUpDone {
   const text = signUpText(code);
   // The two ways a prepared text is written into an sms: address. Android takes ?body=
   // and iPhone and Mac take &body=, so the one that fits the visitor's device is used.
@@ -269,7 +279,19 @@ export function answerSignUpDone(
         scan: signUpQrContent(deps.lineNumber, text),
       }
     : undefined;
-  return c.html(signUpDonePage({ text, line, onPhone }));
+  return { text, line, onPhone };
+}
+
+/**
+ * The "One step left" page for a sign-up's code. POST /signup answers with it, and so does taking
+ * an invitation from the waitlist (src/http/waitlist.ts), which makes an ordinary sign-up.
+ */
+export function answerSignUpDone(
+  c: Context,
+  deps: Pick<AccountHttpDeps, "lineNumber">,
+  code: string,
+): Response | Promise<Response> {
+  return c.html(signUpDonePage(signUpDoneFor(c, deps, code)));
 }
 
 /** Adds the website's routes to the app. */
@@ -280,10 +302,29 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   // Path=/ and names no domain, so no other site under the same name can set it.
   const cookieName = secure ? "__Host-ambaron_session" : "ambaron_session";
 
+  /** Who the browser's cookie names: a buyer, or a signed-in Google account with no phone yet. */
+  const visitorOf = (c: Context): Promise<Visitor | undefined> =>
+    deps.account.visitor(getCookie(c, cookieName));
+
+  /** The buyer's session the cookie names. A Google account with no phone yet has none. */
   const sessionOf = (c: Context): Promise<Session | undefined> =>
     deps.account.session(getCookie(c, cookieName));
 
-  /** The session's cookie, set the one way: by the texted link's tap and by an allowed Google account. */
+  /**
+   * The buyer's session for a route under /account other than the page itself, or where the
+   * browser goes instead: a signed-in Google account with no phone yet back to /account, whose one
+   * page is "One step left"; anyone else to sign in.
+   */
+  const buyerOr = async (c: Context): Promise<Session | Response> => {
+    const session = await sessionOf(c);
+    if (session) {
+      return session;
+    }
+    // Asked only when there is no buyer's session: whether the cookie is a Google account's.
+    return c.redirect((await visitorOf(c)) ? "/account" : "/signin", 303);
+  };
+
+  /** The session's cookie, set the one way: by the texted link's tap and by "Continue with Google". */
   const setSession = (c: Context, secret: string): void => {
     setCookie(c, cookieName, secret, {
       httpOnly: true,
@@ -297,10 +338,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   const google = deps.google ?? GOOGLE_OFF;
   const forms = { google: google.enabled };
 
-  /**
-   * A sign-up that was accepted or held, answered the one way whether its address was typed or
-   * proved by Google: "One step left", the waitlist's page, or the limit's page.
-   */
+  /** A typed sign-up that was accepted or held: "One step left", the waitlist's page, or the limit's page. */
   const answerSignUp = (
     c: Context,
     result: Exclude<SignUpResult, { ok: false; reason: "email" }>,
@@ -384,7 +422,11 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   });
 
   app.get("/account", async (c) => {
-    const session = await sessionOf(c);
+    const visitor = await visitorOf(c);
+    if (visitor?.kind === "google") {
+      return googleStep(c, visitor);
+    }
+    const session = visitor?.session;
     const view = session ? await deps.account.settings(session.customerId) : undefined;
     if (!session || !view) {
       return c.redirect("/signin", 303);
@@ -397,12 +439,12 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     } catch (error) {
       console.error(planRouteFailedLine("GET /account", error));
     }
-    // The buyer's Google link, read as the owner for the session's customer. If it cannot be read
-    // the row offers only the texted link, which is always true, and nothing to press.
-    let googleLink: GoogleLinkView = { state: "off" };
+    // The buyer's Google account, read as the owner for the session's customer. If it cannot be
+    // read the row offers only the texted link, which is always true, and nothing to press.
+    let googleAccount: GoogleAccountView = { state: "off" };
     if (google.enabled) {
       try {
-        googleLink = await deps.account.googleLinkOf(session.customerId);
+        googleAccount = await deps.account.googleAccountOf(session.customerId);
       } catch (error) {
         console.error(googleRouteFailedLine("GET /account", error));
       }
@@ -411,12 +453,39 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
       accountPage({
         ...view,
         billing,
-        google: googleLink,
-        googleSession: !session.byTextedLink,
+        google: googleAccount,
         formToken: session.formToken,
       }),
     );
   });
+
+  /**
+   * /account for a signed-in Google account with no phone yet: "One step left", with a code made
+   * for this load of the page. A HEAD or a prefetch makes no code. When the account was tied a
+   * moment ago, the page is loaded again, as the buyer's.
+   */
+  const googleStep = async (
+    c: Context,
+    visitor: Extract<Visitor, { kind: "google" }>,
+  ): Promise<Response> => {
+    if (c.req.method === "HEAD") {
+      return c.body(null, 200);
+    }
+    if (isPrefetch(c)) {
+      return c.body(null, 204);
+    }
+    const step = await deps.account.googlePhoneStep(visitor.accountId);
+    if (step === undefined) {
+      return c.redirect("/account", 303);
+    }
+    return c.html(
+      googlePhoneStepPage({
+        ...signUpDoneFor(c, deps, step.code),
+        email: step.email,
+        formToken: visitor.formToken,
+      }),
+    );
+  };
 
   /**
    * A POST of the plan's: a session, then the session's form token, then the work. The customer is
@@ -430,9 +499,9 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     work: (c: Context, customerId: string) => Promise<Response>,
   ): ((c: Context) => Promise<Response>) => {
     return async (c) => {
-      const session = await sessionOf(c);
-      if (!session) {
-        return c.redirect("/signin", 303);
+      const session = await buyerOr(c);
+      if (session instanceof Response) {
+        return session;
       }
       if (!deps.account.formTokenMatches(session, await formField(c, "form"))) {
         return c.html(refusedPage("/account"), 403);
@@ -513,9 +582,9 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   // now, so the account page shows Plus at once when it was paid for; the provider's own delivery
   // does the same, so an ask that fails here loses nothing.
   app.get("/account/plus/done", async (c) => {
-    const session = await sessionOf(c);
-    if (!session) {
-      return c.redirect("/signin", 303);
+    const session = await buyerOr(c);
+    if (session instanceof Response) {
+      return session;
     }
     try {
       await deps.plans.refresh(session.customerId);
@@ -532,9 +601,9 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     if (new URL(c.req.url).pathname !== CARD_PATH) {
       return c.redirect(CARD_PATH, 303);
     }
-    const session = await sessionOf(c);
-    if (!session) {
-      return c.redirect("/signin", 303);
+    const session = await buyerOr(c);
+    if (session instanceof Response) {
+      return session;
     }
     if (c.req.method === "HEAD") {
       // A HEAD carries no page, so no card set-up is made at the provider for it.
@@ -604,9 +673,9 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   );
 
   app.post("/account/improve", async (c) => {
-    const session = await sessionOf(c);
-    if (!session) {
-      return c.redirect("/signin", 303);
+    const session = await buyerOr(c);
+    if (session instanceof Response) {
+      return session;
     }
     const use = await formField(c, "use");
     if (
@@ -622,11 +691,14 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
   });
 
   app.post("/signout", async (c) => {
-    const session = await sessionOf(c);
-    if (!session) {
+    // A buyer's session or a signed-in Google account's: both carry the form token of their own
+    // session's secret, and signing out ends that one session.
+    const visitor = await visitorOf(c);
+    if (!visitor) {
       return c.redirect("/", 303);
     }
-    if (!deps.account.formTokenMatches(session, await formField(c, "form"))) {
+    const formToken = visitor.kind === "buyer" ? visitor.session.formToken : visitor.formToken;
+    if (!deps.account.formTokenMatches({ formToken }, await formField(c, "form"))) {
       return c.html(refusedPage("/account"), 403);
     }
     await deps.account.signOut(getCookie(c, cookieName));
@@ -638,7 +710,7 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     return c.redirect("/", 303);
   });
 
-  // "Continue with Google", with the session, its cookie and the sign-up's answer shared from here.
+  // "Continue with Google", with the session and its cookie shared from here.
   registerGoogle(app, {
     door: google,
     account: deps.account,
@@ -646,7 +718,5 @@ export function registerAccount(app: Hono, deps: AccountHttpDeps): void {
     secure,
     sessionOf,
     setSession,
-    visitorAddress: (c) => clientAddress(c, deps.clientAddressHeader, unread),
-    answerSignUp,
   });
 }

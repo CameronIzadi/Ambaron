@@ -1,33 +1,29 @@
 // "Continue with Google": the routes that start Google's flow, take the browser back from it, and
-// connect, allow or remove a buyer's Google link from the account page (docs/account.md, "Signing in
-// with Google"). They reach the flow and the account's side of it only through GoogleDoor
+// disconnect a buyer's Google account from the account page (docs/account.md, "Signing in with
+// Google"). They reach the flow and the account's side of it only through GoogleDoor
 // (src/account/google-types.ts), and are registered from src/http/account.ts, which hands them the
-// session, the session's cookie and the sign-up's answer, so that each is the same code the texted
-// link and the typed sign-up use.
+// session and the session's cookie, so that each is the same code the texted link uses.
 //
-// Every page here is a private page with no script (src/site/policy.ts). Two answers lead off the
-// site, and both to the door's own address exactly: the sign-in's and sign-up's start, a redirect,
-// and the connect's page, one plain link, since a redirect after a form's POST would be held by the
-// page's form-action. The return from Google is a GET that can sign someone in: the one stated
-// exception to "only a button's POST uses something up", because only the browser that holds the
-// cookie set at the start can finish it. Nothing of the return's query (the code, the state) is
-// logged or written into a page, and every answer of the callback is a redirect or a page with no
-// link that carries it.
+// Every page here is a private page with no script (src/site/policy.ts). One answer leads off the
+// site, to the door's own address exactly: the start's redirect, for the sign-in and sign-up pages'
+// "Continue with Google" and for the account page's "Connect Google" alike. The return from Google
+// is a GET that can sign someone in: the one stated exception to "only a button's POST uses
+// something up", because only the browser that holds the cookie set at the start can finish it.
+// Nothing of the return's query (the code, the state) is logged or written into a page, and every
+// answer of the callback is a redirect or a page with no link that carries it.
 
 import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { GOOGLE_COOKIE_LIFE_MS, googleCookieName } from "../account/google.js";
-import {
-  googleConnectPage,
-  googleFailedPage,
-  googleHasLinkPage,
-  googleNotConnectedPage,
-  googlePendingPage,
-  googleTakenPage,
-} from "../account/google-pages.js";
-import type { GoogleDoor, GoogleProof, GoogleSignInAnswer } from "../account/google-types.js";
+import { googleFailedPage, googleTakenPage } from "../account/google-pages.js";
+import type {
+  GoogleConnectSession,
+  GoogleDoor,
+  GoogleIntent,
+  GoogleSignInAnswer,
+} from "../account/google-types.js";
 import { refusedPage } from "../account/pages.js";
-import type { Account, Session, SignUpResult } from "../account/service.js";
+import type { Account, Session } from "../account/service.js";
 import { registerPagePath } from "../site/policy.js";
 
 /** The door when Google sign-in is off: nothing is drawn and every route answers 404. */
@@ -35,20 +31,19 @@ export const GOOGLE_OFF: GoogleDoor = {
   enabled: false,
   start: () => Promise.reject(new Error("Google sign-in is off")),
   finish: () => Promise.resolve({ kind: "failed", cookie: "clear" }),
-  signIn: (): Promise<GoogleSignInAnswer> => Promise.resolve({ kind: "unknown" }),
-  ask: () => Promise.reject(new Error("Google sign-in is off")),
-  allow: () => Promise.resolve(false),
-  remove: () => Promise.resolve(false),
+  signIn: (): Promise<GoogleSignInAnswer> => Promise.reject(new Error("Google sign-in is off")),
+  connect: () => Promise.reject(new Error("Google sign-in is off")),
+  disconnect: () => Promise.resolve(false),
 };
 
-/** Where connecting, allowing and removing a link send the buyer back to. */
+/** Where connecting and disconnecting send the buyer back to: the account page's Sign-in row. */
 export const GOOGLE_DONE = "/account#signin";
 
-/** The account page's POST that starts a connect. There is no GET that starts one. */
-export const GOOGLE_CONNECT_PATH = "/account/google/connect";
+/** The account page's POST that disconnects the buyer's Google account. */
+export const GOOGLE_DISCONNECT_PATH = "/account/google/disconnect";
 
-/** A link's id as the account page's forms carry it. Anything else changes nothing. */
-const LINK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A Google account's id as the Disconnect form carries it. Anything else changes nothing. */
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The one line logged when a call of these routes throws. It names the route as written here and
@@ -77,9 +72,9 @@ export function clearGoogleCookie(c: Context, baseUrl: string): void {
 
 /**
  * A request the browser made ahead of the visitor, to have the page ready: a prefetch says so in
- * Sec-Purpose (or the older Purpose). Nothing is started, finished, set or cleared for one.
+ * Sec-Purpose (or the older Purpose). Nothing is started, finished, set, cleared or made for one.
  */
-function isPrefetch(c: Context): boolean {
+export function isPrefetch(c: Context): boolean {
   return [c.req.header("sec-purpose"), c.req.header("purpose")].some(
     (value) => value !== undefined && /prefetch/i.test(value),
   );
@@ -101,22 +96,15 @@ export interface GoogleHttpDeps {
   baseUrl: string;
   /** Whether the site is https: the cookie is Secure and __Host- exactly then. */
   secure: boolean;
-  /** The session the browser's cookie names, if any. */
+  /** The buyer's session the browser's cookie names, if any: never a Google account's with no phone. */
   sessionOf: (c: Context) => Promise<Session | undefined>;
   /** Sets the session's cookie exactly as the texted link's tap does. */
   setSession: (c: Context, secret: string) => void;
-  /** The visitor's network address, for the sign-up limit, as POST /signup reads it. */
-  visitorAddress: (c: Context) => string | undefined;
-  /** Answers a sign-up's result exactly as POST /signup answers a typed address that was accepted. */
-  answerSignUp: (
-    c: Context,
-    result: Exclude<SignUpResult, { ok: false; reason: "email" }>,
-  ) => Response | Promise<Response>;
 }
 
-/** The intents a start GET may name, read from `?for=`. Anything else, connect among it, is a 404. */
-function intentOf(value: string | undefined): "signin" | "signup" | undefined {
-  return value === "signin" || value === "signup" ? value : undefined;
+/** The intents a start GET may name, read from `?for=`. Anything else is a 404. */
+function intentOf(value: string | undefined): GoogleIntent | undefined {
+  return value === "signin" || value === "signup" || value === "connect" ? value : undefined;
 }
 
 /** Adds the Google routes. With the door off no route is added, so each answers the app's 404. */
@@ -143,60 +131,10 @@ export function registerGoogle(app: Hono, deps: GoogleHttpDeps): void {
     deleteCookie(c, cookieName, flowCookieOptions(secure));
   };
 
-  /** The sign-in or sign-up page's button, once Google proved an account. */
-  const signInOrUp = async (
-    c: Context,
-    intent: "signin" | "signup",
-    proof: GoogleProof,
-  ): Promise<Response> => {
-    const answer = await door.signIn(proof);
-    switch (answer.kind) {
-      case "session":
-        deps.setSession(c, answer.secret);
-        return c.redirect("/account", 303);
-      case "pending":
-        return c.html(googlePendingPage());
-      case "unknown": {
-        if (intent === "signin") {
-          return c.html(googleNotConnectedPage());
-        }
-        // An ordinary sign-up, under the same cap, waitlist and limits as a typed one, whose
-        // address came from Google. The address Google proved is never matched against anyone's.
-        const result = await deps.account.signUpWithGoogle(proof, deps.visitorAddress(c));
-        if (!result.ok && result.reason === "email") {
-          // Google's address (or its id) did not pass the sign-up's checks: nothing was stored, and
-          // the page says only that Google did not sign the visitor in.
-          return c.html(googleFailedPage(), 400);
-        }
-        return deps.answerSignUp(c, result);
-      }
-    }
-  };
-
-  /**
-   * A form of the Sign-in row: a session, then its form token, then the link's id the form names.
-   * Whatever the work finds, the buyer goes back to the row, which shows the link as it is now.
-   */
-  const linkPost =
-    (work: (session: Session, linkId: string) => Promise<boolean>) => async (c: Context) => {
-      const session = await deps.sessionOf(c);
-      if (!session) {
-        return c.redirect("/signin", 303);
-      }
-      const body = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
-      if (!deps.account.formTokenMatches(session, body.form)) {
-        return c.html(refusedPage("/account"), 403);
-      }
-      const linkId = body.link;
-      if (typeof linkId === "string" && LINK_ID.test(linkId)) {
-        await work(session, linkId);
-      }
-      return c.redirect(GOOGLE_DONE, 303);
-    };
-
-  // A GET on purpose: the button is a plain link, and a form's POST could not be followed by a
+  // A GET on purpose: every button is a plain link, and a form's POST could not be followed by a
   // redirect to Google under the pages' form-action 'self'. Starting changes nothing of anyone's,
-  // and it is refused when the browser says another site sent it here or that it is a prefetch.
+  // and it is refused when the browser says another site sent it here or that it is a prefetch:
+  // that matters most for a connect, which another site must never start in a buyer's session.
   app.get("/auth/google/start", async (c) => {
     const intent = intentOf(c.req.query("for"));
     if (intent === undefined) {
@@ -214,9 +152,27 @@ export function registerGoogle(app: Hono, deps: GoogleHttpDeps): void {
       // Another site cannot start a flow in this browser: the visitor presses the button here.
       return c.redirect("/signin", 303);
     }
+    let connect: GoogleConnectSession | undefined;
+    if (intent === "connect") {
+      // A buyer's own session, and only one with no Google account yet: one a customer, never
+      // replaced. The flow is bound to this very session, which alone may finish it.
+      const session = await deps.sessionOf(c);
+      if (!session) {
+        return c.redirect("/signin", 303);
+      }
+      try {
+        if ((await deps.account.googleAccountOf(session.customerId)).state === "connected") {
+          return c.redirect(GOOGLE_DONE, 303);
+        }
+      } catch (error) {
+        console.error(googleRouteFailedLine("GET /auth/google/start", error));
+        return c.html(googleFailedPage(), 500);
+      }
+      connect = { customerId: session.customerId, sessionId: session.id };
+    }
     let started: Awaited<ReturnType<GoogleDoor["start"]>>;
     try {
-      started = await door.start(intent);
+      started = await door.start(intent, connect);
     } catch (error) {
       console.error(googleRouteFailedLine("GET /auth/google/start", error));
       return c.html(googleFailedPage(), 500);
@@ -224,40 +180,6 @@ export function registerGoogle(app: Hono, deps: GoogleHttpDeps): void {
     setFlowCookie(c, started.cookie);
     // The door's address exactly: nothing the request named is in it.
     return c.redirect(started.redirectTo, 303);
-  });
-
-  // "Connect Google" on the account page: a button, a POST with the session's form token, same-site
-  // as every POST here. It answers with a small page whose one link goes to Google.
-  app.post(GOOGLE_CONNECT_PATH, async (c) => {
-    const session = await deps.sessionOf(c);
-    if (!session) {
-      return c.redirect("/signin", 303);
-    }
-    const body = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
-    if (!deps.account.formTokenMatches(session, body.form)) {
-      return c.html(refusedPage("/account"), 403);
-    }
-    if (!session.byTextedLink) {
-      // Only a session a texted link started may connect a Google account. The page offers none
-      // to any other; the return's ask refuses one too.
-      return c.redirect(GOOGLE_DONE, 303);
-    }
-    try {
-      const link = await deps.account.googleLinkOf(session.customerId);
-      if (link.state === "pending" || link.state === "allowed") {
-        // One link a customer, never replaced: the buyer disconnects the one there first.
-        return c.html(googleHasLinkPage(), 409);
-      }
-      const started = await door.start("connect", {
-        customerId: session.customerId,
-        sessionId: session.id,
-      });
-      setFlowCookie(c, started.cookie);
-      return c.html(googleConnectPage(started.redirectTo));
-    } catch (error) {
-      console.error(googleRouteFailedLine(`POST ${GOOGLE_CONNECT_PATH}`, error));
-      return c.html(googleFailedPage(), 500);
-    }
   });
 
   app.get("/auth/google/callback", async (c) => {
@@ -282,47 +204,58 @@ export function registerGoogle(app: Hono, deps: GoogleHttpDeps): void {
       clearFlowCookie(c);
       if (back.intent === "connect") {
         // Only the very session that started the connect may finish it, and only while it is this
-        // browser's live session, a texted link started it, and it is the same customer's.
+        // browser's live session and the same buyer's.
         const session = await deps.sessionOf(c);
         if (
           !session ||
           back.connect === undefined ||
           session.id !== back.connect.sessionId ||
-          session.customerId !== back.connect.customerId ||
-          !session.byTextedLink
+          session.customerId !== back.connect.customerId
         ) {
           return c.html(googleFailedPage(), 400);
         }
-        switch (await door.ask(back.connect, back.proof)) {
-          case "asked":
+        switch (await door.connect(back.connect, back.proof)) {
+          case "connected":
+          case "has_google":
+            // Either way the Sign-in row shows the buyer's one Google account as it is now.
             return c.redirect(GOOGLE_DONE, 303);
           case "taken":
             return c.html(googleTakenPage(), 409);
-          case "has_link":
-            return c.html(googleHasLinkPage(), 409);
           case "no_session":
             return c.html(googleFailedPage(), 400);
         }
       }
-      return await signInOrUp(c, back.intent === "signup" ? "signup" : "signin", back.proof);
+      // The sign-in page's button and the sign-up page's alike: the Google account is made or
+      // found by Google's id, and this browser is signed in to it.
+      const answer = await door.signIn(back.proof);
+      if (answer.kind === "closed") {
+        return c.html(googleFailedPage(), 400);
+      }
+      deps.setSession(c, answer.secret);
+      return c.redirect("/account", 303);
     } catch (error) {
       console.error(googleRouteFailedLine("GET /auth/google/callback", error));
       return c.html(googleFailedPage(), 500);
     }
   });
 
-  // Allow needs a session a texted link started, here and again in the service against the
-  // session's row; it names the link the page showed.
-  app.post(
-    "/account/google/allow",
-    linkPost(async (session, linkId) =>
-      session.byTextedLink
-        ? door.allow({ customerId: session.customerId, sessionId: session.id, linkId })
-        : false,
-    ),
-  );
-  app.post(
-    "/account/google/remove",
-    linkPost((session, linkId) => door.remove({ customerId: session.customerId, linkId })),
-  );
+  // Disconnect: a buyer's session, its form token, and the account's id the page showed. Every
+  // session that Google account started ends with it, this browser's own among them when it was
+  // signed in with Google: then there is no account page to go back to.
+  app.post(GOOGLE_DISCONNECT_PATH, async (c) => {
+    const session = await deps.sessionOf(c);
+    if (!session) {
+      return c.redirect("/signin", 303);
+    }
+    const body = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+    if (!deps.account.formTokenMatches(session, body.form)) {
+      return c.html(refusedPage("/account"), 403);
+    }
+    const accountId = body.account;
+    if (typeof accountId !== "string" || !ACCOUNT_ID.test(accountId)) {
+      return c.redirect(GOOGLE_DONE, 303);
+    }
+    await door.disconnect({ customerId: session.customerId, accountId });
+    return (await deps.sessionOf(c)) ? c.redirect(GOOGLE_DONE, 303) : c.redirect("/signin", 303);
+  });
 }

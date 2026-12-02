@@ -75,7 +75,7 @@ export interface AccountFacts {
   /**
    * The address the buyer gave when they signed up, typed or taken from their Google account. Not
    * verified by anything here: the account page works out its tag when it is read, from the
-   * buyer's Google link (docs/account.md, "Signing in with Google").
+   * buyer's connected Google account (docs/account.md, "Signing in with Google").
    */
   email: string | undefined;
   improvementOn: boolean;

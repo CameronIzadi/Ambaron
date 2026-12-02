@@ -5,13 +5,17 @@
 //
 // The address is not verified. Nothing proves it belongs to the person who typed it, so it is
 // never an identity: it goes on the buyer's card marked unverified, never into
-// customer_identities, and two sign-ups or two customers may hold the same one. A sign-up made
-// with "Continue with Google" is the same kind of row, whose address came from Google in place of
-// being typed: nothing else of the Google account is kept on it, and its first text writes no
-// Google link (docs/account.md, "Signing in with Google").
+// customer_identities, and two sign-ups or two customers may hold the same one.
+//
+// One other kind of row: the code a signed-in Google account with no phone yet is shown on "One
+// step left" (Account.googlePhoneStep, docs/account.md, "Signing in with Google"). It names the
+// Google account (`google_account_id`), carries that account's address, lives GOOGLE_CODE_LIFE_MS
+// and not a day, holds no place and is not counted against the limits on sign-ups. The browser is
+// signed in by Google, never by the code: the text that carries it asks, on the phone, whether to
+// tie that number to the Google account (src/account/google-connect.ts).
 
 import { randomInt } from "node:crypto";
-import { and, eq, gt, isNull, lt } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lt } from "drizzle-orm";
 import { z } from "zod";
 import { sha256Hex } from "../core/ids.js";
 import type { Tx } from "../db/client.js";
@@ -95,11 +99,20 @@ function hashOf(code: string): string {
 /**
  * Stores a sign-up and returns its code, which is kept nowhere. Owner role only. `holdsPlace` is
  * set only by taking an invitation from the waitlist (src/account/waitlist.ts), under the cap's
- * lock: an ordinary sign-up holds no place under SIGNUP_CAP.
+ * lock: an ordinary sign-up holds no place under SIGNUP_CAP. `googleAccountId` and `lifeMs` are
+ * given only for the code a signed-in Google account is shown (Account.googlePhoneStep), which
+ * lives minutes and names its account.
  */
 export async function storeSignUp(
   tx: Tx,
-  input: { email: string; addressHash: string | undefined; now: Date; holdsPlace?: boolean },
+  input: {
+    email: string;
+    addressHash: string | undefined;
+    now: Date;
+    holdsPlace?: boolean;
+    googleAccountId?: string | undefined;
+    lifeMs?: number | undefined;
+  },
 ): Promise<string> {
   const code = newSignUpCode();
   await tx.insert(signups).values({
@@ -107,7 +120,8 @@ export async function storeSignUp(
     email: input.email,
     addressHash: input.addressHash,
     holdsPlace: input.holdsPlace === true,
-    expiresAt: new Date(input.now.getTime() + SIGNUP_LIFE_MS),
+    googleAccountId: input.googleAccountId ?? null,
+    expiresAt: new Date(input.now.getTime() + (input.lifeMs ?? SIGNUP_LIFE_MS)),
     createdAt: input.now,
   });
   return code;
@@ -137,16 +151,25 @@ export async function claimSignUp(
 }
 
 /**
- * claimSignUp, also handing back when the sign-up was made and whether it holds a place. The
- * router uses it under the cap's lock (docs/waitlist.md): a sign-up from an invitation is let in
- * on its own place, and a code that finds no place puts its address on the waitlist from when the
- * sign-up was made. The same rules and the same one update.
+ * claimSignUp, also handing back when the sign-up was made, whether it holds a place, and the
+ * Google account whose code it was, if any. The router uses it under the cap's lock
+ * (docs/waitlist.md): a sign-up from an invitation is let in on its own place, and a code that
+ * finds no place puts its address on the waitlist from when the sign-up was made. The same rules
+ * and the same one update.
+ *
+ * With `googleOnly`, only a code shown to a Google account is claimed, and any other is left
+ * unused: a text from someone who is already a customer is looked at for that kind alone
+ * (src/account/google-connect.ts), so a typed sign-up's code they send changes nothing.
  */
 export async function claimSignUpWithTime(
   tx: Tx,
   codeAsWritten: string,
   now: Date,
-): Promise<{ email: string; createdAt: Date; holdsPlace: boolean } | undefined> {
+  options: { googleOnly?: boolean } = {},
+): Promise<
+  | { email: string; createdAt: Date; holdsPlace: boolean; googleAccountId: string | null }
+  | undefined
+> {
   const code = codeAsWritten.trim().toUpperCase();
   if (!WHOLE_CODE.test(code)) {
     return undefined;
@@ -155,11 +178,16 @@ export async function claimSignUpWithTime(
   const [claimed] = await tx
     .update(signups)
     .set({ usedAt: now })
-    .where(liveCode(code, now))
+    .where(
+      options.googleOnly
+        ? and(liveCode(code, now), isNotNull(signups.googleAccountId))
+        : liveCode(code, now),
+    )
     .returning({
       email: signups.email,
       createdAt: signups.createdAt,
       holdsPlace: signups.holdsPlace,
+      googleAccountId: signups.googleAccountId,
     });
   return claimed;
 }
@@ -182,7 +210,7 @@ export async function isSignUpCode(tx: Tx, codeAsWritten: string): Promise<boole
   return found !== undefined;
 }
 
-/** Removes sign-ups whose day is over. Owner role only. */
+/** Removes sign-ups whose time is over, a Google account's code at its own minutes. Owner role only. */
 export async function sweepSignUps(tx: Tx, now: Date): Promise<void> {
   await tx.delete(signups).where(lt(signups.expiresAt, now));
 }

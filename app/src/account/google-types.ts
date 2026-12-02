@@ -3,11 +3,13 @@
 // routes and pages (src/http/, src/account/google-pages.ts). The routes reach both only through
 // GoogleDoor.
 //
-// The rule everything here keeps: a Google account signs in to an Ambaron account only after the
-// buyer allowed it from inside a session that a texted link started. An address Google proves is
-// never matched against anyone's address to find an account.
+// The rule everything here keeps: the first "Continue with Google" makes the account and signs
+// that browser in, and every later one signs in. A Google account is found by Google's own id for
+// it and by nothing else: an address Google proves is never matched against anyone's address to
+// find an account. A phone is tied to a Google account by the buyer's own text and their YES on
+// that phone (src/account/google-connect.ts), never by a page.
 
-/** Which button started the flow. "connect" is the account page's, and needs a session. */
+/** Which button started the flow. "connect" is the account page's, and needs a buyer's session. */
 export type GoogleIntent = "signin" | "signup" | "connect";
 
 /** What Google proved, and nothing more of the Google account than this is ever kept. */
@@ -55,29 +57,43 @@ export type GoogleReturn =
    */
   | { kind: "failed"; cookie: "clear" | "keep" };
 
-/** What a proved Google account may do, asked when it is not connecting from a session. */
+/**
+ * What "Continue with Google" on the sign-in or the sign-up page did with a proved Google
+ * account. Both pages get the same answer: a Google account not seen before is made, and one seen
+ * before is found, by Google's id alone.
+ */
 export type GoogleSignInAnswer =
-  /** Allowed on an account: a new session's secret, for the cookie. */
+  /** The account exists now and this browser is signed in to it: a new session's secret. */
   | { kind: "session"; secret: string }
-  /** Asked for on an account and not yet allowed there. Signs nobody in. */
-  | { kind: "pending" }
-  /** On no account. */
-  | { kind: "unknown" };
+  /**
+   * The Google account is a buyer's whose deletion has closed the door (docs/deletion.md): it
+   * signs nobody in and nothing is made.
+   */
+  | { kind: "closed" };
 
 /**
- * What a connect's return did: "asked" wrote a pending link; "taken", the Google account is
- * allowed on another customer; "has_link", the customer already has a link, pending or allowed;
- * "no_session", the session that started it is no longer live, or a texted link did not start
- * it. Only "asked" writes anything.
+ * What a connect's return did, for the buyer's session that started it:
+ * "connected", the Google account is this buyer's from now on (made now, or one that had no
+ * phone yet); "taken", it is another buyer's; "has_google", this buyer already has a Google
+ * account; "no_session", the session that started it is no longer live. Only "connected" writes.
  */
-export type GoogleAskAnswer = "asked" | "taken" | "has_link" | "no_session";
+export type GoogleConnectAnswer = "connected" | "taken" | "has_google" | "no_session";
 
-/** The account page's row. `id` is what the row's forms name. */
-export type GoogleLinkView =
+/** The account page's Sign-in row. `id` is what the Disconnect form names. */
+export type GoogleAccountView =
   | { state: "off" }
   | { state: "none" }
-  | { state: "pending"; id: string; email: string }
-  | { state: "allowed"; id: string; email: string; authoritative: boolean };
+  | { state: "connected"; id: string; email: string; authoritative: boolean };
+
+/**
+ * The step a signed-in Google account with no phone yet is shown ("One step left"): the address
+ * it is signed in with, and a sign-up code made for this load of the page. The code is kept
+ * nowhere but as a hash, works once and lives GOOGLE_CODE_LIFE_MS.
+ */
+export interface GooglePhoneStep {
+  email: string;
+  code: string;
+}
 
 export interface GoogleDoor {
   /** False unless both settings are given: no button is drawn and the routes answer 404. */
@@ -86,18 +102,10 @@ export interface GoogleDoor {
   start(intent: GoogleIntent, connect?: GoogleConnectSession): Promise<GoogleStart>;
   /** Ends it: the cookie as the browser sent it, and the query Google sent the browser back with. */
   finish(input: { cookie: string | undefined; query: URLSearchParams }): Promise<GoogleReturn>;
-  /** Signs a proved Google account in when, and only when, it is allowed on an account. */
+  /** Signs a proved Google account in, making its account when Google's id is new. */
   signIn(proof: GoogleProof): Promise<GoogleSignInAnswer>;
-  /**
-   * Records, for the session that started the connect, that this Google account asked to sign
-   * in: a pending link, written only when the customer has no link at all.
-   */
-  ask(session: GoogleConnectSession, proof: GoogleProof): Promise<GoogleAskAnswer>;
-  /**
-   * Allows the customer's pending link with this id, from a live session a texted link started.
-   * False when nothing was allowed.
-   */
-  allow(input: { customerId: string; sessionId: string; linkId: string }): Promise<boolean>;
-  /** Removes the customer's link with this id, pending or allowed. False when there is none. */
-  remove(input: { customerId: string; linkId: string }): Promise<boolean>;
+  /** Makes a proved Google account the buyer's whose session started the connect. */
+  connect(session: GoogleConnectSession, proof: GoogleProof): Promise<GoogleConnectAnswer>;
+  /** Removes the buyer's Google account with this id, and every session it started. */
+  disconnect(input: { customerId: string; accountId: string }): Promise<boolean>;
 }

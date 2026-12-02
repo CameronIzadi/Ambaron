@@ -120,6 +120,7 @@ describe("boundaries in the code", () => {
     // Any mention counts, an import included, so a new use cannot slip past this list.
     const users = files.filter((file) => file.text.includes("systemRun")).map((file) => file.name);
     expect(users.sort()).toEqual([
+      "src/account/google-connect.ts", // the question on the phone that names a Google account, and the YES that ties it: google_accounts and signups have no grant for the run role
       "src/account/service.ts", // the website: a sign-in link or a session is found by its hash before any customer is known, and its tables have no grant for the run role
       "src/account/waitlist.ts", // the sign-up cap and the waitlist: the count looks across customers and sign-ups, and waitlist has no grant for the run role
       "src/actions/outbox.ts", // the sweeps, which look across customers for stuck work
@@ -267,14 +268,15 @@ describe("boundaries in the code", () => {
     // dealer's yes and of its no, which may name a buyer's stored email with its buyer),
     // dealer_send_receipts (what code recorded of each email it sent, which reports are matched
     // against) and dealer_future_questions (the email that asked a dealer about future requests).
-    // google_links (a Google account a buyer asked to sign in with) is behind the website as
-    // signin_links is, and only the account's own code reaches it (docs/account.md).
+    // google_accounts (a Google account that signed in to Ambaron, tied to a buyer or not yet) is
+    // behind the website as signin_links is, and only the account's own code reaches it
+    // (src/account/service.ts and src/account/google-connect.ts, docs/account.md).
     const noGrant = [
       ...closed,
       ...closedNamingCustomer,
       "signin_links",
       "web_sessions",
-      "google_links",
+      "google_accounts",
       "listing_calls",
       "billing_accounts",
       "dealer_optins",

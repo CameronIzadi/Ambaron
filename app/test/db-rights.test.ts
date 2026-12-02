@@ -201,7 +201,7 @@ const SCOPED_TABLES = [
   "dealer_suppression_sources",
   "dealer_threads",
   "events",
-  "google_links",
+  "google_accounts",
   "listing_calls",
   "listings",
   "messages",
@@ -252,6 +252,36 @@ describe("the run role after the migrations", () => {
     expect(rights).toContain("schema public USAGE");
     expect(rights).toContain("function app_customer_id EXECUTE");
     expect(rights.some((line) => line.startsWith("column "))).toBe(true);
+  });
+
+  it("has no right at all, in effect, on the website's tables and the Google accounts behind them", async () => {
+    // AGENTS.md, rule 13: only owner-role code reaches these. google_accounts holds a Google
+    // account that signed in, tied to a buyer or not yet, and its question on a phone.
+    const rights = await rightsOf("ambaron_app");
+    for (const table of ["google_accounts", "web_sessions", "signups", "signin_links"]) {
+      expect(
+        rights.filter(
+          (line) => line.startsWith(`table ${table} `) || line.startsWith(`column ${table}.`),
+        ),
+        table,
+      ).toEqual([]);
+      for (const right of [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+        "TRUNCATE",
+        "REFERENCES",
+        "TRIGGER",
+      ]) {
+        const [row] = await rowsOf<{ held: boolean }>(
+          sql.raw(
+            `select has_table_privilege('ambaron_app', 'public.${table}', '${right}') as held`,
+          ),
+        );
+        expect(row?.held, `${table} ${right}`).toBe(false);
+      }
+    }
   });
 
   it("has one policy on exactly these tables, each holding a row to the customer of the scope", async () => {

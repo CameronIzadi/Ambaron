@@ -1,6 +1,6 @@
 {
-  "id": "3cbcf53c-9243-4cc8-87d0-fbd116eb2b70",
-  "prevId": "d676f50f-b7d4-40f7-8fcd-ad6d0fed62bb",
+  "id": "58c6ec46-e895-4756-ac35-b67e63baf6ff",
+  "prevId": "ffd01708-17e3-4d2d-bfa6-69b795c9c40c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -977,8 +977,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.google_links": {
-      "name": "google_links",
+    "public.google_accounts": {
+      "name": "google_accounts",
       "schema": "",
       "columns": {
         "id": {
@@ -987,12 +987,6 @@
           "primaryKey": true,
           "notNull": true,
           "default": "gen_random_uuid()"
-        },
-        "customer_id": {
-          "name": "customer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
         },
         "sub": {
           "name": "sub",
@@ -1012,22 +1006,74 @@
           "primaryKey": false,
           "notNull": true
         },
-        "asked_at": {
-          "name": "asked_at",
-          "type": "timestamp with time zone",
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
-        "allowed_at": {
-          "name": "allowed_at",
+        "connected_at": {
+          "name": "connected_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "asked_customer_id": {
+          "name": "asked_customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "asked_until": {
+          "name": "asked_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "asked_event_id": {
+          "name": "asked_event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "asked_sent_at": {
+          "name": "asked_sent_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "connected_event_id": {
+          "name": "connected_event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         }
       },
       "indexes": {
-        "google_links_customer": {
-          "name": "google_links_customer",
+        "google_accounts_sub": {
+          "name": "google_accounts_sub",
+          "columns": [
+            {
+              "expression": "sub",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "google_accounts_customer": {
+          "name": "google_accounts_customer",
           "columns": [
             {
               "expression": "customer_id",
@@ -1041,28 +1087,41 @@
           "method": "btree",
           "concurrently": false
         },
-        "google_links_sub": {
-          "name": "google_links_sub",
+        "google_accounts_asked_customer": {
+          "name": "google_accounts_asked_customer",
           "columns": [
             {
-              "expression": "sub",
+              "expression": "asked_customer_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
-          "isUnique": true,
+          "isUnique": false,
           "with": {},
           "method": "btree",
           "concurrently": false
         }
       },
       "foreignKeys": {
-        "google_links_customer_id_customers_id_fk": {
-          "name": "google_links_customer_id_customers_id_fk",
-          "tableFrom": "google_links",
+        "google_accounts_customer_id_customers_id_fk": {
+          "name": "google_accounts_customer_id_customers_id_fk",
+          "tableFrom": "google_accounts",
           "columnsFrom": [
             "customer_id"
+          ],
+          "tableTo": "customers",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "google_accounts_asked_customer_id_customers_id_fk": {
+          "name": "google_accounts_asked_customer_id_customers_id_fk",
+          "tableFrom": "google_accounts",
+          "columnsFrom": [
+            "asked_customer_id"
           ],
           "tableTo": "customers",
           "columnsTo": [
@@ -2512,6 +2571,12 @@
           "notNull": true,
           "default": false
         },
+        "google_account_id": {
+          "name": "google_account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2550,9 +2615,38 @@
           "with": {},
           "method": "btree",
           "concurrently": false
+        },
+        "signups_google_account": {
+          "name": "signups_google_account",
+          "columns": [
+            {
+              "expression": "google_account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "signups_google_account_id_google_accounts_id_fk": {
+          "name": "signups_google_account_id_google_accounts_id_fk",
+          "tableFrom": "signups",
+          "columnsFrom": [
+            "google_account_id"
+          ],
+          "tableTo": "google_accounts",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -3044,7 +3138,7 @@
           "name": "customer_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "secret_hash": {
           "name": "secret_hash",
@@ -3070,8 +3164,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "google_link_id": {
-          "name": "google_link_id",
+        "google_account_id": {
+          "name": "google_account_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -3114,6 +3208,21 @@
           "with": {},
           "method": "btree",
           "concurrently": false
+        },
+        "web_sessions_google_account": {
+          "name": "web_sessions_google_account",
+          "columns": [
+            {
+              "expression": "google_account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
         }
       },
       "foreignKeys": {
@@ -3130,13 +3239,13 @@
           "onUpdate": "no action",
           "onDelete": "no action"
         },
-        "web_sessions_google_link_id_google_links_id_fk": {
-          "name": "web_sessions_google_link_id_google_links_id_fk",
+        "web_sessions_google_account_id_google_accounts_id_fk": {
+          "name": "web_sessions_google_account_id_google_accounts_id_fk",
           "tableFrom": "web_sessions",
           "columnsFrom": [
-            "google_link_id"
+            "google_account_id"
           ],
-          "tableTo": "google_links",
+          "tableTo": "google_accounts",
           "columnsTo": [
             "id"
           ],
