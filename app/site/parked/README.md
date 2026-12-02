@@ -45,3 +45,10 @@ Nothing in this folder is served or read by the app. `src/site/assets.ts` loads 
 - **Where:** the last three of the pass card's six cells (`.kt-pricing__cells`).
 - **Why it came out:** the owner put all three off until after launch on 30 November, and nothing a buyer reads may say the pass includes them.
 - **Before it comes back:** each one built, and the owner's word that the pass sells it; the pricing page's "Is the $199 a fee on the car?" answer then lists it again.
+
+## `home-before-mocks-2/`
+
+- **What:** three sections of the home page as they were merged on 1 December 2026, set aside on the mock branch `going-live/website-mocks-2` on 2 December: the three cards under "Your search and the dealers, handled in one thread." (`15-points.html`, `points.css`), the Watch, Quote and Negotiate steps (`20-how.html`, `how.css`), and the statement with its photograph of a car in a driveway (`40-proof.html`, `proof.css`, `p-03.jpg`). Their script is still in `site.js` (the "How it works" and proof blocks), where it does nothing while the parts are off the page.
+- **Where:** after the hero, in that order with the dark panel between the steps and the statement.
+- **Why they came out:** the owner looked at them beside other companies' sites and found them weaker in design and motion; two of the three cards and two of the three steps showed the Buying Pass, which is not on sale. The mock replaces them with a statement in two tones, three steps of the watch and four feature rows.
+- **Before they come back:** they come back as they are only if the owner turns the mock down. If he approves it, these files and their script blocks can be deleted.
