@@ -200,7 +200,8 @@ describe("the account page of a buyer on Free", () => {
     // forms.
     expect(html.match(/<form /g)).toHaveLength(3);
     // No Buying Pass, no plan management and no deletion yet.
-    expect(aboveFooter(html)).not.toMatch(/Buying Pass|Delete my data/);
+    expect(aboveFooter(html)).not.toMatch(/Buying Pass/);
+    expect(html).not.toMatch(/Delete my data/);
   });
 
   it("counts the texts of the buyer's calendar month, as the allowance gate does", async () => {
