@@ -378,6 +378,49 @@
   border-radius: 0;
 }
 
+/* The compose bar at the foot of a close-up's thread, as Messages draws it: with it a screen cut by
+   its scene's top and sides still reads as a phone */
+.sph__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  padding: 0 16px 6px;
+}
+.sph__plus {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow:
+    0 0 0 1px #e3e3e7,
+    0 1px 3px rgba(0, 0, 0, 0.06);
+  color: #1c1c1e;
+}
+.sph__field {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  height: 40px;
+  padding: 0 14px 0 16px;
+  border-radius: 20px;
+  box-shadow:
+    0 0 0 1px #e3e3e7,
+    0 1px 3px rgba(0, 0, 0, 0.05);
+  font-size: 17px;
+  color: #a0a0a6;
+}
+.sph__field svg {
+  flex: none;
+  color: #8e8e93;
+}
+
 /* A match as it is texted: the photograph, then the words, each fact on a line of its own
    (docs/listings.md, "The card") */
 .sb.sb--photo {
