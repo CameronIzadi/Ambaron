@@ -92,21 +92,32 @@ export function allowanceNoticeFree(settings: PlanSettings): string {
   return `That's this month's ${allowance} free ${allowance === 1 ? "message" : "messages"}. I'll keep watching and texting you matches. ${offer}: ${LINK}`;
 }
 
+/**
+ * The last sentence of every past-the-grace line. Past the grace no model is asked, so a buyer
+ * who asks to stop in words code does not read would otherwise never be told the one word that
+ * turns unasked texts off (docs/billing.md, rule 4). Added 2026-12-01, from the research that
+ * set the texting beside Twilio's messaging policy and the CTIA's guidelines.
+ */
+export const PAST_GRACE_STOP = "Text STOP to stop the texts I send first.";
+
 /** A free buyer past the grace, at most once in 24 hours. */
-export const PAST_GRACE_FREE = `I can answer again when the month turns, or right away on Plus: ${LINK} Your matches keep coming either way.`;
+export const PAST_GRACE_FREE = `I can answer again when the month turns, or right away on Plus: ${LINK} Your matches keep coming either way. ${PAST_GRACE_STOP}`;
+
+/** What the no-link line and the Plus line both open with. */
+const PAST_GRACE_REACHED =
+  "You've reached this month's messages. Your matches keep coming, and I can answer again when the month turns.";
 
 /**
  * What a free buyer past the grace is sent when no link can be made (payments are off or the
  * provider did not answer): it offers nothing that cannot be given.
  */
-export const PAST_GRACE_NO_LINK =
-  "You've reached this month's messages. Your matches keep coming, and I can answer again when the month turns.";
+export const PAST_GRACE_NO_LINK = `${PAST_GRACE_REACHED} ${PAST_GRACE_STOP}`;
 
 /**
  * A Plus buyer past the grace, at most once in 24 hours. It names the whole message that
  * reaches the page that cancels Plus, which code acts on at every point in the month.
  */
-export const PAST_GRACE_PLUS = `${PAST_GRACE_NO_LINK} To change or cancel Plus, text "manage plan".`;
+export const PAST_GRACE_PLUS = `${PAST_GRACE_REACHED} To change or cancel Plus, text "manage plan". ${PAST_GRACE_STOP}`;
 
 /**
  * The text manage_plan and the words of rule 11 send: a sign-in link to the buyer's account

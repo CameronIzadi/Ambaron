@@ -541,8 +541,9 @@ describe("after a payment", () => {
     // Neither the live text nor the plan goes at night.
     expect(h.messaging.bodies(buyer.phone).slice(before)).toEqual([]);
     expect(await plansOfPass(h, pass?.id ?? "")).toEqual([]);
-    // The morning: the cars of the search, and the reach stored with the ask, as an offer leaves it.
-    h.clock.advanceMinutes(5 * 60 + 30);
+    // The morning, 09:30, past the quiet hours' end at 09:00: the cars of the search, and the reach
+    // stored with the ask, as an offer leaves it.
+    h.clock.advanceMinutes(6 * 60 + 30);
     const [search] = await systemRun(h.ambaron.db, (tx) =>
       tx
         .select({ id: searches.id })
@@ -594,8 +595,8 @@ describe("housekeeping's plans owed", () => {
     // 10:00 to 22:00: quiet hours, nothing.
     h.clock.advanceMinutes(12 * 60);
     expect(await h.ambaron.passes.planOwed()).toBe(0);
-    // 22:00 to 08:30 the next day.
-    h.clock.advanceMinutes(10 * 60 + 30);
+    // 22:00 to 09:30 the next day, past the quiet hours' end at 09:00.
+    h.clock.advanceMinutes(11 * 60 + 30);
     expect(await h.ambaron.passes.planOwed()).toBe(5);
     expect(await h.ambaron.passes.planOwed()).toBe(1);
     expect(await h.ambaron.passes.planOwed()).toBe(0);

@@ -226,7 +226,7 @@ describe("one timer, one event, one text", () => {
 });
 
 describe("quiet hours", () => {
-  it("does not raise a timer due at 2 a.m. on the buyer's clock, and raises it at 8 a.m.", async () => {
+  it("does not raise a timer due at 2 a.m. on the buyer's clock, and raises it at 9 a.m.", async () => {
     const h = harness(database);
     const { phone, scope } = await newCustomer(h);
     // 07:00 UTC on Saturday is 2:00 a.m. in New York.
@@ -235,12 +235,12 @@ describe("quiet hours", () => {
 
     advanceTo(h, dueAt);
     expect((await h.ambaron.housekeeping()).timers).toEqual({ planned: 0, raised: 0 });
-    advanceTo(h, "2026-11-14T12:59:00.000Z");
+    advanceTo(h, "2026-11-14T13:59:00.000Z");
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(0);
     expect(h.messaging.bodies(phone)).toEqual([]);
     expect((await allTimers(h))[0]?.raisedAt).toBeNull();
 
-    advanceTo(h, "2026-11-14T13:00:00.000Z");
+    advanceTo(h, "2026-11-14T14:00:00.000Z");
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(1);
     expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING]);
   });
@@ -261,16 +261,16 @@ describe("quiet hours", () => {
       await addTimer(h.ambaron.db, scope, { dueAt });
     }
 
-    // 8:00 a.m. in New York is 5:00 a.m. in Los Angeles.
-    advanceTo(h, "2026-11-14T13:00:00.000Z");
+    // 9:00 a.m. in New York is 6:00 a.m. in Los Angeles.
+    advanceTo(h, "2026-11-14T14:00:00.000Z");
     expect((await h.ambaron.housekeeping()).timers).toEqual({ planned: 0, raised: 2 });
     expect(h.messaging.bodies(east.phone)).toEqual([STILL_LOOKING]);
     expect(h.messaging.bodies(unreadable.phone)).toEqual([STILL_LOOKING]);
     expect(h.messaging.bodies(west.phone)).toEqual([]);
 
-    advanceTo(h, "2026-11-14T15:59:00.000Z");
+    advanceTo(h, "2026-11-14T16:59:00.000Z");
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(0);
-    advanceTo(h, "2026-11-14T16:00:00.000Z");
+    advanceTo(h, "2026-11-14T17:00:00.000Z");
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(1);
     expect(h.messaging.bodies(west.phone)).toEqual([STILL_LOOKING]);
   });
@@ -279,10 +279,13 @@ describe("quiet hours", () => {
     // New York is five hours behind UTC in November.
     const at = (hour: number) => new Date(Date.UTC(2026, 10, 13, hour + 5));
     const zone = "America/New_York";
-    expect(isQuiet(at(21), zone, DEFAULT_TIMER_SETTINGS)).toBe(true);
-    expect(isQuiet(at(7), zone, DEFAULT_TIMER_SETTINGS)).toBe(true);
-    expect(isQuiet(at(8), zone, DEFAULT_TIMER_SETTINGS)).toBe(false);
-    expect(isQuiet(at(20), zone, DEFAULT_TIMER_SETTINGS)).toBe(false);
+    // The defaults, 8 p.m. to 9 a.m.: up to, and not including, the end hour, so a check due at
+    // 9:00 on the buyer's clock is not held.
+    expect(isQuiet(at(20), zone, DEFAULT_TIMER_SETTINGS)).toBe(true);
+    expect(isQuiet(at(8), zone, DEFAULT_TIMER_SETTINGS)).toBe(true);
+    expect(isQuiet(new Date(at(9).getTime() - 60_000), zone, DEFAULT_TIMER_SETTINGS)).toBe(true);
+    expect(isQuiet(at(9), zone, DEFAULT_TIMER_SETTINGS)).toBe(false);
+    expect(isQuiet(at(19), zone, DEFAULT_TIMER_SETTINGS)).toBe(false);
 
     const none = { ...DEFAULT_TIMER_SETTINGS, quietStartHour: 9, quietEndHour: 9 };
     for (const hour of [0, 9, 21]) {
@@ -297,8 +300,8 @@ describe("quiet hours", () => {
     expect(isQuiet(at(22), zone, night)).toBe(false);
 
     // A timezone that cannot be read is read as New York.
-    expect(isQuiet(at(21), "Not/A_Zone", DEFAULT_TIMER_SETTINGS)).toBe(true);
-    expect(isQuiet(at(8), "Not/A_Zone", DEFAULT_TIMER_SETTINGS)).toBe(false);
+    expect(isQuiet(at(20), "Not/A_Zone", DEFAULT_TIMER_SETTINGS)).toBe(true);
+    expect(isQuiet(at(9), "Not/A_Zone", DEFAULT_TIMER_SETTINGS)).toBe(false);
   });
 });
 
@@ -314,15 +317,15 @@ describe("the daily cap", () => {
     expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING, STILL_LOOKING, STILL_LOOKING]);
 
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(0);
-    // 8:49 PM on Friday in New York: the last moment of the buyer's day a timer may be raised.
-    advanceTo(h, "2026-11-14T01:49:00.000Z");
+    // 7:49 PM on Friday in New York: the last moment of the buyer's day a timer may be raised.
+    advanceTo(h, "2026-11-14T00:49:00.000Z");
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(0);
     expect(h.messaging.bodies(phone)).toHaveLength(3);
     expect((await allTimers(h)).filter((timer) => timer.raisedAt === null)).toHaveLength(1);
 
-    // 8:00 AM on Saturday: a new day on the buyer's clock, less than 24 hours after the
+    // 9:00 AM on Saturday: a new day on the buyer's clock, less than 24 hours after the
     // first three. The cap counts the buyer's calendar day, not the last 24 hours.
-    advanceTo(h, "2026-11-14T13:00:00.000Z");
+    advanceTo(h, "2026-11-14T14:00:00.000Z");
     expect(h.clock.now().getTime() - START.getTime()).toBeLessThan(DAY);
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(1);
     expect(h.messaging.bodies(phone)).toHaveLength(4);
@@ -342,12 +345,13 @@ describe("the daily cap", () => {
     await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(1);
     expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING]);
-    // 8:30 PM in Los Angeles is already Saturday in UTC, and still Friday for the buyer.
-    advanceTo(h, "2026-11-14T04:30:00.000Z");
+    // 7:30 PM in Los Angeles, before quiet hours, is already Saturday in UTC, and still Friday
+    // for the buyer.
+    advanceTo(h, "2026-11-14T03:30:00.000Z");
     await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(0);
-    // 8:00 AM on Saturday in Los Angeles.
-    advanceTo(h, "2026-11-14T16:00:00.000Z");
+    // 9:00 AM on Saturday in Los Angeles.
+    advanceTo(h, "2026-11-14T17:00:00.000Z");
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(1);
     expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING, STILL_LOOKING]);
   });
@@ -731,19 +735,19 @@ describe("what the first review found", () => {
     const h = harness(database);
     const { phone, scope } = await newCustomer(h);
     await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
-    // 8:55 PM on Friday in New York: five minutes before quiet hours start.
-    advanceTo(h, "2026-11-14T01:55:00.000Z");
+    // 7:55 PM on Friday in New York: five minutes before quiet hours start.
+    advanceTo(h, "2026-11-14T00:55:00.000Z");
     expect((await h.ambaron.housekeeping()).timers).toMatchObject({ planned: 0, raised: 0 });
     expect(h.messaging.bodies(phone)).toEqual([]);
     expect(
-      mustWait(new Date("2026-11-14T01:49:00.000Z"), "America/New_York", DEFAULT_TIMER_SETTINGS),
+      mustWait(new Date("2026-11-14T00:49:00.000Z"), "America/New_York", DEFAULT_TIMER_SETTINGS),
     ).toBe(false);
     expect(
-      mustWait(new Date("2026-11-14T01:50:00.000Z"), "America/New_York", DEFAULT_TIMER_SETTINGS),
+      mustWait(new Date("2026-11-14T00:50:00.000Z"), "America/New_York", DEFAULT_TIMER_SETTINGS),
     ).toBe(true);
 
-    // 8:00 AM on Saturday.
-    advanceTo(h, "2026-11-14T13:00:00.000Z");
+    // 9:00 AM on Saturday.
+    advanceTo(h, "2026-11-14T14:00:00.000Z");
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(1);
     expect(h.messaging.bodies(phone)).toEqual([STILL_LOOKING]);
   });
@@ -784,13 +788,13 @@ describe("what the second review found", () => {
   it("does not count a timer that had nothing to say toward the buyer's day", async () => {
     const h = harness(database, { queueMode: "manual" });
     const { phone, scope } = await newCustomer(h);
-    // 8:45 PM on the buyer's clock: three timers are raised, and the queue holds them past 9 PM.
-    advanceTo(h, "2026-11-14T01:45:00.000Z");
+    // 7:45 PM on the buyer's clock: three timers are raised, and the queue holds them past 8 PM.
+    advanceTo(h, "2026-11-14T00:45:00.000Z");
     for (let i = 0; i < 3; i += 1) {
       await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
     }
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(3);
-    advanceTo(h, "2026-11-14T02:05:00.000Z");
+    advanceTo(h, "2026-11-14T01:05:00.000Z");
     await h.ambaron.inlineQueue?.drain();
     // Each run found it was quiet hours and said nothing, and wrote that down itself.
     expect((await allTimers(h)).map((timer) => timer.outcome)).toEqual([
@@ -800,8 +804,8 @@ describe("what the second review found", () => {
     ]);
     expect(h.messaging.bodies(phone)).toEqual([]);
 
-    // 8:00 AM, inside a day of the three: they did not use up the buyer's day, so three real texts go.
-    advanceTo(h, "2026-11-14T13:00:00.000Z");
+    // 9:00 AM, inside a day of the three: they did not use up the buyer's day, so three real texts go.
+    advanceTo(h, "2026-11-14T14:00:00.000Z");
     for (let i = 0; i < 3; i += 1) {
       await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
     }
@@ -815,18 +819,18 @@ describe("checked again when it is handled", () => {
   it("sends nothing for a timer raised just before quiet hours and handled after they start", async () => {
     const h = harness(database, { queueMode: "manual" });
     const { phone, scope } = await newCustomer(h);
-    // 8:45 PM on the buyer's clock: clear of the ten minutes before quiet hours, so it is raised.
-    advanceTo(h, "2026-11-14T01:45:00.000Z");
+    // 7:45 PM on the buyer's clock: clear of the ten minutes before quiet hours, so it is raised.
+    advanceTo(h, "2026-11-14T00:45:00.000Z");
     const timerId = await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(1);
-    // The queue is slow: the run starts at 9:05 PM.
-    advanceTo(h, "2026-11-14T02:05:00.000Z");
+    // The queue is slow: the run starts at 8:05 PM.
+    advanceTo(h, "2026-11-14T01:05:00.000Z");
     await h.ambaron.inlineQueue?.drain();
     expect(h.messaging.bodies(phone)).toEqual([]);
     const [timer] = await allTimers(h);
     expect(timer).toMatchObject({ id: timerId, outcome: "skipped: quiet hours" });
     // Not queued again: the morning's pass raises nothing and sends nothing.
-    advanceTo(h, "2026-11-14T13:00:00.000Z");
+    advanceTo(h, "2026-11-14T14:00:00.000Z");
     expect((await h.ambaron.housekeeping()).timers.raised).toBe(0);
     await h.ambaron.inlineQueue?.drain();
     expect(h.messaging.bodies(phone)).toEqual([]);
@@ -857,8 +861,8 @@ describe("checked again when it is handled", () => {
   it("does not send a timer's recorded text once quiet hours begin, and its timer ends as held back", async () => {
     const h = harness(database);
     const { phone, scope } = await newCustomer(h);
-    // 8:45 PM on the buyer's clock: the run writes the text down and dies before it is sent.
-    advanceTo(h, "2026-11-14T01:45:00.000Z");
+    // 7:45 PM on the buyer's clock: the run writes the text down and dies before it is sent.
+    advanceTo(h, "2026-11-14T00:45:00.000Z");
     const timerId = await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
     vi.spyOn(h.ambaron.outbox, "dispatch").mockRejectedValueOnce(new Error("the process died"));
     expect(await h.ambaron.timerSweep.raise()).toBe(1);
@@ -867,8 +871,8 @@ describe("checked again when it is handled", () => {
     );
     expect(text).toMatchObject({ status: "approved", payload: { unasked: true } });
 
-    // 9:05 PM: the sweep of approved actions finds it, and it may not go now.
-    advanceTo(h, "2026-11-14T02:05:00.000Z");
+    // 8:05 PM: the sweep of approved actions finds it, and it may not go now.
+    advanceTo(h, "2026-11-14T01:05:00.000Z");
     expect(await h.ambaron.outbox.sweepApproved()).toBe(1);
     expect(h.messaging.bodies(phone)).toEqual([]);
     const [after] = await systemRun(h.ambaron.db, (tx) =>
@@ -889,11 +893,11 @@ describe("checked again when it is handled", () => {
   it("does not tell the buyer's next run of a timer's text held when it was to be sent", async () => {
     const h = harness(database);
     const { phone, scope } = await newCustomer(h);
-    advanceTo(h, "2026-11-14T01:45:00.000Z");
+    advanceTo(h, "2026-11-14T00:45:00.000Z");
     await addTimer(h.ambaron.db, scope, { dueAt: h.clock.now() });
     vi.spyOn(h.ambaron.outbox, "dispatch").mockRejectedValueOnce(new Error("the process died"));
     expect(await h.ambaron.timerSweep.raise()).toBe(1);
-    advanceTo(h, "2026-11-14T02:05:00.000Z");
+    advanceTo(h, "2026-11-14T01:05:00.000Z");
     expect(await h.ambaron.outbox.sweepApproved()).toBe(1);
     const [text] = await systemRun(h.ambaron.db, (tx) =>
       tx.select().from(actions).where(eq(actions.customerId, scope.customerId)),
@@ -912,7 +916,7 @@ describe("checked again when it is handled", () => {
   it("still sends an ordinary reply that was recorded before quiet hours", async () => {
     const h = harness(database);
     const { phone, scope } = await newCustomer(h);
-    advanceTo(h, "2026-11-14T01:45:00.000Z");
+    advanceTo(h, "2026-11-14T00:45:00.000Z");
     const conversationId = await scope.run((tx) =>
       ensureCustomerConversation(tx, scope.customerId),
     );
@@ -926,7 +930,7 @@ describe("checked again when it is handled", () => {
         grant: allowMessageToCustomer(),
       }),
     );
-    advanceTo(h, "2026-11-14T02:05:00.000Z");
+    advanceTo(h, "2026-11-14T01:05:00.000Z");
     expect(await h.ambaron.outbox.dispatch(scope, action.id)).toMatchObject({ status: "sent" });
     expect(h.messaging.bodies(phone)).toEqual(["Here is what you asked for."]);
   });

@@ -87,6 +87,7 @@ describe("how an optional argument is declared to the model", () => {
       "show_matches",
       "show_quotes",
       "start_buying_pass",
+      "turn_off_texts",
       "update_card",
       "upgrade_to_plus",
     ]);

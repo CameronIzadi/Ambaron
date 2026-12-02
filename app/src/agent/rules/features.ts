@@ -1,11 +1,13 @@
 // The rule lines the plan's features add (the changes the live run of 2026-11-28 showed were
 // needed, the out-the-door estimate, the price against similar cars, red flags and dealer fees,
-// the comparison, the wording about the Buying Pass, a stop in words code does not read).
-// src/agent/rules.ts adds them after the base, before the Buying Pass's.
+// the comparison, the wording about the Buying Pass, a stop in words the opt-out gate does not
+// read, which the model turns into a call of turn_off_texts). src/agent/rules.ts adds them after
+// the base, before the Buying Pass's.
 //
 // Code cannot check what an alert's plain sentence says of a car, so the two alert lines are
 // measured by the eval (scripts/eval-scenarios/20-features.json, f01 to f03), and so is the
-// line on a stop in other words (f19).
+// line on a stop in other words: that it calls turn_off_texts (f19), and that it does not for a
+// wish for fewer cars (f21) or for anger about something else (f22).
 
 import type { RuleLines } from "../rules.js";
 
@@ -30,9 +32,10 @@ export const FEATURE_RULE_LINES: RuleLines = {
     "- When the buyer asks to compare two or three of their cars side by side, or which of them is the better buy on the numbers, call compare_cars with their listing_ids, and code texts the comparison with every figure. On the free plan code texts the Plus offer instead, since a side-by-side comparison is part of Plus. Never type a figure of those cars yourself. A one-line opinion on two cars in your own words, with no figure, is fine on any plan, and so is a general comparison of two models from what you know.",
     // Code turns texts off for the opt-out words and a fixed set of whole messages in other
     // words (src/alerts/opt-out.ts), before any model run. Any other wording reaches the model,
-    // which has no tool that turns them off: the line has it give the buyer the word, and keeps
-    // it from saying a thing is done that is not.
-    "- When the buyer asks, in whatever words, to stop getting texts or alerts from Ambaron altogether, tell them that texting the one word STOP turns off every text Ambaron sends first, and that START turns them back on. Do not say it is done: their message turned nothing off. When they want less of something, such as some cars or one search, change, pause or end the search instead.",
+    // which turns them off with turn_off_texts (src/alerts/stop-tool.ts): code's own write and
+    // confirmation, so the model adds nothing. The line also keeps a wish for fewer cars, and
+    // anger about something else, from turning texts off.
+    "- When the buyer asks, in whatever words, to stop getting texts or alerts from Ambaron altogether, call turn_off_texts: code turns off every text Ambaron sends first and texts the buyer its own confirmation, so add nothing to it. It cannot turn them back on: only the buyer's own START does. When they want less of something, such as some cars or one search, change, pause or end the search instead. When they are upset about something else, such as a car, a price or a dealer, answer that and turn nothing off.",
   ],
   alert: [
     '- The one thing your message may say about a car is why it fits: a judgement tied to something its card shows or to something the buyer asked for, in words and with no figure, such as "under your budget, and the colour you wanted". Praise tied to nothing is ruled out: never "great deal", "strong match", "worth a look", "top of your list" or anything like them.',

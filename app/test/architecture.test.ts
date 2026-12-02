@@ -208,6 +208,19 @@ describe("boundaries in the code", () => {
     expect(
       files.filter((file) => file.text.includes("override_optout")).map((file) => file.name),
     ).toEqual(["src/channels/linq.ts"]);
+    // The write sets the mark only when its caller asks for the override, and only the opt-out
+    // gate asks, for its whole-message words. The switch turn_off_texts is handed (in the store)
+    // says false, and neither the tool nor the app's wiring names the override at all.
+    const asking = files
+      .filter((file) => /overrideProviderBlock:\s*true/.test(file.text))
+      .map((file) => file.name);
+    expect(asking).toEqual(["src/alerts/opt-out.ts"]);
+    const naming = files
+      .filter((file) => file.text.includes("overrideProviderBlock"))
+      .map((file) => file.name);
+    expect(naming.sort()).toEqual(["src/alerts/opt-out.ts", "src/alerts/store.ts"]);
+    const store = files.find((file) => file.name === "src/alerts/store.ts")?.text ?? "";
+    expect(store).toMatch(/on: false,\s*overrideProviderBlock: false,/);
   });
 
   it("has a row-security policy for every table that holds a customer's data", () => {

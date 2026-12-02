@@ -300,8 +300,8 @@ const Env = z.object({
    * The hours, 0 to 23 on the buyer's own clock, between which no text a timer starts is sent: from
    * the start hour up to the end hour. Equal hours mean no quiet hours. See docs/timers.md.
    */
-  QUIET_HOURS_START: z.coerce.number().int().min(0).max(23).default(21),
-  QUIET_HOURS_END: z.coerce.number().int().min(0).max(23).default(8),
+  QUIET_HOURS_START: z.coerce.number().int().min(0).max(23).default(20),
+  QUIET_HOURS_END: z.coerce.number().int().min(0).max(23).default(9),
   /**
    * The most unasked texts, timers' and alerts' together, for one customer on their calendar
    * day, midnight to midnight on their own clock. See docs/timers.md.

@@ -389,9 +389,9 @@ describe("the action record", () => {
     const conversationId = await scope.run((tx) =>
       ensureCustomerConversation(tx, scope.customerId),
     );
-    // 8:59:59 PM in New York, the buyer's clock.
+    // 7:59:59 PM in New York, the buyer's clock: a second before quiet hours begin at 8 PM.
     h.clock.advanceMinutes(
-      (new Date("2026-11-14T01:59:59.000Z").getTime() - h.clock.now().getTime()) / 60_000,
+      (new Date("2026-11-14T00:59:59.000Z").getTime() - h.clock.now().getTime()) / 60_000,
     );
     const { action } = await scope.run((tx) =>
       h.ambaron.outbox.record(tx, {
@@ -403,7 +403,7 @@ describe("the action record", () => {
         grant: allowMessageToCustomer(),
       }),
     );
-    // The dispatch begins at 8:59:59 and the claim waits two seconds behind the buyer's lock
+    // The dispatch begins at 7:59:59 and the claim waits two seconds behind the buyer's lock
     // before it first reads the clock: by then quiet hours have begun. (The dispatch reads no
     // clock before the claim's lock since the dealer channel's fix of 2026-11-29.)
     const read = h.clock.now.bind(h.clock);

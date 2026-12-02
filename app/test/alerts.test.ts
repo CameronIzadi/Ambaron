@@ -734,12 +734,12 @@ describe("the limits on an alert", () => {
     const id = await runningSearch(h, scope);
     newCar(h);
     answer.now = sendCars();
-    // 8:45 PM in New York: the check runs, and the queue holds its event past 9 PM.
-    advanceTo(h, "2026-11-14T01:45:00.000Z");
+    // 7:45 PM in New York: the check runs, and the queue holds its event past 8 PM.
+    advanceTo(h, "2026-11-14T00:45:00.000Z");
     let held: unknown;
     const ingest = h.ambaron.router.ingest.bind(h.ambaron.router);
     vi.spyOn(h.ambaron.router, "ingest").mockImplementationOnce(async (event) => {
-      advanceTo(h, "2026-11-14T02:05:00.000Z");
+      advanceTo(h, "2026-11-14T01:05:00.000Z");
       held = await ingest(event);
       return held as never;
     });
@@ -1061,12 +1061,12 @@ describe("an alert checked again when it is sent", () => {
     const id = await runningSearch(h, scope);
     newCar(h);
     answer.now = sendCars();
-    // 8:00 PM in New York: the alert is recorded and not sent.
-    advanceTo(h, "2026-11-14T01:00:00.000Z");
+    // 7:00 PM in New York: the alert is recorded and not sent.
+    advanceTo(h, "2026-11-14T00:00:00.000Z");
     const alert = await recordedNotSent(h, id);
     const texts = h.messaging.bodies(phone).length;
-    // 9:05 PM: the sweep finds it approved.
-    advanceTo(h, "2026-11-14T02:05:00.000Z");
+    // 8:05 PM: the sweep finds it approved.
+    advanceTo(h, "2026-11-14T01:05:00.000Z");
     await h.ambaron.outbox.sweepApproved();
     expect(h.messaging.bodies(phone)).toHaveLength(texts);
     expect(await actionRow(h, alert.id)).toMatchObject({
@@ -1298,10 +1298,11 @@ describe("the alert tools", () => {
     expect(allowAlert("alert")?.reason).toBeTruthy();
   });
 
-  it("are, with the Buying Pass's four tools that text code's own words and a dealer's run's finish, the only tools that end a run, by their own declaration", () => {
+  it("are, with the Buying Pass's four tools that text code's own words, turn_off_texts and a dealer's run's finish, the only tools that end a run, by their own declaration", () => {
     // end_buying_pass's question must stay Ambaron's latest text for the buyer's YES to count;
     // explain_pass_refund's rule, send_dealer_plan's plan and show_quotes's quotes are code's words
-    // with nothing added after them (docs/pass.md).
+    // with nothing added after them (docs/pass.md); turn_off_texts's confirmation, or nothing, is
+    // the whole answer to a stop (rule 11).
     const ending = [
       "send_alert",
       "send_nothing",
@@ -1309,6 +1310,7 @@ describe("the alert tools", () => {
       "explain_pass_refund",
       "send_dealer_plan",
       "show_quotes",
+      "turn_off_texts",
       "finish",
     ];
     for (const { name } of toolMarks()) {
@@ -1879,9 +1881,15 @@ describe("the opt-out words", () => {
       )
     )[0]?.unaskedOffAt;
     expect(kept).toEqual(first);
-    expect(await gate.check({ ...input, message: { ...input.message, body: "hello" } })).toBe(
-      "go_on",
-    );
+    // An ordinary message of another event goes on. (This event's own confirmation is stored, so
+    // the gate would settle any message of it: an event's message never changes.)
+    expect(
+      await gate.check({
+        ...input,
+        eventId: randomUUID(),
+        message: { ...input.message, body: "hello" },
+      }),
+    ).toBe("go_on");
   });
 
   /** The gate's input for one event of this buyer whose whole message is `body`. */
