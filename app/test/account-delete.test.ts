@@ -206,6 +206,9 @@ describe("the block on the account page", () => {
       ...html.matchAll(/<section class="kt-account__group"[^>]*aria-labelledby="([^"]+)"/g),
     ].map((m) => m[1]);
     expect(groups.at(-1)).toBe("account-delete");
+    // Its label names the group, not the action: the row's name, its sentence and its button
+    // already say "Delete" (the pictures of 2026-12-01).
+    expect(html).toContain('<h2 class="kt-account__label" id="account-delete">Your data</h2>');
     expect(html.indexOf('action="/signout"')).toBeLessThan(html.indexOf('href="/account/delete"'));
     expect(await exists(b.customerId)).toBe(true);
   });

@@ -38,7 +38,7 @@ export const DELETE_BLOCK_SENTENCE =
 /** The block for the account page, last on it. It deletes nothing: its button is a link. */
 export function deleteBlock(): string {
   return `<section class="kt-account__group" id="delete" aria-labelledby="account-delete">
-<h2 class="kt-account__label" id="account-delete">Delete</h2>
+<h2 class="kt-account__label" id="account-delete">Your data</h2>
 <div class="kt-account__card">
 <div class="kt-account__row kt-account__row--stack">
 <div class="kt-account__text">

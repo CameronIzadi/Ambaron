@@ -111,7 +111,7 @@ The text the sign-up button prepares, with the code put in by code:
 - **Cars you asked Ambaron to find.** The buyer's active searches newest first, then the paused ones newest first, at most twenty in all (`SEARCHES_SHOWN`): a paused search takes no place, so a buyer can keep any number, and newer paused ones never push a running one off the page. When more are kept than listed, one fixed line says so under the list ("This page shows {n} of your {total} searches, the running ones first."). A search whose read-back is still on its way is counted in "Running searches" and listed only once its read-back has gone. Each search is in the words of its read-back: `readBackText` over the search's stored fields, which are what the read-back was written from (a change is a new row), first line without "Watching for:" and second line as it is. The search's state is beside it, "Watching" or "Paused". The buyer's free-text wishes are never shown, as no text shows them. Under each, the cars shown for it that Ambaron still keeps (`listings` rows with status `shown` and an end still ahead), at most three, the latest text's first and the cars of one text in the order the buyer read them, each in its card's own words (`cardText`): the name, then price and miles, then the dealer's town and state. No photo: a car's photo is at an address on another host, and the page loads nothing from another site. No link to the dealer's page. The page shows searches and never changes them, and says that the buyer changes or stops one by texting Ambaron.
 - **Privacy.** The switch is the form it always was (`POST /account/improve`, the session's form token and `use`), with its submit button drawn as the design's switch. A screen reader hears what pressing it does: "Turn off" or "Turn on". After a change the route sends the buyer back to `/account#privacy`, the id of the block that holds the switch, so a phone does not land at the top of the page; nothing else is in the address.
 - **Account.** The phone number, masked, and the email from sign-up beside a "Not verified" tag, or "(no email on file)". Sign out is the form it was.
-- **Delete.** Last on the page, as the design has it: "Delete my data", one sentence, and a button drawn in the design's red outline (`kt-account__danger`) that is a plain link to `/account/delete`. It deletes nothing and posts nothing. "Delete my data" below.
+- **Your data.** Last on the page, as the design has it, under the group label "Your data" (not "Delete", which the row's name, its sentence and its button already say): "Delete my data", one sentence, and a button drawn in the design's red outline (`kt-account__danger`) that is a plain link to `/account/delete`. It deletes nothing and posts nothing. "Delete my data" below.
 - **Not on the page yet:** the Buying Pass and Google sign-in (the design's "Verified by Google" and "Sign-in" row).
 
 ### Managing Plus
@@ -228,7 +228,7 @@ The page on the merged deletion (`docs/deletion.md`; the owner's decision of 202
 
 The fixed words (drafts, the owner's to approve):
 
-> Delete my data (the block's name and its button) / Deletes your account, your searches and your conversations with Ambaron. You confirm on the next page, and it cannot be undone.
+> Your data (the group's label) / Delete my data (the block's name and its button) / Deletes your account, your searches and your conversations with Ambaron. You confirm on the next page, and it cannot be undone.
 
 > This deletes your Ambaron account and everything Ambaron keeps about you. It cannot be undone.
 
