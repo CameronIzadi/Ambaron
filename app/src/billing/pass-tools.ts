@@ -636,7 +636,14 @@ export function passTools(kit: ToolKit): ToolDef<any>[] {
       if (now.kind === "released") {
         return PLAN_APPROVED_ALREADY;
       }
-      const asked = { asked: true, runId: ctx.runId, conversationId: ctx.conversationId };
+      // The run's claim goes with every write, so a run that was replaced makes no plan and
+      // records no text.
+      const asked = {
+        asked: true,
+        runId: ctx.runId,
+        conversationId: ctx.conversationId,
+        claim: ctx.scope.claim,
+      };
       // A plan made less than PASS_APPROVAL_HOURS ago, still waiting for the tap, is sent again
       // with a fresh link; any other is made again from what is true now.
       const fresh =

@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { lastSaid } from "../src/agent/model.js";
 import { call, type Script } from "../src/agent/models/scripted.js";
 import { DEALER_RUN_RULES } from "../src/agent/rules/dealer-run.js";
+import { passOutreach } from "../src/billing/pass-outreach.js";
 import type { Database } from "../src/db/client.js";
 import {
   dealerEmails,
@@ -18,9 +19,9 @@ import {
   dealers,
   dealerThreads,
 } from "../src/db/schema/pass.js";
-import { actions, customers, runSteps, runs, searches } from "../src/db/schema.js";
-import { type Scope, systemRun } from "../src/db/scope.js";
-import { DEALER_RUN_NOT_STARTED } from "../src/dealers/dealer-runs.js";
+import { actions, customers, events, runSteps, runs, searches } from "../src/db/schema.js";
+import { ClaimLost, type Scope, systemRun } from "../src/db/scope.js";
+import { DEALER_RUN_NOT_STARTED, DealerRuns } from "../src/dealers/dealer-runs.js";
 import { addDealerNo } from "../src/dealers/directory.js";
 import { NEWS_SENTENCES } from "../src/dealers/news-wording.js";
 import { isSuppressed } from "../src/dealers/reach.js";
@@ -615,6 +616,57 @@ describe("the dealer's answer to the question about future requests", () => {
     expect(await optinsOf(s)).toHaveLength(1);
     // Nothing more went to the dealer: the answer changes nothing else the run does.
     expect(sentToDealer(s)).toHaveLength(1);
+  });
+
+  it("records a yes only while the run still holds its event, in the one write that renews it", async () => {
+    const s = await setUp({
+      "come in": ASKED,
+      // The run that read the yes records nothing itself here: the test answers for it below.
+      "Yes, you can send": once(() => [
+        call("record_dealer_reply", { kind: "other" }),
+        call("finish", { reason: "read" }),
+      ]),
+    });
+    await deliver(s, "We'd rather you come in for the numbers.");
+    await deliver(s, "Yes, you can send future requests to this address.");
+    const yes = (await emailsOf(s)).filter((email) => email.direction === "in").at(-1);
+    const [event] = await systemRun(database.db, (tx) =>
+      tx
+        .select()
+        .from(events)
+        .where(eq(events.id, yes?.eventId ?? "")),
+    );
+    const desk = new DealerRuns({
+      db: database.db,
+      outreach: passOutreach(s.h.ambaron.config),
+      runsPerDay: 6,
+    });
+    const answer = () =>
+      desk.recordFutureAnswer({
+        customerId: s.scope.customerId,
+        claim: { eventId: event?.id ?? "", attempt: event?.attempts ?? 0, now: () => new Date() },
+        emailId: yes?.id ?? "",
+        saidYes: true,
+      });
+    // The run is over (the event is done): a run whose hold went records nothing.
+    await expect(answer()).rejects.toBeInstanceOf(ClaimLost);
+    expect(await optinsOf(s)).toEqual([]);
+    expect((await dealerOf(s))?.agreedAddress).toBeNull();
+    // Held again, as a run holds it: the yes is recorded.
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(events)
+        .set({ status: "processing" })
+        .where(eq(events.id, event?.id ?? "")),
+    );
+    expect(await answer()).toBe("recorded");
+    expect(await optinsOf(s)).toHaveLength(1);
+    await systemRun(database.db, (tx) =>
+      tx
+        .update(events)
+        .set({ status: "done" })
+        .where(eq(events.id, event?.id ?? "")),
+    );
   });
 
   it("records nothing for a yes before any question was asked", async () => {

@@ -6,14 +6,14 @@
 // passed changes nothing. Every dealer, buyer, address and car here is invented.
 
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APPROVAL_TEXT_HELD } from "../src/actions/outbox.js";
 import { call } from "../src/agent/models/scripted.js";
 import { finishReleases, PLAN_NOT_RELEASED, releasePlan } from "../src/billing/pass-plan.js";
 import type { Database } from "../src/db/client.js";
 import { actions, approvals, conversations } from "../src/db/schema.js";
-import { systemRun } from "../src/db/scope.js";
+import { ClaimLost, systemRun } from "../src/db/scope.js";
 import { byBuyerText, freshDatabase, type Harness } from "./helpers.js";
 import {
   actionOf,
@@ -239,5 +239,39 @@ describe("the approval text code sends by itself", () => {
       status: "sent",
     });
     expect(planTexts(h, buyer)).toHaveLength(1);
+  });
+});
+
+describe("a run that was replaced", () => {
+  it("makes no plan and records no text: the claim is renewed inside each write", async () => {
+    const h = app();
+    const buyer = await readyBuyer(h);
+    const plans = plansOf(h);
+    // A claim no run holds any more: another worker took the event over.
+    const lost = { eventId: randomUUID(), attempt: 1, now: () => h.clock.now() };
+    await expect(plans.make(buyer.customerId, { asked: true, claim: lost })).rejects.toBeInstanceOf(
+      ClaimLost,
+    );
+    expect(await plansOfPass(h, buyer.passId)).toEqual([]);
+    const made = await plans.make(buyer.customerId, { asked: true });
+    if (made.kind !== "made") {
+      throw new Error(made.kind);
+    }
+    await expect(
+      plans.send(buyer.customerId, made.planId, { asked: true, claim: lost }),
+    ).rejects.toBeInstanceOf(ClaimLost);
+    expect(await linksOf(h, made.actionId)).toEqual([]);
+    const texts = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(
+          and(
+            eq(actions.customerId, buyer.customerId),
+            sql`${actions.payload} -> 'approval' ->> 'actionId' = ${made.actionId}`,
+          ),
+        ),
+    );
+    expect(texts).toEqual([]);
   });
 });

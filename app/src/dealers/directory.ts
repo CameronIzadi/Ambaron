@@ -1088,99 +1088,115 @@ export async function markFutureQuestionSent(
 export async function recordThreadOptIn(
   db: Db,
   input: { customerId: string; emailId: string; saidYes: boolean },
-): Promise<
-  | { status: "confirmed"; address: string }
-  | { status: "refused"; reason: DealerOptInRefusal }
-  | { status: "not_a_dealer_yes" }
-  | { status: "exists" }
-> {
+): Promise<ThreadOptIn> {
   if (input.saidYes !== true) {
     return { status: "not_a_dealer_yes" };
   }
-  return systemRun(db, async (tx) => {
-    const [email] = await tx
-      .select({
-        direction: dealerEmails.direction,
-        eventId: dealerEmails.eventId,
-        seq: dealerEmails.seq,
-        threadId: dealerThreads.id,
-        dealerId: dealerThreads.dealerId,
-        theirAddress: dealerThreads.theirAddress,
-      })
-      .from(dealerEmails)
-      .innerJoin(
-        dealerThreads,
-        and(
-          eq(dealerThreads.id, dealerEmails.threadId),
-          eq(dealerThreads.customerId, dealerEmails.customerId),
-        ),
-      )
-      .where(and(eq(dealerEmails.id, input.emailId), eq(dealerEmails.customerId, input.customerId)))
-      .limit(1);
-    if (email?.direction !== "in" || !email.dealerId || !email.eventId) {
-      return { status: "not_a_dealer_yes" } as const;
-    }
-    const event = await storedEvent(tx, input.customerId, email.eventId);
-    const sender = event ? listAddress(event.from) : undefined;
-    if (
-      !event ||
-      !sender ||
-      !isDealershipSender(
-        { direction: "in", fromAddress: sender, verdicts: event.verdicts ?? null },
-        email,
-      )
-    ) {
-      return { status: "not_a_dealer_yes" } as const;
-    }
-    // The question must come before this email in the thread: by the order the database stored
-    // the two emails in (dealer_emails.seq), which no clock can put the wrong way round.
-    const [question] = await tx
-      .select({ seq: dealerEmails.seq })
-      .from(dealerFutureQuestions)
-      .innerJoin(
-        dealerEmails,
-        and(
-          eq(dealerEmails.id, dealerFutureQuestions.emailId),
-          eq(dealerEmails.customerId, dealerFutureQuestions.customerId),
-        ),
-      )
-      .where(
-        and(
-          eq(dealerFutureQuestions.customerId, input.customerId),
-          eq(dealerFutureQuestions.threadId, email.threadId),
-        ),
-      )
-      .limit(1);
-    if (!question || question.seq >= email.seq) {
-      return { status: "not_a_dealer_yes" } as const;
-    }
-    await lockDealerKeys(tx, { dealerIds: [email.dealerId], addresses: [sender] });
-    if (await isSuppressed(tx, { dealerId: email.dealerId, address: sender })) {
-      return { status: "refused", reason: OPT_IN_REFUSED.suppressed } as const;
-    }
-    const [optin] = await tx
-      .insert(dealerOptins)
-      .values({
-        dealerId: email.dealerId,
-        door: "thread",
-        designatedAddress: sender,
-        agreedAt: sql`now()`,
-        evidenceEmailId: input.emailId,
-        customerId: input.customerId,
-        status: "unconfirmed",
-      })
-      .onConflictDoNothing()
-      .returning({ id: dealerOptins.id });
-    if (!optin) {
-      return { status: "exists" } as const;
-    }
-    await confirmOptIn(
-      tx,
-      { id: optin.id, dealerId: email.dealerId, door: "thread", address: sender },
-      "on_record",
-    );
-    return { status: "confirmed", address: sender } as const;
-  });
+  return systemRun(db, (tx) => recordThreadOptInIn(tx, input));
+}
+
+/** What recording a dealer's yes in a thread came to. */
+export type ThreadOptIn =
+  | { status: "confirmed"; address: string }
+  | { status: "refused"; reason: DealerOptInRefusal }
+  | { status: "not_a_dealer_yes" }
+  | { status: "exists" };
+
+/**
+ * recordThreadOptIn in the owner's transaction the caller holds: a dealer's run records the yes in
+ * the same transaction as its claim's renewal and its own checks (DealerRuns.recordFutureAnswer), so
+ * a run that was replaced, or a dealer that came to have an agreed address meanwhile, records
+ * nothing. Locks in the one order (src/dealers/locks.ts): the caller may hold the buyer's.
+ */
+export async function recordThreadOptInIn(
+  tx: Tx,
+  input: { customerId: string; emailId: string; saidYes: boolean },
+): Promise<ThreadOptIn> {
+  if (input.saidYes !== true) {
+    return { status: "not_a_dealer_yes" };
+  }
+  const [email] = await tx
+    .select({
+      direction: dealerEmails.direction,
+      eventId: dealerEmails.eventId,
+      seq: dealerEmails.seq,
+      threadId: dealerThreads.id,
+      dealerId: dealerThreads.dealerId,
+      theirAddress: dealerThreads.theirAddress,
+    })
+    .from(dealerEmails)
+    .innerJoin(
+      dealerThreads,
+      and(
+        eq(dealerThreads.id, dealerEmails.threadId),
+        eq(dealerThreads.customerId, dealerEmails.customerId),
+      ),
+    )
+    .where(and(eq(dealerEmails.id, input.emailId), eq(dealerEmails.customerId, input.customerId)))
+    .limit(1);
+  if (email?.direction !== "in" || !email.dealerId || !email.eventId) {
+    return { status: "not_a_dealer_yes" } as const;
+  }
+  const event = await storedEvent(tx, input.customerId, email.eventId);
+  const sender = event ? listAddress(event.from) : undefined;
+  if (
+    !event ||
+    !sender ||
+    !isDealershipSender(
+      { direction: "in", fromAddress: sender, verdicts: event.verdicts ?? null },
+      email,
+    )
+  ) {
+    return { status: "not_a_dealer_yes" } as const;
+  }
+  // The question must come before this email in the thread: by the order the database stored
+  // the two emails in (dealer_emails.seq), which no clock can put the wrong way round.
+  const [question] = await tx
+    .select({ seq: dealerEmails.seq })
+    .from(dealerFutureQuestions)
+    .innerJoin(
+      dealerEmails,
+      and(
+        eq(dealerEmails.id, dealerFutureQuestions.emailId),
+        eq(dealerEmails.customerId, dealerFutureQuestions.customerId),
+      ),
+    )
+    .where(
+      and(
+        eq(dealerFutureQuestions.customerId, input.customerId),
+        eq(dealerFutureQuestions.threadId, email.threadId),
+      ),
+    )
+    .limit(1);
+  if (!question || question.seq >= email.seq) {
+    return { status: "not_a_dealer_yes" } as const;
+  }
+  await lockDealerKeys(tx, { dealerIds: [email.dealerId], addresses: [sender] });
+  if (await isSuppressed(tx, { dealerId: email.dealerId, address: sender })) {
+    return { status: "refused", reason: OPT_IN_REFUSED.suppressed } as const;
+  }
+  const [optin] = await tx
+    .insert(dealerOptins)
+    .values({
+      dealerId: email.dealerId,
+      door: "thread",
+      designatedAddress: sender,
+      agreedAt: sql`now()`,
+      evidenceEmailId: input.emailId,
+      customerId: input.customerId,
+      status: "unconfirmed",
+    })
+    .onConflictDoNothing()
+    .returning({ id: dealerOptins.id });
+  if (!optin) {
+    return { status: "exists" } as const;
+  }
+  await confirmOptIn(
+    tx,
+    { id: optin.id, dealerId: email.dealerId, door: "thread", address: sender },
+    "on_record",
+  );
+  return { status: "confirmed", address: sender } as const;
 }
 
 /**

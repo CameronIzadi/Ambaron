@@ -32,7 +32,7 @@ import {
   type ReachMember,
 } from "../db/schema/pass.js";
 import { actions, approvals, customers, listings } from "../db/schema.js";
-import { customerScope, systemRun } from "../db/scope.js";
+import { type Claim, customerScope, renewClaim, systemRun } from "../db/scope.js";
 import { lockDealerKeys } from "../dealers/locks.js";
 import { newsWaitsOnPacing } from "../dealers/news.js";
 import { passAllowingOutreach } from "../dealers/open-thread.js";
@@ -382,6 +382,18 @@ export function orderForPlan<C extends PlanCandidate>(candidates: readonly C[], 
   return chosen;
 }
 
+/**
+ * Who asks for a plan to be made or sent: code by itself (`asked` false), or the buyer's own run
+ * (send_dealer_plan), whose claim on its event is renewed inside each write, so a run that was
+ * replaced makes no plan and records no text.
+ */
+export interface PlanAsk {
+  asked: boolean;
+  runId?: string | undefined;
+  conversationId?: string | undefined;
+  claim?: Claim | undefined;
+}
+
 /** What making a plan came to. */
 export type PlanMade =
   /** A plan was made, waiting for the buyer's tap; any earlier waiting plan was replaced. */
@@ -481,10 +493,7 @@ export class PassPlans {
    * then its rows. With no dealer to write to, no plan and no action: the "none" text is recorded
    * once for the pass, unless the buyer did not ask and said STOP or pacing holds them.
    */
-  async make(
-    customerId: string,
-    options: { asked: boolean; runId?: string | undefined; conversationId?: string | undefined },
-  ): Promise<PlanMade> {
+  async make(customerId: string, options: PlanAsk): Promise<PlanMade> {
     const { db, settings } = this.deps;
     const start = await systemRun(db, async (tx) => {
       const passId = await passAllowingOutreach(tx, customerId, settings);
@@ -510,6 +519,10 @@ export class PassPlans {
       return { kind: "reach_failed" };
     }
     return systemRun(db, async (tx): Promise<PlanMade> => {
+      // A run that was replaced makes no plan: its claim is renewed inside the write.
+      if (options.claim) {
+        await renewClaim(tx, options.claim);
+      }
       await lockDealerKeys(tx, {
         customerId,
         dealerIds: reach.members.map((member) => member.dealerId),
@@ -608,7 +621,7 @@ export class PassPlans {
     tx: Tx,
     customerId: string,
     passId: string,
-    options: { asked: boolean; runId?: string | undefined; conversationId?: string | undefined },
+    options: PlanAsk,
   ): Promise<PlanMade> {
     const key = noDealerTextKey(passId);
     const earlier = await this.deps.outbox.findByKey(tx, key);
@@ -650,13 +663,13 @@ export class PassPlans {
    * tagged unasked: after a payment it answers what the buyer just did, and from the tool their own
    * text. Not recorded by itself (`asked` false) for a buyer who said STOP or whom pacing holds.
    */
-  async send(
-    customerId: string,
-    planId: string,
-    options: { asked: boolean; runId?: string | undefined; conversationId?: string | undefined },
-  ): Promise<PlanSent> {
+  async send(customerId: string, planId: string, options: PlanAsk): Promise<PlanSent> {
     return systemRun(this.deps.db, async (tx): Promise<PlanSent> => {
       await lockCustomer(tx, customerId);
+      // A run that was replaced records no text: its claim is renewed inside the write.
+      if (options.claim) {
+        await renewClaim(tx, options.claim);
+      }
       const passId = await passAllowingOutreach(tx, customerId, this.deps.settings);
       const [plan] = await tx
         .select()
