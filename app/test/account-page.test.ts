@@ -137,6 +137,10 @@ function blockOf(html: string, title: string): string {
   return html.slice(start, end === -1 ? html.indexOf("</section>", start) : end);
 }
 
+// The account's own part of the page: the footer's columns of links are the site's and are on every
+// page (a link to the home page's Buying Pass section among them).
+const aboveFooter = (html: string): string => html.slice(0, html.indexOf("<footer"));
+
 describe("the account page of a buyer on Free", () => {
   it("shows the plan, the month's texts, the search as it was read back and its three cars", async () => {
     const h = buyerHarness();
@@ -196,7 +200,7 @@ describe("the account page of a buyer on Free", () => {
     // forms.
     expect(html.match(/<form /g)).toHaveLength(3);
     // No Buying Pass, no plan management and no deletion yet.
-    expect(html).not.toMatch(/Buying Pass|Delete my data/);
+    expect(aboveFooter(html)).not.toMatch(/Buying Pass|Delete my data/);
   });
 
   it("counts the texts of the buyer's calendar month, as the allowance gate does", async () => {
@@ -360,7 +364,7 @@ describe("the account page of a buyer with no search and no email", () => {
       '<p class="kt-account__none">No searches yet: text Ambaron the car you want, your budget and your ZIP code.</p>',
     );
     expect(html).not.toContain("kt-account__foot");
-    expect(html).not.toContain("<ul");
+    expect(aboveFooter(html)).not.toContain("<ul");
     expect(html).toContain(
       '<p class="kt-account__name">Email</p>\n<span class="kt-account__value">(no email on file)</span>',
     );
