@@ -82,6 +82,13 @@ export const DELETE_STAYS =
 /** The link after it, to the privacy policy's section on deleting. */
 export const DELETE_STAYS_LINK = "What stays after a deletion";
 
+/**
+ * The id of the page's Confirm group, which the form's action names, as the calculator's form names
+ * `#result`: the answer to a wrong word is the page again, and the browser lands on the group with
+ * its one red line instead of the top, where on a phone the line would be below the screen.
+ */
+export const CONFIRM_ANCHOR = "confirm";
+
 /** Said over the field when the word typed was not DELETE. */
 export const DELETE_WRONG_WORD = "Nothing was deleted. Type DELETE to confirm.";
 
@@ -135,14 +142,14 @@ ${happens.map((line) => `<li>${escapeHtml(line)}</li>`).join("\n")}
 <p class="kt-account__foot">${escapeHtml(DELETE_STAYS)} <a class="kt-link" href="${PAGE_PATHS.privacy}#delete">${DELETE_STAYS_LINK}</a></p>
 </div>
 </section>
-<section class="kt-account__group" aria-labelledby="delete-confirm">
+<section class="kt-account__group" id="${CONFIRM_ANCHOR}" aria-labelledby="delete-confirm">
 <h2 class="kt-account__label" id="delete-confirm">Confirm</h2>
 <div class="kt-account__card">
-<form class="kt-account__delform" method="post" action="${DELETE_PATH}">
+<form class="kt-account__delform" method="post" action="${DELETE_PATH}#${CONFIRM_ANCHOR}">
 <input type="hidden" name="form" value="${token}">
 ${problem}<div class="kt-field">
-<label for="confirm">Type DELETE to confirm</label>
-<input type="text" id="confirm" name="confirm" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" required${described}>
+<label for="confirm-word">Type DELETE to confirm</label>
+<input type="text" id="confirm-word" name="confirm" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" required${described}>
 </div>
 <div class="kt-account__acts">
 <button class="btn btn--sm kt-account__yes" type="submit">Delete everything</button>
