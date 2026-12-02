@@ -62,25 +62,35 @@ const ATTACHMENT_REF = /^ses:([A-Za-z0-9]{8,100}):([1-9][0-9]{0,2})$/;
  * the page describes a request SES turned down (its input, its content, the sender's identity,
  * the account's standing, the credentials, a resource that does not exist), so nothing was
  * accepted and nothing went out.
+ *
+ * `account` marks a refusal of the whole account rather than of one address or one request, which
+ * only the owner can fix (dealer_mail_refused in src/owner/faults.ts): the MAIL FROM domain not
+ * verified; the account suspended; sending paused (for the account or its configuration set); a
+ * limit of the account (the daily quota, the sandbox's limits); the message rejected, which with
+ * code's own checked plain text (emailFault runs first) is the sending identity not verified or
+ * the sandbox's rule on recipients; a resource that does not exist (the configuration set every
+ * send names); and every refusal of the credentials or the account's permissions. A malformed or
+ * invalid request, an unknown operation and a body too large are one request's, not the
+ * account's. Read from the same pages as the list; none of it has met the live service.
  */
-const REFUSALS: Readonly<Record<string, { status: number; code: number }>> = {
-  BadRequestException: { status: 400, code: 1 },
-  MessageRejected: { status: 400, code: 2 },
-  MailFromDomainNotVerifiedException: { status: 400, code: 3 },
-  AccountSuspendedException: { status: 400, code: 4 },
-  SendingPausedException: { status: 400, code: 5 },
-  LimitExceededException: { status: 400, code: 6 },
-  ValidationError: { status: 400, code: 7 },
-  MalformedHttpRequestException: { status: 400, code: 8 },
-  NotFoundException: { status: 404, code: 9 },
-  UnknownOperationException: { status: 404, code: 10 },
-  NotAuthorized: { status: 401, code: 11 },
-  AccessDeniedException: { status: 403, code: 12 },
-  ExpiredTokenException: { status: 403, code: 13 },
-  IncompleteSignature: { status: 403, code: 14 },
-  UnrecognizedClientException: { status: 403, code: 15 },
-  OptInRequired: { status: 403, code: 16 },
-  RequestEntityTooLargeException: { status: 413, code: 17 },
+const REFUSALS: Readonly<Record<string, { status: number; code: number; account: boolean }>> = {
+  BadRequestException: { status: 400, code: 1, account: false },
+  MessageRejected: { status: 400, code: 2, account: true },
+  MailFromDomainNotVerifiedException: { status: 400, code: 3, account: true },
+  AccountSuspendedException: { status: 400, code: 4, account: true },
+  SendingPausedException: { status: 400, code: 5, account: true },
+  LimitExceededException: { status: 400, code: 6, account: true },
+  ValidationError: { status: 400, code: 7, account: false },
+  MalformedHttpRequestException: { status: 400, code: 8, account: false },
+  NotFoundException: { status: 404, code: 9, account: true },
+  UnknownOperationException: { status: 404, code: 10, account: false },
+  NotAuthorized: { status: 401, code: 11, account: true },
+  AccessDeniedException: { status: 403, code: 12, account: true },
+  ExpiredTokenException: { status: 403, code: 13, account: true },
+  IncompleteSignature: { status: 403, code: 14, account: true },
+  UnrecognizedClientException: { status: 403, code: 15, account: true },
+  OptInRequired: { status: 403, code: 16, account: true },
+  RequestEntityTooLargeException: { status: 413, code: 17, account: false },
 };
 
 /**
@@ -188,7 +198,7 @@ function readAnswer(
   body: unknown,
 ):
   | { kind: "sent"; id: string }
-  | { kind: "refused"; code: number }
+  | { kind: "refused"; code: number; account: boolean }
   | { kind: "unknown"; code?: number } {
   const namesError = isRecord(body) && ERROR_FIELDS.some((field) => Object.hasOwn(body, field));
   if (status === 200) {
@@ -212,7 +222,7 @@ function readAnswer(
   }
   const refusal = Object.hasOwn(REFUSALS, type) ? REFUSALS[type] : undefined;
   if (refusal && refusal.status === status && isRecord(body) && !Object.hasOwn(body, "MessageId")) {
-    return { kind: "refused", code: refusal.code };
+    return { kind: "refused", code: refusal.code, account: refusal.account };
   }
   const known = Object.hasOwn(UNKNOWN_TYPES, type) ? UNKNOWN_TYPES[type] : undefined;
   return known !== undefined ? { kind: "unknown", code: known } : { kind: "unknown" };
@@ -316,9 +326,11 @@ export class SesDealerEmail implements DealerEmailAdapter {
     if (read.kind === "refused") {
       // Every refusal SES names here is of our account, our domain or our request: an address
       // SES suppresses is taken and bounces later, which is the dealer's side (docs/dealers.md).
+      // So every one is provider_refused, which the refund for a failure of ours counts by; the
+      // account's own are marked beside it, for the owner.
       throw new DefiniteFailure(
         `SES refused the email and nothing went out: HTTP ${response.status}, code ${read.code}`,
-        { failureCode: "provider_refused" },
+        { failureCode: "provider_refused", accountRefused: read.account },
       );
     }
     if (response.status === 200) {

@@ -41,6 +41,8 @@ export interface FakeCar {
   days_on_market?: number;
   listed_at: string;
   inventory_status: string;
+  /** The dealer's stock number, or null: most made-up cars have one, and every eighth has none. */
+  stock_number: string | null;
   inventory_type: "new" | "used" | "certified";
   title_status: string;
   previous_use: string;
@@ -205,6 +207,7 @@ function madeUpCars(now: Date): FakeCar[] {
       miles,
       listed_at: visorTime(new Date(now.getTime() - ((n * 37) % 30) * DAY_MS - n * 900_000)),
       inventory_status: "active",
+      stock_number: n % 8 === 5 ? null : `ST${String(1_000 + n * 37)}`,
       inventory_type: inventory,
       title_status: "clean",
       previous_use: n % 7 === 0 ? "rental" : "personal",

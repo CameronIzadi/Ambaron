@@ -12,14 +12,23 @@ import {
   type DealerEmailClass,
   type DealerReply,
   dealerEmails,
+  dealers as dealerRows,
   dealerThreads,
   passes as passRows,
 } from "../db/schema/pass.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
-import { applyOptOutPhrase, recordDealerNo } from "./directory.js";
+import {
+  applyOptOutPhrase,
+  futureQuestionDue,
+  recordDealerNo,
+  recordThreadOptInIn,
+} from "./directory.js";
+import { lockDealerKeys } from "./locks.js";
+import { type DealerEmailRecord, recordDealerEmail } from "./outgoing.js";
 import type { DealerOutreach } from "./outreach.js";
 import { passes } from "./quote-facts.js";
 import { threadQuotes } from "./quote-store.js";
+import { type DealerReplyKind, dealerReplyText, type ReplyFacts } from "./reply-wording.js";
 import { isDealershipSender } from "./sender.js";
 
 /** Why a dealer's email started no model run, in fixed words stored on the email. */
@@ -52,6 +61,7 @@ export const RUN_CLASSES = [
   "car_gone",
   "wrong_car",
   "needs_free_text",
+  "asked_about_ambaron",
   "opt_out",
   "other",
 ] as const satisfies readonly DealerEmailClass[];
@@ -62,7 +72,8 @@ export type RunClass = (typeof RUN_CLASSES)[number];
  * classes and of what it had. A no ends the thread; a sold car ends what can be asked of it; a
  * full written quote is the goal; a partial price is part of it, and a price only in an attachment
  * may be one; then what says the dealer will not quote in writing, most definite first; then an
- * email none of the fixed replies answers. "no_reply" (piece 9's) is the least: any answer
+ * email none of the fixed replies answers; then a dealer who only asked who Ambaron is, which
+ * carries no price and no request of its own. "no_reply" (piece 9's) is the least: any answer
  * outranks it. "other" is an email's only, never a thread's.
  */
 export const THREAD_REPLY_ORDER: readonly DealerReply[] = [
@@ -76,6 +87,7 @@ export const THREAD_REPLY_ORDER: readonly DealerReply[] = [
   "asked_for_phone_or_call",
   "asked_to_text",
   "needs_free_text",
+  "asked_about_ambaron",
   "no_reply",
 ];
 
@@ -298,6 +310,98 @@ export class DealerRuns {
       }
       await settleThreadReply(tx, input.customerId, thread.id);
       return { status: "recorded", ended: input.kind === "opt_out" };
+    });
+  }
+
+  /**
+   * Records the run's one fixed reply (reply_to_dealer) as approved, when policy grants it, under
+   * the buyer's lock and the run's claim, as the owner: whether it also asks the dealer about future
+   * requests is code's, decided in the same step under the dealer's lock (futureQuestionDue), and
+   * the facts that decide it (another buyer's email to that dealer, the dealer's opt-ins and when it
+   * was asked) are ones the run role may not read. The text is code's (dealerReplyText), with the
+   * paragraph when it asks; everything else is recordDealerEmail's, as for any reply.
+   */
+  recordReply(input: {
+    customerId: string;
+    claim: Claim;
+    deps: Parameters<typeof recordDealerEmail>[1];
+    reply: {
+      runId?: string | undefined;
+      idempotencyKey: string;
+      threadId: string;
+      subject: string;
+      answers: string;
+      kind: DealerReplyKind;
+      facts: ReplyFacts;
+      unfit: string | undefined;
+    };
+  }): Promise<DealerEmailRecord> {
+    return systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, input.customerId);
+      await renewClaim(tx, input.claim);
+      const { reply } = input;
+      // Asked only of a reply that may go: one that does not fit its email is refused below.
+      const asksFuture =
+        reply.unfit === undefined &&
+        (await futureQuestionDue(tx, { customerId: input.customerId, threadId: reply.threadId }));
+      return recordDealerEmail(tx, input.deps, {
+        customerId: input.customerId,
+        runId: reply.runId,
+        idempotencyKey: reply.idempotencyKey,
+        threadId: reply.threadId,
+        subject: reply.subject,
+        text: dealerReplyText(reply.kind, reply.facts, asksFuture),
+        answers: reply.answers,
+        replyKind: reply.kind,
+        unfit: reply.unfit,
+        asksFuture,
+      });
+    });
+  }
+
+  /**
+   * The dealer's answer to the one question about future requests, as the run read it from its own
+   * email (record_future_answer). Code decides whether it counts, by piece 4's rule
+   * (recordThreadOptInIn): only the run's own email, under its claim; a yes only from the
+   * dealership's own authenticated sender, after the question was asked in this thread, for the
+   * address the email came from and no other, once for that email; a no records nothing at all,
+   * neither an opt-in nor a suppression. A dealer that already has an agreed address is not
+   * recorded again: a yes said twice changes nothing. "recorded" only when a yes was recorded now.
+   */
+  async recordFutureAnswer(input: {
+    customerId: string;
+    claim: Claim;
+    emailId: string;
+    saidYes: boolean;
+  }): Promise<"recorded" | "not_recorded"> {
+    if (!input.saidYes) {
+      return "not_recorded";
+    }
+    // One transaction: the claim's renewal, the checks and the write, so a run that was replaced
+    // records nothing, and no agreed address can be confirmed between the check and the write.
+    return systemRun(this.deps.db, async (tx) => {
+      await lockCustomer(tx, input.customerId);
+      await renewClaim(tx, input.claim);
+      const found = await runEmail(tx, input.customerId, input.claim.eventId);
+      if (found?.email.id !== input.emailId || found.thread.dealerId === null) {
+        return "not_recorded";
+      }
+      // The dealer's lock before its agreed address is read, in the one order (the buyer's first).
+      await lockDealerKeys(tx, { dealerIds: [found.thread.dealerId] });
+      const [dealer] = await tx
+        .select({ agreedAddress: dealerRows.agreedAddress })
+        .from(dealerRows)
+        .where(eq(dealerRows.id, found.thread.dealerId))
+        .limit(1);
+      if (dealer?.agreedAddress !== null) {
+        return "not_recorded";
+      }
+      const outcome = await recordThreadOptInIn(tx, {
+        customerId: input.customerId,
+        emailId: input.emailId,
+        saidYes: true,
+      });
+      return outcome.status === "confirmed" ? "recorded" : "not_recorded";
     });
   }
 

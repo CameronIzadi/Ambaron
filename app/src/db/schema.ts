@@ -54,6 +54,8 @@ export type ProviderHealth = "healthy" | "at_risk" | "critical" | "opted_out";
 /**
  * "email.send" is an email to a dealer or a shipper in one of the buyer's threads (docs/dealers.md).
  * "refund.make" is a refund of a Buying Pass's payment, in full (docs/pass.md, rule 12).
+ * "outreach.start" is a plan of first emails to dealers the buyer approves by one tap: sending it
+ * sends nothing, it releases the plan (src/billing/pass-plan.ts), and only the owner records one.
  */
 export type ActionKind =
   | "message.send"
@@ -61,7 +63,8 @@ export type ActionKind =
   | "signin.link"
   | "contact.share"
   | "email.send"
-  | "refund.make";
+  | "refund.make"
+  | "outreach.start";
 export type ActionStatus =
   | "awaiting_approval"
   | "approved"
@@ -762,6 +765,12 @@ export const listings = pgTable(
     titleStatus: text("title_status"),
     previousUse: text("previous_use"),
     inventoryStatus: text("inventory_status"),
+    /**
+     * The dealer's stock number for the car, as Visor gives it, kept only in the form the desk
+     * takes (1 to 40 letters, digits and dashes); null when the listing has none. A CHECK holds
+     * the database to the same form. The first email to a dealer names the car by it.
+     */
+    stockNumber: text("stock_number"),
     /** The listing's page: https, checked by the desk. Null when it had none that passed. */
     pageUrl: text("page_url"),
     /** The photo rule 10 of docs/listings.md chose, or null. */

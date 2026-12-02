@@ -129,6 +129,8 @@ describe("the pass in the note", () => {
       live_until: until,
       dealers_written_to: 0,
       next_step: PASS_NEXT_STEP,
+      // The dealer channel is off in this harness, so no plan of first emails is made.
+      plan: { state: "not made yet" },
     });
     // A thread with no email that went out is no dealer written to; an email being sent, sent or
     // whose outcome is unknown is; a failed one, and one in a thread of no pass, are not.
@@ -450,15 +452,24 @@ describe("buyer_pass, read in the buyer's own scope", () => {
       live_until: passEndDate(pass?.endsAt as Date, "America/New_York", SETTINGS),
       dealers_written_to: 0,
       next_step: PASS_NEXT_STEP,
+      plan: { state: "not made yet" },
       // The pass's two threads, as code holds them: nothing has come back from either. The thread
       // of no pass is not the pass's.
       dealers: [
-        { dealer: nameOf(one.dealerId), stands: "no answer has come in yet" },
-        { dealer: nameOf(two.dealerId), stands: "no answer has come in yet" },
+        {
+          dealer: nameOf(one.dealerId),
+          thread: one.threadId,
+          stands: "no answer has come in yet",
+        },
+        {
+          dealer: nameOf(two.dealerId),
+          thread: two.threadId,
+          stands: "no answer has come in yet",
+        },
       ],
     });
     expect(PASS_NEXT_STEP).toBe(
-      "No dealer is emailed until the buyer approves the first email, which code texts them first.",
+      "No dealer is emailed until the buyer taps the link in the text that shows them the plan of first emails; plan says where that stands.",
     );
   });
 
@@ -686,7 +697,7 @@ describe("the dealers' threads in buyer_pass", () => {
       }
     ).buyer_pass?.dealers;
 
-  it("gives each thread of the live pass in code's words: the dealer, the car, where it stands, the quote as code checked it and the news not yet texted", async () => {
+  it("gives each thread of the live pass in code's words: the dealer, its thread, the car, where it stands, the quote as code checked it with no figure, and the news not yet texted", async () => {
     const h = harness(database, { script });
     const buyer = await dealerBuyer(h, database);
     await fullQuote(h, buyer);
@@ -696,10 +707,10 @@ describe("the dealers' threads in buyer_pass", () => {
     expect(dealersIn(note)).toEqual([
       {
         dealer: "Coral Springs Honda",
+        thread: buyer.threadId,
         car: CAR,
         stands: "sent a full written out-the-door quote",
         quote: {
-          total: "$32,181",
           itemised: true,
           adds_up: true,
           checked: "the amounts were found in the email's own words",
@@ -716,6 +727,10 @@ describe("the dealers' threads in buyer_pass", () => {
     );
     expect(Object.keys(known).at(-1)).toBe("buyer_pass");
     expect(Object.keys(known.buyer_pass).at(-1)).toBe("dealers");
+    // No figure of the quote anywhere in the note: show_quotes texts it in code's words.
+    for (const figure of ["32,181", "32181", "28,500", "$"]) {
+      expect(JSON.stringify(known.buyer_pass), figure).not.toContain(figure);
+    }
   });
 
   it("says a thread has no answer yet, leaves out a car whose row has gone, and names a dealer whose name cleans to nothing as the dealer", async () => {
@@ -734,7 +749,7 @@ describe("the dealers' threads in buyer_pass", () => {
     });
     const note = await noteOf(h, buyer, "customer");
     expect(dealersIn(note)).toEqual([
-      { dealer: "the dealer", stands: "no answer has come in yet" },
+      { dealer: "the dealer", thread: buyer.threadId, stands: "no answer has come in yet" },
     ]);
   });
 
@@ -754,6 +769,7 @@ describe("the dealers' threads in buyer_pass", () => {
     expect(dealersIn(note)).toEqual([
       {
         dealer: "Coral Springs Honda",
+        thread: buyer.threadId,
         car: CAR,
         stands: THREAD_STANDS.needs_free_text,
         not_yet_texted: [
@@ -786,6 +802,7 @@ describe("the dealers' threads in buyer_pass", () => {
     expect(dealersIn(await noteOf(h, told, "customer"))).toEqual([
       {
         dealer: "Coral Springs Honda",
+        thread: told.threadId,
         car: CAR,
         stands: "no answer has come in yet, and the thread is closed, from the pass that ended",
         not_yet_texted: ["the dealer says the car has sold"],
@@ -793,6 +810,27 @@ describe("the dealers' threads in buyer_pass", () => {
     ]);
     // Nothing to tell: the key is left out.
     expect(dealersIn(await noteOf(h, silent, "customer"))).toBeUndefined();
+  });
+
+  it("says of a dealer who asked who Ambaron is only what happened, whatever was sent back", async () => {
+    const h = harness(database, { script });
+    const buyer = await dealerBuyer(h, database);
+    // Classed, and no reply recorded: code does not know a reply went, so the note does not say so.
+    await desks(h).recordClass({
+      customerId: buyer.customerId,
+      claim: buyer.claim,
+      kind: "asked_about_ambaron",
+    });
+    await desks(h).settle({
+      customerId: buyer.customerId,
+      claim: buyer.claim,
+      threadId: buyer.threadId,
+      emailId: buyer.emailId,
+    });
+    expect(THREAD_STANDS.asked_about_ambaron).toBe("asked who Ambaron is; no price yet");
+    expect(dealersIn(await noteOf(h, buyer, "customer"))).toMatchObject([
+      { stands: "asked who Ambaron is; no price yet" },
+    ]);
   });
 
   it("leaves out a shipper's thread", async () => {

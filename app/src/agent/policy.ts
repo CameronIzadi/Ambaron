@@ -21,15 +21,29 @@ function grant(reason: string): Grant {
 }
 
 /**
- * The grants allowDealerEmail made, and no other object: an email to a dealer is stored as
- * approved only with one of these, checked at run time by the action record
- * (Outbox.record), so neither another kind's grant nor an object shaped like one will do.
+ * Which email to a dealer a grant was made for: a dealer's run's reply (allowDealerEmail), or one
+ * of code's own emails, each with its own grant: the first email of a plan the buyer approved
+ * (allowFirstDealerEmail), a follow-up (allowDealerFollowUp) or the closing note when a pass
+ * ends (allowClosingNote). The names are DealerEmailPayload.codeKind's, and "reply" for none.
  */
-const DEALER_EMAIL_GRANTS = new WeakSet<Grant>();
+export type DealerEmailGrantKind = "reply" | "first" | "follow_up" | "closing";
 
-/** Whether this grant was made by allowDealerEmail, for an email to a dealer and nothing else. */
+/**
+ * The grants those four functions made, and no other object, with the kind each was made for:
+ * an email to a dealer is stored as approved only with one of these, checked at run time by the
+ * action record (Outbox.record), so neither another kind's grant nor an object shaped like one
+ * will do, and an email of one kind is never approved with another kind's grant.
+ */
+const DEALER_EMAIL_GRANTS = new WeakMap<Grant, DealerEmailGrantKind>();
+
+/** Whether this grant was made for an email to a dealer, of any of the four kinds, and nothing else. */
 export function isDealerEmailGrant(given: Grant): boolean {
   return DEALER_EMAIL_GRANTS.has(given);
+}
+
+/** Which email to a dealer this grant was made for, or undefined when it was made for none. */
+export function dealerEmailGrantKind(given: Grant): DealerEmailGrantKind | undefined {
+  return DEALER_EMAIL_GRANTS.get(given);
 }
 
 /**
@@ -139,8 +153,10 @@ export function allowSignInLink(from: "website" | "chat" = "website"): Grant {
  * is stored as approved. It takes what code has already found to be true and grants only when
  * all of it is: the dealer channel is on, the thread is the buyer's own and open, and the Buying
  * Pass allows Ambaron to contact dealers for the buyer now. Nothing a model wrote is among them.
- * Which emails need the buyer's tap first is the next piece's to decide, before any tool calls
- * this.
+ * It is the grant of a dealer's run's reply, which needs no tap of the buyer's (Cameron's decision
+ * of 2026-11-29: after the first email, plain answers go without asking). The first email needs
+ * the buyer's one tap on the plan and is recorded only with allowFirstDealerEmail; a follow-up and
+ * the closing note have grants of their own too.
  *
  * The dealer list's two facts (docs/dealers.md, "A dealer's no"): neither the thread's dealer nor
  * its address asked not to be contacted (isSuppressed in src/dealers/reach.ts), and the thread is
@@ -169,7 +185,118 @@ export function allowDealerEmail(facts: {
   const made = grant(
     "an email in the buyer's own open thread, while the Buying Pass allows dealer outreach",
   );
-  DEALER_EMAIL_GRANTS.add(made);
+  DEALER_EMAIL_GRANTS.set(made, "reply");
+  return made;
+}
+
+/** The six facts every email to a dealer in an open thread of a live pass rests on. */
+type OpenThreadFacts = Parameters<typeof allowDealerEmail>[0];
+
+const allOpenThreadFacts = (facts: OpenThreadFacts) =>
+  facts.channelOn &&
+  facts.ownThread &&
+  facts.threadOpen &&
+  facts.outreachAllowed &&
+  facts.notSuppressed &&
+  facts.underDailyCap;
+
+/**
+ * The grant for the first email to one dealer of a plan (docs/pass.md, "Asking dealers"), the one
+ * email Cameron decided needs the buyer's tap first. The buyer's tap released one outreach.start
+ * action of this pass that shows the exact email and the dealers it goes to; code records each
+ * first email later, inside dealers' send hours, with this grant, granted only when every fact
+ * holds: allowDealerEmail's six, and `released` (an outreach.start action of this pass was
+ * released by the buyer's tap), `namedByApproval` (that action's payload names this dealer and
+ * this car, and the subject and text are its own, word for word), and `inSendHours`
+ * (inDealerSendHours, on Florida's clock). Nothing a model wrote is among them.
+ */
+export function allowFirstDealerEmail(
+  facts: OpenThreadFacts & { released: boolean; namedByApproval: boolean; inSendHours: boolean },
+): Grant | undefined {
+  if (
+    !(allOpenThreadFacts(facts) && facts.released && facts.namedByApproval && facts.inSendHours)
+  ) {
+    return undefined;
+  }
+  const made = grant(
+    "the first email to a dealer the buyer approved by their tap, word for word, in dealers' hours",
+  );
+  DEALER_EMAIL_GRANTS.set(made, "first");
+  return made;
+}
+
+/**
+ * The grant for one follow-up to a dealer who has not answered (docs/pass.md, "Asking dealers"):
+ * code's fixed words, which go without asking once the buyer approved the first email (Cameron's
+ * decision of 2026-11-29). Granted only when every fact holds: allowDealerEmail's six, and
+ * `released` (the plan the first email went under was released by the buyer's tap),
+ * `firstEmailSent` (the thread's first email is recorded as sent), `noReplyYet` (no email came
+ * into the thread from the dealership's own sender, and the thread has no reply), `followUpsLeft`
+ * (fewer than DEALER_FOLLOW_UPS_MAX are recorded), `gapPassed` (DEALER_FOLLOW_UP_AFTER_BUSINESS_DAYS
+ * since the last email code sent) and `inSendHours`.
+ */
+export function allowDealerFollowUp(
+  facts: OpenThreadFacts & {
+    released: boolean;
+    firstEmailSent: boolean;
+    noReplyYet: boolean;
+    followUpsLeft: boolean;
+    gapPassed: boolean;
+    inSendHours: boolean;
+  },
+): Grant | undefined {
+  if (
+    !(
+      allOpenThreadFacts(facts) &&
+      facts.released &&
+      facts.firstEmailSent &&
+      facts.noReplyYet &&
+      facts.followUpsLeft &&
+      facts.gapPassed &&
+      facts.inSendHours
+    )
+  ) {
+    return undefined;
+  }
+  const made = grant(
+    "a follow-up in code's words to a dealer who has not answered the email the buyer approved",
+  );
+  DEALER_EMAIL_GRANTS.set(made, "follow_up");
+  return made;
+}
+
+/**
+ * The grant for the one closing note to a dealer still in conversation when a pass ends
+ * (docs/pass.md, "Asking dealers"; Cameron's decision of 2026-11-29). It is recorded in the
+ * transaction that ends the pass, once every thread is closed, so it asks for no live pass and no
+ * open thread. Granted only when every fact holds: `channelOn`; `ownThread` (the thread is the
+ * buyer's and a dealer's); `passEndedJustNow` (the pass is ended in this same transaction);
+ * `closedByThePassEnd` (the thread was closed by that end and by nothing else); `inConversation`
+ * (the dealer answered and its thread's reply is still a conversation: not none, no reply, a no or
+ * a sold car); and `notSuppressed` (neither the dealer nor its address asked not to be contacted).
+ */
+export function allowClosingNote(facts: {
+  channelOn: boolean;
+  ownThread: boolean;
+  passEndedJustNow: boolean;
+  closedByThePassEnd: boolean;
+  inConversation: boolean;
+  notSuppressed: boolean;
+}): Grant | undefined {
+  if (
+    !(
+      facts.channelOn &&
+      facts.ownThread &&
+      facts.passEndedJustNow &&
+      facts.closedByThePassEnd &&
+      facts.inConversation &&
+      facts.notSuppressed
+    )
+  ) {
+    return undefined;
+  }
+  const made = grant("one closing note to a dealer still in conversation when the pass ended");
+  DEALER_EMAIL_GRANTS.set(made, "closing");
   return made;
 }
 

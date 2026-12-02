@@ -15,7 +15,7 @@
 // The run role may read news and write none: every write is here, on the architecture test's list
 // of systemRun users.
 
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { type ActionRow, type Outbox, STALE_REASON, UNASKED_HELD } from "../actions/outbox.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
 import type { Clock } from "../core/clock.js";
@@ -33,6 +33,7 @@ import {
   dealers,
   dealerThreads,
   passes,
+  passPlanDealers,
 } from "../db/schema/pass.js";
 import { actions, customers, listings, messages } from "../db/schema.js";
 import { type Claim, customerScope, renewClaim, systemRun } from "../db/scope.js";
@@ -40,7 +41,12 @@ import { carName } from "../listings/wording.js";
 import { DEFAULT_PACING, type PacingSettings, pacingNow, storedPacing } from "../timers/pacing.js";
 import { DEFAULT_TIMEZONE, mustWait, type TimerSettings } from "../timers/settings.js";
 import { passNewsToday } from "../timers/unasked.js";
-import { NEWS_PER_TEXT, type NewsFacts, newsTexts } from "./news-wording.js";
+import {
+  NEWS_PER_TEXT,
+  type NewsFacts,
+  newsTexts,
+  type SecondWaveNumbers,
+} from "./news-wording.js";
 import { currentQuote, passes as quotePasses } from "./quote-facts.js";
 import { type StoredQuote, threadQuotes } from "./quote-store.js";
 import { quoteText } from "./quote-wording.js";
@@ -62,10 +68,11 @@ export const NEWS_REFUSED = {
 
 /**
  * The classes each kind of news needs the run's email to have, so that a factual notice rests on
- * what the run recorded. needs_buyer needs only a class that is not the dealer's no.
+ * what the run recorded. needs_buyer needs only a class that is not the dealer's no and not one
+ * of NEVER_FOR_THE_BUYER.
  */
 const NEWS_NEEDS: Record<
-  Exclude<DealerNewsKind, "quote_arrived">,
+  Exclude<DealerNewsKind, "quote_arrived" | "second_wave">,
   readonly DealerEmailClass[] | "any"
 > = {
   asked_to_talk: ["asked_for_phone_or_call", "asked_to_text"],
@@ -75,6 +82,13 @@ const NEWS_NEEDS: Record<
   quote_in_attachment: ["quote_in_attachment"],
   needs_buyer: "any",
 };
+
+/**
+ * Classes no question for the buyer is ever recorded for. A dealer asking who Ambaron is, whether
+ * the buyer is real or who pays is answered by code's own reply (about_ambaron), and the buyer is
+ * texted nothing for it (docs/dealers.md, "A dealer's run"): a rule line alone held that before.
+ */
+const NEVER_FOR_THE_BUYER: readonly DealerEmailClass[] = ["asked_about_ambaron"];
 
 /** The reply to the dealer that a piece of news may say was sent, by the news's kind. */
 const MATCHING_REPLY: Partial<Record<DealerNewsKind, DealerReplyKind>> = {
@@ -98,6 +112,34 @@ export type NewsAnswer =
   | { status: "no_email" };
 
 type NewsRow = typeof dealerNews.$inferSelect;
+
+/**
+ * The numbers the second wave's news states, from the plan the thread was asked under: how many
+ * dealers the plan put in each wave, and the setting. Undefined when no row of a plan names the
+ * thread, and the news then says it without numbers.
+ */
+async function secondWaveNumbers(
+  tx: Tx,
+  threadId: string,
+  minQuotes: number,
+): Promise<SecondWaveNumbers | undefined> {
+  const [asked] = await tx
+    .select({ planId: passPlanDealers.planId })
+    .from(passPlanDealers)
+    .where(eq(passPlanDealers.threadId, threadId))
+    .limit(1);
+  if (!asked) {
+    return undefined;
+  }
+  const waves = await tx
+    .select({ wave: passPlanDealers.wave, dealers: count() })
+    .from(passPlanDealers)
+    .where(eq(passPlanDealers.planId, asked.planId))
+    .groupBy(passPlanDealers.wave);
+  const firstCount = waves.find((one) => one.wave === 1)?.dealers ?? 0;
+  const secondCount = waves.find((one) => one.wave === 2)?.dealers ?? 0;
+  return firstCount > 0 && secondCount > 0 ? { minQuotes, firstCount, secondCount } : undefined;
+}
 
 /** The buyer's thread with Ambaron: the conversation of their latest message, by their id. */
 async function buyerConversation(tx: Tx, customerId: string): Promise<string | undefined> {
@@ -247,6 +289,8 @@ export class DealerNewsDesk {
       timerSettings: TimerSettings;
       /** PASS_NEWS_PER_DAY. */
       newsPerDay: number;
+      /** PASS_SECOND_WAVE_MIN_QUOTES, which the second wave's news states. */
+      secondWaveMinQuotes: number;
       /** PACING_FIRST_DAYS and the rest, for newsWaitsOnPacing. Left out, their defaults. */
       pacing?: PacingSettings | undefined;
     },
@@ -291,11 +335,18 @@ export class DealerNewsDesk {
     const facts: NewsFacts[] = [];
     for (const row of rows) {
       const names = await threadNames(tx, customerId, row.threadId);
-      const [email] = await tx
-        .select({ eventId: dealerEmails.eventId, replyClass: dealerEmails.replyClass })
-        .from(dealerEmails)
-        .where(eq(dealerEmails.id, row.emailId))
-        .limit(1);
+      // The second wave's news is about no email: only the other kinds read theirs.
+      const [email] = row.emailId
+        ? await tx
+            .select({ eventId: dealerEmails.eventId, replyClass: dealerEmails.replyClass })
+            .from(dealerEmails)
+            .where(eq(dealerEmails.id, row.emailId))
+            .limit(1)
+        : [];
+      const secondWave =
+        row.kind === "second_wave"
+          ? await secondWaveNumbers(tx, row.threadId, this.deps.secondWaveMinQuotes)
+          : undefined;
       const quote =
         row.kind === "quote_arrived" && row.quoteId
           ? (await threadQuotes(tx, row.threadId)).find((one) => one.id === row.quoteId)
@@ -311,6 +362,7 @@ export class DealerNewsDesk {
         ...(quote
           ? { quoteCard: quoteText({ dealer: names.dealer, car: names.car, quote }, now) }
           : {}),
+        ...(secondWave ? { secondWave } : {}),
       });
     }
     return newsTexts(facts);
@@ -375,7 +427,8 @@ export class DealerNewsDesk {
       conversationId: string;
       runId?: string | undefined;
       threadId: string;
-      emailId: string;
+      /** The inbound email it is about; null for the second wave's, which is about none. */
+      emailId: string | null;
       kind: DealerNewsKind;
       topic?: DealerNewsTopic | undefined;
       quoteId?: string | undefined;
@@ -384,7 +437,14 @@ export class DealerNewsDesk {
     const [earlier] = await tx
       .select({ state: dealerNews.state })
       .from(dealerNews)
-      .where(and(eq(dealerNews.emailId, input.emailId), eq(dealerNews.kind, input.kind)))
+      .where(
+        and(
+          input.emailId === null
+            ? eq(dealerNews.threadId, input.threadId)
+            : eq(dealerNews.emailId, input.emailId),
+          eq(dealerNews.kind, input.kind),
+        ),
+      )
       .limit(1);
     if (earlier) {
       return { status: "already", state: earlier.state };
@@ -429,7 +489,7 @@ export class DealerNewsDesk {
     claim: Claim;
     runId?: string | undefined;
     conversationId: string;
-    kind: Exclude<DealerNewsKind, "quote_arrived">;
+    kind: Exclude<DealerNewsKind, "quote_arrived" | "second_wave">;
     topic?: DealerNewsTopic | undefined;
   }): Promise<NewsAnswer> {
     return systemRun(this.deps.db, async (tx): Promise<NewsAnswer> => {
@@ -445,7 +505,8 @@ export class DealerNewsDesk {
       const needs = NEWS_NEEDS[input.kind];
       if (
         email.replyClass === "opt_out" ||
-        (needs !== "any" && !needs.includes(email.replyClass))
+        (needs !== "any" && !needs.includes(email.replyClass)) ||
+        (input.kind === "needs_buyer" && NEVER_FOR_THE_BUYER.includes(email.replyClass))
       ) {
         return { status: "refused", reason: NEWS_REFUSED.noFact };
       }
@@ -509,6 +570,60 @@ export class DealerNewsDesk {
       }
       return texts;
     });
+  }
+
+  /**
+   * Code's news that the second group of dealers the buyer approved is now being emailed
+   * (docs/dealers.md, "Sending the first emails"), recorded with the pass's first thread of the
+   * second wave, once for the pass, in the caller's owner-role transaction under the buyer's lock,
+   * once a first email of the second wave has gone out (PassSending). It is news like any other: tagged unasked and
+   * passNews, under the opt-out, quiet hours, pacing and the day's cap, and kept to send when it may.
+   * Returns the text recorded to go now, for the caller to send once it has committed.
+   */
+  async recordSecondWave(
+    tx: Tx,
+    input: { customerId: string; passId: string; threadId: string },
+  ): Promise<ActionRow | undefined> {
+    const [told] = await tx
+      .select({ id: dealerNews.id })
+      .from(dealerNews)
+      .innerJoin(
+        dealerThreads,
+        and(
+          eq(dealerThreads.id, dealerNews.threadId),
+          eq(dealerThreads.customerId, dealerNews.customerId),
+        ),
+      )
+      .where(
+        and(
+          eq(dealerNews.customerId, input.customerId),
+          eq(dealerNews.kind, "second_wave"),
+          eq(dealerThreads.passId, input.passId),
+        ),
+      )
+      .limit(1);
+    if (told) {
+      return undefined;
+    }
+    const conversationId = await buyerConversation(tx, input.customerId);
+    if (!conversationId) {
+      // Kept waiting; housekeeping offers it once the buyer has a thread with Ambaron.
+      await tx.insert(dealerNews).values({
+        customerId: input.customerId,
+        threadId: input.threadId,
+        emailId: null,
+        kind: "second_wave",
+      });
+      return undefined;
+    }
+    const answer = await this.store(tx, {
+      customerId: input.customerId,
+      conversationId,
+      threadId: input.threadId,
+      emailId: null,
+      kind: "second_wave",
+    });
+    return answer.status === "texted" ? answer.action : undefined;
   }
 
   /** Moves the buyer's news whose text has an outcome to where it stands (settleQueuedNews). */

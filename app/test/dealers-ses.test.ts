@@ -208,6 +208,47 @@ describe("what SES's answer means", () => {
     }
   });
 
+  it("marks the account's own refusals, and no other, beside provider_refused on every one", async () => {
+    const all: [string, number, boolean][] = [
+      ["BadRequestException", 400, false],
+      ["MessageRejected", 400, true],
+      ["MailFromDomainNotVerifiedException", 400, true],
+      ["AccountSuspendedException", 400, true],
+      ["SendingPausedException", 400, true],
+      ["LimitExceededException", 400, true],
+      ["ValidationError", 400, false],
+      ["MalformedHttpRequestException", 400, false],
+      ["NotFoundException", 404, true],
+      ["UnknownOperationException", 404, false],
+      ["NotAuthorized", 401, true],
+      ["AccessDeniedException", 403, true],
+      ["ExpiredTokenException", 403, true],
+      ["IncompleteSignature", 403, true],
+      ["UnrecognizedClientException", 403, true],
+      ["OptInRequired", 403, true],
+      ["RequestEntityTooLargeException", 413, false],
+    ];
+    for (const [type, status, account] of all) {
+      const { fetch } = stubFetch({
+        status,
+        body: JSON.stringify({ message: "Sending paused for this account." }),
+        headers: { "x-amzn-ErrorType": type },
+      });
+      const error = await adapter(fetch)
+        .send(email(), "key")
+        .catch((caught: unknown) => caught);
+      expect(error, type).toBeInstanceOf(DefiniteFailure);
+      expect((error as DefiniteFailure).failureCode, type).toBe("provider_refused");
+      expect((error as DefiniteFailure).accountRefused, type).toBe(account);
+    }
+    // An email emailFault refuses is the request's own, never the account's.
+    const { fetch } = stubFetch({ status: 200, body: JSON.stringify({ MessageId: SES_ID }) });
+    const faulted = await adapter(fetch)
+      .send(email({ text: "" }), "key")
+      .catch((caught: unknown) => caught);
+    expect((faulted as DefiniteFailure).accountRefused).toBe(false);
+  });
+
   it("reads the type from the body when the header is missing", async () => {
     const { fetch } = stubFetch({
       status: 400,

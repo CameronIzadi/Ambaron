@@ -35,9 +35,18 @@ import {
   type PassStatus,
   passes,
   passNotices,
+  passPlanDealers,
+  passPlans,
   type RefundReason,
 } from "../db/schema/pass.js";
-import { actions, billingAccounts, customers, events, OUR_FAILURE_CODES } from "../db/schema.js";
+import {
+  actions,
+  approvals,
+  billingAccounts,
+  customers,
+  events,
+  OUR_FAILURE_CODES,
+} from "../db/schema.js";
 import { type Claim, renewClaim, systemRun } from "../db/scope.js";
 import { newsWaitsOnPacing } from "../dealers/news.js";
 import type { PassChanged } from "../events/types.js";
@@ -49,6 +58,7 @@ import { type PassNoticeFacts, passNoticeStillTrue } from "./pass-notice-truth.j
 import {
   keepPassNotice,
   openRefund,
+  type PassAppliedBy,
   passNoticeKey,
   REFUND_KEY_HOURS,
   type RefundRow,
@@ -125,19 +135,94 @@ export const PASS_ENDS_PER_PASS = 100;
 /** The reasons code itself ends a live pass for. A checkout that expired was never live. */
 export type LiveEndReason = Exclude<PassEndReason, "checkout_expired">;
 
+/** What records the dealers' closing notes of a pass that ends, in the transaction that ends it. */
+export type ClosingNotes = (
+  tx: Tx,
+  input: { customerId: string; passId: string; threadIds: readonly string[] },
+) => Promise<void>;
+
+/** Records no closing note: the default, for code and tests that end a pass with no dealer channel. */
+const NO_CLOSING_NOTES: ClosingNotes = async () => {};
+
+let closingNotes: ClosingNotes = NO_CLOSING_NOTES;
+
 /**
- * The one place where a later piece records each dealer's closing note when a pass ends, in the
- * same transaction as the end (docs/pass.md, rule 7). Cameron decided on 2026-11-29
- * that each dealer still in conversation gets one short note that the buyer is no longer
- * looking; its words and its sending belong with the dealer wording of a later piece, and the
- * outbox will need a narrow exception for that one kind of email then, since it sends no email
- * once outreach is not allowed. Until then no email goes to a dealer when a pass ends.
+ * Sets what records the closing notes from now on, or puts back the default that records none. The
+ * app wires closingNoteRecorder (src/dealers/outgoing.ts) when it is built: it is handed in, not
+ * imported, because the recorder needs the outbox, which this file must not import (the outbox
+ * reaches the pass's code through other paths, and a cycle would follow).
+ */
+export function useClosingNotes(recorder: ClosingNotes | undefined): void {
+  closingNotes = recorder ?? NO_CLOSING_NOTES;
+}
+
+/**
+ * Records each dealer's closing note when a pass ends, in the same transaction as the end
+ * (docs/pass.md, rule 7; docs/dealers.md, "The closing note"). Cameron decided on 2026-11-29 that
+ * each dealer still in conversation gets one short note that the buyer is no longer looking. Called
+ * by endLivePass after every open thread is closed, with the threads it closed.
  */
 export async function recordClosingNotes(
-  _tx: Tx,
-  _input: { customerId: string; passId: string; threadIds: readonly string[] },
+  tx: Tx,
+  input: { customerId: string; passId: string; threadIds: readonly string[] },
 ): Promise<void> {
-  // Not built: no closing note is recorded, and nothing is sent to a dealer.
+  await closingNotes(tx, input);
+}
+
+/**
+ * Ends the plan of first emails of a pass that stops being live, in the same transaction (docs/
+ * pass.md, "Asking dealers"): a plan waiting for the tap or released becomes void, every dealer of
+ * it not yet decided is not asked (pass_ended), and a waiting outreach.start action is cancelled
+ * with its links ended, so nothing can release it. A first email already recorded is held at its
+ * claim, which asks whether outreach is allowed.
+ */
+async function voidPlans(tx: Tx, customerId: string, passId: string): Promise<void> {
+  const voided = await tx
+    .update(passPlans)
+    .set({ state: "void", endedAt: sql`now()` })
+    .where(
+      and(
+        eq(passPlans.customerId, customerId),
+        eq(passPlans.passId, passId),
+        inArray(passPlans.state, ["waiting", "released"]),
+      ),
+    )
+    .returning({ id: passPlans.id, actionId: passPlans.actionId });
+  for (const plan of voided) {
+    await tx
+      .update(passPlanDealers)
+      .set({ state: "not_asked", reason: "pass_ended", decidedAt: sql`now()` })
+      .where(
+        and(
+          eq(passPlanDealers.customerId, customerId),
+          eq(passPlanDealers.planId, plan.id),
+          eq(passPlanDealers.state, "planned"),
+        ),
+      );
+    const [cancelled] = await tx
+      .update(actions)
+      .set({
+        status: "cancelled",
+        error: "the Buying Pass ended before the plan was approved",
+        updatedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(actions.id, plan.actionId),
+          eq(actions.customerId, customerId),
+          eq(actions.status, "awaiting_approval"),
+        ),
+      )
+      .returning({ id: actions.id });
+    if (cancelled) {
+      // Its links end on the database's clock; a tap on one is refused all the same, since the
+      // action no longer waits (Approvals.redeem).
+      await tx
+        .update(approvals)
+        .set({ expiresAt: sql`least(${approvals.expiresAt}, now())` })
+        .where(and(eq(approvals.actionId, cancelled.id), isNull(approvals.usedAt)));
+    }
+  }
 }
 
 /**
@@ -195,6 +280,7 @@ export async function endLivePass(
   if (!ended) {
     return false;
   }
+  await voidPlans(tx, input.customerId, input.passId);
   const threadIds = await closeOpenThreads(tx, input.customerId);
   await recordClosingNotes(tx, { customerId: input.customerId, passId: input.passId, threadIds });
   return true;
@@ -2172,6 +2258,11 @@ export interface PassApplied {
   refund?: ActionRow | undefined;
   /** The money notices this answer recorded, to send now. */
   texts?: ActionRow[] | undefined;
+  /**
+   * True when this answer made an offered pass live: the caller then makes the plan of first
+   * emails and sends it for the buyer's approval (src/billing/pass-plan.ts).
+   */
+  madeLive?: true | undefined;
 }
 
 /** The key of the text that tells the buyer a pass is live: from the pass, so it is written once. */
@@ -2219,6 +2310,12 @@ export async function applyPassAnswer(
     now: Date;
     /** The ladder of pacing, for newsWaitsOnPacing. Left out, the provider's documented one. */
     pacing?: PacingSettings | undefined;
+    /**
+     * What prompted this ask: the provider's delivery, the buyer's own ask, or housekeeping's
+     * reconcile. Carried on the live text (MessagePayload.passNotice.appliedBy). Left out, the
+     * reconcile's, which waits for the end of the buyer's quiet hours.
+     */
+    appliedBy?: PassAppliedBy | undefined;
   },
 ): Promise<PassApplied> {
   const { present } = input;
@@ -2479,18 +2576,21 @@ export async function applyPassAnswer(
         passId: input.passId,
         kind: "pass_live",
       });
-      return { applied: true, status: "live" };
+      return { applied: true, status: "live", madeLive: true };
     }
-    // It comes from the provider's delivery, not from the buyer's message: a text the buyer did
-    // not ask for, held for STOP and the night and kept for the catch-up (docs/pass.md, rule 14).
+    // A payment's confirmation, which answers what the buyer just did: not tagged unasked, so the
+    // day's cap and the ladder do not count it. Kept for a buyer who said STOP (holdPassNotice), and
+    // sent at once at any hour when a delivery or the buyer's own ask applied the payment; when
+    // housekeeping's reconcile found it, it waits for the end of the buyer's quiet hours, as the
+    // notices about money do (docs/pass.md, rule 14).
     const action = await recordPassNotice(tx, outbox, {
       customerId: input.customerId,
       passId: input.passId,
       kind: "pass_live",
       body: passLiveText(made.endsAt, buyer?.timezone ?? "", input.settings),
-      unasked: true,
+      appliedBy: input.appliedBy ?? "reconcile",
     });
-    return { applied: true, status: "live", text: action };
+    return { applied: true, status: "live", text: action, madeLive: true };
   });
 }
 

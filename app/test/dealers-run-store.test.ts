@@ -75,6 +75,7 @@ function setUp(over: { runsPerDay?: number; newsPerDay?: number; outboxNewsPerDa
     outbox: h.ambaron.outbox,
     timerSettings: timerSettingsFrom(h.ambaron.config),
     newsPerDay: over.newsPerDay ?? 6,
+    secondWaveMinQuotes: 2,
   });
   return { h, desk, news };
 }
@@ -248,9 +249,15 @@ describe("an email's class and the thread's", () => {
       "asked_for_phone_or_call",
       "asked_to_text",
       "needs_free_text",
+      "asked_about_ambaron",
       "no_reply",
     ]);
     expect(threadReplyOf(null, ["asked_to_text", "partial_price", "other"])).toBe("partial_price");
+    // A dealer who only asked who Ambaron is outranks no answer and nothing that carries a price
+    // or a request.
+    expect(threadReplyOf("no_reply", ["asked_about_ambaron"])).toBe("asked_about_ambaron");
+    expect(threadReplyOf("asked_about_ambaron", ["needs_free_text"])).toBe("needs_free_text");
+    expect(threadReplyOf("partial_price", ["asked_about_ambaron"])).toBe("partial_price");
     expect(threadReplyOf("car_gone", ["partial_price"])).toBe("car_gone");
     expect(threadReplyOf("no_reply", ["needs_free_text"])).toBe("needs_free_text");
     expect(threadReplyOf(null, ["other"])).toBeNull();
@@ -515,6 +522,25 @@ describe("news for the buyer", () => {
       expect((await classAndNews(set, buyer, kind, { emailClass: null })).status).toBe("refused");
     }
     expect(await newsOf(buyer)).toEqual([]);
+  });
+
+  it("refuses a question for the buyer about an email that asks who Ambaron is: the buyer is texted nothing", async () => {
+    const set = setUp();
+    const buyer = await dealerBuyer(set.h, database);
+    for (const topic of ["other", "contact", "payment"] as const) {
+      expect(
+        await classAndNews(set, buyer, "needs_buyer", {
+          emailClass: "asked_about_ambaron",
+          topic,
+        }),
+      ).toEqual({ status: "refused", reason: NEWS_REFUSED.noFact });
+    }
+    expect(await newsOf(buyer)).toEqual([]);
+    // The control: the same question about an email of another class is news.
+    const other = await dealerBuyer(set.h, database);
+    expect(
+      (await classAndNews(set, other, "needs_buyer", { emailClass: "needs_free_text" })).status,
+    ).toBe("texted");
   });
 
   it("texts a piece of news at once in code's words, as unasked news, once", async () => {

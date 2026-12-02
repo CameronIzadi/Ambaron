@@ -41,6 +41,35 @@ export interface NewsFacts {
   replySent: boolean;
   /** For quote_arrived: piece 8's one-quote card of the quote this news is bound to. */
   quoteCard?: string | undefined;
+  /** For second_wave: the numbers its sentence states, from the plan's rows and the setting. */
+  secondWave?: SecondWaveNumbers | undefined;
+}
+
+/**
+ * What the second wave's news states: PASS_SECOND_WAVE_MIN_QUOTES, and how many dealers the
+ * approved plan put in the first wave and in the second.
+ */
+export interface SecondWaveNumbers {
+  minQuotes: number;
+  firstCount: number;
+  secondCount: number;
+}
+
+/**
+ * The second wave's sentence: "Fewer than 2 of the first 5 dealers have sent a full written
+ * price, so I'm now emailing the other 5, as you approved." The second group of one is "the
+ * other one". A first group of one, and a minimum of one, are worded for what they are.
+ */
+function secondWaveSentence(numbers: SecondWaveNumbers): string {
+  const { minQuotes, firstCount, secondCount } = numbers;
+  const fewer =
+    firstCount === 1
+      ? "The first dealer hasn't sent a full written price"
+      : minQuotes === 1
+        ? `None of the first ${firstCount} dealers has sent a full written price`
+        : `Fewer than ${minQuotes} of the first ${firstCount} dealers have sent a full written price`;
+  const others = secondCount === 1 ? "the other one" : `the other ${secondCount}`;
+  return `${fewer}, so I'm now emailing ${others}, as you approved.`;
 }
 
 /** The questions only the buyer can answer, one sentence each. */
@@ -82,6 +111,9 @@ export const NEWS_SENTENCES = {
   askedForItInTheEmail: "I've asked them to put the price in the email itself.",
   needsBuyer: TOPIC_SENTENCES,
   toldPassedOn: "I've told them I passed the question to you.",
+  secondWave: secondWaveSentence,
+  /** For second_wave when no plan's rows give its numbers. */
+  secondWaveNoNumbers: "I'm now emailing the second group of dealers, as you approved.",
 } as const;
 
 /** What the car is called when its stored row has gone. */
@@ -127,6 +159,10 @@ export function newsText(facts: NewsFacts): string {
         NEWS_SENTENCES.needsBuyer[facts.topic ?? "other"](dealer, car),
         ...ifSent(NEWS_SENTENCES.toldPassedOn),
       ].join(" ");
+    case "second_wave":
+      return facts.secondWave
+        ? NEWS_SENTENCES.secondWave(facts.secondWave)
+        : NEWS_SENTENCES.secondWaveNoNumbers;
   }
 }
 

@@ -70,6 +70,12 @@ export function passRefundKey(passId: string, send: number): string {
   return idempotencyKey("pass-refund-send", passId, send);
 }
 
+/**
+ * What applied the payment that made a pass live: the provider's verified delivery, the buyer's own
+ * ask for the pass (start_buying_pass settling an earlier checkout), or housekeeping's reconcile.
+ */
+export type PassAppliedBy = "delivery" | "ask" | "reconcile";
+
 /** The key of a text about a pass the buyer did not ask for, one of each kind for a pass. */
 export function passNoticeKey(passId: string, kind: PassNoticeKind): string {
   return idempotencyKey("pass-notice", passId, kind);
@@ -90,8 +96,11 @@ export async function recordPassNotice(
     passId: string;
     kind: PassNoticeKind;
     body: string;
-    /** The live text is tagged unasked too, so the outbox's shared hold applies to it. */
-    unasked?: boolean | undefined;
+    /**
+     * For the live text: what applied the payment (MessagePayload.passNotice.appliedBy), which
+     * decides whether it waits for the end of the buyer's quiet hours.
+     */
+    appliedBy?: PassAppliedBy | undefined;
   },
 ): Promise<ActionRow | undefined> {
   const { action, created } = await outbox.record(tx, {
@@ -102,8 +111,11 @@ export async function recordPassNotice(
       conversationId: await ensureCustomerConversation(tx, input.customerId),
       body: input.body,
       notice: true,
-      passNotice: { passId: input.passId, kind: input.kind },
-      ...(input.unasked ? { unasked: true } : {}),
+      passNotice: {
+        passId: input.passId,
+        kind: input.kind,
+        ...(input.appliedBy ? { appliedBy: input.appliedBy } : {}),
+      },
     },
     status: "approved",
     grant: allowMessageToCustomer("a fixed text about the buyer's Buying Pass"),
@@ -226,9 +238,11 @@ async function recordSend(
 
 /**
  * The owner's fault (docs/owner.md) for a refund that has become the company's to act on, by its
- * reason. A reason with none here is in the owner's list and its log line alone: a mismatch, more
- * than one refund that could be ours, a refund that needs an action, one stopped by hand, and
- * refunds made by someone else that do not cover it.
+ * reason. A reason with none here is in the owner's list and its log line alone: a refund stopped
+ * by hand, which the owner did himself. found_other_refunds is raised here only as a read records
+ * it (settleRefund); the same reason recorded by recordRefundRefused for a charge already refunded
+ * raises refund_refused there instead, and settleRefund does not record it again while it stands,
+ * so one fact is one fault.
  */
 const FAULT_OF_REASON: Partial<Record<RefundReason, OwnerFault>> = {
   returned: "refund_returned_by_bank",
@@ -237,6 +251,13 @@ const FAULT_OF_REASON: Partial<Record<RefundReason, OwnerFault>> = {
   unknown_after_a_day: "refund_unknown_after_a_day",
   // The one replay was not known either: the same question for Stripe's support as a day's end.
   unknown_after_replay: "refund_unknown_after_a_day",
+  // What code cannot settle: the payment named or captured is not the one recorded, more than one
+  // refund could be ours, ours needs an action at the provider, or refunds someone else made do
+  // not cover the payment.
+  mismatch: "refund_needs_owner",
+  ambiguous_refunds: "refund_needs_owner",
+  requires_action: "refund_needs_owner",
+  found_other_refunds: "refund_needs_owner",
 };
 
 /**

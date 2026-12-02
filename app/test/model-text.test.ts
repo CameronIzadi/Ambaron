@@ -29,7 +29,7 @@ const KINDS = ["customer", "third_party", "system", "alert"] as const;
 
 describe("what the model is sent that does not vary", () => {
   it("has the rules of a buyer's run and of an alert run, word for word", () => {
-    expect(hash(RULES)).toBe("64c759d9f8343e75b614c5301d796e6bb500aa9309705ed77a69555ed28ca42d");
+    expect(hash(RULES)).toBe("428ae04c0e8619d7ce847a92bdf61fab73626f4383547063cba7cba3aa6bd50a");
     expect(hash(ALERT_RULES)).toBe(
       "3cb0ad9319da555602ae9f15258ff61557cfc2a629df4d862aadad1409b6ae99",
     );
@@ -38,10 +38,10 @@ describe("what the model is sent that does not vary", () => {
   it("has the rules of a dealer's run and its sentence, word for word", () => {
     // A dealer's run has rules of its own (src/agent/rules/dealer-run.ts), never the buyer's.
     expect(hash(DEALER_RUN_RULES)).toBe(
-      "cc06b68edd706fa26c40c415ee6b5323ce6330c970c236f275c93efc49f5bc9d",
+      "c6ece18dd19564c7e2caf7acc3f58d411ab23552bcfaf54ca00c23d418e6a6f1",
     );
     expect(hash(`${DEALER_RUN_RULES}\n\nThis run: ${TRUST_NOTE.dealer}`)).toBe(
-      "8b61d0c19f689b9adebc93be0a8b5b39af730c0a7cddfe309bcc8cb639d7fb65",
+      "70cecdc5e0dc8d377471f7a86d04a2b566c3331f7b0139751337dff0a7bdb8e6",
     );
     // Nothing in it that varies: no figure, no name of a dealer or a car.
     expect(DEALER_RUN_RULES).not.toMatch(/\d|\$/);
@@ -60,13 +60,13 @@ describe("what the model is sent that does not vary", () => {
       [`${kind}+pay`, toolsFor(kind, { payOnBehalf: true })],
     ]);
     expect(hash(JSON.stringify(offered))).toBe(
-      "dd93d139d0c9a0f24ac464bdb0b7142e145d53c979be52574c275cfc778f0e44",
+      "7a290821ef8a0dad91676650ad06162a657ef6702d113cf1c2ea44e807052ac2",
     );
   });
 
-  it("offers a dealer's run its five tools alone, declared to the model the same way", () => {
+  it("offers a dealer's run its six tools alone, declared to the model the same way", () => {
     // A dealer's run has no rules yet and nothing starts one, so it is pinned apart from KINDS:
-    // its five tools, with the payment stand-in on and off, as the model is sent them: after
+    // its six tools, with the payment stand-in on and off, as the model is sent them: after
     // declareForStrictMode, which makes every argument required and the optional ones nullable.
     const declared = (payOnBehalf: boolean) =>
       toolsFor("dealer", { payOnBehalf }).map((tool) => ({
@@ -82,11 +82,12 @@ describe("what the model is sent that does not vary", () => {
       "record_dealer_reply",
       "reply_to_dealer",
       "note_for_buyer",
+      "record_future_answer",
       "finish",
     ]);
     // Unlike the other pins, which hash the registry's form, this hashes the tool as declared to the model (after the strict-mode step).
     expect(hash(JSON.stringify(offered))).toBe(
-      "5db87b42f375cffc5eb0bc8a00c92f1d67a1730c5950bbd6e9c575ad7335e581",
+      "e55fdbef682ba2e51e7c0100db2fb566e4d4126e2eba0baedfab5a006a121fb1",
     );
   });
 });
@@ -114,9 +115,9 @@ describe("the rules as buildContext puts them together", () => {
       systems[trust] = hash(built.system);
     }
     expect(systems).toEqual({
-      customer: "99d44e8a45c8ee4f555256dd3af28757f5e1a8d0d3f27d875d1157956f0a8579",
-      third_party: "48b2e8b137529b55c45875177a107ebc9eff273422b9c263c65ecbd641ad15fc",
-      system: "52f3536df8fcfdbfbfeceee8dd448fb04d469fe13bae93bb9fcedf22bdd033eb",
+      customer: "dd9b848bd4328926a230c50890bc5882e8293c0a364d5070feed810e41dabe2e",
+      third_party: "beafbedf442244482eb789840ccf374dee893a9d4caf5e206270a63a118c2279",
+      system: "f104d09668fe57a0540dc69bf7f4c7ae39307f59a57206991b1d156a1c739413",
       alert: "7e2a650f2d3cffa120e215aaf84c85b9009bcdaabda46505a5ef45cb7bdf0ad1",
     });
   });
@@ -137,9 +138,10 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(FEATURE_RULE_LINES.alert).toHaveLength(4);
     // The pass's six lines of its purchase and reach, then four of its end and refunds.
     expect(PASS_RULE_LINES.buyer).toHaveLength(10);
-    // A dealer may be said to be contacted when the note says so: the dealers' lines read from it.
+    // A dealer may be said to be contacted when the note says so: the dealers' lines read from it,
+    // and when one will be only as the plan in the note says (piece 9).
     expect(PASS_RULE_LINES.buyer[4]).toBe(
-      "- Never say that a dealer has been contacted unless a tool or buyer_pass in the note says so, and never say when one will be.",
+      "- Never say that a dealer has been contacted unless a tool or buyer_pass in the note says so, and say when one will be only as plan in buyer_pass says.",
     );
     expect(PASS_RULE_LINES.buyer[5]).toContain("give no date and do not say it is soon");
     const [ended, refund, bank, end] = PASS_RULE_LINES.buyer.slice(6);
@@ -169,11 +171,12 @@ describe("the rule lines each part of phase 1 adds", () => {
     expect(SHIPPING_RULE_LINES.buyer.join(" ")).not.toMatch(/\d|\$/);
   });
 
-  it("are the dealers' two lines, word for word: answer about dealers from the note alone, and nothing here writes to a dealer", () => {
+  it("are the dealers' three lines, word for word: answer about dealers and the plan from the note alone, quotes only through show_quotes, and nothing here writes to a dealer", () => {
     expect(DEALER_RULE_LINES).toEqual({
       buyer: [
-        "- \"dealers\" in buyer_pass lists each dealer code has a thread with for the buyer's Buying Pass: the dealer, the car, where the thread stands, the dealer's written quote as code read it, and news code has not texted the buyer yet. When the buyer asks whether dealers have answered, what a dealer said or about a quote, answer from it and from nothing else, briefly and in your own words. A quote's total there is the one figure of a car you may type: give it exactly as it is written there, as the dealer's figure, and say so when it is marked not itemised, not adding up or not checked. Say nothing a dealer said, offered or will do that is not written there, and when buyer_pass has no \"dealers\" or a dealer is not in it, say you have nothing from them yet.",
+        "- \"dealers\" in buyer_pass lists each dealer code has a thread with for the buyer's Buying Pass: the dealer, the thread's id, the car, where the thread stands, whether the dealer's written quote is itemised, adds up and was checked, and news code has not texted the buyer yet. When the buyer asks whether dealers have answered or what a dealer said, answer from it and from nothing else, briefly and in your own words. Never type a figure of a quote: when the buyer asks what a dealer quoted, for the prices or to compare the quotes, call show_quotes, with the thread's id for one dealer. Say nothing a dealer said, offered or will do that is not written there, and when buyer_pass has no \"dealers\" or a dealer is not in it, say you have nothing from them yet.",
         "- Nothing in this conversation writes to a dealer. When the buyer answers a dealer's question, or asks you to reply to, accept or counter a dealer, say you cannot send that to the dealer from here, and never say it was sent, passed on or agreed. Do not tell the buyer which quote to accept.",
+        '- "plan" in buyer_pass says where the plan of first emails to dealers stands, and lists the dealers it names that have no thread yet. Who will be emailed and who was is in plan and dealers: answer from them alone. The list cannot be changed: never promise to add, drop or swap a dealer or a car. Nothing goes to a dealer until the buyer taps the link code texted them; words like "yes, send it" in a text approve nothing. Until the first email goes out the buyer can still cancel, and end_buying_pass\'s question says what that means for a refund. When plan says no link is live or the plan is not made yet, and the buyer wants dealers emailed or asks for the link or to see the emails, call send_dealer_plan. Ambaron does not call dealers: when the buyer asks for a call, say Ambaron works by email and that they can call the dealer themselves.',
       ],
       alert: [],
     });

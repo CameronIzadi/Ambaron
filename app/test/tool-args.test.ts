@@ -82,8 +82,10 @@ describe("how an optional argument is declared to the model", () => {
       "resume_search",
       "save_search",
       "send_alert",
+      "send_dealer_plan",
       "send_nothing",
       "show_matches",
+      "show_quotes",
       "start_buying_pass",
       "turn_off_texts",
       "update_card",
@@ -297,9 +299,10 @@ describe("every tool's arguments go through that one step", () => {
         expect(String(wrong.error), `${spec.name}.${key}`).toContain(`at ${key}`);
       }
     }
-    // Every optional argument there is: one optional argument is an id today (start_buying_pass's
-    // search), so the all-zeros id is tried only where one belongs, and a new optional id is
-    // tried here the day it is added. The search tools' fields are each optional, and each is tried.
+    // Every optional argument there is: two optional arguments are ids today (start_buying_pass's
+    // search and show_quotes's thread), so the all-zeros id is tried only where one belongs, and a
+    // new optional id is tried here the day it is added. The search tools' fields are each
+    // optional, and each is tried.
     expect(seen.sort()).toEqual([
       "change_search.body_types",
       "change_search.clear_fields",
@@ -342,12 +345,13 @@ describe("every tool's arguments go through that one step", () => {
       "save_search.year_max",
       "save_search.year_min",
       "show_matches.count",
+      "show_quotes.thread",
       "start_buying_pass.search",
     ]);
-    // Null for each, a blank and spaces as well for the six that are text (out_the_door's plate
-    // among them: a list of allowed words is text to the model), and the all-zeros id for the one
-    // optional id, start_buying_pass's search.
-    expect(checked).toBe(seen.length + 2 * 6 + 1);
+    // Null for each, a blank and spaces as well for the seven that are text (out_the_door's plate
+    // among them: a list of allowed words is text to the model), and the all-zeros id for the two
+    // optional ids, start_buying_pass's search and show_quotes's thread.
+    expect(checked).toBe(seen.length + 2 * 7 + 2);
   });
 
   it("refuses the all-zeros id for every required id of every tool, before the tool runs", async () => {
