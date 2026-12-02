@@ -9,68 +9,73 @@
           <h3 class="kt-row__h">The price, in context.</h3>
           <p class="kt-row__p">A clear, fair-price read on each car: the price set against similar cars for sale near you, and about how far under or over it sits, so you know where it stands before you ask.</p>
         </div>
-        <div class="kt-row__scene sc kt-sc kt-pr" data-play>
-          <img class="sc__ground sc__ground--soft kt-sc__ground" src="@@img:k-01@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
-          <div class="kt-sc__draw kt-pr__draw">
-            <p class="sc-note kt-pr__sim">Similar cars near you</p>
-            <div class="kt-pr__axis">
-              <span class="sc-note sc-note--quiet sc-n kt-pr__end kt-pr__end--hi">$29,000</span>
-              <svg class="kt-pr__plot" width="100%" height="100%" aria-hidden="true" focusable="false">
-                <line class="kt-pr__base" x1="100%" y1="0" x2="100%" y2="100%"/>
-                <svg x="100%" y="0" width="1" height="100%" overflow="visible" aria-hidden="true" focusable="false">
-                  <g class="kt-i0">
-                    <circle cx="-17" cy="91.67%" r="5"/>
-                    <circle cx="-17" cy="80%" r="5"/>
-                    <circle cx="-17" cy="71.67%" r="5"/>
-                    <circle cx="-17" cy="65%" r="5"/>
-                  </g>
-                  <g class="kt-i1">
-                    <circle cx="-17" cy="60%" r="5"/>
-                    <circle cx="-17" cy="55%" r="5"/>
-                    <circle cx="-17" cy="51.67%" r="5"/>
-                    <circle cx="-29" cy="50%" r="5"/>
-                  </g>
-                  <g class="kt-i2">
-                    <circle cx="-17" cy="48.33%" r="5"/>
-                    <circle cx="-29" cy="46.67%" r="5"/>
-                    <circle cx="-17" cy="45%" r="5"/>
-                    <circle cx="-41" cy="44.17%" r="5"/>
-                  </g>
-                  <g class="kt-i3">
-                    <circle cx="-29" cy="42.5%" r="5"/>
-                    <circle cx="-53" cy="41.67%" r="5"/>
-                    <circle cx="-17" cy="40%" r="5"/>
-                    <circle cx="-29" cy="38.33%" r="5"/>
-                  </g>
-                  <g class="kt-i4">
-                    <circle cx="-17" cy="36.67%" r="5"/>
-                    <circle cx="-29" cy="35%" r="5"/>
-                    <circle cx="-17" cy="31.67%" r="5"/>
-                    <circle cx="-17" cy="26.67%" r="5"/>
-                  </g>
-                  <g class="kt-i5">
-                    <circle cx="-17" cy="21.67%" r="5"/>
-                    <circle cx="-17" cy="15%" r="5"/>
-                    <circle cx="-17" cy="8.33%" r="5"/>
-                    <circle cx="-17" cy="1.67%" r="5"/>
-                  </g>
-                  <line class="kt-pr__tick" x1="-64" y1="43.33%" x2="10" y2="43.33%" pathLength="1"/>
-                </svg>
-              </svg>
-              <span class="kt-pr__me"><i aria-hidden="true"></i><b class="sc-note">This car</b></span>
-              <span class="sc-note sc-note--quiet sc-n kt-pr__end kt-pr__end--lo">$23,000</span>
-            </div>
-            <svg class="sc-leader kt-sc__lead kt-pr__lead" width="100%" height="100%" aria-hidden="true" focusable="false"><line x1="0" y1="50%" x2="100%" y2="50%"/></svg>
-          </div>
-          <div class="sph sph--close sph--mid kt-sc__ph">
-            <div class="sph__screen">
-              <div class="sph__thread">
-                <div class="sb sb--photo pl kt-i0"><img src="@@img:p-01@@" alt="Grey 2022 Honda CR-V EX on a dealer lot" width="800" height="450" decoding="async" loading="lazy"></div>
-                <p class="sb sb--ag sb--lines pl kt-i1"><span class="sr">Ambaron: </span><span class="sb__name">2022 Honda <span class="kt-nw">CR-V</span> EX</span><span>$25,480 &middot; 31,204 miles</span><span>Out the door: about $28,500 to $28,800</span><span><span class="sb__lit kt-i4">About $900 under similar cars</span></span><span>Gray &middot; Dealer A</span><span>12 miles away &middot; listed today</span></p>
-              </div>
-              <div class="sph__bar" aria-hidden="true">
-                <span class="sph__plus"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11" fill="none"/></svg></span>
-                <span class="sph__field">iMessage <svg aria-hidden="true" width="20" height="18" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 7v2M4.2 5v6M7.4 2v12M10.6 4.5v7M13.8 6v4M17 7v2" fill="none"/></svg></span>
+        <!-- One match card on a rose sky, cut by the frame's foot (Poke's row 2: white cards cut by
+             the frame). The card, its photograph, name and price are always there. Loop:
+               600   the axis is drawn (0.9s), with its two ends and "Similar cars near you"
+               1300  the similar cars arrive in six groups, 200ms apart, to 2300
+               2900  the typical price: its tick and its label (a 0.8s hold after it)
+               3800  this car pops in on the axis, with its label (a 0.8s hold after it)
+               5000  the pill rises
+             then the finished picture is held 4.5s, let go over 0.6s, and 0.9s of rest: about
+             11.6s a cycle. -->
+        <div class="kt-row__scene sc kt-sc kt-pr" data-seq="loop" data-hold="4500" data-rest="900">
+          <img class="sc__ground sc__ground--sky" src="@@img:g-05@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
+          <div class="sc__stage">
+            <div class="sc-win kt-pr__card">
+              <img class="kt-pr__photo" src="@@img:p-01@@" alt="Grey 2022 Honda CR-V EX on a dealer lot" width="800" height="450" decoding="async" loading="lazy">
+              <div class="kt-pr__body">
+                <p class="kt-pr__name">2022 Honda <span class="kt-nw">CR-V</span> EX</p>
+                <p class="kt-pr__pm"><span class="sc-n">$25,480</span> &middot; <span class="sc-n">31,204</span> miles</p>
+                <div class="kt-pr__chart">
+                  <div class="kt-pr__fig">
+                    <p class="kt-pr__sim sq-fade" data-at="600">Similar cars near you</p>
+                    <span class="kt-pr__axis sq-draw" data-at="600" aria-hidden="true"></span>
+                    <svg class="kt-pr__plot" width="100%" height="53" aria-hidden="true" focusable="false">
+                      <g class="kt-pr__g sq-fade" data-at="1300">
+                        <circle cx="8.33%" cy="47" r="5.75"/>
+                        <circle cx="20%" cy="47" r="5.75"/>
+                        <circle cx="28.33%" cy="47" r="5.75"/>
+                        <circle cx="35%" cy="47" r="5.75"/>
+                      </g>
+                      <g class="kt-pr__g sq-fade" data-at="1500">
+                        <circle cx="40%" cy="47" r="5.75"/>
+                        <circle cx="45%" cy="47" r="5.75"/>
+                        <circle cx="48.33%" cy="47" r="5.75"/>
+                        <circle cx="50%" cy="33.5" r="5.75"/>
+                      </g>
+                      <g class="kt-pr__g sq-fade" data-at="1700">
+                        <circle cx="51.67%" cy="47" r="5.75"/>
+                        <circle cx="53.33%" cy="33.5" r="5.75"/>
+                        <circle cx="55%" cy="47" r="5.75"/>
+                        <circle cx="55.83%" cy="20" r="5.75"/>
+                      </g>
+                      <g class="kt-pr__g sq-fade" data-at="1900">
+                        <circle cx="57.5%" cy="33.5" r="5.75"/>
+                        <circle cx="58.33%" cy="6.5" r="5.75"/>
+                        <circle cx="60%" cy="47" r="5.75"/>
+                        <circle cx="61.67%" cy="33.5" r="5.75"/>
+                      </g>
+                      <g class="kt-pr__g sq-fade" data-at="2100">
+                        <circle cx="63.33%" cy="47" r="5.75"/>
+                        <circle cx="65%" cy="33.5" r="5.75"/>
+                        <circle cx="68.33%" cy="47" r="5.75"/>
+                        <circle cx="73.33%" cy="47" r="5.75"/>
+                      </g>
+                      <g class="kt-pr__g sq-fade" data-at="2300">
+                        <circle cx="78.33%" cy="47" r="5.75"/>
+                        <circle cx="85%" cy="47" r="5.75"/>
+                        <circle cx="91.67%" cy="47" r="5.75"/>
+                        <circle cx="98.33%" cy="47" r="5.75"/>
+                      </g>
+                    </svg>
+                    <span class="kt-pr__tick sq-fade" data-at="2900" aria-hidden="true"></span>
+                    <span class="kt-pr__typ sq-fade" data-at="2900">Typical</span>
+                    <span class="kt-pr__end sc-n sq-fade" data-at="600">$23,000</span>
+                    <span class="kt-pr__end kt-pr__end--hi sc-n sq-fade" data-at="600">$29,000</span>
+                    <span class="kt-pr__me sq-pop" data-at="3800"><i aria-hidden="true"></i><b>This car</b></span>
+                  </div>
+                </div>
+                <p class="kt-pr__tag sq-rise" data-at="5000"><span class="sc-tag sc-tag--good">About $900 under similar cars</span></p>
               </div>
             </div>
           </div>
@@ -85,21 +90,44 @@
           <h3 class="kt-row__h">The out-the-door cost, up front.</h3>
           <p class="kt-row__p">Transparent, itemized estimates that add the dealer's fee, sales tax, the county surtax, and title and registration to the price, so the sticker is never the only number you have.</p>
         </div>
-        <div class="kt-row__scene sc kt-sc kt-otd" data-play>
-          <img class="sc__ground sc__ground--soft kt-sc__ground" src="@@img:k-03@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
-          <div class="sph sph--close sph--mid kt-sc__ph">
-            <div class="sph__screen">
-              <div class="sph__thread">
-                <p class="sb sb--me pl kt-i0 kt-sc__pop"><span class="sr">You: </span>What's in the out-the-door price?</p>
-                <p class="sb sb--ag sb--lines kt-otd__text pl kt-i1"><span class="sr">Ambaron: </span><span>What the 2022 Honda <span class="kt-nw">CR-V</span> EX would cost out the door:</span><span class="pl kt-i2">Price: $25,480</span><span class="pl kt-i3">Dealer's fee, the median for Florida dealers: $1,299</span><span class="pl kt-i4">Florida sales tax, 6%: $1,607</span><span class="pl kt-i5">County surtax, 1% of the first $5,000 (Miami-Dade County): $50</span><span class="pl kt-i6">Title and registration: $80 to $97 if you move a plate you have, or $356 to $391 for a new plate</span><span class="pl kt-i8"><span class="sb__lit kt-i10">Total: $28,516 to $28,827</span></span></p>
+        <!-- A phone cut by the frame's top on a peach sky, and the estimate card over its lower part
+             (Poke's row 3: a phone cut by the top with its thread playing). Loop:
+               400   the buyer's question pops in
+               1300  Ambaron is typing, to 2300
+               2300  the card rises with its title (a 0.6s hold)
+               2900  its five lines, one at a time, 550ms apart, to 5100 (a 0.8s hold)
+               5900  the rule under them is drawn
+               6300  the total rises, with "A Florida example"
+             then held 4.5s, let go over 0.6s, 0.9s of rest: about 12.9s a cycle. -->
+        <div class="kt-row__scene sc kt-sc kt-otd" data-seq="loop" data-hold="4500" data-rest="900">
+          <img class="sc__ground sc__ground--sky" src="@@img:g-02@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
+          <div class="sc__stage">
+            <div class="sph sph--close sph--mid kt-otd__phone">
+              <div class="sph__screen">
+                <div class="sph__thread">
+                  <p class="sb sb--me kt-otd__ask sq-pop" data-at="400"><span class="sr">You: </span>What's in the <span class="kt-nw">out-the-door</span> price?</p>
+                  <p class="sb sb--ag kt-otd__dots sq-pop" data-at="1300" data-until="2300" aria-hidden="true"><i></i><i></i><i></i></p>
+                </div>
               </div>
-              <div class="sph__bar" aria-hidden="true">
-                <span class="sph__plus"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11" fill="none"/></svg></span>
-                <span class="sph__field">iMessage <svg aria-hidden="true" width="20" height="18" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 7v2M4.2 5v6M7.4 2v12M10.6 4.5v7M13.8 6v4M17 7v2" fill="none"/></svg></span>
+            </div>
+            <div class="sc-card kt-otd__card sq-rise" data-at="2300">
+              <p class="kt-otd__title">Out the door: 2022 Honda <span class="kt-nw">CR-V EX</span></p>
+              <dl class="kt-otd__lines">
+                <div class="kt-otd__line sq-rise" data-at="2900"><dt>Price</dt><dd class="sc-n">$25,480</dd></div>
+                <div class="kt-otd__line sq-rise" data-at="3450"><dt>Dealer fee, Florida median</dt><dd class="sc-n">$1,299</dd></div>
+                <div class="kt-otd__line sq-rise" data-at="4000"><dt>Sales tax, 6%</dt><dd class="sc-n">$1,607</dd></div>
+                <div class="kt-otd__line sq-rise" data-at="4550"><dt>County surtax</dt><dd class="sc-n">$50</dd></div>
+                <div class="kt-otd__line sq-rise" data-at="5100"><dt>Title and registration</dt><dd><span class="sc-n">$80</span> to <span class="sc-n">$391</span></dd></div>
+              </dl>
+              <span class="kt-otd__rule sq-draw" data-at="5900" aria-hidden="true"></span>
+              <div class="kt-otd__end sq-rise" data-at="6300">
+                <dl>
+                  <div class="kt-otd__total"><dt>Total</dt><dd><span class="kt-nw">about <span class="sc-n">$28,516</span></span> <span class="kt-nw">to <span class="sc-n">$28,827</span></span></dd></div>
+                </dl>
+                <p class="kt-otd__note">A Florida example</p>
               </div>
             </div>
           </div>
-          <p class="sc-note sc-note--quiet kt-otd__note">Florida example</p>
         </div>
       </div>
 
@@ -111,22 +139,57 @@
           <h3 class="kt-row__h">The shortlist, side by side.</h3>
           <p class="kt-row__p">Plain, side-by-side comparisons of two or three cars: price, miles, the out-the-door estimate and where the prices stand, then the clear differences, so the choice comes down to facts.</p>
         </div>
-        <div class="kt-row__scene sc kt-sc kt-cmp" data-play>
-          <img class="sc__ground sc__ground--soft kt-sc__ground" src="@@img:k-04@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
-          <div class="kt-sc__draw kt-cmp__prints" aria-hidden="true">
-            <span class="kt-cmp__print"><img src="@@img:p-02a@@" alt="" width="240" height="180" decoding="async" loading="lazy"></span>
-            <span class="kt-cmp__print"><img src="@@img:p-02b@@" alt="" width="240" height="180" decoding="async" loading="lazy"></span>
-            <span class="kt-cmp__print"><img src="@@img:p-02c@@" alt="" width="240" height="180" decoding="async" loading="lazy"></span>
-          </div>
-          <div class="sph sph--close sph--mid kt-sc__ph">
-            <div class="sph__screen">
-              <div class="sph__thread">
-                <p class="sb sb--ag sb--lines kt-cmp__text"><span class="sr">Ambaron: </span><span>Side by side:</span><span class="kt-cmp__gap">2022 Honda <span class="kt-nw">CR-V</span> EX</span><span>$25,480 &middot; 31,204 miles</span><span>Out the door: about $28,500 to $28,800</span><span>About $900 under similar cars</span><span>Dealer A, 12 miles away</span><span class="kt-cmp__gap">2022 Toyota RAV4 XLE</span><span>$24,990 &middot; 38,410 miles</span><span>Out the door: about $28,000 to $28,300</span><span>About $400 under similar cars</span><span>Dealer B, 18 miles away</span><span class="kt-cmp__gap">2023 Mazda <span class="kt-nw">CX-5</span> Select</span><span>$25,150 &middot; 22,870 miles</span><span>Out the door: about $28,200 to $28,500</span><span>In line with similar cars</span><span>Dealer C, 9 miles away</span><span class="kt-cmp__gap"><span class="sb__lit kt-i5">Lowest price: the 2022 Toyota RAV4 XLE, by $160.</span></span><span><span class="sb__lit kt-i8">Fewest miles: the 2023 Mazda <span class="kt-nw">CX-5</span> Select, by 8,334 miles.</span></span><span><span class="sb__lit kt-i11">Newest: the 2023 Mazda <span class="kt-nw">CX-5</span> Select.</span></span><span class="kt-cmp__gap">These figures are from the listings and my estimates, not a recommendation or the dealers' quotes.</span></p>
-              </div>
-              <div class="sph__bar" aria-hidden="true">
-                <span class="sph__plus"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11" fill="none"/></svg></span>
-                <span class="sph__field">iMessage <svg aria-hidden="true" width="20" height="18" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 7v2M4.2 5v6M7.4 2v12M10.6 4.5v7M13.8 6v4M17 7v2" fill="none"/></svg></span>
-              </div>
+        <!-- One wide window on a pale blue sky, running off the frame's right and bottom, and the
+             card of differences over its lower part (Poke's row 5: one wide white box off the right
+             edge, a line typed into it on a loop). The window and its table are always there. Loop:
+               600   "Lowest price" is typed, 20 characters a second, to 2200; the RAV4's price lights
+                     (a 1.2s hold)
+               3400  "Fewest miles" is typed, to 5050; the CX-5's miles light (a 1.2s hold)
+               6250  "Newest" is typed, to 7500; the CX-5's year lights
+             then held 4.5s, the lines and the lights let go over 0.6s, 0.9s of rest: about 13.5s
+             a cycle. -->
+        <div class="kt-row__scene sc kt-sc kt-cmp" data-seq="loop" data-hold="4500" data-rest="900">
+          <img class="sc__ground sc__ground--sky" src="@@img:g-01@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
+          <div class="sc__stage">
+            <div class="sc-win kt-cmp__win">
+              <p class="sc-win__bar kt-cmp__bar">Side by side</p>
+              <table class="kt-cmp__t">
+                <thead>
+                  <tr>
+                    <td></td>
+                    <th scope="col"><span class="kt-cmp__ph"><img src="@@img:p-02a@@" alt="" width="240" height="180" decoding="async" loading="lazy"></span><span class="kt-cmp__yr">2022 Honda</span><span class="kt-cmp__nm"><span class="kt-nw">CR-V</span> EX</span></th>
+                    <th scope="col"><span class="kt-cmp__ph"><img src="@@img:p-02b@@" alt="" width="240" height="180" decoding="async" loading="lazy"></span><span class="kt-cmp__yr">2022 Toyota</span><span class="kt-cmp__nm">RAV4 XLE</span></th>
+                    <th scope="col"><span class="kt-cmp__ph"><img src="@@img:p-02c@@" alt="" width="240" height="180" decoding="async" loading="lazy"></span><span class="kt-cmp__yr"><span class="kt-cmp__lit" data-at="6250" data-cls="is-lit">2023</span> Mazda</span><span class="kt-cmp__nm"><span class="kt-nw">CX-5</span> Select</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">Price</th>
+                    <td><span class="sc-n">$25,480</span></td>
+                    <td><span class="sc-n kt-cmp__lit" data-at="600" data-cls="is-lit">$24,990</span></td>
+                    <td><span class="sc-n">$25,150</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Miles</th>
+                    <td><span class="sc-n">31,204</span></td>
+                    <td><span class="sc-n">38,410</span></td>
+                    <td><span class="sc-n kt-cmp__lit" data-at="3400" data-cls="is-lit">22,870</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Out the door</th>
+                    <td><span class="kt-cmp__v"><span class="sc-n">$28,500</span></span><span class="kt-cmp__v">to <span class="sc-n">$28,800</span></span></td>
+                    <td><span class="kt-cmp__v"><span class="sc-n">$28,000</span></span><span class="kt-cmp__v">to <span class="sc-n">$28,300</span></span></td>
+                    <td><span class="kt-cmp__v"><span class="sc-n">$28,200</span></span><span class="kt-cmp__v">to <span class="sc-n">$28,500</span></span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="sc-card kt-cmp__card">
+              <ul class="kt-cmp__diff">
+                <li data-at="600" data-type="20">Lowest price: the RAV4, by $160.</li>
+                <li data-at="3400" data-type="20">Fewest miles: the CX-5, by 8,334.</li>
+                <li data-at="6250" data-type="20">Newest: the CX-5, a 2023.</li>
+              </ul>
             </div>
           </div>
         </div>
@@ -140,29 +203,31 @@
           <h3 class="kt-row__h">The red flags, raised early.</h3>
           <p class="kt-row__p">Careful, automatic checks on each card for a branded title, a former rental, a long time on the market, a price that went up or a dealer fee above the usual range, so the hard questions are ready before the visit.</p>
         </div>
-        <div class="kt-row__scene sc kt-sc kt-fl" data-play>
-          <img class="sc__ground sc__ground--soft kt-sc__ground" src="@@img:k-02@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
-          <div class="kt-sc__draw kt-fl__draw">
-            <div class="kt-fl__flag kt-fl__flag--1">
-              <svg class="kt-fl__mark" width="52" height="56" viewBox="0 0 52 56" aria-hidden="true" focusable="false"><path class="kt-fl__pole" d="M10 53V5" pathLength="1"/><path class="kt-fl__cloth" d="M11 6h31l-7.5 10.5L42 27H11z"/></svg>
-              <p class="sc-note">Former rental</p>
-            </div>
-            <div class="kt-fl__flag kt-fl__flag--2">
-              <svg class="kt-fl__mark" width="52" height="56" viewBox="0 0 52 56" aria-hidden="true" focusable="false"><path class="kt-fl__pole" d="M10 53V5" pathLength="1"/><path class="kt-fl__cloth" d="M11 6h31l-7.5 10.5L42 27H11z"/></svg>
-              <p class="sc-note">97 days on the market</p>
-            </div>
-            <svg class="sc-leader kt-sc__lead kt-fl__lead" width="100%" height="100%" aria-hidden="true" focusable="false"><line x1="0" y1="0" x2="100%" y2="100%"/></svg>
-          </div>
-          <div class="sph sph--close sph--mid kt-sc__ph">
-            <div class="sph__screen">
-              <div class="sph__thread">
-                <div class="sb sb--photo pl kt-i0"><img src="@@img:p-02b@@" alt="Blue 2022 Toyota RAV4 XLE" width="240" height="180" decoding="async" loading="lazy"></div>
-                <p class="sb sb--ag sb--lines pl kt-i1"><span class="sr">Ambaron: </span><span class="sb__name">2022 Toyota RAV4 XLE</span><span>$24,990 &middot; 38,410 miles</span><span>Out the door: about $28,000 to $28,300</span><span>About $400 under similar cars</span><span>Blue &middot; Dealer B</span><span>18 miles away &middot; listed 97 days ago</span><span><span class="sb__lit kt-i4">Flags: former rental, 97 days on the market</span></span></p>
+        <!-- One card on a pale gold sky, cut by the frame's foot, its flags arriving one at a time
+             (Poke's row 4: a few large things on a sky, one popping in at a time on a long cycle).
+             The card's head is always there. Loop:
+               500   "Flags"
+               900   "Former rental" pops in from its left end (a 1.6s hold after it)
+               3000  "97 days on the market" (a 1.6s hold)
+               5100  "Dealer fee above the usual range"
+             then held 4.5s, let go over 0.6s, 0.9s of rest: about 11.7s a cycle. -->
+        <div class="kt-row__scene sc kt-sc kt-fl" data-seq="loop" data-hold="4500" data-rest="900">
+          <img class="sc__ground sc__ground--sky" src="@@img:g-04@@" alt="" width="1280" height="853" decoding="async" loading="lazy">
+          <div class="sc__stage">
+            <div class="sc-win kt-fl__card">
+              <div class="kt-fl__head">
+                <img class="kt-fl__photo" src="@@img:p-02b@@" alt="Blue 2022 Toyota RAV4 XLE" width="240" height="180" decoding="async" loading="lazy">
+                <div class="kt-fl__car">
+                  <p class="kt-fl__name">2022 Toyota RAV4 XLE</p>
+                  <p class="kt-fl__pm"><span class="sc-n">$24,990</span> &middot; <span class="sc-n">38,410</span> miles</p>
+                </div>
               </div>
-              <div class="sph__bar" aria-hidden="true">
-                <span class="sph__plus"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11" fill="none"/></svg></span>
-                <span class="sph__field">iMessage <svg aria-hidden="true" width="20" height="18" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 7v2M4.2 5v6M7.4 2v12M10.6 4.5v7M13.8 6v4M17 7v2" fill="none"/></svg></span>
-              </div>
+              <p class="kt-fl__k sq-fade" data-at="500">Flags</p>
+              <ul class="kt-fl__list">
+                <li class="kt-fl__row sq-pop" data-at="900"><svg class="kt-fl__mark" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M5 18V3h10l-2.6 4L15 11H5"/></svg>Former rental</li>
+                <li class="kt-fl__row sq-pop" data-at="3000"><svg class="kt-fl__mark" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M5 18V3h10l-2.6 4L15 11H5"/></svg>97 days on the market</li>
+                <li class="kt-fl__row sq-pop" data-at="5100"><svg class="kt-fl__mark" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M5 18V3h10l-2.6 4L15 11H5"/></svg>Dealer fee above the usual range</li>
+              </ul>
             </div>
           </div>
         </div>

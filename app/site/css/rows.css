@@ -7,95 +7,10 @@
    Poke's scene is half the row (458 wide); ours carry real product markup at a size that reads, so
    the scene takes the larger share (534 x 500 at 1440).
 
-   Round two: each scene is one close look at what the buyer gets, the thread, with one line lit and
-   one thing drawn beside it on a photograph of sky or water. The phone is larger than its scene's
-   half and runs off its top, bottom and right edges, as Poke's phone runs off its card's top.
-
-   Rows do not reveal on scroll, as Poke's do not: what moves is inside each scene, once, the first
-   time it comes into view (scene.css, "Arriving in turn"). Poke's motion is a spring with a visual
-   duration and a bounce; the two it uses are sampled into linear() below from the same formula. */
-.kt-rows {
-  /* visual duration 0.62 s, bounce 0.16 (Poke's splay); settles in 1.03 s */
-  --kt-spring: linear(
-    0,
-    0.026,
-    0.091,
-    0.177,
-    0.275,
-    0.374,
-    0.469,
-    0.56,
-    0.64,
-    0.712,
-    0.772,
-    0.824,
-    0.867,
-    0.901,
-    0.929,
-    0.951,
-    0.968,
-    0.981,
-    0.99,
-    0.997,
-    1.002,
-    1.005,
-    1.006,
-    1.007,
-    1.007,
-    1.007,
-    1.007,
-    1.006,
-    1.005,
-    1.005,
-    1.004,
-    1.003,
-    1.003,
-    1.002,
-    1.002,
-    1.001,
-    1
-  );
-  /* visual duration 0.5 s, bounce 0.22 (Poke's bubbles); settles in 0.85 s */
-  --kt-pop: linear(
-    0,
-    0.027,
-    0.096,
-    0.188,
-    0.291,
-    0.399,
-    0.501,
-    0.597,
-    0.682,
-    0.755,
-    0.818,
-    0.87,
-    0.911,
-    0.944,
-    0.969,
-    0.988,
-    1.001,
-    1.01,
-    1.015,
-    1.018,
-    1.019,
-    1.019,
-    1.018,
-    1.016,
-    1.014,
-    1.012,
-    1.01,
-    1.008,
-    1.007,
-    1.005,
-    1.004,
-    1.003,
-    1.002,
-    1.001,
-    1.001,
-    1,
-    1
-  );
-}
+   Round three: each scene is one large, calm object on a softened sky, as Poke's are: a card, a
+   window, or a phone with a card over it, cut by the frame on purpose, with a lot of sky left
+   empty. Rows do not reveal on scroll, as Poke's do not: what moves is inside each scene, on a loop
+   while it is in view (the scene player in site.js, "Scenes that play", and scene.css). */
 .kt-rows__h {
   max-width: 15em;
   margin: 0 auto clamp(56px, 7.4vw, 108px);
@@ -218,163 +133,150 @@
   white-space: nowrap;
 }
 
-/* ---------- Every scene: the thread, close up, cut by the scene's top and bottom ---------- */
-/* --band is the sky left beside the phone for the drawing; --right the phone's right edge (inside
-   the scene on a desktop, so both sides of its frame show; past it on a narrower scene, where the
-   thread needs the width); --g the white of the screen under the last bubble. The thread's right
-   padding takes a run past the edge back, so every bubble ends inside the scene. The thread is
-   about 298 wide at 1440, so the lit line of the first scene stays on one line. */
-.kt-sc {
-  --band: 170px;
-  --right: 18px;
-  --g: 40px;
-  container: kt-sc / size;
+/* ---------- Every scene: a softened sky, one object on it ---------- */
+/* The stage is the scene's own measure: on a large screen it is drawn 1.14 times larger (scene.css),
+   so a 534 x 500 scene is a 468 x 439 stage there, and the objects are placed in its units. Each
+   scene tints its shadows with its sky, so a card lies on the sky and not on grey. */
+.kt-sc .sc__stage {
+  container: kt-rs / size;
 }
-.kt-sc__ground {
-  filter: blur(7px) saturate(0.92);
+.kt-sc .sc-win,
+.kt-sc .sc-card {
+  overflow: hidden;
+  border-radius: 22px;
 }
-.kt-row__scene .kt-sc__ph {
-  top: 0;
-  bottom: -40px;
-  left: var(--band);
-  right: var(--right);
-  z-index: 1;
-  width: auto;
-  padding: 0 12px;
-  /* cut at top and bottom, the phone is lifted off the sky by a shadow on its sides */
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.9),
-    0 0 0 1px rgba(20, 20, 18, 0.07),
-    0 0 48px -8px rgba(var(--sc-shadow), 0.34);
+/* What comes and goes (Ambaron typing) is not part of the finished picture, but keeps its place */
+.kt-sc:not(.is-seq) [data-until] {
+  visibility: hidden;
 }
-.kt-sc__ph .sph__screen {
-  box-shadow: 0 0 0 1px rgba(20, 20, 18, 0.06);
-}
-.kt-sc .sb--lines > span {
-  text-wrap: pretty;
-}
-.kt-sc .sph__thread {
-  justify-content: flex-end;
-  /* --g is still the last bubble's height over the scene's bottom edge; the compose bar (56px)
-     stands in that space, and a scene with less room than the bar gives the bubble 10px over it */
-  padding: 0 max(12px, calc(4px - var(--right))) max(10px, calc(var(--g) - 56px)) 12px;
-  font-variant-numeric: tabular-nums;
-}
-/* the phone hangs 40px below the scene, so the bar is lifted back onto its bottom edge */
-.kt-sc .sph__bar {
-  margin-bottom: 40px;
-  padding-right: max(16px, calc(8px - var(--right)));
-}
-.kt-sc .sph__thread .sb {
-  max-width: 100%;
-  padding-right: 15px;
-  padding-left: 15px;
-}
-.kt-sc .sph__thread .sb--photo {
-  width: min(78%, 280px);
-}
-/* a lit line that wraps is marked line by line, as a pen would */
-.kt-sc .sb__lit {
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-}
-.kt-sc .sb--lines > span:has(> .sb__lit) {
-  text-wrap: balance;
-}
-.kt-sc__draw {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-}
-.kt-sc .sc-note {
-  white-space: nowrap;
-}
-.kt-sc__lead {
-  position: absolute;
-}
-/* A narrower scene (1024 wide windows) keeps a narrower band. A container query styles only what is
-   inside the scene, so the settings are given to its children. */
-@container kt-sc (width < 520px) {
-  .kt-sc > * {
-    --band: 160px;
-    --right: -40px;
-  }
-}
-/* A phone's scene is the thread alone, framed by a little sky on both sides: the drawing beside it
-   is left out, and lines that are one line on a desktop may wrap */
-@container kt-sc (width < 440px) {
-  .kt-sc > * {
-    --band: 18px;
-    --right: 18px;
-    --g: 20px;
-  }
-  .kt-sc__draw {
-    display: none;
-  }
-}
-@container kt-sc (width < 320px) {
-  .kt-sc > * {
-    --band: 10px;
-    --right: 10px;
-  }
+.kt-sc .sc-n {
+  letter-spacing: -0.02em;
 }
 
-/* ---------- 1. The price, in context: the strip of similar cars, drawn on the sky ---------- */
-/* The white under the card is chosen so that its lit line sits level with this car's dot: the lit
-   line's middle is about 76 above the thread's end, and the dot 58.67% down the axis box */
+/* ---------- 1. The price, in context: one match card and its strip of similar cars ---------- */
+/* The card is 80% of the frame, 9% down, cut by the foot; the photograph takes what the words
+   leave, so the pill always stands inside the frame. The strip is drawn to scale, $23,000 to
+   $29,000: the typical price ($26,400) at 56.67%, this car ($25,480) at 41.33%. */
 .kt-pr {
-  --g: calc(41.33cqh - 102px);
+  --sc-shadow: 74, 46, 70;
+  --g-x: 30%;
+  --g-y: 40%;
+  --g-s: 1.9;
+}
+.kt-pr__card {
+  top: 9cqh;
+  left: 10cqw;
+  right: 10cqw;
+  bottom: -40px;
+  display: flex;
+  flex-direction: column;
+}
+.kt-pr__photo {
+  display: block;
+  flex: 1 1 0%;
+  min-height: 84px;
+  width: 100%;
+  max-width: none;
+  object-fit: cover;
+  object-position: 50% 62%;
+}
+.kt-pr__body {
+  flex: none;
+  padding: 18px 26px calc(40px + 4.5cqh);
+}
+.kt-pr__name {
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+.kt-pr__pm {
+  margin-top: 3px;
+  font-size: 17px;
+  line-height: 1.3;
+  color: var(--ink-2);
+}
+.kt-pr__chart {
+  container: kt-pc / inline-size;
+  margin-top: 18px;
+}
+.kt-pr__fig {
+  position: relative;
+  height: 129px;
+}
+.kt-pr__sim,
+.kt-pr__typ,
+.kt-pr__end,
+.kt-pr__me b {
+  font-size: 16px;
+  line-height: 20px;
+  white-space: nowrap;
 }
 .kt-pr__sim {
-  top: 26px;
-  left: 10px;
-}
-/* The strip is vertical, dearest at the top: $23,000 to $29,000 down the axis box, each similar car
-   at round one's place, the typical price at 56.67%, this car at 41.33%. The axis stands 40 left of
-   the phone, the similar cars stack to its left and this car's note sits left of them, where the
-   strip is thin, so the line from this car to the card runs level and crosses nothing. */
-.kt-pr__axis {
   position: absolute;
-  top: 150px;
-  bottom: 60px;
+  top: 0;
   left: 0;
-  width: calc(var(--band) - 40px);
+  color: var(--ink-3);
+}
+/* the typical price is a thin tick that rises out of the similar cars, its label beside its top */
+.kt-pr__tick {
+  position: absolute;
+  top: 3px;
+  left: 56.67%;
+  width: 1.5px;
+  height: 91px;
+  translate: -50% 0;
+  border-radius: 1px;
+  background: var(--ink);
+  transform-origin: 50% 100%;
+}
+.kt-pr__typ {
+  position: absolute;
+  top: 0;
+  left: calc(56.67% + 8px);
+  font-weight: 500;
+  color: var(--ink);
 }
 .kt-pr__plot {
   position: absolute;
-  inset: 0;
+  top: 30px;
+  left: 0;
+  display: block;
   overflow: visible;
 }
-.kt-pr__base {
-  stroke: rgba(255, 255, 255, 0.9);
-  stroke-width: 1.5;
-}
 .kt-pr__plot circle {
-  fill: #ffffff;
-  fill-opacity: 0.94;
+  fill: #a3adbb;
 }
-.kt-pr__tick {
-  stroke: var(--ink);
-  stroke-width: 2;
-  stroke-linecap: round;
+.kt-pr__axis {
+  position: absolute;
+  top: 93px;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--line-2);
 }
 .kt-pr__end {
-  left: 100%;
-  translate: -50% 0;
-  padding: 4px 9px;
+  position: absolute;
+  top: 109px;
+  left: 0;
+  color: var(--ink-3);
 }
 .kt-pr__end--hi {
-  top: -42px;
+  left: auto;
+  right: 0;
 }
-.kt-pr__end--lo {
-  bottom: -42px;
-}
+/* this car sits on the axis, its label under it, between the two ends */
 .kt-pr__me {
+  --sq-from: 50% 9px;
   position: absolute;
-  top: 58.67%;
-  left: 100%;
-  translate: -50% -50%;
+  top: 85px;
+  left: 41.33%;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  translate: -50% 0;
+  color: var(--accent);
 }
 .kt-pr__me i {
   display: block;
@@ -384,332 +286,738 @@
   background: var(--accent);
   box-shadow:
     0 0 0 3px #ffffff,
-    0 2px 8px 3px rgba(20, 44, 30, 0.3);
+    0 2px 7px 3px rgba(30, 91, 60, 0.22);
 }
 .kt-pr__me b {
-  top: 50%;
-  right: 34px;
-  translate: 0 -50%;
-  color: var(--accent);
   font-weight: 600;
 }
-/* from this car's dot, level, to the lit line in the thread */
-.kt-pr__lead {
-  top: calc(150px + (100cqh - 210px) * 0.5867 - 1px);
-  left: calc(var(--band) - 28px);
-  width: 50px;
-  height: 2px;
+.kt-pr__tag {
+  margin-top: 16px;
+}
+.kt-pr__tag .sc-tag {
+  padding: 8px 15px;
+  font-size: 17px;
+  font-weight: 500;
+}
+/* a narrow strip puts its typical price on a line of its own, under "Similar cars near you" */
+@container kt-pc (width < 300px) {
+  .kt-pr__fig {
+    height: 151px;
+  }
+  .kt-pr__typ {
+    top: 22px;
+  }
+  .kt-pr__tick {
+    top: 25px;
+  }
+  .kt-pr__plot {
+    top: 52px;
+  }
+  .kt-pr__axis {
+    top: 115px;
+  }
+  .kt-pr__me {
+    top: 107px;
+  }
+  .kt-pr__end {
+    top: 131px;
+  }
+}
+@container kt-pc (width < 260px) {
+  .kt-pr__end {
+    font-size: 13px;
+  }
 }
 
-/* Plays: the thread is there, its line is lit; then the similar cars arrive along the strip, the
-   typical price is drawn across them, this car slides from it to its own price, and the line from
-   it to the card is drawn */
-.kt-pr__plot g circle {
+/* Plays: the axis is drawn, the similar cars pop up along it group by group, the typical price
+   rises out of them, this car lands on the axis, and the pill follows */
+.kt-pr__g circle {
   transform-box: fill-box;
   transform-origin: 50% 50%;
+  transition: scale 0.5s cubic-bezier(0.22, 1.18, 0.36, 1);
 }
-.kt-pr__plot g circle:nth-child(2) {
-  --j: 1;
+.kt-pr__g circle:nth-child(2) {
+  transition-delay: 40ms;
 }
-.kt-pr__plot g circle:nth-child(3) {
-  --j: 2;
+.kt-pr__g circle:nth-child(3) {
+  transition-delay: 80ms;
 }
-.kt-pr__plot g circle:nth-child(4) {
-  --j: 3;
+.kt-pr__g circle:nth-child(4) {
+  transition-delay: 120ms;
 }
-.kt-pr.is-wait .kt-pr__plot circle,
-.kt-pr.is-wait .kt-pr__sim,
-.kt-pr.is-wait .kt-pr__end,
-.kt-pr.is-wait .kt-pr__me,
-.kt-pr.is-wait .kt-pr__me b,
-.kt-pr.is-wait .kt-pr__lead {
-  opacity: 0;
+.is-seq .kt-pr__g:not(.is-on) circle {
+  scale: 0.2;
 }
-.kt-pr.is-wait .kt-pr__tick {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
+.is-seq .kt-pr__tick {
+  transition:
+    opacity 0.3s linear,
+    transform 0.6s var(--ease);
 }
-.kt-pr.is-in .kt-pr__end {
-  animation: kt-fade 0.5s linear 0.6s both;
-}
-.kt-pr.is-in .kt-pr__plot circle {
-  animation: kt-pop 0.85s var(--kt-pop) both;
-  animation-delay: calc((var(--i, 0) * 4 + var(--j, 0)) * 28ms + 0.7s);
-}
-.kt-pr.is-in .kt-pr__tick {
-  stroke-dasharray: 1;
-  animation: kt-draw 0.55s var(--ease) 1.4s both;
-}
-.kt-pr.is-in .kt-pr__sim {
-  animation: sc-in 0.6s var(--ease) 1.5s both;
-}
-.kt-pr.is-in .kt-pr__me {
-  animation:
-    kt-slide 1.03s var(--kt-spring) 1.8s both,
-    kt-fade 0.25s linear 1.8s both;
-}
-.kt-pr.is-in .kt-pr__me b {
-  animation: sc-in 0.6s var(--ease) 2.35s both;
-}
-.kt-pr.is-in .kt-pr__lead {
-  animation: kt-reveal 0.6s var(--ease) 2.55s both;
-}
-@keyframes kt-slide {
-  from {
-    top: 43.33%;
-  }
+.is-seq .kt-pr__tick:not(.is-on) {
+  transform: scaleY(0);
 }
 
-/* ---------- 2. The out-the-door cost, as the app texts it ---------- */
-/* the band is only as wide as the note at its foot, so the buyer's question stays on one line */
+/* ---------- 2. The out-the-door cost: the question in a phone, the estimate over it ---------- */
+/* The phone is cut by the frame's top and runs on behind the card; the card stands on the frame's
+   foot, so its total is always inside it, and the buyer's question sits above it. */
 .kt-otd {
-  --band: 124px;
-  --g: 44px;
+  --sc-shadow: 102, 58, 38;
+  --g-x: 50%;
+  --g-y: 55%;
+  --g-s: 1.35;
 }
-@container kt-sc (440px <= width < 520px) {
-  .kt-otd > * {
-    --band: 124px;
+.kt-otd__phone {
+  top: 0;
+  left: 50%;
+  width: 66cqw;
+  height: 78cqh;
+  padding-bottom: 11px;
+  border-radius: 0 0 56px 56px;
+  translate: -50% 0;
+}
+.kt-otd__phone .sph__screen {
+  border-radius: 0 0 46px 46px;
+}
+.kt-otd__phone .sph__thread {
+  justify-content: flex-start;
+  padding-top: 26px;
+}
+.kt-otd__phone .sb--me {
+  --sq-from: 100% 100%;
+  max-width: 94%;
+}
+.kt-otd__phone .sb.kt-otd__dots {
+  --sq-from: 0 100%;
+  display: flex;
+  gap: 5px;
+  padding: 15px 16px;
+}
+.kt-otd__dots i {
+  display: block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #8e8e93;
+  animation: kt-typing 1.2s ease-in-out infinite;
+}
+.kt-otd__dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.kt-otd__dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes kt-typing {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
   }
+  30% {
+    opacity: 0.9;
+  }
+}
+.kt-otd__card {
+  left: 8cqw;
+  right: 8cqw;
+  bottom: 4.5cqh;
+  padding: 20px 24px 18px;
+}
+.kt-otd__title {
+  padding-bottom: 10px;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+}
+.kt-otd__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  font-size: 18px;
+  line-height: 1.35;
+}
+.kt-otd__line dt {
+  color: var(--ink-2);
+}
+.kt-otd__line dd {
+  flex: none;
+  margin: 0;
+  white-space: nowrap;
+}
+.kt-otd__rule {
+  display: block;
+  height: 1.5px;
+  margin-top: 1px;
+  border-radius: 1px;
+  background: var(--ink);
+}
+.kt-otd__total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 16px;
+  padding-top: 10px;
+  font-size: 18px;
+  line-height: 1.25;
+}
+.kt-otd__total dt {
+  font-size: 20px;
+  font-weight: 500;
+}
+.kt-otd__total dd {
+  margin: 0 0 0 auto;
+  text-align: right;
+}
+.kt-otd__total .sc-n {
+  font-size: 25px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
 }
 .kt-otd__note {
-  bottom: 18px;
-  left: 10px;
-}
-/* a phone's scene has no sky beside the thread for it */
-@container kt-sc (width < 440px) {
-  .kt-otd__note {
-    display: none;
-  }
-}
-.kt-sc .sb--me.kt-sc__pop {
-  transform-origin: 100% 100%;
-}
-.kt-otd.is-in .kt-sc__pop {
-  animation: kt-pop 0.85s var(--kt-pop) 0.08s both;
+  margin-top: 4px;
+  font-size: 16px;
+  line-height: 1.35;
+  color: var(--ink-3);
 }
 
-/* ---------- 3. The shortlist: the comparison, scrolled to its end, and the three cars as prints ---------- */
+/* ---------- 3. The shortlist: one wide window, its third car cut by the frame ---------- */
+/* Columns are set in the stage's units, so at every width the first two cars are whole and the
+   third is cut about halfway. The card of differences stands over the window's lower part, below
+   the last row, inside the frame. */
 .kt-cmp {
-  --band: 150px;
-  --g: 22px;
+  --sc-shadow: 38, 58, 96;
+  --g-x: 60%;
+  --g-y: 45%;
+  --g-s: 1.35;
 }
-@container kt-sc (440px <= width < 520px) {
-  .kt-cmp > * {
-    --band: 150px;
-  }
+.kt-cmp__win {
+  top: 7.5cqh;
+  left: 6cqw;
+  right: -40px;
+  bottom: -40px;
 }
-.kt-cmp__gap {
-  margin-top: 0.7em;
+.kt-cmp__bar {
+  padding: 15px 24px;
 }
-.kt-cmp__prints {
-  z-index: 0;
+.kt-cmp__t {
+  width: calc(21cqw + 3 * 29cqw);
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
 }
-.kt-cmp__print {
-  --r: -7deg;
-  position: absolute;
-  top: 30px;
-  left: 12px;
-  width: calc(var(--band) + 6px);
-  padding: 7px;
-  border-radius: 4px;
-  background: #ffffff;
-  rotate: var(--r);
-  box-shadow:
-    0 0 0 1px rgba(20, 20, 18, 0.05),
-    0 3px 6px rgba(var(--sc-shadow), 0.12),
-    0 18px 34px -12px rgba(var(--sc-shadow), 0.34);
+.kt-cmp__t td:first-child,
+.kt-cmp__t tbody th {
+  width: 21cqw;
 }
-.kt-cmp__print:nth-child(2) {
-  --r: 5deg;
-  --i: 1;
-  top: 172px;
-  left: 30px;
+.kt-cmp__t thead th {
+  padding: 14px 12px 10px;
+  border-left: 1px solid var(--line);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
 }
-.kt-cmp__print:nth-child(3) {
-  --r: -3deg;
-  --i: 2;
-  top: 314px;
-  left: 8px;
+.kt-cmp__ph {
+  display: block;
+  overflow: hidden;
+  aspect-ratio: 5 / 2;
+  margin-bottom: 9px;
+  border-radius: 10px;
+  background: var(--bg-3);
 }
-.kt-cmp__print img {
+.kt-cmp__ph img {
   display: block;
   width: 100%;
-  height: auto;
-  aspect-ratio: 4 / 3;
-  border-radius: 2px;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  object-position: 50% 55%;
+}
+.kt-cmp__yr {
+  display: block;
+  font-size: 16px;
+  line-height: 1.35;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.kt-cmp__nm {
+  display: block;
+  font-size: 19px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.kt-cmp__t tbody th,
+.kt-cmp__t tbody td {
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.kt-cmp__t tbody th {
+  padding-left: 24px;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 22px;
+  color: var(--ink-3);
+}
+.kt-cmp__t tbody td {
+  border-left: 1px solid var(--line);
+  font-size: 17px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+.kt-cmp__v {
+  display: block;
+}
+/* a value the difference is about is lit, as a marker would */
+.kt-cmp__lit {
+  margin: -2px -7px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  transition:
+    background-color 0.5s cubic-bezier(0.2, 0, 0.2, 1),
+    color 0.5s cubic-bezier(0.2, 0, 0.2, 1);
+}
+.kt-cmp__lit.is-lit,
+.kt-cmp:not(.is-seq) .kt-cmp__lit {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+.kt-cmp.is-out .kt-cmp__lit.is-lit {
+  background-color: transparent;
+  color: inherit;
+}
+.kt-cmp__card {
+  left: 10cqw;
+  bottom: 4cqh;
+  width: min(342px, 84cqw);
+  padding: 14px 20px;
+}
+.kt-cmp__diff {
+  display: grid;
+  gap: 4px;
+  font-size: 18px;
+  line-height: 1.3;
+}
+/* a line keeps its place while it is typed, so the card never changes size */
+.kt-cmp__diff li {
+  min-height: 1.3em;
+  white-space: nowrap;
+}
+
+/* ---------- 4. The red flags: one card, its flags arriving one at a time ---------- */
+.kt-fl {
+  --sc-shadow: 96, 72, 30;
+  --g-x: 50%;
+  --g-y: 50%;
+  --g-s: 1.35;
+}
+.kt-fl__card {
+  top: 9cqh;
+  left: 10cqw;
+  right: 10cqw;
+  bottom: -40px;
+  padding: 24px;
+}
+.kt-fl__head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+.kt-fl__photo {
+  display: block;
+  flex: none;
+  width: 124px;
+  height: 93px;
+  border-radius: 12px;
   object-fit: cover;
 }
-/* Plays: the prints fan out from a stack, as Poke's cards do (spring 0.62 s, bounce 0.16, 0.05 s
-   apart), then the three differences are lit one after another */
-.kt-cmp.is-wait .kt-cmp__print {
-  opacity: 0;
-}
-.kt-cmp.is-in .kt-cmp__print {
-  animation:
-    kt-splay 1.03s var(--kt-spring) both,
-    kt-fade 0.2s linear both;
-  animation-delay: calc(var(--i, 0) * 50ms + 0.1s);
-}
-.kt-cmp__print:nth-child(1) {
-  --sx: 14px;
-  --sy: 142px;
-}
-.kt-cmp__print:nth-child(2) {
-  --sx: -6px;
-  --sy: 0px;
-}
-.kt-cmp__print:nth-child(3) {
-  --sx: 16px;
-  --sy: -142px;
-}
-@keyframes kt-splay {
-  from {
-    translate: var(--sx) var(--sy);
-    rotate: 0deg;
-    scale: 0.94;
-  }
-}
-
-/* ---------- 4. The red flags: the card's last line, and two flags drawn on the sky ---------- */
-/* The second flag's note sits level with the lit line, against the phone's edge; the first is tied
-   to it by a line. The lit line is the card's last, two lines whose middle is 36 above the thread's
-   end, so with 70 under it its middle is 106 above the scene's foot. */
-.kt-fl {
-  --g: 70px;
-}
-@container kt-sc (440px <= width < 520px) {
-  .kt-fl > * {
-    --band: 170px;
-  }
-}
-.kt-fl__flag {
-  position: absolute;
-  left: 10px;
+.kt-fl__car {
   display: grid;
-  justify-items: start;
   gap: 4px;
+  min-width: 0;
 }
-.kt-fl__flag--1 {
-  top: calc(100cqh - 299px);
+.kt-fl__name {
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
 }
-.kt-fl__flag--2 {
-  top: calc(100cqh - 183px);
+.kt-fl__pm {
+  font-size: 17px;
+  line-height: 1.3;
+  color: var(--ink-2);
 }
-.kt-fl__flag .sc-note {
-  position: relative;
+.kt-fl__k {
+  padding: 20px 0 4px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink-3);
+}
+.kt-fl__row {
+  --sq-from: 0 50%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 15px 0;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+}
+.kt-fl__row + .kt-fl__row {
+  border-top: 1px solid var(--line);
 }
 .kt-fl__mark {
-  display: block;
-  margin-left: 8px;
+  flex: none;
   overflow: visible;
-  filter: drop-shadow(0 4px 8px rgba(110, 40, 60, 0.28));
 }
-.kt-fl__pole {
+.kt-fl__mark path {
   fill: none;
-  stroke: #ffffff;
-  stroke-width: 2.6;
+  stroke: #8a5414;
+  stroke-width: 1.75;
   stroke-linecap: round;
-}
-.kt-fl__cloth {
-  fill: var(--dawn-sun);
-  stroke: #ffffff;
-  stroke-width: 2;
   stroke-linejoin: round;
-  transform-box: fill-box;
-  transform-origin: 0% 0%;
-}
-/* from the first note's end to the lit line's first line */
-.kt-fl__lead {
-  top: calc(100cqh - 222px);
-  left: 138px;
-  width: calc(var(--band) - 116px);
-  height: 104px;
-}
-/* Plays: the card's line is lit, then each flag is planted, its cloth unfurls, its note follows and
-   the line from the first to the card is drawn */
-.kt-fl__flag--2 {
-  --i: 1;
-}
-.kt-fl.is-wait .kt-fl__cloth,
-.kt-fl.is-wait .kt-fl__flag .sc-note,
-.kt-fl.is-wait .kt-fl__lead {
-  opacity: 0;
-}
-.kt-fl.is-wait .kt-fl__pole {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-}
-.kt-fl.is-in .kt-fl__pole {
-  stroke-dasharray: 1;
-  animation: kt-draw 0.45s var(--ease) both;
-  animation-delay: calc(var(--i, 0) * 260ms + 1.05s);
-}
-.kt-fl.is-in .kt-fl__cloth {
-  animation: kt-pop 0.85s var(--kt-pop) both;
-  animation-delay: calc(var(--i, 0) * 260ms + 1.3s);
-}
-.kt-fl.is-in .kt-fl__flag .sc-note {
-  animation: sc-in 0.6s var(--ease) both;
-  animation-delay: calc(var(--i, 0) * 260ms + 1.45s);
-}
-.kt-fl.is-in .kt-fl__lead {
-  animation: kt-reveal 0.55s var(--ease) 2.05s both;
 }
 
-/* ---------- Motion shared by the scenes ---------- */
-@keyframes kt-pop {
-  from {
-    opacity: 0;
-    transform: scale(0.05);
-  }
-}
-@keyframes kt-fade {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes kt-draw {
-  from {
-    stroke-dashoffset: 1;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-/* a leader is drawn from its note toward the card */
-@keyframes kt-reveal {
-  from {
-    opacity: 1;
-    clip-path: inset(0 100% 0 0);
-  }
-  to {
-    opacity: 1;
-    clip-path: inset(0 -4px 0 0);
+/* A narrower stage (a 1024 window, or a large screen's zoomed stage) gives the flags' card more of
+   its width and a smaller photograph, so every flag stays on one line */
+@media (min-width: 880px) {
+  @container kt-rs (width < 520px) {
+    .kt-fl__card {
+      left: 7cqw;
+      right: 7cqw;
+    }
+    .kt-fl__photo {
+      width: 108px;
+      height: 81px;
+    }
   }
 }
 
-/* A visitor who asked for less motion sees every scene finished (base.css turns animation off; this
-   makes sure nothing a scene hides while it waits stays hidden) */
-@media (prefers-reduced-motion: reduce) {
-  .kt-rows
-    .is-wait
-    :is(
-      circle,
-      .kt-pr__sim,
-      .kt-pr__end,
-      .kt-pr__me,
-      .kt-pr__me b,
-      .kt-sc__lead,
-      .kt-cmp__print,
-      .kt-fl__cloth,
-      .kt-fl__flag .sc-note
-    ) {
-    opacity: 1;
-  }
-  .kt-rows .is-wait :is(.kt-pr__tick, .kt-fl__pole) {
-    stroke-dashoffset: 0;
-  }
-  .kt-rows .is-wait .sb__lit {
-    background-size: 100% 100%;
+/* ---------- A large screen: the stage is 468 x 439, so the objects sit a little higher ---------- */
+@media (min-width: 880px) {
+  @container kt-rs (height < 470px) {
+    .kt-pr__card,
+    .kt-fl__card {
+      top: 7cqh;
+    }
+    .kt-pr__body {
+      padding-top: 16px;
+    }
+    .kt-pr__chart {
+      margin-top: 14px;
+    }
+    .kt-pr__tag {
+      margin-top: 12px;
+    }
+    .kt-otd__card {
+      padding: 16px 22px 14px;
+    }
+    .kt-otd__line {
+      padding: 6px 0;
+    }
+    .kt-otd__phone .sph__thread {
+      padding-top: 20px;
+    }
+    .kt-cmp__win {
+      top: 5cqh;
+    }
+    .kt-cmp__bar {
+      padding: 12px 20px;
+    }
+    .kt-cmp__ph {
+      aspect-ratio: 3 / 1;
+      margin-bottom: 7px;
+    }
+    .kt-cmp__t thead th {
+      padding: 10px 12px 8px;
+    }
+    .kt-cmp__t tbody th,
+    .kt-cmp__t tbody td {
+      padding-top: 6px;
+      padding-bottom: 6px;
+    }
+    .kt-cmp__t tbody th {
+      padding-left: 20px;
+    }
+    .kt-cmp__card {
+      padding: 12px 18px;
+    }
   }
 }
+
+/* ---------- A phone: the same objects, drawn for its size ---------- */
+@media (max-width: 879px) {
+  .kt-pr__card {
+    top: 4.5cqh;
+    left: 5cqw;
+    right: 5cqw;
+  }
+  .kt-pr__body {
+    padding: 14px 18px calc(40px + 4cqh);
+  }
+  .kt-pr__name {
+    font-size: 17px;
+  }
+  .kt-pr__pm {
+    font-size: 15px;
+  }
+  .kt-pr__chart {
+    margin-top: 12px;
+  }
+  .kt-pr__sim,
+  .kt-pr__typ,
+  .kt-pr__me b {
+    font-size: 14px;
+  }
+  .kt-pr__end {
+    font-size: 14px;
+  }
+  .kt-pr__tag {
+    margin-top: 10px;
+  }
+  .kt-pr__tag .sc-tag {
+    padding: 6px 12px;
+    font-size: 15px;
+  }
+
+  .kt-otd__phone {
+    width: 80cqw;
+  }
+  .kt-otd__phone .sph__thread {
+    padding: 16px 12px 0;
+    font-size: 15px;
+  }
+  .kt-otd__phone .sb {
+    padding: 8px 13px;
+    border-radius: 19px;
+  }
+  .kt-otd__phone .sb.kt-otd__dots {
+    padding: 12px 13px;
+  }
+  .kt-otd__dots i {
+    width: 7px;
+    height: 7px;
+  }
+  .kt-otd__card {
+    left: 4cqw;
+    right: 4cqw;
+    bottom: 3.5cqh;
+    padding: 14px 16px 12px;
+  }
+  .kt-otd__title {
+    padding-bottom: 6px;
+    font-size: 16px;
+  }
+  .kt-otd__line {
+    gap: 12px;
+    padding: 5px 0;
+    font-size: 15px;
+  }
+  .kt-otd__total {
+    padding-top: 7px;
+    font-size: 15px;
+  }
+  .kt-otd__total dt {
+    font-size: 16px;
+  }
+  .kt-otd__total .sc-n {
+    font-size: 18px;
+  }
+  .kt-otd__note {
+    margin-top: 2px;
+    font-size: 14px;
+  }
+
+  .kt-cmp__win {
+    top: 4cqh;
+    left: 4cqw;
+  }
+  .kt-cmp__bar {
+    padding: 12px 16px;
+    font-size: 16px;
+  }
+  .kt-cmp__t {
+    width: calc(27cqw + 3 * 42cqw);
+  }
+  .kt-cmp__t td:first-child,
+  .kt-cmp__t tbody th {
+    width: 27cqw;
+  }
+  .kt-cmp__t thead th {
+    padding: 10px 10px 8px;
+  }
+  .kt-cmp__ph {
+    margin-bottom: 7px;
+    border-radius: 8px;
+  }
+  .kt-cmp__yr {
+    font-size: 14px;
+  }
+  .kt-cmp__nm {
+    font-size: 16px;
+  }
+  .kt-cmp__t tbody th,
+  .kt-cmp__t tbody td {
+    padding: 6px 10px;
+    line-height: 20px;
+  }
+  .kt-cmp__t tbody th {
+    padding-left: 16px;
+    font-size: 14px;
+  }
+  .kt-cmp__t tbody td {
+    font-size: 15px;
+  }
+  .kt-cmp__card {
+    left: 4cqw;
+    bottom: 3.5cqh;
+    width: auto;
+    right: 4cqw;
+    padding: 11px 14px;
+  }
+  .kt-cmp__diff {
+    gap: 2px;
+    font-size: 15px;
+  }
+  /* two lines of differences on a phone; the third car is past the frame's edge */
+  .kt-cmp__diff li:nth-child(3) {
+    display: none;
+  }
+
+  .kt-fl__card {
+    top: 5cqh;
+    left: 5cqw;
+    right: 5cqw;
+    padding: 18px;
+  }
+  .kt-fl__head {
+    gap: 14px;
+    padding-bottom: 16px;
+  }
+  .kt-fl__photo {
+    width: 96px;
+    height: 72px;
+    border-radius: 10px;
+  }
+  .kt-fl__name {
+    font-size: 17px;
+  }
+  .kt-fl__pm {
+    font-size: 15px;
+  }
+  .kt-fl__k {
+    padding-top: 14px;
+    font-size: 14px;
+  }
+  .kt-fl__row {
+    gap: 12px;
+    padding: 11px 0;
+    font-size: 16px;
+  }
+  .kt-fl__mark {
+    width: 18px;
+    height: 18px;
+  }
+}
+@container kt-rs (width < 300px) {
+  .kt-otd__phone .sph__thread {
+    padding-top: 12px;
+    font-size: 14px;
+  }
+  .kt-otd__phone .sb {
+    padding: 7px 12px;
+  }
+  .kt-otd__card {
+    left: 3cqw;
+    right: 3cqw;
+    padding: 12px 13px 10px;
+  }
+  .kt-otd__title {
+    padding-bottom: 5px;
+    font-size: 15px;
+  }
+  .kt-otd__line {
+    padding: 4px 0;
+    font-size: 14px;
+  }
+  .kt-otd__total dt {
+    font-size: 15px;
+  }
+  .kt-otd__total .sc-n {
+    font-size: 16px;
+  }
+  .kt-otd__note {
+    font-size: 13px;
+  }
+  .kt-pr__card {
+    top: 3cqh;
+    left: 3.5cqw;
+    right: 3.5cqw;
+  }
+  .kt-pr__photo {
+    min-height: 60px;
+  }
+  .kt-pr__body {
+    padding: 12px 15px calc(40px + 3cqh);
+  }
+  .kt-pr__chart {
+    margin-top: 8px;
+  }
+  .kt-pr__tag {
+    margin-top: 6px;
+  }
+  .kt-fl__card {
+    left: 4cqw;
+    right: 4cqw;
+    padding: 16px;
+  }
+  .kt-fl__photo {
+    width: 80px;
+    height: 60px;
+  }
+  .kt-fl__name {
+    font-size: 16px;
+  }
+  .kt-cmp__nm {
+    font-size: 15px;
+  }
+  .kt-cmp__diff {
+    font-size: 14px;
+  }
+}
+
+/* ---------- The lead's two changes after looking ---------- */
+/* The flags' card ends under its last flag and floats in the middle of the sky, as the things in
+   Poke's row 4 do; cut by the frame's foot it showed a third of a card of empty white. */
+@media (min-width: 880px) {
+  .kt-fl .kt-fl__card {
+    top: 50%;
+    bottom: auto;
+    translate: 0 -50%;
+    padding-bottom: 10px;
+  }
+}
+/* A large screen: the rows keep to 85% of the column as it grows (Poke's rows are 85% of its 1200),
+   and the scene is taller by the stage's 1.14, so the stage is again the 500 units the scenes are
+   drawn for and the whole scene is drawn larger. */
+@media (min-width: 1680px) {
+  .kt-row {
+    width: 85%;
+  }
+  .kt-row__scene {
+    height: 570px;
+  }
+}
+

@@ -676,4 +676,6 @@
   object-position: var(--g-x, 50%) var(--g-y, 50%);
   transform: scale(var(--g-s, 1.35));
   filter: blur(3px) brightness(1.04) saturate(1.02);
+  /* over the scene's own cream, so the sky is pale and a white card stands clear of it */
+  opacity: var(--g-o, 0.8);
 }
