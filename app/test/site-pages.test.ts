@@ -359,6 +359,19 @@ describe("a public page as served", () => {
       }
     }
   });
+
+  it("gives the pricing page's way to the calculator the calculator's own fields and limits", async () => {
+    // A shorter limit than the calculator's would cut a pasted price before it is read.
+    const fields = (html: string) =>
+      (html.match(/<input [^>]*name="(?:price|zip)"[^>]*>/g) ?? []).map((one) => ({
+        name: one.match(/ name="([^"]*)"/)?.[1],
+        maxlength: one.match(/ maxlength="([^"]*)"/)?.[1],
+        inputmode: one.match(/ inputmode="([^"]*)"/)?.[1],
+      }));
+    const calculator = fields((await page("/calculator")).html);
+    expect(calculator.map((one) => one.name)).toEqual(["price", "zip"]);
+    expect(fields((await page("/pricing")).html)).toEqual(calculator);
+  });
 });
 
 describe("a private page as served", () => {
