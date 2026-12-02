@@ -1,11 +1,13 @@
 // "delete my data" and "delete my account", texted (docs/account.md, rule 3 and "Delete my data"):
 // code answers the whole message with its fixed text and a sealed sign-in link to the account
-// page, with no model run, once per event, whatever the month has used and whether or not the buyer
-// said STOP; ordinary sentences that hold the words reach the model.
+// page, or with the form that has no link in a thread with no text of ours yet, with no model run,
+// once per event and the same way on every try, whatever the month has used and whether or not the
+// buyer said STOP; ordinary sentences that hold the words reach the model.
 
 import { count, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  DELETE_DATA_NO_LINK_TEXT,
   DELETE_DATA_WORDS,
   deleteDataKey,
   registerDeleteCommands,
@@ -235,6 +237,187 @@ describe("delete my data, texted", () => {
         .where(eq(signinLinks.customerId, scope.customerId)),
     );
     expect(links[0]?.total).toBe(1);
+    expect(t.model.requests).toHaveLength(1);
+  });
+
+  /** The actions recorded under the event's key, as the buyer's scope sees them. */
+  async function keyed(t: Harness, phone: string, eventId: string) {
+    const scope = await t.scopeFor(phone);
+    return scope.run((tx) =>
+      tx
+        .select()
+        .from(actions)
+        .where(eq(actions.idempotencyKey, deleteDataKey(eventId))),
+    );
+  }
+
+  /** The buyer's sign-in links, as the owner sees them. */
+  async function links(t: Harness, phone: string): Promise<number> {
+    const scope = await t.scopeFor(phone);
+    const [row] = await systemRun(t.ambaron.db, (tx) =>
+      tx
+        .select({ total: count() })
+        .from(signinLinks)
+        .where(eq(signinLinks.customerId, scope.customerId)),
+    );
+    return row?.total ?? 0;
+  }
+
+  it("answers a known buyer's first text in a new thread with the form that has no link, and no model run", async () => {
+    const t = harness(database, { script: replyOnce("ok") });
+    const phone = newPhone();
+    await texts(t, phone, ["hello"]);
+    const asked = t.model.requests.length;
+    const taken = await t.text(phone, "delete my data", { channel: "sms" });
+    if (taken.status !== "accepted") {
+      throw new Error("the text was not accepted");
+    }
+    expect(await t.eventStatus(taken.eventId)).toBe("done");
+    expect(t.messaging.bodies(phone)).toEqual(["ok", DELETE_DATA_NO_LINK_TEXT]);
+    expect(DELETE_DATA_NO_LINK_TEXT).not.toMatch(/https?:|\.ai|\.com|\//);
+    expect(t.model.requests).toHaveLength(asked);
+    const recorded = await keyed(t, phone, taken.eventId);
+    expect(recorded.map((row) => [row.kind, row.status])).toEqual([["message.send", "sent"]]);
+    expect(await links(t, phone)).toBe(0);
+    // Once that text is in the thread, the words once more get the link, as it says.
+    await t.text(phone, "delete my data", { channel: "sms" });
+    expect(isDeleteText(t.messaging.bodies(phone).at(-1))).toBe(true);
+    expect(t.model.requests).toHaveLength(asked);
+  });
+
+  /**
+   * A gate that asks the app's own allowance gate with the real commands, and fails the first try
+   * of an event the command handled, after the command, as a worker that stopped there would.
+   */
+  function crashingAfterTheCommand(
+    get: () => Harness | undefined,
+  ): MessageGate & { tries: number } {
+    const gate = {
+      name: "the allowance's commands, then a crash on the first try",
+      tries: 0,
+      async check(input: Parameters<MessageGate["check"]>[0]) {
+        const t = get();
+        if (!t) {
+          throw new Error("no app yet");
+        }
+        const commands = new WholeMessageCommands();
+        registerDeleteCommands(commands, { outbox: t.ambaron.outbox, plans: t.ambaron.plans });
+        const answer = await allowanceGate({
+          outbox: t.ambaron.outbox,
+          clock: t.clock,
+          config: t.ambaron.config,
+          plans: t.ambaron.plans,
+          commands,
+        }).check(input);
+        if (answer !== "handled") {
+          return answer;
+        }
+        gate.tries += 1;
+        if (gate.tries === 1) {
+          throw new Error("the worker stopped after the command");
+        }
+        return answer;
+      },
+    };
+    return gate;
+  }
+
+  it("keeps the form with no link on a retry, after the first try sent it and the thread changed", async () => {
+    let t: Harness | undefined;
+    const gate = crashingAfterTheCommand(() => t);
+    t = harness(database, { script: replyOnce("ok"), gates: [gate] });
+    const phone = newPhone();
+    await texts(t, phone, ["hello"]);
+    const taken = await t.text(phone, "delete my data", { channel: "sms" });
+    if (taken.status !== "accepted") {
+      throw new Error("the text was not accepted");
+    }
+    expect(await t.eventStatus(taken.eventId)).toBe("failed");
+    // The first try's text is now in the new thread, so a link could follow it there: the
+    // retry still answers from what the first try recorded, and sends nothing more.
+    t.clock.advanceMinutes(1);
+    await t.ambaron.runner.processEvent(taken.eventId);
+    expect(gate.tries).toBe(2);
+    expect(await t.eventStatus(taken.eventId)).toBe("done");
+    expect(t.messaging.bodies(phone)).toEqual(["ok", DELETE_DATA_NO_LINK_TEXT]);
+    expect(await keyed(t, phone, taken.eventId)).toHaveLength(1);
+    expect(await links(t, phone)).toBe(0);
+    expect(t.model.requests).toHaveLength(1);
+  });
+
+  it("sends the recorded link once on a retry when the first try stopped before sending it", async () => {
+    const t = harness(database, { script: replyOnce("ok") });
+    const phone = newPhone();
+    await texts(t, phone, ["hello"]);
+    const real = t.ambaron.outbox.dispatch.bind(t.ambaron.outbox);
+    const stopped = vi
+      .spyOn(t.ambaron.outbox, "dispatch")
+      .mockImplementationOnce(async () => {
+        throw new Error("the worker stopped before sending");
+      })
+      .mockImplementation(real);
+    const taken = await t.text(phone, "delete my data");
+    if (taken.status !== "accepted") {
+      throw new Error("the text was not accepted");
+    }
+    expect(await t.eventStatus(taken.eventId)).toBe("failed");
+    expect((await keyed(t, phone, taken.eventId)).map((row) => row.status)).toEqual(["approved"]);
+    expect(t.messaging.bodies(phone)).toEqual(["ok"]);
+    t.clock.advanceMinutes(1);
+    await t.ambaron.runner.processEvent(taken.eventId);
+    stopped.mockRestore();
+    expect(await t.eventStatus(taken.eventId)).toBe("done");
+    const bodies = t.messaging.bodies(phone);
+    expect(bodies).toHaveLength(2);
+    expect(isDeleteText(bodies[1])).toBe(true);
+    expect(await links(t, phone)).toBe(1);
+    expect(t.model.requests).toHaveLength(1);
+  });
+
+  it("fails the try while its text is in another worker's hands, and sends nothing twice", async () => {
+    const t = harness(database, { script: replyOnce("ok") });
+    const phone = newPhone();
+    await texts(t, phone, ["hello"]);
+    const real = t.ambaron.outbox.dispatch.bind(t.ambaron.outbox);
+    let held: string | undefined;
+    // The first dispatch of the command's link finds it claimed by another worker: the stored
+    // action is "sending", and this worker's dispatch has nothing to claim.
+    const elsewhere = vi
+      .spyOn(t.ambaron.outbox, "dispatch")
+      .mockImplementation(async (scope, id) => {
+        const [row] = await systemRun(t.ambaron.db, (tx) =>
+          tx.select().from(actions).where(eq(actions.id, id)),
+        );
+        if (held === undefined && row?.kind === "signin.link") {
+          held = id;
+          await systemRun(t.ambaron.db, (tx) =>
+            tx.update(actions).set({ status: "sending" }).where(eq(actions.id, id)),
+          );
+          return { status: "skipped" };
+        }
+        return real(scope, id);
+      });
+    const taken = await t.text(phone, "delete my data");
+    if (taken.status !== "accepted") {
+      throw new Error("the text was not accepted");
+    }
+    expect(await t.eventStatus(taken.eventId)).toBe("failed");
+    expect(t.messaging.bodies(phone)).toEqual(["ok"]);
+    expect(t.model.requests).toHaveLength(1);
+    // The other worker's send settles; the retry finds it and sends nothing more.
+    await systemRun(t.ambaron.db, (tx) =>
+      tx
+        .update(actions)
+        .set({ status: "sent" })
+        .where(eq(actions.id, String(held))),
+    );
+    t.clock.advanceMinutes(1);
+    await t.ambaron.runner.processEvent(taken.eventId);
+    elsewhere.mockRestore();
+    expect(await t.eventStatus(taken.eventId)).toBe("done");
+    expect(t.messaging.bodies(phone)).toEqual(["ok"]);
+    expect(await keyed(t, phone, taken.eventId)).toHaveLength(1);
+    expect(await links(t, phone)).toBe(1);
     expect(t.model.requests).toHaveLength(1);
   });
 

@@ -374,7 +374,7 @@ The page on the merged deletion (`docs/deletion.md`; the owner's decision of 202
   - `refused` (`has_pass_rows`): the function's sentence in a panel, 409; nothing changed and the buyer stays signed in.
   - a throw (the door failed, with nothing changed): "Nothing was deleted" with "Try again" to `/account/delete`, 503, logged as one fixed line with the error's class (`planRouteFailedLine`).
 - **The page after the button** is answered to a browser that is signed out from that moment: it has the signed-out nav, nothing of the account, and one button to the home page. It does not say a last text confirms it, because a buyer who said STOP is sent none. It is the POST's own answer, not a redirect.
-- **By text,** the whole messages of rule 3 send a sign-in link to this page; the model's rules say that deleting is done on the account page, that texting "delete my data" gets a link to it, and never that anything has been or will be deleted (`src/agent/rules/base.ts`).
+- **By text,** the whole messages of rule 3 send a sign-in link to this page. Code always answers them itself, never the model, and the same way for the same event (`src/account/delete-command.ts`): the text recorded under the event's key (`deleteDataKey`) is looked up first, and a retry only sends what the first try recorded, in whichever form; in a thread with no text of ours yet (a known buyer's first text on another channel, or after a refused welcome) the answer is the form with no link, `DELETE_DATA_NO_LINK_TEXT`, since the texting provider refuses a link in a chat's first message; at the chat's limit on links, billing's limit line; and a text still in another worker's hands fails the try (`DELETE_DATA_IN_FLIGHT`), so the event is asked again once that send has settled, as the welcome and opt-out gates do. It answers past the month's grace and after STOP. The model's rules say that deleting is done on the account page, that texting "delete my data" gets a link to it, and never that anything has been or will be deleted (`src/agent/rules/base.ts`).
 
 The fixed words (drafts, the owner's to approve):
 
@@ -423,6 +423,10 @@ And the one the chat's way in (rule 3) sends, `MANAGE_PLAN_TEXT`, written beside
 And the one the whole messages `delete my data` and `delete my account` send (rule 3), `DELETE_DATA_TEXT`, written beside them:
 
 > You can delete your data on your account page. Sign in here: {{link}} The link works once and expires in 10 minutes.
+
+In a thread with no text of ours yet, where no link may be sent, the same words get `DELETE_DATA_NO_LINK_TEXT` (`src/account/delete-command.ts`), with no address in it:
+
+> You can delete your data on your account page on the Ambaron website. Text "delete my data" once more and I'll send you a sign-in link to it.
 
 When the chat's own limits of rule 5 are reached, the chat's way in texts billing's fixed line in its place (`MANAGE_PLAN_LIMIT_TEXT`, `docs/billing.md`, "Fixed wording"):
 
