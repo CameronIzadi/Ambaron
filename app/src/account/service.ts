@@ -58,6 +58,11 @@ export const LINKS_PER_HOUR = 3;
 export const LINKS_PER_DAY = 10;
 export const SESSION_LIFE_MS = 30 * DAY_MS;
 export const SESSION_IDLE_MS = 14 * DAY_MS;
+/**
+ * How far in the future a session's making may seem and still count as recent: two servers' clocks
+ * can differ by a little. A minute, and no more (Account.signedInWithin).
+ */
+export const SESSION_CLOCK_SKEW_MS = MINUTE_MS;
 /** How often a session's last use is written down. Not on every page, to spare the writes. */
 const SESSION_TOUCH_MS = 5 * MINUTE_MS;
 /** Sign-ups one network address may make in a day, and all addresses together. */
@@ -665,10 +670,13 @@ export class Account {
 
   /**
    * Whether the session was made no longer than `ms` ago, on the clock this service makes sessions
-   * by. "Delete my data" asks it at the page and again at the button (src/http/account.ts).
+   * by. "Delete my data" asks it at the page and again at the button (src/http/account.ts). A
+   * session dated after now is fresh only by SESSION_CLOCK_SKEW_MS: one server may have made it by
+   * a clock a little ahead of this one's, and anything more would stretch the minutes without end.
    */
   signedInWithin(session: Session, ms: number): boolean {
-    return this.deps.clock.now().getTime() - session.signedInAt.getTime() <= ms;
+    const age = this.deps.clock.now().getTime() - session.signedInAt.getTime();
+    return age >= -SESSION_CLOCK_SKEW_MS && age <= ms;
   }
 
   /** Whether a form carried the token of this session. Compared in constant time. */

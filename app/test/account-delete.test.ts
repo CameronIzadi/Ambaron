@@ -21,7 +21,7 @@ import {
   LINK_LIMIT_SENTENCE,
   LINK_ON_ITS_WAY_SENTENCE,
 } from "../src/account/delete-pages.js";
-import { LINKS_PER_HOUR, SIGNIN_TEXT } from "../src/account/service.js";
+import { LINKS_PER_HOUR, SESSION_CLOCK_SKEW_MS, SIGNIN_TEXT } from "../src/account/service.js";
 import type { Database } from "../src/db/client.js";
 import { customers, signinLinks } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
@@ -319,6 +319,49 @@ describe("a session made too long ago", () => {
     const cookie = await tap(lastLink(h, b.phone));
     const page = await h.ambaron.http.request("/account/delete", { headers: { cookie } });
     expect(await page.text()).toContain('name="confirm"');
+  });
+});
+
+describe("a session dated in the future", () => {
+  /** Runs `check` with the server's clock set `minutes` before the buyer's sign-in, then puts it back. */
+  async function behind<T>(minutes: number, check: () => Promise<T>): Promise<T> {
+    h.clock.advanceMinutes(-minutes);
+    try {
+      return await check();
+    } finally {
+      h.clock.advanceMinutes(minutes);
+    }
+  }
+
+  it("is not fresh a minute and a half ahead, at the page or at the button", async () => {
+    const b = await buyer();
+    await behind(1.5, async () => {
+      const page = await h.ambaron.http.request("/account/delete", {
+        headers: { cookie: b.cookie },
+      });
+      expect(page.status).toBe(200);
+      const html = await page.text();
+      expect(html).toContain(FRESH_SIGN_IN_SENTENCE);
+      expect(html).not.toContain('name="confirm"');
+      const pressed = await post("/account/delete", b, { form: b.token, confirm: "DELETE" });
+      expect(pressed.status).toBe(403);
+      expect(await pressed.text()).toContain(FRESH_SIGN_IN_SENTENCE);
+    });
+    expect(await exists(b.customerId)).toBe(true);
+  });
+
+  it("is fresh thirty seconds ahead, for two servers' clocks", async () => {
+    const b = await buyer();
+    await behind(0.5, async () => {
+      const page = await h.ambaron.http.request("/account/delete", {
+        headers: { cookie: b.cookie },
+      });
+      expect(await page.text()).toContain('name="confirm"');
+      const pressed = await post("/account/delete", b, { form: b.token, confirm: "DELETE" });
+      expect(pressed.status).toBe(200);
+    });
+    expect(await exists(b.customerId)).toBe(false);
+    expect(SESSION_CLOCK_SKEW_MS).toBe(60_000);
   });
 });
 
