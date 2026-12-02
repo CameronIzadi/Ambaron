@@ -155,7 +155,7 @@
   height: 2px;
   border-radius: 2px;
   background: currentColor;
-  transition: transform 0.32s var(--ease);
+  transition: transform 0.25s cubic-bezier(0.215, 0.61, 0.355, 1);
 }
 .kt-nav__bars i:first-child {
   transform: translateY(-4px);
@@ -175,11 +175,39 @@
   z-index: 41;
   display: flex;
   flex-direction: column;
-  padding-top: calc(env(safe-area-inset-top, 0px) + 88px);
+  gap: 8px;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 94px);
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--bg);
+  /* the page's own ground at 95% over a blur, never a dark scrim (Poke's) */
+  background: rgba(250, 249, 246, 0.95);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+  /* closed: wiped away upward. Closing is the opening's wipe reversed, in half the time. */
+  clip-path: inset(0 0 100%);
+  animation: kt-sheet-out 0.4s cubic-bezier(0.645, 0.045, 0.355, 1) both;
+}
+@keyframes kt-sheet-out {
+  from {
+    clip-path: inset(0 0 0);
+  }
+}
+/* Opening (Claude's menu, measured): the sheet is wiped down the screen in 0.8s, and from a third
+   of the way through, the rows rise 20px into place one after another, 80ms apart. The button at
+   the bottom does not move: the wipe uncovers it. */
+.kt-nav__more[open] .kt-nav__sheet {
+  clip-path: inset(0 0 0);
+  animation: kt-sheet 0.8s cubic-bezier(0.645, 0.045, 0.355, 1) both;
+}
+@keyframes kt-sheet {
+  from {
+    clip-path: inset(0 0 100%);
+  }
+}
+/* Where the browser can keep a closing <details>' content drawn, the sheet stays for its wipe. */
+.kt-nav__more::details-content {
+  transition: content-visibility 0.4s allow-discrete;
 }
 .kt-nav__row {
   display: flex;
@@ -188,11 +216,30 @@
   min-height: 72px;
   padding-left: max(24px, env(safe-area-inset-left, 0px));
   padding-right: max(24px, env(safe-area-inset-right, 0px));
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid rgba(20, 20, 18, 0.1);
   font: 400 28px / 1.1 var(--serif);
   letter-spacing: -0.015em;
   text-decoration: none;
   color: var(--ink);
+}
+.kt-nav__more[open] .kt-nav__row {
+  animation: kt-row 0.4s cubic-bezier(0.25, 1, 0.5, 1) both;
+  animation-delay: 0.32s;
+}
+.kt-nav__more[open] .kt-nav__row:nth-child(2) {
+  animation-delay: 0.4s;
+}
+.kt-nav__more[open] .kt-nav__row:nth-child(3) {
+  animation-delay: 0.48s;
+}
+.kt-nav__more[open] .kt-nav__row:nth-child(4) {
+  animation-delay: 0.56s;
+}
+@keyframes kt-row {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
 }
 .kt-nav__row[aria-current="page"] {
   color: var(--ink-3);
@@ -211,7 +258,7 @@
 }
 /* a gap that survives a short screen, where the last row and the button would otherwise touch */
 .kt-nav__sheet-login {
-  margin-bottom: 24px;
+  margin-bottom: 16px;
 }
 /* While the menu is open: the bar goes back to its flat, full-width state (a blurred ground on it
    would become the box the fixed sheet is laid out in), the mark and the button sit above the
