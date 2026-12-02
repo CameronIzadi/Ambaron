@@ -14,7 +14,7 @@
 .kt-steps__blocks {
   display: flex;
   flex-direction: column;
-  gap: 96px;
+  gap: 56px;
   max-width: 640px;
 }
 @media (max-width: 959.98px) {
@@ -173,7 +173,7 @@
 .kt-steps__frame {
   container: kt-st / inline-size;
   max-width: 720px;
-  margin-top: 28px;
+  margin-top: 24px;
 }
 
 /* ---------- The scenes (round three). After Granola's "how it works" (studies/4-steps/NOTES.md, "The
@@ -183,7 +183,9 @@
    short sequence through the scene player (site.js, "Scenes that play"); the markup at rest is the
    finished picture. ---------- */
 .kt-st {
-  aspect-ratio: 1;
+  /* Round four: a little wider than tall (691 x 622 at 1440; round three's was square), so a block
+     is under one window tall, as Granola's are (its three steps take 2,452px) */
+  aspect-ratio: 10 / 9;
   /* A box with an aspect ratio grows to fit its content only when it is not a scroll container, so the
      scene clips its layers with clip, not hidden (a browser without clip keeps hidden and the square) */
   overflow: clip;
@@ -336,6 +338,9 @@
   --g-y: 70%;
 }
 .kt-st--text .kt-st__phone {
+  /* round four: the frame is 64px of the design shorter, so the phone starts higher and the thread
+     has no time line (the status bar gives the time) */
+  top: 20px;
   left: 5%;
   width: 420px;
 }
@@ -343,7 +348,7 @@
   max-width: 56%;
 }
 .kt-st__search {
-  top: 366px;
+  top: 300px;
   right: -44px;
   left: 276px;
   padding: 18px 66px 4px 22px;
@@ -356,7 +361,7 @@
   grid-template-columns: 60px minmax(0, 1fr);
   gap: 12px;
   align-items: baseline;
-  padding: 7px 0;
+  padding: 6px 0;
   border-top: 1px solid var(--line);
 }
 .kt-st__rows dt {
@@ -378,7 +383,7 @@
   --g-y: 8%;
 }
 .kt-st__win {
-  top: 8%;
+  top: 6%;
   right: -48px;
   bottom: -48px;
   left: 8%;
@@ -390,11 +395,11 @@
 .kt-st__car {
   position: relative;
   display: grid;
-  grid-template-columns: 104px minmax(0, 1fr) auto;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
   grid-template-areas: "thumb text tag";
   align-items: center;
   gap: 18px;
-  padding: 13px 74px 13px 24px;
+  padding: 9px 74px 9px 24px;
 }
 .kt-st__car + .kt-st__car {
   border-top: 1px solid var(--line);
@@ -418,8 +423,8 @@
 }
 .kt-st__thumb {
   grid-area: thumb;
-  width: 104px;
-  height: 78px;
+  width: 96px;
+  height: 72px;
 }
 .kt-st__car-text {
   display: grid;
@@ -490,7 +495,7 @@
   }
 }
 .kt-st__week {
-  top: 444px;
+  top: 372px;
   left: 3.5%;
   width: 372px;
   padding: 18px 22px 24px;
@@ -503,7 +508,7 @@
   display: flex;
   gap: 14px;
   align-items: center;
-  padding: 9px 0;
+  padding: 7px 0;
   border-top: 1px solid var(--line);
   font-size: 18px;
   line-height: 1.35;

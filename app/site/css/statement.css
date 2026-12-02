@@ -2,7 +2,7 @@
    and Anthropic's). The pain, in a run of three, is the quieter tone and still passes for large text
    on the paper (4.0 to 1); what Ambaron does about it is in ink. */
 .kt-say {
-  padding-block: clamp(88px, 11.5vw, 176px) clamp(72px, 9vw, 136px);
+  padding-block: clamp(76px, 8.6vw, 140px) clamp(60px, 6.8vw, 112px);
 }
 .kt-say__text {
   max-width: 21em;

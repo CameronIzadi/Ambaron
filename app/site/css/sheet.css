@@ -22,7 +22,7 @@
   margin-inline: 10px;
   border-radius: 28px;
   background: var(--night);
-  padding-block: clamp(56px, 6vw, 88px);
+  padding-block: clamp(44px, 4.5vw, 64px);
 }
 @media (max-width: 640px) {
   .kt-sheet .kt-sheet__card {
@@ -64,7 +64,7 @@
 /* The steps and the line between the columns */
 .kt-sheet .kt-sheet__steps {
   position: relative;
-  margin-top: clamp(40px, 5vw, 72px);
+  margin-top: clamp(32px, 3.9vw, 56px);
 }
 .kt-sheet .kt-sheet__step {
   position: relative;
@@ -200,7 +200,7 @@
 }
 @media (min-width: 960px) {
   .kt-sheet .kt-sheet__stage {
-    padding-block: 104px;
+    padding-block: 44px;
   }
 }
 @media (max-width: 959px) {
@@ -244,7 +244,7 @@
 @media (min-width: 960px) {
   .kt-sheet .kt-sheet__scene--ask .kt-sheet__stage {
     margin-inline: auto;
-    padding-top: 56px;
+    padding-top: 32px;
   }
 }
 .kt-sheet .kt-sheet__mail {
@@ -311,7 +311,8 @@
   position: absolute;
   z-index: 2;
   left: -22px;
-  bottom: 80px;
+  /* 24px under the stage's own 44px of room, so it hangs off the email's lower corner */
+  bottom: 20px;
   display: inline-flex;
   align-items: center;
   padding: 8px 15px;
@@ -685,7 +686,7 @@
 
 /* The line the card ends on: the price in the lit colour, the rest in the heading's serif */
 .kt-sheet .kt-sheet__foot {
-  margin-top: clamp(40px, 5vw, 72px);
+  margin-top: clamp(28px, 3.4vw, 48px);
   padding-top: 28px;
   border-top: 1px solid var(--night-line);
   font: 400 clamp(21px, 1.9vw, 26px) / 1.3 var(--serif);

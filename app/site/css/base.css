@@ -139,7 +139,8 @@ body:has(.kt-hero) .kt-nav__in {
   max-width: 1344px;
 }
 .sec {
-  padding-block: clamp(72px, 7.5vw, 116px);
+  /* 92px at 1440 (round three's was 108): Poke's sections stand 80 to 128 apart, Granola's 112 to 128 */
+  padding-block: clamp(64px, 6.4vw, 104px);
 }
 .grid {
   display: grid;
