@@ -777,9 +777,11 @@ describe("the dealers' threads in buyer_pass", () => {
         ],
       },
     ]);
-    for (const word of [planted, "wire", "954", "555-0142", "Mike", "mike@"]) {
+    for (const word of [planted, "wire", "555-0142", "Mike", "mike@"]) {
       expect(note, word).not.toContain(word);
     }
+    // The area code as a number of its own: the note's random ids can hold the three digits.
+    expect(note).not.toMatch(/(?<![0-9a-f])954(?![0-9a-f])/);
   });
 
   it("gives an ended pass's threads only while they have news not yet texted, said to be closed and from the pass that ended", async () => {
