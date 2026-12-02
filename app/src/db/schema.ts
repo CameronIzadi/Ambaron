@@ -525,19 +525,19 @@ export const signups = pgTable(
      */
     holdsPlace: boolean("holds_place").notNull().default(false),
     /**
-     * Set only for a code shown to a signed-in Google account that has no phone yet (docs/account.md,
+     * Set only for a code shown to a signed-in account that has no phone yet (docs/account.md,
      * "Signing in with Google"): the text that carries it asks, on the phone, to connect that
-     * Google account to the number. Such a row lives minutes, not a day, holds no place and is
-     * not counted against the limits on sign-ups. It goes with its Google account.
+     * account to the number. Such a row lives minutes, not a day, holds no place and is not
+     * counted against the limits on sign-ups. It goes with its account.
      */
-    googleAccountId: uuid("google_account_id").references((): AnyPgColumn => googleAccounts.id, {
+    accountId: uuid("account_id").references((): AnyPgColumn => webAccounts.id, {
       onDelete: "cascade",
     }),
     /**
-     * For a Google account's code: the session whose page showed it. When the phone's YES ties
-     * the account, that session alone stays signed in, and the Google account's other sessions
-     * are ended: a browser that proved the Google account long ago does not come into a buyer's
-     * account by a tie made elsewhere. Null once that session's row is gone.
+     * For an account's code: the session whose page showed it. When the phone's YES ties the
+     * account, that session alone stays signed in, and the account's other sessions are ended: a
+     * browser that proved the account long ago does not come into a buyer's account by a tie made
+     * elsewhere. Null once that session's row is gone.
      */
     webSessionId: uuid("web_session_id").references((): AnyPgColumn => webSessions.id, {
       onDelete: "set null",
@@ -547,7 +547,7 @@ export const signups = pgTable(
   (t) => [
     uniqueIndex("signups_code_hash").on(t.codeHash),
     index("signups_created").on(t.createdAt),
-    index("signups_google_account").on(t.googleAccountId),
+    index("signups_account").on(t.accountId),
   ],
 );
 
@@ -620,32 +620,52 @@ export const signinLinks = pgTable(
 );
 
 /**
- * A Google account that has signed in to Ambaron (docs/account.md, "Signing in with Google"). The
- * first "Continue with Google" makes the row and signs that browser in; every later one finds it,
- * by Google's `sub` and by nothing else. Never by the address, which is kept to show the person
- * which account they are in, to name the account in the question on the phone, and, with
- * `email_authoritative`, to work out the email's tag when the account page is read. Nothing else
- * of the Google account is kept: no name, no picture, no token.
+ * An account on the website (docs/account.md, "Signing in with Google"): what opens a buyer's
+ * account page in a browser. It holds a proved address, a Google account, or both, and at least
+ * one of the two (a CHECK in the rights migration).
+ *
+ * A Google account is found by Google's `sub` and by nothing else: the first "Continue with
+ * Google" makes the row and signs that browser in, and every later one finds it. Never by Google's
+ * address, which is kept to show the person which account they are in, to name the account in
+ * the question on the phone, and, with `google_authoritative`, to work out the email's tag when
+ * the account page is read. Nothing else of the Google account is kept: no name, no picture, no
+ * token. A proved address is one a code mailed to it proved (`email`, found by `email_key`); a
+ * typed address that nothing proved is never matched to find an account. No code writes a proved
+ * address yet: email sign-in is the next piece.
  *
  * `customer_id` is null until a phone is tied: before its first text an account is this row and
  * its sessions and nothing else. It is set in two ways only: the buyer's YES on their phone to
- * the question that names this account (src/account/google-connect.ts), or "Connect Google" from
- * a buyer's own session (Account.googleConnect). One Google account for a customer, and one
- * customer for a Google account. Removing the row ends every session it started
- * (`web_sessions.google_account_id`, ON DELETE CASCADE). Never read or written by a run.
+ * the question that names this account (src/account/phone-connect.ts), or "Connect Google" from
+ * a buyer's own session (Account.googleConnect). One account for a customer, and one customer
+ * for an account. Removing the row ends every session it started (`web_sessions.account_id`, ON
+ * DELETE CASCADE). Never read or written by a run.
  */
-export const googleAccounts = pgTable(
-  "google_accounts",
+export const webAccounts = pgTable(
+  "web_accounts",
   {
     /** What the account page's Disconnect form names, so a stale form changes nothing. */
     id: id(),
-    /** Google's id for the account: unique among Google accounts and never reused. */
-    sub: text("sub").notNull(),
+    /**
+     * The address a mailed code proved, cleaned as a typed one is. Null for an account only Google
+     * has opened. Set with `email_key` and `email_proved_at`, or none of the three.
+     */
+    email: text("email"),
+    /** `email` in lower case: the key a code finds the account by. Unique. */
+    emailKey: text("email_key"),
+    /** When a code proved `email`. */
+    emailProvedAt: ts("email_proved_at"),
+    /**
+     * Google's id for the account: unique among Google accounts and never reused. Null for an
+     * account no Google account has opened. The four Google columns are set together or not at all.
+     */
+    googleSub: text("google_sub"),
     /** The address Google called verified, cleaned as a typed one is. Never matched to find anyone. */
-    email: text("email").notNull(),
+    googleEmail: text("google_email"),
+    /** `google_email` in lower case. Not unique. */
+    googleEmailKey: text("google_email_key"),
     /** Google is authoritative for the address: a Gmail address, or a Workspace account (`hd`). */
-    emailAuthoritative: boolean("email_authoritative").notNull(),
-    /** The buyer this Google account opens the account page of. Null until a phone is tied. */
+    googleAuthoritative: boolean("google_authoritative"),
+    /** The buyer this account opens the account page of. Null until a phone is tied. */
     customerId: uuid("customer_id").references(() => customers.id),
     /** When the customer was tied, by the phone's YES or by Connect Google. */
     connectedAt: ts("connected_at"),
@@ -667,45 +687,58 @@ export const googleAccounts = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
-    uniqueIndex("google_accounts_sub").on(t.sub),
-    // One Google account for a customer. Rows with no customer yet are not held to it.
-    uniqueIndex("google_accounts_customer").on(t.customerId),
-    index("google_accounts_asked_customer").on(t.askedCustomerId),
+    uniqueIndex("web_accounts_google_sub").on(t.googleSub),
+    uniqueIndex("web_accounts_email_key").on(t.emailKey),
+    // One account for a customer. Rows with no customer yet are not held to it.
+    uniqueIndex("web_accounts_customer").on(t.customerId),
+    index("web_accounts_asked_customer").on(t.askedCustomerId),
+    index("web_accounts_google_email_key").on(t.googleEmailKey),
   ],
 );
+
+/** How a session was started: a texted link's tap, "Continue with Google", or a mailed code. */
+export type SessionVia = "link" | "google" | "email";
 
 /**
  * One signed-in browser. Only a hash of the cookie's value is kept. Never read or written by a run.
  *
- * A session is a customer's or a Google account's, exactly one of the two (a CHECK in the rights
- * migration): a texted link's tap starts one for the customer, with no Google account; "Continue
- * with Google" starts one for the Google account, with no customer of its own, and it is the
- * session of whichever customer that Google account is tied to when it is read, or of nobody yet.
+ * A session is a customer's or an account's, exactly one of the two (a CHECK in the rights
+ * migration): a texted link's tap starts one for the customer, with no account (`via = 'link'`);
+ * "Continue with Google" or a mailed code starts one for the account, with no customer of its
+ * own, and it is the session of whichever customer that account is tied to when it is read, or
+ * of nobody yet.
  */
 export const webSessions = pgTable(
   "web_sessions",
   {
     id: id(),
-    /** The buyer a texted link signed in. Null for a session a Google account started. */
+    /** The buyer a texted link signed in. Null for a session an account started. */
     customerId: uuid("customer_id").references(() => customers.id),
     secretHash: text("secret_hash").notNull(),
     expiresAt: ts("expires_at").notNull(),
     lastUsedAt: ts("last_used_at").notNull(),
     endedAt: ts("ended_at"),
     /**
-     * The Google account a "Continue with Google" sign-in started this session for; null for a
-     * session a texted link started. Removing the Google account deletes the session with it, in
+     * The account a "Continue with Google" sign-in or a mailed code started this session for; null
+     * for a session a texted link started. Removing the account deletes the session with it, in
      * the database itself (docs/account.md).
      */
-    googleAccountId: uuid("google_account_id").references(() => googleAccounts.id, {
+    accountId: uuid("account_id").references(() => webAccounts.id, {
       onDelete: "cascade",
     }),
+    /**
+     * Which way started the session. Disconnecting Google from an account that also has a proved
+     * address ends the sessions Google started and no others.
+     */
+    via: text("via", { enum: ["link", "google", "email"] })
+      .notNull()
+      .default("link"),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex("web_sessions_secret_hash").on(t.secretHash),
     index("web_sessions_customer").on(t.customerId),
-    index("web_sessions_google_account").on(t.googleAccountId),
+    index("web_sessions_account").on(t.accountId),
   ],
 );
 
