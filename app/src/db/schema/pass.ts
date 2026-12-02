@@ -1076,7 +1076,7 @@ export const passAsks = pgTable(
  * state and the limits, which count rows, say nothing about whether an address was there before.
  * A buyer's row names the buyer and holds no address; a visitor's holds the address as
  * cleanSignUpEmail keeps it, unproved and never an identity. Written only by owner-role code
- * (src/billing/pass-waitlist.ts); no run may read or write it (drizzle/0035_pass_waitlist_rights.sql).
+ * (src/billing/pass-waitlist.ts); no run may read or write it (the hand-written migration pass_waitlist_rights).
  * A buyer's rows go with their customers row (ON DELETE CASCADE).
  */
 export const passWaitlist = pgTable(

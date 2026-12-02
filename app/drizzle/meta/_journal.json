@@ -243,15 +243,29 @@
     {
       "idx": 34,
       "version": "7",
-      "when": 1796168352342,
-      "tag": "0034_pass_waitlist",
+      "when": 1796164327498,
+      "tag": "0034_event_retry_at_and_failure_cause",
       "breakpoints": true
     },
     {
       "idx": 35,
       "version": "7",
-      "when": 1796168353924,
-      "tag": "0035_pass_waitlist_rights",
+      "when": 1796164332821,
+      "tag": "0035_event_failure_cause_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796170703323,
+      "tag": "0036_pass_waitlist",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796170723539,
+      "tag": "0037_pass_waitlist_rights",
       "breakpoints": true
     }
   ]

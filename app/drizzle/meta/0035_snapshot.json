@@ -1,6 +1,6 @@
 {
-  "id": "83b46542-7c67-482a-9756-9ed35a3ac0ae",
-  "prevId": "078af168-6de6-40d5-ab7d-639c3c1b57f6",
+  "id": "1eda857e-fe96-40f4-a9da-b7caef3c74ff",
+  "prevId": "001bf226-fa13-4ce8-9b6d-9f43dacfcf49",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -844,6 +844,18 @@
         "claimed_at": {
           "name": "claimed_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "retry_at": {
+          "name": "retry_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failure_cause": {
+          "name": "failure_cause",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -6008,164 +6020,6 @@
         "pass_notices_customer_id_customers_id_fk": {
           "name": "pass_notices_customer_id_customers_id_fk",
           "tableFrom": "pass_notices",
-          "columnsFrom": [
-            "customer_id"
-          ],
-          "tableTo": "customers",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.pass_waitlist": {
-      "name": "pass_waitlist",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "customer_id": {
-          "name": "customer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "email_key": {
-          "name": "email_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "address_hash": {
-          "name": "address_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "confirmed_at": {
-          "name": "confirmed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "notified_at": {
-          "name": "notified_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "pass_waitlist_customer_state": {
-          "name": "pass_waitlist_customer_state",
-          "columns": [
-            {
-              "expression": "customer_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "state",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "with": {},
-          "method": "btree",
-          "where": "\"pass_waitlist\".\"customer_id\" is not null",
-          "concurrently": false
-        },
-        "pass_waitlist_email": {
-          "name": "pass_waitlist_email",
-          "columns": [
-            {
-              "expression": "email_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "where": "\"pass_waitlist\".\"email_key\" is not null",
-          "concurrently": false
-        },
-        "pass_waitlist_state": {
-          "name": "pass_waitlist_state",
-          "columns": [
-            {
-              "expression": "state",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        },
-        "pass_waitlist_address_created": {
-          "name": "pass_waitlist_address_created",
-          "columns": [
-            {
-              "expression": "address_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        }
-      },
-      "foreignKeys": {
-        "pass_waitlist_customer_id_customers_id_fk": {
-          "name": "pass_waitlist_customer_id_customers_id_fk",
-          "tableFrom": "pass_waitlist",
           "columnsFrom": [
             "customer_id"
           ],

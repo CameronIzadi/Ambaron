@@ -221,6 +221,23 @@ export const events = pgTable(
     attempts: integer("attempts").notNull().default(0),
     /** When the latest run claimed it. A claim that goes stale can be taken over. */
     claimedAt: ts("claimed_at"),
+    /**
+     * When a failed event may be tried again, from the runner's clock (rule 7): the spaced wait
+     * after its try, or the model provider's Retry-After when that is later. Written only by the
+     * owner role, in the write that records the failed try. Null on a row a run has not failed,
+     * and on a failed row stored before the column, which is due RETRY_COOLDOWN_SECONDS after its
+     * claim as before.
+     */
+    retryAt: ts("retry_at"),
+    /**
+     * Why the latest failed try's model request failed, when the model adapter said
+     * (ModelRequestFailed in src/agent/model.ts; the CHECK holds it to that closed list), so that
+     * the next failed try can tell whether the provider refused us twice in a row for a cause of
+     * ours (docs/owner.md, model_provider_refusing). Written only by the owner role; kept by a
+     * claim of a failed event for the try it starts, cleared by a claim of any other and by a try
+     * that succeeds.
+     */
+    failureCause: text("failure_cause"),
     error: text("error"),
     receivedAt: ts("received_at").notNull().defaultNow(),
     /**
