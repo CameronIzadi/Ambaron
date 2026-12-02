@@ -15,14 +15,18 @@ import { actions, approvals, conversations } from "../src/db/schema.js";
 import { systemRun } from "../src/db/scope.js";
 import { byBuyerText, freshDatabase, type Harness } from "./helpers.js";
 import {
+  actionOf,
   counted,
   dealerWithCar,
   type PlanBuyer,
   planApp,
   planBuyer,
   planOf,
+  plansOfPass,
   plansWith,
   storeReach,
+  tap,
+  tokenIn,
 } from "./plan-fixtures.js";
 
 let database: Database;
@@ -47,11 +51,11 @@ const script = byBuyerText(
 const app = (settings: Record<string, string> = {}) => planApp(database, script, settings);
 
 const PLAN_TEXT = "Here's my plan for your Buying Pass.";
-const _planTexts = (h: Harness, buyer: PlanBuyer) =>
+const planTexts = (h: Harness, buyer: PlanBuyer) =>
   h.messaging.bodies(buyer.phone).filter((body) => body.startsWith(PLAN_TEXT));
 
 /** A buyer with one dealer's car, its reach stored as an offer leaves it. */
-async function _readyBuyer(h: Harness): Promise<PlanBuyer> {
+async function readyBuyer(h: Harness): Promise<PlanBuyer> {
   const buyer = await planBuyer(h);
   const car = await dealerWithCar(h, buyer);
   await storeReach(h, buyer, [car.member]);
@@ -59,7 +63,7 @@ async function _readyBuyer(h: Harness): Promise<PlanBuyer> {
 }
 
 /** The plans of the buyer's pass with the app's own reach, as housekeeping and the tool use them. */
-function _plansOf(h: Harness) {
+function plansOf(h: Harness) {
   const plans = h.ambaron.passes.plans;
   if (!plans) {
     throw new Error("the app makes no plans");
@@ -67,13 +71,13 @@ function _plansOf(h: Harness) {
   return plans;
 }
 
-const _linksOf = (h: Harness, actionId: string) =>
+const linksOf = (h: Harness, actionId: string) =>
   systemRun(h.ambaron.db, (tx) =>
     tx.select().from(approvals).where(eq(approvals.actionId, actionId)),
   );
 
 /** The texting provider's word that the buyer's chat is critical, as recordChatHealth stores it. */
-const _critical = (h: Harness, buyer: PlanBuyer) =>
+const critical = (h: Harness, buyer: PlanBuyer) =>
   systemRun(h.ambaron.db, (tx) =>
     tx
       .update(conversations)
@@ -117,5 +121,68 @@ describe("releasing a plan", () => {
     );
     expect(await finishReleases(h.ambaron.db)).toBe(1);
     expect(await planOf(h, made.planId)).toMatchObject({ state: "released" });
+  });
+});
+
+describe("housekeeping's plans owed", () => {
+  it("sends a waiting plan no link was ever made for, once, and makes no second plan", async () => {
+    const h = app();
+    const buyer = await readyBuyer(h);
+    // A crash between making the plan and sending it: the plan waits, with no link.
+    const made = await plansOf(h).make(buyer.customerId, { asked: false });
+    if (made.kind !== "made") {
+      throw new Error(made.kind);
+    }
+    expect(await linksOf(h, made.actionId)).toEqual([]);
+    expect(await h.ambaron.passes.planOwed()).toBe(1);
+    expect(planTexts(h, buyer)).toHaveLength(1);
+    expect((await plansOfPass(h, buyer.passId)).map((plan) => [plan.id, plan.state])).toEqual([
+      [made.planId, "waiting"],
+    ]);
+    expect(await linksOf(h, made.actionId)).toHaveLength(1);
+    // Its link was made: nothing more is owed.
+    expect(await h.ambaron.passes.planOwed()).toBe(0);
+    expect(planTexts(h, buyer)).toHaveLength(1);
+  });
+
+  it("chooses its five after pacing, so five older passes it holds never keep a sixth waiting", async () => {
+    const h = app();
+    const buyers: PlanBuyer[] = [];
+    for (let at = 0; at < 6; at += 1) {
+      buyers.push(await readyBuyer(h));
+    }
+    for (const buyer of buyers.slice(0, 5)) {
+      await critical(h, buyer);
+    }
+    expect(await h.ambaron.passes.planOwed()).toBe(1);
+    const made = [];
+    for (const buyer of buyers) {
+      made.push((await plansOfPass(h, buyer.passId)).length);
+    }
+    expect(made).toEqual([0, 0, 0, 0, 0, 1]);
+  });
+
+  it("makes nothing for a plan whose approval text the provider refused, and the buyer's ask makes a fresh one", async () => {
+    const h = app();
+    const buyer = await readyBuyer(h);
+    h.messaging.mode = "refuse";
+    expect(await h.ambaron.passes.planOwed()).toBe(1);
+    h.messaging.mode = "ok";
+    const [dead] = await plansOfPass(h, buyer.passId);
+    // The refused text ended its link and withdrew the plan's action: the plan is dead.
+    expect(dead?.state).toBe("waiting");
+    expect(await actionOf(h, dead?.actionId ?? "")).toMatchObject({ status: "cancelled" });
+    expect(planTexts(h, buyer)).toEqual([]);
+    // Housekeeping does not send it again by itself, nor make another.
+    expect(await h.ambaron.passes.planOwed()).toBe(0);
+    expect(await plansOfPass(h, buyer.passId)).toHaveLength(1);
+    expect(planTexts(h, buyer)).toEqual([]);
+    // The buyer's own ask makes and sends a fresh plan, which the tap releases.
+    await h.text(buyer.phone, SEND_PLAN);
+    const plans = await plansOfPass(h, buyer.passId);
+    expect(plans.map((plan) => plan.state)).toEqual(["replaced", "waiting"]);
+    expect(planTexts(h, buyer)).toHaveLength(1);
+    expect((await tap(h, tokenIn(planTexts(h, buyer).at(-1)))).status).toBe(200);
+    expect(await planOf(h, plans[1]?.id ?? "")).toMatchObject({ state: "released" });
   });
 });

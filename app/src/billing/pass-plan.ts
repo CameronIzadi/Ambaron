@@ -12,7 +12,7 @@
 // and before the first email is claimed still refunds in full.
 
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { ActionRow, Outbox, PlanRelease } from "../actions/outbox.js";
 import { OUTREACH_PLAN_DEALERS_MAX, OutreachStartPayload } from "../actions/payloads.js";
 import { allowMessageToCustomer } from "../agent/policy.js";
@@ -105,6 +105,9 @@ export const PLAN_OWED_FAILED =
 
 /** The most passes housekeeping makes a plan for in one pass of housekeeping (planOwed). */
 export const PLANS_OWED_PER_PASS = 5;
+
+/** The most passes planOwed looks at, oldest first, to find the five it works. */
+export const OWED_LOOKED_AT = 50;
 
 /** How long after a pass went live before housekeeping makes the plan it is owed. */
 export const PLAN_OWED_AFTER_MINUTES = 5;
@@ -859,18 +862,33 @@ export class PassPlans {
    * Housekeeping's plans owed (docs/pass.md, "The plan and the one approval"): for each live pass
    * that went live more than PLAN_OWED_AFTER_MINUTES ago, has no plan waiting or released and no
    * "none" text, and whose buyer has not said STOP, is outside their quiet hours (mustWait) and is
-   * not held by pacing: the plan is made and sent for approval. At most PLANS_OWED_PER_PASS a pass
-   * of housekeeping, with a sign of progress after each, since a reach may wait on the providers.
-   * Returns how many it made or told.
+   * not held by pacing: the plan is made and sent for approval. A plan still waiting for which no
+   * link was ever made (a crash between make and send, or a send held for pacing that has lifted)
+   * is sent for approval under the same conditions. A plan whose link was made and has died (its
+   * text refused, or held at the claim) is not: the buyer's own ask makes a new one, so a refused
+   * text is never sent again by itself. Up to OWED_LOOKED_AT candidates, oldest first, are looked
+   * at, and the first PLANS_OWED_PER_PASS that pass the quiet hours, STOP and pacing are worked,
+   * with a sign of progress after each, since a reach may wait on the providers. Returns how many
+   * it made, sent or told.
    */
   async planOwed(): Promise<number> {
     const now = this.deps.clock.now();
+    // A plan still waiting, its action waiting for the tap, for which no link was ever made.
+    const unsentPlan = sql<string | null>`(
+      select p.id from pass_plans p
+        join actions a on a.id = p.action_id and a.customer_id = p.customer_id
+       where p.pass_id = ${passes.id} and p.customer_id = ${passes.customerId}
+         and p.state = 'waiting' and a.status = 'awaiting_approval'
+         and not exists (select 1 from approvals ap
+                          where ap.action_id = p.action_id and ap.customer_id = p.customer_id)
+       limit 1)`;
     const candidates = await systemRun(this.deps.db, (tx) =>
       tx
         .select({
           passId: passes.id,
           customerId: passes.customerId,
           timezone: customers.timezone,
+          unsentPlanId: unsentPlan,
         })
         .from(passes)
         .innerJoin(customers, eq(customers.id, passes.customerId))
@@ -881,11 +899,14 @@ export class PassPlans {
             // On the database's clock, as the pass's own start was written.
             sql`${passes.startsAt} <= clock_timestamp() - make_interval(mins => ${PLAN_OWED_AFTER_MINUTES}::int)`,
             isNull(customers.unaskedOffAt),
-            sql`not exists (
-              select 1 from ${passPlans}
-              where ${passPlans.passId} = ${passes.id}
-                and ${passPlans.state} in ('waiting', 'released')
-            )`,
+            or(
+              sql`not exists (
+                select 1 from ${passPlans}
+                where ${passPlans.passId} = ${passes.id}
+                  and ${passPlans.state} in ('waiting', 'released')
+              )`,
+              sql`${unsentPlan} is not null`,
+            ),
             // The live text goes first: one still waiting for the end of the buyer's quiet hours
             // (a payment the reconcile found) is sent by this housekeeping's sweep, and the plan
             // by the next.
@@ -899,10 +920,10 @@ export class PassPlans {
           ),
         )
         .orderBy(asc(passes.startsAt))
-        .limit(PLANS_OWED_PER_PASS * 10),
+        .limit(OWED_LOOKED_AT),
     );
-    // A pass whose buyer was told no dealer can be emailed is owed nothing more by housekeeping:
-    // the buyer's own ask (send_dealer_plan) makes the plan again.
+    // A pass with no plan whose buyer was told no dealer can be emailed is owed nothing more by
+    // housekeeping: the buyer's own ask (send_dealer_plan) makes the plan again.
     const told = new Set(
       candidates.length === 0
         ? []
@@ -921,11 +942,15 @@ export class PassPlans {
           ).map((row) => row.key),
     );
     const due = candidates
-      .filter((row) => !told.has(noDealerTextKey(row.passId)))
-      .filter((row) => !mustWait(now, row.timezone ?? DEFAULT_TIMEZONE, this.deps.timerSettings))
-      .slice(0, PLANS_OWED_PER_PASS);
+      .filter((row) => row.unsentPlanId !== null || !told.has(noDealerTextKey(row.passId)))
+      .filter((row) => !mustWait(now, row.timezone ?? DEFAULT_TIMEZONE, this.deps.timerSettings));
     let done = 0;
+    let worked = 0;
+    // The five are chosen after pacing is asked, so passes it holds never fill the five.
     for (const row of eachWithProgress(due, this.deps.onProgress)) {
+      if (worked >= PLANS_OWED_PER_PASS) {
+        break;
+      }
       try {
         const held = await systemRun(this.deps.db, (tx) =>
           this.heldForBuyer(tx, row.customerId, this.deps.clock.now()),
@@ -933,7 +958,11 @@ export class PassPlans {
         if (held) {
           continue;
         }
-        if (await this.makeAndSend(row.customerId)) {
+        worked += 1;
+        const ok = row.unsentPlanId
+          ? await this.sendUnsent(row.customerId, row.unsentPlanId)
+          : await this.makeAndSend(row.customerId);
+        if (ok) {
           done += 1;
         } else {
           console.warn(PLAN_OWED_FAILED);
@@ -943,6 +972,18 @@ export class PassPlans {
       }
     }
     return done;
+  }
+
+  /**
+   * Sends for approval, by itself, a plan still waiting for which no link was ever made, and
+   * dispatches its text. True when its text was recorded, or the plan is no longer waiting.
+   */
+  private async sendUnsent(customerId: string, planId: string): Promise<boolean> {
+    const sent = await this.send(customerId, planId, { asked: false });
+    if (sent.kind === "recorded") {
+      await this.deps.outbox.dispatch(customerScope(this.deps.db, customerId), sent.text.id);
+    }
+    return sent.kind !== "held";
   }
 }
 
