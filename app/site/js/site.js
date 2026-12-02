@@ -738,3 +738,41 @@
     io.observe(el);
   }
 })();
+
+/* Steps: the label of the block that crosses the middle of the window is the current one, as on
+   Granola's steps (one IntersectionObserver whose root margin is the window's middle line). The
+   lines under the labels fill by CSS alone where the browser has scroll timelines (steps.css). A tap
+   on a label is an ordinary link to its block; the observer is ignored for 900ms after it, as
+   Granola's is, so the labels it passes on the way do not flicker. */
+(() => {
+  const sec = document.getElementById("what");
+  if (!sec || !("IntersectionObserver" in window)) return;
+  const blocks = Array.from(sec.querySelectorAll(".kt-steps__block"));
+  const links = Array.from(sec.querySelectorAll(".kt-steps__link"));
+  if (!blocks.length || links.length !== blocks.length) return;
+  let mutedUntil = 0;
+  const choose = (n) => {
+    links.forEach((link, i) => {
+      if (i === n) link.setAttribute("aria-current", "step");
+      else link.removeAttribute("aria-current");
+    });
+  };
+  choose(0);
+  sec.classList.add("js");
+  const io = new IntersectionObserver(
+    (entries) => {
+      if (performance.now() < mutedUntil) return;
+      for (const e of entries) {
+        if (e.isIntersecting) choose(blocks.indexOf(e.target));
+      }
+    },
+    { rootMargin: "-50% 0px -50% 0px", threshold: 0 },
+  );
+  for (const block of blocks) io.observe(block);
+  links.forEach((link, i) => {
+    link.addEventListener("click", () => {
+      choose(i);
+      mutedUntil = performance.now() + 900;
+    });
+  });
+})();

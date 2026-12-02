@@ -1,1 +1,819 @@
-/* rows */
+/* The feature rows, after Poke's: one feature to a row, one large scene and one heading, the sides
+   alternating, a hairline halfway between rows. Measured from Poke's own code (study 5): a column of
+   1200 holding rows 85% of it wide (1020), sides swapped by the flex direction and by which end the
+   row sits at, 56 between scene and text with 48 more on the text's inside, 92 between rows with a
+   1 px hairline halfway (60 on a phone), and below 880 a column with the text above its scene.
+   Poke's scene is half the row (458 wide); ours carry real product markup at a size that reads, so
+   the scene takes the larger share (535 x 499 at 1440).
+
+   Rows do not reveal on scroll, as Poke's do not: what moves is inside each scene, once, the first
+   time it comes into view (scene.css, "Arriving in turn"). Poke's motion is a spring with a visual
+   duration and a bounce; the two it uses are sampled into linear() below from the same formula. */
+.kt-rows {
+  /* visual duration 0.62 s, bounce 0.16 (Poke's splay); settles in 1.03 s */
+  --kt-spring: linear(
+    0,
+    0.026,
+    0.091,
+    0.177,
+    0.275,
+    0.374,
+    0.469,
+    0.56,
+    0.64,
+    0.712,
+    0.772,
+    0.824,
+    0.867,
+    0.901,
+    0.929,
+    0.951,
+    0.968,
+    0.981,
+    0.99,
+    0.997,
+    1.002,
+    1.005,
+    1.006,
+    1.007,
+    1.007,
+    1.007,
+    1.007,
+    1.006,
+    1.005,
+    1.005,
+    1.004,
+    1.003,
+    1.003,
+    1.002,
+    1.002,
+    1.001,
+    1
+  );
+  /* visual duration 0.5 s, bounce 0.22 (Poke's bubbles); settles in 0.85 s */
+  --kt-pop: linear(
+    0,
+    0.027,
+    0.096,
+    0.188,
+    0.291,
+    0.399,
+    0.501,
+    0.597,
+    0.682,
+    0.755,
+    0.818,
+    0.87,
+    0.911,
+    0.944,
+    0.969,
+    0.988,
+    1.001,
+    1.01,
+    1.015,
+    1.018,
+    1.019,
+    1.019,
+    1.018,
+    1.016,
+    1.014,
+    1.012,
+    1.01,
+    1.008,
+    1.007,
+    1.005,
+    1.004,
+    1.003,
+    1.002,
+    1.001,
+    1.001,
+    1,
+    1
+  );
+}
+.kt-rows .wrap {
+  max-width: calc(1200px + 2 * var(--gut));
+}
+.kt-rows__h {
+  max-width: 15em;
+  margin: 0 auto clamp(56px, 7.4vw, 108px);
+  text-align: center;
+}
+.kt-rows__list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 60px;
+}
+.kt-rows__hair {
+  flex: none;
+  width: 100%;
+  height: 1px;
+  margin: 0;
+  border: 0;
+  background: #d4d1cb;
+}
+
+/* A row: text above its scene on a phone */
+.kt-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 40px;
+  width: 100%;
+}
+.kt-row__text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+}
+.kt-row__k {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ink-3);
+}
+.kt-row__h {
+  font: 400 28px / 1.15 var(--serif);
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+.kt-row__p {
+  font-size: 17px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.kt-row__scene {
+  width: 100%;
+  max-width: 612px;
+  /* no taller than about 1.15 times its width on a phone */
+  height: clamp(360px, calc((100vw - 2 * var(--gut)) * 1.15), 470px);
+}
+@media (min-width: 712px) {
+  .kt-rows__list {
+    gap: 92px;
+  }
+  .kt-row__text {
+    gap: 16px;
+  }
+  .kt-row__k {
+    font-size: 17px;
+  }
+  .kt-row__h {
+    font-size: 36px;
+    letter-spacing: -0.02em;
+  }
+}
+/* Side by side from 880: rows 1 and 3 have the scene at the left and sit at the column's start, as
+   Poke's odd rows; rows 2 and 4 the scene at the right, at the column's end. The text is first in the
+   page's order, so the heading is read before the scene. */
+@media (min-width: 880px) {
+  .kt-row {
+    flex-direction: row-reverse;
+    gap: 56px;
+    width: min(100%, 1020px);
+    align-self: flex-start;
+  }
+  .kt-row--flip {
+    flex-direction: row;
+    align-self: flex-end;
+  }
+  .kt-row__text {
+    flex: 1 1 0%;
+    min-width: 0;
+    padding-left: 48px;
+  }
+  .kt-row--flip .kt-row__text {
+    padding-left: 0;
+    padding-right: 48px;
+  }
+  /* Poke's scene keeps one height at every desktop width and lets its width change; ours is 500 */
+  .kt-row__scene {
+    flex: 1.4 1 0%;
+    min-width: 0;
+    max-width: none;
+    height: 500px;
+  }
+}
+@media (min-width: 880px) and (max-width: 1099px) {
+  .kt-row__text {
+    padding-left: 24px;
+  }
+  .kt-row--flip .kt-row__text {
+    padding-right: 24px;
+  }
+  .kt-row__h {
+    font-size: 32px;
+  }
+}
+
+/* Every scene: a window laid over the ground and cut by the scene's edge */
+.kt-row__scene .sc-win,
+.kt-row__scene .sc-card {
+  overflow: hidden;
+}
+/* a model's name is never broken at its dash */
+.kt-nw {
+  white-space: nowrap;
+}
+
+/* ---------- 1. Where a price stands: a drawn figure ---------- */
+.kt-pr__win {
+  inset: 32px 32px -40px;
+  display: flex;
+  flex-direction: column;
+}
+.kt-pr__photo {
+  display: block;
+  flex: none;
+  width: 100%;
+  height: 34%;
+  object-fit: cover;
+  object-position: 50% 58%;
+}
+.kt-pr__car {
+  display: grid;
+  gap: 3px;
+  padding: 18px 24px 0;
+}
+.kt-pr__name {
+  font-size: 19px;
+}
+.kt-pr__pm {
+  font-size: 15px;
+  color: var(--ink-2);
+}
+.kt-pr__axis {
+  position: relative;
+  flex: none;
+  height: 116px;
+  margin: 20px 24px 0;
+}
+.kt-pr__sim {
+  position: absolute;
+  top: 0;
+  left: 56.67%;
+  translate: -50% 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.kt-pr__plot {
+  position: absolute;
+  top: 16px;
+  left: 0;
+  display: block;
+  overflow: visible;
+}
+.kt-pr__me {
+  position: absolute;
+  top: 70px;
+  left: 41.33%;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  translate: -50% 0;
+  color: var(--accent);
+}
+.kt-pr__me i {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow:
+    0 0 0 3px #ffffff,
+    0 2px 6px 3px rgba(30, 91, 60, 0.22);
+}
+.kt-pr__me b {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.kt-pr__end {
+  position: absolute;
+  top: 92px;
+  left: 0;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--ink-3);
+}
+.kt-pr__end--hi {
+  left: auto;
+  right: 0;
+}
+.kt-pr__tag {
+  padding: 16px 24px 0;
+}
+@media (max-width: 879px) {
+  .kt-pr__win {
+    inset: 16px 16px -40px;
+  }
+  .kt-pr__photo {
+    height: 26%;
+  }
+  .kt-pr__car {
+    padding: 16px 20px 0;
+  }
+  .kt-pr__axis {
+    margin: 16px 20px 0;
+  }
+  .kt-pr__tag {
+    padding: 12px 20px 0;
+  }
+}
+.kt-row__scene .sc-tag {
+  padding: 6px 13px;
+  font-size: 15px;
+}
+
+/* Plays: the similar cars arrive left to right, the typical price is drawn, this car slides from it to
+   its own price, then the card's line */
+.kt-pr__plot g circle {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+.kt-pr__plot g circle:nth-child(2) {
+  --j: 1;
+}
+.kt-pr__plot g circle:nth-child(3) {
+  --j: 2;
+}
+.kt-pr__plot g circle:nth-child(4) {
+  --j: 3;
+}
+.kt-pr__tick {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.kt-pr.is-wait .kt-pr__plot circle,
+.kt-pr.is-wait .kt-pr__tick,
+.kt-pr.is-wait .kt-pr__sim,
+.kt-pr.is-wait .kt-pr__me,
+.kt-pr.is-wait .kt-pr__tag {
+  opacity: 0;
+}
+.kt-pr.is-in .kt-pr__plot circle {
+  animation: kt-pop 0.85s var(--kt-pop) both;
+  animation-delay: calc((var(--i, 0) * 4 + var(--j, 0)) * 28ms + 120ms);
+}
+.kt-pr.is-in .kt-pr__tick {
+  animation: kt-draw-up 0.55s var(--ease) 0.8s both;
+}
+.kt-pr.is-in .kt-pr__sim {
+  animation: sc-in 0.6s var(--ease) 0.95s both;
+}
+.kt-pr.is-in .kt-pr__me {
+  animation:
+    kt-slide 1.03s var(--kt-spring) 1.3s both,
+    kt-fade 0.25s linear 1.3s both;
+}
+.kt-pr.is-in .kt-pr__tag {
+  animation: sc-in 0.7s var(--ease) 2.05s both;
+}
+@keyframes kt-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.05);
+  }
+}
+@keyframes kt-draw-up {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes kt-slide {
+  from {
+    left: 56.67%;
+  }
+}
+@keyframes kt-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------- 2. The out-the-door estimate ---------- */
+/* The sheet is the scene. Where the scene is wide and tall enough, the buyer's question shows above it
+   in a phone behind, cut by the scene's top and bottom edges as Poke's phone is cut by its top; where
+   it is not, the phone is left out. On a phone's short scene the sheet sits on the bottom edge, so
+   what the scene's top edge cuts first is the sheet's title and never its total. */
+.kt-otd {
+  container: kt-otd / size;
+}
+.kt-otd__phone {
+  display: none;
+  top: -52px;
+  right: 24px;
+  height: 700px;
+}
+.kt-otd__ask {
+  max-width: 94%;
+  transform-origin: 100% 100%;
+}
+.kt-otd__sheet {
+  top: 50%;
+  left: 20px;
+  right: 20px;
+  padding: 18px 22px 16px;
+  translate: 0 -50%;
+}
+@container kt-otd (width >= 490px) and (height >= 480px) {
+  .kt-otd__phone {
+    display: flex;
+  }
+  .kt-otd__sheet {
+    top: 138px;
+    left: 24px;
+    right: 24px;
+    translate: none;
+  }
+}
+@container kt-otd (height < 440px) {
+  .kt-otd__sheet {
+    top: auto;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    padding: 16px 18px 14px;
+    translate: none;
+  }
+}
+.kt-otd__title {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  padding-bottom: 12px;
+  text-wrap: pretty;
+}
+.kt-otd__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.35;
+}
+.kt-otd__line dt {
+  color: var(--ink-2);
+}
+.kt-otd__line dd {
+  flex: none;
+  margin: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+.kt-otd__total {
+  flex-wrap: wrap;
+  column-gap: 16px;
+  row-gap: 2px;
+  margin-top: 2px;
+  padding: 12px 0 2px;
+  border-top: 1.5px solid var(--ink);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.kt-otd__total dt {
+  color: var(--ink);
+}
+.kt-otd__total dd {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  white-space: normal;
+}
+.kt-otd.is-wait .kt-otd__ask {
+  opacity: 0;
+}
+.kt-otd.is-in .kt-otd__ask {
+  animation: kt-pop 0.85s var(--kt-pop) 0.1s both;
+}
+
+/* ---------- 3. Side by side ---------- */
+.kt-cmp__win {
+  top: 32px;
+  left: 32px;
+  bottom: -40px;
+  width: 640px;
+}
+.kt-cmp__win .sc-win__bar {
+  margin: 0;
+}
+.kt-cmp__cols {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+.kt-cmp__col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 20px;
+  border-left: 1px solid var(--line);
+}
+.kt-cmp__col:first-child {
+  border-left: 0;
+}
+.kt-cmp__thumb {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  margin-bottom: 6px;
+}
+.kt-cmp__car {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+.kt-cmp__pm,
+.kt-cmp__l {
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--ink-2);
+}
+.kt-cmp__l--good {
+  color: var(--accent);
+  font-weight: 500;
+}
+.kt-cmp__l--far {
+  color: var(--ink-3);
+}
+/* The card covers the second and third columns below their pictures, from the second's edge, so the
+   first column is read whole and no line of the others shows half; it runs off the right and bottom
+   edges. On a phone's narrow scene it spans the scene's foot under the first car's price. */
+.kt-cmp {
+  container: kt-cmp / inline-size;
+}
+.kt-cmp__card {
+  left: 12px;
+  right: -24px;
+  bottom: 12px;
+  padding: 14px 40px 14px 16px;
+}
+@container kt-cmp (width >= 440px) {
+  .kt-cmp__card {
+    top: 230px;
+    left: calc(32px + 640px / 3 + 14px);
+    right: -24px;
+    bottom: -24px;
+    padding: 20px 48px 20px 22px;
+  }
+}
+/* on a phone the window starts nearer the edge and its pictures are shorter, so the first column's
+   car, price and miles stand above the card */
+@media (max-width: 879px) {
+  .kt-cmp__win {
+    top: 14px;
+    left: 12px;
+  }
+  .kt-cmp__win .sc-win__bar {
+    padding: 14px 18px;
+  }
+  .kt-cmp__col {
+    padding: 14px 16px;
+  }
+  .kt-cmp__thumb {
+    aspect-ratio: 16 / 9;
+  }
+}
+/* on the narrowest phones the card starts under the pictures, as it does on a desktop */
+@container kt-cmp (width < 320px) {
+  .kt-cmp__card {
+    top: 184px;
+    bottom: -24px;
+    padding-bottom: 38px;
+  }
+}
+.kt-cmp__diff {
+  display: grid;
+  gap: 7px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.kt-cmp__diff li:nth-child(2) {
+  --i: 1;
+}
+.kt-cmp__diff li:nth-child(3) {
+  --i: 2;
+}
+.kt-cmp__col:nth-child(2) {
+  --i: 1;
+}
+.kt-cmp__col:nth-child(3) {
+  --i: 2;
+}
+.kt-cmp.is-wait .kt-cmp__col,
+.kt-cmp.is-wait .kt-cmp__card {
+  opacity: 0;
+}
+.kt-cmp.is-in .kt-cmp__col {
+  animation: kt-rise 1.03s var(--kt-spring) both;
+  animation-delay: calc(var(--i, 0) * 120ms + 80ms);
+}
+.kt-cmp.is-in .kt-cmp__card {
+  animation: kt-rise 1.03s var(--kt-spring) 0.6s both;
+}
+.kt-cmp.is-in .kt-cmp__diff .pl {
+  animation-delay: calc(var(--i, 0) * 160ms + 0.85s);
+}
+@keyframes kt-rise {
+  from {
+    opacity: 0;
+    transform: translateY(26px) scale(0.97);
+  }
+}
+
+/* ---------- 4. Red flags ---------- */
+.kt-fl__win {
+  inset: 32px 32px -40px;
+  padding: 24px;
+}
+.kt-fl__head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.kt-fl__thumb {
+  width: 120px;
+  height: 90px;
+}
+.kt-fl__car {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.kt-fl__name {
+  font-size: 19px;
+}
+.kt-fl__pm {
+  font-size: 15px;
+  color: var(--ink-2);
+}
+.kt-fl__title {
+  padding: 18px 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.kt-fl__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  font-size: 17px;
+  line-height: 1.3;
+}
+.kt-fl__mark {
+  flex: none;
+  box-sizing: content-box;
+  padding: 6px;
+  border-radius: 50%;
+  background: #f8e9d2;
+}
+.kt-fl__card {
+  --gray: #e9e9eb;
+  right: 18px;
+  bottom: 28px;
+  width: min(330px, calc(100% - 64px));
+  padding: 12px;
+  border-radius: 24px;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: -0.012em;
+}
+.kt-fl__text {
+  max-width: none;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.32;
+}
+/* on a phone the picture is smaller (never wider than its 240 x 180) and the window nearer the edge,
+   so the three flags stand above the texted line */
+@media (max-width: 879px) {
+  .kt-fl__win {
+    inset: 12px 12px -40px;
+    padding: 16px;
+  }
+  .kt-fl__head {
+    gap: 14px;
+    padding-bottom: 16px;
+  }
+  .kt-fl__thumb {
+    width: 80px;
+    height: 60px;
+  }
+  .kt-fl__name {
+    font-size: 17px;
+  }
+  .kt-fl__title {
+    padding-top: 14px;
+  }
+  .kt-fl__row {
+    padding: 7px 0;
+    font-size: 16px;
+  }
+  .kt-fl__mark {
+    padding: 5px;
+  }
+  .kt-fl__card {
+    right: 12px;
+    bottom: 12px;
+    width: calc(100% - 40px);
+    padding: 10px;
+  }
+}
+/* on the narrowest phones the car's picture is the part left out, so the flags stand above the text */
+.kt-fl {
+  container: kt-fl / inline-size;
+}
+@container kt-fl (width < 320px) {
+  .kt-fl__thumb {
+    display: none;
+  }
+  .kt-fl__win {
+    padding: 14px;
+  }
+  .kt-fl__head {
+    padding-bottom: 12px;
+  }
+  .kt-fl__title {
+    padding: 12px 0 4px;
+  }
+  .kt-fl__row {
+    padding: 5px 0;
+  }
+  .kt-fl__card {
+    width: calc(100% - 24px);
+    padding: 8px;
+  }
+}
+.kt-fl__row:nth-child(2) {
+  --i: 1;
+}
+.kt-fl__row:nth-child(3) {
+  --i: 2;
+}
+.kt-fl.is-wait .kt-fl__row,
+.kt-fl.is-wait .kt-fl__card {
+  opacity: 0;
+}
+.kt-fl.is-wait .kt-fl__mark path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+.kt-fl.is-in .kt-fl__row {
+  animation: sc-in 0.7s var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 300ms + 150ms);
+}
+.kt-fl.is-in .kt-fl__mark path {
+  stroke-dasharray: 1;
+  animation: kt-draw 0.7s var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 300ms + 300ms);
+}
+.kt-fl.is-in .kt-fl__card {
+  transform-origin: 0% 100%;
+  animation: kt-pop 0.85s var(--kt-pop) 1.25s both;
+}
+@keyframes kt-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* A visitor who asked for less motion sees every scene finished (base.css turns animation off; this
+   makes sure nothing a scene hides while it waits stays hidden) */
+@media (prefers-reduced-motion: reduce) {
+  .kt-rows
+    .is-wait
+    :is(
+      circle,
+      .kt-pr__tick,
+      .kt-pr__sim,
+      .kt-pr__me,
+      .kt-pr__tag,
+      .kt-otd__ask,
+      .kt-cmp__col,
+      .kt-cmp__card,
+      .kt-fl__row,
+      .kt-fl__card
+    ) {
+    opacity: 1;
+  }
+  .kt-rows .is-wait .kt-fl__mark path {
+    stroke-dashoffset: 0;
+  }
+}

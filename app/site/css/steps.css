@@ -1,1 +1,637 @@
-/* steps */
+/* The steps: what a visitor gets today, in three steps of the watch. After Granola's "how it works",
+   taken apart from its code (studies/4-steps/NOTES.md): a short list that stays in view beside three
+   large blocks, each a heading, a few lines and a square scene of layers. The list's current label is
+   the block that crosses the middle of the window (site.js, "Steps"); the line under each label fills
+   as its block crosses that middle, by a scroll timeline where the browser has one. */
+
+/* ---------- The section: one column below 960px, the list beside the blocks from 960px ---------- */
+.kt-steps__title {
+  max-width: 11em;
+}
+.kt-steps__list {
+  display: none;
+}
+.kt-steps__blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 96px;
+  max-width: 640px;
+}
+@media (max-width: 959.98px) {
+  .kt-steps__blocks {
+    gap: 80px;
+    margin-top: 8px;
+  }
+}
+@media (min-width: 960px) {
+  .kt-steps__side {
+    grid-column: 1 / span 4;
+  }
+  .kt-steps__blocks {
+    grid-column: 6 / span 7;
+    max-width: none;
+  }
+  /* Granola's list sticks at top 96px inside 48px of padding, so its first label stays 144px below the
+     top of the window; ours sits at the same height without the padding, so the heading lines up with
+     the first block's heading at rest. The grid item around it is as tall as the blocks, so it lets go
+     where the last scene ends and never reaches the section below. */
+  .kt-steps__stick {
+    position: sticky;
+    top: 144px;
+  }
+  .kt-steps__list {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 18px;
+    max-width: 264px;
+    margin-top: 44px;
+  }
+}
+
+/* The labels: in ink at rest; once the script has set a current one, the others are quiet */
+.kt-steps__list li {
+  width: 100%;
+}
+.kt-steps__link {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 17px;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  text-decoration: none;
+  transition: color 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.kt-steps.js .kt-steps__link {
+  color: var(--ink-3);
+}
+.kt-steps.js .kt-steps__link:hover,
+.kt-steps.js .kt-steps__link[aria-current="step"] {
+  color: var(--ink);
+}
+.kt-steps__line {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 1px;
+  background: var(--line);
+}
+/* Without a scroll timeline the current label's line is drawn whole and a passed one drawn out */
+.kt-steps__fill {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 100%;
+  height: 3px;
+  background: var(--ink);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition:
+    transform 0.5s ease,
+    background-color 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.kt-steps.js [aria-current="step"] .kt-steps__fill {
+  transform: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    /* Granola's own rules: the section names the three blocks' view timelines so that a line in the
+       other column can read them, and a line grows while its block's top and then its bottom cross
+       the middle of the window. */
+    .kt-steps__grid {
+      timeline-scope: --kt-steps-0, --kt-steps-1, --kt-steps-2;
+    }
+    .kt-steps__block--0 {
+      view-timeline-name: --kt-steps-0;
+    }
+    .kt-steps__block--1 {
+      view-timeline-name: --kt-steps-1;
+    }
+    .kt-steps__block--2 {
+      view-timeline-name: --kt-steps-2;
+    }
+    .kt-steps__fill {
+      animation: kt-steps-fill auto linear both;
+      animation-range: cover 50vh cover calc(100% - 50vh);
+    }
+    .kt-steps__fill--0 {
+      animation-timeline: --kt-steps-0;
+    }
+    .kt-steps__fill--1 {
+      animation-timeline: --kt-steps-1;
+    }
+    .kt-steps__fill--2 {
+      animation-timeline: --kt-steps-2;
+    }
+    /* A finished line greys and draws out to its right end, 0.5s ease, as Granola's "passed" line */
+    .kt-steps.js .kt-steps__list li:has(~ li > [aria-current="step"]) .kt-steps__fill {
+      transform-origin: 100% 50%;
+      background: var(--ink-3);
+      animation: kt-steps-out 0.5s ease both;
+    }
+  }
+}
+@keyframes kt-steps-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes kt-steps-out {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* ---------- A block: heading, a few lines, the scene ---------- */
+.kt-steps__h {
+  max-width: 18em;
+  font: 400 clamp(27px, 2.3vw, 33px) / 1.12 var(--serif);
+  letter-spacing: -0.014em;
+  text-wrap: balance;
+}
+.kt-steps__p {
+  max-width: 30em;
+  margin-top: 12px;
+  font-size: 17.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.kt-steps__frame {
+  container: kt-st / inline-size;
+  margin-top: 28px;
+}
+
+/* ---------- The scene: square, Granola's 16px corner; the phone or the window is in the flow and
+   fills to the scene's lower edge, so a scene grows rather than hide words when its text wraps ---------- */
+.kt-st {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  aspect-ratio: 1;
+  /* A box with an aspect ratio grows to fit its content only when it is not a scroll container, so the
+     scene clips its layers with clip, not hidden (a browser without clip keeps hidden and the square) */
+  overflow: clip;
+  border-radius: 16px;
+}
+.kt-st .sph {
+  position: relative;
+  flex: 1 0 auto;
+}
+/* Granola draws its window larger than its box (scale 1.5 from the top-left corner), so it reads large
+   and runs off the scene's edges; the phones here are drawn at 1.12 of the scene vocabulary's phone, so
+   a bubble's words are about 17px, and the scene's edge cuts the phone at the bottom. */
+.kt-st .kt-st__phone {
+  scale: 1.12;
+  transform-origin: 0 0;
+}
+.kt-st .sc-card {
+  z-index: 4;
+}
+
+/* Scene 1: the search texted, its read-back, and the saved search over the phone's right side */
+.kt-st--text .sc__ground {
+  object-position: 8% 50%;
+  transform: scaleX(-1);
+}
+.kt-st--text .kt-st__phone {
+  margin: 9% 0 0 4%;
+}
+.kt-st--text .kt-st__search {
+  top: 47%;
+  right: -8px;
+  width: 296px;
+  padding: 18px 20px 14px;
+}
+.kt-st__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+}
+.kt-st__rows > div {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.kt-st__rows dt {
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+.kt-st__rows dd {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.kt-st__foot {
+  padding-top: 11px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+
+/* Scene 2: today's check in a window cut by the right and lower edges, the week over its lower left */
+.kt-st__win {
+  position: relative;
+  flex: 1 0 auto;
+  align-self: stretch;
+  margin: 64px -48px -24px 56px;
+  padding-bottom: 240px;
+  overflow: hidden;
+}
+.kt-st__win .sc-win__bar {
+  padding-right: 70px;
+}
+.kt-st__cars {
+  position: relative;
+  overflow: hidden;
+}
+/* The check: one soft band passes down the list, once, when the scene plays */
+.kt-st__cars::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 34%;
+  background: linear-gradient(
+    180deg,
+    rgba(227, 237, 229, 0) 0%,
+    rgba(227, 237, 229, 0.85) 50%,
+    rgba(227, 237, 229, 0) 100%
+  );
+  opacity: 0;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+.kt-st__car {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) auto;
+  grid-template-areas: "thumb text tag";
+  align-items: center;
+  gap: 16px;
+  padding: 13px 70px 13px 22px;
+}
+.kt-st__car + .kt-st__car {
+  border-top: 1px solid var(--line);
+}
+.kt-st__thumb {
+  grid-area: thumb;
+  width: 88px;
+  height: 66px;
+}
+.kt-st__car-text {
+  display: grid;
+  grid-area: text;
+  gap: 3px;
+  min-width: 0;
+}
+.kt-st__car .sc-tag {
+  grid-area: tag;
+  justify-self: start;
+}
+.kt-st__fig {
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--ink-2);
+}
+.kt-st--check .kt-st__week {
+  bottom: 4.5%;
+  left: 3.5%;
+  width: 300px;
+  padding: 18px 20px 8px;
+}
+.kt-st__days {
+  margin-top: 10px;
+}
+.kt-st__days li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--ink-3);
+}
+.kt-st__day {
+  flex: none;
+  width: 34px;
+  font-weight: 500;
+}
+.kt-st__hit {
+  color: var(--ink);
+}
+.kt-st__tick {
+  flex: none;
+  margin-left: auto;
+  color: var(--accent);
+}
+
+/* Scene 3: the alert, as the buyer sees it first, over the phone that holds it */
+.kt-st--hear .sc__ground {
+  object-position: 30% 50%;
+}
+.kt-st--hear .kt-st__phone {
+  margin: 8% 12% 0 auto;
+}
+.kt-st--hear .sph__thread {
+  padding-bottom: 40px;
+}
+.kt-st__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  top: 19%;
+  left: 4%;
+  width: 304px;
+  padding: 14px 16px 15px 14px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.86);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
+}
+.kt-st__note-av {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #ffffff;
+  font: 500 20px / 1 var(--serif);
+}
+.kt-st__note-body {
+  min-width: 0;
+}
+.kt-st__note-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 15px;
+  line-height: 1.3;
+}
+.kt-st__note-top b {
+  font-weight: 600;
+}
+.kt-st__note-top span {
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.kt-st__note-line {
+  margin-top: 2px;
+  text-wrap: pretty;
+  font-size: 15px;
+  line-height: 1.38;
+  color: var(--ink-2);
+}
+
+/* ---------- A narrower scene (from 960 to about 1100px wide, and on phones): the card goes below
+   the thread and runs off the lower edge, the window runs further off, and no type gets smaller ---------- */
+@container kt-st (width < 600px) {
+  .kt-st .kt-st__phone {
+    scale: none;
+  }
+  .kt-st--text .kt-st__phone {
+    width: min(340px, 88cqw);
+    margin: 6% 0 0 4cqw;
+  }
+  .kt-st--text .sph__thread {
+    padding-bottom: 196px;
+  }
+  /* placed from the scene's lower edge by its top, so the part that shows is the same height however
+     its rows wrap, and the thread above keeps clear of it */
+  .kt-st--text .kt-st__search {
+    top: calc(100% - 176px);
+    right: 4cqw;
+    width: min(300px, 86cqw);
+  }
+  .kt-st__win {
+    margin: 56px -48px -24px 5cqw;
+    padding-bottom: 250px;
+  }
+  .kt-st--check .kt-st__week {
+    width: min(300px, 86cqw);
+  }
+  .kt-st--hear .kt-st__phone {
+    width: min(340px, 88cqw);
+    margin: 104px 4cqw 0 auto;
+  }
+  .kt-st__note {
+    top: 18px;
+    left: 4cqw;
+    width: min(340px, 92cqw);
+  }
+}
+@container kt-st (width < 470px) {
+  .kt-st__car {
+    grid-template-columns: 72px minmax(0, 1fr);
+    grid-template-areas: "thumb text" "thumb tag";
+    row-gap: 6px;
+    column-gap: 14px;
+    padding-left: 16px;
+  }
+  .kt-st__thumb {
+    width: 72px;
+    height: 54px;
+  }
+  .kt-st__win .sc-win__bar {
+    padding-left: 16px;
+  }
+  .kt-st--text .sph__thread .sb,
+  .kt-st--hear .sph__thread .sb {
+    max-width: 86%;
+  }
+  /* the week, too, is placed by its top: on the narrowest phones its last row runs off the edge */
+  .kt-st__win {
+    padding-bottom: 272px;
+  }
+  .kt-st--check .kt-st__week {
+    top: calc(100% - 232px);
+    bottom: auto;
+  }
+}
+@container kt-st (width < 340px) {
+  .kt-st__win {
+    margin-right: -24px;
+    margin-left: 3cqw;
+  }
+  .kt-st__win .sc-win__bar {
+    padding-right: 38px;
+  }
+  .kt-st__car {
+    grid-template-columns: 56px minmax(0, 1fr);
+    column-gap: 12px;
+    padding-right: 38px;
+    padding-left: 14px;
+  }
+  .kt-st__thumb {
+    width: 56px;
+    height: 42px;
+  }
+  .kt-st__car .sc-t {
+    font-size: 16px;
+  }
+  /* Geist Mono's figures are too wide for one line here; Inter's tabular figures keep it to one */
+  .kt-st__fig {
+    font-family: var(--sans);
+  }
+  .kt-st--hear .sph__thread .sb--card {
+    width: 94%;
+    max-width: none;
+  }
+}
+
+/* ---------- How each scene plays, the first time it comes into view (scene.css, "Arriving in turn").
+   Granola's sequence starts 0.35s after its step becomes current and pops each part in with
+   back.out(2.6) over 0.45s (its pill), and its bar with back.out(2.2) from scale(0.72, 0.9) over 0.42s;
+   linear() below is those two curves, sampled at twenty points. ---------- */
+.kt-st .sb--me.kt-st__pop {
+  transform-origin: 100% 100%;
+}
+.kt-st .sb--ag.kt-st__pop {
+  transform-origin: 0 100%;
+}
+.kt-st .kt-st__note {
+  transform-origin: 50% 0;
+}
+.kt-st.is-in .kt-st__pop {
+  animation-name: kt-st-pop;
+  animation-duration: 0.45s;
+  animation-timing-function: cubic-bezier(0.34, 1.8, 0.64, 1);
+}
+.kt-st.is-in .kt-st__note,
+.kt-st.is-in .kt-st__new {
+  animation-name: kt-st-bar;
+  animation-duration: 0.42s;
+  animation-timing-function: cubic-bezier(0.34, 1.6, 0.64, 1);
+}
+@supports (animation-timing-function: linear(0, 1)) {
+  .kt-st.is-in .kt-st__pop {
+    animation-timing-function: linear(
+      0,
+      0.26,
+      0.482,
+      0.668,
+      0.821,
+      0.944,
+      1.039,
+      1.11,
+      1.158,
+      1.188,
+      1.2,
+      1.198,
+      1.186,
+      1.164,
+      1.137,
+      1.106,
+      1.075,
+      1.046,
+      1.022,
+      1.006,
+      1
+    );
+  }
+  .kt-st.is-in .kt-st__note,
+  .kt-st.is-in .kt-st__new {
+    animation-timing-function: linear(
+      0,
+      0.242,
+      0.449,
+      0.624,
+      0.77,
+      0.887,
+      0.98,
+      1.051,
+      1.101,
+      1.133,
+      1.15,
+      1.154,
+      1.147,
+      1.132,
+      1.112,
+      1.087,
+      1.062,
+      1.039,
+      1.019,
+      1.005,
+      1
+    );
+  }
+}
+@keyframes kt-st-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@keyframes kt-st-bar {
+  from {
+    opacity: 0;
+    transform: scale(0.72, 0.9);
+  }
+}
+
+/* Scene 1: the search, the read-back, then the card and its rows one after another */
+.kt-st--text.is-in .sb--me {
+  animation-delay: 0.35s;
+}
+.kt-st--text.is-in .sb--ag {
+  animation-delay: 1.05s;
+}
+.kt-st--text.is-in .kt-st__search {
+  animation-delay: 1.7s;
+}
+.kt-st--text.is-in .kt-st__search .pl {
+  animation-delay: calc(var(--i) * 110ms + 1620ms);
+}
+
+/* Scene 2: the rows in turn, the check passing down them, the new car's tag, then the week */
+.kt-st--check.is-in .kt-st__car {
+  animation-delay: calc(var(--i) * 140ms + 350ms);
+}
+.kt-st--check.is-in .kt-st__cars::after {
+  animation: kt-st-check 1.5s cubic-bezier(0.455, 0.03, 0.515, 0.955) 1.25s;
+}
+@keyframes kt-st-check {
+  from {
+    opacity: 1;
+    transform: translateY(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(300%);
+  }
+}
+.kt-st--check.is-in .kt-st__new {
+  animation-delay: 1.75s;
+}
+.kt-st--check.is-in .kt-st__week {
+  animation-delay: 2.85s;
+}
+
+/* Scene 3: the notification first, then the match and its line in the thread */
+.kt-st--hear.is-in .kt-st__note {
+  animation-delay: 0.35s;
+}
+.kt-st--hear.is-in .sb--card {
+  animation-delay: 1.15s;
+}
+.kt-st--hear.is-in .sb--card + .sb {
+  animation-delay: 1.75s;
+}
