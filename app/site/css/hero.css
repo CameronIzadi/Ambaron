@@ -647,3 +647,10 @@
     font-size: 16px;
   }
 }
+/* A large screen: the phone and the field are drawn 1.14 times larger, with the headline above them */
+@media (min-width: 1680px) {
+  .kt-hero .ip,
+  .kt-hero__ask {
+    zoom: 1.14;
+  }
+}

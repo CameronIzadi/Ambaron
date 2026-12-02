@@ -121,6 +121,12 @@ textarea {
 }
 
 /* Layout */
+.wrap {
+  max-width: 1240px;
+  margin-inline: auto;
+  padding-left: max(var(--gut), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--gut), env(safe-area-inset-right, 0px));
+}
 /* The home page's column is 1200 wide with 120 at each side at 1440, which is Poke's and Granola's
    exactly (round two's was 1112, the narrowest of the five pages it was set beside), and it grows
    with a wider window to 1344 at 1920, Linear's, and no further. The type beside it grows too, so
@@ -131,12 +137,6 @@ body:has(.kt-hero) .wrap {
 /* The bar keeps to the column's edges as the column grows (nav.css still narrows it once stuck) */
 body:has(.kt-hero) .kt-nav__in {
   max-width: 1344px;
-}
-.wrap {
-  max-width: 1240px;
-  margin-inline: auto;
-  padding-left: max(var(--gut), env(safe-area-inset-left, 0px));
-  padding-right: max(var(--gut), env(safe-area-inset-right, 0px));
 }
 .sec {
   padding-block: clamp(72px, 7.5vw, 116px);

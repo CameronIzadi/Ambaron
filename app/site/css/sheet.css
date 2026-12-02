@@ -82,7 +82,8 @@
   max-width: 30rem;
 }
 .kt-sheet .kt-sheet__h3 {
-  font: 400 clamp(28px, 2.3vw, 34px) / 1.12 var(--serif);
+  /* 38px at 1440 and 44 at 1920, as the steps' headings */
+  font: 400 clamp(28px, 2.64vw, 44px) / 1.12 var(--serif);
   letter-spacing: -0.015em;
   color: var(--on-night);
   text-wrap: balance;
@@ -735,5 +736,11 @@
   }
   .kt-sheet .kt-sheet__less span {
     font-size: 17px;
+  }
+}
+/* A large screen: the scenes are drawn 1.14 times larger, as the page's other scenes are (scene.css) */
+@media (min-width: 1680px) {
+  .kt-sheet .kt-sheet__stage {
+    zoom: 1.14;
   }
 }

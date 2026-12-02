@@ -197,12 +197,10 @@
       end = Math.max(end, last, p.until === null ? 0 : p.until);
     }
     let timers = [];
-    let running = false;
     const later = (fn, ms) => timers.push(setTimeout(fn, ms));
     const stop = () => {
       for (const t of timers) clearTimeout(t);
       timers = [];
-      running = false;
     };
     // The finished picture: everything that stays is there, everything that leaves is gone.
     const finish = () => {
@@ -232,7 +230,6 @@
     };
     const pass = () => {
       stop();
-      running = true;
       scene.classList.remove("is-out");
       clear();
       for (const p of parts) {
@@ -243,7 +240,6 @@
         if (p.until !== null) later(() => p.el.classList.remove(p.cls), p.until + 60);
       }
       later(() => {
-        running = false;
         if (loop) again();
       }, end + 60);
     };
@@ -257,7 +253,13 @@
     scene.classList.add("is-seq");
     // What the observers watch: a step's whole block, a row's own scene.
     const watched = loop ? scene : scene.closest("[data-step]") || scene;
-    return { scene, watched, loop, pass, finish, again, wait: () => (stop(), clear()), isRunning: () => running };
+    // Back to the start, to wait there for the next pass.
+    const wait = () => {
+      stop();
+      scene.classList.remove("is-out");
+      clear();
+    };
+    return { scene, watched, loop, pass, finish, again, wait };
   };
 
   const onScreen = (el) => {

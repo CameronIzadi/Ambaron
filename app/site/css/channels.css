@@ -33,7 +33,8 @@
 .kt-reach .kt-reach__word {
   width: fit-content;
   max-width: 100%;
-  font: 400 clamp(38px, 5vw, 60px) / 1.1 var(--serif);
+  /* 60px at 1440 (Decagon's size) and 72 from 1727 */
+  font: 400 clamp(38px, 4.17vw, 72px) / 1.1 var(--serif);
   letter-spacing: -0.022em;
   color: var(--ink);
 }
