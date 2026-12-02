@@ -243,15 +243,29 @@
     {
       "idx": 34,
       "version": "7",
-      "when": 1796164812790,
-      "tag": "0034_google_links",
+      "when": 1796164327498,
+      "tag": "0034_event_retry_at_and_failure_cause",
       "breakpoints": true
     },
     {
       "idx": 35,
       "version": "7",
-      "when": 1796164818969,
-      "tag": "0035_google_links_rights",
+      "when": 1796164332821,
+      "tag": "0035_event_failure_cause_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796169726795,
+      "tag": "0036_google_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796169732595,
+      "tag": "0037_google_links_rights",
       "breakpoints": true
     }
   ]

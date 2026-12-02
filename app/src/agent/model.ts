@@ -99,3 +99,65 @@ export function withoutSentLine(content: string): string {
 export interface ModelClient {
   respond(request: ModelRequest): Promise<ModelResponse>;
 }
+
+/**
+ * Why a request to the model provider failed, as an adapter tells it apart from the HTTP status
+ * and, for a 429, from the provider's own error code compared whole with a fixed list. A closed
+ * list, so that the runner can store it on the event (events.failure_cause, whose CHECK holds the
+ * same list) and depend on this seam rather than on one provider.
+ *
+ * - `key_refused`: the provider does not accept our key, or not for this organisation, address or
+ *   region (HTTP 401 or 403).
+ * - `quota_spent`: the account's credits, quota or spend limit is used up (a 429 the provider
+ *   marks as such).
+ * - `model_unknown`: the provider has no model of the name a setting gives (HTTP 404).
+ * - `rate_limited`: any other 429. `provider_down`: a 5xx.
+ * - `timed_out` and `not_completed`: no answer in time, or no answer at all.
+ * - `other`: anything else, a 400 among them, which is a fault in our own request.
+ */
+export const MODEL_FAILURE_CAUSES = [
+  "key_refused",
+  "quota_spent",
+  "model_unknown",
+  "rate_limited",
+  "provider_down",
+  "timed_out",
+  "not_completed",
+  "other",
+] as const;
+
+export type ModelFailureCause = (typeof MODEL_FAILURE_CAUSES)[number];
+
+/**
+ * The causes that are the company's to act on, not the provider's and not a passing state: the
+ * key, the quota and a model's name. An outage, a rate limit and a timeout pass by themselves.
+ */
+const OWNERS_CAUSES: ReadonlySet<string> = new Set<ModelFailureCause>([
+  "key_refused",
+  "quota_spent",
+  "model_unknown",
+]);
+
+/** Whether a cause is one of the three the owner must act on himself (docs/owner.md). */
+export function isOwnersCause(cause: unknown): cause is ModelFailureCause {
+  return typeof cause === "string" && OWNERS_CAUSES.has(cause);
+}
+
+/**
+ * A request to the model provider that failed. Its message is fixed wording, as every message an
+ * adapter throws is, because it is stored in events.error and logged: nothing of the provider's
+ * body, headers or the key is ever in it. `failure` says why, from the closed list, and
+ * `retryAfterSeconds` is the provider's own word on how long to wait before asking again, when it
+ * gave one that could be read: a whole number of seconds, 0 or more, and nothing else of it.
+ */
+export class ModelRequestFailed extends Error {
+  override readonly name = "ModelRequestFailed";
+
+  constructor(
+    message: string,
+    readonly failure: ModelFailureCause,
+    readonly retryAfterSeconds?: number,
+  ) {
+    super(message);
+  }
+}

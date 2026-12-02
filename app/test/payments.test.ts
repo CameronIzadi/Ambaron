@@ -460,9 +460,12 @@ describe("a report from outside", () => {
       throw new Error("expected the report to be accepted");
     }
     // The first run failed inside the queue. Two more tries, then it is given up on.
+    // Each try is made at its time: the claim takes a failed event only once it is due.
+    h.clock.advanceMinutes(30 / 60);
     await expect(h.ambaron.runner.processEvent(result.eventId)).rejects.toThrow(
       "the model is down",
     );
+    h.clock.advanceMinutes(4);
     await expect(h.ambaron.runner.processEvent(result.eventId)).rejects.toThrow(
       "the model is down",
     );

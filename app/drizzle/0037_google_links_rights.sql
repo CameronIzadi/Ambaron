@@ -21,7 +21,7 @@ ALTER TABLE google_links ADD CONSTRAINT google_links_values_check
   CHECK (length(sub) BETWEEN 1 AND 255 AND length(email) BETWEEN 3 AND 254);
 --> statement-breakpoint
 -- A session started by a Google sign-in names the link it came from, and that link must be the
--- same customer's: the plain foreign key in 0034_google_links.sql would accept another
+-- same customer's: the plain foreign key in 0036_google_links.sql would accept another
 -- customer's link id. Removing the link deletes every session it started, through either key. A session a
 -- texted link started has no link, and then this is not checked: with a null in it a foreign key
 -- holds.
