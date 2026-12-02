@@ -199,6 +199,8 @@ describe("the block that ends the Account view", () => {
       headers: { cookie: b.cookie },
     });
     const html = await response.text();
+    // Its heading names the group, not the action: the row's name, its sentence and its button
+    // already say "Delete" (the pictures of 2026-12-01).
     expect(html).toContain('<h2 class="kt-account__h" id="account-delete">Your data</h2>');
     expect(html).toContain(DELETE_BLOCK_SENTENCE);
     expect(html).toContain(

@@ -206,7 +206,7 @@ On the Account view:
   - **Connected:** a "Google" row that reads the account's address, and one form with the session's form token and the account's id, "Disconnect" (`POST /account/google/disconnect`), which ends every session that Google account started.
 
   The address is data: escaped, and wrapped inside the value, on a phone 320 pixels wide and beside a button at 1440. Sign out is the form it was, in the "This browser" row.
-- **Delete.** Last on the Account view, as the design has it: "Delete my data", one sentence, and a button drawn in the design's red outline (`kt-account__danger`) that is a plain link to `/account/delete`. It deletes nothing and posts nothing. It is drawn while the deletion is handed to the routes (`deleteOffered`, which `viewOf` sets from `deps.deletions`), as the app always does; a site built without it draws no such block and serves neither path. "Delete my data" below.
+- **Your data.** Last on the Account view, as the design has it, under the heading "Your data" (not "Delete", which the row's name, its sentence and its button already say): "Delete my data", one sentence, and a button drawn in the design's red outline (`kt-account__danger`) that is a plain link to `/account/delete`. It deletes nothing and posts nothing. It is drawn while the deletion is handed to the routes (`deleteOffered`, which `viewOf` sets from `deps.deletions`), as the app always does; a site built without it draws no such block and serves neither path. "Delete my data" below.
 - **Not served yet:** the Buying Pass.
 
 ### Managing Plus
@@ -378,7 +378,7 @@ The page on the merged deletion (`docs/deletion.md`; the owner's decision of 202
 
 The fixed words (drafts, the owner's to approve):
 
-> Delete my data (the block's name and its button) / Deletes your account, your searches and your conversations with Ambaron. You confirm on the next page, and it cannot be undone.
+> Your data (the group's label) / Delete my data (the block's name and its button) / Deletes your account, your searches and your conversations with Ambaron. You confirm on the next page, and it cannot be undone.
 
 > This deletes your Ambaron account and everything Ambaron keeps about you. It cannot be undone.
 
