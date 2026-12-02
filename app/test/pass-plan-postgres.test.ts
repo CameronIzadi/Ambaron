@@ -194,7 +194,9 @@ describe.skipIf(!onServer)("the plan's tap against a cancel, on a real Postgres 
       letGo.open();
       await yes;
     }
-    expect(await send).toEqual({ status: "failed", error: PLAN_NOT_RELEASED.passNotLive });
+    // Ending the pass made its waiting plan void in the same transaction, so the release finds a
+    // plan no longer waiting.
+    expect(await send).toEqual({ status: "failed", error: PLAN_NOT_RELEASED.notWaiting });
     const [row] = await systemRun(database.db, (tx) =>
       tx.select().from(passPlans).where(eq(passPlans.id, plan.planId)),
     );
