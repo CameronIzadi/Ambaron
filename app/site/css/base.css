@@ -127,8 +127,20 @@ textarea {
   padding-left: max(var(--gut), env(safe-area-inset-left, 0px));
   padding-right: max(var(--gut), env(safe-area-inset-right, 0px));
 }
+/* The home page's column is 1200 wide with 120 at each side at 1440, which is Poke's and Granola's
+   exactly (round two's was 1112, the narrowest of the five pages it was set beside), and it grows
+   with a wider window to 1344 at 1920, Linear's, and no further. The type beside it grows too, so
+   a large screen is not a small page in a wide margin. The other pages keep their 1240 wrap. */
+body:has(.kt-hero) .wrap {
+  max-width: clamp(1328px, 76.67vw, 1472px);
+}
+/* The bar keeps to the column's edges as the column grows (nav.css still narrows it once stuck) */
+body:has(.kt-hero) .kt-nav__in {
+  max-width: 1344px;
+}
 .sec {
-  padding-block: clamp(72px, 7.5vw, 116px);
+  /* 92px at 1440 (round three's was 108): Poke's sections stand 80 to 128 apart, Granola's 112 to 128 */
+  padding-block: clamp(64px, 6.4vw, 104px);
 }
 .grid {
   display: grid;
@@ -155,8 +167,9 @@ textarea {
   text-wrap: balance;
 }
 .h2 {
-  font: 400 clamp(34px, 3.6vw, 52px) / 1.08 var(--serif);
-  letter-spacing: -0.015em;
+  /* 56px at 1440, 66px at 1920: the references' section headings run 36 to 60 at 1440 */
+  font: 400 clamp(34px, 3.9vw, 66px) / 1.06 var(--serif);
+  letter-spacing: -0.017em;
   text-wrap: balance;
 }
 .h3 {

@@ -1,5 +1,6 @@
-// The pricing page: the plans, the Buying Pass, the table and the questions, with the closing's
-// email field at the end. It holds nothing of anyone's and is built once, when the server starts,
+// The pricing page: the plans, the Buying Pass, the table, the way to the calculator and the
+// questions, with the closing's email field at the end. Its one form of its own posts a price and a
+// ZIP code to the calculator. It holds nothing of anyone's and is built once, when the server starts,
 // from the settings the server runs with (src/site/settings.ts): every price and every plan's
 // number is filled in from them, and while payments are off the Plus card says it is not on sale
 // and the page does not say how to move to it.

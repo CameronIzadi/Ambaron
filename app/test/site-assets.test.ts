@@ -88,7 +88,7 @@ describe("the site's files", () => {
   it("serves the fonts from the app, with each url() in a sheet rewritten to its address", async () => {
     const css = await (await app().request(assetPath("css/fonts.css"))).text();
     const urls = [...css.matchAll(/url\("([^"]+)"\)/g)].map((m) => String(m[1]));
-    expect(urls).toHaveLength(4);
+    expect(urls).toHaveLength(5);
     for (const url of urls) {
       expect(url).toMatch(/^\/assets\/[a-z0-9-]+\.[0-9a-f]{10}\.woff2$/);
     }

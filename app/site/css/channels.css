@@ -1,202 +1,286 @@
-/* Reach (channels): Decagon's "Build once. Deploy everywhere." block. Text in columns 1 to 5 with three
-   very large stacked channel words acting as vertical tabs; one near-square photograph in columns 7 to 12
-   with a Dawn wash over its lower left and nothing set over it, as on Decagon's. */
+/* Reach (channels), rebuilt against Decagon's "Build once. Deploy everywhere." from its own code (study 7,
+   2026-12-02). The words are the section's display type, larger than its heading. On a desktop they stand
+   in a column on the bottom edge of one large photograph; the chosen word turns green, its line shows under
+   a rule, and the photograph dips out and in through the ground (0.2s and 0.2s on an ease-in-out sine).
+   Below 960px the same items are an accordion: the chosen word opens over its line and photograph.
+
+   Each item holds its own word, line and photograph, so with no script every one is simply shown. Nothing
+   counts the items: the words stack, the lines share one cell below them, and the photographs share one
+   frame. Nothing is set over a photograph but a soft wash of the Dawn colours from its own corner. */
 .kt-reach {
+  --kt-reach-rest: #928d84;
+  --kt-reach-swing: cubic-bezier(0.37, 0, 0.63, 1);
+  --kt-reach-gap: clamp(56px, 11vw, 160px);
   background: var(--bg);
 }
-.kt-reach .kt-reach__grid {
-  align-items: center;
-}
-
-/* Text column */
 .kt-reach .kt-reach__h {
-  font-size: clamp(32px, 2.8vw, 40px);
-  line-height: 1.12;
+  font: 400 clamp(32px, 2.8vw, 40px) / 1.12 var(--serif);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
 }
 .kt-reach .kt-reach__h span {
   display: block;
 }
 .kt-reach .kt-reach__lead {
-  margin-top: 20px;
-  max-width: 40ch;
-  font-size: clamp(16px, 1.2vw, 17px);
-  line-height: 1.5;
+  margin-top: 16px;
+  max-width: 30em;
 }
-.kt-reach .kt-reach__lead + .soon {
-  margin-top: 12px;
-  max-width: 40ch;
-}
-.kt-reach .kt-reach__chan {
+.kt-reach .kt-reach__list {
   margin-top: 40px;
 }
 
+/* The words: as large as the reference's (60px at 1440, 1.1 line height), in the page's serif */
 .kt-reach .kt-reach__word {
-  display: block;
   width: fit-content;
   max-width: 100%;
-  margin: 0;
-  padding: 4px 0;
-  font: 400 clamp(36px, 4.4vw, 62px) / 1.2 var(--serif);
-  letter-spacing: -0.02em;
+  /* 60px at 1440 (Decagon's size) and 72 from 1727 */
+  font: 400 clamp(38px, 4.17vw, 72px) / 1.1 var(--serif);
+  letter-spacing: -0.022em;
   color: var(--ink);
-  text-align: left;
 }
-.kt-reach .kt-reach__desc {
-  max-width: 44ch;
-  font-size: 16px;
-  line-height: 1.55;
+.kt-reach .kt-reach__word button {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.kt-reach .kt-reach__word button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+}
+.kt-reach .kt-reach__line {
+  max-width: 32em;
+  font-size: clamp(17px, 1.39vw, 23px);
+  line-height: 1.45;
   color: var(--ink-2);
   text-wrap: pretty;
 }
-
-/* Without JavaScript: each word followed by its description */
-.kt-reach .kt-reach__item + .kt-reach__item {
-  margin-top: 24px;
-}
-.kt-reach .kt-reach__item .kt-reach__word {
-  font-size: clamp(32px, 3vw, 44px);
-}
-.kt-reach .kt-reach__item .kt-reach__desc {
-  margin-top: 4px;
-}
-
-/* With JavaScript: the words become a vertical tab list, descriptions share one panel slot */
-.kt-reach .kt-reach__words {
-  display: grid;
-  justify-items: start;
-}
-.kt-reach button.kt-reach__word {
-  border: 0;
-  background: none;
-  cursor: pointer;
-  border-radius: 6px;
-  color: #918d85;
-  transition: color 0.3s ease;
-}
-/* Hovering with a mouse selects after a short intent delay (script); the in-between colour shows only
-   for that delay, and only on devices with a real hover so it cannot stick after a tap */
-@media (hover: hover) and (pointer: fine) {
-  .kt-reach button.kt-reach__word:not([aria-selected="true"]):hover {
-    color: var(--ink-3);
-  }
-}
-.kt-reach button.kt-reach__word[aria-selected="true"] {
-  color: var(--ink);
-  cursor: default;
-}
-.kt-reach button.kt-reach__word:focus-visible {
-  outline-offset: 2px;
-}
-.kt-reach .kt-reach__panels {
-  display: grid;
-  margin-top: 24px;
-  padding-top: 24px;
-  border-top: 1px solid var(--line);
-}
-.kt-reach .kt-reach__panels .kt-reach__desc {
-  grid-area: 1 / 1;
+.kt-reach .kt-reach__photo {
+  position: relative;
   margin: 0;
-  opacity: 0;
-  visibility: hidden;
-  /* gone before the next one starts to appear (.12s), so two descriptions never show at once */
-  transition:
-    opacity 0.12s ease,
-    visibility 0s linear 0.12s;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 20px;
+  background: var(--bg-2);
 }
-.kt-reach .kt-reach__panels .kt-reach__desc.is-on {
-  opacity: 1;
-  visibility: visible;
-  transition:
-    opacity 0.45s ease 0.12s,
-    visibility 0s;
-}
-.kt-reach .kt-reach__panels .kt-reach__desc:focus-visible {
-  outline-offset: 4px;
-}
-
-/* Photograph */
-.kt-reach .kt-reach__fig {
-  width: 100%;
-  max-width: 520px;
-  margin-inline: auto;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.kt-reach .kt-reach__img {
+.kt-reach .kt-reach__photo img {
   display: block;
   width: 100%;
-  height: auto;
-  aspect-ratio: 20 / 21;
+  height: 100%;
+  max-width: none;
   object-fit: cover;
-  border-radius: 12px;
 }
-/* With script: one photograph at a time, stacked in a single rounded frame. The design switched this on
-   with an inline script before the photographs painted; the pages allow no inline script, so it is keyed
-   to the browser's own word that script runs, and the one script file does the rest. With script off
-   the three photographs sit side by side. */
-@media (scripting: enabled) {
-  .kt-reach .kt-reach__fig {
-    position: relative;
-    display: block;
-    aspect-ratio: 20 / 21;
-    border-radius: 20px;
-    overflow: hidden;
-    background: var(--bg-2);
-    isolation: isolate;
+.kt-reach .kt-reach__item:nth-child(1) .kt-reach__photo img {
+  object-position: 45% 50%;
+}
+.kt-reach .kt-reach__item:nth-child(2) .kt-reach__photo img {
+  object-position: 58% 50%;
+}
+.kt-reach .kt-reach__item:nth-child(3) .kt-reach__photo img {
+  object-position: 46% 50%;
+}
+
+/* The washes: like the reference's, each photograph has its own field of colour from its own side, so
+   the three read as three pictures and not one filter, and each keeps clear of the face. The field
+   multiplies with the photograph, so the wall and the cloth keep their texture under the colour, and a
+   lighter veil over it lifts the field's far corner. Text: the sun rising from the lower left, over the
+   sweater. Email: the sky from the upper right, over the bare wall. Chat: rose from the lower right,
+   over the car. */
+.kt-reach .kt-reach__wash,
+.kt-reach .kt-reach__wash::after {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.kt-reach .kt-reach__wash {
+  z-index: 1;
+  mix-blend-mode: multiply;
+}
+.kt-reach .kt-reach__wash::after {
+  content: "";
+  mix-blend-mode: normal;
+}
+.kt-reach .kt-reach__item:nth-child(1) .kt-reach__wash {
+  background:
+    radial-gradient(
+      105% 90% at 0% 100%,
+      #ff8a45 0%,
+      rgba(255, 150, 96, 0.82) 30%,
+      rgba(255, 190, 150, 0.4) 56%,
+      rgba(255, 220, 196, 0) 78%
+    ),
+    radial-gradient(70% 55% at 100% 0%, rgba(240, 150, 176, 0.5) 0%, rgba(248, 210, 218, 0) 72%);
+}
+.kt-reach .kt-reach__item:nth-child(2) .kt-reach__wash {
+  background:
+    radial-gradient(
+      100% 95% at 100% 0%,
+      #5f86ee 0%,
+      rgba(110, 150, 240, 0.85) 30%,
+      rgba(170, 196, 246, 0.42) 56%,
+      rgba(211, 224, 247, 0) 78%
+    ),
+    radial-gradient(60% 50% at 0% 100%, rgba(255, 160, 110, 0.5) 0%, rgba(255, 208, 162, 0) 72%);
+}
+.kt-reach .kt-reach__item:nth-child(3) .kt-reach__wash {
+  background:
+    radial-gradient(
+      105% 90% at 100% 100%,
+      #ee6f9c 0%,
+      rgba(240, 130, 160, 0.82) 30%,
+      rgba(250, 180, 170, 0.4) 56%,
+      rgba(248, 210, 218, 0) 78%
+    ),
+    radial-gradient(50% 40% at 0% 0%, rgba(120, 160, 240, 0.4) 0%, rgba(211, 224, 247, 0) 72%);
+}
+.kt-reach .kt-reach__frame {
+  display: none;
+}
+
+/* With no script: every word, its line and its photograph, one after another */
+@media (scripting: none) {
+  .kt-reach .kt-reach__item + .kt-reach__item {
+    margin-top: 40px;
   }
-  .kt-reach .kt-reach__img {
-    position: absolute;
-    inset: 0;
-    height: 100%;
-    border-radius: 0;
-    opacity: 0;
-    transition: opacity 0.5s ease;
+  .kt-reach .kt-reach__line {
+    margin-top: 8px;
   }
-  .kt-reach .kt-reach__img.is-on {
-    opacity: 1;
-  }
-  /* Dawn wash: warm light rising from the lower left. A screened layer lifts the photo into the light,
-     a plain layer on top gives it Decagon's visible colour, both gone by the middle of the picture. */
-  .kt-reach .kt-reach__fig::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    pointer-events: none;
-    background: radial-gradient(
-      110% 90% at 0% 100%,
-      rgba(255, 178, 124, 0.7) 0%,
-      rgba(255, 208, 162, 0.3) 36%,
-      rgba(255, 208, 162, 0) 62%
-    );
-    mix-blend-mode: screen;
-  }
-  .kt-reach .kt-reach__fig::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    pointer-events: none;
-    background: radial-gradient(
-      105% 85% at 0% 100%,
-      rgba(255, 178, 124, 0.62) 0%,
-      rgba(255, 178, 124, 0.3) 30%,
-      rgba(255, 208, 162, 0.08) 46%,
-      rgba(255, 208, 162, 0) 58%
-    );
+  .kt-reach .kt-reach__photo {
+    max-width: 420px;
+    margin-top: 20px;
+    aspect-ratio: 900 / 945;
   }
 }
 
-@media (min-width: 960px) {
-  .kt-reach .kt-reach__text {
-    grid-column: 1 / span 5;
+/* With script, the chosen item is the one marked .is-on (the first in the markup, so nothing moves when
+   the script arrives). Words not chosen are grey: 3:1 against the ground, where the reference's are
+   fainter. The colour changes as the reference's does, 0.2s ease-out both ways at once. */
+@media (scripting: enabled) {
+  .kt-reach .kt-reach__word {
+    color: var(--kt-reach-rest);
+    transition: color 0.2s ease-out;
   }
-  .kt-reach .kt-reach__media {
-    grid-column: 7 / span 6;
+  .kt-reach .kt-reach__item.is-on .kt-reach__word {
+    color: var(--accent);
   }
-  .kt-reach .kt-reach__fig {
+}
+
+/* Desktop: text column and photograph in the reference's 0.5fr 0.8fr, the text standing on the
+   photograph's bottom edge, 160px between them. The photograph frame is 580px tall at the least, as the
+   reference's is at both desktop widths. */
+@media (scripting: enabled) and (min-width: 960px) {
+  .kt-reach .kt-reach__grid {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+    align-items: end;
+  }
+  /* The frame only sets the row's height. It has no ratio of its own: a ratio would turn its least
+     height into a least width and push the page wider than a 1024 window. */
+  .kt-reach .kt-reach__frame {
+    display: block;
+    min-height: 580px;
+  }
+  /* The words take the rows from the top, one each; every line goes to one cell far below them (the
+     empty rows between have no height), so the cell is as tall as the longest line and a change of
+     word never moves the column. Items and panels are not boxes here. */
+  .kt-reach .kt-reach__list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+  .kt-reach .kt-reach__item,
+  .kt-reach .kt-reach__panel,
+  .kt-reach .kt-reach__inner {
+    display: contents;
+  }
+  .kt-reach .kt-reach__word {
+    grid-column: 1;
+    margin-top: 16px;
+  }
+  .kt-reach .kt-reach__item:first-child .kt-reach__word {
+    margin-top: 0;
+  }
+  .kt-reach .kt-reach__line {
+    grid-row: 40;
+    grid-column: 1;
+    justify-self: stretch;
+    max-width: none;
+    margin-top: 32px;
+    padding-top: 24px;
+    border-top: 1px solid var(--line);
+    visibility: hidden;
+  }
+  .kt-reach .kt-reach__item.is-on .kt-reach__line {
+    visibility: visible;
+  }
+  /* One frame for every photograph: the right column less its 160px. The one leaving fades out over
+     0.2s; the chosen one waits that long and fades in over 0.2s (the reference's fadeOut(200) and
+     fadeIn(200) on jQuery's swing). */
+  .kt-reach .kt-reach__photo {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: calc(100% * 5 / 13 + var(--kt-reach-gap));
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 0.2s var(--kt-reach-swing),
+      visibility 0s linear 0.2s;
+  }
+  .kt-reach .kt-reach__item.is-on .kt-reach__photo {
+    opacity: 1;
+    visibility: visible;
+    transition:
+      opacity 0.2s var(--kt-reach-swing) 0.2s,
+      visibility 0s linear 0.2s;
+  }
+}
+/* Below 960px: the reference's accordion. A rule over each word; the chosen item opens over its line
+   and photograph by its rows, 0fr to 1fr over 0.5s ease-out, while the one before closes. */
+@media (scripting: enabled) and (max-width: 959px) {
+  .kt-reach .kt-reach__list {
+    margin-top: 32px;
+  }
+  .kt-reach .kt-reach__item {
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+  .kt-reach .kt-reach__item + .kt-reach__item {
+    margin-top: 14px;
+  }
+  .kt-reach .kt-reach__panel {
+    display: grid;
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    transition:
+      grid-template-rows 0.5s ease-out,
+      visibility 0s linear 0.5s;
+  }
+  .kt-reach .kt-reach__item.is-on .kt-reach__panel {
+    grid-template-rows: 1fr;
+    visibility: visible;
+    transition: grid-template-rows 0.5s ease-out;
+  }
+  .kt-reach .kt-reach__inner {
+    min-height: 0;
+    overflow: hidden;
+  }
+  .kt-reach .kt-reach__line {
+    padding-top: 10px;
+  }
+  .kt-reach .kt-reach__photo {
     max-width: 560px;
-    margin-inline: auto 0;
+    margin: 20px 0 8px;
+    aspect-ratio: 900 / 945;
+    border-radius: 16px;
   }
 }

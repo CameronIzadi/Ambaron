@@ -1,7 +1,17 @@
-/* Closing: Lovable's ending (the opening repeated over a glow rising from the bottom) inside the hero's own
-   Dawn scene card, so the page ends where it began. Footer on the light page ground. */
+/* The closing, after Wispr Flow's (round four; studies/11-closing/NOTES.md): one photograph filling a
+   rounded block, the headline set very large over it in a pale serif with its last word in italic,
+   and the way in under it. Wispr's, from its code: a section 864px tall at 1440 and 1024 (529 at
+   390), an image laid over all of it with object-fit: cover, a column centred on it, an h2 at
+   120px on a 102px line with -0.03em tracking (56 / 47.6 at 390) whose last word is an <em>, 64px
+   (32 at 390), then the text and one button. Nothing in it moves but the button under the pointer.
+
+   Ours: the photograph is a car driving into first light, soft with movement, so the page ends on
+   what the buyer came for, in the colours it opened on. The way in is the page's ONE email field,
+   with nothing under it. The block is inset and rounded as the page's other grounds are (the dark
+   panel, the opening), and it is shorter than Wispr's: the page's length is counted. */
 .kt-close {
-  padding-block: 0;
+  /* the block's own inset under it, so its rounded foot is clear of the footer's dark ground */
+  padding-block: 0 10px;
 }
 .kt-close__scene {
   position: relative;
@@ -9,119 +19,85 @@
   overflow: hidden;
   margin-inline: 10px;
   border-radius: 28px;
-  padding-block: clamp(88px, 11vw, 160px);
-  background: var(--dawn);
-  color: var(--ink);
+  /* the foot is 11.6% of the width: the photograph's road and car take its bottom 10.5%, and the
+     field stands clear above them */
+  padding-block: clamp(64px, 6.2vw, 112px) 11.6vw;
+  background: #1d2140;
+  color: #fffdf4;
 }
 @media (max-width: 640px) {
   .kt-close__scene {
     margin-inline: 6px;
     border-radius: 22px;
+    /* the car and the road stay clear under the field */
+    padding-block: 64px 46%;
   }
 }
-
-/* The hero's Dawn: two corner tints at the top, a dotted field, film grain */
-.kt-close__wash {
+/* The photograph: its horizon is in its bottom sixth, and it is held by its foot, so the road and the
+   car are in the picture at every width and the sky takes what the block leaves */
+.kt-close__ground {
   position: absolute;
   inset: 0;
-  z-index: -4;
-  pointer-events: none;
-  background:
-    radial-gradient(
-      960px 540px at 8% -4%,
-      var(--dawn-sky) 0%,
-      color-mix(in srgb, var(--dawn-sky) 0%, transparent) 68%
-    ),
-    radial-gradient(
-      920px 540px at 94% -4%,
-      var(--dawn-rose) 0%,
-      color-mix(in srgb, var(--dawn-rose) 0%, transparent) 68%
-    );
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  object-position: 50% 100%;
 }
+/* A little dusk over the top of the sky, so the pale headline is clear of it at every crop */
 .kt-close__scene::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -3;
-  pointer-events: none;
-  background-image: radial-gradient(circle, rgba(20, 20, 18, 0.085) 1px, transparent 1.4px);
-  background-size: 22px 22px;
-  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 38%, #000 18%, transparent 82%);
-  mask-image: radial-gradient(ellipse 80% 70% at 50% 38%, #000 18%, transparent 82%);
-}
-.kt-close__scene::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background-image: url("../img/grain.svg");
-  opacity: 0.11;
-  mix-blend-mode: multiply;
+  background: linear-gradient(
+    180deg,
+    rgba(18, 18, 44, 0.34) 0%,
+    rgba(18, 18, 44, 0.12) 46%,
+    rgba(18, 18, 44, 0) 70%
+  );
 }
 
-/* The sunrise: a wide glow rising from the bottom centre, strongest at the bottom edge */
-.kt-close__sun {
-  position: absolute;
-  inset: 0;
-  z-index: -2;
-  pointer-events: none;
-  transform-origin: 50% 100%;
-  --sun-w: 36%;
-  --sun-h: 40%;
-  --halo-w: 78%;
-  --halo-h: 64%;
-  background:
-    radial-gradient(
-      var(--sun-w) var(--sun-h) at 50% 100%,
-      color-mix(in srgb, var(--dawn-sun) 92%, transparent) 0%,
-      color-mix(in srgb, var(--dawn-sun) 46%, transparent) 46%,
-      color-mix(in srgb, var(--dawn-sun) 0%, transparent) 100%
-    ),
-    radial-gradient(
-      var(--halo-w) var(--halo-h) at 50% 100%,
-      color-mix(in srgb, var(--dawn-sun) 90%, transparent) 0%,
-      color-mix(in srgb, var(--dawn-sun-2) 78%, transparent) 26%,
-      color-mix(in srgb, var(--dawn-sun-3) 62%, transparent) 52%,
-      color-mix(in srgb, var(--dawn-sun-3) 26%, transparent) 76%,
-      color-mix(in srgb, var(--dawn-sun-3) 0%, transparent) 100%
-    );
-}
-@media (max-width: 640px) {
-  .kt-close__sun {
-    --sun-w: 70%;
-    --sun-h: 32%;
-    --halo-w: 140%;
-    --halo-h: 60%;
-  }
-}
-/* With the script: the glow rests low and soft below the fold, then rises when the card comes into view */
-.kt-close.js .kt-close__sun {
-  opacity: 0.5;
-  transform: translateY(14%) scaleY(0.82);
-  transition:
-    opacity 1.8s cubic-bezier(0.22, 0.61, 0.36, 1),
-    transform 2.4s cubic-bezier(0.22, 0.61, 0.36, 1);
-}
-.kt-close.js.is-up .kt-close__sun {
-  opacity: 1;
-  transform: none;
-}
-
-/* Centred content: the headline, then the opening's prompt box */
+/* Centred: the headline, then the email field */
 .kt-close__in {
   display: grid;
   justify-items: center;
   text-align: center;
 }
 .kt-close__h {
-  font: 400 clamp(44px, 5.4vw, 80px) / 1.04 var(--serif);
-  letter-spacing: -0.022em;
-  max-width: 16ch;
+  /* 112px at 1440 (Wispr's is 120 on a 102px line), 52px at 390 (Wispr's 56) */
+  font: 400 clamp(46px, 7.8vw, 136px) / 0.94 var(--serif);
+  letter-spacing: -0.03em;
+  max-width: 9.2em;
   text-wrap: balance;
-  color: var(--ink);
+  color: inherit;
+}
+.kt-close__h em {
+  font-style: italic;
+  /* the italic is a touch narrower: a hair of space keeps the full stop off the frame's line */
+  letter-spacing: -0.035em;
+}
+.kt-close__nb {
+  white-space: nowrap;
 }
 .kt-close__ask {
-  width: min(520px, 100%);
-  margin-top: clamp(32px, 3.6vw, 48px);
+  width: min(528px, 100%);
+  margin-top: clamp(32px, 3.8vw, 56px);
+}
+/* The field on a photograph: the same pill, nearly opaque, so the address typed into it is dark ink
+   on white whatever part of the sky is behind it */
+.kt-close .kt-signup {
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(255, 255, 255, 0.7);
+  box-shadow:
+    0 0 0 1px rgba(14, 14, 34, 0.1),
+    0 24px 48px -24px rgba(8, 8, 30, 0.55);
+}
+.kt-close .kt-signup:focus-within {
+  background: #ffffff;
+  box-shadow:
+    0 0 0 2px #141412,
+    0 24px 48px -24px rgba(8, 8, 30, 0.55);
 }

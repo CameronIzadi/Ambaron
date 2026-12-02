@@ -1,0 +1,15 @@
+Generate three pictures with the image generation tool and save them in the current folder as PNG files named exactly close-a.png, close-b.png and close-c.png. Each is landscape, 1536x1024. Do not write any other file.
+
+All three are the same kind of picture: a real photograph on colour film of one car driving away from the camera along an empty road at first light, taken with a slow shutter while the camera moves with the car, so the picture is soft and full of motion. A large headline in pale type will later sit over the upper two thirds of the frame, so that part is sky only, deep in tone and low in contrast.
+
+Composition, the same in all three: the horizon is very low, in the bottom sixth of the frame. More than four fifths of the frame is sky. The road is straight and runs away from the bottom centre of the frame toward the horizon. The car is small, about a tenth of the frame's width, in the bottom centre of the frame, on the road, seen from behind and slightly above, its tail lights two small soft red glows. The land on both sides is flat open grass, streaked sideways by motion blur into soft horizontal bands. Nothing else on the land.
+
+Light and colour: the half hour before sunrise. The top of the sky is deep indigo and slate blue; it passes through dusky violet and muted rose to a narrow band of warm amber and peach along the horizon ahead of the car. No sun disc, no lens flare, no rays. Long thin clouds, drawn out sideways and softened by the movement. Rich, slightly underexposed, analog film colour with visible fine grain, like a frame from a road film. Not a glossy car advertisement, not a computer render, not HDR.
+
+The place is nowhere in particular: no mountains, no hills, no palms or other trees, no sea or coast, no desert rocks, no buildings, no fences, no poles or wires, no road signs, no other cars, no people. No text, no logos, no badges, no watermarks; the license plate area is a blank blur.
+
+close-a.png: a mid-size SUV in a dark colour; the sky mostly indigo with a thin amber band at the horizon; strong sideways motion blur in the grass.
+
+close-b.png: a compact SUV in silver-grey; a little more rose and violet in the middle of the sky; the road slightly wet and reflecting the amber band.
+
+close-c.png: a compact SUV in deep red; the sky a calmer slate blue with long streaked clouds lit peach from below; softer blur.

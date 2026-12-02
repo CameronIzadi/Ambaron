@@ -44,7 +44,8 @@
   });
 })();
 
-/* Hero: the last exchange in the phone arrives live, once, after the page has opened */
+/* Hero: the thread opens on the search and its read-back; the match, and the question about its
+   price, arrive live, once, after the phone has come to rest */
 (() => {
   const hero = document.getElementById("top");
   const phone = document.getElementById("phone");
@@ -105,8 +106,8 @@
     }
   });
 
-  // The last exchange is held back from the first frame (by hero.css until this runs), then plays
-  // once.
+  // Everything after the read-back is held back from the first frame (by hero.css until this
+  // runs), then plays once.
   if (!reduce) {
     for (const el of liveOnly) el.classList.remove("is-shown");
     hero.classList.add("is-playing");
@@ -114,8 +115,220 @@
     opening = setTimeout(() => {
       if (!document.hidden) playSequence(liveOnly);
       else settle();
-    }, 900);
+    }, 1700);
   }
+})();
+
+/* Scenes: a scene's parts arrive in turn the first time it comes into view. A scene that is on
+   screen when this runs is left as it is, so nothing visible is ever taken away. */
+(() => {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!("IntersectionObserver" in window)) return;
+  const io = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        e.target.classList.remove("is-wait");
+        e.target.classList.add("is-in");
+        io.unobserve(e.target);
+      }
+    },
+    { threshold: 0.3 },
+  );
+  for (const el of document.querySelectorAll("[data-play]")) {
+    const box = el.getBoundingClientRect();
+    if (box.top < window.innerHeight && box.bottom > 0) continue;
+    el.classList.add("is-wait");
+    io.observe(el);
+  }
+})();
+
+/* Scenes that play: a scene marked data-seq is a short scripted sequence at the pace measured on the
+   scenes it is built against (Granola's second step: about 8s, typed at 26 characters a second, a
+   0.6s hold between beats, played each time the step becomes the current one and never looped;
+   Poke's rows: entrances of 0.5 to 0.6s, holds of 2.2 to 4.5s, a cycle of 9.5 to 20s that loops
+   while the scene is in view and stops when it is not).
+
+   In the markup, times are milliseconds from the start of a pass:
+     data-at="1200"        the part arrives then (it gets .is-on; scene.css hides it until then)
+     data-until="5200"     and leaves again then
+     data-cls="is-lit"     with data-at: the part is always there and gets this class instead
+     data-type="26"        with data-at: its words are typed from then, at this many characters a second
+   and on the scene itself:
+     data-seq="mid"        a step: plays when its block (the heading, the lines and the scene)
+                           crosses the middle of the window, once for each time it does, and
+                           rests on its finished picture when the block has moved on
+     data-seq="loop"       plays while at least 55% of it is in view, rests on the finished state
+                           for data-hold ms (default 4000), clears for data-rest ms (default 900)
+                           and plays again; out of view it stops
+
+   A scene that is below the window when the page loads waits at its start (the phone with an
+   empty thread, the card before its lines), as the references' scenes wait at theirs, so it is
+   never seen finished and then taken apart. A scene on screen when the page loads is left
+   finished, so nothing visible is ever taken away; a loop then starts from its rest. With no
+   script, or for a visitor who asked for less motion, every scene is simply there, finished. */
+(() => {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!("IntersectionObserver" in window)) return;
+
+  const num = (el, name, fallback) => {
+    const n = Number(el.getAttribute(name));
+    return el.hasAttribute(name) && Number.isFinite(n) ? n : fallback;
+  };
+
+  const make = (scene) => {
+    const loop = scene.dataset.seq === "loop";
+    const hold = num(scene, "data-hold", 4000);
+    const rest = num(scene, "data-rest", 900);
+    const parts = Array.from(scene.querySelectorAll("[data-at]")).map((el) => {
+      const typed = el.hasAttribute("data-type");
+      return {
+        el,
+        at: num(el, "data-at", 0),
+        until: num(el, "data-until", null),
+        cls: el.dataset.cls || "is-on",
+        rate: typed ? num(el, "data-type", 26) : 0,
+        text: typed ? el.textContent : "",
+      };
+    });
+    let end = 0;
+    for (const p of parts) {
+      const last = p.rate > 0 ? p.at + (p.text.length / p.rate) * 1000 : p.at + 600;
+      end = Math.max(end, last, p.until === null ? 0 : p.until);
+    }
+    let timers = [];
+    const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+    const stop = () => {
+      for (const t of timers) clearTimeout(t);
+      timers = [];
+    };
+    // The finished picture: everything that stays is there, everything that leaves is gone.
+    const finish = () => {
+      stop();
+      scene.classList.remove("is-out");
+      for (const p of parts) {
+        p.el.classList.toggle(p.cls, p.until === null);
+        p.el.classList.remove("is-typing");
+        if (p.rate > 0) p.el.textContent = p.text;
+      }
+    };
+    const clear = () => {
+      for (const p of parts) {
+        p.el.classList.remove(p.cls, "is-typing");
+        if (p.rate > 0) p.el.textContent = "";
+      }
+    };
+    const type = (p) => {
+      const step = 1000 / p.rate;
+      p.el.classList.add("is-typing");
+      for (let i = 1; i <= p.text.length; i++) {
+        later(() => {
+          p.el.textContent = p.text.slice(0, i);
+          if (i === p.text.length) p.el.classList.remove("is-typing");
+        }, i * step);
+      }
+    };
+    const pass = () => {
+      stop();
+      scene.classList.remove("is-out");
+      clear();
+      for (const p of parts) {
+        later(() => {
+          p.el.classList.add(p.cls);
+          if (p.rate > 0) type(p);
+        }, p.at + 60);
+        if (p.until !== null) later(() => p.el.classList.remove(p.cls), p.until + 60);
+      }
+      later(() => {
+        if (loop) again();
+      }, end + 60);
+    };
+    // A loop's rest: hold the finished picture, let it go, wait, play again.
+    const again = () => {
+      later(() => {
+        scene.classList.add("is-out");
+        later(pass, 600 + rest);
+      }, hold);
+    };
+    scene.classList.add("is-seq");
+    // What the observers watch: a step's whole block, a row's own scene.
+    const watched = loop ? scene : scene.closest("[data-step]") || scene;
+    // Back to the start, to wait there for the next pass.
+    const wait = () => {
+      stop();
+      scene.classList.remove("is-out");
+      clear();
+    };
+    return { scene, watched, loop, pass, finish, again, wait };
+  };
+
+  const onScreen = (el) => {
+    const box = el.getBoundingClientRect();
+    return box.top < window.innerHeight && box.bottom > 0;
+  };
+  const scenes = Array.from(document.querySelectorAll("[data-seq]")).map(make);
+  const of = (el) => scenes.find((s) => s.watched === el);
+
+  // A step plays when its block crosses the middle of the window, as the step it is built against
+  // does (Granola's observer has the same root margin on the same kind of block).
+  const mid = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        const s = of(e.target);
+        if (e.isIntersecting) {
+          if (s.keep) s.keep = false;
+          else {
+            s.played = true;
+            s.pass();
+          }
+        } else {
+          s.keep = false;
+          if (s.played) s.finish();
+        }
+      }
+    },
+    { rootMargin: "-50% 0px -50% 0px", threshold: 0 },
+  );
+  // A loop plays while most of it is in view; when none of it is, it goes back to wait at its start.
+  const inView = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        const s = of(e.target);
+        if (e.intersectionRatio >= 0.55) {
+          if (s.on) continue;
+          s.on = true;
+          if (s.keep) s.again();
+          else s.pass();
+          s.keep = false;
+        } else if (e.intersectionRatio === 0) {
+          s.on = false;
+          s.keep = false;
+          s.wait();
+        }
+      }
+    },
+    { threshold: [0, 0.55] },
+  );
+  for (const s of scenes) {
+    // On screen at load: left finished (a loop then starts from its rest). Below it: at its start.
+    s.keep = onScreen(s.scene);
+    s.played = s.keep;
+    if (s.keep) s.finish();
+    else s.wait();
+    (s.loop ? inView : mid).observe(s.watched);
+  }
+  // A hidden tab stops every scene on its finished picture; back in view, each is asked again
+  // where it stands, so a loop that is on screen picks up from its rest.
+  document.addEventListener("visibilitychange", () => {
+    for (const s of scenes) {
+      const io = s.loop ? inView : mid;
+      io.unobserve(s.watched);
+      s.on = false;
+      s.keep = onScreen(s.scene);
+      if (s.keep || s.played) s.finish();
+      if (!document.hidden) io.observe(s.watched);
+    }
+  });
 })();
 
 /* How it works: the steps become tabs beside one panel, advancing once through them while
@@ -303,51 +516,89 @@
   show(0, false, false);
 })();
 
-/* The deal sheet: its changed lines sweep in and the glow behind it lights once it is in view */
+/* The Buying Pass panel, after Decagon's dark platform card (its own inline scripts, read
+   2026-12-02). The line between the steps fills with the scroll, from when its top enters the
+   bottom of the window until its bottom leaves the top, and a step's mark lights when the fill
+   reaches the mark's middle. From 960px each scene's glow and cards drift apart as the page
+   scrolls: the cards 27px and the glow -10px for each half window the scene sits above the
+   window's middle, eased by 0.12 a frame, and only while the scene is within 200px of the
+   window. The scenes' parts and the deal sheet's lines play through "Scenes" above. */
 (() => {
   const sec = document.getElementById("sheet");
   if (!sec) return;
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const panel = sec.querySelector(".kt-sheet__panel");
-  const win = sec.querySelector(".kt-sheet__win");
-  const glow = sec.querySelector(".kt-sheet__glow");
-  if (!panel || !win) return;
+  const steps = sec.querySelector(".kt-sheet__steps");
+  const fill = sec.querySelector(".kt-sheet__fill");
+  if (!steps || !fill) return;
+  const marks = Array.from(sec.querySelectorAll(".kt-sheet__mark"));
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const wide = window.matchMedia("(min-width: 960px)");
   sec.classList.add("js");
 
-  let played = false;
-  let mo = null;
-  let io = null;
-  function play() {
-    if (played) return;
-    played = true;
-    win.classList.add("kt-play");
-    glow?.classList.add("kt-lit");
-    // Whichever trigger fired, both stop watching.
-    mo?.disconnect();
-    io?.disconnect();
+  const layers = [];
+  for (const scene of sec.querySelectorAll(".kt-sheet__scene")) {
+    const glow = scene.querySelector(".kt-sheet__glow");
+    const stage = scene.querySelector(".kt-sheet__stage");
+    const near = { on: false };
+    if (glow) layers.push({ el: glow, per: -10, scene, near, now: 0 });
+    if (stage) layers.push({ el: stage, per: 27, scene, near, now: 0 });
   }
 
-  if (!("IntersectionObserver" in window)) {
-    play();
-    return;
+  function drawLine() {
+    const box = steps.getBoundingClientRect();
+    const h = window.innerHeight;
+    const share = still.matches ? 1 : Math.max(0, Math.min(1, (h - box.top) / (h + box.height)));
+    fill.style.transform = `scaleY(${share})`;
+    const reach = share * box.height;
+    for (const mark of marks) {
+      const at = mark.getBoundingClientRect();
+      mark.classList.toggle("is-lit", reach >= at.top - box.top + at.height / 2);
+    }
   }
-  if (panel.classList.contains("rv-in")) {
-    play();
-    return;
+
+  let frame = 0;
+  function draw() {
+    frame = 0;
+    drawLine();
+    const moving = wide.matches && !still.matches;
+    let again = false;
+    for (const layer of layers) {
+      let aim = 0;
+      if (moving && layer.near.on) {
+        const box = layer.scene.getBoundingClientRect();
+        const half = window.innerHeight / 2;
+        const by = (half - (box.top + box.height / 2)) / half;
+        aim = Math.max(-150, Math.min(150, by * layer.per));
+      }
+      layer.now += (aim - layer.now) * 0.12;
+      if (Math.abs(aim - layer.now) < 0.05) layer.now = aim;
+      layer.el.style.transform =
+        layer.now === 0 ? "" : `translate3d(0, ${layer.now.toFixed(2)}px, 0)`;
+      if (layer.now !== aim) again = true;
+    }
+    if (again) frame = requestAnimationFrame(draw);
   }
-  if ("MutationObserver" in window) {
-    mo = new MutationObserver(() => {
-      if (panel.classList.contains("rv-in")) play();
-    });
-    mo.observe(panel, { attributes: true, attributeFilter: ["class"] });
+  function ask() {
+    if (!frame) frame = requestAnimationFrame(draw);
   }
-  io = new IntersectionObserver(
-    (entries) => {
-      if (entries[0]?.isIntersecting) play();
-    },
-    { threshold: 0.25 },
-  );
-  io.observe(win);
+
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const layer = layers.find((l) => l.scene === e.target);
+          if (layer) layer.near.on = e.isIntersecting;
+        }
+        ask();
+      },
+      { rootMargin: "200px 0px" },
+    );
+    for (const scene of sec.querySelectorAll(".kt-sheet__scene")) io.observe(scene);
+  }
+  window.addEventListener("scroll", ask, { passive: true });
+  window.addEventListener("resize", ask);
+  wide.addEventListener?.("change", ask);
+  still.addEventListener?.("change", ask);
+  ask();
 })();
 
 /* The statement fills with ink as it scrolls, and the figures' top rules draw in */
@@ -454,226 +705,81 @@
   window.addEventListener("scroll", onScroll, { passive: true });
 })();
 
-/* The channel words: they become tabs that change on hover, with one photograph at a time */
+/* The channel words choose on hover, as Decagon's do (study 7), and on a click, a tap or the arrow
+   keys. Each word becomes a button that opens its own line and photograph; one is open at a time, the
+   last chosen stays when the pointer leaves, and nothing advances by itself. */
 (() => {
   const sec = document.getElementById("reach");
   if (!sec) return;
-  sec.classList.add("js");
-  const chan = sec.querySelector(".kt-reach__chan");
-  const items = Array.from(sec.querySelectorAll(".kt-reach__item"));
-  const imgs = Array.from(sec.querySelectorAll(".kt-reach__img"));
-  const whole = items.every(
-    (it) => it.querySelector(".kt-reach__word") && it.querySelector(".kt-reach__desc"),
-  );
-  const count = items.length;
-  if (!chan || count < 2 || imgs.length !== count || !whole) return;
+  const parts = Array.from(sec.querySelectorAll(".kt-reach__item"), (item) => ({
+    item,
+    word: item.querySelector(".kt-reach__word"),
+    panel: item.querySelector(".kt-reach__panel"),
+  }));
+  if (parts.length < 2 || parts.some((p) => !p.word || !p.panel?.id)) return;
 
-  // The static word and description pairs become a vertical tab list and one panel slot.
-  const list = document.createElement("div");
-  list.className = "kt-reach__words";
-  list.setAttribute("role", "tablist");
-  list.setAttribute("aria-orientation", "vertical");
-  list.setAttribute("aria-label", "Channels");
-  const panels = document.createElement("div");
-  panels.className = "kt-reach__panels";
-  const tabs = [];
-  const descs = [];
-  items.forEach((it, i) => {
-    const word = it.querySelector(".kt-reach__word");
-    const desc = it.querySelector(".kt-reach__desc");
+  const buttons = parts.map((p) => {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "kt-reach__word";
-    b.id = `reach-tab-${i}`;
-    b.textContent = word.textContent;
-    b.setAttribute("role", "tab");
-    b.setAttribute("aria-controls", desc.id);
-    desc.setAttribute("role", "tabpanel");
-    desc.setAttribute("aria-labelledby", b.id);
-    desc.tabIndex = 0;
-    list.appendChild(b);
-    panels.appendChild(desc);
-    tabs.push(b);
-    descs.push(desc);
+    b.textContent = p.word.textContent.trim();
+    b.setAttribute("aria-controls", p.panel.id);
+    p.word.textContent = "";
+    p.word.appendChild(b);
+    return b;
   });
-  chan.textContent = "";
-  chan.append(list, panels);
 
-  let cur = 0;
-  function show(i) {
-    cur = i;
-    for (let j = 0; j < count; j++) {
-      const on = j === i;
-      tabs[j].setAttribute("aria-selected", on ? "true" : "false");
-      tabs[j].tabIndex = on ? 0 : -1;
-      descs[j].classList.toggle("is-on", on);
-      imgs[j].classList.toggle("is-on", on);
-      descs[j].inert = !on;
-      if (on) imgs[j].removeAttribute("aria-hidden");
-      else imgs[j].setAttribute("aria-hidden", "true");
-    }
+  let cur = Math.max(
+    0,
+    parts.findIndex((p) => p.item.classList.contains("is-on")),
+  );
+  function choose(n) {
+    cur = n;
+    parts.forEach((p, i) => {
+      const on = i === n;
+      p.item.classList.toggle("is-on", on);
+      buttons[i].setAttribute("aria-expanded", on ? "true" : "false");
+      p.panel.inert = !on;
+    });
   }
-  show(0);
+  choose(cur);
 
-  // One pass through the words and back to the first, only while 40% visible, paused on hover and
-  // focus, stopped for good by the first choice or any touch in the section, never under reduced
-  // motion.
-  let stopped = false;
-  let timer = null;
-  let steps = 0;
-  let visible = false;
-  let hover = false;
-  let focus = false;
-  let io = null;
-  function stop() {
-    stopped = true;
-    clearTimeout(timer);
-    timer = null;
-    io?.disconnect();
-    io = null;
-  }
-  function schedule() {
-    clearTimeout(timer);
-    timer = null;
-    if (stopped || !visible || hover || focus) return;
-    timer = setTimeout(() => {
-      timer = null;
-      steps += 1;
-      show((cur + 1) % count);
-      if (steps >= count) {
-        stop();
-        return;
-      }
-      schedule();
-    }, 5000);
-  }
-
-  // Mouse hover selects, as on Decagon's channel words: real movement over a word arms a 70ms
-  // intent delay (cancelled if the pointer leaves first) and the word stays lit when the pointer
-  // leaves. Hover does nothing while keyboard focus is inside the section, so the focused word and
-  // the selected word cannot disagree.
-  let intent = null;
-  let intentFor = -1;
+  // A mouse over a word chooses it at once, where the words stand beside the photograph. Only real
+  // movement counts: a word the page scrolls under a pointer that has not moved is not chosen (the
+  // reference chooses then).
+  const wide = window.matchMedia("(min-width: 960px)");
   let lastX = null;
   let lastY = null;
-  function cancelIntent() {
-    clearTimeout(intent);
-    intent = null;
-    intentFor = -1;
-  }
-  function keyboardFocusInside() {
-    const a = document.activeElement;
-    if (!a || !sec.contains(a)) return false;
-    try {
-      return a.matches(":focus-visible");
-    } catch {
-      return false;
-    }
-  }
-  // Only movement of the pointer itself counts: a word scrolling under a parked pointer does not.
-  function moved(e) {
-    const m = lastX === null || e.screenX !== lastX || e.screenY !== lastY;
-    lastX = e.screenX;
-    lastY = e.screenY;
-    return m;
-  }
+  let real = false;
   window.addEventListener(
     "pointermove",
     (e) => {
-      if (e.pointerType === "mouse" && tabs.indexOf(e.target) < 0) moved(e);
-    },
-    true,
-  );
-  window.addEventListener("blur", cancelIntent);
-  window.addEventListener(
-    "pointerdown",
-    (e) => {
-      if (e.pointerType !== "mouse") cancelIntent();
-    },
-    true,
-  );
-  sec.addEventListener("focusin", () => {
-    if (keyboardFocusInside()) cancelIntent();
-  });
-  tabs.forEach((b, i) => {
-    b.addEventListener("click", () => {
-      cancelIntent();
-      stop();
-      show(i);
-    });
-    b.addEventListener("pointermove", (e) => {
       if (e.pointerType !== "mouse") return;
-      if (!moved(e)) return;
-      if (i === cur || keyboardFocusInside()) {
-        cancelIntent();
-        return;
-      }
-      if (intentFor === i) return;
-      cancelIntent();
-      intentFor = i;
-      intent = setTimeout(() => {
-        intent = null;
-        intentFor = -1;
-        if (keyboardFocusInside()) return;
-        stop();
-        show(i);
-      }, 70);
-    });
-    b.addEventListener("pointerleave", (e) => {
-      if (e.pointerType === "mouse" && intentFor === i) cancelIntent();
-    });
-  });
-  list.addEventListener("keydown", (e) => {
-    let n = null;
-    let from = tabs.indexOf(e.target);
-    if (from < 0) from = cur;
-    if (e.key === "ArrowDown" || e.key === "ArrowRight") n = (from + 1) % count;
-    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") n = (from + count - 1) % count;
-    else if (e.key === "Home") n = 0;
-    else if (e.key === "End") n = count - 1;
-    if (n === null) return;
-    e.preventDefault();
-    cancelIntent();
-    stop();
-    show(n);
-    tabs[n].focus();
-  });
-
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (reduce || !("IntersectionObserver" in window)) {
-    stopped = true;
-    return;
-  }
-  const grid = sec.querySelector(".kt-reach__grid");
-  grid.addEventListener("mouseenter", () => {
-    hover = true;
-    schedule();
-  });
-  grid.addEventListener("mouseleave", () => {
-    hover = false;
-    schedule();
-  });
-  sec.addEventListener("focusin", () => {
-    focus = true;
-    schedule();
-  });
-  sec.addEventListener("focusout", (e) => {
-    if (e.relatedTarget && sec.contains(e.relatedTarget)) return;
-    focus = false;
-    schedule();
-  });
-  sec.addEventListener("pointerdown", (e) => {
-    if (e.pointerType !== "mouse") stop();
-  });
-  io = new IntersectionObserver(
-    (entries) => {
-      for (const en of entries) visible = en.isIntersecting && en.intersectionRatio >= 0.4;
-      if (stopped) return;
-      schedule();
+      real = lastX === null || e.screenX !== lastX || e.screenY !== lastY;
+      lastX = e.screenX;
+      lastY = e.screenY;
     },
-    { threshold: [0, 0.2, 0.4, 0.6] },
+    true,
   );
-  io.observe(grid);
+  parts.forEach((p, i) => {
+    p.word.addEventListener("pointermove", (e) => {
+      if (e.pointerType === "mouse" && real && wide.matches && i !== cur) choose(i);
+    });
+    buttons[i].addEventListener("click", () => {
+      if (i !== cur) choose(i);
+    });
+    buttons[i].addEventListener("keydown", (e) => {
+      const count = buttons.length;
+      let n = null;
+      if (e.key === "ArrowDown" || e.key === "ArrowRight") n = (i + 1) % count;
+      else if (e.key === "ArrowUp" || e.key === "ArrowLeft") n = (i + count - 1) % count;
+      else if (e.key === "Home") n = 0;
+      else if (e.key === "End") n = count - 1;
+      if (n === null) return;
+      e.preventDefault();
+      choose(n);
+      buttons[n].focus();
+    });
+  });
 })();
 
 /* The closing: the sunrise rises into view */
@@ -712,4 +818,42 @@
     );
     io.observe(el);
   }
+})();
+
+/* Steps: the label of the block that crosses the middle of the window is the current one, as on
+   Granola's steps (one IntersectionObserver whose root margin is the window's middle line). The
+   lines under the labels fill by CSS alone where the browser has scroll timelines (steps.css). A tap
+   on a label is an ordinary link to its block; the observer is ignored for 900ms after it, as
+   Granola's is, so the labels it passes on the way do not flicker. */
+(() => {
+  const sec = document.getElementById("what");
+  if (!sec || !("IntersectionObserver" in window)) return;
+  const blocks = Array.from(sec.querySelectorAll(".kt-steps__block"));
+  const links = Array.from(sec.querySelectorAll(".kt-steps__link"));
+  if (!blocks.length || links.length !== blocks.length) return;
+  let mutedUntil = 0;
+  const choose = (n) => {
+    links.forEach((link, i) => {
+      if (i === n) link.setAttribute("aria-current", "step");
+      else link.removeAttribute("aria-current");
+    });
+  };
+  choose(0);
+  sec.classList.add("js");
+  const io = new IntersectionObserver(
+    (entries) => {
+      if (performance.now() < mutedUntil) return;
+      for (const e of entries) {
+        if (e.isIntersecting) choose(blocks.indexOf(e.target));
+      }
+    },
+    { rootMargin: "-50% 0px -50% 0px", threshold: 0 },
+  );
+  for (const block of blocks) io.observe(block);
+  links.forEach((link, i) => {
+    link.addEventListener("click", () => {
+      choose(i);
+      mutedUntil = performance.now() + 900;
+    });
+  });
 })();

@@ -1,0 +1,13 @@
+Generate five pictures with the image generation tool and save them in the current folder as PNG files named exactly field-1.png, field-2.png, field-3.png, field-4.png and field-5.png. Each is landscape, 1536x1024. Do not write any other file.
+
+All five are soft backgrounds that will sit, slightly blurred, behind white cards on a website. Each is a real photograph of nothing but sky and thin cloud, looking upward, at a different moment of the hour around sunrise. Each fills the frame evenly, is calm and low in contrast, softly detailed, with no single focal point and nothing important anywhere. Natural, gentle colour as a good camera records it: never a blazing sunset, never neon, never oversaturated, no sun disc, no lens flare, no glow effects, no HDR look. The pictures belong to no particular place: no land, no horizon line, no sea, no trees, no palms, no buildings, no birds, no aircraft, no wires. No people, no text, no logos, no watermarks.
+
+field-1.png: a clear pale morning blue sky with a thin veil of high cloud drawn in a few faint soft streaks. Mostly blue, light and airy.
+
+field-2.png: a soft peach and apricot sky just after first light, a smooth haze with faint, wide, blurred cloud shapes, easing to warm cream toward the bottom. Pale, not orange.
+
+field-3.png: the sky a few minutes before dawn: a quiet lilac-grey with a faint rose warmth low in the frame and a few soft, flat cloud bands, muted and cool.
+
+field-4.png: a pale warm gold morning mist seen from inside it: almost featureless, cream to soft gold, with the faintest brighter area toward the upper right. Very low contrast.
+
+field-5.png: high, fine, rippled cloud, like fish scales, softly lit from below in dusty rose and pale pink against a pale blue-grey sky. Soft and muted, not vivid.

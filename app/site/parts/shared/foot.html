@@ -1,18 +1,46 @@
 <footer class="kt-foot">
   <div class="wrap">
-    <div class="kt-foot__row">
-      <a class="kt-foot__brand" href="@@href:home@@" aria-label="Ambaron home">Ambaron</a>
-      <nav aria-label="Footer">
-        <a href="@@href:home#what@@">Product</a>
-        <a href="@@href:home#reach@@">Channels</a>
-        <a href="@@href:pricing@@">Pricing</a>
-        <a href="@@href:calculator@@"<!--@if calculator--> aria-current="page"<!--@end-->>Out-the-door calculator</a>
-        <a href="@@href:terms@@"<!--@if terms--> aria-current="page"<!--@end-->>Terms</a>
-        <a href="@@href:privacy@@"<!--@if privacy--> aria-current="page"<!--@end-->>Privacy</a>
-      </nav>
-    </div>
-    <div class="kt-foot__base">
-      <p class="kt-foot__legal">© 2026 Ambaron.<!--@if examples--> <span class="kt-foot__examples">All vehicle listings, messages, quotes and deal sheets shown on this page are illustrative examples.</span><!--@end--></p>
+    <nav class="kt-foot__grid" aria-label="Footer">
+      <div class="kt-foot__col">
+        <h2 class="kt-foot__k">Product</h2>
+        <ul>
+          <li><a href="@@href:home#what@@">How it works</a></li>
+          <li><a href="@@href:home#sheet@@">Buying Pass</a></li>
+          <li><a href="@@href:home#reach@@">Channels</a></li>
+        </ul>
+      </div>
+      <div class="kt-foot__col">
+        <h2 class="kt-foot__k">Pricing</h2>
+        <ul>
+          <li><a href="@@href:pricing@@"<!--@if pricing--> aria-current="page"<!--@end-->>Plans</a></li>
+          <li><a href="@@href:calculator@@"<!--@if calculator--> aria-current="page"<!--@end-->>Out-the-door calculator</a></li>
+        </ul>
+      </div>
+      <div class="kt-foot__col">
+        <h2 class="kt-foot__k">Account</h2>
+        <ul>
+<!--@if !signed-in-->
+          <li><a href="@@href:signin@@"<!--@if signin--> aria-current="page"<!--@end-->>Log in</a></li>
+          <li><a href="@@href:start@@">Get started</a></li>
+<!--@end-->
+<!--@if signed-in-->
+          <li><a href="@@href:account@@"<!--@if account--> aria-current="page"<!--@end-->>Your account</a></li>
+<!--@end-->
+        </ul>
+      </div>
+      <div class="kt-foot__col">
+        <h2 class="kt-foot__k">Legal</h2>
+        <ul>
+          <li><a href="@@href:terms@@"<!--@if terms--> aria-current="page"<!--@end-->>Terms</a></li>
+          <li><a href="@@href:privacy@@"<!--@if privacy--> aria-current="page"<!--@end-->>Privacy</a></li>
+        </ul>
+      </div>
+    </nav>
+    <div class="kt-foot__bottom">
+      <a class="kt-foot__mark" href="@@href:home@@" aria-label="Ambaron home"><span>Ambaron</span></a>
+      <div class="kt-foot__base">
+        <p class="kt-foot__legal">© 2026 Ambaron.<!--@if examples--> <span class="kt-foot__examples">All vehicle listings, messages, quotes and deal sheets shown on this page are illustrative examples.</span><!--@end--></p>
+      </div>
     </div>
   </div>
 </footer>
