@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { claimGoogleCode, recordGoogleQuestion } from "../account/google-connect.js";
 import { claimSignUpWithTime, isSignUpCode, SIGNUP_CODE_SHAPE } from "../account/signups.js";
 import { listFromClaim, lockCap, mayJoinAtClaim } from "../account/waitlist.js";
 import { DefiniteFailure, type MessagingAdapter, RecipientOptedOut } from "../channels/types.js";
@@ -213,16 +214,45 @@ export class Router {
     }
     const now = this.deps.clock.now();
     const dedupeKey = dedupeKeyOf(input);
-    const stored = await systemRun(this.deps.db, async (tx): Promise<Stored> => {
+    const stored = await this.store(input, now, dedupeKey);
+    if (stored.status === "to_answer") {
+      const answered = await this.answerStranger(stored);
+      return stored.waitlisted
+        ? { status: "turned_away", answered, waitlisted: true }
+        : { status: "turned_away", answered };
+    }
+    if (stored.status === "accepted") {
+      await this.deps.queue.enqueue({ eventId: stored.eventId, customerId: stored.customerId });
+    }
+    return stored;
+  }
+
+  /** Stores the event in one owner-role transaction, or settles what it is instead. */
+  private async store(input: InboundEvent, now: Date, dedupeKey: string): Promise<Stored> {
+    try {
+      return await this.storeOnce(input, now, dedupeKey);
+    } catch (error) {
+      if (error instanceof DuplicateUsedACode) {
+        return { status: "duplicate" };
+      }
+      throw error;
+    }
+  }
+
+  private async storeOnce(input: InboundEvent, now: Date, dedupeKey: string): Promise<Stored> {
+    return systemRun(this.deps.db, async (tx): Promise<Stored> => {
       // Who a text is from is settled before anything of it is stored: a text from a
       // number that has not signed up leaves no event and none of its words.
       let texter: string | undefined;
+      // The Google account whose code the text carried and used up, if any (src/account/google-connect.ts).
+      let google: string | undefined;
       if (input.type === "message.received") {
         const who = await this.whoTexted(tx, input, now);
         if (who.customerId === undefined) {
           return this.turnAway(tx, input, now, who.none === "waitlisted");
         }
         texter = who.customerId;
+        google = who.google;
       }
       // A dealer's email likewise: mail to an address that is no thread's leaves nothing.
       if (input.type === "dealer.message") {
@@ -254,9 +284,14 @@ export class Router {
       // No deadlock: an ingest takes its locks in one order (the phone lock in whoTexted, for a
       // text with a word of a code's shape the cap's lock after it and before any sign-up's row,
       // this one, then the insert, which can wait only on a concurrent insert of the same dedupe
-      // key and, for the foreign key, on the customer's row); no other code takes a phone: or
-      // arrival: key, and code that holds the cap's lock (src/account/waitlist.ts) waits on
-      // neither; so nothing an ingest waits on can be waiting on an ingest.
+      // key and, for the foreign key, on the customer's row); a text from someone who is already
+      // a customer takes no phone lock, only the cap's lock when it has a word of a code's shape,
+      // so it keeps the same order; no other code takes a phone: or arrival: key, and code that
+      // holds the cap's lock (src/account/waitlist.ts) waits on neither; so nothing an ingest
+      // waits on can be waiting on an ingest. Recording a Google account's question after the
+      // insert is one conditional update of its row, under neither the Google accounts' lock nor
+      // the buyer's: it can wait only on another writer of that row, and no writer of a Google
+      // account's row takes the cap's lock after writing it or waits on a phone: or arrival: key.
       const arrivalOf = texter ?? claimedCustomer(event);
       if (arrivalOf !== undefined) {
         await lockArrival(tx, arrivalOf);
@@ -284,7 +319,21 @@ export class Router {
         .onConflictDoNothing({ target: events.dedupeKey })
         .returning({ id: events.id });
       if (!stored) {
+        if (google !== undefined) {
+          // A second delivery of a text already stored used up a Google account's code that the
+          // first did not: undone whole, so a repeat uses up nothing and asks nothing.
+          throw new DuplicateUsedACode();
+        }
         return { status: "duplicate" };
+      }
+      if (google !== undefined && texter !== undefined) {
+        // The event's id is known only now. The question itself is the gate's to send.
+        await recordGoogleQuestion(tx, {
+          accountId: google,
+          customerId: texter,
+          eventId: stored.id,
+          now,
+        });
       }
       const customerId = texter ?? (await this.resolveCustomer(tx, event));
       if (!customerId) {
@@ -298,16 +347,6 @@ export class Router {
       await tx.update(events).set({ customerId }).where(eq(events.id, stored.id));
       return { status: "accepted", eventId: stored.id, customerId };
     });
-    if (stored.status === "to_answer") {
-      const answered = await this.answerStranger(stored);
-      return stored.waitlisted
-        ? { status: "turned_away", answered, waitlisted: true }
-        : { status: "turned_away", answered };
-    }
-    if (stored.status === "accepted") {
-      await this.deps.queue.enqueue({ eventId: stored.eventId, customerId: stored.customerId });
-    }
-    return stored;
   }
 
   /**
@@ -315,23 +354,31 @@ export class Router {
    * turned away. A number becomes a customer's here, in the same transaction that uses up
    * the buyer's sign-up code, so the buyer never has an account without their sign-up's email or a
    * used code without an account. A customer who already exists is never turned away, signed up or not.
+   *
+   * `google` is the Google account whose code the text used up (src/account/google-connect.ts):
+   * the code a signed-in Google account with no phone yet is shown. A stranger's text uses it as
+   * any sign-up's code; a customer's text is looked at for that kind of code alone, and it makes
+   * nothing and changes nothing on their card. Either way the phone is then asked to say YES.
    */
   private async whoTexted(
     tx: Tx,
     message: Message,
     now: Date,
-  ): Promise<{ customerId: string; none?: never } | { customerId?: never; none: NoCustomer }> {
+  ): Promise<
+    | { customerId: string; google?: string | undefined; none?: never }
+    | { customerId?: never; none: NoCustomer }
+  > {
     const known = () => this.customerOf(tx, message.from);
     const already = await known();
     if (already) {
-      return { customerId: already };
+      return this.customerTexted(tx, already, message.body, now);
     }
     // Two first texts from one number can arrive together. They take turns here, so the
     // second finds the account the first one made, or the answer the first one was given.
     await lockKey(tx, `phone:${message.from}`);
     const made = await known();
     if (made) {
-      return { customerId: made };
+      return this.customerTexted(tx, made, message.body, now);
     }
     // The cap's lock before the claim changes the sign-up's row, in the one order every path
     // keeps (CAP_LOCK in src/account/waitlist.ts). Only a text with a word of a code's shape can
@@ -378,7 +425,32 @@ export class Router {
       customerId: customer.id,
       data: signUp ? { email: signUp.email, email_verified: false } : {},
     });
-    return { customerId: customer.id };
+    return { customerId: customer.id, google: signUp?.googleAccountId ?? undefined };
+  }
+
+  /**
+   * A text from someone who is already a customer: its code-shaped words are tried as a Google
+   * account's code only, under the cap's lock as any claim of a sign-up's row is. A typed
+   * sign-up's code stays unused and nothing on the card is replaced.
+   */
+  private async customerTexted(
+    tx: Tx,
+    customerId: string,
+    body: string,
+    now: Date,
+  ): Promise<{ customerId: string; google?: string | undefined }> {
+    const tried = this.codesTried(body);
+    if (tried.length === 0) {
+      return { customerId };
+    }
+    await lockCap(tx);
+    for (const candidate of tried) {
+      const google = await claimGoogleCode(tx, candidate, now);
+      if (google) {
+        return { customerId, google };
+      }
+    }
+    return { customerId };
   }
 
   /**
@@ -438,7 +510,10 @@ export class Router {
     tx: Tx,
     body: string,
     now: Date,
-  ): Promise<{ email: string; createdAt: Date; holdsPlace: boolean } | undefined> {
+  ): Promise<
+    | { email: string; createdAt: Date; holdsPlace: boolean; googleAccountId: string | null }
+    | undefined
+  > {
     for (const candidate of this.codesTried(body)) {
       const claimed = await claimSignUpWithTime(tx, candidate, now);
       if (claimed) {
@@ -760,6 +835,14 @@ function claimedCustomer(event: InboundEvent): string | undefined {
     case "billing.changed":
       return event.customerId;
   }
+}
+
+/**
+ * Thrown inside ingest's transaction to undo it when a repeat of a stored text used up a Google
+ * account's code; caught at once and answered as any repeat. Never leaves the router.
+ */
+class DuplicateUsedACode extends Error {
+  override readonly name = "DuplicateUsedACode";
 }
 
 /**

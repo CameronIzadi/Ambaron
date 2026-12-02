@@ -1,5 +1,6 @@
 import type { Handler, Hono } from "hono";
 import { GoogleFlow, googleDoor } from "./account/google.js";
+import { googleConnectGate } from "./account/google-connect.js";
 import type { GoogleDoor } from "./account/google-types.js";
 import { helpGate } from "./account/help.js";
 import { Account } from "./account/service.js";
@@ -735,6 +736,7 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
   // In this order: a buyer must always be able to stop, so the opt-out words are read before
   // the allowance can hold a text back (docs/billing.md, rule 4).
   const gateDeps = { outbox, clock, config };
+  const googleGate = googleConnectGate({ ...gateDeps, db });
   // The welcome comes after the opt-out words, so "stop" as a first text is not welcomed, and
   // before the allowance, so the first text is welcomed whatever the month's count says.
   const gates: readonly MessageGate[] = overrides.gates ?? [
@@ -742,8 +744,15 @@ export function createAmbaron(config: Config, overrides: Overrides = {}): Ambaro
     // Buying Pass they were not told while Ambaron was silent or asleep (docs/pass.md, rule 14).
     heldNoticesGate({ ...gateDeps, db, settings: config }),
     optOutGate({ ...gateDeps, db }),
-    ...(overrides.welcome === false ? [] : [welcomeGate(gateDeps)]),
+    // The welcome asks the Google gate itself when it handles the sign-up text alone, so the
+    // question on the phone follows the welcome and the contact card.
+    ...(overrides.welcome === false ? [] : [welcomeGate(gateDeps, googleGate)]),
     helpGate(gateDeps),
+    // The question that names a Google account whose code the buyer's text carried, and the YES
+    // that ties it (src/account/google-connect.ts). Before the pass's end gate, so that when both
+    // questions are open a YES answers the Google one: it is the newer in every real case, since
+    // it is asked of the very text the buyer sent from the website's page minutes before.
+    googleGate,
     // The buyer's YES or NO to the question before a Buying Pass ends: before the allowance, so a
     // buyer past their month's messages can still end a pass (docs/pass.md).
     passEndGate({
