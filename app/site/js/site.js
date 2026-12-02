@@ -328,51 +328,89 @@
   show(0, false, false);
 })();
 
-/* The deal sheet: its changed lines sweep in and the glow behind it lights once it is in view */
+/* The Buying Pass panel, after Decagon's dark platform card (its own inline scripts, read
+   2026-12-02). The line between the steps fills with the scroll, from when its top enters the
+   bottom of the window until its bottom leaves the top, and a step's mark lights when the fill
+   reaches the mark's middle. From 960px each scene's glow and cards drift apart as the page
+   scrolls: the cards 27px and the glow -10px for each half window the scene sits above the
+   window's middle, eased by 0.12 a frame, and only while the scene is within 200px of the
+   window. The scenes' parts and the deal sheet's lines play through "Scenes" above. */
 (() => {
   const sec = document.getElementById("sheet");
   if (!sec) return;
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const panel = sec.querySelector(".kt-sheet__panel");
-  const win = sec.querySelector(".kt-sheet__win");
-  const glow = sec.querySelector(".kt-sheet__glow");
-  if (!panel || !win) return;
+  const steps = sec.querySelector(".kt-sheet__steps");
+  const fill = sec.querySelector(".kt-sheet__fill");
+  if (!steps || !fill) return;
+  const marks = Array.from(sec.querySelectorAll(".kt-sheet__mark"));
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const wide = window.matchMedia("(min-width: 960px)");
   sec.classList.add("js");
 
-  let played = false;
-  let mo = null;
-  let io = null;
-  function play() {
-    if (played) return;
-    played = true;
-    win.classList.add("kt-play");
-    glow?.classList.add("kt-lit");
-    // Whichever trigger fired, both stop watching.
-    mo?.disconnect();
-    io?.disconnect();
+  const layers = [];
+  for (const scene of sec.querySelectorAll(".kt-sheet__scene")) {
+    const glow = scene.querySelector(".kt-sheet__glow");
+    const stage = scene.querySelector(".kt-sheet__stage");
+    const near = { on: false };
+    if (glow) layers.push({ el: glow, per: -10, scene, near, now: 0 });
+    if (stage) layers.push({ el: stage, per: 27, scene, near, now: 0 });
   }
 
-  if (!("IntersectionObserver" in window)) {
-    play();
-    return;
+  function drawLine() {
+    const box = steps.getBoundingClientRect();
+    const h = window.innerHeight;
+    const share = still.matches ? 1 : Math.max(0, Math.min(1, (h - box.top) / (h + box.height)));
+    fill.style.transform = `scaleY(${share})`;
+    const reach = share * box.height;
+    for (const mark of marks) {
+      const at = mark.getBoundingClientRect();
+      mark.classList.toggle("is-lit", reach >= at.top - box.top + at.height / 2);
+    }
   }
-  if (panel.classList.contains("rv-in")) {
-    play();
-    return;
+
+  let frame = 0;
+  function draw() {
+    frame = 0;
+    drawLine();
+    const moving = wide.matches && !still.matches;
+    let again = false;
+    for (const layer of layers) {
+      let aim = 0;
+      if (moving && layer.near.on) {
+        const box = layer.scene.getBoundingClientRect();
+        const half = window.innerHeight / 2;
+        const by = (half - (box.top + box.height / 2)) / half;
+        aim = Math.max(-150, Math.min(150, by * layer.per));
+      }
+      layer.now += (aim - layer.now) * 0.12;
+      if (Math.abs(aim - layer.now) < 0.05) layer.now = aim;
+      layer.el.style.transform =
+        layer.now === 0 ? "" : `translate3d(0, ${layer.now.toFixed(2)}px, 0)`;
+      if (layer.now !== aim) again = true;
+    }
+    if (again) frame = requestAnimationFrame(draw);
   }
-  if ("MutationObserver" in window) {
-    mo = new MutationObserver(() => {
-      if (panel.classList.contains("rv-in")) play();
-    });
-    mo.observe(panel, { attributes: true, attributeFilter: ["class"] });
+  function ask() {
+    if (!frame) frame = requestAnimationFrame(draw);
   }
-  io = new IntersectionObserver(
-    (entries) => {
-      if (entries[0]?.isIntersecting) play();
-    },
-    { threshold: 0.25 },
-  );
-  io.observe(win);
+
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const layer = layers.find((l) => l.scene === e.target);
+          if (layer) layer.near.on = e.isIntersecting;
+        }
+        ask();
+      },
+      { rootMargin: "200px 0px" },
+    );
+    for (const scene of sec.querySelectorAll(".kt-sheet__scene")) io.observe(scene);
+  }
+  window.addEventListener("scroll", ask, { passive: true });
+  window.addEventListener("resize", ask);
+  wide.addEventListener?.("change", ask);
+  still.addEventListener?.("change", ask);
+  ask();
 })();
 
 /* The statement fills with ink as it scrolls, and the figures' top rules draw in */
@@ -479,226 +517,81 @@
   window.addEventListener("scroll", onScroll, { passive: true });
 })();
 
-/* The channel words: they become tabs that change on hover, with one photograph at a time */
+/* The channel words choose on hover, as Decagon's do (study 7), and on a click, a tap or the arrow
+   keys. Each word becomes a button that opens its own line and photograph; one is open at a time, the
+   last chosen stays when the pointer leaves, and nothing advances by itself. */
 (() => {
   const sec = document.getElementById("reach");
   if (!sec) return;
-  sec.classList.add("js");
-  const chan = sec.querySelector(".kt-reach__chan");
-  const items = Array.from(sec.querySelectorAll(".kt-reach__item"));
-  const imgs = Array.from(sec.querySelectorAll(".kt-reach__img"));
-  const whole = items.every(
-    (it) => it.querySelector(".kt-reach__word") && it.querySelector(".kt-reach__desc"),
-  );
-  const count = items.length;
-  if (!chan || count < 2 || imgs.length !== count || !whole) return;
+  const parts = Array.from(sec.querySelectorAll(".kt-reach__item"), (item) => ({
+    item,
+    word: item.querySelector(".kt-reach__word"),
+    panel: item.querySelector(".kt-reach__panel"),
+  }));
+  if (parts.length < 2 || parts.some((p) => !p.word || !p.panel?.id)) return;
 
-  // The static word and description pairs become a vertical tab list and one panel slot.
-  const list = document.createElement("div");
-  list.className = "kt-reach__words";
-  list.setAttribute("role", "tablist");
-  list.setAttribute("aria-orientation", "vertical");
-  list.setAttribute("aria-label", "Channels");
-  const panels = document.createElement("div");
-  panels.className = "kt-reach__panels";
-  const tabs = [];
-  const descs = [];
-  items.forEach((it, i) => {
-    const word = it.querySelector(".kt-reach__word");
-    const desc = it.querySelector(".kt-reach__desc");
+  const buttons = parts.map((p) => {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "kt-reach__word";
-    b.id = `reach-tab-${i}`;
-    b.textContent = word.textContent;
-    b.setAttribute("role", "tab");
-    b.setAttribute("aria-controls", desc.id);
-    desc.setAttribute("role", "tabpanel");
-    desc.setAttribute("aria-labelledby", b.id);
-    desc.tabIndex = 0;
-    list.appendChild(b);
-    panels.appendChild(desc);
-    tabs.push(b);
-    descs.push(desc);
+    b.textContent = p.word.textContent.trim();
+    b.setAttribute("aria-controls", p.panel.id);
+    p.word.textContent = "";
+    p.word.appendChild(b);
+    return b;
   });
-  chan.textContent = "";
-  chan.append(list, panels);
 
-  let cur = 0;
-  function show(i) {
-    cur = i;
-    for (let j = 0; j < count; j++) {
-      const on = j === i;
-      tabs[j].setAttribute("aria-selected", on ? "true" : "false");
-      tabs[j].tabIndex = on ? 0 : -1;
-      descs[j].classList.toggle("is-on", on);
-      imgs[j].classList.toggle("is-on", on);
-      descs[j].inert = !on;
-      if (on) imgs[j].removeAttribute("aria-hidden");
-      else imgs[j].setAttribute("aria-hidden", "true");
-    }
+  let cur = Math.max(
+    0,
+    parts.findIndex((p) => p.item.classList.contains("is-on")),
+  );
+  function choose(n) {
+    cur = n;
+    parts.forEach((p, i) => {
+      const on = i === n;
+      p.item.classList.toggle("is-on", on);
+      buttons[i].setAttribute("aria-expanded", on ? "true" : "false");
+      p.panel.inert = !on;
+    });
   }
-  show(0);
+  choose(cur);
 
-  // One pass through the words and back to the first, only while 40% visible, paused on hover and
-  // focus, stopped for good by the first choice or any touch in the section, never under reduced
-  // motion.
-  let stopped = false;
-  let timer = null;
-  let steps = 0;
-  let visible = false;
-  let hover = false;
-  let focus = false;
-  let io = null;
-  function stop() {
-    stopped = true;
-    clearTimeout(timer);
-    timer = null;
-    io?.disconnect();
-    io = null;
-  }
-  function schedule() {
-    clearTimeout(timer);
-    timer = null;
-    if (stopped || !visible || hover || focus) return;
-    timer = setTimeout(() => {
-      timer = null;
-      steps += 1;
-      show((cur + 1) % count);
-      if (steps >= count) {
-        stop();
-        return;
-      }
-      schedule();
-    }, 5000);
-  }
-
-  // Mouse hover selects, as on Decagon's channel words: real movement over a word arms a 70ms
-  // intent delay (cancelled if the pointer leaves first) and the word stays lit when the pointer
-  // leaves. Hover does nothing while keyboard focus is inside the section, so the focused word and
-  // the selected word cannot disagree.
-  let intent = null;
-  let intentFor = -1;
+  // A mouse over a word chooses it at once, where the words stand beside the photograph. Only real
+  // movement counts: a word the page scrolls under a pointer that has not moved is not chosen (the
+  // reference chooses then).
+  const wide = window.matchMedia("(min-width: 960px)");
   let lastX = null;
   let lastY = null;
-  function cancelIntent() {
-    clearTimeout(intent);
-    intent = null;
-    intentFor = -1;
-  }
-  function keyboardFocusInside() {
-    const a = document.activeElement;
-    if (!a || !sec.contains(a)) return false;
-    try {
-      return a.matches(":focus-visible");
-    } catch {
-      return false;
-    }
-  }
-  // Only movement of the pointer itself counts: a word scrolling under a parked pointer does not.
-  function moved(e) {
-    const m = lastX === null || e.screenX !== lastX || e.screenY !== lastY;
-    lastX = e.screenX;
-    lastY = e.screenY;
-    return m;
-  }
+  let real = false;
   window.addEventListener(
     "pointermove",
     (e) => {
-      if (e.pointerType === "mouse" && tabs.indexOf(e.target) < 0) moved(e);
-    },
-    true,
-  );
-  window.addEventListener("blur", cancelIntent);
-  window.addEventListener(
-    "pointerdown",
-    (e) => {
-      if (e.pointerType !== "mouse") cancelIntent();
-    },
-    true,
-  );
-  sec.addEventListener("focusin", () => {
-    if (keyboardFocusInside()) cancelIntent();
-  });
-  tabs.forEach((b, i) => {
-    b.addEventListener("click", () => {
-      cancelIntent();
-      stop();
-      show(i);
-    });
-    b.addEventListener("pointermove", (e) => {
       if (e.pointerType !== "mouse") return;
-      if (!moved(e)) return;
-      if (i === cur || keyboardFocusInside()) {
-        cancelIntent();
-        return;
-      }
-      if (intentFor === i) return;
-      cancelIntent();
-      intentFor = i;
-      intent = setTimeout(() => {
-        intent = null;
-        intentFor = -1;
-        if (keyboardFocusInside()) return;
-        stop();
-        show(i);
-      }, 70);
-    });
-    b.addEventListener("pointerleave", (e) => {
-      if (e.pointerType === "mouse" && intentFor === i) cancelIntent();
-    });
-  });
-  list.addEventListener("keydown", (e) => {
-    let n = null;
-    let from = tabs.indexOf(e.target);
-    if (from < 0) from = cur;
-    if (e.key === "ArrowDown" || e.key === "ArrowRight") n = (from + 1) % count;
-    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") n = (from + count - 1) % count;
-    else if (e.key === "Home") n = 0;
-    else if (e.key === "End") n = count - 1;
-    if (n === null) return;
-    e.preventDefault();
-    cancelIntent();
-    stop();
-    show(n);
-    tabs[n].focus();
-  });
-
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (reduce || !("IntersectionObserver" in window)) {
-    stopped = true;
-    return;
-  }
-  const grid = sec.querySelector(".kt-reach__grid");
-  grid.addEventListener("mouseenter", () => {
-    hover = true;
-    schedule();
-  });
-  grid.addEventListener("mouseleave", () => {
-    hover = false;
-    schedule();
-  });
-  sec.addEventListener("focusin", () => {
-    focus = true;
-    schedule();
-  });
-  sec.addEventListener("focusout", (e) => {
-    if (e.relatedTarget && sec.contains(e.relatedTarget)) return;
-    focus = false;
-    schedule();
-  });
-  sec.addEventListener("pointerdown", (e) => {
-    if (e.pointerType !== "mouse") stop();
-  });
-  io = new IntersectionObserver(
-    (entries) => {
-      for (const en of entries) visible = en.isIntersecting && en.intersectionRatio >= 0.4;
-      if (stopped) return;
-      schedule();
+      real = lastX === null || e.screenX !== lastX || e.screenY !== lastY;
+      lastX = e.screenX;
+      lastY = e.screenY;
     },
-    { threshold: [0, 0.2, 0.4, 0.6] },
+    true,
   );
-  io.observe(grid);
+  parts.forEach((p, i) => {
+    p.word.addEventListener("pointermove", (e) => {
+      if (e.pointerType === "mouse" && real && wide.matches && i !== cur) choose(i);
+    });
+    buttons[i].addEventListener("click", () => {
+      if (i !== cur) choose(i);
+    });
+    buttons[i].addEventListener("keydown", (e) => {
+      const count = buttons.length;
+      let n = null;
+      if (e.key === "ArrowDown" || e.key === "ArrowRight") n = (i + 1) % count;
+      else if (e.key === "ArrowUp" || e.key === "ArrowLeft") n = (i + count - 1) % count;
+      else if (e.key === "Home") n = 0;
+      else if (e.key === "End") n = count - 1;
+      if (n === null) return;
+      e.preventDefault();
+      choose(n);
+      buttons[n].focus();
+    });
+  });
 })();
 
 /* The closing: the sunrise rises into view */
