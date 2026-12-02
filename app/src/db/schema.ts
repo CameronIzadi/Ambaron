@@ -313,6 +313,7 @@ export type RunStepKind = "context" | "model" | "model_set_aside" | "tool_result
  * handed back for each tool call, in order. Only what the model saw and said: sealed
  * values and approval links never reach the model, so they are never here. Rows are added
  * and never changed. None is written while the buyer has the use of their conversations off.
+ * Housekeeping deletes a step TRACE_KEPT_DAYS after it was written (src/agent/trace-sweep.ts).
  */
 export const runSteps = pgTable(
   "run_steps",
@@ -335,6 +336,8 @@ export const runSteps = pgTable(
   (t) => [
     uniqueIndex("run_steps_run_step").on(t.runId, t.step),
     index("run_steps_customer").on(t.customerId),
+    // For housekeeping's sweep of the steps past TRACE_KEPT_DAYS, oldest first.
+    index("run_steps_created").on(t.createdAt),
   ],
 );
 
