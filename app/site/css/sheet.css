@@ -605,7 +605,9 @@
 .kt-sheet .kt-sheet__k4 {
   --k: 4;
 }
-.kt-sheet .kt-sheet__scene--deal {
+/* The time is worked out on each line itself, where its --k is set. Declared on the scene, as it
+   was in round two, every line read the scene's own --k (none) and they were all struck at once. */
+.kt-sheet .kt-sheet__scene--deal [class*="kt-sheet__k"] {
   /* One line of the sheet a beat, 1.6s apart: the old figure is struck over 0.5s, held, and the new
      line opens under it over 0.6s; the whole sheet takes about 8s, the length of the sequence
      Granola's second step plays (measured on a recording, 2 December). Round two's took 3.8s. */
