@@ -120,7 +120,7 @@ After the rows are gone, everything about the buyer is dropped with no row left,
 - What the model provider keeps of requests (sent with `store: false`; its own retention is not established here).
 - The hosts' backups and logs: the database host's restore history and the server host's logs (ids and fixed words, no buyer's words).
 
-The privacy policy's draft (`/privacy`, "Deleting your account") says the data is gone from the running system at once and from backups and logs within 30 days: the hosts' to hold to, and counsel's to read. The delete page says the same before the button.
+The privacy policy's draft (`/privacy`, "Deleting your account") says the data is gone from the running system at once and from backups and logs within 30 days: the hosts' to hold to, and counsel's to read. The delete page says before the button that the account is closed at once, that the rows are deleted, usually in moments, and once the payment provider answers when it cannot be reached, and what is not deleted, as this section and "What is kept" list it.
 
 ## The ten tables, and who lifts them
 
