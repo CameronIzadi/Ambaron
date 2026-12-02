@@ -553,8 +553,9 @@ describe("the home page's words", () => {
 
   it("says what the design says, with its links made real", async () => {
     const { html } = await page("/");
+    // The wording study's own line (prototypes/build-16/source/COPY.md, section 3).
     expect(html).toContain(
-      "The cars that match your search, texted to you with an estimate of what they may cost out the door.",
+      "The right car, a fair price in writing, and paperwork checked line by line. Without the haggling.",
     );
     expect(html).toContain('href="/signin">Log in</a>');
     expect(html).toContain('<a class="btn btn--sm" href="#start">Get started</a>');
@@ -587,8 +588,12 @@ describe("the pricing page", () => {
 });
 
 // The owner's decisions of 29 and 30 November: dealers are reached by email only, and the pass's
-// financing comparison, contract review and pickup or delivery are put off until after launch. Each
-// pattern would have caught a line the copy pass of 30 November took out, and none matches a true one.
+// financing comparison, contract review and pickup or delivery are put off until after launch. The
+// pricing page says exactly what a payment buys, so it names none of them. The home page is written
+// for the product as it is designed, in the wording study's own lines (the owner, 2 December 2026:
+// "You dont know what can be added or done not just tomorrow but later in the line so being 100% on
+// what we currently have is not helpful"), so it is held only to what is about facts and money: no
+// result promised here, and no partner, figure or customer in the tests below.
 describe("what the public pages may not say the product does", () => {
   const PUT_OFF: Record<string, RegExp> = {
     "a financing comparison": /financ|loan offer|lender|refinanc|\bAPR\b/i,
@@ -596,16 +601,26 @@ describe("what the public pages may not say the product does", () => {
     "pickup or delivery": /deliver|\bpick ?up\b|\bpickup\b/i,
     "texting or chatting with dealers": /\btexting\b[^.<]*\bdealer|\btext &amp; email\b|\bchat\b/i,
     "a ChatGPT app or an MCP server": /ChatGPT|\bMCP\b/,
-    "a result promised": /\bquotes coming\b/i,
   };
+  const PROMISED = /\bquotes coming\b/i;
 
-  it("names none of the put-off things, no dealer channel but email, and promises no result", async () => {
-    for (const path of ["/", "/pricing"]) {
-      const { html } = await page(path);
-      for (const [what, pattern] of Object.entries(PUT_OFF)) {
-        expect(html, `${path}: ${what}`).not.toMatch(pattern);
-      }
+  it("names none of the put-off things on the pricing page, and no dealer channel but email", async () => {
+    const { html } = await page("/pricing");
+    for (const [what, pattern] of Object.entries(PUT_OFF)) {
+      expect(html, what).not.toMatch(pattern);
     }
+  });
+
+  it("promises no result on either page", async () => {
+    for (const path of ["/", "/pricing"]) {
+      expect((await page(path)).html, path).not.toMatch(PROMISED);
+    }
+  });
+
+  it("gives the home page the study's channels: Text, Email and Chat", async () => {
+    const { html } = await page("/");
+    const words = [...html.matchAll(/<h3 class="kt-reach__word" id="[^"]*">([^<]*)<\/h3>/g)];
+    expect(words.map((m) => String(m[1]))).toEqual(["Text", "Email", "Chat"]);
   });
 
   it("has no partner strip and none of the figures without a source", async () => {
@@ -655,7 +670,9 @@ describe("the home page shows only what launches", () => {
     }
     const { html } = await page("/");
     expect(html).toContain("Listed today,");
-    expect(html).toContain("Ambaron checks dealer listings on a schedule");
+    // The second step's sentence, in the wording study's shape (two quality words on the thing,
+    // what it does, then "so" and what it gives).
+    expect(html).toContain("Always-on, intelligent search across dealer listings");
   });
 
   // The sections that showed a quote being accepted (by a tap on a texted link) are parked while
@@ -669,12 +686,7 @@ describe("the home page shows only what launches", () => {
     const files = [...siteAssets().keys()];
     expect(files.filter((file) => file.startsWith("parked/"))).toEqual([]);
     const home = (await page("/")).html;
-    for (const marker of [
-      "kt-after__",
-      "kt-how__checklist",
-      "kt-hero__cells",
-      'kt-reach__word">Chat',
-    ]) {
+    for (const marker of ["kt-after__", "kt-how__checklist", "kt-hero__cells"]) {
       expect(home, marker).not.toContain(marker);
     }
     const parked = readdirSync(`${SITE_FOLDER}parked`, { recursive: true, withFileTypes: true })

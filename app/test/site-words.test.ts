@@ -176,17 +176,21 @@ describe("the blocks a page's code chooses", () => {
 });
 
 describe("the home page and the Buying Pass", () => {
+  // The owner, 2 December 2026, on a home page held to what is built today: "You are too honest
+  // and literal about things and it doesnt match the wording study." The pass is presented as
+  // part of the product, and the line that it is not on sale is the pricing page's, where a
+  // payment is described, and no longer the home page's.
   const LABEL = "The Buying Pass is not on sale yet. It opens first in Florida.";
 
-  it("labels the pass's work in each section that shows it, and the hero shows none of it", async () => {
+  it("presents the pass in the dark panel under its own name, with no not-on-sale label on the page", async () => {
     const html = await (await siteWith(undefined)).read("/");
+    expect(html).not.toContain(LABEL);
+    expect(words(html)).not.toMatch(/not on sale/i);
     const sections = [...html.matchAll(/<section class="([^"]*)"[\s\S]*?<\/section>/g)];
-    const labelled = sections
-      .filter((section) => section[0].includes(LABEL))
+    const named = sections
+      .filter((section) => section[0].includes(">Buying Pass<"))
       .map((section) => String(section[1]));
-    // The statement, the steps and the feature rows show the watch alone; the pass's work is in
-    // the dark panel and the channels section, each with the label.
-    expect(labelled).toEqual(["kt-sheet", "sec kt-reach"]);
+    expect(named).toEqual(["kt-sheet"]);
     const hero = sections.find((section) => String(section[1]) === "kt-hero")?.[0] ?? "";
     expect(hero).not.toBe("");
     expect(words(hero)).not.toMatch(/dealers?\b[^.]*\b(?:asked|quote)|written quotes|counter/i);
@@ -199,7 +203,7 @@ describe("the home page and the Buying Pass", () => {
     for (const [text, gone] of [
       [home, /under market|out the door, not white|Want written quotes|Asked three dealers/],
       [home, /comparable listings attached|exact with every number|answerable only to you/],
-      [home, /Listing radar|one-word reply|one you can trust|Always-on, intelligent search/],
+      [home, /Listing radar|one-word reply|one you can trust|across marketplaces/],
       [home, /To lock it in|before any deal or deposit|Ambaron understands the rest|6:42 AM/],
       [pricing, /Free until you send|join the waitlist for theirs|at any time|Keep coming/],
       [pricing, /keep coming|5x|Photo cards|ready to buy\./],
