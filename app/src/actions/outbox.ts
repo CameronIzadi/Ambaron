@@ -56,6 +56,7 @@ import {
 } from "../dealers/outgoing.js";
 import { type DealerOutreach, noOutreach } from "../dealers/outreach.js";
 import { dealerById, isSuppressed, reachOfDealer } from "../dealers/reach.js";
+import { isDealershipSender } from "../dealers/sender.js";
 import { threadById } from "../dealers/threads.js";
 import { storedCarCardLines } from "../estimate/listing.js";
 import { type FlagSettings, flagsLine, redFlags } from "../listings/flags.js";
@@ -252,6 +253,8 @@ export const DEALER_EMAIL_HELD = {
     "the email's thread is no longer bound to the buyer's live Buying Pass and its dealer's address, so the email was not sent",
   closingNote:
     "the closing note's thread was not closed by its pass's end alone, or the pass ended too long ago, so it was not sent",
+  answered:
+    "the dealer had answered in the thread before the follow-up was to be sent, so it was not sent",
 } as const;
 
 /** PASS_CLOSING_NOTE_HOURS's default, for an outbox built without the setting. */
@@ -284,6 +287,32 @@ export const PASS_TIMER_HELD = "the Buying Pass's text was no longer due when it
  */
 export const PLAN_LACKS_FEATURE =
   "the buyer's plan no longer has what this text needs, so it was not sent";
+
+/**
+ * Whether an email from the dealership's own sender is stored in the thread (isDealershipSender, the
+ * test housekeeping decides a follow-up by): a stranger's or an unauthenticated email does not
+ * count. In the buyer's scope.
+ */
+async function dealershipWroteIn(
+  tx: Tx,
+  thread: { id: string; customerId: string; theirAddress: string },
+): Promise<boolean> {
+  const inbound = await tx
+    .select({
+      direction: dealerEmails.direction,
+      fromAddress: dealerEmails.fromAddress,
+      verdicts: dealerEmails.verdicts,
+    })
+    .from(dealerEmails)
+    .where(
+      and(
+        eq(dealerEmails.threadId, thread.id),
+        eq(dealerEmails.customerId, thread.customerId),
+        eq(dealerEmails.direction, "in"),
+      ),
+    );
+  return inbound.some((email) => isDealershipSender(email, thread));
+}
 
 /**
  * Whether a thread is still what it was opened to (openDealerThread): a thread of the buyer's
@@ -1369,7 +1398,12 @@ export class Outbox {
                         except: actionId,
                       })) >= (this.deps.dealerEmailsPerDay ?? DEALER_EMAILS_PER_DAY_DEFAULT)
                     ? DEALER_EMAIL_HELD.dailyCap
-                    : undefined;
+                    : // A follow-up is decided again here: one recorded before the dealer's own
+                      // email was stored, or before a run classed a reply, is not sent after it.
+                      payload.data?.codeKind === "follow_up" &&
+                        (thread.reply !== null || (await dealershipWroteIn(tx, thread)))
+                      ? DEALER_EMAIL_HELD.answered
+                      : undefined;
     if (!reason) {
       return undefined;
     }

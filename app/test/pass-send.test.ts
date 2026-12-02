@@ -6,7 +6,8 @@
 // dealer channel is the stand-in.
 
 import { and, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEALER_EMAIL_HELD } from "../src/actions/outbox.js";
 import { endLivePass } from "../src/billing/pass-store.js";
 import type { Database } from "../src/db/client.js";
 import { lockCustomer } from "../src/db/queries.js";
@@ -441,6 +442,40 @@ describe("following up", () => {
     clockTo(h, MIAMI.friday10);
     await send(h);
     expect(await followUps(h, buyer)).toHaveLength(0);
+  });
+
+  it("is held at the claim when the dealership wrote in after it was recorded, or a run classed a reply", async () => {
+    for (const answer of ["email", "reply"] as const) {
+      const { h, fake, buyer, thread } = await oneAsked();
+      clockTo(h, MIAMI.tuesday10);
+      // The follow-up is recorded, and its dispatch does not happen now (a crash, say).
+      const skipped = vi
+        .spyOn(h.ambaron.outbox, "dispatch")
+        .mockResolvedValueOnce({ status: "skipped" });
+      await send(h);
+      skipped.mockRestore();
+      const [recorded] = await followUps(h, buyer);
+      expect(recorded?.status, answer).toBe("approved");
+      if (answer === "email") {
+        // The dealership's own authenticated email, stored before the claim.
+        await addInbound(database, buyer.scope, thread.id, thread.ourAddress, {
+          from: thread.theirAddress,
+          theirAddress: thread.theirAddress,
+        });
+      } else {
+        await setReply(h, thread.id, "partial_price");
+      }
+      const before = fake.sent.length;
+      h.clock.advanceMinutes(3);
+      await h.ambaron.outbox.sweepApproved();
+      expect(fake.sent.length, answer).toBe(before);
+      const [held] = await followUps(h, buyer);
+      expect(held, answer).toMatchObject({
+        status: "failed",
+        error: DEALER_EMAIL_HELD.answered,
+        failureCode: null,
+      });
+    }
   });
 
   it("is not stopped by a stranger's email, nor by one the provider did not authenticate", async () => {
