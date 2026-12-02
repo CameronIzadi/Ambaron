@@ -31,7 +31,7 @@ export interface PoolStopped {
  * here is only a hint that a buyer has work. A hint that is lost costs nothing but time,
  * because the poll asks the database again every few seconds: that is what picks up an event
  * whose hint died with a crashed process, one that another server stored or let go of, and a
- * failed event once its cooldown has passed.
+ * failed event once the time stored for its next try has come (events.retry_at).
  *
  * Nothing is retried from here. A job that throws is logged and forgotten, and the poll
  * finds its event again.

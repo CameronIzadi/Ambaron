@@ -61,6 +61,15 @@ async function loadServer() {
 /** The command while it runs, so that a stop signal can end it too. */
 let child;
 
+/** The runner's last line: how the run ended, in words, and the exit code it returns. */
+function outcomeLine(code, { signalled, tests }) {
+  const what = tests ? "The tests" : "The command";
+  if (signalled) {
+    return `${what} ${tests ? "were" : "was"} stopped by a signal (exit ${code}).`;
+  }
+  return code === 0 ? `${what} passed (exit 0).` : `${what} failed (exit ${code}).`;
+}
+
 /** Runs the command with the tests' address in its environment, and resolves with its exit code. */
 function run(command, args, url) {
   return new Promise((resolve) => {
@@ -192,6 +201,9 @@ try {
 }
 // Set, not called at once: the package's own exit hook is asynchronous and is let finish.
 process.exitCode = signalled ? 130 : exitCode;
+// The last line the runner prints, after the server has stopped: the result in words and the
+// exit code it returns, so the tail of a long log always says how the run ended.
+console.log(outcomeLine(process.exitCode, { signalled, tests: process.argv.length <= 2 }));
 // And whatever the server or the package left behind, the runner ends by itself, with the
 // command's own result. The timer does not keep a process alive that is ready to end.
 setTimeout(() => process.exit(process.exitCode), EXIT_WITHIN_MS).unref();

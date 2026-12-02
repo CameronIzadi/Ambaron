@@ -1,0 +1,187 @@
+/* Out-the-door calculator. Built in the pricing page's language, one reference section a part:
+   the head after the pricing head (Granola's, refs/granola-pricing-plans.png: a centred serif claim
+   and one line); the form in a white card after a pricing plan card, with the sign-in form's labelled
+   pill fields (Claude's sign-in panel); the answer as a receipt after the pricing compare table
+   (refs/granola-pricing-compare.png: one bordered, rounded card, hairline rows), its total set like a
+   plan's price figure. One column of 640px. */
+.kt-calc {
+  --sans:
+    "Inter", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial,
+    sans-serif;
+  font-family: var(--sans);
+}
+.kt-calc__in {
+  max-width: 1040px;
+  margin-inline: auto;
+}
+.kt-calc__col {
+  max-width: 640px;
+}
+
+/* Head: centred serif claim, one line under it */
+.kt-calc__head {
+  padding-top: clamp(56px, 7.2vw, 104px);
+}
+.kt-calc__intro {
+  display: grid;
+  justify-items: center;
+  gap: 20px;
+  text-align: center;
+}
+.kt-calc__intro .h1 {
+  max-width: 13em;
+}
+.kt-calc__intro .lead {
+  max-width: 30em;
+}
+
+.kt-calc__main {
+  padding-block: clamp(48px, 6vw, 80px) clamp(72px, 7.5vw, 116px);
+}
+
+/* The form: a plan card's ground and edge, two fields side by side from 560px, the button under them */
+.kt-calc__card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 32px;
+}
+.kt-calc__form {
+  display: grid;
+  gap: 24px;
+}
+.kt-calc__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+@media (min-width: 560px) {
+  .kt-calc__fields {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}
+.kt-calc__fields > * {
+  min-width: 0;
+  align-content: start;
+}
+.kt-calc .kt-field input {
+  font-variant-numeric: tabular-nums;
+}
+.kt-calc .kt-field input[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 2px #9b2c1f;
+}
+.kt-calc__problem {
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: #9b2c1f;
+  text-wrap: pretty;
+}
+@media (max-width: 479px) {
+  .kt-calc__card {
+    padding: 24px 20px;
+  }
+}
+
+/* The answer: a receipt. The total first, in the plan price's serif; then each line, label on the left
+   and amount on the right in tabular figures, between hairlines; then what it assumed and left out. */
+.kt-calc__result {
+  margin-top: 20px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  overflow: hidden;
+}
+.kt-calc__total {
+  display: grid;
+  gap: 8px;
+  padding: 28px 32px 24px;
+}
+.kt-calc__total-label {
+  font: 500 19px / 1.3 var(--sans);
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.kt-calc__total-fig {
+  font: 400 clamp(40px, 4.2vw, 56px) / 1.05 var(--serif);
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.kt-calc__scope {
+  font-size: 15.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.kt-calc__lines {
+  border-top: 1px solid var(--line);
+}
+.kt-calc__line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 24px;
+  align-items: baseline;
+  padding: 16px 32px;
+  font-size: 15.5px;
+  line-height: 1.45;
+}
+.kt-calc__line + .kt-calc__line {
+  border-top: 1px solid var(--line);
+}
+.kt-calc__line dt {
+  min-width: 0;
+  color: var(--ink);
+}
+.kt-calc__line dd {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.kt-calc__more {
+  display: block;
+  margin-top: 4px;
+  font-size: 14.5px;
+  color: var(--ink-3);
+}
+.kt-calc__notes {
+  display: grid;
+  gap: 8px;
+  padding: 20px 32px 28px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-2);
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.kt-calc__notes li {
+  text-wrap: pretty;
+}
+/* No estimate for this ZIP code: the estimate's own sentence, alone, with the email field below */
+.kt-calc__none {
+  padding: 28px 32px;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+@media (max-width: 479px) {
+  .kt-calc__total {
+    padding: 24px 20px 20px;
+  }
+  .kt-calc__line {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px 20px;
+  }
+  .kt-calc__line dd {
+    text-align: left;
+    white-space: normal;
+  }
+  .kt-calc__notes {
+    padding: 18px 20px 24px;
+  }
+  .kt-calc__none {
+    padding: 24px 20px;
+  }
+}

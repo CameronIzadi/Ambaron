@@ -135,11 +135,17 @@ export function allowAlert(trust: Trust): Grant | undefined {
 }
 
 /**
- * The text with a sign-in link, asked for on the website by someone who typed the buyer's number.
- * It goes only to the buyer's own number, and the website's code limits how many go out.
+ * The text with a sign-in link, asked for on the website by someone who typed the buyer's number,
+ * or in the chat by the buyer's own text (the plan words and manage_plan, docs/billing.md,
+ * rule 11). It goes only to the buyer's own number, and the website's code limits how many go
+ * out, whichever way asked. The reason stored with the action says which.
  */
-export function allowSignInLink(): Grant {
-  return grant("a sign-in link the buyer asked for on the website, sent to their own number");
+export function allowSignInLink(from: "website" | "chat" = "website"): Grant {
+  return grant(
+    from === "chat"
+      ? "a sign-in link to the account page that the buyer's own text asked for, sent to their own number"
+      : "a sign-in link the buyer asked for on the website, sent to their own number",
+  );
 }
 
 /**

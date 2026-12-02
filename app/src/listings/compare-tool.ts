@@ -264,8 +264,8 @@ async function offerPlus(
   if (!found.linkable) {
     return LINK_REPLY_FIRST;
   }
-  // Made before the text is recorded, as upgrade_to_plus makes it: the same key gives the same
-  // checkout at the provider, so a second try asks for no second one.
+  // Made before the text is recorded, as upgrade_to_plus makes it: billing answers with the
+  // buyer's one payable checkout while it can still be paid, so a second try makes no second one.
   const sealed = await ctx.plans?.sealedCheckout(ctx.scope.customerId, key);
   if (!sealed) {
     return { ok: false, error: `${ON_FREE} No offer was texted: payments are not connected.` };

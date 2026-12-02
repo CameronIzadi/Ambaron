@@ -1,35 +1,42 @@
 // The website and the buyer's account, rule by rule as docs/account.md numbers them.
 
+import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import decodeQR from "qr/decode.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { accountPage, signUpDonePage } from "../src/account/pages.js";
+import { accountPage, BILLING_OFF } from "../src/account/account-page.js";
+import { signUpDonePage } from "../src/account/pages.js";
 import { maskPhone, normaliseUsPhone } from "../src/account/phone.js";
 import { qrSvg, signUpQrContent } from "../src/account/qr.js";
 import {
+  LINK_LIFE_MINUTES,
   LINKS_PER_DAY,
   LINKS_PER_HOUR,
+  MANAGE_PLAN_TEXT,
   SIGNIN_TEXT,
   SIGNUPS_IN_ALL,
   SIGNUPS_PER_ADDRESS,
 } from "../src/account/service.js";
 import { claimSignUp, newSignUpCode, SIGNUP_CODE_SHAPE } from "../src/account/signups.js";
-import { sha256Hex } from "../src/core/ids.js";
+import { idempotencyKey, sha256Hex } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
+import { ensureCustomerConversation } from "../src/db/queries.js";
 import {
   actions,
   customerCards,
   customerIdentities,
   customers,
+  events,
   messages,
   signinLinks,
   signups,
   webSessions,
 } from "../src/db/schema.js";
-import { systemRun } from "../src/db/scope.js";
-import { PAGE_CSP, registerAccount, UNREAD_ADDRESS_LINE } from "../src/http/account.js";
+import { ClaimLost, systemRun } from "../src/db/scope.js";
+import { registerAccount, UNREAD_ADDRESS_LINE } from "../src/http/account.js";
 import { Vault } from "../src/secrets/vault.js";
+import { PRIVATE_CSP } from "../src/site/policy.js";
 import {
   everythingTheModelSaw,
   freshDatabase,
@@ -150,12 +157,13 @@ async function storedText(h: Harness): Promise<string> {
 }
 
 /**
- * Reads the QR code drawn on a page the way a camera would: paints the one <svg>'s path
+ * Reads the QR code drawn on a page the way a camera would: paints the code's <svg> path
  * onto a bitmap, eight pixels to a module, and hands that to the decoder of the `qr`
- * package. Fails when the page has no code, or more than one.
+ * package. Fails when the page has no code, or more than one. The page's other drawings (the
+ * nav's menu, the drawn phone) are not codes.
  */
 function readQr(html: string): string {
-  const svgs = html.match(/<svg[\s\S]*?<\/svg>/g) ?? [];
+  const svgs = html.match(/<svg class="qr"[\s\S]*?<\/svg>/g) ?? [];
   expect(svgs).toHaveLength(1);
   const svg = String(svgs[0]);
   const side = Number(/viewBox="0 0 (\d+) \1"/.exec(svg)?.[1]);
@@ -247,17 +255,19 @@ describe("the typed phone number", () => {
 });
 
 describe("the pages' headers (rules 11 and 12)", () => {
-  it("sends the fixed headers on every page, and no-store on all but the start page", async () => {
+  // The start page is now the site's public home page, with headers of its own
+  // (test/site-pages.test.ts). Every page here is a private page.
+  it("sends the fixed headers and no-store on every page", async () => {
     const h = harness(database);
-    for (const path of ["/", "/signup", "/signin", `/sign-in-link/${"x".repeat(43)}`, "/account"]) {
+    for (const path of ["/signup", "/signin", `/sign-in-link/${"x".repeat(43)}`, "/account"]) {
       const response = await h.ambaron.http.request(path);
-      expect(response.headers.get("content-security-policy"), path).toBe(PAGE_CSP);
+      expect(response.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
       expect(response.headers.get("x-content-type-options"), path).toBe("nosniff");
       expect(response.headers.get("referrer-policy"), path).toBe("no-referrer");
-      expect(response.headers.get("cache-control"), path).toBe(path === "/" ? null : "no-store");
+      expect(response.headers.get("cache-control"), path).toBe("no-store");
     }
-    expect(PAGE_CSP).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    expect(PRIVATE_CSP).toBe(
+      "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     );
     // Other routes are left as they were.
     expect((await h.ambaron.http.request("/health")).headers.get("content-security-policy")).toBe(
@@ -274,7 +284,7 @@ describe("the pages' headers (rules 11 and 12)", () => {
     );
     const response = await h.ambaron.http.request(`/sign-in-link/${token}`);
     expect(response.status).toBe(500);
-    expect(response.headers.get("content-security-policy")).toBe(PAGE_CSP);
+    expect(response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -283,12 +293,28 @@ describe("the pages' headers (rules 11 and 12)", () => {
     expect(said).not.toContain("5551000001");
   });
 
-  it("has no script and no outside file on any page", async () => {
+  // The files the pages load are the site's own stylesheets and the drawn phone's one photo,
+  // served by the app: no script, no inline style and nothing from another site.
+  it("has no script, no inline style and no outside file on any page", async () => {
     const h = harness(database);
-    for (const path of ["/", "/signup", "/signin"]) {
+    for (const path of ["/signup", "/signin"]) {
       const html = await (await h.ambaron.http.request(path)).text();
-      expect(html, path).not.toMatch(/<script|<link|<img|src=|@import|url\(/i);
-      expect(html, path).toContain("#faf9f5");
+      expect(html, path).not.toMatch(/<script|<style|\sstyle=|@import|url\(|https?:|\/\//i);
+      const links = [...html.matchAll(/<link [^>]*>/g)].map((m) => m[0]);
+      for (const link of links) {
+        expect(link, path).toMatch(
+          /^<link rel="stylesheet" href="\/assets\/[a-z]+\.[0-9a-f]{10}\.css">$/,
+        );
+      }
+      const sheet = links
+        .map((link) => /href="(\/assets\/signin\.[0-9a-f]{10}\.css)"/.exec(link)?.[1])
+        .find((found) => found !== undefined);
+      expect(sheet, path).toBeDefined();
+      const css = await (await h.ambaron.http.request(String(sheet))).text();
+      expect(css).toContain(".kt-signin__panel");
+      for (const src of html.matchAll(/\ssrc="([^"]*)"/g)) {
+        expect(src[1], path).toMatch(/^\/assets\/p-01\.[0-9a-f]{10}\.jpg$/);
+      }
     }
   });
 
@@ -308,11 +334,32 @@ describe("the pages' headers (rules 11 and 12)", () => {
       email: nasty,
       improvementOn: true,
       formToken: nasty,
+      plan: {
+        plan: "free",
+        plusPriceDollars: 20,
+        searchesMax: 1,
+        searchesRunning: 1,
+        checksPerDay: 1,
+        textsUsed: 3,
+        textsAllowed: 30,
+      },
+      searches: [
+        {
+          title: nasty,
+          details: nasty,
+          state: "watching",
+          cars: [{ name: nasty, priceAndMiles: nasty, town: nasty }],
+        },
+      ],
+      searchesKept: 1,
+      timezone: "America/New_York",
+      now: new Date("2026-11-13T15:00:00Z"),
+      billing: BILLING_OFF,
     });
     expect(account).not.toContain("<script>");
     expect(account).not.toContain(`value="${nasty}"`);
     expect(account).toContain(
-      "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;</span> (not verified)",
+      '&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;</span><span class="tagc">Not verified</span>',
     );
   });
 });
@@ -343,7 +390,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     expect(html).toContain("Texting is not connected on this server");
     expect(html).not.toContain("sms:");
     // With no number to text there is nothing for a QR code to hold, so none is drawn.
-    expect(html).not.toMatch(/<svg|SMSTO/i);
+    expect(html).not.toMatch(/<svg class="qr"|SMSTO/i);
 
     const rows = await systemRun(h.ambaron.db, (tx) =>
       tx.select().from(signups).where(eq(signups.email, "Maya.Lin@example.com")),
@@ -356,15 +403,24 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     expect(row && row.expiresAt.getTime() - row.createdAt.getTime()).toBe(24 * 60 * 60_000);
   });
 
-  it("starts from the start page's one email field, which posts to the sign-up", async () => {
+  // The home page is the design's now (src/site/home.ts): its email field is there twice, in the
+  // opening and in the closing, and each is the one field of a form that posts to the sign-up.
+  it("starts from the home page's email field, which posts to the sign-up", async () => {
     const h = harness(database);
     const start = await (await h.ambaron.http.request("/")).text();
-    expect(start).toContain("Ambaron is the AI advocate for car buyers.");
-    expect(start.match(/<form /g)).toHaveLength(1);
-    expect(start).toContain('<form method="post" action="/signup">');
-    expect(start.match(/<input /g)).toHaveLength(1);
-    expect(start).toContain('<input type="email" id="email" name="email"');
-    expect(start).toContain('<a href="/signin">Sign in</a>');
+    expect(start).toContain("The AI advocate for car buyers.");
+    const forms = [...start.matchAll(/<form [^>]*>[\s\S]*?<\/form>/g)].map((m) => m[0]);
+    expect(forms).toHaveLength(2);
+    for (const one of forms) {
+      expect(one).toMatch(
+        /^<form class="kt-signup" id="[a-z0-9-]+" method="post" action="\/signup">/,
+      );
+      const inputs = [...one.matchAll(/<input [^>]*>/g)].map((m) => m[0]);
+      expect(inputs).toHaveLength(1);
+      expect(inputs[0]).toMatch(/ name="email" type="email" maxlength="254" /);
+      expect(inputs[0]).toContain(" required ");
+    }
+    expect(start).toContain('<a class="kt-nav__login" href="/signin">Log in</a>');
     // What that field sends is a sign-up like any other.
     const response = await h.ambaron.http.request("/signup", form({ email: "start@example.com" }));
     expect(response.status).toBe(200);
@@ -385,6 +441,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     const app = new Hono();
     registerAccount(app, {
       account: h.ambaron.account,
+      plans: h.ambaron.billing,
       baseUrl: "https://ambaron.test",
       lineNumber: "+15550100000",
     });
@@ -393,8 +450,8 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     expect(iphone).toContain(
       `href="sms:+15550100000&amp;body=Hi%20Ambaron!%20My%20sign-up%20code%20is%20${code}"`,
     );
-    expect(iphone).toContain("+15550100000</span>");
-    expect(iphone).toContain(`Hi Ambaron! My sign-up code is ${code}</span>`);
+    expect(iphone).toContain("<dt>To</dt><dd>+15550100000</dd>");
+    expect(iphone).toContain(`<dt>Message</dt><dd>Hi Ambaron! My sign-up code is ${code}</dd>`);
 
     const android = await (
       await app.request(
@@ -413,6 +470,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     const app = new Hono();
     registerAccount(app, {
       account: h.ambaron.account,
+      plans: h.ambaron.billing,
       baseUrl: "https://ambaron.test",
       lineNumber: "+15550100000",
     });
@@ -424,9 +482,9 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
 
     // Drawn in the page itself: the headers allow no image, no data address and no script.
     expect(html).not.toMatch(/<img|<script|<canvas|<object|<embed|<iframe|data:|src=|url\(/i);
-    expect(response.headers.get("content-security-policy")).toBe(PAGE_CSP);
-    expect(PAGE_CSP).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    expect(response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
+    expect(PRIVATE_CSP).toBe(
+      "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     );
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
@@ -434,7 +492,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
 
     // Dark on white whatever the page's colours, with the blank border a scanner needs,
     // and a text alternative that does not give the code away.
-    const svg = String(/<svg[\s\S]*?<\/svg>/.exec(html)?.[0]);
+    const svg = String(/<svg class="qr"[\s\S]*?<\/svg>/.exec(html)?.[0]);
     expect(svg).toContain('fill="#fff"');
     expect(svg).toContain('fill="#000"');
     expect(svg).toContain('role="img"');
@@ -459,6 +517,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     const app = new Hono();
     registerAccount(app, {
       account: h.ambaron.account,
+      plans: h.ambaron.billing,
       baseUrl: "https://ambaron.test",
       lineNumber: "+15550100000",
     });
@@ -466,14 +525,22 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
       const html = await (
         await app.request("/signup", form({ email: "maya@example.com" }, { "user-agent": agent }))
       ).text();
-      // Whatever the order, all three ways to send the text are there.
-      expect(html.match(/<svg/g)).toHaveLength(1);
-      expect(html).toContain("+15550100000</span>");
-      return [html.indexOf("<svg"), html.indexOf('class="button"'), html.indexOf("To: <span")];
+      // Whatever the order, all three ways to send the text are there, and the consent line once.
+      expect(html.match(/<svg class="qr"/g)).toHaveLength(1);
+      expect(html).toContain("<dd>+15550100000</dd>");
+      expect(html.match(/class="kt-signin__consent"/g)).toHaveLength(1);
+      return [
+        html.indexOf('<svg class="qr"'),
+        html.indexOf("kt-signin__sms"),
+        html.indexOf("<dt>To</dt>"),
+        html.indexOf("kt-signin__consent"),
+      ];
     };
     const laptop = await order("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15");
     expect(laptop[0]).toBeLessThan(Number(laptop[1]));
     expect(laptop[1]).toBeLessThan(Number(laptop[2]));
+    // The consent line is under the ways to send the text.
+    expect(laptop[2]).toBeLessThan(Number(laptop[3]));
     for (const agent of [
       "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) Mobile/15E148 Safari/604.1",
       "Mozilla/5.0 (Linux; Android 16; Pixel 10) Chrome/140.0 Mobile Safari/537.36",
@@ -481,6 +548,38 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
       const phone = await order(agent);
       expect(phone[1], agent).toBeLessThan(Number(phone[2]));
       expect(phone[2], agent).toBeLessThan(Number(phone[0]));
+      // On a phone it follows the two ways a phone uses, before the code meant for a computer.
+      expect(phone[2], agent).toBeLessThan(Number(phone[3]));
+      expect(phone[3], agent).toBeLessThan(Number(phone[0]));
+    }
+  });
+
+  it("carries the texting consent line on One step left, for every visitor, and on no other page", async () => {
+    const h = harness(database);
+    const line =
+      "By texting Ambaron you agree to get texts about your car search, your account and your plan. Message frequency varies. Message and data rates may apply. Reply STOP to stop alerts, HELP for help. " +
+      '<a class="kt-link" href="/terms">Terms</a> and <a class="kt-link" href="/privacy">Privacy</a>.';
+    // With no texting line, and with one, on a laptop and on a phone.
+    const standIn = await (
+      await h.ambaron.http.request("/signup", form({ email: "c@example.com" }))
+    ).text();
+    expect(standIn).toContain(line);
+    const app = new Hono();
+    registerAccount(app, {
+      account: h.ambaron.account,
+      plans: h.ambaron.billing,
+      baseUrl: "https://ambaron.test",
+      lineNumber: "+15550100000",
+    });
+    for (const agent of ["Mozilla/5.0 (Macintosh)", "Mozilla/5.0 (iPhone) Mobile"]) {
+      const html = await (
+        await app.request("/signup", form({ email: "c@example.com" }, { "user-agent": agent }))
+      ).text();
+      expect(html, agent).toContain(line);
+    }
+    for (const path of ["/", "/pricing", "/signup", "/signin"]) {
+      const html = await (await h.ambaron.http.request(path)).text();
+      expect(html, path).not.toContain("By texting Ambaron");
     }
   });
 
@@ -605,6 +704,7 @@ describe("signing up (rules 13, 14, 16 and 18)", () => {
     const app = new Hono();
     registerAccount(app, {
       account: h.ambaron.account,
+      plans: h.ambaron.billing,
       baseUrl: "https://ambaron.test",
       clientAddressHeader: "x-forwarded-for",
     });
@@ -659,6 +759,7 @@ describe("the visitor's address behind the host's proxy (rule 18)", () => {
     const app = new Hono();
     registerAccount(app, {
       account: h.ambaron.account,
+      plans: h.ambaron.billing,
       baseUrl: "https://ambaron.test",
       clientAddressHeader: header,
     });
@@ -906,18 +1007,23 @@ describe("the email address from a sign-up, which is not an identity (rules 13 a
     await h.text(phone, `Hi Ambaron! My sign-up code is ${code}`);
     const page = await accountHtml(h, await signIn(h, phone));
     expect(page).toContain(
-      'Email: <span class="value">O&#39;Brien.Cars@example.com</span> (not verified)',
+      '<p class="kt-account__name">Email</p>\n<span class="kt-account__right"><span class="kt-account__value kt-account__email">O&#39;Brien.Cars@example.com</span><span class="tagc">Not verified</span></span>',
     );
     expect(page).not.toContain("O'Brien");
-    // The only forms are the switch and signing out.
-    expect(page.match(/<form /g)).toHaveLength(2);
+    // The only forms are the switch, signing out and, on Free with payments connected, Plus:
+    // none of them changes the email.
+    const actions = [...page.matchAll(/<form [^>]*action="([^"]*)"/g)].map((m) => m[1]).sort();
+    expect(page.match(/<form /g)).toHaveLength(actions.length);
+    expect(actions).toEqual(["/account/improve", "/account/plus", "/signout"]);
     expect(page).not.toContain('name="email"');
 
     // A customer who never signed up on the website has no email on file.
     const { h: other, phone: otherPhone } = await withCustomer();
     const plain = await accountHtml(other, await signIn(other, otherPhone));
-    expect(plain).toContain('Email: <span class="value">(no email on file)</span>');
-    expect(plain).not.toContain("not verified");
+    expect(plain).toContain(
+      '<p class="kt-account__name">Email</p>\n<span class="kt-account__value">(no email on file)</span>',
+    );
+    expect(plain).not.toContain("Not verified");
   });
 });
 
@@ -1058,7 +1164,7 @@ describe("asking for a sign-in link (rules 1, 2, 3 and 5)", () => {
     const bodies = await Promise.all(answers.map((answer) => answer.text()));
     expect(new Set(bodies).size).toBe(1);
     expect(new Set(answers.map((answer) => answer.status))).toEqual(new Set([200]));
-    expect(bodies[0]).toContain("If that number has texted Ambaron");
+    expect(bodies[0]).toContain("If that is the number of an Ambaron account");
     expect(bodies[0]).not.toContain(phone.slice(-4));
 
     // One text, to the buyer. Nothing to the stranger, and no link stored for anyone else.
@@ -1140,7 +1246,7 @@ describe("asking for a sign-in link (rules 1, 2, 3 and 5)", () => {
       await h.ambaron.outbox.markUndelivered("fake-messaging", String(last?.providerRef)),
     ).toBe(true);
     const response = await askForLink(h, phone);
-    expect(await response.text()).toContain("If that number has texted Ambaron");
+    expect(await response.text()).toContain("If that is the number of an Ambaron account");
     expect(linkTokens(h, phone)).toEqual([]);
     // Once a later text has reached the buyer, a link goes out again.
     h.clock.advanceMinutes(1);
@@ -1202,6 +1308,231 @@ describe("asking for a sign-in link (rules 1, 2, 3 and 5)", () => {
   });
 });
 
+describe("a link to the account page asked for in the chat (rule 3)", () => {
+  /** The buyer's thread, as the gate and the tools have it. */
+  async function threadOf(h: Harness, phone: string): Promise<string> {
+    const scope = await h.scopeFor(phone);
+    return scope.run((tx) => ensureCustomerConversation(tx, scope.customerId));
+  }
+
+  const keyFor = () => idempotencyKey("manage-command", randomUUID());
+
+  /** How many links of one way are stored for the buyer. */
+  const linksVia = (h: Harness, customerId: string, via: "form" | "chat") =>
+    systemRun(h.ambaron.db, (tx) =>
+      tx.$count(signinLinks, and(eq(signinLinks.customerId, customerId), eq(signinLinks.via, via))),
+    );
+
+  it("leaves the chat's links working when the form has used up its own, and texts the fixed words with the link to the buyer's own number", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    const conversationId = await threadOf(h, phone);
+    const scope = await h.scopeFor(phone);
+    // Anyone can type the buyer's number into the form: three in an hour, then the form's fourth
+    // is refused.
+    for (let i = 0; i < LINKS_PER_HOUR + 1; i += 1) {
+      await askForLink(h, phone);
+    }
+    expect(linkTokens(h, phone)).toHaveLength(LINKS_PER_HOUR);
+    expect(await linksVia(h, customerId, "form")).toBe(LINKS_PER_HOUR);
+    // The buyer's own text still gets one.
+    const chat = await h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() });
+    if (chat.kind !== "recorded") {
+      throw new Error("the chat's link was refused by the form's limit");
+    }
+    expect(chat.action).toMatchObject({ kind: "signin.link", status: "approved", runId: null });
+    // Recorded, not sent: the caller sends it.
+    expect(linkTokens(h, phone)).toHaveLength(LINKS_PER_HOUR);
+    await h.ambaron.outbox.dispatch(scope, chat.action.id);
+    const token = linkTokens(h, phone).at(-1);
+    expect(h.messaging.bodies(phone).at(-1)).toBe(
+      `You can change your card or cancel Plus on your account page. Sign in here: https://ambaron.test/sign-in-link/${token} The link works once and expires in 10 minutes.`,
+    );
+    expect(MANAGE_PLAN_TEXT).toBe(
+      "You can change your card or cancel Plus on your account page. Sign in here: {{secret:signin_link}} The link works once and expires in 10 minutes.",
+    );
+    expect(chat.action.payload.body).toBe(MANAGE_PLAN_TEXT);
+    expect(JSON.stringify(chat.action)).not.toContain(String(token));
+    const [link] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select()
+        .from(signinLinks)
+        .where(eq(signinLinks.tokenHash, sha256Hex(String(token)))),
+    );
+    expect(link?.via).toBe("chat");
+    expect(link && link.expiresAt.getTime() - link.createdAt.getTime()).toBe(
+      LINK_LIFE_MINUTES * 60_000,
+    );
+    // The chat's own limit: two more, then its fourth in the hour is refused.
+    for (let i = 1; i < LINKS_PER_HOUR; i += 1) {
+      const more = await h.ambaron.account.accountLink({
+        customerId,
+        conversationId,
+        key: keyFor(),
+      });
+      expect(more.kind).toBe("recorded");
+    }
+    expect(
+      await h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() }),
+    ).toEqual({ kind: "limit" });
+    expect(await linksVia(h, customerId, "chat")).toBe(LINKS_PER_HOUR);
+    // And the form's stays refused.
+    await askForLink(h, phone);
+    expect(await linksVia(h, customerId, "form")).toBe(LINKS_PER_HOUR);
+  });
+
+  it("leaves the form's links working when the chat has used up its own", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    const conversationId = await threadOf(h, phone);
+    for (let i = 0; i < LINKS_PER_HOUR; i += 1) {
+      const asked = await h.ambaron.account.accountLink({
+        customerId,
+        conversationId,
+        key: keyFor(),
+      });
+      expect(asked.kind).toBe("recorded");
+    }
+    expect(
+      await h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() }),
+    ).toEqual({ kind: "limit" });
+    // The form's three are its own.
+    for (let i = 0; i < LINKS_PER_HOUR + 1; i += 1) {
+      await askForLink(h, phone);
+    }
+    expect(linkTokens(h, phone)).toHaveLength(LINKS_PER_HOUR);
+    expect(await linksVia(h, customerId, "form")).toBe(LINKS_PER_HOUR);
+    expect(await linksVia(h, customerId, "chat")).toBe(LINKS_PER_HOUR);
+    // The day's limit is each way's own too: a day of the chat's asks leaves it at ten.
+    let chatMade = LINKS_PER_HOUR;
+    for (let hour = 0; hour < 4; hour += 1) {
+      h.clock.advanceMinutes(61);
+      for (let i = 0; i < LINKS_PER_HOUR; i += 1) {
+        const asked = await h.ambaron.account.accountLink({
+          customerId,
+          conversationId,
+          key: keyFor(),
+        });
+        if (asked.kind === "recorded") chatMade += 1;
+      }
+    }
+    expect(chatMade).toBe(LINKS_PER_DAY);
+    expect(await linksVia(h, customerId, "chat")).toBe(LINKS_PER_DAY);
+    // While the form, at its hour's start again, makes its next one.
+    await askForLink(h, phone);
+    expect(await linksVia(h, customerId, "form")).toBe(LINKS_PER_HOUR + 1);
+  });
+
+  it("lets the form and the chat pressed together pass neither way's limit: they take turns under the buyer's lock", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    const conversationId = await threadOf(h, phone);
+    // Each way one short of the hour's limit.
+    for (let i = 0; i < LINKS_PER_HOUR - 1; i += 1) {
+      await askForLink(h, phone);
+      await h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() });
+    }
+    // Two of each way at once.
+    h.ambaron.account.requestLink(phone);
+    h.ambaron.account.requestLink(phone);
+    const asked = await Promise.all([
+      h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() }),
+      h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor() }),
+    ]);
+    await h.ambaron.account.settled();
+    expect(asked.map((one) => one.kind).sort()).toEqual(["limit", "recorded"]);
+    expect(await linksVia(h, customerId, "form")).toBe(LINKS_PER_HOUR);
+    expect(await linksVia(h, customerId, "chat")).toBe(LINKS_PER_HOUR);
+  });
+
+  it("makes no link, and uses up no limit, for a worker whose hold on its event was taken over", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    const conversationId = await threadOf(h, phone);
+    const [event] = await systemRun(h.ambaron.db, (tx) =>
+      tx
+        .select({ id: events.id, attempts: events.attempts })
+        .from(events)
+        .where(eq(events.customerId, customerId))
+        .limit(1),
+    );
+    if (!event) {
+      throw new Error("the buyer has no event");
+    }
+    // The event is no longer this worker's: its attempt was taken on by another.
+    const claim = { eventId: event.id, attempt: event.attempts + 1, now: () => h.clock.now() };
+    await expect(
+      h.ambaron.account.accountLink({ customerId, conversationId, key: keyFor(), claim }),
+    ).rejects.toBeInstanceOf(ClaimLost);
+    expect(
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.$count(signinLinks, eq(signinLinks.customerId, customerId)),
+      ),
+    ).toBe(0);
+  });
+
+  it("answers what was recorded under the caller's key and makes no second link, and refuses a key another buyer's action holds", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    const conversationId = await threadOf(h, phone);
+    const key = keyFor();
+    const first = await h.ambaron.account.accountLink({ customerId, conversationId, key });
+    const again = await h.ambaron.account.accountLink({ customerId, conversationId, key });
+    expect(first.kind).toBe("recorded");
+    expect(again).toEqual(first);
+    expect(
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.$count(signinLinks, eq(signinLinks.customerId, customerId)),
+      ),
+    ).toBe(1);
+
+    const other = await withCustomer();
+    await expect(
+      h.ambaron.account.accountLink({
+        customerId: other.customerId,
+        conversationId: await threadOf(other.h, other.phone),
+        key,
+      }),
+    ).rejects.toThrow("an action with this key belongs to another customer");
+    expect(
+      await systemRun(h.ambaron.db, (tx) =>
+        tx.$count(signinLinks, eq(signinLinks.customerId, other.customerId)),
+      ),
+    ).toBe(0);
+  });
+
+  it("does not hold the link back for a text the provider reported as not delivered: the buyer has just texted", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    const last = h.messaging.sent.at(-1);
+    expect(
+      await h.ambaron.outbox.markUndelivered("fake-messaging", String(last?.providerRef)),
+    ).toBe(true);
+    const asked = await h.ambaron.account.accountLink({
+      customerId,
+      conversationId: await threadOf(h, phone),
+      key: keyFor(),
+    });
+    expect(asked.kind).toBe("recorded");
+  });
+
+  it("leaves the run role with no right on the sign-in links once one was made this way", async () => {
+    const { h, phone, customerId } = await withCustomer();
+    await h.ambaron.account.accountLink({
+      customerId,
+      conversationId: await threadOf(h, phone),
+      key: keyFor(),
+    });
+    const scope = await h.scopeFor(phone);
+    expect(await refusal(scope.run((tx) => tx.select().from(signinLinks)))).toContain(
+      "permission denied",
+    );
+    const rows = await systemRun(h.ambaron.db, (tx) =>
+      tx.execute(
+        sql`select has_table_privilege('ambaron_app', 'public.signin_links', 'SELECT') as held`,
+      ),
+    );
+    const list = (Array.isArray(rows) ? rows : (rows as { rows: unknown[] }).rows) as {
+      held: boolean;
+    }[];
+    expect(list[0]?.held).toBe(false);
+  });
+});
+
 describe("the link (rule 4)", () => {
   it("signs nobody in when it is opened, however often, and signs the buyer in on the tap", async () => {
     const { h, phone, customerId } = await withCustomer();
@@ -1213,7 +1544,11 @@ describe("the link (rule 4)", () => {
       expect(opened.status).toBe(200);
       expect(opened.headers.get("set-cookie")).toBe(null);
       const html = await opened.text();
-      expect(html).toContain('<form method="post"><button type="submit">Sign in</button></form>');
+      // One form, which posts to the link's own address, with one button and nothing else.
+      expect(html).toContain(
+        '<form method="post"><button class="btn btn--lg btn--block" type="submit">Sign in</button></form>',
+      );
+      expect(html.match(/<form\b/g)).toHaveLength(1);
     }
     expect(await systemRun(h.ambaron.db, (tx) => tx.$count(webSessions))).toBe(sessionsBefore);
     const [unused] = await systemRun(h.ambaron.db, (tx) =>
@@ -1328,7 +1663,11 @@ describe("sessions (rule 6)", () => {
   it("is not Secure, and has no __Host- name, when the address is plain http", async () => {
     const { h, phone } = await withCustomer();
     const app = new Hono();
-    registerAccount(app, { account: h.ambaron.account, baseUrl: "http://localhost:3000" });
+    registerAccount(app, {
+      account: h.ambaron.account,
+      plans: h.ambaron.billing,
+      baseUrl: "http://localhost:3000",
+    });
     await askForLink(h, phone);
     const tapped = await app.request(`/sign-in-link/${linkTokens(h, phone).at(-1)}`, {
       method: "POST",
@@ -1406,7 +1745,7 @@ describe("a form that is too large (rule 11)", () => {
         ),
       );
       expect(response.status, path).toBe(413);
-      expect(response.headers.get("content-security-policy"), path).toBe(PAGE_CSP);
+      expect(response.headers.get("content-security-policy"), path).toBe(PRIVATE_CSP);
       expect(response.headers.get("x-content-type-options"), path).toBe("nosniff");
       expect(response.headers.get("referrer-policy"), path).toBe("no-referrer");
       expect(response.headers.get("cache-control"), path).toBe("no-store");
@@ -1427,7 +1766,8 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
     const otherCookie = await signIn(h, other);
     const page = await accountHtml(h, cookie);
     const token = formTokenIn(page);
-    expect(page).toContain("On: your conversations may be used to improve Ambaron.");
+    // The switch is drawn on, and pressing it turns it off.
+    expect(page).toContain('<span class="sr">Turn off</span>');
     expect(formTokenIn(await accountHtml(h, otherCookie))).not.toBe(token);
 
     const post = (fields: Record<string, string>, headers: Record<string, string>) =>
@@ -1456,13 +1796,11 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
       },
     );
     expect(done.status).toBe(303);
-    expect(done.headers.get("location")).toBe("/account");
+    expect(done.headers.get("location")).toBe("/account#privacy");
     expect(await switchIsOn(h, customerId)).toBe(false);
     expect(await switchIsOn(h, otherId)).toBe(true);
-    expect(await accountHtml(h, cookie)).toContain(
-      "Off: your conversations are not used to improve Ambaron.",
-    );
-    expect(await accountHtml(h, otherCookie)).toContain("On: your conversations may be used");
+    expect(await accountHtml(h, cookie)).toContain('<span class="sr">Turn on</span>');
+    expect(await accountHtml(h, otherCookie)).toContain('<span class="sr">Turn off</span>');
 
     expect((await post({ use: "on", form: token }, { cookie })).status).toBe(303);
     expect(await switchIsOn(h, customerId)).toBe(true);
@@ -1504,7 +1842,7 @@ describe("forms that change something (rules 7, 8 and 9)", () => {
         form({ use: "off", form: token }, { cookie, ...headers }),
       );
       expect(response.status, JSON.stringify(headers)).toBe(403);
-      expect(response.headers.get("content-security-policy")).toBe(PAGE_CSP);
+      expect(response.headers.get("content-security-policy")).toBe(PRIVATE_CSP);
       expect(await switchIsOn(h, customerId)).toBe(true);
     }
     // A link cannot be used up, or a browser signed in, from another site either.

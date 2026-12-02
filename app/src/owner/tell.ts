@@ -5,11 +5,13 @@
 //
 // This file is among those allowed systemRun (test/architecture.test.ts): tellOwnerNow stores a
 // fault that has no transaction of its own to join, and ownerFaultList reads the stored list for
-// the command, and the run role has no right on the table at all.
+// the command, and the run role has no right on the table at all. eventForOwner reads one event's
+// record for the command, across customers, as the fault event_given_up names it by its id alone.
 
-import { count, desc, sql } from "drizzle-orm";
+import { count, desc, eq, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { type OwnerFaultState, ownerFaults } from "../db/schema/live.js";
+import { events } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import { isAboutOfKind, isOwnerFault, OWNER_FAULTS, type OwnerFault } from "./faults.js";
 
@@ -101,4 +103,35 @@ export function ownerFaultList(
     const [counted] = await tx.select({ total: count() }).from(ownerFaults);
     return { rows, total: counted?.total ?? rows.length };
   });
+}
+
+/**
+ * One event's record as `npm run faults -- event <id>` prints it (docs/owner.md, "The command"):
+ * its kind, when it was received, how many tries it had, its status and its stored reason
+ * (`events.error`, made safe to store by safeErrorText when it was written). Nothing of its
+ * payload is read. Undefined when no event has the id.
+ */
+export interface OwnerEventRecord {
+  type: string;
+  receivedAt: Date;
+  attempts: number;
+  status: string;
+  error: string | null;
+}
+
+export async function eventForOwner(db: Db, id: string): Promise<OwnerEventRecord | undefined> {
+  const [row] = await systemRun(db, (tx) =>
+    tx
+      .select({
+        type: events.type,
+        receivedAt: events.receivedAt,
+        attempts: events.attempts,
+        status: events.status,
+        error: events.error,
+      })
+      .from(events)
+      .where(eq(events.id, id))
+      .limit(1),
+  );
+  return row;
 }

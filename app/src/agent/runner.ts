@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { welcomeKey } from "../account/welcome.js";
 import type { Outbox } from "../actions/outbox.js";
 import type { AlertFacts, AlertRunner } from "../alerts/types.js";
@@ -9,7 +9,7 @@ import type { BillingEvents, PlanLinks } from "../billing/types.js";
 import type { LongDistanceSettings } from "../config.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { ensureCustomerConversation } from "../db/queries.js";
 import {
   type ActionStatus,
@@ -23,7 +23,7 @@ import {
   type TokenCounts,
   type Trust,
 } from "../db/schema.js";
-import { ClaimLost, customerScope, type Scope, systemRun } from "../db/scope.js";
+import { ClaimLost, customerScope, renewClaim, type Scope, systemRun } from "../db/scope.js";
 import type { DealerRuns } from "../dealers/dealer-runs.js";
 import { storeInboundEmail } from "../dealers/inbound.js";
 import type { DealerNewsDesk } from "../dealers/news.js";
@@ -42,12 +42,21 @@ import {
 } from "../events/types.js";
 import type { ListingDesk } from "../listings/desk.js";
 import type { FlagSettings } from "../listings/flags.js";
+import { tellOwner } from "../owner/tell.js";
 import type { RecallDesk } from "../recalls/desk.js";
 import { safeErrorText } from "../secrets/redact.js";
 import type { TimerHandlers } from "../timers/handlers.js";
 import { buildContext } from "./context.js";
 import type { MessageGate, StoredMessage } from "./gates.js";
-import type { ModelClient, ModelMessage, ModelResponse, ReasoningEffort } from "./model.js";
+import {
+  isOwnersCause,
+  type ModelClient,
+  type ModelFailureCause,
+  type ModelMessage,
+  ModelRequestFailed,
+  type ModelResponse,
+  type ReasoningEffort,
+} from "./model.js";
 import { allowMessageToCustomer } from "./policy.js";
 import {
   buyerRecentWords,
@@ -59,6 +68,12 @@ import {
   toolsFor,
 } from "./tools.js";
 import { Trace } from "./trace.js";
+
+/**
+ * The kinds of action that are a text to the buyer from a run: an ordinary text, and the text
+ * that carries a sign-in link, which manage_plan has code send (docs/billing.md, rule 11).
+ */
+const RUN_TEXT_KINDS = ["message.send", "signin.link"] as const;
 
 export interface RunnerDeps {
   db: Db;
@@ -145,6 +160,8 @@ export interface RunnerDeps {
   /** What a timer.fired event does: fixed wording from stored rows, with no model run. */
   timers: TimerHandlers;
   clock: Clock;
+  /** How a failed event's next try is spaced (rule 7). */
+  retries: RetrySpacing;
   /**
    * False leaves out the fixed line sent when the buyer's text got no answer. On unless a test
    * with a scripted model that says nothing turns it off.
@@ -220,13 +237,111 @@ export const STRAY_CALL_UNTOLD =
 const MAX_EVENTS_PER_JOB = 10;
 
 /**
- * How long a failed event is left alone before a job may try it again. Without it, three
- * quick texts during an outage would spend the first text's three tries in one instant,
- * because each later job finds it at the head of the buyer's line.
+ * How long a failed event with no stored time for its next try (`events.retry_at`) is left
+ * alone after its claim before a job may try it again: a row failed before that column, or by a
+ * server of the earlier version still running during a deploy. Every failure this version
+ * records carries its time (`nextTryAt`), so this is only that fallback. Without any wait, three
+ * quick texts during an outage would spend the first text's three tries in one instant, because
+ * each later job finds it at the head of the buyer's line.
  */
 export const RETRY_COOLDOWN_SECONDS = 10;
 
-/** What a job fails with when the buyer's oldest event failed too recently to try again. */
+/** How a failed event's next try is spaced: the settings, and the spread's random numbers. */
+export interface RetrySpacing {
+  /** RETRY_SECOND_TRY_SECONDS: the wait after a failed first try. */
+  secondTrySeconds: number;
+  /** RETRY_THIRD_TRY_SECONDS: the wait after a failed second try. */
+  thirdTrySeconds: number;
+  /** RETRY_AFTER_MAX_SECONDS: the longest the provider's Retry-After is obeyed for. */
+  retryAfterMaxSeconds: number;
+  /**
+   * A random number from 0 up to 1 for each spread, as Math.random gives. A dependency so that a
+   * test can fix it.
+   */
+  random: () => number;
+}
+
+/**
+ * How far either way a spaced wait is spread at random, as a share of it: so that the failed
+ * events of one outage do not all come back in the same instant (the "jitter" of AWS's Builders'
+ * Library and of OpenAI's rate-limits guide). On the provider's own time it is only ever added.
+ */
+export const RETRY_SPREAD = 0.2;
+
+/** A random number held to [0, 1), so that a dependency that misbehaves cannot shorten a wait. */
+function unit(value: number): number {
+  return Number.isFinite(value) ? Math.min(Math.max(value, 0), 1) : 0.5;
+}
+
+/**
+ * When an event whose try number `failedTry` just failed may be tried again (rule 7): about
+ * RETRY_SECOND_TRY_SECONDS after the first try and about RETRY_THIRD_TRY_SECONDS after the
+ * second, each spread by up to RETRY_SPREAD either way. When the model provider said how long to
+ * wait (`providerSeconds`, its Retry-After), the time is the later of that wait and the provider's,
+ * the provider's spread only upwards and then cut to RETRY_AFTER_MAX_SECONDS: so the event is never
+ * tried before the provider's time unless the cap cuts it, and the provider's word never keeps it
+ * waiting past the cap. Nothing waits in memory: the time is stored on the event.
+ */
+export function nextTryAt(input: {
+  now: Date;
+  failedTry: number;
+  providerSeconds?: number | undefined;
+  spacing: RetrySpacing;
+}): Date {
+  const { spacing } = input;
+  const base = input.failedTry <= 1 ? spacing.secondTrySeconds : spacing.thirdTrySeconds;
+  let waitMs = base * 1000 * (1 - RETRY_SPREAD + 2 * RETRY_SPREAD * unit(spacing.random()));
+  if (input.providerSeconds !== undefined) {
+    const told = input.providerSeconds * 1000 * (1 + RETRY_SPREAD * unit(spacing.random()));
+    waitMs = Math.max(waitMs, Math.min(told, spacing.retryAfterMaxSeconds * 1000));
+  }
+  // Rounded to the millisecond: the provider's time is a whole number of seconds, so rounding
+  // never takes a wait below it.
+  return new Date(input.now.getTime() + Math.round(waitMs));
+}
+
+/** What a failed try's model request said of why, for the event's row and the owner's fault. */
+interface TryFailure {
+  /** The adapter's cause, from the closed list, or null when the failure was not a model request's. */
+  cause: ModelFailureCause | null;
+  /**
+   * True when this try and the try before it both failed for a cause that is the company's own
+   * (isOwnersCause): two in a row, about RETRY_SECOND_TRY_SECONDS apart, so one odd answer raises
+   * nothing.
+   */
+  refusingTwice: boolean;
+}
+
+const NO_CAUSE: TryFailure = { cause: null, refusingTwice: false };
+
+/**
+ * Why this try failed, and whether the try before it failed for one of the owner's causes too.
+ * `event` is the row as this try's claim returned it, whose failure_cause is the try before's when
+ * that try failed (the claim keeps it only then).
+ */
+function failureOf(error: unknown, event: EventRow): TryFailure {
+  if (!(error instanceof ModelRequestFailed)) {
+    return NO_CAUSE;
+  }
+  const cause = error.failure;
+  return { cause, refusingTwice: isOwnersCause(cause) && isOwnersCause(event.failureCause) };
+}
+
+/**
+ * Whether a failed event may be tried now: at its stored time, or, for a row with none, once
+ * RETRY_COOLDOWN_SECONDS have passed since its claim.
+ */
+export function failedEventDue(
+  row: { retryAt: Date | null; claimedAt: Date | null },
+  now: Date,
+): boolean {
+  if (row.retryAt) {
+    return now.getTime() >= row.retryAt.getTime();
+  }
+  return !row.claimedAt || now.getTime() - row.claimedAt.getTime() >= RETRY_COOLDOWN_SECONDS * 1000;
+}
+
+/** What a job fails with when the buyer's oldest event failed and its next try is not due yet. */
 export const RETRY_TOO_SOON =
   "the customer's oldest event failed a moment ago and is not tried again yet";
 
@@ -320,9 +435,10 @@ export class Runner {
    * on and the buyer was told, does not stop it: that event is settled, and their later events
    * would otherwise wait for housekeeping.
    *
-   * An event that failed less than RETRY_COOLDOWN_SECONDS ago is neither run nor stepped
-   * over. The job throws in fixed words instead, so that the queue's own delay before a
-   * retry applies. Ending normally there would use the job up with the work not done.
+   * A failed event whose next try is not due (its stored `retry_at`, or for a row with none
+   * RETRY_COOLDOWN_SECONDS after its claim: failedEventDue) is neither run nor stepped over. The
+   * job throws in fixed words instead, so that the queue's own delay before a retry applies.
+   * Ending normally there would use the job up with the work not done.
    */
   async processWaiting(customerId: string): Promise<{ ran: number }> {
     const scope = customerScope(this.deps.db, customerId);
@@ -330,7 +446,12 @@ export class Runner {
     while (ran < MAX_EVENTS_PER_JOB) {
       const [oldest] = await scope.run((tx) =>
         tx
-          .select({ id: events.id, status: events.status, claimedAt: events.claimedAt })
+          .select({
+            id: events.id,
+            status: events.status,
+            claimedAt: events.claimedAt,
+            retryAt: events.retryAt,
+          })
           .from(events)
           .where(inArray(events.status, ["received", "failed", "processing"]))
           .orderBy(asc(events.arrival))
@@ -339,18 +460,14 @@ export class Runner {
       if (!oldest) {
         break;
       }
-      const deadClaim = new Date(this.deps.clock.now().getTime() - STALE_CLAIM_MINUTES * 60_000);
+      const now = this.deps.clock.now();
+      const deadClaim = new Date(now.getTime() - STALE_CLAIM_MINUTES * 60_000);
       if (oldest.status === "processing" && oldest.claimedAt && oldest.claimedAt >= deadClaim) {
         // A live run has it. Going on to a later event would overtake it.
         break;
       }
-      if (oldest.status === "failed" && oldest.claimedAt) {
-        // The hold is renewed by the write that records a failure, so it tells when the
-        // last try ended.
-        const sinceLastTry = this.deps.clock.now().getTime() - oldest.claimedAt.getTime();
-        if (sinceLastTry < RETRY_COOLDOWN_SECONDS * 1000) {
-          throw new Error(RETRY_TOO_SOON);
-        }
+      if (oldest.status === "failed" && !failedEventDue(oldest, now)) {
+        throw new Error(RETRY_TOO_SOON);
       }
       try {
         const summary = await this.processEvent(oldest.id);
@@ -375,7 +492,8 @@ export class Runner {
 
   /**
    * Runs one event by id, if it can be claimed. It does not look at the buyer's other events:
-   * queue jobs go through processWaiting, which keeps the order.
+   * queue jobs go through processWaiting, which keeps the order. A failed event can be claimed
+   * only once its next try is due (failedEventDue, checked again in the claim's own update).
    */
   async processEvent(eventId: string): Promise<RunSummary> {
     if (this.claimsStopped) {
@@ -383,19 +501,44 @@ export class Runner {
     }
     const now = this.deps.clock.now();
     const deadClaim = new Date(now.getTime() - STALE_CLAIM_MINUTES * 60_000);
+    const untimedDue = new Date(now.getTime() - RETRY_COOLDOWN_SECONDS * 1000);
     // Claim the event in one update, so only one worker starts on it. A claim that has not
     // been renewed for too long is taken to belong to a run that died, and can be taken
     // over. The run that lost it finds out at its next write and stops (see scope.ts).
     const [event] = await systemRun(this.deps.db, (tx) =>
       tx
         .update(events)
-        .set({ status: "processing", claimedAt: now, attempts: sql`${events.attempts} + 1` })
+        // The time a failed try set for this one has done its work once the event is claimed.
+        // The cause of that failed try is kept for the try it starts, so the next failure can
+        // tell two in a row (model_provider_refusing); after a stop's release or a run that
+        // died, the try before this one did not fail with a cause, and none is kept.
+        .set({
+          status: "processing",
+          claimedAt: now,
+          attempts: sql`${events.attempts} + 1`,
+          retryAt: null,
+          failureCause: sql`case when ${events.status} = 'failed' then ${events.failureCause} else null end`,
+        })
         .where(
           and(
             eq(events.id, eventId),
             isNotNull(events.customerId),
             or(
-              inArray(events.status, ["received", "failed"]),
+              eq(events.status, "received"),
+              // A failed event only once its next try is due, by this runner's clock, as
+              // failedEventDue reads it: two workers that both read the buyer's oldest event
+              // while it was received must not spend a try early when the first one's failure
+              // has just stored a time (rule 7).
+              and(
+                eq(events.status, "failed"),
+                or(
+                  lte(events.retryAt, now),
+                  and(
+                    isNull(events.retryAt),
+                    or(isNull(events.claimedAt), lte(events.claimedAt, untimedDue)),
+                  ),
+                ),
+              ),
               and(eq(events.status, "processing"), lt(events.claimedAt, deadClaim)),
             ),
           ),
@@ -438,10 +581,17 @@ export class Runner {
       }
       try {
         const summary = await this.handle(scope, event);
-        await scope.run((tx) =>
+        // The owner's write, fenced by the claim as the scope's is: a try that succeeds clears the
+        // cause of an earlier failed one, a column the run role may not write.
+        await this.settleTry(scope, (tx) =>
           tx
             .update(events)
-            .set({ status: "done", processedAt: this.deps.clock.now(), error: null })
+            .set({
+              status: "done",
+              processedAt: this.deps.clock.now(),
+              error: null,
+              failureCause: null,
+            })
             .where(eq(events.id, event.id)),
         );
         return summary;
@@ -450,15 +600,11 @@ export class Runner {
           throw error;
         }
         const message = safeErrorText(error);
+        const failure = failureOf(error, event);
         if (event.attempts >= MAX_ATTEMPTS) {
-          await this.giveUp(scope, event, message);
+          await this.giveUp(scope, event, message, failure);
         } else {
-          await scope.run((tx) =>
-            tx
-              .update(events)
-              .set({ status: "failed", error: message })
-              .where(eq(events.id, event.id)),
-          );
+          await this.recordFailedTry(scope, event, message, error, failure);
         }
         throw error;
       }
@@ -478,6 +624,63 @@ export class Runner {
     }
   }
 
+  /**
+   * One owner-role transaction for a run, fenced by the run's own claim exactly as the scope's
+   * renewal is (the event's id, its attempt number and `processing`, renewing `claimed_at`): when
+   * the fence matches no row the run was replaced, ClaimLost is thrown and nothing is written. For
+   * the writes that settle a try and touch what the run role may not write (rule 7).
+   */
+  private settleTry<T>(scope: Scope, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    const claim = scope.claim;
+    if (!claim) {
+      throw new Error("a try is settled only under the run's own claim");
+    }
+    return systemRun(this.deps.db, async (tx) => {
+      await renewClaim(tx, claim);
+      return fn(tx);
+    });
+  }
+
+  /**
+   * Records a failed try that is not the last: the event goes back to `failed` with its reason and
+   * the time before which it is not tried again (nextTryAt), from the model provider's
+   * Retry-After when the failure carried one. Nothing waits in memory: every reader of a failed
+   * event (processWaiting, Router.waitingCustomers, Router.requeueStale) respects the stored time.
+   */
+  private async recordFailedTry(
+    scope: Scope,
+    event: EventRow,
+    message: string,
+    error: unknown,
+    failure: TryFailure,
+  ): Promise<void> {
+    const now = this.deps.clock.now();
+    const retryAt = nextTryAt({
+      now,
+      failedTry: event.attempts,
+      providerSeconds: error instanceof ModelRequestFailed ? error.retryAfterSeconds : undefined,
+      spacing: this.deps.retries,
+    });
+    await this.settleTry(scope, async (tx) => {
+      await tx
+        .update(events)
+        .set({ status: "failed", error: message, retryAt, failureCause: failure.cause })
+        .where(eq(events.id, event.id));
+      await this.tellIfRefusing(tx, failure);
+    });
+  }
+
+  /**
+   * Stores model_provider_refusing, once a UTC day, in the transaction that records the second
+   * failed try in a row whose cause was the company's own (the key, the quota, a model's name).
+   */
+  private async tellIfRefusing(tx: Tx, failure: TryFailure): Promise<void> {
+    if (failure.refusingTwice) {
+      const day = this.deps.clock.now().toISOString().slice(0, 10);
+      await tellOwner(tx, { fault: "model_provider_refusing", about: day });
+    }
+  }
+
   /** Whether a text that a run of this event recorded is recorded as sent. */
   private async runTextWentOut(scope: Scope, eventId: string): Promise<boolean> {
     const [sent] = await scope.run((tx) =>
@@ -488,7 +691,8 @@ export class Runner {
         .where(
           and(
             eq(runs.eventId, eventId),
-            eq(actions.kind, "message.send"),
+            // manage_plan's text is a sign-in link's (docs/billing.md, rule 11): a text all the same.
+            inArray(actions.kind, RUN_TEXT_KINDS),
             eq(actions.status, "sent"),
           ),
         )
@@ -499,17 +703,34 @@ export class Runner {
 
   /**
    * Stops retrying an event. The buyer is told when it was their own message or a report from
-   * outside about them, so neither is lost in silence. The text is fixed, not model-written.
+   * outside about them, so neither is lost in silence, and the owner is told of every give-up
+   * (event_given_up, src/owner/faults.ts). The text is fixed, not model-written.
    */
-  private async giveUp(scope: Scope, event: EventRow, reason: string): Promise<void> {
+  private async giveUp(
+    scope: Scope,
+    event: EventRow,
+    reason: string,
+    failure: TryFailure = NO_CAUSE,
+  ): Promise<void> {
     const body = GIVE_UP_TEXT[event.type];
-    // One step: drop the event and write down the text that tells the buyer. A crash cannot
-    // leave the event dropped with nothing on record to send.
-    const notice = await scope.run(async (tx) => {
+    // One step: drop the event, tell the owner, and write down the text that tells the buyer,
+    // all or none. A crash cannot leave the event dropped with nothing on record to send, nor
+    // with the owner never told. The fault's table is closed to the run role, so the step is
+    // the owner's, fenced by this run's claim as the scope's own transactions are.
+    const notice = await this.settleTry(scope, async (tx) => {
       await tx
         .update(events)
-        .set({ status: "dropped", error: reason, processedAt: this.deps.clock.now() })
+        .set({
+          status: "dropped",
+          error: reason,
+          processedAt: this.deps.clock.now(),
+          failureCause: failure.cause,
+        })
         .where(eq(events.id, event.id));
+      // Every give-up, whatever the event's kind: an alert or a timer dropped in silence on
+      // purpose is still a failure the owner must see (docs/owner.md).
+      await tellOwner(tx, { fault: "event_given_up", about: event.id });
+      await this.tellIfRefusing(tx, failure);
       if (!body) {
         return undefined;
       }
@@ -1009,13 +1230,27 @@ export class Runner {
         "model",
         { text: response.text ?? null, toolCalls: response.toolCalls },
         undefined,
-        { model: answering.model },
+        {
+          model: answering.model,
+          // How many reasoning items came back with this answer and are held for the run's next
+          // step: a count, and nothing of what they hold. Held, not sent: the run may end first.
+          ...(response.carry && response.carry.reasoningItems > 0
+            ? { reasoningHeld: String(response.carry.reasoningItems) }
+            : {}),
+        },
       );
       if (response.toolCalls.length === 0) {
         finalText = response.text;
         break;
       }
-      transcript.push({ role: "assistant_tool_calls", calls: response.toolCalls });
+      // What the provider needs handed back with these calls' outputs stays in this array, the
+      // run's memory, and nowhere else: it is the adapter's to read. The answer set aside above
+      // never got here, so nothing it carried goes anywhere.
+      transcript.push({
+        role: "assistant_tool_calls",
+        calls: response.toolCalls,
+        ...(response.carry ? { carry: response.carry } : {}),
+      });
       // Whether this answer was nothing but replies, and every one of them went.
       let onlySentReplies = true;
       // Set once a call to a tool declared to end the run has answered ok (toolEndsRun). The
@@ -1175,7 +1410,7 @@ export class Runner {
         .select({ id: actions.id })
         .from(actions)
         .innerJoin(runs, eq(actions.runId, runs.id))
-        .where(and(eq(runs.eventId, ctx.eventId), eq(actions.kind, "message.send")))
+        .where(and(eq(runs.eventId, ctx.eventId), inArray(actions.kind, RUN_TEXT_KINDS)))
         .limit(1);
       if (texts.length > 0) {
         return undefined;

@@ -1524,7 +1524,7 @@ describe("the eval's steps", () => {
     expect(report).toContain("**[The payment provider reports that the buyer's Plus has ended]**");
   }, 120_000);
 
-  it("payment: a scenario on Plus starts with the provider's ids on record, so the plan's page can be sent", async () => {
+  it("payment: a scenario on Plus starts with the provider's ids on record, so the account page's link can be sent", async () => {
     const { outcome, scenario } = await dryRun(
       [{ buyer: "hey" }, { buyer: "I want to cancel Plus" }, { payment: "cancelled" }],
       { plan: "plus" },
@@ -1533,8 +1533,10 @@ describe("the eval's steps", () => {
     const [, asked, cancelled] = scenario?.turns ?? [];
     expect(asked?.runs[0]?.steps.map((step) => step.toolName ?? null)).toContain("manage_plan");
     expect(asked?.texts.at(-1)).toMatchObject({ by: "code" });
+    // The eval reads a text as the stand-in line got it, so the sign-in link is in it: a link into
+    // the eval's own throwaway database, as the stand-in's checkout address is.
     expect(asked?.texts.at(-1)?.body).toMatch(
-      /^You can change your card or cancel Plus here: https:\/\/payments\.stand-in\.test\/portal\//,
+      /^You can change your card or cancel Plus on your account page\. Sign in here: \S+\/sign-in-link\/[\w-]{43} The link works once and expires in 10 minutes\.$/,
     );
     expect(cancelled?.texts).toEqual([{ by: "code", body: backToFreeText(PLAN_SETTINGS) }]);
   }, 120_000);

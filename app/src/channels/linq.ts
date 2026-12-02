@@ -89,7 +89,10 @@ import {
 export const LINQ_DEFAULT_BASE_URL = "https://api.linqapp.com/api/partner";
 /** How far a webhook's timestamp may be from our clock, either way. */
 export const LINQ_TIMESTAMP_TOLERANCE_SECONDS = 300;
-/** A message Linq recovered late is acted on only if it was sent this recently. */
+/**
+ * A message Linq recovered late is acted on only if it was sent this recently. Our own number:
+ * Linq's API contract says to treat such a message as history and gives no age (readLinqEvent).
+ */
 export const LINQ_RECONCILED_MAX_AGE_MINUTES = 15;
 /** What stands in for the words of a message that had only attachments. */
 export const LINQ_MEDIA_ONLY_BODY = "[attachment, no text]";
@@ -1007,8 +1010,13 @@ function read(raw: unknown, options: { ourNumber: string; now: Date }): LinqEven
     return ignored("the sender is not a phone number");
   }
   if (data.reconciled_at !== undefined && data.reconciled_at !== null) {
-    // Linq's docs call a late-recovered message "history rather than a live inbound".
-    // Acting on a stale request could do something the buyer no longer wants.
+    // Linq's published API contract (linq-api-v3.yaml, linked from docs.linqapp.com/llms.txt),
+    // in its description of `reconciled_at` on the received-message webhook, read 2026-12-01:
+    // such a message "is genuine but is arriving late and out of real-time order, so treat it as
+    // history rather than as a live inbound (for example, suppress auto-replies)". Linq's guides
+    // do not mention the field. Acting on a stale request could do something the buyer no longer
+    // wants. The 15 minutes (LINQ_RECONCILED_MAX_AGE_MINUTES) is our own number: no Linq page
+    // gives one. A message older than that is not stored at all (README, "Known limits").
     const sentAt = typeof data.sent_at === "string" ? Date.parse(data.sent_at) : Number.NaN;
     const oldest = options.now.getTime() - LINQ_RECONCILED_MAX_AGE_MINUTES * 60_000;
     if (!(sentAt >= oldest)) {

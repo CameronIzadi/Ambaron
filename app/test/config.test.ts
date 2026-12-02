@@ -20,6 +20,8 @@ import { freshDatabase, testDatabaseUrl } from "./helpers.js";
 
 // Made up for these tests. They only look like keys.
 const LOOKS_SECRET = "sk-live-9f8e7d6c5b4a-looks-like-a-key";
+/** A publishable key's shape, as Stripe's page on keys names it. Not a secret. */
+const PUBLISHABLE = "pk_test_9f8e7d6c5b4aPublishable";
 const SIGNING = `whsec_${Buffer.alloc(32, 9).toString("base64")}`;
 
 const folder = mkdtempSync(join(tmpdir(), "ambaron-config-test-"));
@@ -165,6 +167,7 @@ describe("paying on the buyer's behalf", () => {
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
+    SIGNUP_CAP: "20",
     PUBLIC_BASE_URL: "https://ambaron.example",
   };
 
@@ -835,6 +838,7 @@ const PRODUCTION = {
   AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
   OPENAI_API_KEY: "unused",
   CLIENT_ADDRESS_HEADER: "true-client-ip",
+  SIGNUP_CAP: "20",
   PUBLIC_BASE_URL: "https://ambaron.example",
 };
 
@@ -870,6 +874,7 @@ describe("the settings of listings, searches and plans", () => {
       "STRIPE_SECRET_KEY",
       "STRIPE_WEBHOOK_SECRET",
       "STRIPE_PRICE_PLUS",
+      "STRIPE_PUBLISHABLE_KEY",
     ]) {
       expect(SETTING_NAMES, name).toContain(name);
     }
@@ -995,6 +1000,7 @@ describe("the settings of listings, searches and plans", () => {
       STRIPE_SECRET_KEY: LOOKS_SECRET,
       STRIPE_WEBHOOK_SECRET: SIGNING,
       STRIPE_PRICE_PLUS: "price_1AbC",
+      STRIPE_PUBLISHABLE_KEY: PUBLISHABLE,
     };
     const config = loadConfig(env({ PAYMENTS: "stripe", ...stripe }));
     expect(config.STRIPE_PRICE_PLUS).toBe("price_1AbC");
@@ -1010,7 +1016,7 @@ describe("the settings of listings, searches and plans", () => {
     }
     expect(() => loadConfig(env({ PAYMENTS: "stripe" }))).toThrow(
       new SettingsError(
-        "PAYMENTS=stripe needs these settings: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PLUS",
+        "PAYMENTS=stripe needs these settings: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PLUS, STRIPE_PUBLISHABLE_KEY",
       ),
     );
     for (const payments of [{}, { PAYMENTS: "stand-in" }] as Record<string, string>[]) {
@@ -1024,6 +1030,60 @@ describe("the settings of listings, searches and plans", () => {
           loadConfig(env({ PAYMENTS: "stripe", ...stripe, STRIPE_PRICE_PLUS: value })),
         ),
       ).toContain("these settings are not valid: STRIPE_PRICE_PLUS");
+    }
+  });
+
+  it("takes a publishable key only in Stripe's shape, and only of the secret key's mode, naming both settings and no value", () => {
+    const stripe = (secret: string, publishable: string) =>
+      env({
+        PAYMENTS: "stripe",
+        STRIPE_SECRET_KEY: secret,
+        STRIPE_WEBHOOK_SECRET: SIGNING,
+        STRIPE_PRICE_PLUS: "price_1AbC",
+        STRIPE_PUBLISHABLE_KEY: publishable,
+      });
+    const secretTest = "sk_test_51AbCdEfGhIjKlMnOp";
+    const secretLive = "sk_live_51AbCdEfGhIjKlMnOp";
+    const restrictedLive = "rk_live_51AbCdEfGhIjKlMnOp";
+    const publishableTest = "pk_test_51ZyXwVuTsRqPoNm";
+    const publishableLive = "pk_live_51ZyXwVuTsRqPoNm";
+    expect(loadConfig(stripe(secretTest, publishableTest)).STRIPE_PUBLISHABLE_KEY).toBe(
+      publishableTest,
+    );
+    expect(loadConfig(stripe(secretLive, publishableLive)).STRIPE_PUBLISHABLE_KEY).toBe(
+      publishableLive,
+    );
+    expect(loadConfig(stripe(restrictedLive, publishableLive)).STRIPE_PUBLISHABLE_KEY).toBe(
+      publishableLive,
+    );
+    // A secret key whose start says no mode is not compared.
+    expect(loadConfig(stripe(LOOKS_SECRET, publishableLive)).STRIPE_PUBLISHABLE_KEY).toBe(
+      publishableLive,
+    );
+    for (const [secret, publishable] of [
+      [secretTest, publishableLive],
+      [secretLive, publishableTest],
+      [restrictedLive, publishableTest],
+    ] as const) {
+      const said = whatItSays(() => loadConfig(stripe(secret, publishable)));
+      expect(() => loadConfig(stripe(secret, publishable))).toThrow(
+        new SettingsError(
+          "STRIPE_SECRET_KEY and STRIPE_PUBLISHABLE_KEY are not of the same mode: both must be test keys or both live keys",
+        ),
+      );
+      expect(said).not.toContain(secret);
+      expect(said).not.toContain(publishable);
+    }
+    for (const value of [
+      "sk_test_51AbC",
+      "pk_demo_51AbC",
+      "pk_test_",
+      "pk_test_a-b",
+      "pk_live_a b",
+    ]) {
+      const said = whatItSays(() => loadConfig(stripe(secretTest, value)));
+      expect(said, value).toContain("these settings are not valid: STRIPE_PUBLISHABLE_KEY");
+      expect(said, value).not.toContain(value);
     }
   });
 
@@ -1059,6 +1119,7 @@ describe("the settings of listings, searches and plans", () => {
       "STRIPE_SECRET_KEY",
       "STRIPE_WEBHOOK_SECRET",
       "STRIPE_PRICE_PLUS",
+      "STRIPE_PUBLISHABLE_KEY",
       "TEXTS_PER_MONTH_FREE",
       "TEXTS_PER_MONTH_PLUS",
       "TEXTS_GRACE_FREE",
@@ -1111,6 +1172,7 @@ describe("the settings of the Buying Pass", () => {
     STRIPE_SECRET_KEY: LOOKS_SECRET,
     STRIPE_WEBHOOK_SECRET: SIGNING,
     STRIPE_PRICE_PLUS: "price_1AbC",
+    STRIPE_PUBLISHABLE_KEY: PUBLISHABLE,
   };
 
   it("has the pass off, at $199 for 90 days, unless set", () => {
@@ -1378,6 +1440,52 @@ describe("the settings of pacing", () => {
   });
 });
 
+describe("the settings of a failed event's tries", () => {
+  const RANGES = [
+    ["RETRY_SECOND_TRY_SECONDS", 30],
+    ["RETRY_THIRD_TRY_SECONDS", 240],
+    ["RETRY_AFTER_MAX_SECONDS", 600],
+  ] as const;
+
+  it("has its defaults, and names each in .env.example", () => {
+    const config = loadConfig(env({}));
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    for (const [name, fallback] of RANGES) {
+      expect(config[name], name).toBe(fallback);
+      expect(SETTING_NAMES, name).toContain(name);
+      expect(example, name).toContain(`# ${name}=${fallback}`);
+    }
+  });
+
+  it("takes each as whole seconds from 1 to 3600 and refuses the rest, by name and never by value", () => {
+    for (const [name] of RANGES) {
+      // The third try's wait is never shorter than the second's: each bound is tried with the
+      // other at a value that keeps that true.
+      const other: Record<string, string> =
+        name === "RETRY_SECOND_TRY_SECONDS"
+          ? { RETRY_THIRD_TRY_SECONDS: "3600" }
+          : name === "RETRY_THIRD_TRY_SECONDS"
+            ? { RETRY_SECOND_TRY_SECONDS: "1" }
+            : {};
+      expect(loadConfig(env({ ...other, [name]: "1" }))[name], name).toBe(1);
+      expect(loadConfig(env({ ...other, [name]: "3600" }))[name], name).toBe(3600);
+      for (const value of ["0", "3601", "1.5", "-30", "abc", LOOKS_SECRET]) {
+        const said = whatItSays(() => loadConfig(env({ ...other, [name]: value })));
+        expect(said, `${name}=${value}`).toContain(`these settings are not valid: ${name}`);
+        expect(said).not.toContain(LOOKS_SECRET);
+      }
+    }
+  });
+
+  it("refuses a third try's wait shorter than the second's", () => {
+    expect(() =>
+      loadConfig(env({ RETRY_SECOND_TRY_SECONDS: "60", RETRY_THIRD_TRY_SECONDS: "59" })),
+    ).toThrow("RETRY_THIRD_TRY_SECONDS must not be shorter than RETRY_SECOND_TRY_SECONDS");
+    const same = loadConfig(env({ RETRY_SECOND_TRY_SECONDS: "60", RETRY_THIRD_TRY_SECONDS: "60" }));
+    expect(same.RETRY_THIRD_TRY_SECONDS).toBe(60);
+  });
+});
+
 describe("the settings of the red flags", () => {
   const RANGES = [
     ["FLAG_PRICE_UNDER_PERCENT", 20, 5, 90],
@@ -1550,6 +1658,7 @@ describe("the public address and the website's settings", () => {
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
+    SIGNUP_CAP: "20",
   };
 
   it("refuses production on a plain http address, in fixed words", () => {
@@ -1615,6 +1724,7 @@ describe("production is said, never assumed", () => {
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
+    SIGNUP_CAP: "20",
     PUBLIC_BASE_URL: "https://ambaron.example",
   };
 
@@ -1669,6 +1779,7 @@ describe("the dealer channel's settings for Amazon SES", () => {
   const production = {
     AMBARON_ENV: "production",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
+    SIGNUP_CAP: "20",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
@@ -1831,6 +1942,7 @@ describe("the settings of the owner's alerts (docs/owner.md)", () => {
   const production = {
     AMBARON_ENV: "production",
     CLIENT_ADDRESS_HEADER: "true-client-ip",
+    SIGNUP_CAP: "20",
     DATABASE_URL: "postgres://unused",
     AMBARON_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
     OPENAI_API_KEY: "unused",
@@ -1952,5 +2064,21 @@ describe("the settings of the owner's alerts (docs/owner.md)", () => {
     expect(whatItSays(() => loadConfig(env({ OWNER_ALERTS: "email" })))).toContain(
       "these settings are not valid: OWNER_ALERTS",
     );
+  });
+});
+
+describe("the days the trace of a run is kept", () => {
+  it("is 30 by default, named in .env.example, and taken from 1 to 3650", () => {
+    const example = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    expect(loadConfig(env({})).TRACE_KEPT_DAYS).toBe(30);
+    expect(SETTING_NAMES).toContain("TRACE_KEPT_DAYS");
+    expect(example).toContain("# TRACE_KEPT_DAYS=30");
+    expect(loadConfig(env({ TRACE_KEPT_DAYS: "1" })).TRACE_KEPT_DAYS).toBe(1);
+    expect(loadConfig(env({ TRACE_KEPT_DAYS: "3650" })).TRACE_KEPT_DAYS).toBe(3650);
+    for (const value of ["0", "3651", "-1", "1.5", "abc", LOOKS_SECRET]) {
+      const said = whatItSays(() => loadConfig(env({ TRACE_KEPT_DAYS: value })));
+      expect(said, value).toContain("these settings are not valid: TRACE_KEPT_DAYS");
+      expect(said).not.toContain(LOOKS_SECRET);
+    }
   });
 });

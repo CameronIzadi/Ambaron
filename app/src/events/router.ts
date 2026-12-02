@@ -1,5 +1,6 @@
-import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
-import { claimSignUp, isSignUpCode, SIGNUP_CODE_SHAPE } from "../account/signups.js";
+import { and, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { claimSignUpWithTime, isSignUpCode, SIGNUP_CODE_SHAPE } from "../account/signups.js";
+import { listFromClaim, lockCap, mayJoinAtClaim } from "../account/waitlist.js";
 import { DefiniteFailure, type MessagingAdapter, RecipientOptedOut } from "../channels/types.js";
 import type { Clock } from "../core/clock.js";
 import { idempotencyKey } from "../core/ids.js";
@@ -17,6 +18,7 @@ import {
 } from "../db/schema.js";
 import { systemRun } from "../db/scope.js";
 import { comparedAddress } from "../dealers/threads.js";
+import { standingOf } from "../deletion/closing.js";
 import { redactInbound } from "../secrets/redact.js";
 import type { EventQueue } from "../workflows/queue.js";
 import { ExternalEvent, type InboundEvent } from "./types.js";
@@ -30,12 +32,30 @@ export type IngestResult =
    * what became of the fixed answer, or "not_again" when the number was answered already
    * within the day.
    */
-  | { status: "turned_away"; answered: TurnedAwayStatus | "not_again" };
+  | {
+      status: "turned_away";
+      answered: TurnedAwayStatus | "not_again";
+      /**
+       * Present when the text held a live code but every place under SIGNUP_CAP was taken: the
+       * code was used up and its address put on the waitlist (docs/waitlist.md).
+       */
+      waitlisted?: true;
+    };
 
 /** What ingest's own transaction hands back: a result, or an answer still to be sent. */
 type Stored =
   | IngestResult
-  | { status: "to_answer"; to: string; channel: "imessage" | "sms"; key: string };
+  | {
+      status: "to_answer";
+      to: string;
+      channel: "imessage" | "sms";
+      key: string;
+      body: string;
+      waitlisted: boolean;
+    };
+
+/** What whoTexted says of a text from a number that is no customer's and is made none. */
+type NoCustomer = "not_signed_up" | "waitlisted";
 
 type Message = Extract<InboundEvent, { type: "message.received" }>;
 
@@ -45,6 +65,12 @@ type Message = Extract<InboundEvent, { type: "message.received" }>;
  */
 export const TURNED_AWAY_TEXT =
   "Hi, this is Ambaron. I can only chat with people who have signed up. Sign up on the Ambaron website, then text me from the button there.";
+/**
+ * The one text a first text with a live code is answered with when every place under SIGNUP_CAP
+ * is taken (docs/waitlist.md). Fixed, written by code, and with no web address for the same reason.
+ */
+export const WAITLISTED_TEXT =
+  "Hi, this is Ambaron. Every place is taken right now, so I've put your email address on the waiting list. When a place opens, an invitation may come to it by email.";
 /**
  * Logged when the texting provider refuses that answer because the number opted out with it
  * (RecipientOptedOut). Fixed words, with no number.
@@ -92,6 +118,12 @@ export interface RouterDeps {
    * in development and tests: a first text from any number then makes a customer.
    */
   signUpRequired: boolean;
+  /**
+   * SIGNUP_CAP: at a first text with a live code, no customer is made once the customers who
+   * can text have reached it (docs/waitlist.md). Undefined for no cap. A first text with no code,
+   * let through while signUpRequired is false, is not held to it.
+   */
+  signUpCap?: number | undefined;
 }
 
 /** The key a second delivery of the same event is told by. */
@@ -138,6 +170,11 @@ export const NOT_TAKEN_IN: ReadonlySet<InboundEvent["type"]> = new Set<InboundEv
 export const NOT_TAKEN_IN_REASON = "this kind of event is not taken in yet";
 /** What the router answers for a dealer's email to an address that is no thread's. */
 export const NO_THREAD_REASON = "no thread has this address";
+/**
+ * What the router answers for an event about a customer who does not exist or whose account is
+ * closing (docs/deletion.md): the same words for both, and nothing of it is stored.
+ */
+export const NO_CUSTOMER_REASON = "no customer matched this event";
 
 /**
  * The front door for every event. It stores the event once, works out which customer it
@@ -181,10 +218,11 @@ export class Router {
       // number that has not signed up leaves no event and none of its words.
       let texter: string | undefined;
       if (input.type === "message.received") {
-        texter = await this.whoTexted(tx, input, now);
-        if (texter === undefined) {
-          return this.turnAway(tx, input, now);
+        const who = await this.whoTexted(tx, input, now);
+        if (who.customerId === undefined) {
+          return this.turnAway(tx, input, now, who.none === "waitlisted");
         }
+        texter = who.customerId;
       }
       // A dealer's email likewise: mail to an address that is no thread's leaves nothing.
       if (input.type === "dealer.message") {
@@ -213,13 +251,25 @@ export class Router {
       );
       // Rule 7: the buyer's events must take their arrival numbers in the order they become
       // visible, so this is held from before the insert numbers the event until it commits.
-      // No deadlock: an ingest takes its locks in one order (the phone lock in whoTexted, this
-      // one, then the insert, which can wait only on a concurrent insert of the same dedupe
+      // No deadlock: an ingest takes its locks in one order (the phone lock in whoTexted, for a
+      // text with a word of a code's shape the cap's lock after it and before any sign-up's row,
+      // this one, then the insert, which can wait only on a concurrent insert of the same dedupe
       // key and, for the foreign key, on the customer's row); no other code takes a phone: or
-      // arrival: key; so nothing an ingest waits on can be waiting on an ingest.
+      // arrival: key, and code that holds the cap's lock (src/account/waitlist.ts) waits on
+      // neither; so nothing an ingest waits on can be waiting on an ingest.
       const arrivalOf = texter ?? claimedCustomer(event);
       if (arrivalOf !== undefined) {
         await lockArrival(tx, arrivalOf);
+        // A buyer whose deletion has closed the door, or whose rows are gone, has nothing stored
+        // here (docs/deletion.md, rule 4): their text is turned away as a number's that has not
+        // signed up (it claimed no sign-up code, since the number still had its identity), and
+        // any other event leaves no row at all. Read after the arrival lock, waiting for a door
+        // that is closing now.
+        if ((await standingOf(tx, arrivalOf, { keyShare: true })) !== "open") {
+          return input.type === "message.received"
+            ? this.turnAway(tx, input, now, false)
+            : { status: "dropped", reason: NO_CUSTOMER_REASON };
+        }
       }
       const [stored] = await tx
         .insert(events)
@@ -238,7 +288,7 @@ export class Router {
       }
       const customerId = texter ?? (await this.resolveCustomer(tx, event));
       if (!customerId) {
-        const reason = "no customer matched this event";
+        const reason = NO_CUSTOMER_REASON;
         await tx
           .update(events)
           .set({ status: "dropped", error: reason, processedAt: now })
@@ -249,7 +299,10 @@ export class Router {
       return { status: "accepted", eventId: stored.id, customerId };
     });
     if (stored.status === "to_answer") {
-      return { status: "turned_away", answered: await this.answerStranger(stored) };
+      const answered = await this.answerStranger(stored);
+      return stored.waitlisted
+        ? { status: "turned_away", answered, waitlisted: true }
+        : { status: "turned_away", answered };
     }
     if (stored.status === "accepted") {
       await this.deps.queue.enqueue({ eventId: stored.eventId, customerId: stored.customerId });
@@ -263,22 +316,49 @@ export class Router {
    * the buyer's sign-up code, so the buyer never has an account without their sign-up's email or a
    * used code without an account. A customer who already exists is never turned away, signed up or not.
    */
-  private async whoTexted(tx: Tx, message: Message, now: Date): Promise<string | undefined> {
+  private async whoTexted(
+    tx: Tx,
+    message: Message,
+    now: Date,
+  ): Promise<{ customerId: string; none?: never } | { customerId?: never; none: NoCustomer }> {
     const known = () => this.customerOf(tx, message.from);
     const already = await known();
     if (already) {
-      return already;
+      return { customerId: already };
     }
     // Two first texts from one number can arrive together. They take turns here, so the
     // second finds the account the first one made, or the answer the first one was given.
     await lockKey(tx, `phone:${message.from}`);
     const made = await known();
     if (made) {
-      return made;
+      return { customerId: made };
+    }
+    // The cap's lock before the claim changes the sign-up's row, in the one order every path
+    // keeps (CAP_LOCK in src/account/waitlist.ts). Only a text with a word of a code's shape can
+    // claim one, so no other stranger's text waits on it.
+    if (this.codesTried(message.body).length > 0) {
+      await lockCap(tx);
     }
     const signUp = await this.claimCodeIn(tx, message.body, now);
     if (!signUp && this.deps.signUpRequired) {
-      return undefined;
+      return { none: "not_signed_up" };
+    }
+    // The texting provider's limit is on numbers that text, so the cap holds here, where a
+    // number becomes a customer's (docs/waitlist.md): the first to text gets a free place, a
+    // sign-up from an invitation comes on its own, and nobody takes a place an invitation holds.
+    // Otherwise the code stays used up, and its address goes on the waitlist with its place from
+    // when the sign-up was made.
+    if (
+      signUp &&
+      this.deps.signUpCap !== undefined &&
+      !(await mayJoinAtClaim(tx, {
+        cap: this.deps.signUpCap,
+        holdsPlace: signUp.holdsPlace,
+        now,
+      }))
+    ) {
+      await listFromClaim(tx, { email: signUp.email, signedUpAt: signUp.createdAt });
+      return { none: "waitlisted" };
     }
     // The buyer's first text is their agreement to be texted. It creates the buyer's account.
     const [customer] = await tx.insert(customers).values({ createdAt: now }).returning();
@@ -298,7 +378,7 @@ export class Router {
       customerId: customer.id,
       data: signUp ? { email: signUp.email, email_verified: false } : {},
     });
-    return customer.id;
+    return { customerId: customer.id };
   }
 
   /**
@@ -358,9 +438,9 @@ export class Router {
     tx: Tx,
     body: string,
     now: Date,
-  ): Promise<{ email: string } | undefined> {
+  ): Promise<{ email: string; createdAt: Date; holdsPlace: boolean } | undefined> {
     for (const candidate of this.codesTried(body)) {
-      const claimed = await claimSignUp(tx, candidate, now);
+      const claimed = await claimSignUpWithTime(tx, candidate, now);
       if (claimed) {
         return claimed;
       }
@@ -403,7 +483,12 @@ export class Router {
    * answer whose outcome is never learned is not sent again. The caller holds the lock
    * on this number.
    */
-  private async turnAway(tx: Tx, message: Message, now: Date): Promise<Stored> {
+  private async turnAway(
+    tx: Tx,
+    message: Message,
+    now: Date,
+    waitlisted: boolean,
+  ): Promise<Stored> {
     const [seen] = await tx
       .select({ lastAnsweredAt: turnedAway.lastAnsweredAt })
       .from(turnedAway)
@@ -414,7 +499,9 @@ export class Router {
         .update(turnedAway)
         .set({ texts: sql`${turnedAway.texts} + 1`, lastTextAt: now })
         .where(eq(turnedAway.phone, message.from));
-      return { status: "turned_away", answered: "not_again" };
+      return waitlisted
+        ? { status: "turned_away", answered: "not_again", waitlisted: true }
+        : { status: "turned_away", answered: "not_again" };
     }
     const key = idempotencyKey("turned-away", message.from, now.toISOString());
     await tx
@@ -437,7 +524,15 @@ export class Router {
           lastTextAt: now,
         },
       });
-    return { status: "to_answer", to: message.from, channel: message.channel, key };
+    return {
+      status: "to_answer",
+      to: message.from,
+      channel: message.channel,
+      key,
+      // The same row, key and once a day for both answers: only the words differ.
+      body: waitlisted ? WAITLISTED_TEXT : TURNED_AWAY_TEXT,
+      waitlisted,
+    };
   }
 
   /**
@@ -448,6 +543,7 @@ export class Router {
     to: string;
     channel: "imessage" | "sms";
     key: string;
+    body: string;
   }): Promise<TurnedAwayStatus> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tooLong = new Promise<never>((_, reject) => {
@@ -458,7 +554,7 @@ export class Router {
     try {
       await Promise.race([
         this.deps.messaging.send(
-          { to: answer.to, channel: answer.channel, body: TURNED_AWAY_TEXT },
+          { to: answer.to, channel: answer.channel, body: answer.body },
           answer.key,
         ),
         tooLong,
@@ -505,9 +601,13 @@ export class Router {
    * There is no limit on attempts here on purpose. The runner counts them when it claims
    * the event, and it is the runner that gives up and tells the buyer. An event left out here
    * after its last run died would sit unfinished for ever, and the buyer would never hear.
+   *
+   * A failed event is queued only once its next try is due (`retry_at`, rule 7): its job would
+   * otherwise only throw that it is too soon. A failed row with no time is due as before.
    */
   async requeueStale(olderThanMinutes = 5): Promise<number> {
-    const now = this.deps.clock.now().getTime();
+    const at = this.deps.clock.now();
+    const now = at.getTime();
     const cutoff = new Date(now - olderThanMinutes * 60_000);
     const deadClaim = new Date(now - STALE_CLAIM_MINUTES * 60_000);
     const stale = await systemRun(this.deps.db, (tx) =>
@@ -517,7 +617,12 @@ export class Router {
         .where(
           or(
             and(eq(events.status, "received"), lt(events.receivedAt, cutoff)),
-            and(inArray(events.status, ["processing", "failed"]), lt(events.claimedAt, deadClaim)),
+            and(eq(events.status, "processing"), lt(events.claimedAt, deadClaim)),
+            and(
+              eq(events.status, "failed"),
+              lt(events.claimedAt, deadClaim),
+              or(isNull(events.retryAt), lte(events.retryAt, at)),
+            ),
           ),
         ),
     );
@@ -532,22 +637,28 @@ export class Router {
   }
 
   /**
-   * The buyers with an event nobody holds, by their oldest such event, for the worker pool's
-   * poll (src/workflows/pool.ts): an event stored more than POLL_HEAD_START_SECONDS ago that
-   * no run has claimed, one that failed longer ago than the runner's cooldown (passed in,
-   * because the runner already imports from here), and one whose run has not renewed its
-   * hold for STALE_CLAIM_MINUTES. This is what makes the events table the queue: whatever a
-   * crash, a deploy or a failed try left behind is found here, by any server.
+   * The buyers whose oldest unfinished event can be started now, for the worker pool's poll
+   * (src/workflows/pool.ts): an event stored more than POLL_HEAD_START_SECONDS ago that no run
+   * has claimed (or that a stop let go of), a failed one whose next try is due (its `retry_at`,
+   * or for a row with none `retryCooldownSeconds` after its claim, passed in because the runner
+   * already imports from here), and one whose run has not renewed its hold for
+   * STALE_CLAIM_MINUTES. This is what makes the events table the queue: whatever a crash, a
+   * deploy or a failed try left behind is found here, by any server.
+   *
+   * Only the buyer's oldest unfinished event is looked at (rule 7: a later event never overtakes
+   * an earlier one). A buyer whose oldest is a failed event not yet due is not handed back,
+   * whatever waits behind it: their job could only throw that it is too soon, every five seconds
+   * for minutes. Nor is a buyer with an event a live run holds: their job would stop at it.
    *
    * The times are the router's clock, not the database's, as in requeueStale, so a test's
    * clock moves them.
    */
   async waitingCustomers(retryCooldownSeconds: number, most = WAITING_PER_POLL): Promise<string[]> {
-    const now = this.deps.clock.now().getTime();
+    const at = this.deps.clock.now();
+    const now = at.getTime();
     const storedBefore = new Date(now - POLL_HEAD_START_SECONDS * 1000);
     const failedBefore = new Date(now - retryCooldownSeconds * 1000);
     const deadClaim = new Date(now - STALE_CLAIM_MINUTES * 60_000);
-    const oldest = sql`min(${events.arrival})`;
     const found = await systemRun(this.deps.db, (tx) =>
       tx
         .select({ customerId: events.customerId })
@@ -557,17 +668,24 @@ export class Router {
             isNotNull(events.customerId),
             or(
               and(eq(events.status, "received"), lt(events.receivedAt, storedBefore)),
-              and(eq(events.status, "failed"), lt(events.claimedAt, failedBefore)),
+              and(
+                eq(events.status, "failed"),
+                or(
+                  lte(events.retryAt, at),
+                  and(isNull(events.retryAt), lte(events.claimedAt, failedBefore)),
+                ),
+              ),
               and(eq(events.status, "processing"), lt(events.claimedAt, deadClaim)),
             ),
+            // The buyer's oldest unfinished event: none of theirs came before it.
+            sql`not exists (select 1 from ${events} earlier where earlier.customer_id = ${events.customerId} and earlier.status in ('received', 'failed', 'processing') and earlier.arrival < ${events.arrival})`,
             // A buyer with an event a live run holds cannot be started now: their job would
             // stop at that event. Left out, so that they do not fill the poll's bound and keep
             // a buyer who can run waiting behind them.
             sql`not exists (select 1 from ${events} held where held.customer_id = ${events.customerId} and held.status = 'processing' and held.claimed_at >= ${deadClaim.toISOString()}::timestamptz)`,
           ),
         )
-        .groupBy(events.customerId)
-        .orderBy(oldest)
+        .orderBy(events.arrival)
         .limit(most),
     );
     return found.flatMap((row) => (row.customerId ? [row.customerId] : []));

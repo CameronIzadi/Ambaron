@@ -612,7 +612,7 @@ async function deliverPaid(
 /** A text's lines, with every link the stand-in payment provider made put back to its placeholder. */
 function withoutLinks(payments: FakePayments, text: string): string[] {
   let kept = text;
-  for (const made of [...payments.checkouts, ...payments.portals]) {
+  for (const made of payments.checkouts) {
     kept = kept.replaceAll(made.url, secretPlaceholder(PLAN_LINK));
   }
   return kept.split("\n");

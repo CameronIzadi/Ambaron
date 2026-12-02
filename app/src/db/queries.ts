@@ -81,8 +81,11 @@ export async function threadHasOurText(tx: Tx, conversationId: string): Promise<
 /**
  * The thread between Ambaron and the customer on one channel. Created on first use.
  * With no channel given, the thread the buyer used most recently, or iMessage for a new customer.
- * Every read names the customer, so the answer is the same in the buyer's scope and as the owner,
- * whose transactions row security does not narrow.
+ *
+ * Every lookup names the customer, though in a run's scope row security already holds it to
+ * them: owner-role code calls this too (the Buying Pass's notices, the outbox's notices, a
+ * run's give-up), and row security does not apply to the owner, so without the customer in the
+ * query it would find whichever buyer texted last.
  */
 export async function ensureCustomerConversation(
   tx: Tx,

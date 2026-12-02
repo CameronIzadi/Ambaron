@@ -44,7 +44,7 @@ export const OWNER_FAULTS = {
     about: "day",
   },
   // For the deletion of a buyer's data, which raises it when a deletion has not finished after an
-  // hour. Nothing raises it yet: that piece calls tellOwner. Its id is the deletion's.
+  // hour (continueAll in src/deletion/deletions.ts, docs/deletion.md). Its id is the deletion's.
   deletion_stuck: {
     says: "A buyer's deletion has not finished after an hour.",
     toDo: "Run the deletions command to see the step it stopped at, and fix what that step names.",
@@ -96,6 +96,23 @@ export const OWNER_FAULTS = {
     says: "A pass's payment was not found at the payment provider. This is a fault in the code.",
     toDo: "Tell whoever maintains the code: the database should make this impossible.",
     about: "id",
+  },
+  // Raised by the runner (src/agent/runner.ts, giveUp) in the same transaction that gives an
+  // event up after its last try, whatever its kind, a run that kept dying included. Its id is the
+  // event's own row.
+  event_given_up: {
+    says: "An event was given up on after its last try. If it was a buyer's text, they are sent the apology and get no answer.",
+    toDo: "Run npm run faults -- event with this id to see its kind and the stored reason, then fix what the reason names.",
+    about: "id",
+  },
+  // Raised by the runner (src/agent/runner.ts) in the transaction that records an event's failed
+  // try, or its give-up, when that try and the one before it both failed because the model
+  // provider refused us for a cause that is ours: the key, the quota or a model's name. Its day is
+  // the UTC day of the second refusal, so it is stored once a day at most.
+  model_provider_refusing: {
+    says: "The model provider is refusing Ambaron's requests for a cause on our side: the key, the account's quota or a model's name. Buyers' texts are going unanswered.",
+    toDo: "Check the key, the billing and the model settings at the model provider. A text given up on meanwhile is sent the apology and is not answered again.",
+    about: "day",
   },
   // Raised by the outbox (src/actions/outbox.ts, where it records why an email to a dealer failed)
   // when the email provider refused for the whole account and not for one address: sending

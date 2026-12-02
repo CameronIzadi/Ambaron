@@ -163,9 +163,12 @@ describe("a check's search.found event", () => {
       throw new Error("the event was not accepted");
     }
     expect((await storedEvent(h, result.eventId))?.status).toBe("failed");
+    // Each try is made at its time: the claim takes a failed event only once it is due.
+    h.clock.advanceMinutes(30 / 60);
     await expect(h.ambaron.runner.processEvent(result.eventId)).rejects.toThrow(
       "the alert runner is down",
     );
+    h.clock.advanceMinutes(4);
     await expect(h.ambaron.runner.processEvent(result.eventId)).rejects.toThrow(
       "the alert runner is down",
     );
@@ -475,8 +478,7 @@ describe("the gates before a buyer's text starts a model run", () => {
     const input = { message: { body: "is the CR-V still there?" } } as GateInput;
     expect(optOutGate(deps).name).toBe("opt-out");
     expect(
-      allowanceGate({ ...deps, plans: h.ambaron.billing, commands: new WholeMessageCommands() })
-        .name,
+      allowanceGate({ ...deps, plans: h.ambaron.plans, commands: new WholeMessageCommands() }).name,
     ).toBe("allowance");
     expect(await optOutGate(deps).check(input)).toBe("go_on");
     // With the app's own gates, an ordinary text is answered by the model as before, and

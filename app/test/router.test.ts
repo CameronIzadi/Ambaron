@@ -275,7 +275,7 @@ describe("event router", () => {
     expect(everythingTheModelSaw(h.model)).toContain("second request");
   });
 
-  it("stores every kind of event that names a customer under the arrival lock, and drops one for a customer nobody has as before", async () => {
+  it("stores every kind of event that names a customer under the arrival lock, and drops one for a customer nobody has with nothing stored", async () => {
     // Nothing is run: only what the router stored and answered is looked at.
     const h = harness(database, { queueMode: "manual" });
     const textPhone = newPhone();
@@ -379,20 +379,15 @@ describe("event router", () => {
         reason: "no customer matched this event",
       });
     }
+    // Nothing of them is stored, not even as a dropped event: an event naming an id that is no
+    // customer's, such as a deleted buyer's, leaves no row (docs/deletion.md, rule 4).
     const dropped = await systemRun(h.ambaron.db, (tx) =>
       tx
         .select({ type: events.type, status: events.status, error: events.error })
         .from(events)
         .where(like(events.dedupeKey, "%:lock-nobody")),
     );
-    expect(dropped.map((row) => row.type).sort()).toEqual(
-      naming(nobody, "nobody")
-        .map((event) => event.type)
-        .sort(),
-    );
-    for (const row of dropped) {
-      expect(row).toMatchObject({ status: "dropped", error: "no customer matched this event" });
-    }
+    expect(dropped).toEqual([]);
   });
 
   it("hands out arrival numbers one at a time, with none set aside for a connection", async () => {
