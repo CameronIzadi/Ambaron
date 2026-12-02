@@ -8,6 +8,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { signUpText } from "../src/account/signups.js";
 import {
   isSignUpTextOnly,
+  WELCOME_DISCLOSURE,
+  WELCOME_GREETING,
   WELCOME_IN_FLIGHT,
   WELCOME_TEXT,
   welcomeGate,
@@ -18,9 +20,11 @@ import type { StoredMessage } from "../src/agent/gates.js";
 import { stateNoteOf } from "../src/agent/model.js";
 import { call, type Script } from "../src/agent/models/scripted.js";
 import { allowMessageToCustomer } from "../src/agent/policy.js";
+import { holdsAddress } from "../src/agent/reply-addresses.js";
 import { NOTHING_SAID_TEXT } from "../src/agent/runner.js";
 import { ALERTS_OFF_TEXT } from "../src/alerts/wording.js";
 import { textsRunSince } from "../src/billing/meter.js";
+import { MAX_BODY_LENGTH as LINQ_MAX_BODY_LENGTH } from "../src/channels/linq.js";
 import { idempotencyKey } from "../src/core/ids.js";
 import type { Database } from "../src/db/client.js";
 import { ensureCustomerConversation } from "../src/db/queries.js";
@@ -91,6 +95,28 @@ async function runsOf(h: Harness, phone: string) {
   const scope = await h.scopeFor(phone);
   return scope.run((tx) => tx.select().from(runs));
 }
+
+describe("the welcome's words", () => {
+  it("end with the disclosures a first message carries: how often, rates, HELP and STOP", () => {
+    expect(WELCOME_TEXT).toBe(`${WELCOME_GREETING} ${WELCOME_DISCLOSURE}`);
+    expect(WELCOME_TEXT.endsWith(WELCOME_DISCLOSURE)).toBe(true);
+    expect(WELCOME_DISCLOSURE).toBe(
+      "How often I text varies, message and data rates may apply, and you can text HELP for help or STOP to stop the texts I send first.",
+    );
+    for (const word of ["How often", "rates may apply", "HELP", "STOP"]) {
+      expect(WELCOME_DISCLOSURE).toContain(word);
+    }
+  });
+
+  it("hold no web address and stay inside the texting provider's limit on one message", () => {
+    // The first text of a chat: the provider refuses a link there.
+    expect(holdsAddress(WELCOME_TEXT)).toBe(false);
+    expect(WELCOME_TEXT).not.toMatch(/https?:|www\.|\.(?:ai|com|co|io|app)\b/i);
+    expect(WELCOME_TEXT.length).toBeLessThanOrEqual(LINQ_MAX_BODY_LENGTH);
+    // Plain ASCII, as every source file and fixed text is.
+    expect(WELCOME_TEXT).toMatch(/^[\x20-\x7e]+$/);
+  });
+});
 
 describe("the welcome to the buyer's first text", () => {
   it("answers the sign-up text alone: the welcome, then the card and its line, with no model run and nothing counted", async () => {

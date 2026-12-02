@@ -576,8 +576,8 @@ describe("news for the buyer", () => {
     });
     expect(await set.news.sendWaiting()).toBe(0);
     const sentBefore = set.h.messaging.bodies(buyer.phone).length;
-    // 08:30 the next morning.
-    set.h.clock.advanceMinutes(10 * 60);
+    // 09:30 the next morning, after quiet hours end at 9:00.
+    set.h.clock.advanceMinutes(11 * 60);
     expect(await set.news.sendWaiting()).toBe(1);
     expect(set.h.messaging.bodies(buyer.phone).slice(sentBefore)).toEqual([
       [

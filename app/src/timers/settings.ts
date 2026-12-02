@@ -14,8 +14,8 @@ export interface TimerSettings {
 }
 
 export const DEFAULT_TIMER_SETTINGS: TimerSettings = {
-  quietStartHour: 21,
-  quietEndHour: 8,
+  quietStartHour: 20,
+  quietEndHour: 9,
   unaskedPerDay: 3,
 };
 
@@ -69,7 +69,7 @@ export function localHour(at: Date, timezone: string): number {
 
 /**
  * Whether it is quiet hours on the buyer's clock: from the start hour up to, and not including, the
- * end hour. The stretch usually runs over midnight (21 to 8). A start equal to the end
+ * end hour. The stretch usually runs over midnight (20 to 9). A start equal to the end
  * means there are no quiet hours.
  */
 export function isQuiet(
