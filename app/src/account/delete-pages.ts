@@ -193,7 +193,10 @@ export function freshSignInPage(formToken: string): string {
   );
 }
 
-/** Said once the new link has been handed to the outbox. It promises nothing of its arrival. */
+/**
+ * Said once the outbox has recorded the text as sent, or as still on its way or of unknown outcome.
+ * It promises nothing of its arrival.
+ */
 export const LINK_ON_ITS_WAY_SENTENCE = `Ambaron is texting a sign-in link to your phone. It works once and lasts ${LINK_LIFE_MINUTES} minutes. Once it has signed you in, choose Delete my data on your account page again.`;
 
 export function linkOnItsWayPage(): string {
@@ -201,6 +204,23 @@ export function linkOnItsWayPage(): string {
     "Check your texts",
     `<p class="kt-signin__lead">${LINK_ON_ITS_WAY_SENTENCE}</p>
 ${BACK}`,
+  );
+}
+
+/**
+ * The texting provider definitely refused the text, or it was ended unsent. The provider refuses
+ * every text to a number that has texted STOP until that number texts any other word (AGENTS.md,
+ * rule 11), so the panel says how to lift that. Nothing is sent again by itself.
+ */
+export const LINK_NOT_SENT_SENTENCE =
+  "Ambaron could not send the text with your sign-in link. If you have texted STOP to Ambaron, text it any other word first, then try again.";
+
+export function linkNotSentPage(): string {
+  return signedInPanel(
+    "The text was not sent",
+    `<p class="kt-signin__lead">${LINK_NOT_SENT_SENTENCE}</p>
+<a class="btn btn--lg btn--block" href="${DELETE_PATH}">Try again</a>
+<a class="btn btn--line btn--lg btn--block" href="/account">Back to your account</a>`,
   );
 }
 

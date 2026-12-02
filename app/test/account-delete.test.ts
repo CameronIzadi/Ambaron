@@ -22,6 +22,7 @@ import {
   DELETING_SENTENCE,
   FRESH_SIGN_IN_SENTENCE,
   LINK_LIMIT_SENTENCE,
+  LINK_NOT_SENT_SENTENCE,
   LINK_ON_ITS_WAY_SENTENCE,
 } from "../src/account/delete-pages.js";
 import { LINKS_PER_HOUR, SESSION_CLOCK_SKEW_MS, SIGNIN_TEXT } from "../src/account/service.js";
@@ -422,8 +423,74 @@ describe("the fresh sign-in", () => {
     return row?.total ?? 0;
   }
 
-  it("texts one sign-in link to the session's buyer, counted with the chat's links and not the form's", async () => {
+  /** A buyer whose sign-in is too old to delete with, the one case the panel's button is for. */
+  async function staleBuyer(): Promise<Buyer> {
     const b = await buyer();
+    h.clock.advanceMinutes(DELETE_FRESH_MS / 60_000 + 1);
+    return b;
+  }
+
+  it("sends a fresh session, and a buyer the deletion does not allow, back to the page, and texts nothing", async () => {
+    const fresh = await buyer();
+    const count = h.messaging.bodies(fresh.phone).length;
+    const asked = await post("/account/delete/sign-in", fresh, { form: fresh.token });
+    expect(asked.status).toBe(303);
+    expect(asked.headers.get("location")).toBe("/account/delete");
+    expect(h.messaging.bodies(fresh.phone)).toHaveLength(count);
+    expect(await chatLinks(fresh.customerId)).toBe(0);
+
+    const deletions = new StandInDeletions();
+    const app = siteWith(deletions);
+    const asking = vi.spyOn(h.ambaron.account, "deleteSignIn");
+    for (const reason of ["has_pass_rows", "not_found"] as const) {
+      const b = await staleBuyer();
+      deletions.standing = { allowed: false, reason };
+      const refused = await post("/account/delete/sign-in", b, { form: b.token }, app);
+      expect(refused.status, reason).toBe(303);
+      expect(refused.headers.get("location"), reason).toBe("/account/delete");
+      expect(await chatLinks(b.customerId), reason).toBe(0);
+    }
+    expect(asking).not.toHaveBeenCalled();
+    asking.mockRestore();
+  });
+
+  it("says the text was not sent when the texting provider refuses it for STOP, and sends nothing again", async () => {
+    const b = await staleBuyer();
+    h.messaging.optOutAtProvider(b.phone);
+    try {
+      const refusedBefore = h.messaging.refusedAsOptedOut.length;
+      const answer = await post("/account/delete/sign-in", b, { form: b.token });
+      expect(answer.status).toBe(502);
+      expectPrivate(answer, "not sent");
+      const html = await answer.text();
+      expectNoScript(html, "not sent");
+      expect(html).toContain("The text was not sent");
+      expect(html).toContain(LINK_NOT_SENT_SENTENCE);
+      expect(html).not.toContain("Check your texts");
+      // One request, refused, and none after it.
+      expect(h.messaging.refusedAsOptedOut).toHaveLength(refusedBefore + 1);
+    } finally {
+      h.messaging.optedOutAtProvider.delete(b.phone);
+    }
+    // Once the provider takes texts again, the button works as before.
+    const again = await post("/account/delete/sign-in", b, { form: b.token });
+    expect(await again.text()).toContain("Check your texts");
+  });
+
+  it("says Check your texts while the text's outcome is unknown: it may arrive", async () => {
+    const b = await staleBuyer();
+    h.messaging.mode = "unknown";
+    try {
+      const answer = await post("/account/delete/sign-in", b, { form: b.token });
+      expect(answer.status).toBe(200);
+      expect(await answer.text()).toContain(LINK_ON_ITS_WAY_SENTENCE);
+    } finally {
+      h.messaging.mode = "ok";
+    }
+  });
+
+  it("texts one sign-in link to the session's buyer, counted with the chat's links and not the form's", async () => {
+    const b = await staleBuyer();
     // The public form, which anyone can fill in with the buyer's number, is used up for the hour.
     for (let i = 1; i < LINKS_PER_HOUR; i += 1) {
       await h.ambaron.http.request("/signin", form({ phone: b.phone }));
@@ -476,7 +543,7 @@ describe("the fresh sign-in", () => {
   });
 
   it("answers a throw with its panel and one fixed line, and never the error's words", async () => {
-    const b = await buyer();
+    const b = await staleBuyer();
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     const thrown = vi
       .spyOn(h.ambaron.account, "deleteSignIn")
