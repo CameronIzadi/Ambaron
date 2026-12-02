@@ -5,8 +5,9 @@
      the plan cards        Claude's: white cards with a small drawing above a serif name, the price, a
                            full-width button and the list, their rows lined up across cards by subgrid,
                            and one card lifted by a shadow
-     the Buying Pass       Fin's two ways of showing what is not a plan: a ruled strip the width of the
-                           cards, right under them, with its own link; and lower down a band of its own
+     the Buying Pass       Fin's box for what is not a plan: never a third plan card, a box of its
+                           own with a name, a paragraph, its price and its own action, right
+                           under the plans and as wide as both
      the table             Modal's: plan names with their prices in a head row that stays under the bar
                            while the rows pass, groups as plain headings, hairlines and no boxes
      the calculator        ElevenLabs': what you enter at the left, and at the right one card in the
@@ -194,72 +195,14 @@
   vertical-align: middle;
 }
 
-/* ---------- The Buying Pass, after Fin's strip and Fin's band ---------- */
-/* Fin's strip: right under its two cards and as wide as both (848 x 82), a 1px border, 16px 24px
-   inside, a 20px line over a 14px grey one at the left and its own underlined link at the right.
-   Ours carries the pass's name and price, the line that it is not on sale, and a link down to the
-   band where the pass is set out. It is never a third plan card. */
-.kt-pricing__strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 32px;
-  margin-top: 24px;
-  padding: 20px clamp(22px, 2.8vw, 40px);
-  border: 1px solid var(--line-2);
-  border-radius: 20px;
-  background: var(--bg-2);
-}
-.kt-pricing__strip-text {
-  min-width: 0;
-}
-.kt-pricing__strip-h {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 14px;
-  font: 400 clamp(23px, 1.9vw, 27px) / 1.2 var(--serif);
-  letter-spacing: -0.012em;
-  color: var(--ink);
-}
-.kt-pricing__strip-price {
-  font: 500 17px / 1.3 var(--sans);
-  letter-spacing: -0.01em;
-  color: var(--ink);
-}
-/* The pass cannot be bought yet: one quiet line says so, and nothing about it is a button */
-.kt-pricing__soon {
-  margin-top: 4px;
-  font-size: 16px;
-  line-height: 1.45;
-  color: var(--ink-3);
-}
-/* On the Plus card, while payments are off, the same line sits inside the price's own row of the
-   card's five, on a line of its own: a sixth child of the card would not fit its subgrid. */
-.kt-pricing__price .kt-pricing__soon {
-  flex-basis: 100%;
-  margin-top: 0;
-}
-.kt-pricing__strip-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  font-size: 17px;
-  font-weight: 500;
-  color: var(--ink);
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 4px;
-}
-.kt-pricing__strip-arrow {
-  flex: none;
-  transition: translate 0.2s ease;
-}
-.kt-pricing__strip-link:hover .kt-pricing__strip-arrow {
-  translate: 0 2px;
-}
+/* ---------- The Buying Pass, after Fin's boxes for what is not a plan ---------- */
+/* Fin's: what is not a subscription is never a third plan card. It gets a box of its own on the
+   page (its "add-ons"), white with a 1px border, holding a name, a grey paragraph, its price and
+   its own link; and, right under the two plan cards and as wide as both, a ruled strip (848 x 82)
+   for what is offered beside the plans. Ours is one box, right under the plans and as wide as
+   both, with the weight of a product: the pass's name, who it is for, $199 once and its own
+   button at the left; what the payment buys at the right. It is on the night ground of the home
+   page's Buying Pass panel, so the two pages show the pass as the same thing. */
 .kt-pricing__note {
   margin-top: 24px;
   text-align: center;
@@ -268,99 +211,119 @@
   color: var(--ink-3);
   text-wrap: balance;
 }
-
-/* Fin's band ("add-ons"): lower on the page, a heading and a line, then white boxes with a 1px
-   border, each a name, a grey paragraph and its price. Ours is one such box: the price and the
-   claim across its top, then what the payment covers in three columns ruled apart, then who is
-   paid for the car. */
-.kt-pricing__pass {
-  padding: clamp(26px, 3.6vw, 52px);
-  border: 1px solid var(--line);
-  border-radius: 24px;
-  background: var(--card);
+/* On the Plus card, while payments are off, one quiet line sits inside the price's own row of the
+   card's five, on a line of its own: a sixth child of the card would not fit its subgrid. */
+.kt-pricing__soon {
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--ink-3);
 }
-.kt-pricing__pass-top {
+.kt-pricing__price .kt-pricing__soon {
+  flex-basis: 100%;
+}
+.kt-pricing__pass {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: grid;
-  gap: 24px;
+  gap: 36px;
+  margin-top: 24px;
+  padding: clamp(26px, 2.8vw, 40px);
+  border-radius: 24px;
+}
+/* first light low in one corner, as in the home page's panel */
+.kt-pricing__pass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(
+    58% 80% at 0% 112%,
+    rgba(255, 154, 92, 0.3) 0%,
+    rgba(240, 82, 126, 0.14) 44%,
+    rgba(90, 85, 224, 0) 74%
+  );
 }
 @media (min-width: 960px) {
-  .kt-pricing__pass-top {
-    grid-template-columns: 4fr 8fr;
-    gap: 40px;
+  .kt-pricing__pass {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+    gap: clamp(40px, 5.4vw, 80px);
   }
 }
-.kt-pricing__pass-top > * {
+.kt-pricing__pass-buy {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
-.kt-pricing__pass-price .kt-pricing__plan-name {
-  font: 500 19px / 1.3 var(--sans);
-  letter-spacing: -0.015em;
+.kt-pricing__pass .kt-pricing__mark path {
+  stroke: var(--on-night);
 }
-.kt-pricing__pass .kt-pricing__price {
-  padding-top: 14px;
+.kt-pricing__pass .kt-pricing__plan-name,
+.kt-pricing__pass .kt-pricing__fig {
+  color: var(--on-night);
+}
+.kt-pricing__pass .kt-pricing__plan-who,
+.kt-pricing__pass .kt-pricing__unit {
+  color: var(--on-night-2);
+}
+/* the button stands at the foot of its column, level with the last line beside it */
+.kt-pricing__pass .kt-pricing__act {
+  margin-top: auto;
+  padding-top: 32px;
+}
+.kt-pricing__pass-what {
+  min-width: 0;
 }
 .kt-pricing__pass-h {
-  font: 400 clamp(30px, 3vw, 44px) / 1.1 var(--serif);
-  letter-spacing: -0.018em;
-  color: var(--ink);
+  font: 400 clamp(27px, 2.5vw, 36px) / 1.12 var(--serif);
+  letter-spacing: -0.016em;
+  color: var(--on-night);
   text-wrap: balance;
-  max-width: 15em;
+  max-width: 17em;
 }
 .kt-pricing__pass-line {
-  margin-top: 16px;
+  margin-top: 14px;
   font-size: clamp(17px, 1.3vw, 19px);
   line-height: 1.5;
-  color: var(--ink-2);
-  max-width: 34em;
+  color: var(--on-night-2);
+  max-width: 36em;
   text-wrap: pretty;
 }
 .kt-pricing__cells {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  margin-top: clamp(28px, 3.4vw, 48px);
-  border-top: 1px solid var(--line);
+  margin-top: clamp(24px, 2.6vw, 36px);
+  border-top: 1px solid var(--night-line);
 }
 .kt-pricing__cell {
+  display: grid;
+  gap: 6px 28px;
   min-width: 0;
-  padding-block: 24px;
+  padding-block: 20px;
+  border-bottom: 1px solid var(--night-line);
 }
-.kt-pricing__cell + .kt-pricing__cell {
-  border-top: 1px solid var(--line);
-}
-@media (min-width: 880px) {
-  .kt-pricing__cells {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+@media (min-width: 640px) {
   .kt-pricing__cell {
-    padding: 28px 32px 28px 0;
-  }
-  .kt-pricing__cell + .kt-pricing__cell {
-    padding-left: 32px;
-    border-top: 0;
-    border-left: 1px solid var(--line);
-  }
-  .kt-pricing__cell:last-child {
-    padding-right: 0;
+    grid-template-columns: minmax(0, 11.5em) minmax(0, 1fr);
+    align-items: baseline;
   }
 }
 .kt-pricing__cell h3 {
-  font: 500 clamp(19px, 1.5vw, 21px) / 1.3 var(--sans);
+  font: 500 clamp(18px, 1.4vw, 20px) / 1.3 var(--sans);
   letter-spacing: -0.015em;
-  color: var(--ink);
+  color: var(--on-night);
 }
 .kt-pricing__cell p {
-  margin-top: 10px;
-  font-size: 17px;
+  font-size: 16.5px;
   line-height: 1.5;
-  color: var(--ink-2);
+  color: var(--on-night-2);
   text-wrap: pretty;
 }
 .kt-pricing__pass-foot {
-  padding-top: 22px;
-  border-top: 1px solid var(--line);
-  font-size: 16.5px;
+  padding-top: 20px;
+  font-size: 16px;
   line-height: 1.5;
-  color: var(--ink-2);
+  color: var(--on-night-2);
 }
 
 /* ---------- Sections under the cards ---------- */

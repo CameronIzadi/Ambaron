@@ -566,12 +566,16 @@ describe("the home page's words", () => {
 });
 
 describe("the pricing page", () => {
-  it("states the three prices and that the pass is not on sale", async () => {
+  it("states the three prices and the pass as a product, with no not-on-sale line", async () => {
     const { html } = await page("/pricing");
     expect(html).toContain('<span class="kt-pricing__fig">$0</span>');
     expect(html).toContain('<span class="kt-pricing__fig">$20</span>');
     expect(html).toContain('<span class="kt-pricing__fig">$199</span>');
-    expect(html).toContain("Not on sale yet.");
+    // The owner, 2 December 2026: the pricing page too is written for the product as designed.
+    expect(html).not.toMatch(
+      /not on sale|opens first|as planned|is planned for|would then|It would be/i,
+    );
+    expect(html).toContain('<h2 class="kt-pricing__plan-name" id="pass-label">Buying Pass</h2>');
     expect(html).toContain("90 days");
     expect(html).toContain("Florida");
     expect(html).not.toContain("proxy number");

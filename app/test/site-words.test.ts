@@ -70,7 +70,7 @@ describe("the figures a setting decides", () => {
       "$25 per month",
       "$149 once",
       "It lasts 60 days or until you buy",
-      "would then last 60 days",
+      "The pass then lasts 60 days",
       "Up to two saved searches",
       "Up to four saved searches",
       "Listings checked twice a day",
@@ -137,8 +137,9 @@ describe("Plus while payments are off", () => {
     expect(html).not.toContain("manage plan");
     expect(html).not.toContain("offers you Plus");
     expect(html).toContain('<p class="kt-pricing__note">Every account starts on Free.</p>');
-    // The pass card keeps its own line.
-    expect(html).toContain("Not on sale yet. It opens first in Florida.");
+    // The pass is presented as a product whatever the payments setting: it has no such line.
+    expect(html).not.toContain("opens first in Florida");
+    expect(html.match(/Not on sale yet/g)).toHaveLength(1);
   });
 
   it("is on sale when payments are on, and the page says how to move to it and manage it", async () => {
@@ -178,8 +179,8 @@ describe("the blocks a page's code chooses", () => {
 describe("the home page and the Buying Pass", () => {
   // The owner, 2 December 2026, on a home page held to what is built today: "You are too honest
   // and literal about things and it doesnt match the wording study." The pass is presented as
-  // part of the product, and the line that it is not on sale is the pricing page's, where a
-  // payment is described, and no longer the home page's.
+  // part of the product, on the home page and (the same day, of the pricing page: "It is doing the
+  // mistake before of being too honest/literal of right now") on the pricing page too.
   const LABEL = "The Buying Pass is not on sale yet. It opens first in Florida.";
 
   it("presents the pass in the dark panel under its own name, with no not-on-sale label on the page", async () => {
